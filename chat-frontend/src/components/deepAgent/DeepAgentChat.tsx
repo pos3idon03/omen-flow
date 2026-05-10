@@ -1,0 +1,352 @@
+import { useRef, useEffect, useState, useCallback, type KeyboardEvent } from 'react';
+import { Send, Loader2, Bot, User, AlertCircle, RotateCcw, ChevronDown, ChevronUp, HelpCircle } from 'lucide-react';
+import { useDeepAgentStore, type DeepAgentChatMessage } from '../../stores/deepAgentStore';
+import MarkdownContent from '../shared/MarkdownContent';
+import MessageExportMenu from '../shared/MessageExportMenu';
+import PlanCard from './PlanCard';
+
+function safeString(value: unknown): string {
+  if (value == null) return '';
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  try {
+    return JSON.stringify(value, null, 2);
+  } catch {
+    return String(value);
+  }
+}
+
+export default function DeepAgentChat() {
+  const messages = useDeepAgentStore((s) => s.messages);
+  const planStatus = useDeepAgentStore((s) => s.planStatus);
+  const running = useDeepAgentStore((s) => s.running);
+  const streamingContent = useDeepAgentStore((s) => s.streamingContent);
+  const activeStep = useDeepAgentStore((s) => s.activeStep);
+  const error = useDeepAgentStore((s) => s.error);
+  const currentPlan = useDeepAgentStore((s) => s.currentPlan);
+  const sendMessage = useDeepAgentStore((s) => s.sendMessage);
+  const reset = useDeepAgentStore((s) => s.reset);
+  const runId = useDeepAgentStore((s) => s.runId);
+  const reconnectRun = useDeepAgentStore((s) => s.reconnectRun);
+
+  const [inputText, setInputText] = useState('');
+  const bottomRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages, streamingContent]);
+
+  useEffect(() => {
+    if (runId && !running) {
+      reconnectRun(runId);
+    }
+    // Only run on mount (runId available at initial render after page refresh)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const canSend = inputText.trim().length > 0 && !running;
+
+  const handleSend = useCallback(() => {
+    if (!canSend) return;
+    sendMessage(inputText.trim());
+    setInputText('');
+    setTimeout(() => textareaRef.current?.focus(), 0);
+  }, [canSend, inputText, sendMessage]);
+
+  const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      handleSend();
+    }
+  };
+
+  const showInput =
+    planStatus === 'done' ||
+    planStatus === 'error' ||
+    planStatus === 'awaiting_clarification' ||
+    planStatus === 'awaiting_step_clarification';
+
+  return (
+    <div className="flex flex-col h-full">
+      {/* Header */}
+      <div className="flex items-center justify-between px-4 py-3 border-b border-spotify-gray">
+        <div className="flex items-center gap-2">
+          <Bot size={18} className="text-spotify-green" />
+          <span className="text-sm font-medium text-spotify-white">Deep Agent</span>
+          {planStatus !== 'idle' && (
+            <span className="text-[11px] px-2 py-0.5 rounded-full bg-spotify-gray text-spotify-silver">
+              {planStatus === 'planning' && 'Planning...'}
+              {planStatus === 'awaiting_approval' && 'Awaiting approval'}
+              {planStatus === 'awaiting_clarification' && 'Needs clarification'}
+              {planStatus === 'awaiting_step_clarification' && 'Agent needs info'}
+              {planStatus === 'executing' && 'Executing...'}
+              {planStatus === 'done' && 'Complete'}
+              {planStatus === 'error' && 'Error'}
+            </span>
+          )}
+        </div>
+        <button
+          onClick={reset}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg
+            text-xs text-spotify-silver hover:text-spotify-white
+            hover:bg-spotify-gray/30 transition-colors"
+        >
+          <RotateCcw size={12} />
+          New
+        </button>
+      </div>
+
+      {/* Messages */}
+      <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
+        {messages.map((msg) => (
+          <MessageBubble key={msg.id} message={msg} />
+        ))}
+
+        {/* Step progress indicator during execution */}
+        {planStatus === 'executing' && activeStep !== null && (
+          <div className="flex items-start gap-3">
+            <div className="shrink-0 w-7 h-7 rounded-full bg-spotify-green/20
+              flex items-center justify-center">
+              <Loader2 size={14} className="text-spotify-green animate-spin" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="text-sm text-spotify-silver">
+                Running step {activeStep}...
+                <span className="inline-block w-1.5 h-4 bg-spotify-green/60 animate-pulse ml-1" />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Planning spinner */}
+        {planStatus === 'planning' && !streamingContent && (
+          <div className="flex items-center gap-2 text-spotify-silver text-sm">
+            <Loader2 size={16} className="animate-spin text-spotify-green" />
+            Analyzing your request and planning execution...
+          </div>
+        )}
+
+        {/* Execution spinner when between steps */}
+        {planStatus === 'executing' && activeStep === null && (
+          <div className="flex items-center gap-2 text-spotify-silver text-sm">
+            <Loader2 size={16} className="animate-spin text-spotify-green" />
+            Executing plan...
+          </div>
+        )}
+
+        {/* Error display */}
+        {error && (
+          <div className="flex items-start gap-2 p-3 rounded-lg bg-red-500/10 border border-red-500/20">
+            <AlertCircle size={16} className="text-red-400 shrink-0 mt-0.5" />
+            <p className="text-xs text-red-400">{error}</p>
+          </div>
+        )}
+
+        <div ref={bottomRef} />
+      </div>
+
+      {/* Input for follow-up after completion or error */}
+      {showInput && (
+        <div className="px-4 pb-4 pt-2 border-t border-spotify-gray">
+          <div className="rounded-2xl border border-spotify-gray bg-spotify-darkgray px-4 py-3">
+            <textarea
+              ref={textareaRef}
+              value={inputText}
+              onChange={(e) => setInputText(e.target.value)}
+              onKeyDown={handleKeyDown}
+              placeholder={
+                planStatus === 'awaiting_clarification'
+                  ? 'Answer the questions above to continue...'
+                  : planStatus === 'awaiting_step_clarification'
+                    ? 'Provide the requested information to continue execution...'
+                    : 'Ask a follow-up or start a new task...'
+              }
+              rows={1}
+              className="w-full resize-none min-h-[36px] max-h-[100px] py-1 px-1
+                bg-transparent text-spotify-white placeholder-spotify-lightgray
+                focus:outline-none text-sm"
+            />
+            {inputText.trim() && (
+              <div className="flex justify-end pt-1">
+                <button
+                  onClick={handleSend}
+                  disabled={!canSend}
+                  className="shrink-0 w-8 h-8 flex items-center justify-center rounded-full
+                    bg-spotify-green text-white
+                    hover:bg-spotify-green-light active:scale-95
+                    disabled:opacity-50 disabled:pointer-events-none
+                    transition-opacity duration-200"
+                >
+                  <Send size={14} />
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function MessageBubble({ message }: { message: DeepAgentChatMessage }) {
+  const [showRawOutput, setShowRawOutput] = useState(false);
+
+  if (message.messageType === 'plan' && message.plan) {
+    return (
+      <div className="flex items-start gap-3">
+        <div className="shrink-0 w-7 h-7 rounded-full bg-spotify-green/20
+          flex items-center justify-center">
+          <Bot size={14} className="text-spotify-green" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <PlanCard plan={message.plan} />
+        </div>
+      </div>
+    );
+  }
+
+  if (message.messageType === 'clarification') {
+    return (
+      <div className="flex items-start gap-3">
+        <div className="shrink-0 w-7 h-7 rounded-full bg-amber-500/20
+          flex items-center justify-center">
+          <Bot size={14} className="text-amber-400" />
+        </div>
+        <div className="min-w-0 max-w-[80%] rounded-xl px-4 py-3 bg-amber-500/10 border border-amber-500/20">
+          <p className="text-sm text-spotify-silver mb-2">{safeString(message.content)}</p>
+          {message.questions && message.questions.length > 0 && (
+            <ul className="space-y-1.5">
+              {message.questions.map((q, i) => (
+                <li
+                  key={i}
+                  className="text-sm text-spotify-white flex items-start gap-2"
+                >
+                  <span className="shrink-0 w-5 h-5 rounded-full bg-amber-500/20
+                    flex items-center justify-center text-[10px] text-amber-400 font-medium mt-0.5">
+                    {i + 1}
+                  </span>
+                  {safeString(q)}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  if (message.messageType === 'step_clarification') {
+    return (
+      <div className="flex items-start gap-3">
+        <div className="shrink-0 w-7 h-7 rounded-full bg-amber-500/20
+          flex items-center justify-center">
+          <HelpCircle size={14} className="text-amber-400" />
+        </div>
+        <div className="min-w-0 max-w-[85%] rounded-xl px-4 py-3 bg-amber-500/10 border border-amber-500/20">
+          {message.metadata?.step != null && (
+            <div className="text-[10px] text-amber-400 mb-1.5 font-medium">
+              Step {String(message.metadata.step)} — {String(message.metadata.agent_name || 'Agent')} needs more information
+            </div>
+          )}
+          <p className="text-sm text-spotify-silver mb-2">{safeString(message.content)}</p>
+          {message.questions && message.questions.length > 0 && (
+            <ul className="space-y-1.5">
+              {message.questions.map((q, i) => (
+                <li
+                  key={i}
+                  className="text-sm text-spotify-white flex items-start gap-2"
+                >
+                  <span className="shrink-0 w-5 h-5 rounded-full bg-amber-500/20
+                    flex items-center justify-center text-[10px] text-amber-400 font-medium mt-0.5">
+                    {i + 1}
+                  </span>
+                  {safeString(q)}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  if (message.messageType === 'execution_done') {
+    const count = message.metadata?.completed_count as number | undefined;
+    const total = message.metadata?.step_count as number | undefined;
+    const allDone = count != null && total != null && count >= total;
+    return (
+      <div className="flex items-start gap-2 py-1.5 px-3 rounded-lg bg-spotify-gray/30 text-xs text-spotify-silver">
+        <div className={`shrink-0 w-2 h-2 mt-1 rounded-full ${allDone ? 'bg-spotify-green' : 'bg-amber-400'}`} />
+        <MarkdownContent text={safeString(message.content)} />
+      </div>
+    );
+  }
+
+  const isUser = message.role === 'user';
+  const isSystem = message.role === 'system';
+  const hasRawOutput = message.messageType === 'step_result' && message.rawOutput && message.rawOutput !== message.content;
+
+  return (
+    <div className={`flex items-start gap-3 ${isUser ? 'flex-row-reverse' : ''}`}>
+      <div className={`shrink-0 w-7 h-7 rounded-full flex items-center justify-center ${
+        isUser
+          ? 'bg-spotify-green/30'
+          : isSystem
+            ? 'bg-red-500/20'
+            : 'bg-spotify-green/20'
+      }`}>
+        {isUser ? (
+          <User size={14} className="text-spotify-green" />
+        ) : isSystem ? (
+          <AlertCircle size={14} className="text-red-400" />
+        ) : (
+          <Bot size={14} className="text-spotify-green" />
+        )}
+      </div>
+      <div className={`min-w-0 max-w-[85%] rounded-xl px-3 py-2 ${
+        isUser
+          ? 'bg-spotify-green/20 text-spotify-white'
+          : isSystem
+            ? 'bg-red-500/10 text-red-300'
+            : 'bg-spotify-gray/50 text-spotify-silver'
+      }`}>
+        {message.messageType === 'step_result' && message.metadata?.step != null && (
+          <div className="text-[10px] mb-1 font-medium flex items-center gap-1.5">
+            <span className="text-spotify-green">Step {String(message.metadata.step)} result</span>
+            {message.metadata?.timed_out === true && (
+              <span className="text-amber-400">(partial — timed out)</span>
+            )}
+          </div>
+        )}
+        {isUser ? (
+          <p className="text-sm whitespace-pre-wrap break-words">{safeString(message.content)}</p>
+        ) : (
+          <MarkdownContent text={safeString(message.content)} />
+        )}
+        {hasRawOutput && (
+          <div className="mt-2 border-t border-spotify-gray/30 pt-1.5">
+            <button
+              onClick={() => setShowRawOutput(!showRawOutput)}
+              className="flex items-center gap-1 text-[11px] text-spotify-lightgray
+                hover:text-spotify-silver transition-colors"
+            >
+              {showRawOutput ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+              {showRawOutput ? 'Hide' : 'Show'} full output
+            </button>
+            {showRawOutput && (
+              <div className="mt-1.5 p-2 rounded-lg bg-spotify-black/40 max-h-[400px] overflow-y-auto text-xs text-spotify-lightgray">
+                <MarkdownContent text={safeString(message.rawOutput)} />
+              </div>
+            )}
+          </div>
+        )}
+        {!isUser && !isSystem && safeString(message.content).trim() && (
+          <div className="mt-1.5">
+            <MessageExportMenu markdown={safeString(message.content)} />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

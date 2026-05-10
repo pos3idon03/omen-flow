@@ -1,0 +1,270 @@
+import React from 'react';
+import { render, screen, fireEvent } from '@testing-library/react';
+import '@testing-library/jest-dom';
+import { describe, expect, it, vi, beforeEach } from 'vitest';
+import DeepAgentChat from '../components/deepAgent/DeepAgentChat';
+import type { DeepAgentChatMessage } from '../stores/deepAgentStore';
+import type { DeepAgentPlan } from '../api/deepAgent';
+
+const mockSendMessage = vi.fn();
+const mockReset = vi.fn();
+const mockApprovePlan = vi.fn();
+const mockRejectPlan = vi.fn();
+
+let mockMessages: DeepAgentChatMessage[] = [];
+let mockPlanStatus = 'idle';
+let mockRunning = false;
+let mockStreamingContent = '';
+let mockActiveStep: number | null = null;
+let mockError: string | null = null;
+let mockCurrentPlan: DeepAgentPlan | null = null;
+
+vi.mock('../stores/deepAgentStore', () => ({
+  useDeepAgentStore: (sel: (s: Record<string, unknown>) => unknown) =>
+    sel({
+      messages: mockMessages,
+      planStatus: mockPlanStatus,
+      running: mockRunning,
+      streamingContent: mockStreamingContent,
+      activeStep: mockActiveStep,
+      error: mockError,
+      currentPlan: mockCurrentPlan,
+      sendMessage: mockSendMessage,
+      reset: mockReset,
+      approvePlan: mockApprovePlan,
+      rejectPlan: mockRejectPlan,
+    }),
+}));
+
+describe('DeepAgentChat', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockMessages = [];
+    mockPlanStatus = 'idle';
+    mockRunning = false;
+    mockStreamingContent = '';
+    mockActiveStep = null;
+    mockError = null;
+    mockCurrentPlan = null;
+  });
+
+  it('renders the Deep Agent header', () => {
+    render(<DeepAgentChat />);
+    expect(screen.getByText('Deep Agent')).toBeInTheDocument();
+  });
+
+  it('renders the New button', () => {
+    render(<DeepAgentChat />);
+    expect(screen.getByText('New')).toBeInTheDocument();
+  });
+
+  it('calls reset when New is clicked', () => {
+    render(<DeepAgentChat />);
+    fireEvent.click(screen.getByText('New'));
+    expect(mockReset).toHaveBeenCalled();
+  });
+
+  it('renders user messages', () => {
+    mockMessages = [
+      {
+        id: '1',
+        role: 'user',
+        content: 'Find competitor info',
+        messageType: 'message',
+        timestamp: new Date().toISOString(),
+      },
+    ];
+    render(<DeepAgentChat />);
+    expect(screen.getByText('Find competitor info')).toBeInTheDocument();
+  });
+
+  it('renders assistant messages', () => {
+    mockMessages = [
+      {
+        id: '2',
+        role: 'assistant',
+        content: 'Here are the results',
+        messageType: 'message',
+        timestamp: new Date().toISOString(),
+      },
+    ];
+    render(<DeepAgentChat />);
+    expect(screen.getByText('Here are the results')).toBeInTheDocument();
+  });
+
+  it('renders a plan card for plan messages', () => {
+    const plan: DeepAgentPlan = {
+      reasoning: 'Test reasoning',
+      steps: [
+        {
+          step_number: 1,
+          agent_id: 'a1',
+          agent_name: 'Test Agent',
+          description: 'Do something',
+          expected_input: '',
+        },
+      ],
+    };
+    mockMessages = [
+      {
+        id: '3',
+        role: 'assistant',
+        content: 'Plan ready',
+        messageType: 'plan',
+        plan,
+        timestamp: new Date().toISOString(),
+      },
+    ];
+    mockPlanStatus = 'awaiting_approval';
+    mockCurrentPlan = plan;
+
+    render(<DeepAgentChat />);
+    expect(screen.getByText('Execution Plan')).toBeInTheDocument();
+    expect(screen.getByText('Test Agent')).toBeInTheDocument();
+    expect(screen.getByText('Do something')).toBeInTheDocument();
+  });
+
+  it('shows planning spinner', () => {
+    mockPlanStatus = 'planning';
+    render(<DeepAgentChat />);
+    expect(screen.getByText(/Analyzing your request/)).toBeInTheDocument();
+  });
+
+  it('shows step progress indicator during execution', () => {
+    mockPlanStatus = 'executing';
+    mockActiveStep = 2;
+    render(<DeepAgentChat />);
+    expect(screen.getByText(/Running step 2/)).toBeInTheDocument();
+  });
+
+  it('shows error message', () => {
+    mockError = 'Something went wrong';
+    render(<DeepAgentChat />);
+    expect(screen.getByText('Something went wrong')).toBeInTheDocument();
+  });
+
+  it('shows follow-up input when done', () => {
+    mockPlanStatus = 'done';
+    render(<DeepAgentChat />);
+    expect(
+      screen.getByPlaceholderText(/Ask a follow-up/),
+    ).toBeInTheDocument();
+  });
+
+  it('shows status badge for planning', () => {
+    mockPlanStatus = 'planning';
+    render(<DeepAgentChat />);
+    expect(screen.getByText('Planning...')).toBeInTheDocument();
+  });
+
+  it('shows status badge for awaiting approval', () => {
+    mockPlanStatus = 'awaiting_approval';
+    render(<DeepAgentChat />);
+    expect(screen.getByText('Awaiting approval')).toBeInTheDocument();
+  });
+
+  it('shows status badge for executing', () => {
+    mockPlanStatus = 'executing';
+    render(<DeepAgentChat />);
+    expect(screen.getByText('Executing...')).toBeInTheDocument();
+  });
+
+  it('shows status badge for complete', () => {
+    mockPlanStatus = 'done';
+    render(<DeepAgentChat />);
+    expect(screen.getByText('Complete')).toBeInTheDocument();
+  });
+
+  it('renders step result messages with step label', () => {
+    mockMessages = [
+      {
+        id: '4',
+        role: 'assistant',
+        content: 'Step 1 output here',
+        messageType: 'step_result',
+        metadata: { step: 1 },
+        timestamp: new Date().toISOString(),
+      },
+    ];
+    render(<DeepAgentChat />);
+    expect(screen.getByText('Step 1 output here')).toBeInTheDocument();
+    expect(screen.getByText('Step 1 result')).toBeInTheDocument();
+  });
+
+  it('shows status badge for awaiting clarification', () => {
+    mockPlanStatus = 'awaiting_clarification';
+    render(<DeepAgentChat />);
+    expect(screen.getByText('Needs clarification')).toBeInTheDocument();
+  });
+
+  it('shows input with clarification placeholder when awaiting clarification', () => {
+    mockPlanStatus = 'awaiting_clarification';
+    render(<DeepAgentChat />);
+    expect(
+      screen.getByPlaceholderText(/Answer the questions above/),
+    ).toBeInTheDocument();
+  });
+
+  it('renders clarification messages with numbered questions', () => {
+    mockMessages = [
+      {
+        id: '5',
+        role: 'assistant',
+        content: 'I need some details:',
+        messageType: 'clarification',
+        questions: ['What is the target audience?', 'Which format?'],
+        timestamp: new Date().toISOString(),
+      },
+    ];
+    mockPlanStatus = 'awaiting_clarification';
+    render(<DeepAgentChat />);
+    expect(screen.getByText('I need some details:')).toBeInTheDocument();
+    expect(screen.getByText('What is the target audience?')).toBeInTheDocument();
+    expect(screen.getByText('Which format?')).toBeInTheDocument();
+  });
+
+  it('renders step_result with object content safely (no crash)', () => {
+    mockMessages = [
+      {
+        id: '6',
+        role: 'assistant',
+        content: JSON.stringify({ query: 'search term' }),
+        messageType: 'step_result',
+        metadata: { step: 1 },
+        timestamp: new Date().toISOString(),
+      },
+    ];
+    render(<DeepAgentChat />);
+    expect(screen.getByText(/search term/)).toBeInTheDocument();
+  });
+
+  it('renders plan card with object expected_input safely', () => {
+    const plan: DeepAgentPlan = {
+      reasoning: 'Will search',
+      steps: [
+        {
+          step_number: 1,
+          agent_id: 'a1',
+          agent_name: 'Searcher',
+          description: 'Search for data',
+          expected_input: JSON.stringify({ query: 'restaurants in Athens' }),
+        },
+      ],
+    };
+    mockMessages = [
+      {
+        id: '7',
+        role: 'assistant',
+        content: 'Plan ready',
+        messageType: 'plan',
+        plan,
+        timestamp: new Date().toISOString(),
+      },
+    ];
+    mockPlanStatus = 'awaiting_approval';
+    mockCurrentPlan = plan;
+
+    render(<DeepAgentChat />);
+    expect(screen.getByText(/restaurants in Athens/)).toBeInTheDocument();
+  });
+});

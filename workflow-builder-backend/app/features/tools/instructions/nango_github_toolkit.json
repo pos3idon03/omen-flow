@@ -1,0 +1,41 @@
+{
+  "name": "GitHub",
+  "source_tool": "nango_github_toolkit",
+  "summary": "Interact with GitHub repositories, issues, pull requests, branches, and code via Nango-managed OAuth.",
+  "description": "Interact with GitHub repositories, issues, pull requests, branches, and code via Nango-managed OAuth. No separate authorization step required.",
+  "tool_type": "nango",
+  "transport": "http",
+  "instructions": [
+    "Use this tool to interact with GitHub on behalf of the connected user. OAuth is handled by Nango. Available operations:",
+    "- nango_github_list_repos: List repositories accessible to the user.",
+    "- nango_github_get_repo: Get details of a specific repository (owner + repo name).",
+    "- nango_github_search_code: Search code across repositories using GitHub search syntax.",
+    "- nango_github_list_issues: List issues in a repository, filtered by state (open/closed/all).",
+    "- nango_github_create_issue: Create a new issue with title, body, labels, and assignees.",
+    "- nango_github_get_issue: Get details of a specific issue by number.",
+    "- nango_github_list_prs: List pull requests in a repository, filtered by state.",
+    "- nango_github_get_pr: Get details of a specific pull request.",
+    "- nango_github_create_comment: Add a comment to an issue or pull request.",
+    "- nango_github_get_file_contents: Get contents of a file or directory in a repository.",
+    "- nango_github_list_branches: List branches in a repository.",
+    "",
+    "For repository operations, always provide 'owner' and 'repo' parameters. Use pagination parameters (per_page, page) for list operations."
+  ],
+  "reference": [
+    "Use this tool to interact with GitHub on behalf of the connected user. OAuth is handled by Nango. Available operations:",
+    "- nango_github_list_repos: List repositories accessible to the user.",
+    "- nango_github_get_repo: Get details of a specific repository (owner + repo name).",
+    "- nango_github_search_code: Search code across repositories using GitHub search syntax.",
+    "- nango_github_list_issues: List issues in a repository, filtered by state (open/closed/all).",
+    "- nango_github_create_issue: Create a new issue with title, body, labels, and assignees.",
+    "- nango_github_get_issue: Get details of a specific issue by number.",
+    "- nango_github_list_prs: List pull requests in a repository, filtered by state.",
+    "- nango_github_get_pr: Get details of a specific pull request.",
+    "- nango_github_create_comment: Add a comment to an issue or pull request.",
+    "- nango_github_get_file_contents: Get contents of a file or directory in a repository.",
+    "- nango_github_list_branches: List branches in a repository.",
+    "",
+    "For repository operations, always provide 'owner' and 'repo' parameters. Use pagination parameters (per_page, page) for list operations."
+  ],
+  "recipes": []
+}

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 110">
+  <!-- Sweater body -->
+  <path d="M30 6 L18 14 L18 105 Q18 110 24 110 L76 110 Q82 110 82 105 L82 14 L70 6 Q60 2 50 2 Q40 2 30 6Z" fill="#E74C3C"/>
+  <!-- Collar (turtleneck) -->
+  <rect x="36" y="0" width="28" height="10" rx="6" fill="#C0392B"/>
+  <!-- Left arm -->
+  <path d="M18 14 Q4 20 2 44 Q0 58 6 66 Q10 62 12 48 L18 30" fill="#E74C3C"/>
+  <!-- Right arm -->
+  <path d="M82 14 Q96 20 98 44 Q100 58 94 66 Q90 62 88 48 L82 30" fill="#E74C3C"/>
+  <!-- Cuffs -->
+  <rect x="0" y="62" width="14" height="6" rx="3" fill="#C0392B"/>
+  <rect x="86" y="62" width="14" height="6" rx="3" fill="#C0392B"/>
+  <!-- Hands -->
+  <ellipse cx="7" cy="70" rx="6" ry="5" fill="#8D5524"/>
+  <ellipse cx="93" cy="70" rx="6" ry="5" fill="#8D5524"/>
+  <!-- Bottom ribbing -->
+  <rect x="18" y="102" width="64" height="8" rx="3" fill="#C0392B"/>
+  <!-- Subtle knit pattern -->
+  <line x1="35" y1="30" x2="35" y2="100" stroke="#C0392B" stroke-width="0.8" opacity="0.4"/>
+  <line x1="50" y1="30" x2="50" y2="100" stroke="#C0392B" stroke-width="0.8" opacity="0.4"/>
+  <line x1="65" y1="30" x2="65" y2="100" stroke="#C0392B" stroke-width="0.8" opacity="0.4"/>
+</svg>

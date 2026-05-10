@@ -1,0 +1,37 @@
+{
+  "name": "Zendesk Helpdesk",
+  "source_tool": "nango_zendesk_toolkit",
+  "summary": "Interact with Zendesk to search, create, update, and delete support tickets, add comments, and manage users.",
+  "description": "Interact with Zendesk to search, create, update, and delete support tickets, add comments, and manage users. OAuth is handled by Nango.",
+  "tool_type": "nango",
+  "transport": "http",
+  "instructions": [
+    "Use this tool to interact with Zendesk Helpdesk on behalf of the connected user. OAuth is handled by Nango. Available operations:",
+    "- nango_zendesk_search_tickets: Search tickets, users, and organizations using Zendesk search syntax (e.g. 'type:ticket status:open').",
+    "- nango_zendesk_list_tickets: List recent tickets with optional sorting by created_at, updated_at, priority, or status.",
+    "- nango_zendesk_get_ticket: Get full details of a single ticket by its ID.",
+    "- nango_zendesk_create_ticket: Create a new support ticket with subject, description, priority, type, tags, and optional requester email.",
+    "- nango_zendesk_update_ticket: Update a ticket's subject, status, priority, tags, or assignee.",
+    "- nango_zendesk_delete_ticket: Permanently delete a ticket by its ID.",
+    "- nango_zendesk_add_comment: Add a public reply or internal note to a ticket.",
+    "- nango_zendesk_list_users: List Zendesk users (agents, admins, end-users).",
+    "- nango_zendesk_get_user: Get details of a single user by their ID.",
+    "",
+    "Use 'nango_zendesk_search_tickets' for flexible queries. Use 'nango_zendesk_get_ticket' before updating to inspect current state. Set public=False in add_comment for internal notes visible only to agents."
+  ],
+  "reference": [
+    "Use this tool to interact with Zendesk Helpdesk on behalf of the connected user. OAuth is handled by Nango. Available operations:",
+    "- nango_zendesk_search_tickets: Search tickets, users, and organizations using Zendesk search syntax (e.g. 'type:ticket status:open').",
+    "- nango_zendesk_list_tickets: List recent tickets with optional sorting by created_at, updated_at, priority, or status.",
+    "- nango_zendesk_get_ticket: Get full details of a single ticket by its ID.",
+    "- nango_zendesk_create_ticket: Create a new support ticket with subject, description, priority, type, tags, and optional requester email.",
+    "- nango_zendesk_update_ticket: Update a ticket's subject, status, priority, tags, or assignee.",
+    "- nango_zendesk_delete_ticket: Permanently delete a ticket by its ID.",
+    "- nango_zendesk_add_comment: Add a public reply or internal note to a ticket.",
+    "- nango_zendesk_list_users: List Zendesk users (agents, admins, end-users).",
+    "- nango_zendesk_get_user: Get details of a single user by their ID.",
+    "",
+    "Use 'nango_zendesk_search_tickets' for flexible queries. Use 'nango_zendesk_get_ticket' before updating to inspect current state. Set public=False in add_comment for internal notes visible only to agents."
+  ],
+  "recipes": []
+}

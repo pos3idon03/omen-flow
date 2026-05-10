@@ -1,0 +1,20 @@
+FROM python:3.12-slim
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl \
+    wget \
+    jq \
+    bash \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN pip install --no-cache-dir pandas openpyxl XlsxWriter
+
+RUN useradd -m -s /bin/bash -u 1000 sandbox
+
+RUN mkdir -p /workspace && chown sandbox:sandbox /workspace
+
+USER sandbox
+WORKDIR /workspace
+
+CMD ["sleep", "infinity"]

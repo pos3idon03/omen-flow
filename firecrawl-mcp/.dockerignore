@@ -1,0 +1,5 @@
+# Image installs firecrawl-mcp from npm only; shrink build context.
+*
+!Dockerfile
+!start.sh
+!mcp-auth-proxy.js

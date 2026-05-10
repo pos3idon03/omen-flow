@@ -1,0 +1,221 @@
+import { useState, useRef, useCallback, KeyboardEvent, useEffect } from 'react';
+import { Send, Square, Loader2, Paperclip, X, Check, AlertCircle } from 'lucide-react';
+import { useChatStore } from '../../stores/chatStore';
+import AttachmentBar, { classifyFile, TYPE_ICONS } from '../shared/AttachmentBar';
+import VoiceRecorder from '../shared/VoiceRecorder';
+import { uploadAttachment } from '../../api/chat';
+import type { Attachment } from '../../types/execution';
+
+type UploadStatus = 'uploading' | 'uploaded' | 'error';
+
+interface PendingFile {
+  file: File;
+  status: UploadStatus;
+  attachment?: Attachment;
+  abortController?: AbortController;
+}
+
+interface ChatInputProps {
+  disabled?: boolean;
+}
+
+export default function ChatInput({ disabled = false }: ChatInputProps) {
+  const [text, setText] = useState('');
+  const [pendingFiles, setPendingFiles] = useState<PendingFile[]>([]);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  const running = useChatStore((s) => s.running);
+  const sendMessage = useChatStore((s) => s.sendMessage);
+  const stopExecution = useChatStore((s) => s.stopExecution);
+
+  const hasAttachments = pendingFiles.length > 0;
+  const allUploaded = pendingFiles.every((p) => p.status === 'uploaded');
+  const anyUploading = pendingFiles.some((p) => p.status === 'uploading');
+  const hasContent = text.trim().length > 0 || hasAttachments;
+  const busy = running || disabled;
+  const canSend = hasContent && !busy && !anyUploading;
+
+  const uploadFile = useCallback(async (file: File, index: number) => {
+    try {
+      const res = await uploadAttachment(file);
+      setPendingFiles((prev) =>
+        prev.map((p, i) =>
+          i === index ? { ...p, status: 'uploaded' as const, attachment: res.attachment } : p,
+        ),
+      );
+    } catch {
+      setPendingFiles((prev) =>
+        prev.map((p, i) => (i === index ? { ...p, status: 'error' as const } : p)),
+      );
+    }
+  }, []);
+
+  const handleAddFiles = useCallback(
+    (newFiles: File[]) => {
+      const startIdx = pendingFiles.length;
+      const entries: PendingFile[] = newFiles.map((f) => ({
+        file: f,
+        status: 'uploading' as const,
+      }));
+      setPendingFiles((prev) => [...prev, ...entries]);
+      newFiles.forEach((file, i) => uploadFile(file, startIdx + i));
+    },
+    [pendingFiles.length, uploadFile],
+  );
+
+  useEffect(() => {
+    pendingFiles.forEach((p, i) => {
+      if (p.status === 'uploading' && !p.attachment && !p.abortController) {
+        // Already triggered by handleAddFiles; no additional effect needed
+      }
+    });
+  }, [pendingFiles]);
+
+  const handleRemoveFile = useCallback((index: number) => {
+    setPendingFiles((prev) => prev.filter((_, i) => i !== index));
+  }, []);
+
+  const handleVoiceRecorded = useCallback(
+    (file: File) => {
+      handleAddFiles([file]);
+    },
+    [handleAddFiles],
+  );
+
+  const handleSend = useCallback(() => {
+    if (!canSend) return;
+    const trimmed = text.trim();
+    if (!trimmed && pendingFiles.length === 0) return;
+
+    const uploadedAttachments = pendingFiles
+      .filter((p) => p.status === 'uploaded' && p.attachment)
+      .map((p) => p.attachment!);
+
+    sendMessage(trimmed, undefined, {
+      preUploadedAttachments: uploadedAttachments.length > 0 ? uploadedAttachments : undefined,
+    });
+    setText('');
+    setPendingFiles([]);
+
+    setTimeout(() => textareaRef.current?.focus(), 0);
+  }, [canSend, text, pendingFiles, sendMessage]);
+
+  const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      handleSend();
+    }
+  };
+
+  const handleTextareaInput = () => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+  };
+
+  const StatusIcon = ({ status }: { status: UploadStatus }) => {
+    if (status === 'uploading') return <Loader2 size={10} className="animate-spin text-spotify-green shrink-0" />;
+    if (status === 'uploaded') return <Check size={10} className="text-spotify-green shrink-0" />;
+    return <AlertCircle size={10} className="text-spotify-red shrink-0" />;
+  };
+
+  return (
+    <div className="px-4 pb-4 pt-2 bg-spotify-black">
+      <div className="rounded-2xl border border-spotify-gray bg-spotify-darkgray shadow-lg px-4 py-3">
+        {hasAttachments && (
+          <div className="mb-3 space-y-2">
+            <div className="flex flex-wrap gap-2">
+              {pendingFiles.map((pending, idx) => {
+                const kind = classifyFile(pending.file);
+                const Icon = TYPE_ICONS[kind] || Paperclip;
+                return (
+                  <div
+                    key={`${pending.file.name}-${idx}`}
+                    className={`flex items-center gap-1.5 rounded-full px-3 py-1
+                      text-xs max-w-[200px] ${
+                        pending.status === 'error'
+                          ? 'bg-red-500/10 text-red-400 border border-red-500/20'
+                          : 'bg-spotify-gray text-spotify-silver'
+                      }`}
+                  >
+                    <Icon size={12} className="shrink-0" />
+                    <span className="truncate">{pending.file.name}</span>
+                    <StatusIcon status={pending.status} />
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleRemoveFile(idx);
+                      }}
+                      className="ml-auto hover:text-spotify-white transition-colors"
+                    >
+                      <X size={12} />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        <textarea
+          ref={textareaRef}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onInput={handleTextareaInput}
+          onKeyDown={handleKeyDown}
+          placeholder={disabled ? "Select a job position to start chatting..." : "Type a message..."}
+          rows={1}
+          disabled={busy}
+          className="w-full resize-none min-h-[40px] max-h-[160px] py-2 px-1
+            bg-transparent text-spotify-white placeholder-spotify-lightgray
+            focus:outline-none text-sm"
+        />
+
+        <div className="flex items-center justify-between pt-1">
+          <div className="flex items-center gap-1">
+            <AttachmentBar
+              files={pendingFiles.map((p) => p.file)}
+              onAdd={handleAddFiles}
+              onRemove={handleRemoveFile}
+              disabled={busy}
+              hideFiles
+            />
+          </div>
+
+          <div className="flex items-center gap-1">
+            <VoiceRecorder onRecorded={handleVoiceRecorded} disabled={busy} />
+
+            {running ? (
+              <button
+                onClick={stopExecution}
+                className="shrink-0 w-9 h-9 flex items-center justify-center rounded-full
+                  bg-spotify-red text-white hover:brightness-110
+                  active:scale-95 transition-all duration-150"
+              >
+                <Square size={16} />
+              </button>
+            ) : (hasContent && (
+              <button
+                onClick={handleSend}
+                disabled={!canSend}
+                className="shrink-0 w-9 h-9 flex items-center justify-center rounded-full
+                  bg-spotify-green text-white
+                  hover:bg-spotify-green-light active:scale-95
+                  disabled:opacity-50 disabled:pointer-events-none
+                  transition-opacity duration-200"
+              >
+                {anyUploading ? (
+                  <Loader2 size={16} className="animate-spin" />
+                ) : (
+                  <Send size={16} />
+                )}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

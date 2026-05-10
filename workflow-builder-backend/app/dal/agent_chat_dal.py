@@ -1,0 +1,82 @@
+"""Data access layer for standalone agent chat history."""
+
+import uuid
+from typing import Any, Optional
+
+from app.dal.database import db_manager
+from app.utils.logger import get_logger
+
+logger = get_logger(__name__)
+
+TABLE = "agent_chat_history"
+
+
+async def save_message(
+    agent_id: str,
+    thread_id: str,
+    role: str,
+    content: str,
+    tool_calls: list[Any] | None = None,
+    attachments: list[Any] | None = None,
+) -> dict[str, Any]:
+    row = {
+        "id": str(uuid.uuid4()),
+        "agent_id": agent_id,
+        "thread_id": thread_id,
+        "role": role,
+        "content": content,
+        "tool_calls": tool_calls or [],
+        "attachments": attachments or [],
+    }
+    result = db_manager.table(TABLE).insert(row).execute()
+    return result.data[0]
+
+
+async def get_thread_messages(
+    agent_id: str,
+    thread_id: str,
+) -> list[dict[str, Any]]:
+    result = (
+        db_manager.table(TABLE)
+        .select("*")
+        .eq("agent_id", agent_id)
+        .eq("thread_id", thread_id)
+        .order("created_at", desc=False)
+        .execute()
+    )
+    return result.data
+
+
+async def list_threads(agent_id: str) -> list[dict[str, Any]]:
+    """Return all messages grouped by thread, newest thread first."""
+    result = (
+        db_manager.table(TABLE)
+        .select("thread_id, created_at, content, role")
+        .eq("agent_id", agent_id)
+        .order("created_at", desc=True)
+        .execute()
+    )
+    seen: set[str] = set()
+    threads: list[dict[str, Any]] = []
+    for row in result.data:
+        tid = row["thread_id"]
+        if tid not in seen:
+            seen.add(tid)
+            threads.append({
+                "thread_id": tid,
+                "last_message": row["content"][:120],
+                "last_role": row["role"],
+                "last_at": row["created_at"],
+            })
+    return threads
+
+
+async def delete_thread(agent_id: str, thread_id: str) -> int:
+    result = (
+        db_manager.table(TABLE)
+        .delete()
+        .eq("agent_id", agent_id)
+        .eq("thread_id", thread_id)
+        .execute()
+    )
+    return len(result.data)

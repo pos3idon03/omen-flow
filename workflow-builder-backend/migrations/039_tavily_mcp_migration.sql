@@ -1,0 +1,16 @@
+-- Migrate Tavily tool from langchain (native SDK) to MCP (remote server).
+UPDATE public.tools
+SET tool_type    = 'mcp',
+    url          = 'https://mcp.tavily.com/mcp/',
+    auth_method  = 'bearer',
+    name         = 'Tavily Web Intelligence',
+    description  = 'Use for real-time web search, news, deep research, website crawling, and technical documentation extraction using Tavily AI. Trigger when the user asks for current events, specific URLs, or deep technical data.',
+    instructions = E'## AVAILABLE TOOLS & SCHEMAS\n\n### 1. tavily_search\nUse for: Quick facts, current news, and general web queries.\n- `query` (string, required): The search terms.\n- `search_depth` (string): "basic" or "advanced".\n- `topic` (string): "general", "news", or "finance".\n- `max_results` (integer): Number of results (1-20).\n- `time_range` (string): "day", "week", "month", "year".\n\n### 2. tavily_extract\nUse for: Getting full page content from specific known URLs.\n- `urls` (array of strings, required): The list of target URLs.\n- `format` (string): "markdown" (default) or "text".\n\n### 3. tavily_crawl\nUse for: Deep dives into a specific domain or site structure.\n- `url` (string, required): The starting point.\n- `max_depth` (integer): 1-5 levels deep.\n- `instructions` (string): Specific goal for the crawler.\n\n### 4. tavily_research\nUse for: Complex topics requiring a synthesized, multi-source report.\n- `input` (string, required): The research objective.\n- `model` (string): "mini", "pro", or "auto".\n\n### 5. tavily_skill\nUse for: Searching coding libraries or API documentation.\n- `query` (string, required): The technical question.\n- `library` (string): The specific tech stack (e.g., "LangChain", "Stripe").\n\n## AGENT BEST PRACTICES\n- **Precision:** When the user provides a URL, prefer `tavily_extract`.\n- **Current Events:** For news happening today/this week, always set `topic: "news"` and `search_depth: "advanced"`.\n- **Research:** Use `tavily_research` for "Write a report on..." or "Compare X vs Y" prompts. It is optimized for high-quality, long-form synthesis.\n- **Formatting:** Always request `markdown` format for extractions to preserve headers and tables.\n- **Rate Limiting:** `tavily_research` is powerful but limited to 20 requests per minute. Use it for complex tasks, not simple searches.\n- **Source Attribution:** Always provide citations and direct URLs for the information retrieved to ensure transparency.\n- **Iterative Research:** If the initial search is too broad, refine the query based on the first set of results.\n\n## EXAMPLES\n- **Search:** `tavily_search(query="current price of Bitcoin", topic="finance")`\n- **Extract:** `tavily_extract(urls=["https://example.com/api-docs"])`\n- **Research:** `tavily_research(input="The impact of AI on the 2026 job market")`'
+WHERE source_tool = 'tavily_search';
+
+-- Remove any duplicate/stale Tavily tool rows that are not the canonical
+-- builtin (source_tool = 'tavily_search'). This covers manually-created
+-- duplicates or leftover rows from earlier naming schemes.
+DELETE FROM public.tools
+WHERE name ILIKE '%tavily%'
+  AND (source_tool IS NULL OR source_tool IS DISTINCT FROM 'tavily_search');

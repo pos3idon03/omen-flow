@@ -1,0 +1,37 @@
+{
+  "name": "Google Calendar",
+  "source_tool": "nango_google_calendar_toolkit",
+  "summary": "Interact with Google Calendar via Nango-managed OAuth. Create, list, search, update, and delete calendar events.",
+  "description": "Interact with Google Calendar via Nango-managed OAuth. Create, list, search, update, and delete calendar events. OAuth tokens are managed by Nango — no separate authorization step required.",
+  "tool_type": "nango",
+  "transport": "http",
+  "instructions": [
+    "Use this tool to manage Google Calendar on behalf of the connected user. OAuth is handled by Nango. Available operations:",
+    "- nango_gcal_list_calendars: List all calendars accessible to the user.",
+    "- nango_gcal_list_events: List events with optional time range and search query.",
+    "- nango_gcal_get_event: Get full details of a specific event by ID.",
+    "- nango_gcal_create_event: Create a new event with summary, start/end datetime, timezone, location, description, and attendees.",
+    "- nango_gcal_update_event: Update an existing event's properties by event ID.",
+    "- nango_gcal_delete_event: Delete an event by ID.",
+    "- nango_gcal_search_events: Search events by free-text query within a date range.",
+    "- nango_gcal_get_timezone: Get the IANA timezone configured for a calendar (e.g. 'Europe/Athens'). Useful before creating events to ensure correct timezone.",
+    "- nango_gcal_get_current_datetime: Get the current date and time in UTC along with the user's calendar timezone.",
+    "",
+    "Datetime format: RFC3339, e.g. '2026-04-15T10:00:00+03:00' or '2026-04-15T07:00:00Z'. Always use nango_gcal_get_current_datetime first to determine the current time before creating or searching events."
+  ],
+  "reference": [
+    "Use this tool to manage Google Calendar on behalf of the connected user. OAuth is handled by Nango. Available operations:",
+    "- nango_gcal_list_calendars: List all calendars accessible to the user.",
+    "- nango_gcal_list_events: List events with optional time range and search query.",
+    "- nango_gcal_get_event: Get full details of a specific event by ID.",
+    "- nango_gcal_create_event: Create a new event with summary, start/end datetime, timezone, location, description, and attendees.",
+    "- nango_gcal_update_event: Update an existing event's properties by event ID.",
+    "- nango_gcal_delete_event: Delete an event by ID.",
+    "- nango_gcal_search_events: Search events by free-text query within a date range.",
+    "- nango_gcal_get_timezone: Get the IANA timezone configured for a calendar (e.g. 'Europe/Athens'). Useful before creating events to ensure correct timezone.",
+    "- nango_gcal_get_current_datetime: Get the current date and time in UTC along with the user's calendar timezone.",
+    "",
+    "Datetime format: RFC3339, e.g. '2026-04-15T10:00:00+03:00' or '2026-04-15T07:00:00Z'. Always use nango_gcal_get_current_datetime first to determine the current time before creating or searching events."
+  ],
+  "recipes": []
+}

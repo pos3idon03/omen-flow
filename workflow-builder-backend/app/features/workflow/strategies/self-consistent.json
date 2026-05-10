@@ -1,0 +1,5 @@
+{
+  "name": "self-consistent",
+  "description": "Self-Consistency — generate multiple reasoning paths and take the consensus answer.",
+  "prompt": "Generate three different reasoning paths to solve the problem. For each path, arrive at an answer. Then select the most consistent answer across all paths as the final answer in the required format."
+}

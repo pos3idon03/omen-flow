@@ -1,0 +1,270 @@
+"""SSE streaming for the LLM Compare feature.
+
+Accepts a single LLM config ID + user message, initialises the chat model,
+and streams the response token-by-token as SSE events.  Supports optional
+prompt library resolution, multimodal attachments, and a ReAct tool-calling
+loop.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any, AsyncIterator
+
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+
+from app.dal import llm_dal, prompt_dal
+from app.features.workflow.llm_provider import init_chat_llm_from_db
+from app.models.prompt import Prompt
+from app.utils.errors import LLMConfigNotFoundError
+from app.utils.llm_compat.shared import has_tool_calls as _has_tool_calls
+from app.utils.logger import get_logger
+
+logger = get_logger(__name__)
+
+MAX_TOOL_ROUNDS = 10
+
+
+def _sse_event(data: dict[str, Any]) -> str:
+    return f"data: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+# ---------------------------------------------------------------------------
+# Prompt resolution
+# ---------------------------------------------------------------------------
+
+async def _resolve_system_prompt(
+    system_prompt: str | None,
+    prompt_id: str | None,
+) -> str | None:
+    """Return the effective system prompt.
+
+    If *system_prompt* is explicitly provided it wins.  Otherwise, when a
+    *prompt_id* is given the matching library row is fetched and its sections
+    are merged via ``Prompt.construct_prompt()``.
+    """
+    if system_prompt:
+        return system_prompt
+    if not prompt_id:
+        return None
+
+    row = await prompt_dal.get_prompt(prompt_id)
+    if not row:
+        logger.warning("Prompt %s not found; proceeding without system prompt", prompt_id)
+        return None
+
+    p = Prompt(**{k: row.get(k, "") for k in (
+        "name", "description", "role", "context", "task",
+        "constraints", "structure", "examples",
+    )})
+    merged = p.construct_prompt()
+    return merged if merged else None
+
+
+# ---------------------------------------------------------------------------
+# Multimodal message builder (mirrors agent_tester._build_human_message)
+# ---------------------------------------------------------------------------
+
+def _build_human_message(
+    message: str,
+    attachments: list[dict[str, Any]] | None = None,
+) -> HumanMessage:
+    """Construct a plain or multimodal HumanMessage."""
+    if not attachments:
+        return HumanMessage(content=message)
+
+    text_parts: list[str] = [message]
+    image_blocks: list[dict[str, Any]] = []
+
+    for att in attachments:
+        file_type = att.get("file_type", "")
+        name = att.get("original_name", "file")
+
+        if file_type == "image":
+            url = att.get("image_url") or att.get("file_url", "")
+            if url:
+                image_blocks.append({
+                    "type": "image_url",
+                    "image_url": {"url": url, "detail": "high"},
+                })
+            ocr_text = att.get("extracted_text", "")
+            if ocr_text:
+                text_parts.append(f"\n[OCR text extracted from {name}]:\n{ocr_text}")
+        elif file_type == "voice":
+            transcript = att.get("extracted_text", "")
+            if transcript:
+                text_parts.append(f"\n[Voice message transcription from {name}]:\n{transcript}")
+        elif file_type == "excel":
+            content = att.get("extracted_text", "")
+            if content:
+                text_parts.append(f"\n[Excel file content – {name}]:\n{content}")
+        elif file_type == "powerpoint":
+            extracted = att.get("extracted_text", "")
+            if extracted:
+                text_parts.append(f"\n[PowerPoint content – {name}]:\n{extracted}")
+        elif file_type == "pdf":
+            pdf_text = att.get("extracted_text", "")
+            if pdf_text:
+                text_parts.append(f"\n[PDF content – {name}]:\n{pdf_text}")
+        elif file_type == "document":
+            doc_text = att.get("extracted_text", "")
+            if doc_text:
+                text_parts.append(f"\n[Word document content – {name}]:\n{doc_text}")
+
+    combined_text = "\n".join(text_parts)
+
+    if not image_blocks:
+        return HumanMessage(content=combined_text)
+
+    content: list[dict[str, Any]] = [{"type": "text", "text": combined_text}]
+    content.extend(image_blocks)
+    return HumanMessage(content=content)
+
+
+# ---------------------------------------------------------------------------
+# Tool loading helpers
+# ---------------------------------------------------------------------------
+
+async def _load_tools(tool_ids: list[str]) -> tuple[list[Any], dict[str, Any]]:
+    """Load tools by their IDs and return ``(tool_list, tool_map)``.
+
+    Uses the same resolution pipeline as the agent factory.
+    """
+    from app.features.tools.tool_manager import (
+        get_tools_and_instructions_for_node,
+        flatten_tools,
+    )
+
+    raw_tools, _instructions, _meta, _name_map, _failed = (
+        await get_tools_and_instructions_for_node(tool_ids)
+    )
+    tools = flatten_tools(raw_tools)
+
+    tool_map: dict[str, Any] = {}
+    for t in tools:
+        name = getattr(t, "name", None)
+        if name:
+            tool_map[name] = t
+
+    return tools, tool_map
+
+
+async def _execute_tool_calls_simple(
+    tool_calls: list[dict[str, Any]],
+    tool_map: dict[str, Any],
+) -> list[Any]:
+    """Execute tool calls and return ToolMessage results."""
+    from app.graph.nodes.agent_node.tool_execution import execute_tool_calls
+
+    return await execute_tool_calls(
+        tool_calls,
+        tool_map,
+        "llm_compare",
+    )
+
+
+# ---------------------------------------------------------------------------
+# Main streaming generator
+# ---------------------------------------------------------------------------
+
+async def stream_llm_compare(
+    llm_config_id: str,
+    message: str,
+    system_prompt: str | None = None,
+    prompt_id: str | None = None,
+    attachments: list[dict[str, Any]] | None = None,
+    tool_ids: list[str] | None = None,
+) -> AsyncIterator[str]:
+    """Stream an LLM response for a single config as SSE events.
+
+    Yields:
+        ``{"type": "token", "content": "..."}`` for each chunk,
+        ``{"type": "tool_call", "name": "...", "args": {...}}`` on tool invocations,
+        ``{"type": "tool_result", "name": "...", "content": "..."}`` after tool execution,
+        ``{"type": "done"}`` when the response is complete, or
+        ``{"type": "error", "message": "..."}`` on failure.
+    """
+    try:
+        row = await llm_dal.get_llm_config(llm_config_id)
+        if not row:
+            raise LLMConfigNotFoundError(llm_config_id)
+
+        effective_prompt = await _resolve_system_prompt(system_prompt, prompt_id)
+
+        llm = init_chat_llm_from_db(row)
+
+        tools: list[Any] = []
+        tool_map: dict[str, Any] = {}
+        if tool_ids:
+            tools, tool_map = await _load_tools(tool_ids)
+            if tools:
+                llm = llm.bind_tools(tools)
+
+        messages: list[Any] = []
+        if effective_prompt:
+            messages.append(SystemMessage(content=effective_prompt))
+        messages.append(_build_human_message(message, attachments))
+
+        if not tool_map:
+            async for chunk in llm.astream(messages):
+                content = (
+                    chunk.content
+                    if isinstance(chunk.content, str)
+                    else str(chunk.content)
+                )
+                if content:
+                    yield _sse_event({"type": "token", "content": content})
+        else:
+            rounds = 0
+            while rounds < MAX_TOOL_ROUNDS:
+                rounds += 1
+                response: AIMessage = await llm.ainvoke(messages)
+
+                text = response.content
+                if isinstance(text, str) and text:
+                    yield _sse_event({"type": "token", "content": text})
+                elif isinstance(text, list):
+                    for block in text:
+                        if isinstance(block, str) and block:
+                            yield _sse_event({"type": "token", "content": block})
+                        elif isinstance(block, dict) and block.get("type") == "text":
+                            t = block.get("text", "")
+                            if t:
+                                yield _sse_event({"type": "token", "content": t})
+
+                if not _has_tool_calls(response):
+                    break
+
+                for tc in response.tool_calls:
+                    yield _sse_event({
+                        "type": "tool_call",
+                        "name": tc.get("name", ""),
+                        "args": tc.get("args", {}),
+                    })
+
+                messages.append(response)
+                tool_results = await _execute_tool_calls_simple(
+                    response.tool_calls, tool_map,
+                )
+                for tr in tool_results:
+                    yield _sse_event({
+                        "type": "tool_result",
+                        "name": getattr(tr, "name", ""),
+                        "content": (
+                            tr.content
+                            if isinstance(tr.content, str)
+                            else str(tr.content)
+                        ),
+                    })
+                    messages.append(tr)
+
+    except Exception as exc:
+        logger.error(
+            "LLM compare stream failed for config %s: %s",
+            llm_config_id,
+            exc,
+            exc_info=True,
+        )
+        yield _sse_event({"type": "error", "message": str(exc)})
+
+    yield _sse_event({"type": "done"})

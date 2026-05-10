@@ -1,0 +1,41 @@
+{
+  "name": "Notion",
+  "source_tool": "nango_notion_toolkit",
+  "summary": "Interact with Notion to search pages and databases, manage pages and their content, query and update databases, and list...",
+  "description": "Interact with Notion to search pages and databases, manage pages and their content, query and update databases, and list workspace users. OAuth is handled by Nango.",
+  "tool_type": "nango",
+  "transport": "http",
+  "instructions": [
+    "Use this tool to interact with Notion on behalf of the connected user. OAuth is handled by Nango. Available operations:",
+    "- nango_notion_search: Search pages and databases by title. Optionally filter by 'page' or 'database'.",
+    "- nango_notion_create_page: Create a new page as a child of a page or database (for databases, the page becomes a new row).",
+    "- nango_notion_retrieve_page: Retrieve a page's properties and metadata by its ID.",
+    "- nango_notion_update_page: Update a page's properties, icon, or cover image.",
+    "- nango_notion_archive_page: Archive (move to trash) a page by its ID.",
+    "- nango_notion_query_database: Query a database with optional filter and sort conditions. Returns matching rows with pagination.",
+    "- nango_notion_create_database_row: Add a new row to a database. Use nango_notion_retrieve_database first to discover the schema.",
+    "- nango_notion_retrieve_database: Retrieve a database's schema including all properties (columns) and their types.",
+    "- nango_notion_retrieve_block_children: Retrieve the content blocks (paragraphs, headings, lists, etc.) of a page or block.",
+    "- nango_notion_append_block_children: Append content blocks to a page or block (max 100 blocks per call).",
+    "- nango_notion_list_users: List all workspace users (people and bots).",
+    "",
+    "Use 'nango_notion_search' to find pages and databases. Use 'nango_notion_retrieve_database' before creating rows to discover available columns. Page and database IDs are UUIDs (with or without dashes)."
+  ],
+  "reference": [
+    "Use this tool to interact with Notion on behalf of the connected user. OAuth is handled by Nango. Available operations:",
+    "- nango_notion_search: Search pages and databases by title. Optionally filter by 'page' or 'database'.",
+    "- nango_notion_create_page: Create a new page as a child of a page or database (for databases, the page becomes a new row).",
+    "- nango_notion_retrieve_page: Retrieve a page's properties and metadata by its ID.",
+    "- nango_notion_update_page: Update a page's properties, icon, or cover image.",
+    "- nango_notion_archive_page: Archive (move to trash) a page by its ID.",
+    "- nango_notion_query_database: Query a database with optional filter and sort conditions. Returns matching rows with pagination.",
+    "- nango_notion_create_database_row: Add a new row to a database. Use nango_notion_retrieve_database first to discover the schema.",
+    "- nango_notion_retrieve_database: Retrieve a database's schema including all properties (columns) and their types.",
+    "- nango_notion_retrieve_block_children: Retrieve the content blocks (paragraphs, headings, lists, etc.) of a page or block.",
+    "- nango_notion_append_block_children: Append content blocks to a page or block (max 100 blocks per call).",
+    "- nango_notion_list_users: List all workspace users (people and bots).",
+    "",
+    "Use 'nango_notion_search' to find pages and databases. Use 'nango_notion_retrieve_database' before creating rows to discover available columns. Page and database IDs are UUIDs (with or without dashes)."
+  ],
+  "recipes": []
+}

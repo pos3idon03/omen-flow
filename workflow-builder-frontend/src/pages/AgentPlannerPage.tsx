@@ -1,0 +1,139 @@
+import { useCallback, useMemo, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { ArrowLeft } from 'lucide-react';
+import TopBar from '../components/layout/TopBar';
+import Button from '../components/shared/Button';
+import AgentConfigTabs from '../components/agents/AgentConfigTabs';
+import AgentPlannerChatPanel from '../components/agents/AgentPlannerChatPanel';
+import AgentPlannerSidebar from '../components/agents/AgentPlannerSidebar';
+import { useUIStore } from '../stores/uiStore';
+import * as agentApi from '../api/agents';
+import { getDefaultConfig } from '../utils/nodeDefaults';
+
+interface PlannerLocationState {
+  initialIntent?: string;
+  initialName?: string;
+  initialDescription?: string;
+}
+
+export default function AgentPlannerPage() {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const addToast = useUIStore((s) => s.addToast);
+  const state = (location.state || {}) as PlannerLocationState;
+
+  const [name, setName] = useState(state.initialName || '');
+  const [description, setDescription] = useState(state.initialDescription || '');
+  const [config, setConfig] = useState<Record<string, unknown>>(getDefaultConfig('agent'));
+  const [departmentId, setDepartmentId] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [splitPercent, setSplitPercent] = useState(66);
+  const [dragging, setDragging] = useState(false);
+  const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
+  const [sidebarRefreshKey, setSidebarRefreshKey] = useState(0);
+
+  const plannerIntent = useMemo(() => state.initialIntent || '', [state.initialIntent]);
+
+  const handleSave = useCallback(async () => {
+    if (!name.trim()) {
+      addToast('Agent name is required', 'error');
+      return;
+    }
+    setSaving(true);
+    try {
+      const created = await agentApi.createAgent({
+        name: name.trim(),
+        description: description.trim(),
+        config,
+      });
+      addToast('Agent created', 'success');
+      navigate(`/agents/${created.id}`);
+    } catch (err) {
+      addToast((err as Error).message, 'error');
+    } finally {
+      setSaving(false);
+    }
+  }, [addToast, config, description, name, navigate]);
+
+  const handleMouseDown = useCallback((e: React.MouseEvent) => {
+    e.preventDefault();
+    setDragging(true);
+  }, []);
+
+  const handleMouseMove = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    if (!dragging) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const pct = ((e.clientY - rect.top) / rect.height) * 100;
+    setSplitPercent(Math.min(85, Math.max(30, pct)));
+  }, [dragging]);
+
+  const handleMouseUp = useCallback(() => {
+    if (dragging) setDragging(false);
+  }, [dragging]);
+
+  const handleNewChat = useCallback(() => {
+    setActiveConversationId(null);
+  }, []);
+
+  const handleSelectConversation = useCallback((id: string) => {
+    setActiveConversationId(id);
+  }, []);
+
+  const handleConversationCreated = useCallback((id: string) => {
+    setActiveConversationId(id);
+    setSidebarRefreshKey((k) => k + 1);
+  }, []);
+
+  return (
+    <>
+      <TopBar title="Agent Planner">
+        <Button variant="ghost" size="sm" onClick={() => navigate('/agents')}>
+          <ArrowLeft size={14} /> Back to Agents
+        </Button>
+      </TopBar>
+
+      <div className="flex-1 flex overflow-hidden">
+        <AgentPlannerSidebar
+          activeConversationId={activeConversationId}
+          onSelect={handleSelectConversation}
+          onNewChat={handleNewChat}
+          refreshKey={sidebarRefreshKey}
+        />
+
+        <div
+          className="flex-1 flex flex-col overflow-hidden"
+          onMouseMove={handleMouseMove}
+          onMouseUp={handleMouseUp}
+          style={{ userSelect: dragging ? 'none' : 'auto' }}
+        >
+          <div className="overflow-y-auto p-6" style={{ height: `${splitPercent}%` }}>
+            <AgentConfigTabs
+              name={name}
+              description={description}
+              config={config}
+              onNameChange={setName}
+              onDescriptionChange={setDescription}
+              onConfigChange={setConfig}
+              onSave={handleSave}
+              saving={saving}
+            />
+          </div>
+
+          <div
+            onMouseDown={handleMouseDown}
+            className={`h-2 flex items-center justify-center cursor-row-resize shrink-0 transition-colors
+              ${dragging ? 'bg-spotify-green/30' : 'bg-spotify-gray hover:bg-spotify-gray/80'}`}
+          />
+
+          <div className="overflow-hidden p-4 pt-2" style={{ height: `${100 - splitPercent}%` }}>
+            <AgentPlannerChatPanel
+              initialIntent={!activeConversationId ? plannerIntent : undefined}
+              conversationId={activeConversationId}
+              onConversationCreated={handleConversationCreated}
+            />
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}

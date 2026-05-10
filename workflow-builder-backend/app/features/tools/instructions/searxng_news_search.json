@@ -1,0 +1,25 @@
+{
+  "name": "SearxNG News Search",
+  "source_tool": "searxng_news_search",
+  "summary": "Search recent news articles and current events across Google News, Bing News, and other news aggregators.",
+  "description": "Search recent news articles and current events across Google News, Bing News, and other news aggregators. Returns headlines, summaries, publication dates, and source URLs.",
+  "tool_type": "langchain",
+  "transport": "http",
+  "instructions": [
+    "Use this tool to search for recent news articles and current events.",
+    "Provide a news query as input — can be a topic, event, person, or organization.",
+    "Results come from news-specific engines: Google News, Bing News, and DuckDuckGo.",
+    "Each result includes the headline, snippet, publication date when available, and a direct source URL.",
+    "For time-sensitive queries, include date references in your query (e.g. 'AI regulation 2026' or 'latest developments in quantum computing').",
+    "You MUST preserve ALL source URLs from the results. Include each URL as an inline Markdown link [Title](url) next to the relevant information, or list them in a Sources section. NEVER omit or summarize away the URLs."
+  ],
+  "reference": [
+    "Use this tool to search for recent news articles and current events.",
+    "Provide a news query as input — can be a topic, event, person, or organization.",
+    "Results come from news-specific engines: Google News, Bing News, and DuckDuckGo.",
+    "Each result includes the headline, snippet, publication date when available, and a direct source URL.",
+    "For time-sensitive queries, include date references in your query (e.g. 'AI regulation 2026' or 'latest developments in quantum computing').",
+    "You MUST preserve ALL source URLs from the results. Include each URL as an inline Markdown link [Title](url) next to the relevant information, or list them in a Sources section. NEVER omit or summarize away the URLs."
+  ],
+  "recipes": []
+}

@@ -1,0 +1,56 @@
+"""LLM vendor pricing management endpoints."""
+
+from fastapi import APIRouter, HTTPException, Response, status
+
+from app.dtos.llm_vendor_dto import (
+    CreateLLMVendorRequest,
+    LLMVendorResponse,
+    UpdateLLMVendorRequest,
+)
+from app.features.llm_vendor import vendor_manager
+from app.utils.errors import WorkflowBuilderError
+
+router = APIRouter()
+
+
+@router.post("/vendors", response_model=LLMVendorResponse, status_code=status.HTTP_201_CREATED)
+async def create_llm_vendor(request: CreateLLMVendorRequest):
+    """Create a vendor pricing entry for token cost tracking."""
+    try:
+        return await vendor_manager.create_vendor(request)
+    except WorkflowBuilderError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+
+
+@router.get("/vendors", response_model=list[LLMVendorResponse])
+async def list_llm_vendors():
+    """List all LLM vendor pricing entries."""
+    return await vendor_manager.list_vendors()
+
+
+@router.get("/vendors/{vendor_id}", response_model=LLMVendorResponse)
+async def get_llm_vendor(vendor_id: str):
+    """Return a single vendor pricing entry."""
+    try:
+        return await vendor_manager.get_vendor(vendor_id)
+    except WorkflowBuilderError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+
+
+@router.put("/vendors/{vendor_id}", response_model=LLMVendorResponse)
+async def update_llm_vendor(vendor_id: str, request: UpdateLLMVendorRequest):
+    """Update vendor pricing for a model."""
+    try:
+        return await vendor_manager.update_vendor(vendor_id, request)
+    except WorkflowBuilderError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+
+
+@router.delete("/vendors/{vendor_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_llm_vendor(vendor_id: str):
+    """Delete a vendor pricing entry."""
+    try:
+        await vendor_manager.delete_vendor(vendor_id)
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+    except WorkflowBuilderError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)

@@ -1,0 +1,169 @@
+"""Environment configuration helpers with type-safe parsing."""
+
+import os
+from typing import Any
+
+
+def get_env(key: str, default: str = "") -> str:
+    return os.getenv(key, default)
+
+
+def get_env_float(key: str, default: float) -> float:
+    raw = os.getenv(key)
+    if raw is None:
+        return default
+    try:
+        return float(raw)
+    except ValueError:
+        return default
+
+
+def get_env_int(key: str, default: int) -> int:
+    raw = os.getenv(key)
+    if raw is None:
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        return default
+
+
+def get_env_bool(key: str, default: bool = False) -> bool:
+    raw = os.getenv(key)
+    if raw is None:
+        return default
+    return raw.strip().lower() in ("true", "1", "yes")
+
+
+def get_checkpoint_connect_timeout() -> int:
+    """Connection timeout in seconds for checkpoint/memory DB. Default 15; set CHECKPOINT_CONNECT_TIMEOUT to override."""
+    return max(5, get_env_int("CHECKPOINT_CONNECT_TIMEOUT", 15))
+
+
+def get_llm_config() -> dict[str, Any]:
+    """LLM configuration from environment variables."""
+    return {
+        "model": get_env("LLM_MODEL", "gemini/gemini-2.5-flash"),
+        "temperature": get_env_float("LLM_TEMPERATURE", 0.0),
+        "model_kwargs": {
+            "top_p": get_env_float("LLM_TOP_P", 1.0),
+            "max_tokens": get_env_int("LLM_MAX_TOKENS", 16384),
+        },
+    }
+
+
+async def get_system_llm_config_with_fallback() -> dict[str, Any]:
+    """Try system settings DB first, then fall back to env-based config.
+
+    Intended for non-workflow services that need an LLM config
+    (routing agent fallback, planner, etc.).
+    """
+    try:
+        from app.features.settings.settings_manager import get_system_llm_config
+        return await get_system_llm_config("primary")
+    except Exception:
+        return get_llm_config()
+
+
+def get_llm_call_timeout() -> int:
+    """Per-LLM-invocation timeout in seconds. Default 300; set LLM_CALL_TIMEOUT to override."""
+    return max(30, get_env_int("LLM_CALL_TIMEOUT", 300))
+
+
+def get_tool_timeout() -> int:
+    """Per-tool execution timeout in seconds. Default 60; set TOOL_TIMEOUT to override."""
+    return max(5, get_env_int("TOOL_TIMEOUT", 60))
+
+
+def get_max_tool_result_chars() -> int:
+    """Maximum characters for a single tool result. Default 50000; set MAX_TOOL_RESULT_CHARS to override."""
+    return max(1000, get_env_int("MAX_TOOL_RESULT_CHARS", 50_000))
+
+
+def get_playwright_action_max_retries() -> int:
+    """Retries for Playwright action tools. Default 1; set PLAYWRIGHT_ACTION_MAX_RETRIES to override."""
+    return max(0, get_env_int("PLAYWRIGHT_ACTION_MAX_RETRIES", 1))
+
+
+def get_playwright_stabilize_wait_ms() -> int:
+    """Stabilization wait (ms) before Playwright action retries. Default 750."""
+    return max(0, get_env_int("PLAYWRIGHT_STABILIZE_WAIT_MS", 750))
+
+
+def get_playwright_escalate_to_vision_after() -> int:
+    """Optional threshold for suggesting vision fallback. 0 disables."""
+    return max(0, get_env_int("PLAYWRIGHT_ESCALATE_TO_VISION_AFTER", 0))
+
+
+def get_download_file_wait_retries() -> int:
+    """Retries when the shared-volume file is not yet visible. Default 3."""
+    return max(0, get_env_int("DOWNLOAD_FILE_WAIT_RETRIES", 3))
+
+
+def get_download_file_wait_base_seconds() -> float:
+    """Base backoff (seconds) between file-wait retries. Default 1.0."""
+    return max(0.1, get_env_float("DOWNLOAD_FILE_WAIT_BASE_SECONDS", 1.0))
+
+
+def get_code_exec_config() -> dict[str, Any]:
+    """Default code-execution configuration from environment variables."""
+    return {
+        "language": get_env("CODE_EXEC_LANGUAGE", "python"),
+        "timeout_seconds": get_env_int("CODE_EXEC_DEFAULT_TIMEOUT", 30),
+        "max_executions": get_env_int("CODE_EXEC_MAX_EXECUTIONS", 5),
+        "allowed_packages": [
+            p.strip()
+            for p in get_env("CODE_EXEC_ALLOWED_PACKAGES", "").split(",")
+            if p.strip()
+        ],
+    }
+
+
+def get_shared_files_dir() -> str:
+    """Absolute path to the shared-files volume inside the container.
+
+    Every MCP that needs file exchange mounts the same Docker volume at its
+    own internal path.  This returns the *backend's* mount point so callers
+    never hardcode the path themselves.
+    """
+    return get_env("SHARED_FILES_DIR", "/app/data/shared")
+
+
+def get_markitdown_shared_dir() -> str:
+    """Path where the MarkItDown MCP container mounts the shared-files volume.
+
+    Used to build file URIs that the MarkItDown MCP can resolve when the
+    agent needs to convert a template file at runtime.
+    """
+    return get_env("MARKITDOWN_SHARED_DIR", "/workdir")
+
+
+def get_pii_guard_config() -> dict[str, Any]:
+    """PII guardrail configuration from environment variables."""
+    from app.models.pii import PIIGuardConfig, PIIStrategy, PIIType
+
+    enabled = get_env_bool("PII_GUARD_ENABLED", False)
+    strategy_raw = get_env("PII_GUARD_STRATEGY", "redact").lower()
+    try:
+        strategy = PIIStrategy(strategy_raw)
+    except ValueError:
+        strategy = PIIStrategy.REDACT
+
+    types_raw = get_env("PII_GUARD_TYPES", "email,credit_card,phone,ssn,ip,api_key")
+    pii_types: list[PIIType] = []
+    for t in types_raw.split(","):
+        t = t.strip()
+        try:
+            pii_types.append(PIIType(t))
+        except ValueError:
+            pass
+    if not pii_types:
+        pii_types = list(PIIType)
+
+    return PIIGuardConfig(
+        enabled=enabled,
+        strategy=strategy,
+        pii_types=pii_types,
+        apply_to_input=get_env_bool("PII_GUARD_INPUT", True),
+        apply_to_output=get_env_bool("PII_GUARD_OUTPUT", False),
+    ).model_dump()

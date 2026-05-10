@@ -1,0 +1,41 @@
+{
+  "name": "GitLab",
+  "source_tool": "nango_gitlab_toolkit",
+  "summary": "Interact with GitLab to list projects, manage issues and merge requests, search code, browse branches, and read file con...",
+  "description": "Interact with GitLab to list projects, manage issues and merge requests, search code, browse branches, and read file contents. OAuth is handled by Nango.",
+  "tool_type": "nango",
+  "transport": "http",
+  "instructions": [
+    "Use this tool to manage GitLab projects, issues, and merge requests on behalf of the connected user. OAuth is handled by Nango. Available operations:",
+    "- nango_gitlab_list_projects: List projects the authenticated user is a member of",
+    "- nango_gitlab_get_project: Get details of a specific project by ID or path",
+    "- nango_gitlab_search_code: Search code within a project repository",
+    "- nango_gitlab_list_issues: List issues in a project, filtered by state (opened, closed, all)",
+    "- nango_gitlab_create_issue: Create a new issue with title, description, labels, and assignees",
+    "- nango_gitlab_get_issue: Get details of a specific issue by its internal ID (iid)",
+    "- nango_gitlab_list_merge_requests: List merge requests in a project, filtered by state (opened, closed, merged, all)",
+    "- nango_gitlab_get_merge_request: Get details of a specific merge request by its internal ID",
+    "- nango_gitlab_create_mr_note: Add a comment (note) to a merge request",
+    "- nango_gitlab_list_branches: List branches in a project repository",
+    "- nango_gitlab_get_file: Get contents of a file from a project repository",
+    "",
+    "For project identification, use the numeric project ID or the URL-encoded path (e.g. 'group%2Fproject'). Issues and merge requests use the internal iid (the number shown in the GitLab UI). Use pagination parameters (per_page, page) for list operations."
+  ],
+  "reference": [
+    "Use this tool to manage GitLab projects, issues, and merge requests on behalf of the connected user. OAuth is handled by Nango. Available operations:",
+    "- nango_gitlab_list_projects: List projects the authenticated user is a member of",
+    "- nango_gitlab_get_project: Get details of a specific project by ID or path",
+    "- nango_gitlab_search_code: Search code within a project repository",
+    "- nango_gitlab_list_issues: List issues in a project, filtered by state (opened, closed, all)",
+    "- nango_gitlab_create_issue: Create a new issue with title, description, labels, and assignees",
+    "- nango_gitlab_get_issue: Get details of a specific issue by its internal ID (iid)",
+    "- nango_gitlab_list_merge_requests: List merge requests in a project, filtered by state (opened, closed, merged, all)",
+    "- nango_gitlab_get_merge_request: Get details of a specific merge request by its internal ID",
+    "- nango_gitlab_create_mr_note: Add a comment (note) to a merge request",
+    "- nango_gitlab_list_branches: List branches in a project repository",
+    "- nango_gitlab_get_file: Get contents of a file from a project repository",
+    "",
+    "For project identification, use the numeric project ID or the URL-encoded path (e.g. 'group%2Fproject'). Issues and merge requests use the internal iid (the number shown in the GitLab UI). Use pagination parameters (per_page, page) for list operations."
+  ],
+  "recipes": []
+}

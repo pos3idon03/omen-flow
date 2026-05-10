@@ -1,0 +1,15 @@
+{
+  "name": "Google Maps",
+  "source_tool": "google_maps",
+  "summary": "Ground responses with location data from Google Maps.",
+  "description": "Ground responses with location data from Google Maps. Provides accurate, geographically specific responses for place-related queries. Gemini-native tool — requires a Gemini model.",
+  "tool_type": "library",
+  "transport": "http",
+  "instructions": [
+    "This tool is automatically used by the Gemini model to ground its responses with Google Maps location data. It enables location-aware answers including nearby places, directions, and business information."
+  ],
+  "reference": [
+    "This tool is automatically used by the Gemini model to ground its responses with Google Maps location data. It enables location-aware answers including nearby places, directions, and business information."
+  ],
+  "recipes": []
+}

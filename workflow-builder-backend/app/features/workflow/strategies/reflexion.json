@@ -1,0 +1,5 @@
+{
+  "name": "reflexion",
+  "description": "Reflexion — answer concisely, critique briefly, then provide a refined answer.",
+  "prompt": "Answer the question concisely. Then critique your reasoning briefly in 1-2 sentences. Finally, provide a refined answer incorporating the critique in the required format."
+}

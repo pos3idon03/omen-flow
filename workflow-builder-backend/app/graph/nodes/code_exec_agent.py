@@ -1,0 +1,233 @@
+"""Code Executor agent mode.
+
+The LLM generates code, the system executes it in an isolated sandbox,
+feeds execution results back, and the LLM iterates until it produces a
+final text answer or the execution budget is exhausted.
+
+Execution flow:
+
+1. **Prompt** -- the LLM is instructed to write Python code inside fenced
+   code blocks when computation is needed, or reply with plain text for the
+   final answer.
+2. **Extract** -- fenced ``python`` code blocks are parsed from the
+   response.
+3. **Execute** -- extracted code runs in a sandbox container and the output
+   (stdout, stderr, exit code) is fed back as conversation context.
+4. **Iterate** -- steps 1-3 repeat until the LLM responds without code
+   blocks or ``max_executions`` is reached.
+5. **Synthesize** -- if the budget is exhausted, one final LLM call
+   summarises all execution results into a coherent answer.
+
+The public entry point is :func:`run_code_exec`.  It returns the same
+``(new_messages, status, pending_guard)`` tuple that the other execution
+modes use.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+
+from app.features.tools.code_executor import CodeExecutor, CodeExecResult
+from app.utils.logger import get_logger
+
+logger = get_logger(__name__)
+
+_CODE_BLOCK_RE = re.compile(
+    r"```(?:python|py)\s*\n(.*?)```",
+    re.DOTALL,
+)
+
+_CODE_EXEC_SYSTEM_ADDENDUM = """\
+
+## Code Execution Environment
+
+You have access to a sandboxed Python execution environment. When you need \
+to perform calculations, data analysis, or any programmatic task:
+
+1. Write your code inside a fenced Python code block (```python ... ```).
+2. The system will execute the code and show you stdout, stderr, and the exit code.
+3. Based on the results you can write more code or provide your final answer.
+
+When you are ready to give your final answer, respond with plain text \
+(no code blocks). Only include code blocks when you want the system to \
+execute something.
+
+Rules:
+- Always use print() to output results you want to see.
+- You may write to and read from /workspace/ for intermediate files.
+- Each code block is executed as a standalone script; define all needed \
+  variables in each block.
+"""
+
+
+def _extract_code_blocks(text: str) -> str:
+    """Extract and concatenate all fenced Python code blocks from *text*."""
+    blocks = _CODE_BLOCK_RE.findall(text)
+    return "\n\n".join(block.strip() for block in blocks)
+
+
+def _format_exec_feedback(result: CodeExecResult, exec_num: int) -> str:
+    """Format sandbox execution results into a human-readable feedback string."""
+    parts: list[str] = [f"[Code Execution #{exec_num}]"]
+
+    if result.stdout.strip():
+        parts.append(f"stdout:\n{result.stdout.strip()}")
+    if result.stderr.strip():
+        parts.append(f"stderr:\n{result.stderr.strip()}")
+
+    parts.append(f"exit_code: {result.exit_code}")
+
+    if result.timed_out:
+        parts.append("(execution timed out)")
+
+    return "\n\n".join(parts)
+
+
+async def run_code_exec(
+    *,
+    messages: list[Any],
+    system_prompt: str,
+    llm: Any,
+    node_name: str,
+    code_exec_config: dict[str, Any],
+) -> tuple[list[Any], str, list[dict[str, Any]]]:
+    """Run the Code Executor loop.
+
+    Returns ``(new_messages, status, pending_guard)`` so the caller can
+    build the final state update dict.  ``pending_guard`` is always empty
+    for code-exec mode (no tool-call guard mechanism).
+    """
+    language = code_exec_config.get("language", "python")
+    timeout_seconds = code_exec_config.get("timeout_seconds", 30)
+    max_executions = code_exec_config.get("max_executions", 5)
+    allowed_packages: list[str] = code_exec_config.get("allowed_packages", [])
+
+    effective_prompt = (
+        f"{system_prompt}\n{_CODE_EXEC_SYSTEM_ADDENDUM}"
+        if system_prompt
+        else _CODE_EXEC_SYSTEM_ADDENDUM.lstrip()
+    )
+
+    executor = CodeExecutor()
+    try:
+        await executor.setup(allowed_packages=allowed_packages or None)
+    except Exception as exc:
+        logger.error("Agent '%s': sandbox setup failed: %s", node_name, exc, exc_info=True)
+        err = AIMessage(content=f"Code execution environment setup failed: {str(exc)[:300]}")
+        return [err], "failure:sandbox_setup", []
+
+    all_new_messages: list[Any] = []
+    exec_count = 0
+
+    try:
+        conversation: list[Any] = [SystemMessage(content=effective_prompt)]
+        conversation.extend(
+            m for m in messages if not isinstance(m, SystemMessage)
+        )
+
+        for iteration in range(max_executions + 1):
+            logger.info(
+                "Agent '%s': code_exec iteration %d/%d",
+                node_name, iteration + 1, max_executions,
+            )
+
+            try:
+                response = await llm.ainvoke(conversation)
+                content = (
+                    response.content
+                    if isinstance(response.content, str)
+                    else str(response.content)
+                )
+            except Exception as exc:
+                logger.error(
+                    "Agent '%s': LLM call failed in code_exec iteration %d: %s",
+                    node_name, iteration + 1, exc, exc_info=True,
+                )
+                err_msg = AIMessage(
+                    content=f"LLM call failed during code execution: {str(exc)[:200]}",
+                )
+                all_new_messages.append(err_msg)
+                return all_new_messages, f"failure:llm_error", []
+
+            ai_msg = AIMessage(content=content)
+            all_new_messages.append(ai_msg)
+            conversation.append(ai_msg)
+
+            code = _extract_code_blocks(content)
+            if not code:
+                logger.info("Agent '%s': no code blocks found — treating as final answer", node_name)
+                break
+
+            if exec_count >= max_executions:
+                logger.info(
+                    "Agent '%s': max executions (%d) reached, forcing synthesis",
+                    node_name, max_executions,
+                )
+                synth_msgs = await _synthesize_results(
+                    conversation=conversation, llm=llm,
+                )
+                all_new_messages.extend(synth_msgs)
+                break
+
+            exec_count += 1
+            try:
+                result = await executor.execute_code(
+                    code, language=language, timeout=timeout_seconds,
+                )
+            except Exception as exc:
+                logger.error(
+                    "Agent '%s': sandbox execution failed: %s",
+                    node_name, exc, exc_info=True,
+                )
+                feedback_text = (
+                    f"[Code Execution #{exec_count}]\n\n"
+                    f"Execution error: {str(exc)[:300]}\n\n"
+                    f"You may try a different approach or provide your final answer in plain text."
+                )
+                feedback = HumanMessage(content=feedback_text)
+                all_new_messages.append(feedback)
+                conversation.append(feedback)
+                continue
+
+            feedback_text = _format_exec_feedback(result, exec_count)
+            feedback = HumanMessage(content=feedback_text)
+            all_new_messages.append(feedback)
+            conversation.append(feedback)
+
+    finally:
+        try:
+            await executor.cleanup()
+        except Exception as exc:
+            logger.warning("Agent '%s': sandbox cleanup failed: %s", node_name, exc)
+
+    return all_new_messages, "success", []
+
+
+async def _synthesize_results(
+    *,
+    conversation: list[Any],
+    llm: Any,
+) -> list[Any]:
+    """Final LLM call to produce a coherent answer from all execution results."""
+    instruction = HumanMessage(
+        content=(
+            "You have reached the maximum number of code executions. "
+            "Based on all the code you wrote and the execution results above, "
+            "provide your final, complete answer in plain text. "
+            "Do NOT include any code blocks."
+        ),
+    )
+    synth_context = list(conversation) + [instruction]
+
+    try:
+        response = await llm.ainvoke(synth_context)
+        return [instruction, response]
+    except Exception as exc:
+        logger.error("Code exec synthesis failed: %s", exc, exc_info=True)
+        return [
+            instruction,
+            AIMessage(content=f"Code execution synthesis failed: {str(exc)[:200]}"),
+        ]

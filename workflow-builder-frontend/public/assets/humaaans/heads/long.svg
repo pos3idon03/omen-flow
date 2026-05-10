@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 90">
+  <!-- Long flowing hair -->
+  <path d="M24 35 Q24 12 50 10 Q76 12 76 35 L78 70 Q78 78 70 78 L68 55 L65 78 Q58 80 50 80 Q42 80 35 78 L32 55 L30 78 Q22 78 22 70 Z" fill="#DAA520"/>
+  <!-- Face -->
+  <ellipse cx="50" cy="48" rx="22" ry="26" fill="#FDDCB5"/>
+  <!-- Ears (behind hair) -->
+  <ellipse cx="29" cy="50" rx="4" ry="6" fill="#F0CCA0"/>
+  <ellipse cx="71" cy="50" rx="4" ry="6" fill="#F0CCA0"/>
+  <!-- Eyes -->
+  <ellipse cx="42" cy="46" rx="3" ry="3.5" fill="#1a1a2e"/>
+  <ellipse cx="58" cy="46" rx="3" ry="3.5" fill="#1a1a2e"/>
+  <circle cx="43" cy="45" r="1" fill="#fff"/>
+  <circle cx="59" cy="45" r="1" fill="#fff"/>
+  <!-- Eyelashes -->
+  <path d="M39 43 L38 41" stroke="#1a1a2e" stroke-width="0.8"/>
+  <path d="M61 43 L62 41" stroke="#1a1a2e" stroke-width="0.8"/>
+  <!-- Mouth -->
+  <path d="M44 58 Q50 63 56 58" fill="none" stroke="#D4956A" stroke-width="1.5" stroke-linecap="round"/>
+  <!-- Neck -->
+  <rect x="43" y="72" width="14" height="18" rx="4" fill="#FDDCB5"/>
+</svg>

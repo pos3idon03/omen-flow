@@ -1,0 +1,62 @@
+import { create } from 'zustand';
+import type { WorkflowSummary, WorkflowDetail } from '../types/workflow';
+import * as workflowApi from '../api/workflows';
+
+interface WorkflowStore {
+  workflows: WorkflowSummary[];
+  currentWorkflow: WorkflowDetail | null;
+  loading: boolean;
+  error: string | null;
+
+  fetchWorkflows: () => Promise<void>;
+  fetchWorkflow: (id: string) => Promise<void>;
+  createWorkflow: (name: string, description: string) => Promise<WorkflowSummary>;
+  updateWorkflow: (id: string, name: string, description: string) => Promise<void>;
+  deleteWorkflow: (id: string) => Promise<void>;
+  clearCurrent: () => void;
+}
+
+export const useWorkflowStore = create<WorkflowStore>((set, get) => ({
+  workflows: [],
+  currentWorkflow: null,
+  loading: false,
+  error: null,
+
+  fetchWorkflows: async () => {
+    set({ loading: true, error: null });
+    try {
+      const workflows = await workflowApi.listWorkflows();
+      set({ workflows, loading: false });
+    } catch (err) {
+      set({ error: (err as Error).message, loading: false });
+    }
+  },
+
+  fetchWorkflow: async (id: string) => {
+    set({ loading: true, error: null });
+    try {
+      const workflow = await workflowApi.getWorkflow(id);
+      set({ currentWorkflow: workflow, loading: false });
+    } catch (err) {
+      set({ error: (err as Error).message, loading: false });
+    }
+  },
+
+  createWorkflow: async (name: string, description: string) => {
+    const result = await workflowApi.createWorkflow({ name, description });
+    set({ workflows: [...get().workflows, result] });
+    return result;
+  },
+
+  updateWorkflow: async (id: string, name: string, description: string) => {
+    await workflowApi.updateWorkflow(id, { name, description });
+    await get().fetchWorkflows();
+  },
+
+  deleteWorkflow: async (id: string) => {
+    await workflowApi.deleteWorkflow(id);
+    set({ workflows: get().workflows.filter((w) => w.id !== id) });
+  },
+
+  clearCurrent: () => set({ currentWorkflow: null }),
+}));

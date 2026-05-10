@@ -1,0 +1,228 @@
+"""Queue manager: validates rate limits and backpressure then enqueues jobs."""
+
+from typing import Any
+
+from app.features.queue import backpressure, rate_limiter
+from app.features.queue.redis_pool import redis_manager
+from app.utils.errors import BackpressureError, RateLimitExceededError
+from app.utils.logger import get_logger
+
+logger = get_logger(__name__)
+
+
+async def enqueue_workflow_trigger(
+    channel_id: str,
+    channel_type: str,
+    message: str,
+    sender_info: dict[str, Any],
+    event_payload: dict[str, Any],
+    *,
+    attachments: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Enqueue a routed-trigger job after passing rate-limit and backpressure."""
+    if not await rate_limiter.check_rate_limit(channel_id):
+        raise RateLimitExceededError(channel_id)
+
+    if await backpressure.is_overloaded():
+        raise BackpressureError()
+
+    pool = redis_manager.arq_pool
+    job = await pool.enqueue_job(
+        "run_routed_trigger",
+        channel_id,
+        channel_type,
+        message,
+        sender_info,
+        event_payload,
+        attachments,
+    )
+    logger.info("Enqueued routed trigger: job=%s channel=%s type=%s", job.job_id, channel_id, channel_type)
+    return {"job_id": job.job_id, "channel_id": channel_id}
+
+
+async def enqueue_legacy_trigger(
+    workflow_id: str,
+    service: str,
+    event_payload: dict[str, Any],
+    *,
+    attachments: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Enqueue a legacy per-workflow trigger job."""
+    if await backpressure.is_overloaded():
+        raise BackpressureError()
+
+    pool = redis_manager.arq_pool
+    job = await pool.enqueue_job(
+        "run_legacy_trigger",
+        workflow_id,
+        service,
+        event_payload,
+        attachments,
+    )
+    logger.info("Enqueued legacy trigger: job=%s workflow=%s service=%s", job.job_id, workflow_id, service)
+    return {"job_id": job.job_id, "workflow_id": workflow_id}
+
+
+async def enqueue_user_workflow(
+    run_id: str,
+    workflow_id: str,
+    message: str,
+    thread_id: str | None = None,
+    attachments: list[dict[str, Any]] | None = None,
+    user_id: str | None = None,
+) -> dict[str, Any]:
+    """Enqueue a user-initiated workflow execution."""
+    if await backpressure.is_overloaded():
+        raise BackpressureError()
+
+    pool = redis_manager.arq_pool
+    job = await pool.enqueue_job(
+        "run_user_workflow",
+        run_id,
+        workflow_id,
+        message,
+        thread_id,
+        attachments,
+        user_id,
+    )
+    logger.info("Enqueued user workflow: job=%s run=%s workflow=%s", job.job_id, run_id, workflow_id)
+    return {"job_id": job.job_id, "run_id": run_id}
+
+
+async def enqueue_user_resume(
+    run_id: str,
+    workflow_id: str,
+    thread_id: str,
+    human_input: str,
+    attachments: list[dict[str, Any]] | None = None,
+    user_id: str | None = None,
+) -> dict[str, Any]:
+    """Enqueue a user-initiated workflow resume."""
+    if await backpressure.is_overloaded():
+        raise BackpressureError()
+
+    pool = redis_manager.arq_pool
+    job = await pool.enqueue_job(
+        "run_user_resume",
+        run_id,
+        workflow_id,
+        thread_id,
+        human_input,
+        attachments,
+        user_id,
+    )
+    logger.info("Enqueued user resume: job=%s run=%s thread=%s", job.job_id, run_id, thread_id)
+    return {"job_id": job.job_id, "run_id": run_id}
+
+
+async def enqueue_rag_extraction(store_id: str) -> dict[str, Any]:
+    """Enqueue a RAG extraction job for the given store."""
+    if await backpressure.is_overloaded():
+        raise BackpressureError()
+
+    pool = redis_manager.arq_pool
+    job = await pool.enqueue_job("run_rag_extraction", store_id)
+    logger.info("Enqueued RAG extraction: job=%s store=%s", job.job_id, store_id)
+    return {"job_id": job.job_id, "store_id": store_id}
+
+
+async def enqueue_deep_agent_execute(
+    run_id: str,
+    plan: dict[str, Any],
+    conversation_id: str,
+    user_id: str,
+    original_intent: str = "",
+    origin: str | None = None,
+) -> dict[str, Any]:
+    """Enqueue a deep-agent plan execution on the worker."""
+    if await backpressure.is_overloaded():
+        raise BackpressureError()
+
+    pool = redis_manager.arq_pool
+    job = await pool.enqueue_job(
+        "run_deep_agent_execute",
+        run_id,
+        plan,
+        conversation_id,
+        user_id,
+        original_intent,
+        origin,
+    )
+    logger.info(
+        "Enqueued deep agent execute: job=%s run=%s conversation=%s",
+        job.job_id, run_id, conversation_id,
+    )
+    return {"job_id": job.job_id, "run_id": run_id}
+
+
+async def enqueue_deep_agent_resume(
+    run_id: str,
+    plan: dict[str, Any],
+    conversation_id: str,
+    user_id: str,
+    original_intent: str,
+    resume_from_step: int,
+    user_answer: str,
+    prior_context: str = "",
+    origin: str | None = None,
+) -> dict[str, Any]:
+    """Enqueue a deep-agent plan resume on the worker."""
+    if await backpressure.is_overloaded():
+        raise BackpressureError()
+
+    pool = redis_manager.arq_pool
+    job = await pool.enqueue_job(
+        "run_deep_agent_resume",
+        run_id,
+        plan,
+        conversation_id,
+        user_id,
+        original_intent,
+        resume_from_step,
+        user_answer,
+        prior_context,
+        origin,
+    )
+    logger.info(
+        "Enqueued deep agent resume: job=%s run=%s conversation=%s",
+        job.job_id, run_id, conversation_id,
+    )
+    return {"job_id": job.job_id, "run_id": run_id}
+
+
+async def enqueue_memory_extraction(
+    workflow_id: str,
+    thread_id: str,
+    node_outputs: list[dict[str, Any]],
+    user_message: str = "",
+) -> dict[str, Any]:
+    """Enqueue a memory extraction job for a completed workflow run."""
+    pool = redis_manager.arq_pool
+    job = await pool.enqueue_job(
+        "run_memory_extraction", workflow_id, thread_id, node_outputs, user_message,
+    )
+    logger.info("Enqueued memory extraction: job=%s workflow=%s", job.job_id, workflow_id)
+    return {"job_id": job.job_id, "workflow_id": workflow_id}
+
+
+async def enqueue_memory_consolidation(
+    workflow_id: str,
+    org_id: str,
+) -> dict[str, Any]:
+    """Enqueue a memory consolidation job for a workflow."""
+    pool = redis_manager.arq_pool
+    job = await pool.enqueue_job(
+        "run_memory_consolidation", workflow_id, org_id,
+    )
+    logger.info("Enqueued memory consolidation: job=%s workflow=%s", job.job_id, workflow_id)
+    return {"job_id": job.job_id, "workflow_id": workflow_id}
+
+
+async def get_queue_stats() -> dict[str, Any]:
+    """Aggregate stats for the monitoring endpoint."""
+    bp_stats = await backpressure.get_backpressure_stats()
+    return {
+        "queue_depth": bp_stats["queue_depth"],
+        "backpressure_threshold": bp_stats["threshold"],
+        "is_overloaded": bp_stats["is_overloaded"],
+    }

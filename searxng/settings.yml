@@ -1,0 +1,106 @@
+use_default_settings:
+  engines:
+    keep_only:
+      - google
+      - google scholar
+      - google news
+      - google images
+      - bing
+      - bing news
+      - bing images
+      - duckduckgo
+      - duckduckgo images
+      - arxiv
+      - pubmed
+      - semantic scholar
+      - crossref
+      - reddit
+      - stackexchange
+      - wikipedia
+
+search:
+  formats:
+    - html
+    - json
+
+server:
+  secret_key: "searxng-secret-change-in-prod"
+  limiter: false
+
+engines:
+  # --- Science / Academic ---
+  - name: google scholar
+    engine: google_scholar
+    shortcut: gsc
+    disabled: false
+
+  - name: arxiv
+    engine: arxiv
+    shortcut: arx
+    disabled: false
+    timeout: 15.0
+
+  - name: pubmed
+    engine: pubmed
+    shortcut: pm
+    disabled: false
+
+  - name: semantic scholar
+    engine: semantic_scholar
+    shortcut: se
+    disabled: false
+
+  - name: crossref
+    engine: crossref
+    shortcut: cr
+    disabled: false
+
+  # --- News ---
+  - name: google news
+    engine: google_news
+    shortcut: gn
+    disabled: false
+
+  - name: bing news
+    engine: bing_news
+    shortcut: bin
+    disabled: false
+
+  - name: duckduckgo
+    engine: duckduckgo
+    shortcut: ddg
+    disabled: false
+
+  # --- Discussions / Q&A ---
+  - name: reddit
+    engine: reddit
+    shortcut: re
+    disabled: false
+
+  - name: stackexchange
+    engine: stackexchange
+    shortcut: st
+    disabled: false
+
+  # --- Images ---
+  - name: google images
+    engine: google_images
+    shortcut: goi
+    disabled: false
+
+  - name: bing images
+    engine: bing_images
+    shortcut: bii
+    disabled: false
+
+  - name: duckduckgo images
+    engine: duckduckgo_extra
+    shortcut: ddi
+    disabled: false
+    ddg_category: images
+
+  # --- Knowledge / Computation ---
+  - name: wikipedia
+    engine: wikipedia
+    shortcut: wp
+    disabled: false

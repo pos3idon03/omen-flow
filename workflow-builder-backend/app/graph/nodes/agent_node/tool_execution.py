@@ -1,0 +1,461 @@
+"""Tool execution, guard lookup/data, and failure escalation."""
+
+import asyncio
+import time
+from datetime import UTC, datetime
+from typing import Any
+
+from langchain_core.messages import ToolMessage
+
+from app.features.governance.audit_logger import record_policy_decision, record_tool_invocation
+from app.features.governance.governance_service import evaluate_action as _governance_eval
+from app.features.observability import activity_manager
+from app.utils.email_formatter import prepare_email_tool_args
+from app.utils.logger import get_logger
+from app.utils.tool_classifier import is_write_tool
+
+from .schema_utils import GuardApprovalRequired, get_required_params
+
+logger = get_logger(__name__)
+
+_PERMANENT_TOOL_FAILURE_THRESHOLD = 3
+_PLAYWRIGHT_ACTION_TOOLS = frozenset({
+    "playwright_browser_click",
+    "playwright_browser_type",
+    "playwright_browser_hover",
+    "playwright_browser_select_option",
+    "playwright_browser_press_key",
+    "playwright_browser_drag",
+    "playwright_browser_file_upload",
+    "playwright_browser_fill_form",
+})
+_PLAYWRIGHT_RETRIABLE_CATEGORIES = frozenset({
+    "browser_error",
+    "browser_stale_ref",
+    "browser_not_actionable",
+    "browser_navigation_race",
+    "timeout",
+    "network_error",
+    "server_error",
+})
+
+
+def _is_playwright_action_tool(tool_name: str) -> bool:
+    return tool_name in _PLAYWRIGHT_ACTION_TOOLS
+
+
+def build_guard_lookup(
+    skill_approval_configs: dict[str, dict[str, Any]],
+    tool_name_to_skill_id: dict[str, str],
+) -> dict[str, dict[str, Any]]:
+    """Build a tool-name -> approval config lookup for guard mode.
+
+    Maps each tool name that belongs to a guarded skill to the approval
+    config so that ``execute_tool_calls`` can check per-call.
+    """
+    if not skill_approval_configs:
+        return {}
+
+    lookup: dict[str, dict[str, Any]] = {}
+    for tool_name, skill_id in tool_name_to_skill_id.items():
+        cfg = skill_approval_configs.get(skill_id)
+        if cfg and isinstance(cfg, dict) and cfg.get("enabled"):
+            lookup[tool_name] = cfg
+    return lookup
+
+
+def build_guard_data(
+    tool_name: str,
+    tool_args: dict[str, Any],
+    node_name: str,
+    guard_cfg: dict[str, Any],
+) -> dict[str, Any]:
+    """Build the guard-approval payload for a write tool action.
+
+    Instead of calling ``interrupt()`` directly (which gets swallowed in a
+    supervisor fan-out), the data is returned so the agent node can surface
+    it through the state.  The supervisor then calls ``interrupt()`` at its
+    own level where it is guaranteed to pause the graph.
+    """
+    from app.features.approvals.approval_formatter import (
+        format_guard_metadata,
+        format_guard_title,
+        get_tool_display_name,
+    )
+
+    channel = guard_cfg.get("notification_channel") or "approvals_page"
+    channel_config: dict[str, str] = {}
+    if channel == "slack":
+        for key in ("slack_channel_id", "slack_tool_id"):
+            val = guard_cfg.get(key)
+            if val:
+                channel_config[key] = val
+
+    import uuid
+
+    display_name = get_tool_display_name(tool_name)
+    guard_data: dict[str, Any] = {
+        "guard_id": str(uuid.uuid4()),
+        "prompt": format_guard_title(node_name, tool_name),
+        "node": node_name,
+        "type": "guard",
+        "tool_name": tool_name,
+        "tool_args": {k: str(v)[:2000] for k, v in tool_args.items()},
+        "notification_channel": channel,
+        "agent_name": node_name,
+        "tool_display_name": display_name,
+        "approval_metadata": format_guard_metadata(node_name, tool_name, tool_args),
+        **channel_config,
+    }
+    op_role_id = guard_cfg.get("operational_role_id")
+    if op_role_id:
+        guard_data["operational_role_id"] = op_role_id
+    logger.info("Guard approval required for tool '%s' on agent '%s'", tool_name, node_name)
+    return guard_data
+
+
+def check_tool_failure_escalation(
+    tool_results: list[ToolMessage],
+    permanent_failure_counts: dict[str, int],
+    node_name: str,
+) -> dict[str, Any] | None:
+    """Check tool results for permanent failures and escalate if threshold reached.
+
+    Updates *permanent_failure_counts* in-place.  Returns interrupt data
+    for the first tool that exceeded ``_PERMANENT_TOOL_FAILURE_THRESHOLD``,
+    or ``None`` if no escalation is needed.
+    """
+    for msg in tool_results:
+        tool_name = getattr(msg, "name", "") or ""
+        extra = getattr(msg, "additional_kwargs", {}) or {}
+        if extra.get("is_permanent"):
+            permanent_failure_counts[tool_name] = permanent_failure_counts.get(tool_name, 0) + 1
+        else:
+            permanent_failure_counts.pop(tool_name, None)
+
+    for tool_name, count in permanent_failure_counts.items():
+        if count >= _PERMANENT_TOOL_FAILURE_THRESHOLD:
+            error_content = ""
+            for msg in tool_results:
+                if getattr(msg, "name", "") == tool_name:
+                    error_content = getattr(msg, "content", "")
+                    break
+            category = ""
+            for msg in tool_results:
+                extra = getattr(msg, "additional_kwargs", {}) or {}
+                if getattr(msg, "name", "") == tool_name and extra.get("error_category"):
+                    category = extra["error_category"]
+                    break
+            logger.warning(
+                "Agent '%s' tool '%s' hit permanent failure threshold (%d), requesting recovery",
+                node_name, tool_name, count,
+            )
+            return {
+                "prompt": (
+                    f"Tool '{tool_name}' has failed {count} times with a permanent error "
+                    f"({category or 'unknown'}). Please provide guidance: fix the issue, "
+                    f"skip this tool, or suggest an alternative approach.\n"
+                    f"Error: {error_content[:500]}"
+                ),
+                "node": node_name,
+                "type": "tool_failure",
+                "tool_name": tool_name,
+                "error_category": category,
+                "notification_channel": "approvals_page",
+            }
+    return None
+
+
+async def execute_single_tool(
+    call: dict[str, Any],
+    tool_map: dict[str, Any],
+    node_name: str,
+    activity_context: dict[str, Any] | None = None,
+    *,
+    tool_timeout: int | None = None,
+    max_tool_result_chars: int | None = None,
+    governed_identity: Any | None = None,
+) -> ToolMessage:
+    """Execute a single tool call with timeout and result validation."""
+    from app.utils.config import (
+        get_max_tool_result_chars,
+        get_playwright_action_max_retries,
+        get_playwright_stabilize_wait_ms,
+        get_tool_timeout,
+    )
+    from app.utils.tool_error_classifier import classify_tool_error
+
+    tool_name = call.get("name", "")
+    tool_args = call.get("args", {})
+    tool_call_id = call.get("id", "")
+    tool_timeout = tool_timeout if tool_timeout is not None else get_tool_timeout()
+    max_result_chars = max_tool_result_chars if max_tool_result_chars is not None else get_max_tool_result_chars()
+    is_playwright_action = _is_playwright_action_tool(tool_name)
+    max_retries = get_playwright_action_max_retries() if is_playwright_action else 0
+    stabilize_wait_seconds = get_playwright_stabilize_wait_ms() / 1000.0 if max_retries > 0 else 0.0
+
+    tool = tool_map.get(tool_name)
+    if tool is None:
+        logger.warning("Agent '%s' called unknown tool '%s'", node_name, tool_name)
+        return ToolMessage(
+            content=f"Error: tool '{tool_name}' not found.",
+            tool_call_id=tool_call_id,
+            name=tool_name,
+        )
+
+    schema = getattr(tool, "args_schema", None)
+    if schema and not tool_args:
+        required = get_required_params(schema)
+        if required:
+            logger.warning(
+                "Agent '%s' called tool '%s' with empty arguments; required: %s",
+                node_name, tool_name, required,
+            )
+            params_desc = ", ".join(
+                f"{name} ({info.get('type', 'string')}): {info.get('description', 'no description')}"
+                for name, info in required.items()
+            )
+            return ToolMessage(
+                content=(
+                    f"Error: tool '{tool_name}' was called with empty arguments. "
+                    f"You MUST provide ALL required parameters.\n"
+                    f"Required parameters:\n{params_desc}\n"
+                    f"Call the tool again with the correct arguments."
+                ),
+                tool_call_id=tool_call_id,
+                name=tool_name,
+            )
+
+    _gov_agent_id = node_name
+    if governed_identity is not None:
+        _gov_agent_id = getattr(governed_identity, "agent_id", node_name)
+        _caps = list(getattr(governed_identity, "capabilities", ()))
+        allowed, reason = await _governance_eval(
+            tool_name, tool_args, _gov_agent_id, capabilities=_caps,
+        )
+        await record_policy_decision(
+            tool_name, _gov_agent_id, allowed, reason,
+        )
+        if not allowed:
+            logger.warning(
+                "Governance DENIED tool '%s' for agent '%s': %s",
+                tool_name, node_name, reason,
+            )
+            return ToolMessage(
+                content=f"Error: tool '{tool_name}' denied by governance policy — {reason}",
+                tool_call_id=tool_call_id,
+                name=tool_name,
+            )
+
+    tool_started_at = datetime.now(UTC)
+    t0 = time.monotonic()
+    try:
+        logger.info("Agent '%s' executing tool '%s'", node_name, tool_name)
+        tool_args = prepare_email_tool_args(tool_name, tool_args)
+        if activity_context:
+            await activity_manager.log_event(
+                workflow_id=activity_context.get("workflow_id"),
+                workflow_name=activity_context.get("workflow_name", ""),
+                thread_id=activity_context.get("thread_id", ""),
+                source="tool",
+                event_type="tool_called",
+                actor_name=node_name,
+                node_name=activity_context.get("node_name", node_name),
+                node_type="agent",
+                started_at=tool_started_at,
+            )
+
+        attempt = 0
+        while True:
+            try:
+                result = await asyncio.wait_for(tool.ainvoke(tool_args), timeout=tool_timeout)
+                break
+            except Exception as exc:
+                err_info = classify_tool_error(exc)
+                should_retry = (
+                    is_playwright_action
+                    and attempt < max_retries
+                    and not bool(err_info.get("is_permanent", False))
+                    and str(err_info.get("category", "")) in _PLAYWRIGHT_RETRIABLE_CATEGORIES
+                )
+                if not should_retry:
+                    raise
+                attempt += 1
+                logger.warning(
+                    "Agent '%s' retrying Playwright tool '%s' after %s (attempt %d/%d)",
+                    node_name, tool_name, err_info.get("category", "unknown"), attempt, max_retries,
+                )
+                if stabilize_wait_seconds > 0:
+                    await asyncio.sleep(stabilize_wait_seconds)
+        elapsed = time.monotonic() - t0
+        content = result if isinstance(result, str) else str(result)
+
+        if not content.strip():
+            content = f"Tool '{tool_name}' returned empty result. Try different parameters or a different tool."
+        elif len(content) > max_result_chars:
+            content = content[:max_result_chars] + f"\n...[truncated from {len(content)} chars]"
+
+        if tool_name.startswith("playwright_"):
+            from app.utils.browser_result_compressor import compress_playwright_result
+            content = compress_playwright_result(content)
+
+        logger.info(
+            "Agent '%s' tool '%s' completed in %.1fs",
+            node_name, tool_name, elapsed,
+        )
+        from app.utils.tool_usage_memory import record_success as _record_tool_success
+        _record_tool_success(node_name, tool_name, tool_args)
+        await record_tool_invocation(
+            tool_name, tool_args, _gov_agent_id, "success",
+        )
+        if activity_context:
+            await activity_manager.log_event(
+                workflow_id=activity_context.get("workflow_id"),
+                workflow_name=activity_context.get("workflow_name", ""),
+                thread_id=activity_context.get("thread_id", ""),
+                source="tool",
+                event_type="tool_completed",
+                actor_name=node_name,
+                node_name=activity_context.get("node_name", node_name),
+                node_type="agent",
+                started_at=tool_started_at,
+                finished_at=datetime.now(UTC),
+            )
+        return ToolMessage(content=content, tool_call_id=tool_call_id, name=tool_name)
+
+    except asyncio.TimeoutError:
+        err_content = f"Error: tool '{tool_name}' timed out after {tool_timeout}s"
+        logger.error("Agent '%s' tool '%s' timed out after %ds", node_name, tool_name, tool_timeout)
+        if activity_context:
+            await activity_manager.log_event(
+                workflow_id=activity_context.get("workflow_id"),
+                workflow_name=activity_context.get("workflow_name", ""),
+                thread_id=activity_context.get("thread_id", ""),
+                source="tool",
+                event_type="tool_failed",
+                actor_name=node_name,
+                node_name=activity_context.get("node_name", node_name),
+                node_type="agent",
+                started_at=tool_started_at,
+                finished_at=datetime.now(UTC),
+            )
+        return ToolMessage(content=err_content, tool_call_id=tool_call_id, name=tool_name)
+
+    except Exception as e:
+        err_info = classify_tool_error(e)
+        err_content = f"Error executing '{tool_name}': {e}\n[{err_info['category']}] {err_info['retry_hint']}"
+        if is_playwright_action:
+            err_content += (
+                "\nPlaywright recovery: take a fresh snapshot, make sure the target is visible/actionable, "
+                "then retry with refs from the latest snapshot only."
+            )
+        logger.error("Agent '%s' tool '%s' failed: %s", node_name, tool_name, e)
+        if activity_context:
+            await activity_manager.log_event(
+                workflow_id=activity_context.get("workflow_id"),
+                workflow_name=activity_context.get("workflow_name", ""),
+                thread_id=activity_context.get("thread_id", ""),
+                source="tool",
+                event_type="tool_failed",
+                actor_name=node_name,
+                node_name=activity_context.get("node_name", node_name),
+                node_type="agent",
+                started_at=tool_started_at,
+                finished_at=datetime.now(UTC),
+            )
+        return ToolMessage(
+            content=err_content,
+            tool_call_id=tool_call_id,
+            name=tool_name,
+            additional_kwargs={
+                "error_category": err_info["category"],
+                "is_permanent": bool(err_info.get("is_permanent", False)),
+            },
+        )
+
+
+async def execute_tool_calls(
+    tool_calls: list[dict[str, Any]],
+    tool_map: dict[str, Any],
+    node_name: str,
+    *,
+    guard_configs: dict[str, dict[str, Any]] | None = None,
+    approved_tools: set[str] | None = None,
+    activity_context: dict[str, Any] | None = None,
+    tool_timeout: int | None = None,
+    max_tool_result_chars: int | None = None,
+    parallel_tool_calls: bool = True,
+    governed_identity: Any | None = None,
+) -> list[ToolMessage]:
+    """Invoke requested tools and return ``ToolMessage`` results.
+
+    Guard checks run sequentially first — any guarded write tool raises
+    ``GuardApprovalRequired`` before any execution begins.  Non-guarded
+    tools then execute in parallel (default) or sequentially when
+    ``parallel_tool_calls`` is ``False``.
+    """
+    guard_configs = guard_configs or {}
+    approved_tools = approved_tools or set()
+
+    for call in tool_calls:
+        tool_name = call.get("name", "")
+        tool_args = call.get("args", {})
+        guard_cfg = guard_configs.get(tool_name)
+        if guard_cfg and is_write_tool(tool_name) and tool_name not in approved_tools:
+            gdata = build_guard_data(tool_name, tool_args, node_name, guard_cfg)
+            if activity_context:
+                await activity_manager.log_event(
+                    workflow_id=activity_context.get("workflow_id"),
+                    workflow_name=activity_context.get("workflow_name", ""),
+                    thread_id=activity_context.get("thread_id", ""),
+                    source="tool",
+                    event_type="guard_requested",
+                    actor_name=node_name,
+                    node_name=activity_context.get("node_name", node_name),
+                    node_type="agent",
+                )
+            raise GuardApprovalRequired(gdata)
+
+    tool_kwargs: dict[str, Any] = {}
+    if tool_timeout is not None:
+        tool_kwargs["tool_timeout"] = tool_timeout
+    if max_tool_result_chars is not None:
+        tool_kwargs["max_tool_result_chars"] = max_tool_result_chars
+    if governed_identity is not None:
+        tool_kwargs["governed_identity"] = governed_identity
+
+    if parallel_tool_calls:
+        tasks = [
+            execute_single_tool(call, tool_map, node_name, activity_context, **tool_kwargs)
+            for call in tool_calls
+        ]
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+    else:
+        results: list[ToolMessage | Exception] = []
+        for call in tool_calls:
+            try:
+                result = await execute_single_tool(call, tool_map, node_name, activity_context, **tool_kwargs)
+                results.append(result)
+            except Exception as exc:
+                results.append(exc)
+
+    tool_messages: list[ToolMessage] = []
+    for idx, result in enumerate(results):
+        if isinstance(result, ToolMessage):
+            tool_messages.append(result)
+        elif isinstance(result, Exception):
+            call = tool_calls[idx]
+            tool_messages.append(ToolMessage(
+                content=f"Error executing tool '{call.get('name', '')}': {result}",
+                tool_call_id=call.get("id", ""),
+                name=call.get("name", ""),
+            ))
+        else:
+            call = tool_calls[idx]
+            tool_messages.append(ToolMessage(
+                content=str(result),
+                tool_call_id=call.get("id", ""),
+                name=call.get("name", ""),
+            ))
+
+    return tool_messages

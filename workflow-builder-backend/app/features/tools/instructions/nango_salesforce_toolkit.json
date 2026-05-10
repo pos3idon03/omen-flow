@@ -1,0 +1,33 @@
+{
+  "name": "Salesforce CRM",
+  "source_tool": "nango_salesforce_toolkit",
+  "summary": "Interact with Salesforce CRM to query data with SOQL, manage records (create, read, update, delete), describe object sch...",
+  "description": "Interact with Salesforce CRM to query data with SOQL, manage records (create, read, update, delete), describe object schemas, and list available objects. OAuth is handled by Nango.",
+  "tool_type": "nango",
+  "transport": "http",
+  "instructions": [
+    "Use this tool to interact with Salesforce CRM on behalf of the connected user. OAuth is handled by Nango. Available operations:",
+    "- nango_salesforce_query: Execute a SOQL query (e.g. SELECT Id, Name FROM Account LIMIT 10).",
+    "- nango_salesforce_describe: Describe an object's schema including all fields and their types.",
+    "- nango_salesforce_list_objects: List all available Salesforce objects.",
+    "- nango_salesforce_get_record: Get a single record by object type and record ID.",
+    "- nango_salesforce_create: Create a new record with the given field values.",
+    "- nango_salesforce_update: Update an existing record's fields.",
+    "- nango_salesforce_delete: Delete a record by object type and record ID.",
+    "",
+    "For record operations, always provide the 'object_name' (e.g. 'Account', 'Contact', 'Opportunity'). Use 'nango_salesforce_describe' first to discover available fields before creating or updating records."
+  ],
+  "reference": [
+    "Use this tool to interact with Salesforce CRM on behalf of the connected user. OAuth is handled by Nango. Available operations:",
+    "- nango_salesforce_query: Execute a SOQL query (e.g. SELECT Id, Name FROM Account LIMIT 10).",
+    "- nango_salesforce_describe: Describe an object's schema including all fields and their types.",
+    "- nango_salesforce_list_objects: List all available Salesforce objects.",
+    "- nango_salesforce_get_record: Get a single record by object type and record ID.",
+    "- nango_salesforce_create: Create a new record with the given field values.",
+    "- nango_salesforce_update: Update an existing record's fields.",
+    "- nango_salesforce_delete: Delete a record by object type and record ID.",
+    "",
+    "For record operations, always provide the 'object_name' (e.g. 'Account', 'Contact', 'Opportunity'). Use 'nango_salesforce_describe' first to discover available fields before creating or updating records."
+  ],
+  "recipes": []
+}

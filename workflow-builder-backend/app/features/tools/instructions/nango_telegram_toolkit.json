@@ -1,0 +1,35 @@
+{
+  "name": "Telegram",
+  "source_tool": "nango_telegram_toolkit",
+  "summary": "Interact with Telegram Bot API to send, edit, delete, and forward messages, retrieve chat info, and receive updates via...",
+  "description": "Interact with Telegram Bot API to send, edit, delete, and forward messages, retrieve chat info, and receive updates via Nango-managed bot token. No separate authorization step required.",
+  "tool_type": "nango",
+  "transport": "http",
+  "instructions": [
+    "Use this tool to interact with Telegram on behalf of the connected bot. Bot token management is handled by Nango. Available operations:",
+    "- nango_telegram_get_me: Get basic information about the connected bot.",
+    "- nango_telegram_send_message: Send a text message to a chat, group, or channel (chat_id + text).",
+    "- nango_telegram_get_chat: Get information about a chat by chat_id or @username.",
+    "- nango_telegram_get_updates: Receive incoming updates (messages) sent to the bot.",
+    "- nango_telegram_edit_message: Edit the text of a previously sent message.",
+    "- nango_telegram_delete_message: Delete a message (bot must be admin in groups).",
+    "- nango_telegram_forward_message: Forward a message from one chat to another.",
+    "- nango_telegram_send_photo: Send a photo by URL or file_id with optional caption.",
+    "",
+    "Messages are limited to 4096 characters. Summarise long content if needed. For chat_id, use numeric IDs or @channelusername."
+  ],
+  "reference": [
+    "Use this tool to interact with Telegram on behalf of the connected bot. Bot token management is handled by Nango. Available operations:",
+    "- nango_telegram_get_me: Get basic information about the connected bot.",
+    "- nango_telegram_send_message: Send a text message to a chat, group, or channel (chat_id + text).",
+    "- nango_telegram_get_chat: Get information about a chat by chat_id or @username.",
+    "- nango_telegram_get_updates: Receive incoming updates (messages) sent to the bot.",
+    "- nango_telegram_edit_message: Edit the text of a previously sent message.",
+    "- nango_telegram_delete_message: Delete a message (bot must be admin in groups).",
+    "- nango_telegram_forward_message: Forward a message from one chat to another.",
+    "- nango_telegram_send_photo: Send a photo by URL or file_id with optional caption.",
+    "",
+    "Messages are limited to 4096 characters. Summarise long content if needed. For chat_id, use numeric IDs or @channelusername."
+  ],
+  "recipes": []
+}

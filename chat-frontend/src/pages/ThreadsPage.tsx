@@ -1,0 +1,305 @@
+import { useEffect, useState, useMemo, useCallback, useRef } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { Search, ArrowLeft, Bot, Loader2 } from 'lucide-react';
+import ChatView from '../components/chat/ChatView';
+import DeepAgentChat from '../components/deepAgent/DeepAgentChat';
+import ThreadsTable from '../components/threads/ThreadsTable';
+import ThreadsFilters, {
+  getEmptyFilters,
+  type ThreadFilters,
+} from '../components/threads/ThreadsFilters';
+import { useChatStore, setChatNavigate, clearChatNavigate } from '../stores/chatStore';
+import { useDeepAgentStore } from '../stores/deepAgentStore';
+import { useWorkflowStore } from '../stores/workflowStore';
+import { useAuthStore } from '../stores/authStore';
+import { listThreads, type UnifiedThreadRecord, type ThreadsFilterParams } from '../api/history';
+import { deleteDeepAgentConversation } from '../api/deepAgent';
+
+const PAGE_SIZE = 20;
+const SEARCH_DEBOUNCE_MS = 300;
+
+const TYPE_LABELS: Record<string, string> = {
+  workflow: 'Workflow',
+  agent: 'Agent',
+  free_planning: 'Free Planning',
+  deep_agent: 'Deep Agent',
+};
+
+const TYPE_LABEL_TO_VALUE: Record<string, string> = Object.fromEntries(
+  Object.entries(TYPE_LABELS).map(([k, v]) => [v, k]),
+);
+
+function useDebounce<T>(value: T, delayMs: number): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setDebounced(value), delayMs);
+    return () => clearTimeout(timer);
+  }, [value, delayMs]);
+  return debounced;
+}
+
+export default function ThreadsPage() {
+  const { conversationId } = useParams<{ conversationId?: string }>();
+  const navigate = useNavigate();
+  const fetchLLMConfigs = useWorkflowStore((s) => s.fetchLLMConfigs);
+  const hydrate = useChatStore((s) => s.hydrate);
+  const setMode = useChatStore((s) => s.setMode);
+  const switchConversation = useChatStore((s) => s.switchConversation);
+  const deleteConversation = useChatStore((s) => s.deleteConversation);
+  const activeConversationId = useChatStore((s) => s.activeConversationId);
+  const conversations = useChatStore((s) => s.conversations);
+  const loadDeepConv = useDeepAgentStore((s) => s.loadConversation);
+  const user = useAuthStore((s) => s.user);
+
+  const [hydrated, setHydrated] = useState(false);
+  const [allThreads, setAllThreads] = useState<UnifiedThreadRecord[]>([]);
+  const [search, setSearch] = useState('');
+  const [filters, setFilters] = useState<ThreadFilters>(getEmptyFilters);
+  const [activeDeepAgentId, setActiveDeepAgentId] = useState<string | null>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [totalThreads, setTotalThreads] = useState(0);
+  const offsetRef = useRef(0);
+
+  const debouncedSearch = useDebounce(search, SEARCH_DEBOUNCE_MS);
+
+  useEffect(() => {
+    setChatNavigate(navigate);
+    return () => clearChatNavigate();
+  }, [navigate]);
+
+  useEffect(() => {
+    setMode('auto');
+  }, [setMode]);
+
+  const buildServerParams = useCallback((): ThreadsFilterParams => {
+    const params: ThreadsFilterParams = { limit: PAGE_SIZE, offset: 0 };
+    if (debouncedSearch.trim()) params.search = debouncedSearch.trim();
+    if (filters.types.length === 1) {
+      const typeValue = TYPE_LABEL_TO_VALUE[filters.types[0]];
+      if (typeValue) params.conversation_type = typeValue;
+    }
+    if (filters.dateFrom) params.date_from = new Date(filters.dateFrom).toISOString();
+    if (filters.dateTo) {
+      const to = new Date(filters.dateTo);
+      to.setHours(23, 59, 59, 999);
+      params.date_to = to.toISOString();
+    }
+    return params;
+  }, [debouncedSearch, filters.types, filters.dateFrom, filters.dateTo]);
+
+  const fetchThreads = useCallback(async (params: ThreadsFilterParams) => {
+    setLoading(true);
+    try {
+      const res = await listThreads(params);
+      setAllThreads(res.threads);
+      setHasMore(res.has_more);
+      setTotalThreads(res.total);
+      offsetRef.current = res.threads.length;
+    } catch {
+      /* non-critical */
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!user?.platform_role) return;
+    fetchLLMConfigs();
+    hydrate().finally(() => setHydrated(true));
+  }, [fetchLLMConfigs, hydrate, user?.platform_role]);
+
+  useEffect(() => {
+    if (!user?.platform_role) return;
+    const params = buildServerParams();
+    fetchThreads(params);
+  }, [user?.platform_role, buildServerParams, fetchThreads]);
+
+  const loadMore = useCallback(async () => {
+    if (loadingMore || !hasMore) return;
+    setLoadingMore(true);
+    try {
+      const params = buildServerParams();
+      params.offset = offsetRef.current;
+      const res = await listThreads(params);
+      setAllThreads((prev) => [...prev, ...res.threads]);
+      setHasMore(res.has_more);
+      setTotalThreads(res.total);
+      offsetRef.current += res.threads.length;
+    } catch {
+      /* non-critical */
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [loadingMore, hasMore, buildServerParams]);
+
+  const deepAgentIds = useMemo(
+    () => new Set(allThreads.filter((t) => t.kind === 'deep_agent').map((t) => t.id)),
+    [allThreads],
+  );
+
+  const filteredThreads = useMemo(() => {
+    let result = allThreads;
+
+    if (filters.jobRoles.length > 0) {
+      result = result.filter((t) => {
+        const role = t.job_role_name || '—';
+        return filters.jobRoles.includes(role);
+      });
+    }
+
+    if (filters.types.length > 1) {
+      result = result.filter((t) => {
+        const label = TYPE_LABELS[t.conversation_type] || t.conversation_type;
+        return filters.types.includes(label);
+      });
+    }
+
+    if (filters.titles.length > 0) {
+      result = result.filter((t) => filters.titles.includes(t.entity_name || 'Not Defined'));
+    }
+
+    return result;
+  }, [allThreads, filters.jobRoles, filters.types, filters.titles]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    if (!conversationId) return;
+
+    if (deepAgentIds.has(conversationId)) {
+      setActiveDeepAgentId(conversationId);
+      loadDeepConv(conversationId);
+      return;
+    }
+
+    if (conversationId !== activeConversationId) {
+      const exists = conversations.some((c) => c.id === conversationId);
+      if (exists) {
+        setActiveDeepAgentId(null);
+        switchConversation(conversationId);
+      } else if (allThreads.length > 0) {
+        navigate('/threads', { replace: true });
+      }
+    }
+  }, [conversationId, activeConversationId, conversations, deepAgentIds, switchConversation, loadDeepConv, navigate, hydrated, allThreads.length]);
+
+  const handleSelect = useCallback(
+    (t: UnifiedThreadRecord) => {
+      navigate(`/threads/${t.id}`);
+    },
+    [navigate],
+  );
+
+  const handleDelete = useCallback(
+    async (t: UnifiedThreadRecord) => {
+      if (t.kind === 'deep_agent') {
+        try {
+          await deleteDeepAgentConversation(t.id);
+          setAllThreads((prev) => prev.filter((d) => d.id !== t.id));
+          if (activeDeepAgentId === t.id) {
+            setActiveDeepAgentId(null);
+            navigate('/threads', { replace: true });
+          }
+        } catch {
+          /* non-critical */
+        }
+      } else {
+        deleteConversation(t.id);
+        setAllThreads((prev) => prev.filter((d) => d.id !== t.id));
+      }
+    },
+    [deleteConversation, activeDeepAgentId, navigate],
+  );
+
+  const isDeepAgentDetail = !!conversationId && activeDeepAgentId === conversationId;
+  const isChatDetail =
+    !!conversationId && !isDeepAgentDetail && conversations.some((c) => c.id === conversationId);
+  const hasDetail = isDeepAgentDetail || isChatDetail;
+  const activeTitle = hasDetail
+    ? allThreads.find((t) => t.id === conversationId)?.title
+    : undefined;
+
+  if (hasDetail) {
+    return (
+      <div className="flex h-full flex-col overflow-hidden">
+        <div className="flex items-center gap-3 px-4 py-3 border-b border-spotify-gray bg-white shrink-0">
+          <button
+            onClick={() => {
+              setActiveDeepAgentId(null);
+              navigate('/threads');
+            }}
+            className="p-1.5 rounded-lg text-spotify-silver hover:text-spotify-white
+              hover:bg-spotify-gray/50 transition-colors"
+          >
+            <ArrowLeft size={18} />
+          </button>
+          {isDeepAgentDetail && <Bot size={16} className="text-spotify-green shrink-0" />}
+          {activeTitle && (
+            <h2 className="text-sm font-semibold text-spotify-white truncate">{activeTitle}</h2>
+          )}
+        </div>
+        <div className="flex-1 flex flex-col overflow-hidden">
+          {isDeepAgentDetail ? <DeepAgentChat /> : <ChatView />}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="h-full flex flex-col bg-white overflow-hidden">
+      <div className="px-4 py-3 border-b border-spotify-gray shrink-0 space-y-3">
+        <h1 className="text-lg font-bold text-spotify-white">Threads</h1>
+        <div className="relative">
+          <Search
+            size={16}
+            className="absolute left-3 top-1/2 -translate-y-1/2 text-spotify-lightgray"
+          />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search across all columns..."
+            className="spotify-input w-full pl-9 text-sm"
+          />
+        </div>
+        <ThreadsFilters threads={allThreads} filters={filters} onChange={setFilters} />
+      </div>
+
+      <div className="flex-1 overflow-y-auto">
+        {loading && allThreads.length === 0 ? (
+          <div className="flex items-center justify-center py-12">
+            <Loader2 size={24} className="animate-spin text-spotify-green" />
+          </div>
+        ) : (
+          <>
+            <ThreadsTable
+              threads={filteredThreads}
+              onSelect={handleSelect}
+              onDelete={handleDelete}
+            />
+            {hasMore && (
+              <div className="flex items-center justify-center py-4 border-t border-spotify-gray/50">
+                <button
+                  onClick={loadMore}
+                  disabled={loadingMore}
+                  className="flex items-center gap-2 px-4 py-2 text-xs font-medium text-spotify-green
+                    hover:bg-spotify-lavender rounded-lg transition-colors disabled:opacity-50"
+                >
+                  {loadingMore ? (
+                    <>
+                      <Loader2 size={14} className="animate-spin" />
+                      Loading...
+                    </>
+                  ) : (
+                    `Load more (${allThreads.length} of ${totalThreads})`
+                  )}
+                </button>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,112 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+
+@layer base {
+  body {
+    @apply bg-spotify-black text-spotify-white font-text m-0 p-0;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1, h2, h3, h4, h5, h6, th {
+    @apply font-sans;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #D1D5DB #F5F5F7;
+  }
+
+  *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: #F5F5F7;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background: #D1D5DB;
+    border-radius: 4px;
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background: #9CA3AF;
+  }
+}
+
+@layer utilities {
+  .pb-safe {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  .pt-safe {
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+}
+
+@layer components {
+  .approval-scroll {
+    scrollbar-color: #535353 transparent;
+  }
+
+  .approval-scroll::-webkit-scrollbar {
+    height: 6px;
+  }
+
+  .approval-scroll::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .approval-scroll::-webkit-scrollbar-thumb {
+    background: #535353;
+    border-radius: 3px;
+  }
+
+  .approval-scroll::-webkit-scrollbar-thumb:hover {
+    background: #727272;
+  }
+
+  .spotify-card {
+    @apply bg-spotify-darkgray rounded-lg p-4 hover:bg-spotify-gray transition-colors duration-200;
+  }
+
+  .spotify-input {
+    @apply bg-spotify-black border border-spotify-gray rounded-xl px-3 py-2
+           text-spotify-white placeholder-spotify-lightgray
+           focus:outline-none focus:border-spotify-green focus:ring-1 focus:ring-spotify-green
+           transition-colors duration-150;
+  }
+
+  .spotify-btn-primary {
+    @apply bg-spotify-green text-white font-semibold rounded-full px-6 py-2
+           hover:bg-spotify-green-light hover:scale-105
+           active:scale-95 transition-all duration-150;
+  }
+
+  .spotify-btn-secondary {
+    @apply bg-transparent border border-spotify-lightgray text-spotify-white font-semibold
+           rounded-full px-6 py-2 hover:border-spotify-white hover:scale-105
+           active:scale-95 transition-all duration-150;
+  }
+
+  @keyframes fadeIn {
+    from { opacity: 0; transform: translateY(8px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+
+  @keyframes slideUp {
+    from { opacity: 0; transform: translateY(16px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+
+  .animate-fadeIn {
+    animation: fadeIn 0.5s ease-out both;
+  }
+
+  .animate-slideUp {
+    animation: slideUp 0.35s ease-out both;
+  }
+}

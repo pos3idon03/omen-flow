@@ -1,0 +1,27 @@
+{
+  "name": "Atlassian",
+  "source_tool": "nango_atlassian_toolkit",
+  "summary": "Manage Jira issues, Confluence pages, and other Atlassian products via Nango-managed OAuth.",
+  "description": "Manage Jira issues, Confluence pages, and other Atlassian products via Nango-managed OAuth. Tools are discovered dynamically from Atlassian's MCP server.",
+  "tool_type": "nango",
+  "transport": "http",
+  "instructions": [
+    "Use this tool to interact with Atlassian products (Jira, Confluence, etc.) on behalf of the connected user. OAuth is handled by Nango.",
+    "Tools are loaded dynamically from Atlassian's unified MCP server and may include operations for:",
+    "- Creating, updating, and transitioning Jira issues and projects",
+    "- Searching and managing Confluence pages and spaces",
+    "- Managing users, permissions, and workflows across Atlassian products",
+    "",
+    "When working with Jira, identify the project key first. For Confluence, determine the target space before creating or editing pages."
+  ],
+  "reference": [
+    "Use this tool to interact with Atlassian products (Jira, Confluence, etc.) on behalf of the connected user. OAuth is handled by Nango.",
+    "Tools are loaded dynamically from Atlassian's unified MCP server and may include operations for:",
+    "- Creating, updating, and transitioning Jira issues and projects",
+    "- Searching and managing Confluence pages and spaces",
+    "- Managing users, permissions, and workflows across Atlassian products",
+    "",
+    "When working with Jira, identify the project key first. For Confluence, determine the target space before creating or editing pages."
+  ],
+  "recipes": []
+}

@@ -1,0 +1,15 @@
+{
+  "name": "OpenWeatherMap",
+  "source_tool": "openweathermap",
+  "summary": "Fetch current weather data for any location worldwide.",
+  "description": "Fetch current weather data for any location worldwide. Returns temperature, humidity, wind speed, cloud cover, and general weather conditions.",
+  "tool_type": "langchain",
+  "transport": "http",
+  "instructions": [
+    "Use this tool to get current weather information. Provide a location as input, e.g. 'London,GB' or 'New York,US'. The tool returns detailed weather data including temperature (Celsius), humidity, wind speed, and conditions."
+  ],
+  "reference": [
+    "Use this tool to get current weather information. Provide a location as input, e.g. 'London,GB' or 'New York,US'. The tool returns detailed weather data including temperature (Celsius), humidity, wind speed, and conditions."
+  ],
+  "recipes": []
+}

@@ -1,0 +1,44 @@
+"""Data access layer for pending workflow interrupts."""
+
+from typing import Any, Optional
+
+from app.dal.database import db_manager
+from app.utils.logger import get_logger
+
+logger = get_logger(__name__)
+
+TABLE = "pending_interrupts"
+
+
+async def create_interrupt(data: dict[str, Any]) -> dict[str, Any]:
+    """Insert a new pending interrupt record."""
+    result = db_manager.table(TABLE).insert(data).execute()
+    return result.data[0]
+
+
+async def get_pending_for_sender(
+    channel_id: str, sender_key: str,
+) -> Optional[dict[str, Any]]:
+    """Find the oldest unresolved interrupt for a sender on a channel."""
+    result = (
+        db_manager.table(TABLE)
+        .select("*")
+        .eq("channel_id", channel_id)
+        .eq("sender_key", sender_key)
+        .eq("resolved", False)
+        .order("created_at", desc=False)
+        .limit(1)
+        .execute()
+    )
+    return result.data[0] if result.data else None
+
+
+async def resolve_interrupt(interrupt_id: str) -> Optional[dict[str, Any]]:
+    """Mark a pending interrupt as resolved."""
+    result = (
+        db_manager.table(TABLE)
+        .update({"resolved": True})
+        .eq("id", interrupt_id)
+        .execute()
+    )
+    return result.data[0] if result.data else None

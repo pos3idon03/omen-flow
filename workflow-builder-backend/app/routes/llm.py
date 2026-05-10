@@ -1,0 +1,243 @@
+"""LLM configuration management endpoints."""
+
+import uuid
+
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import StreamingResponse
+
+from app.dal import llm_dal, llm_vendor_dal
+from app.dtos.llm_dto import (
+    CreateLLMConfigRequest,
+    UpdateLLMConfigRequest,
+    LLMConfigResponse,
+    TestLLMConnectionResponse,
+)
+from app.dtos.llm_compare_dto import LLMCompareRequest
+from app.features.llm_compare.llm_compare_manager import stream_llm_compare
+from app.features.llm_vendor.vendor_manager import _normalize_vendor_name
+from app.features.workflow.llm_provider import (
+    test_connection,
+    test_embedding_connection,
+    test_image_generation_connection,
+    test_ocr_connection,
+)
+from app.utils.errors import WorkflowBuilderError, LLMConfigNotFoundError
+from app.utils.logger import get_logger
+
+logger = get_logger(__name__)
+router = APIRouter()
+
+
+def _normalize_notes(value: str | None) -> str | None:
+    if value is None:
+        return None
+    stripped = str(value).strip()
+    return stripped if stripped else None
+
+
+async def _resolve_copied_credentials(config_id: str | None) -> str | None:
+    """Fetch the decrypted api_key from an existing config, or return None."""
+    if not config_id:
+        return None
+    source = await llm_dal.get_llm_config(config_id)
+    if not source:
+        raise WorkflowBuilderError(
+            f"Source config '{config_id}' for credential copying was not found",
+            status_code=400,
+        )
+    key = source.get("api_key", "")
+    if not key:
+        raise WorkflowBuilderError(
+            f"Source config '{config_id}' has no credentials to copy",
+            status_code=400,
+        )
+    return key
+
+
+@router.post("/configs", response_model=LLMConfigResponse, status_code=201)
+async def create_llm_config(request: CreateLLMConfigRequest):
+    """Create a new LLM or embedding configuration."""
+    try:
+        vendor_name = _normalize_vendor_name(request.vendor_name)
+        model_name = _normalize_text(request.name)
+        await _ensure_catalog_pair_exists(vendor_name, model_name)
+
+        copied_key = await _resolve_copied_credentials(
+            request.copy_credentials_from_config_id,
+        )
+        resolved_api_key = copied_key if copied_key else (request.api_key or "").strip()
+
+        data = {
+            "id": str(uuid.uuid4()),
+            "vendor_name": vendor_name,
+            "name": model_name,
+            "type": request.type.value,
+            "status": request.status.value,
+            "api_key": resolved_api_key or "",
+            "base_url": request.base_url or None,
+            "notes": _normalize_notes(request.notes),
+            "max_tokens": request.max_tokens,
+            "temperature": request.temperature,
+        }
+        row = await llm_dal.create_llm_config(data)
+        return _to_response(row)
+    except WorkflowBuilderError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+
+
+@router.get("/configs", response_model=list[LLMConfigResponse])
+async def list_llm_configs():
+    """List all stored LLM configurations."""
+    rows = await llm_dal.list_llm_configs()
+    return [_to_response(r) for r in rows]
+
+
+@router.put("/configs/{config_id}", response_model=LLMConfigResponse)
+async def update_llm_config(config_id: str, request: UpdateLLMConfigRequest):
+    """Update an existing LLM configuration."""
+    try:
+        existing = await llm_dal.get_llm_config(config_id)
+        if not existing:
+            raise LLMConfigNotFoundError(config_id)
+
+        updates = {k: v for k, v in request.model_dump(exclude_unset=True).items()}
+        copy_from_id = updates.pop("copy_credentials_from_config_id", None)
+        if "type" in updates:
+            updates["type"] = updates["type"].value
+        if "status" in updates:
+            updates["status"] = updates["status"].value
+        if "notes" in updates:
+            updates["notes"] = _normalize_notes(updates["notes"])
+
+        next_vendor_name = _normalize_vendor_name(updates.get("vendor_name", existing.get("vendor_name", "")))
+        next_model_name = _normalize_text(updates.get("name", existing.get("name", "")))
+        updates["vendor_name"] = next_vendor_name
+        updates["name"] = next_model_name
+
+        copied_key = await _resolve_copied_credentials(copy_from_id)
+        if copied_key:
+            updates["api_key"] = copied_key
+        elif "api_key" in updates:
+            updates["api_key"] = (updates["api_key"] or "").strip()
+        else:
+            updates["api_key"] = existing.get("api_key", "")
+        await _ensure_catalog_pair_exists(next_vendor_name, next_model_name)
+
+        row = await llm_dal.update_llm_config(config_id, updates)
+        if not row:
+            raise LLMConfigNotFoundError(config_id)
+        return _to_response(row)
+    except WorkflowBuilderError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+
+
+@router.delete("/configs/{config_id}", status_code=204)
+async def delete_llm_config(config_id: str):
+    """Delete an LLM configuration."""
+    try:
+        existing = await llm_dal.get_llm_config(config_id)
+        if not existing:
+            raise LLMConfigNotFoundError(config_id)
+        deleted = await llm_dal.delete_llm_config(config_id)
+        if not deleted:
+            raise LLMConfigNotFoundError(config_id)
+    except WorkflowBuilderError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+
+
+@router.post("/configs/{config_id}/test", response_model=TestLLMConnectionResponse)
+async def test_llm_connection(config_id: str):
+    """Test connectivity and response for an LLM configuration."""
+    try:
+        row = await llm_dal.get_llm_config(config_id)
+        if not row:
+            raise LLMConfigNotFoundError(config_id)
+        llm_test_config = _row_to_llm_config(row)
+        if row.get("type") == "embedding":
+            result = await test_embedding_connection(llm_test_config)
+        elif row.get("type") == "image_generation":
+            result = await test_image_generation_connection(llm_test_config)
+        elif row.get("type") == "ocr":
+            result = await test_ocr_connection(llm_test_config)
+        else:
+            result = await test_connection(llm_test_config)
+        return TestLLMConnectionResponse(
+            config_id=config_id,
+            status=result["status"],
+            message=result["message"],
+            latency_ms=result.get("latency_ms"),
+        )
+    except WorkflowBuilderError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+
+
+@router.post("/configs/compare/stream")
+async def compare_stream(request: LLMCompareRequest):
+    """SSE endpoint that streams an LLM response for a single config."""
+    try:
+        attachments = (
+            [a.model_dump() for a in request.attachments]
+            if request.attachments
+            else None
+        )
+        return StreamingResponse(
+            stream_llm_compare(
+                llm_config_id=request.llm_config_id,
+                message=request.message,
+                system_prompt=request.system_prompt,
+                prompt_id=request.prompt_id,
+                attachments=attachments,
+                tool_ids=request.tool_ids,
+            ),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
+        )
+    except Exception as exc:
+        logger.error("LLM compare stream error: %s", exc, exc_info=True)
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+def _to_response(row: dict) -> LLMConfigResponse:
+    return LLMConfigResponse(
+        id=row["id"],
+        vendor_name=row.get("vendor_name", ""),
+        name=row.get("name", ""),
+        type=row.get("type", "read_only"),
+        status=row.get("status", "production"),
+        max_tokens=row.get("max_tokens", 16384),
+        temperature=row.get("temperature", 0.0),
+        has_api_key=bool(row.get("api_key")),
+        base_url=row.get("base_url"),
+        notes=row.get("notes"),
+    )
+
+
+def _row_to_llm_config(row: dict) -> dict:
+    vendor = row.get("vendor_name", "").lower()
+    name = row.get("name", "")
+    model_string = f"{vendor}/{name}" if vendor else name
+    config: dict = {
+        "model": model_string,
+        "temperature": row.get("temperature", 0.0),
+        "model_kwargs": {"max_tokens": row.get("max_tokens", 16384)},
+    }
+    if row.get("base_url"):
+        config["api_base"] = row["base_url"].rstrip("/")
+    if row.get("api_key"):
+        config["api_key"] = row["api_key"]
+    return config
+
+
+async def _ensure_catalog_pair_exists(vendor_name: str, model_name: str) -> None:
+    existing_vendor = await llm_vendor_dal.get_llm_vendor_by_name(vendor_name, model_name)
+    if not existing_vendor:
+        raise WorkflowBuilderError(
+            f"LLM vendor/model '{vendor_name} / {model_name}' was not found in LLM Vendors",
+            status_code=400,
+        )
+
+
+def _normalize_text(value: str) -> str:
+    return str(value or "").strip()
+
+

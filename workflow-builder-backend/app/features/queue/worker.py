@@ -1,0 +1,469 @@
+"""arq worker: dequeues trigger jobs and executes workflows.
+
+Started via:  python -m arq app.features.queue.worker.WorkerSettings
+"""
+
+import os
+from typing import Any
+
+from arq import func
+from arq.connections import RedisSettings
+
+from app.utils.logger import get_logger
+
+logger = get_logger(__name__)
+
+
+def _redis_settings() -> RedisSettings:
+    from app.features.queue.redis_pool import _parse_redis_url
+
+    url = os.getenv("REDIS_URL", "redis://redis:6379/0")
+    p = _parse_redis_url(url)
+    return RedisSettings(
+        host=p["host"],
+        port=p["port"],
+        database=p["database"],
+        password=p["password"],
+        ssl=p["ssl"],
+    )
+
+
+# ---------------------------------------------------------------------------
+# Lifecycle hooks
+# ---------------------------------------------------------------------------
+
+async def startup(ctx: dict) -> None:
+    """Initialise shared resources once when the worker process starts."""
+    from app.dal.database import db_manager
+    from app.features.tracing.tracing_integration import init_tracing
+    from app.features.queue.redis_pool import redis_manager
+
+    init_tracing()
+    await db_manager.connect()
+    logger.info("Worker startup: database connected")
+    await redis_manager.connect()
+    logger.info("Worker startup: Redis connected")
+
+
+async def shutdown(ctx: dict) -> None:
+    from app.dal.database import db_manager
+    from app.features.queue.redis_pool import redis_manager
+    from app.features.workflow.checkpoint_pool import close_checkpoint_pool
+
+    await close_checkpoint_pool()
+    await redis_manager.disconnect()
+    await db_manager.disconnect()
+    logger.info("Worker shutdown: all connections closed")
+
+
+# ---------------------------------------------------------------------------
+# Task functions
+# ---------------------------------------------------------------------------
+
+async def run_routed_trigger(
+    ctx: dict,
+    channel_id: str,
+    channel_type: str,
+    message: str,
+    sender_info: dict[str, Any],
+    event_payload: dict[str, Any],
+    attachments: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Execute a trigger via the routing agent (channel-based flow)."""
+    from app.features.workflow import routing_agent
+
+    try:
+        result = await routing_agent.route_incoming_message(
+            channel_id, channel_type, message, sender_info, event_payload,
+            attachments=attachments,
+        )
+        logger.info("Routed trigger complete: channel=%s type=%s", channel_id, channel_type)
+        return result
+    except Exception as exc:
+        logger.error("Routed trigger failed: channel=%s type=%s error=%s", channel_id, channel_type, exc)
+        return {"status": "error", "detail": str(exc)}
+
+
+async def run_legacy_trigger(
+    ctx: dict,
+    workflow_id: str,
+    service: str,
+    event_payload: dict[str, Any],
+    attachments: list[dict[str, Any]] | None = None,
+    user_id: str | None = None,
+) -> dict[str, Any]:
+    """Execute a trigger via the legacy per-workflow path."""
+    from app.features.workflow import workflow_executor
+
+    try:
+        result = await workflow_executor.execute_from_trigger(
+            workflow_id, service, event_payload,
+            attachments=attachments,
+            requester_user_id=user_id,
+        )
+        logger.info("Legacy trigger complete: workflow=%s service=%s", workflow_id, service)
+        return result
+    except Exception as exc:
+        logger.error("Legacy trigger failed: workflow=%s service=%s error=%s", workflow_id, service, exc)
+        return {"status": "error", "detail": str(exc)}
+
+
+async def run_scheduled_workflow(
+    ctx: dict,
+    workflow_id: str,
+    schedule_id: str,
+    prompt: str = "Scheduled run",
+    created_by: str = "",
+) -> dict[str, Any]:
+    """Execute a workflow as a scheduled run."""
+    from app.features.workflow import workflow_executor
+
+    try:
+        result = await workflow_executor.execute_workflow(
+            workflow_id,
+            prompt or "Scheduled run",
+            requester_user_id=created_by or None,
+        )
+        logger.info("Scheduled run complete: workflow=%s schedule=%s", workflow_id, schedule_id)
+        return result
+    except Exception as exc:
+        logger.error(
+            "Scheduled run failed: workflow=%s schedule=%s error=%s",
+            workflow_id, schedule_id, exc,
+        )
+        return {"status": "error", "detail": str(exc)}
+
+
+async def run_user_workflow(
+    ctx: dict,
+    run_id: str,
+    workflow_id: str,
+    message: str,
+    thread_id: str | None = None,
+    attachments: list[dict[str, Any]] | None = None,
+    user_id: str | None = None,
+) -> dict[str, Any]:
+    """Execute a user-initiated workflow via the Redis Streams event bus."""
+    from app.features.workflow import workflow_executor
+
+    try:
+        result = await workflow_executor.execute_workflow_to_stream(
+            run_id=run_id,
+            workflow_id=workflow_id,
+            message=message,
+            thread_id=thread_id,
+            attachments=attachments,
+            requester_user_id=user_id,
+        )
+        logger.info("User workflow complete: run=%s workflow=%s", run_id, workflow_id)
+        return result
+    except Exception as exc:
+        logger.error("User workflow failed: run=%s workflow=%s error=%s", run_id, workflow_id, exc)
+        from app.features.workflow.run_event_stream import publish_event
+
+        await publish_event(run_id, {"type": "error", "message": str(exc)})
+        return {"status": "error", "detail": str(exc)}
+
+
+async def run_evaluation(
+    ctx: dict,
+    eval_id: str,
+    trace_id: str | None,
+    thread_id: str,
+    workflow_id: str,
+    path_taken: list[str],
+    user_message: str = "",
+    final_response: str = "",
+    workflow_name: str = "",
+    phoenix_project: str = "",
+    node_outputs: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Run the LLM-as-Judge evaluation for a completed workflow."""
+    from app.features.evaluation import evaluation_manager
+
+    try:
+        result = await evaluation_manager.run_evaluation_inline(
+            eval_id, trace_id, thread_id, workflow_id, path_taken,
+            user_message=user_message,
+            final_response=final_response,
+            workflow_name=workflow_name,
+            phoenix_project=phoenix_project,
+            node_outputs=node_outputs,
+        )
+        logger.info("Evaluation complete: eval_id=%s thread=%s", eval_id, thread_id)
+        return result
+    except Exception as exc:
+        logger.error("Evaluation failed: eval_id=%s error=%s", eval_id, exc)
+        return {"status": "error", "detail": str(exc)}
+
+
+async def run_user_resume(
+    ctx: dict,
+    run_id: str,
+    workflow_id: str,
+    thread_id: str,
+    human_input: str,
+    attachments: list[dict[str, Any]] | None = None,
+    user_id: str | None = None,
+) -> dict[str, Any]:
+    """Resume an interrupted workflow via the Redis Streams event bus."""
+    from app.features.workflow import workflow_executor
+
+    try:
+        result = await workflow_executor.resume_workflow_to_stream(
+            run_id=run_id,
+            workflow_id=workflow_id,
+            thread_id=thread_id,
+            human_input=human_input,
+            attachments=attachments,
+            requester_user_id=user_id,
+        )
+        logger.info("User resume complete: run=%s workflow=%s thread=%s", run_id, workflow_id, thread_id)
+        return result
+    except Exception as exc:
+        logger.error("User resume failed: run=%s thread=%s error=%s", run_id, thread_id, exc)
+        from app.features.workflow.run_event_stream import publish_event
+
+        await publish_event(run_id, {"type": "error", "message": str(exc)})
+        return {"status": "error", "detail": str(exc)}
+
+
+async def run_rag_extraction(ctx: dict, store_id: str) -> dict[str, Any]:
+    """RAG document extraction with progress streaming to Redis."""
+    from app.features.queue.tasks.rag_extraction_task import (
+        run_rag_extraction as _run,
+    )
+
+    return await _run(ctx, store_id)
+
+
+async def run_memory_extraction(
+    ctx: dict,
+    workflow_id: str,
+    thread_id: str,
+    node_outputs: list[dict[str, Any]],
+    user_message: str = "",
+    tool_map: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """Extract and store long-term memories from a completed workflow run."""
+    from app.features.workflow.memory_extractor import extract_and_store_memories
+
+    try:
+        messages_raw: list[dict[str, Any]] = []
+        actions: list[str] = []
+
+        if user_message:
+            messages_raw.append({"role": "human", "content": user_message})
+
+        for output in node_outputs:
+            node_name = output.get("node", "")
+            if node_name:
+                actions.append(f"node:{node_name}")
+            if "response" in output:
+                messages_raw.append({
+                    "role": "ai",
+                    "content": output["response"],
+                    "node": node_name,
+                })
+
+        stored = await extract_and_store_memories(
+            workflow_id=workflow_id,
+            org_id="default",
+            thread_id=thread_id,
+            messages=messages_raw,
+            actions=actions,
+            plan=[],
+            agent_feedback={},
+            tool_map=tool_map or {},
+        )
+        logger.info("Memory extraction complete: workflow=%s stored=%d", workflow_id, stored)
+        return {"status": "completed", "memories_stored": stored}
+    except Exception as exc:
+        logger.error("Memory extraction failed: workflow=%s error=%s", workflow_id, exc)
+        return {"status": "error", "detail": str(exc)}
+
+
+async def run_playground_memory_extraction(
+    ctx: dict,
+    tool_id: str,
+    thread_id: str,
+    serialized_messages: list[dict[str, Any]],
+    tool_map: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """Extract and store tool memories from a playground session.
+
+    Unlike workflow memory extraction, playground sessions have no workflow_id.
+    The extractor will produce only tool-scoped memories.
+    """
+    from app.features.workflow.memory_extractor import extract_and_store_memories
+
+    try:
+        actions = []
+        for msg in serialized_messages:
+            if msg.get("role") == "tool":
+                name = msg.get("name", "")
+                content = str(msg.get("content", ""))[:100]
+                is_error = "error" in content.lower() or "failed" in content.lower()
+                actions.append(f"tool:{name}({'FAILED' if is_error else 'ok'})")
+
+        stored = await extract_and_store_memories(
+            workflow_id="",
+            org_id="default",
+            thread_id=thread_id,
+            messages=serialized_messages,
+            actions=actions,
+            plan=[],
+            agent_feedback={},
+            tool_map=tool_map or {},
+        )
+        logger.info(
+            "Playground memory extraction complete: tool=%s stored=%d",
+            tool_id, stored,
+        )
+        return {"status": "completed", "memories_stored": stored}
+    except Exception as exc:
+        logger.error(
+            "Playground memory extraction failed: tool=%s error=%s",
+            tool_id, exc,
+        )
+        return {"status": "error", "detail": str(exc)}
+
+
+async def run_memory_consolidation(
+    ctx: dict,
+    workflow_id: str,
+    org_id: str,
+) -> dict[str, Any]:
+    """Consolidate accumulated memories for a workflow."""
+    from app.features.queue.tasks.memory_consolidation_task import (
+        consolidate_memories,
+    )
+
+    try:
+        result = await consolidate_memories(workflow_id, org_id)
+        logger.info("Memory consolidation complete: workflow=%s result=%s", workflow_id, result)
+        return result
+    except Exception as exc:
+        logger.error("Memory consolidation failed: workflow=%s error=%s", workflow_id, exc)
+        return {"status": "error", "detail": str(exc)}
+
+
+async def run_tool_memory_consolidation(
+    ctx: dict,
+    tool_id: str,
+    org_id: str,
+) -> dict[str, Any]:
+    """Consolidate accumulated memories for a specific tool."""
+    from app.features.queue.tasks.memory_consolidation_task import (
+        consolidate_tool_memories,
+    )
+
+    try:
+        result = await consolidate_tool_memories(tool_id, org_id)
+        logger.info("Tool memory consolidation complete: tool=%s result=%s", tool_id, result)
+        return result
+    except Exception as exc:
+        logger.error("Tool memory consolidation failed: tool=%s error=%s", tool_id, exc)
+        return {"status": "error", "detail": str(exc)}
+
+
+async def run_deep_agent_execute(
+    ctx: dict,
+    run_id: str,
+    plan: dict[str, Any],
+    conversation_id: str,
+    user_id: str,
+    original_intent: str = "",
+    origin: str | None = None,
+) -> dict[str, Any]:
+    """Execute a deep-agent plan via the Redis Streams event bus."""
+    from app.features.agents.deep_agent_orchestrator import execute_plan_to_stream
+
+    try:
+        result = await execute_plan_to_stream(
+            run_id=run_id,
+            plan=plan,
+            conversation_id=conversation_id,
+            user_id=user_id,
+            original_intent=original_intent,
+            origin=origin,
+        )
+        logger.info("Deep agent execute complete: run=%s conversation=%s", run_id, conversation_id)
+        return result
+    except Exception as exc:
+        logger.error("Deep agent execute failed: run=%s error=%s", run_id, exc)
+        from app.features.workflow.run_event_stream import publish_event
+
+        await publish_event(run_id, {"type": "error", "message": str(exc)})
+        return {"status": "error", "detail": str(exc)}
+
+
+async def run_deep_agent_resume(
+    ctx: dict,
+    run_id: str,
+    plan: dict[str, Any],
+    conversation_id: str,
+    user_id: str,
+    original_intent: str,
+    resume_from_step: int,
+    user_answer: str,
+    prior_context: str = "",
+    origin: str | None = None,
+) -> dict[str, Any]:
+    """Resume a paused deep-agent plan via the Redis Streams event bus."""
+    from app.features.agents.deep_agent_orchestrator import resume_execute_to_stream
+
+    try:
+        result = await resume_execute_to_stream(
+            run_id=run_id,
+            plan=plan,
+            conversation_id=conversation_id,
+            user_id=user_id,
+            original_intent=original_intent,
+            resume_from_step=resume_from_step,
+            user_answer=user_answer,
+            prior_context=prior_context,
+            origin=origin,
+        )
+        logger.info("Deep agent resume complete: run=%s conversation=%s", run_id, conversation_id)
+        return result
+    except Exception as exc:
+        logger.error("Deep agent resume failed: run=%s error=%s", run_id, exc)
+        from app.features.workflow.run_event_stream import publish_event
+
+        await publish_event(run_id, {"type": "error", "message": str(exc)})
+        return {"status": "error", "detail": str(exc)}
+
+
+_WORKFLOW_TIMEOUT = int(os.environ.get("WORKFLOW_JOB_TIMEOUT", "14400"))  # 4 hours default
+_RAG_TIMEOUT = int(os.environ.get("RAG_JOB_TIMEOUT", "14400"))  # 4 hours default
+_DEEP_AGENT_TIMEOUT = int(os.environ.get("DEEP_AGENT_JOB_TIMEOUT", "1800"))  # 30 min
+
+
+# ---------------------------------------------------------------------------
+# Worker settings (referenced by arq CLI)
+# ---------------------------------------------------------------------------
+
+class WorkerSettings:
+    functions = [
+        func(run_routed_trigger, timeout=_WORKFLOW_TIMEOUT),
+        func(run_legacy_trigger, timeout=_WORKFLOW_TIMEOUT),
+        func(run_scheduled_workflow, timeout=_WORKFLOW_TIMEOUT),
+        func(run_user_workflow, timeout=_WORKFLOW_TIMEOUT),
+        func(run_user_resume, timeout=_WORKFLOW_TIMEOUT),
+        func(run_evaluation, timeout=_WORKFLOW_TIMEOUT),
+        func(run_rag_extraction, timeout=_RAG_TIMEOUT),
+        run_memory_extraction,
+        run_playground_memory_extraction,
+        run_memory_consolidation,
+        run_tool_memory_consolidation,
+        func(run_deep_agent_execute, timeout=_DEEP_AGENT_TIMEOUT),
+        func(run_deep_agent_resume, timeout=_DEEP_AGENT_TIMEOUT),
+    ]
+    on_startup = startup
+    on_shutdown = shutdown
+    redis_settings = _redis_settings()
+    max_jobs = int(os.environ.get("QUEUE_MAX_CONCURRENT", "10"))
+    job_timeout = 600
+    max_tries = 2
+    health_check_interval = 30

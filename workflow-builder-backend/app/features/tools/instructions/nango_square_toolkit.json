@@ -1,0 +1,27 @@
+{
+  "name": "Square",
+  "source_tool": "nango_square_toolkit",
+  "summary": "Manage Square payments, catalog, and business operations via Nango-managed OAuth.",
+  "description": "Manage Square payments, catalog, and business operations via Nango-managed OAuth. Tools are discovered dynamically from Square's official MCP server.",
+  "tool_type": "nango",
+  "transport": "http",
+  "instructions": [
+    "Use this tool to interact with Square on behalf of the connected user. OAuth is handled by Nango.",
+    "Tools are loaded dynamically from Square's MCP server and may include operations for:",
+    "- Managing catalog items, categories, and inventory",
+    "- Viewing and processing payments and orders",
+    "- Accessing customer profiles and loyalty programs",
+    "",
+    "Handle financial data with care. Identify the target location first when working with multi-location Square accounts."
+  ],
+  "reference": [
+    "Use this tool to interact with Square on behalf of the connected user. OAuth is handled by Nango.",
+    "Tools are loaded dynamically from Square's MCP server and may include operations for:",
+    "- Managing catalog items, categories, and inventory",
+    "- Viewing and processing payments and orders",
+    "- Accessing customer profiles and loyalty programs",
+    "",
+    "Handle financial data with care. Identify the target location first when working with multi-location Square accounts."
+  ],
+  "recipes": []
+}

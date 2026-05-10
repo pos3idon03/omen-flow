@@ -1,0 +1,216 @@
+"""OCR extraction for images via the documents-reader microservice with LLM vision fallback.
+
+Delegates PaddleOCR to the documents-reader service over HTTP so the backend
+image stays lightweight.  Falls back to a vision-capable LLM when the
+documents-reader call fails or is unavailable.
+"""
+
+import base64
+import os
+
+from app.utils.logger import get_logger
+
+logger = get_logger(__name__)
+
+OCR_ENABLED = os.getenv("OCR_ENABLED", "true").lower() in ("true", "1", "yes")
+OCR_FALLBACK_MODEL = os.getenv("OCR_FALLBACK_MODEL", "")
+DOCUMENTS_READER_URL = os.getenv("DOCUMENTS_READER_URL", "").rstrip("/")
+MAX_OCR_CHARS = 50_000
+
+_EXT_TO_MIME = {
+    "jpg": "image/jpeg", "jpeg": "image/jpeg",
+    "png": "image/png", "gif": "image/gif",
+    "webp": "image/webp", "bmp": "image/bmp",
+    "tiff": "image/tiff", "tif": "image/tiff",
+}
+
+
+async def extract_text_from_image(file_bytes: bytes, filename: str) -> str | None:
+    """Run OCR on an image and return the extracted text.
+
+    Calls the documents-reader ``/ocr/image`` endpoint first; falls back to
+    a vision-capable LLM if that fails.  Returns ``None`` when OCR is
+    disabled or both methods fail.
+    """
+    if not OCR_ENABLED:
+        return None
+
+    text = await _ocr_via_documents_reader(file_bytes, filename)
+    if text:
+        return text
+
+    return await _ocr_with_llm_fallback(file_bytes, filename)
+
+
+async def _ocr_via_documents_reader(file_bytes: bytes, filename: str) -> str | None:
+    """POST the image to documents-reader /ocr/image and return extracted text."""
+    if not DOCUMENTS_READER_URL:
+        logger.warning("DOCUMENTS_READER_URL not set; skipping remote OCR for %s", filename)
+        return None
+
+    import httpx
+
+    ext = os.path.splitext(filename)[1].lstrip(".").lower()
+    content_type = _EXT_TO_MIME.get(ext, "image/png")
+    url = f"{DOCUMENTS_READER_URL}/ocr/image"
+
+    try:
+        async with httpx.AsyncClient(timeout=300) as client:
+            resp = await client.post(
+                url,
+                files={"file": (filename, file_bytes, content_type)},
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            text = (data.get("extracted_text") or "").strip()
+            if text:
+                logger.info(
+                    "documents-reader OCR extracted %d chars from %s",
+                    len(text), filename,
+                )
+            return text or None
+    except Exception as exc:
+        logger.warning("documents-reader OCR failed for %s: %s", filename, exc)
+        return None
+
+
+_LLM_OCR_PROMPT = (
+    "Extract ALL text from this document image verbatim. "
+    "Preserve the original layout, line breaks, and structure as closely as possible. "
+    "Return only the extracted text, no commentary."
+)
+
+
+async def extract_text_with_llm_vision(
+    file_bytes: bytes,
+    filename: str,
+    model: str,
+    api_key: str,
+) -> str | None:
+    """Extract text from an image using a specific vision-capable LLM.
+
+    Unlike ``_ocr_with_llm_fallback`` (which reads model from env vars),
+    this accepts an explicit ``model`` and ``api_key`` so the caller can
+    route to whichever LLM the agent has configured.
+    """
+    try:
+        import litellm
+
+        data_uri = _encode_image_data_uri(file_bytes, filename)
+        response = await litellm.acompletion(
+            model=model,
+            api_key=api_key or None,
+            messages=[
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": _LLM_OCR_PROMPT},
+                        {"type": "image_url", "image_url": {"url": data_uri, "detail": "high"}},
+                    ],
+                }
+            ],
+            temperature=0.0,
+            max_tokens=4096,
+        )
+
+        text = response.choices[0].message.content or ""
+        text = text.strip()
+        if len(text) > MAX_OCR_CHARS:
+            text = text[:MAX_OCR_CHARS] + "\n... (truncated)"
+
+        if text:
+            logger.info(
+                "LLM vision OCR (%s) extracted %d chars from %s",
+                model, len(text), filename,
+            )
+        return text or None
+
+    except Exception as exc:
+        logger.warning("LLM vision OCR failed for %s (%s): %s", filename, model, exc)
+        return None
+
+
+def _encode_image_data_uri(file_bytes: bytes, filename: str) -> str:
+    """Encode image bytes as a base64 data-URI suitable for LLM vision APIs."""
+    b64 = base64.b64encode(file_bytes).decode("ascii")
+    ext = os.path.splitext(filename)[1].lstrip(".").lower()
+    mime_map = {"jpg": "jpeg", "jpeg": "jpeg", "png": "png", "gif": "gif", "webp": "webp"}
+    mime_subtype = mime_map.get(ext, "png")
+    return f"data:image/{mime_subtype};base64,{b64}"
+
+
+async def extract_text_with_ocr_api(
+    file_bytes: bytes,
+    filename: str,
+    model: str,
+    api_key: str,
+    api_base: str = "",
+) -> str | None:
+    """Extract text using a vendor's dedicated OCR endpoint (e.g. Mistral ``/v1/ocr``).
+
+    Unlike ``extract_text_with_llm_vision`` which calls the chat completions
+    API, this function calls the vendor's native OCR route directly via
+    ``httpx``.  The image is sent as a base64 data-URI.
+    """
+    import httpx
+
+    base_url = (api_base or "https://api.mistral.ai").rstrip("/")
+    model_name = model.split("/", 1)[-1] if "/" in model else model
+    url = f"{base_url}/v1/ocr"
+
+    b64_uri = _encode_image_data_uri(file_bytes, filename)
+
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "model": model_name,
+        "document": {
+            "type": "image_url",
+            "image_url": b64_uri,
+        },
+    }
+
+    try:
+        async with httpx.AsyncClient(timeout=120) as client:
+            resp = await client.post(url, json=payload, headers=headers)
+            resp.raise_for_status()
+            data = resp.json()
+
+        page_texts: list[str] = []
+        for page in data.get("pages", []):
+            md = page.get("markdown", "")
+            if md:
+                page_texts.append(md)
+
+        text = "\n\n".join(page_texts).strip()
+        if len(text) > MAX_OCR_CHARS:
+            text = text[:MAX_OCR_CHARS] + "\n... (truncated)"
+
+        if text:
+            logger.info(
+                "OCR API (%s) extracted %d chars from %s",
+                model, len(text), filename,
+            )
+        return text or None
+
+    except Exception as exc:
+        logger.warning("OCR API extraction failed for %s (%s): %s", filename, model, exc)
+        return None
+
+
+async def _ocr_with_llm_fallback(file_bytes: bytes, filename: str) -> str | None:
+    """Extract text by asking the platform's default LLM to read the image.
+
+    Uses ``litellm.acompletion`` with a base64-encoded image so it works
+    with any vision-capable provider (Gemini, OpenAI, Anthropic, etc.).
+    """
+    model = OCR_FALLBACK_MODEL
+    if not model:
+        model = os.getenv("OCR_LLM_MODEL", "")
+    if not model:
+        logger.info("No OCR fallback model configured; skipping LLM OCR for %s", filename)
+        return None
+
+    return await extract_text_with_llm_vision(file_bytes, filename, model, api_key="")

@@ -1,0 +1,55 @@
+import { describe, expect, it } from 'vitest';
+import { isDocumentUrl, isSupabaseSignedUrl, suggestedDownloadFilename } from '../markdownLinks';
+
+describe('markdownLinks', () => {
+  describe('isDocumentUrl', () => {
+    it('returns true for https URLs with document extension in path', () => {
+      expect(isDocumentUrl('https://storage.example.com/bucket/report.pdf')).toBe(true);
+      expect(isDocumentUrl('https://x.supabase.co/storage/v1/object/sign/a/b.docx?token=abc')).toBe(true);
+    });
+
+    it('returns false for image URLs', () => {
+      expect(isDocumentUrl('https://cdn.example.com/img/photo.jpg')).toBe(false);
+      expect(isDocumentUrl('https://cdn.example.com/img/photo.png?x=1')).toBe(false);
+    });
+
+    it('returns false for web pages and empty input', () => {
+      expect(isDocumentUrl('https://example.com/page')).toBe(false);
+      expect(isDocumentUrl(undefined)).toBe(false);
+      expect(isDocumentUrl('')).toBe(false);
+    });
+  });
+
+  describe('isSupabaseSignedUrl', () => {
+    it('returns true for Supabase signed storage URLs', () => {
+      expect(
+        isSupabaseSignedUrl(
+          'https://abc.supabase.co/storage/v1/object/sign/attachments/pdf/file.pdf?token=eyJ...',
+        ),
+      ).toBe(true);
+    });
+
+    it('returns false for public Supabase URLs', () => {
+      expect(
+        isSupabaseSignedUrl(
+          'https://abc.supabase.co/storage/v1/object/public/attachments/file.pdf',
+        ),
+      ).toBe(false);
+    });
+
+    it('returns false for non-Supabase URLs', () => {
+      expect(isSupabaseSignedUrl('https://example.com/report.pdf')).toBe(false);
+    });
+
+    it('returns false for undefined and empty', () => {
+      expect(isSupabaseSignedUrl(undefined)).toBe(false);
+      expect(isSupabaseSignedUrl('')).toBe(false);
+    });
+  });
+
+  describe('suggestedDownloadFilename', () => {
+    it('returns last path segment decoded', () => {
+      expect(suggestedDownloadFilename('https://x.com/a/b/my%20file.pdf')).toBe('my file.pdf');
+    });
+  });
+});

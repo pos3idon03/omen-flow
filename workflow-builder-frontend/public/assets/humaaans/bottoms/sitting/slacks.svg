@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 80">
+  <!-- Seated thighs (dress slacks) -->
+  <path d="M22 0 L78 0 L84 8 Q86 12 84 22 L78 42 L66 44 L58 18 L50 20 L42 18 L34 44 L22 42 L16 22 Q14 12 16 8 Z" fill="#2D3748"/>
+  <!-- Left lower leg -->
+  <path d="M22 42 L34 44 L36 62 Q36 70 32 72 L22 72 Q18 70 18 62 Z" fill="#2D3748"/>
+  <!-- Right lower leg -->
+  <path d="M66 44 L78 42 L80 62 Q80 70 76 72 L66 72 Q62 70 62 62 Z" fill="#2D3748"/>
+  <!-- Creases -->
+  <line x1="28" y1="4" x2="28" y2="40" stroke="#1A202C" stroke-width="0.8" opacity="0.4"/>
+  <line x1="72" y1="4" x2="72" y2="40" stroke="#1A202C" stroke-width="0.8" opacity="0.4"/>
+  <!-- Shoes (formal) -->
+  <path d="M14 70 L36 70 Q38 70 38 74 Q38 80 34 80 L10 80 Q8 78 10 74 Q10 70 14 70Z" fill="#5C3A22"/>
+  <path d="M60 70 L82 70 Q84 70 84 74 Q84 80 80 80 L56 80 Q54 78 56 74 Q56 70 60 70Z" fill="#5C3A22"/>
+</svg>

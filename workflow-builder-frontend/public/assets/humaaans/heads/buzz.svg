@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 90">
+  <!-- Buzz cut (very short) -->
+  <ellipse cx="50" cy="34" rx="24" ry="20" fill="#333"/>
+  <ellipse cx="50" cy="36" rx="22" ry="17" fill="#444"/>
+  <!-- Face -->
+  <ellipse cx="50" cy="48" rx="22" ry="26" fill="#D4A574"/>
+  <!-- Ears -->
+  <ellipse cx="28" cy="50" rx="5" ry="7" fill="#C4956A"/>
+  <ellipse cx="72" cy="50" rx="5" ry="7" fill="#C4956A"/>
+  <!-- Eyebrows -->
+  <path d="M37 40 L47 39" stroke="#333" stroke-width="2" stroke-linecap="round"/>
+  <path d="M53 39 L63 40" stroke="#333" stroke-width="2" stroke-linecap="round"/>
+  <!-- Eyes -->
+  <ellipse cx="42" cy="46" rx="3" ry="3.5" fill="#1a1a2e"/>
+  <ellipse cx="58" cy="46" rx="3" ry="3.5" fill="#1a1a2e"/>
+  <circle cx="43" cy="45" r="1" fill="#fff"/>
+  <circle cx="59" cy="45" r="1" fill="#fff"/>
+  <!-- Stubble hint -->
+  <path d="M40 62 Q50 66 60 62" fill="none" stroke="#B0896A" stroke-width="1" stroke-linecap="round"/>
+  <!-- Mouth -->
+  <path d="M44 58 Q50 62 56 58" fill="none" stroke="#A07050" stroke-width="1.5" stroke-linecap="round"/>
+  <!-- Neck -->
+  <rect x="43" y="72" width="14" height="18" rx="4" fill="#D4A574"/>
+</svg>

@@ -1,0 +1,5 @@
+{
+  "name": "cod",
+  "description": "Chain-of-Draft — iterative drafting with minimal notes per step (5 words max).",
+  "prompt": "Think through the problem step by step, but for each step only write a draft of at most 5 words. After all steps, return the final answer in the required format."
+}

@@ -1,0 +1,27 @@
+{
+  "name": "Semgrep",
+  "source_tool": "semgrep_toolkit",
+  "summary": "Run static analysis and security scanning via Semgrep's official MCP server. No authentication required.",
+  "description": "Run static analysis and security scanning via Semgrep's official MCP server. No authentication required.",
+  "tool_type": "mcp",
+  "transport": "http",
+  "instructions": [
+    "Use this tool to perform code analysis and security scanning via Semgrep. No user authentication is needed.",
+    "Tools are loaded dynamically from Semgrep's MCP server and may include operations for:",
+    "- Running static analysis rules against code snippets or repositories",
+    "- Searching for security vulnerabilities and code patterns",
+    "- Accessing Semgrep's rule registry for common vulnerability patterns",
+    "",
+    "Provide clear code context or repository information when invoking analysis tools for accurate results."
+  ],
+  "reference": [
+    "Use this tool to perform code analysis and security scanning via Semgrep. No user authentication is needed.",
+    "Tools are loaded dynamically from Semgrep's MCP server and may include operations for:",
+    "- Running static analysis rules against code snippets or repositories",
+    "- Searching for security vulnerabilities and code patterns",
+    "- Accessing Semgrep's rule registry for common vulnerability patterns",
+    "",
+    "Provide clear code context or repository information when invoking analysis tools for accurate results."
+  ],
+  "recipes": []
+}

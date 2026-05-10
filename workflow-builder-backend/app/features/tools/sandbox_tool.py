@@ -1,0 +1,304 @@
+"""LangChain tools that proxy to the internal sandbox service.
+
+Provides agents with an isolated shell environment where they can run
+commands (curl, python, bash scripts), write files, read output files,
+and export files for user download -- all inside an ephemeral Docker
+container.
+"""
+
+import asyncio
+import base64
+import mimetypes
+import os
+from typing import Any
+
+import httpx
+from langchain_core.tools import StructuredTool
+
+from app.dal import storage_dal
+from app.utils.config import get_shared_files_dir
+from app.utils.logger import get_logger
+from app.utils.safe_filename import sanitize_for_mcp
+
+logger = get_logger(__name__)
+
+SANDBOX_SERVICE_URL = os.environ.get(
+    "SANDBOX_SERVICE_URL", "http://sandbox-service:8005"
+)
+
+MAX_EXPORT_SIZE = 50 * 1024 * 1024  # 50 MB
+
+_EXTENDED_MIME_MAP: dict[str, str] = {
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".xls": "application/vnd.ms-excel",
+    ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ".ppt": "application/vnd.ms-powerpoint",
+    ".pdf": "application/pdf",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".doc": "application/msword",
+    ".csv": "text/csv",
+    ".json": "application/json",
+    ".txt": "text/plain",
+    ".md": "text/markdown",
+    ".html": "text/html",
+    ".xml": "application/xml",
+    ".zip": "application/zip",
+    ".tar": "application/x-tar",
+    ".gz": "application/gzip",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".svg": "image/svg+xml",
+    ".py": "text/x-python",
+    ".js": "text/javascript",
+    ".yaml": "application/x-yaml",
+    ".yml": "application/x-yaml",
+}
+
+
+def _resolve_mime(filename: str) -> str:
+    ext = os.path.splitext(filename)[1].lower()
+    mime = _EXTENDED_MIME_MAP.get(ext)
+    if mime:
+        return mime
+    guessed, _ = mimetypes.guess_type(filename)
+    return guessed or "application/octet-stream"
+
+
+def _sanitize_export_filename(filename: str) -> str:
+    return sanitize_for_mcp(filename)
+
+
+class SandboxSession:
+    """Manages a lazily-created sandbox session that persists across tool calls.
+
+    The session is created on first use and destroyed via ``cleanup()``.
+    An asyncio.Lock guards creation so that concurrent tool calls
+    (parallel_tool_calls=True) share a single session instead of
+    each racing to create its own container.
+    """
+
+    def __init__(self) -> None:
+        self._session_id: str | None = None
+        self._lock = asyncio.Lock()
+
+    @property
+    def session_id(self) -> str | None:
+        return self._session_id
+
+    async def ensure_session(self) -> str:
+        if self._session_id:
+            return self._session_id
+        async with self._lock:
+            if self._session_id:
+                return self._session_id
+            async with httpx.AsyncClient(timeout=30) as client:
+                resp = await client.post(f"{SANDBOX_SERVICE_URL}/sessions")
+                resp.raise_for_status()
+                self._session_id = resp.json()["session_id"]
+            logger.info("Created sandbox session: %s", self._session_id)
+        return self._session_id
+
+    async def cleanup(self) -> None:
+        if not self._session_id:
+            return
+        sid = self._session_id
+        self._session_id = None
+        try:
+            async with httpx.AsyncClient(timeout=15) as client:
+                await client.delete(f"{SANDBOX_SERVICE_URL}/sessions/{sid}")
+            logger.info("Destroyed sandbox session: %s", sid)
+        except Exception as exc:
+            logger.warning("Failed to destroy sandbox session %s: %s", sid, exc)
+
+
+def create_sandbox_tools(
+    session: SandboxSession | None = None,
+) -> tuple[list[StructuredTool], SandboxSession]:
+    """Create LangChain tools that call the sandbox service.
+
+    Returns the tool list and the shared session object (for cleanup).
+    """
+    sandbox = session or SandboxSession()
+
+    async def _run_command(command: str, timeout: int = 30) -> str:
+        """Execute a shell command in the sandbox and return the output."""
+        try:
+            sid = await sandbox.ensure_session()
+            payload: dict[str, Any] = {"command": command, "timeout": min(timeout, 120)}
+            async with httpx.AsyncClient(timeout=timeout + 10) as client:
+                resp = await client.post(
+                    f"{SANDBOX_SERVICE_URL}/sessions/{sid}/exec",
+                    json=payload,
+                )
+                resp.raise_for_status()
+                data = resp.json()
+
+            parts: list[str] = []
+            if data.get("stdout"):
+                parts.append(data["stdout"])
+            if data.get("stderr"):
+                parts.append(f"[stderr] {data['stderr']}")
+            if data.get("timed_out"):
+                parts.append(f"[timed out after {timeout}s]")
+
+            exit_code = data.get("exit_code", -1)
+            parts.append(f"[exit code: {exit_code}]")
+            return "\n".join(parts)
+
+        except httpx.HTTPStatusError as exc:
+            logger.error("Sandbox exec error %s: %s", exc.response.status_code, exc.response.text[:300])
+            return f"Sandbox exec error: {exc.response.status_code}"
+        except Exception as exc:
+            logger.error("Sandbox run_command failed: %s", exc)
+            return f"Sandbox error: {exc}"
+
+    async def _write_file(path: str, content: str) -> str:
+        """Write a file to /workspace in the sandbox container."""
+        try:
+            sid = await sandbox.ensure_session()
+            payload = {"path": path, "content": content}
+            async with httpx.AsyncClient(timeout=30) as client:
+                resp = await client.post(
+                    f"{SANDBOX_SERVICE_URL}/sessions/{sid}/files/write",
+                    json=payload,
+                )
+                resp.raise_for_status()
+                data = resp.json()
+            return f"Wrote {data['bytes_written']} bytes to /workspace/{data['path']}"
+        except httpx.HTTPStatusError as exc:
+            logger.error("Sandbox write_file error: %s", exc.response.text[:300])
+            return f"Sandbox write error: {exc.response.status_code}"
+        except Exception as exc:
+            logger.error("Sandbox write_file failed: %s", exc)
+            return f"Sandbox error: {exc}"
+
+    async def _read_file(path: str) -> str:
+        """Read a file from /workspace in the sandbox container."""
+        try:
+            sid = await sandbox.ensure_session()
+            async with httpx.AsyncClient(timeout=30) as client:
+                resp = await client.get(
+                    f"{SANDBOX_SERVICE_URL}/sessions/{sid}/files/read",
+                    params={"path": path},
+                )
+                resp.raise_for_status()
+                data = resp.json()
+            return data["content"]
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 404:
+                return f"File not found: /workspace/{path}"
+            logger.error("Sandbox read_file error: %s", exc.response.text[:300])
+            return f"Sandbox read error: {exc.response.status_code}"
+        except Exception as exc:
+            logger.error("Sandbox read_file failed: %s", exc)
+            return f"Sandbox error: {exc}"
+
+    async def _export_file(path: str) -> str:
+        """Export a file from the sandbox to cloud storage and return a download link."""
+        try:
+            sid = await sandbox.ensure_session()
+
+            async with httpx.AsyncClient(timeout=60) as client:
+                resp = await client.get(
+                    f"{SANDBOX_SERVICE_URL}/sessions/{sid}/files/read-binary",
+                    params={"path": path},
+                )
+                if resp.status_code == 404:
+                    return f"File not found in sandbox: /workspace/{path}"
+                resp.raise_for_status()
+                data = resp.json()
+
+            file_bytes = base64.b64decode(data["content_base64"])
+            file_size = len(file_bytes)
+            if file_size > MAX_EXPORT_SIZE:
+                max_mb = MAX_EXPORT_SIZE // (1024 * 1024)
+                actual_mb = file_size / (1024 * 1024)
+                return (
+                    f"File too large to export: {actual_mb:.1f} MB "
+                    f"(max {max_mb} MB)"
+                )
+
+            safe_name = _sanitize_export_filename(path)
+            content_type = _resolve_mime(safe_name)
+
+            shared_dir = get_shared_files_dir()
+            shared_path = os.path.join(shared_dir, safe_name)
+
+            os.makedirs(shared_dir, exist_ok=True)
+            with open(shared_path, "wb") as f:
+                f.write(file_bytes)
+
+            try:
+                result = await storage_dal.upload_file(
+                    file_bytes, safe_name, content_type,
+                    folder="agent-outputs/sandbox",
+                )
+                signed_url = result.get("signed_url", "")
+                if not signed_url:
+                    return f"Upload succeeded but no download URL was returned for '{safe_name}'"
+
+                logger.info(
+                    "Exported sandbox file '%s' (%d bytes) → agent-outputs/sandbox",
+                    safe_name, file_size,
+                )
+                return f"[{safe_name}]({signed_url})"
+            finally:
+                try:
+                    os.unlink(shared_path)
+                except OSError:
+                    pass
+
+        except httpx.HTTPStatusError as exc:
+            logger.error("Sandbox export error %s: %s", exc.response.status_code, exc.response.text[:300])
+            return f"Sandbox export error: {exc.response.status_code}"
+        except Exception as exc:
+            logger.error("Sandbox export_file failed: %s", exc)
+            return f"Sandbox export error: {exc}"
+
+    run_tool = StructuredTool.from_function(
+        coroutine=_run_command,
+        name="sandbox_run_command",
+        description=(
+            "Execute a shell command in an isolated sandbox environment. "
+            "The sandbox has bash, Python 3.12, curl, wget, and jq available. "
+            "Use this to run scripts, make HTTP requests, process data, etc. "
+            "Files persist in /workspace across calls. "
+            "Returns stdout, stderr, and exit code."
+        ),
+    )
+
+    write_tool = StructuredTool.from_function(
+        coroutine=_write_file,
+        name="sandbox_write_file",
+        description=(
+            "Write content to a file in the sandbox's /workspace directory. "
+            "Provide a relative path (e.g. 'script.py' or 'data/input.json') "
+            "and the file content. Parent directories are created automatically."
+        ),
+    )
+
+    read_tool = StructuredTool.from_function(
+        coroutine=_read_file,
+        name="sandbox_read_file",
+        description=(
+            "Read the contents of a file from the sandbox's /workspace directory. "
+            "Provide a relative path (e.g. 'output.txt' or 'results/report.md')."
+        ),
+    )
+
+    export_tool = StructuredTool.from_function(
+        coroutine=_export_file,
+        name="sandbox_export_file",
+        description=(
+            "Export a file from the sandbox's /workspace directory so the user "
+            "can download it. Uploads the file to cloud storage and returns a "
+            "markdown download link. Provide a relative path to the file "
+            "(e.g. 'report.csv' or 'output/results.json'). "
+            "Use this after creating files in the sandbox that the user needs. "
+            "Max file size: 50 MB."
+        ),
+    )
+
+    return [run_tool, write_tool, read_tool, export_tool], sandbox

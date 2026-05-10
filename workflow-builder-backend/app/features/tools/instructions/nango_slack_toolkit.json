@@ -1,0 +1,35 @@
+{
+  "name": "Slack",
+  "source_tool": "nango_slack_toolkit",
+  "summary": "Interact with Slack to list channels, send and update messages, read channel history and threads, search messages, and l...",
+  "description": "Interact with Slack to list channels, send and update messages, read channel history and threads, search messages, and look up users. OAuth is handled by Nango.",
+  "tool_type": "nango",
+  "transport": "http",
+  "instructions": [
+    "Use this tool to interact with Slack on behalf of the connected user. OAuth is handled by Nango. Available operations:",
+    "- nango_slack_list_channels: List channels the user has access to (public, private, DMs).",
+    "- nango_slack_send_message: Send a message to a channel, DM, or thread (channel + text).",
+    "- nango_slack_get_history: Read message history from a channel with pagination.",
+    "- nango_slack_get_thread: Read replies in a thread by channel and parent message timestamp.",
+    "- nango_slack_search_messages: Search messages by keyword with Slack search modifiers (in:#channel, from:@user).",
+    "- nango_slack_list_users: List workspace members (excludes deleted users).",
+    "- nango_slack_get_user: Get detailed profile info for a user by their user ID.",
+    "- nango_slack_update_message: Update the text of an existing message.",
+    "",
+    "Use channel IDs (e.g. C0123456789) for channel parameters. Use 'nango_slack_list_channels' to discover channel IDs. Messages are identified by their 'ts' (timestamp) field."
+  ],
+  "reference": [
+    "Use this tool to interact with Slack on behalf of the connected user. OAuth is handled by Nango. Available operations:",
+    "- nango_slack_list_channels: List channels the user has access to (public, private, DMs).",
+    "- nango_slack_send_message: Send a message to a channel, DM, or thread (channel + text).",
+    "- nango_slack_get_history: Read message history from a channel with pagination.",
+    "- nango_slack_get_thread: Read replies in a thread by channel and parent message timestamp.",
+    "- nango_slack_search_messages: Search messages by keyword with Slack search modifiers (in:#channel, from:@user).",
+    "- nango_slack_list_users: List workspace members (excludes deleted users).",
+    "- nango_slack_get_user: Get detailed profile info for a user by their user ID.",
+    "- nango_slack_update_message: Update the text of an existing message.",
+    "",
+    "Use channel IDs (e.g. C0123456789) for channel parameters. Use 'nango_slack_list_channels' to discover channel IDs. Messages are identified by their 'ts' (timestamp) field."
+  ],
+  "recipes": []
+}

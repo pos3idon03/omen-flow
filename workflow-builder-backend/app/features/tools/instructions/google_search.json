@@ -1,0 +1,15 @@
+{
+  "name": "Google Search",
+  "source_tool": "google_search",
+  "summary": "Ground responses in real-time Google Search results. Provides up-to-date information with citations and source URLs.",
+  "description": "Ground responses in real-time Google Search results. Provides up-to-date information with citations and source URLs. Gemini-native tool — requires a Gemini model.",
+  "tool_type": "library",
+  "transport": "http",
+  "instructions": [
+    "This tool is automatically used by the Gemini model to ground its responses with live web search results. You do not need to call it explicitly; the model decides when search grounding is beneficial based on the user's query."
+  ],
+  "reference": [
+    "This tool is automatically used by the Gemini model to ground its responses with live web search results. You do not need to call it explicitly; the model decides when search grounding is beneficial based on the user's query."
+  ],
+  "recipes": []
+}

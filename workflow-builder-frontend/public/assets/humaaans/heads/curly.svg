@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 90">
+  <!-- Curly hair mass -->
+  <circle cx="38" cy="18" r="10" fill="#8B4513"/>
+  <circle cx="54" cy="14" r="11" fill="#8B4513"/>
+  <circle cx="66" cy="20" r="9" fill="#8B4513"/>
+  <circle cx="30" cy="28" r="10" fill="#8B4513"/>
+  <circle cx="70" cy="28" r="10" fill="#8B4513"/>
+  <circle cx="50" cy="22" r="14" fill="#9B5523"/>
+  <circle cx="36" cy="24" r="9" fill="#9B5523"/>
+  <circle cx="64" cy="24" r="9" fill="#9B5523"/>
+  <!-- Face -->
+  <ellipse cx="50" cy="48" rx="22" ry="26" fill="#8D5524"/>
+  <!-- Ears -->
+  <ellipse cx="28" cy="50" rx="5" ry="7" fill="#7D4A1E"/>
+  <ellipse cx="72" cy="50" rx="5" ry="7" fill="#7D4A1E"/>
+  <!-- Eyes -->
+  <ellipse cx="42" cy="46" rx="3" ry="3.5" fill="#1a1a2e"/>
+  <ellipse cx="58" cy="46" rx="3" ry="3.5" fill="#1a1a2e"/>
+  <circle cx="43" cy="45" r="1.2" fill="#fff"/>
+  <circle cx="59" cy="45" r="1.2" fill="#fff"/>
+  <!-- Mouth -->
+  <path d="M43 57 Q50 63 57 57" fill="none" stroke="#6D3A14" stroke-width="1.8" stroke-linecap="round"/>
+  <!-- Neck -->
+  <rect x="43" y="72" width="14" height="18" rx="4" fill="#8D5524"/>
+</svg>

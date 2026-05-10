@@ -1,0 +1,25 @@
+{
+  "name": "SearxNG Image Search",
+  "source_tool": "searxng_image_search",
+  "summary": "Search for images across Google Images, Bing Images, and DuckDuckGo Images.",
+  "description": "Search for images across Google Images, Bing Images, and DuckDuckGo Images. Returns image URLs, titles, source pages, and thumbnail links.",
+  "tool_type": "langchain",
+  "transport": "http",
+  "instructions": [
+    "Use this tool to find images related to a topic, object, place, or concept.",
+    "Provide a descriptive image search query as input.",
+    "Results come from image-specific engines: Google Images, Bing Images, and DuckDuckGo Images.",
+    "Each result includes the image title, source page URL, and direct image URL when available.",
+    "Use descriptive terms for best results (e.g. 'sunset over mountains landscape photography' rather than just 'sunset').",
+    "You MUST preserve ALL source URLs and image URLs from the results. Include each URL as an inline Markdown link or image embed. NEVER omit or summarize away the URLs."
+  ],
+  "reference": [
+    "Use this tool to find images related to a topic, object, place, or concept.",
+    "Provide a descriptive image search query as input.",
+    "Results come from image-specific engines: Google Images, Bing Images, and DuckDuckGo Images.",
+    "Each result includes the image title, source page URL, and direct image URL when available.",
+    "Use descriptive terms for best results (e.g. 'sunset over mountains landscape photography' rather than just 'sunset').",
+    "You MUST preserve ALL source URLs and image URLs from the results. Include each URL as an inline Markdown link or image embed. NEVER omit or summarize away the URLs."
+  ],
+  "recipes": []
+}

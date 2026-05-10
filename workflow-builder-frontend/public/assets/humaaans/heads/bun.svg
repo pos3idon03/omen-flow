@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 90">
+  <!-- Hair bun on top -->
+  <circle cx="50" cy="12" r="12" fill="#1a1a2e"/>
+  <!-- Base hair -->
+  <ellipse cx="50" cy="30" rx="26" ry="18" fill="#1a1a2e"/>
+  <path d="M28 28 Q28 16 50 14 Q72 16 72 28" fill="#2a2a3e"/>
+  <!-- Face -->
+  <ellipse cx="50" cy="48" rx="22" ry="26" fill="#F5D6BA"/>
+  <!-- Ears -->
+  <ellipse cx="28" cy="50" rx="5" ry="7" fill="#EDCAA8"/>
+  <ellipse cx="72" cy="50" rx="5" ry="7" fill="#EDCAA8"/>
+  <!-- Eyes -->
+  <ellipse cx="42" cy="46" rx="3" ry="3.5" fill="#1a1a2e"/>
+  <ellipse cx="58" cy="46" rx="3" ry="3.5" fill="#1a1a2e"/>
+  <circle cx="43" cy="45" r="1" fill="#fff"/>
+  <circle cx="59" cy="45" r="1" fill="#fff"/>
+  <!-- Blush -->
+  <ellipse cx="36" cy="54" rx="5" ry="3" fill="#FFB6B0" opacity="0.4"/>
+  <ellipse cx="64" cy="54" rx="5" ry="3" fill="#FFB6B0" opacity="0.4"/>
+  <!-- Mouth -->
+  <path d="M44 58 Q50 63 56 58" fill="none" stroke="#C4956A" stroke-width="1.5" stroke-linecap="round"/>
+  <!-- Neck -->
+  <rect x="43" y="72" width="14" height="18" rx="4" fill="#F5D6BA"/>
+</svg>

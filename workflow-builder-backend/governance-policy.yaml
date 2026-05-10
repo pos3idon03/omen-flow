@@ -1,0 +1,49 @@
+# Agent Governance Policy
+#
+# Controls which tools each agent role may invoke.  The governance
+# service evaluates this policy on every tool call when
+# GOVERNANCE_ENABLED=true.
+#
+# default_action: "allow" | "deny"
+#   - "allow" = permit unless explicitly denied (fail-open, good for initial rollout)
+#   - "deny"  = block unless explicitly allowed (fail-closed, for production hardening)
+#
+# Each rule matches on tool name, agent role, and/or required capabilities.
+# Rules are evaluated top-to-bottom; first match wins.
+
+default_action: allow
+
+rules:
+  # --- Dangerous operations require explicit capabilities ---
+  - tools: ["code_execution", "sandbox_execute"]
+    action: deny
+    requires_capabilities: ["tool:code_execution"]
+    reason: "Code execution requires explicit 'tool:code_execution' capability"
+
+  # --- Playwright browser actions need browser capability ---
+  - tools:
+      - "playwright_browser_click"
+      - "playwright_browser_type"
+      - "playwright_browser_hover"
+      - "playwright_browser_select_option"
+      - "playwright_browser_press_key"
+      - "playwright_browser_drag"
+      - "playwright_browser_file_upload"
+      - "playwright_browser_fill_form"
+      - "playwright_browser_navigate"
+    action: deny
+    requires_capabilities: ["tool:playwright"]
+    reason: "Browser automation requires 'tool:playwright' capability"
+
+  # --- Write-heavy SaaS tools need explicit grant ---
+  # Uncomment and customise as you tighten policies:
+  # - tools: ["gmail_send_email", "outlook_send_email"]
+  #   action: deny
+  #   requires_capabilities: ["tool:email_send"]
+  #   reason: "Email sending requires explicit grant"
+
+  # --- Example: restrict all tools for a specific agent ---
+  # - agents: ["workflow_id::node_id::untrusted_agent"]
+  #   tools: ["*"]
+  #   action: deny
+  #   reason: "Untrusted agent — no tool access"

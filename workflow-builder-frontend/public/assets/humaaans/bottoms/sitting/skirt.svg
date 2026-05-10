@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 80">
+  <!-- Skirt (seated drape) -->
+  <path d="M20 0 L80 0 Q86 0 86 6 L86 28 Q86 36 78 38 L22 38 Q14 36 14 28 L14 6 Q14 0 20 0Z" fill="#9B59B6"/>
+  <!-- Skirt drape folds -->
+  <path d="M30 0 L26 38" stroke="#8E44AD" stroke-width="1" opacity="0.5"/>
+  <path d="M50 0 L50 38" stroke="#8E44AD" stroke-width="1" opacity="0.5"/>
+  <path d="M70 0 L74 38" stroke="#8E44AD" stroke-width="1" opacity="0.5"/>
+  <!-- Legs (skin) -->
+  <path d="M28 36 L38 38 L40 56 Q40 62 36 64 L28 64 Q24 62 24 56 Z" fill="#F5D6BA"/>
+  <path d="M62 38 L72 36 L76 56 Q76 62 72 64 L64 64 Q60 62 58 56 Z" fill="#F5D6BA"/>
+  <!-- Shoes -->
+  <path d="M20 62 L40 62 Q42 62 42 66 Q42 72 38 72 L16 72 Q14 70 16 66 Q16 62 20 62Z" fill="#E74C3C"/>
+  <path d="M56 62 L76 62 Q78 62 78 66 Q78 72 74 72 L52 72 Q50 70 52 66 Q52 62 56 62Z" fill="#E74C3C"/>
+  <!-- Belt -->
+  <rect x="20" y="0" width="60" height="4" rx="2" fill="#8E44AD"/>
+</svg>

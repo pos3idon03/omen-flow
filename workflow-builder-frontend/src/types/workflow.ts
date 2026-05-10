@@ -1,0 +1,94 @@
+export interface TriggerInfo {
+  trigger_service: string;
+}
+
+export type PIIStrategy = 'redact' | 'mask' | 'block';
+
+export type PIITypeKey =
+  | 'email'
+  | 'credit_card'
+  | 'phone'
+  | 'ssn'
+  | 'ip'
+  | 'api_key';
+
+export interface PIIGuardConfig {
+  enabled: boolean;
+  strategy: PIIStrategy;
+  pii_types: PIITypeKey[];
+  apply_to_input: boolean;
+  apply_to_output: boolean;
+  whitelisted_emails: string[];
+}
+
+export interface WorkflowScheduleInfo {
+  id: string;
+  workflow_id: string;
+  enabled: boolean;
+  interval_preset: string;
+  cron_expression: string | null;
+  start_at: string;
+  end_at: string | null;
+  next_run_at: string;
+  last_run_at: string | null;
+}
+
+export interface WorkflowSummary {
+  id: string;
+  name: string;
+  description: string;
+  created_at: string;
+  updated_at: string | null;
+  node_count: number;
+  edge_count: number;
+  triggers: TriggerInfo[];
+  pii_guard_config: PIIGuardConfig | null;
+  schedule_config: WorkflowScheduleInfo | null;
+}
+
+export interface WorkflowStateConfig {
+  max_iterations?: number;
+}
+
+export interface WorkflowMemoryConfig {
+  short_term?: boolean;
+  long_term?: boolean;
+  db_url?: string;
+}
+
+export interface WorkflowDetail {
+  id: string;
+  name: string;
+  description: string;
+  created_at: string;
+  updated_at: string | null;
+  nodes: NodeResponse[];
+  edges: EdgeResponse[];
+  state_config: WorkflowStateConfig | null;
+  memory_config: WorkflowMemoryConfig | null;
+}
+
+export interface WorkflowManifest {
+  id: string;
+  name: string;
+  description: string;
+  nodes: NodeResponse[];
+  edges: EdgeResponse[];
+  state_config: WorkflowStateConfig | null;
+  memory_config: WorkflowMemoryConfig | null;
+}
+
+export interface CreateWorkflowRequest {
+  name: string;
+  description: string;
+}
+
+export interface UpdateWorkflowRequest {
+  name?: string;
+  description?: string;
+  state_config?: WorkflowStateConfig;
+  memory_config?: WorkflowMemoryConfig;
+}
+
+import type { NodeResponse } from './node';
+import type { EdgeResponse } from './edge';

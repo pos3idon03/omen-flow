@@ -1,0 +1,38 @@
+# Virtualenvs and bytecode
+__pycache__
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+.venv/
+env/
+
+# Secrets (use env_file / runtime env)
+.env
+.env.*
+
+# VCS / IDE
+.git
+.gitignore
+.github
+.idea
+.vscode
+.DS_Store
+
+# Caches (tests/ is copied by Dockerfile — do not ignore)
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.coverage
+htmlcov
+
+# Packaging / build artifacts
+*.egg-info
+dist/
+build/
+
+# Local / CI noise
+*.log
+docker-compose*.yml
+README.md

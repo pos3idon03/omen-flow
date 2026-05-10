@@ -1,0 +1,87 @@
+"""Periodic cleanup of stale files on the shared-files Docker volume.
+
+The shared volume is used for temporary file exchange between the backend,
+MCP servers, and helper containers.  Files that have been uploaded to
+persistent storage (Supabase) are deleted inline, but this sweeper acts as
+a safety net for anything that slips through.
+"""
+
+import asyncio
+import os
+import time
+
+from app.utils.config import get_shared_files_dir, get_env_int
+from app.utils.logger import get_logger
+
+logger = get_logger(__name__)
+
+CLEANUP_INTERVAL_SECONDS = get_env_int("SHARED_FILES_CLEANUP_INTERVAL", 1800)
+SHARED_FILE_TTL_SECONDS = get_env_int("SHARED_FILES_TTL", 3600)
+
+PROTECTED_DIRS: set[str] = {"version-history"}
+
+
+def cleanup_stale_files(
+    *,
+    ttl_seconds: int | None = None,
+    shared_dir: str | None = None,
+) -> int:
+    """Delete files older than *ttl_seconds* from the shared volume.
+
+    Skips directories listed in ``PROTECTED_DIRS`` (e.g. the git
+    version-history tree).  Empty directories left behind after file
+    removal are pruned as well.
+
+    Returns the number of files deleted.
+    """
+    ttl = ttl_seconds if ttl_seconds is not None else SHARED_FILE_TTL_SECONDS
+    root = shared_dir or get_shared_files_dir()
+
+    if not os.path.isdir(root):
+        return 0
+
+    now = time.time()
+    cutoff = now - ttl
+    deleted = 0
+
+    for dirpath, dirnames, filenames in os.walk(root, topdown=True):
+        dirnames[:] = [
+            d for d in dirnames if d not in PROTECTED_DIRS
+        ]
+
+        for fname in filenames:
+            filepath = os.path.join(dirpath, fname)
+            try:
+                if os.stat(filepath).st_mtime < cutoff:
+                    os.unlink(filepath)
+                    deleted += 1
+                    logger.debug("Deleted stale shared file: %s", filepath)
+            except OSError as exc:
+                logger.warning("Could not delete '%s': %s", filepath, exc)
+
+    for dirpath, dirnames, filenames in os.walk(root, topdown=False):
+        rel = os.path.relpath(dirpath, root)
+        if rel == "." or rel.split(os.sep)[0] in PROTECTED_DIRS:
+            continue
+        try:
+            if not os.listdir(dirpath):
+                os.rmdir(dirpath)
+                logger.debug("Removed empty directory: %s", dirpath)
+        except OSError:
+            pass
+
+    return deleted
+
+
+async def shared_files_cleanup_loop() -> None:
+    """Run ``cleanup_stale_files`` periodically until cancelled."""
+    while True:
+        await asyncio.sleep(CLEANUP_INTERVAL_SECONDS)
+        try:
+            count = cleanup_stale_files()
+            if count:
+                logger.info(
+                    "Shared-files cleanup: deleted %d stale file(s)", count,
+                )
+        except Exception as exc:
+            logger.error("Shared-files cleanup cycle failed: %s", exc)

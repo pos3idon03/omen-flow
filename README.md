@@ -1,0 +1,160 @@
+A **workflow builder** platform for designing and running **agentic AI workflows** via a visual drag-and-drop editor. Workflows are executed as LangGraph-based graphs, can be triggered by channels (email, Slack, Telegram, webhooks), scheduled, or run on demand. The system includes RAG (Retrieval-Augmented Generation), tool integrations (including MCP servers), and a separate chat frontend for conversing with workflows.
+
+The application is **dockerized** and runs as a set of microservices.
+
+---
+
+## Architecture Overview
+
+| Component | Description |
+|-----------|-------------|
+| **workflow-builder-backend** | FastAPI API: workflows, execution, channels, RAG, tools, LLM configs, analytics, scheduler, planner |
+| **workflow-worker** | ARQ worker for async job processing (Redis-backed queue) |
+| **workflow-builder-frontend** | React (Vite) UI for editing workflows, managing tools, RAG, prompts, LLM configs, usage, settings |
+| **chat-frontend** | React UI for chatting with workflows (route messages, resume threads, manage conversations) |
+| **sandbox-service** | Isolated code execution for workflow nodes (Docker-based sandbox) |
+| **MCP servers** | Excel, Draw.io, Firecrawl, Meta Ads — used as tools by workflows |
+| **Infrastructure** | Neo4j (graph DB), Redis (queue + cache), Ollama (local LLM), ARQ UI (queue dashboard) |
+
+---
+
+## Core Functionalities
+
+### 1. Workflows
+
+- **CRUD**: Create, list, get, update, delete workflows.
+- **Visual editor**: Workflows are graphs of **nodes** and **edges**. The frontend provides a canvas to add, move, connect, and remove nodes.
+- **Manifest**: Each workflow has a manifest (nodes + edges) and optional state/memory; guardrails (e.g. PII) can be configured per workflow.
+- **Node types**:
+  - **Control flow**: `start`, `trigger`, `end`.
+  - **Execution**: `agent` (LLM + tools), `supervisor`, `router`, `human` (approval/interrupt), `transformer`, `rag`. Agent nodes can use a code-exec sandbox.
+- **Compilation & execution**:
+  - **Compile**: Build the LangGraph from the current manifest.
+  - **Execute**: Run with a message (and optional thread ID, attachments); supports **streaming** (SSE).
+  - **Threads**: Conversation history and interrupt/resume (e.g. after human approval) are managed per thread; threads can be terminated and history retrieved.
+
+### 2. Channels & Triggers
+
+- **Channels**: CRUD for trigger channels (e.g. Gmail, Outlook, Telegram, Slack). Channels route incoming events to workflows.
+- **Webhooks**: Incoming webhooks for Gmail, Outlook, Telegram; activate/deactivate triggers per workflow; queue status.
+- **Slack**: OAuth, interactivity (e.g. approval buttons), and approval link handling.
+- **Email approvals**: Token-based approval links for human-in-the-loop steps.
+- **Routing logs**: List recent routing activity for observability.
+
+### 3. Execution & Chat
+
+- **Execution API**: Compile, execute (sync/stream), resume (sync/stream), terminate thread, get thread history.
+- **Chat API**: List workflows for chat; route a message to a workflow (sync/stream); resume interrupted threads (stream); CRUD for conversations and conversation history. The **chat-frontend** consumes these to let users pick a workflow and chat (with resume/interrupt support).
+
+### 4. RAG (Retrieval-Augmented Generation)
+
+- **Stores**: CRUD for RAG stores (knowledge bases).
+- **Documents**: Upload/delete documents; extract (and cancel) for processing into chunks; status and graph-sample for inspection.
+- **Query**: Query a store (e.g. for testing or use inside RAG nodes).
+- **Evaluation**: Run evaluations and manage ground-truth Q&A; fetch latest evaluation results.
+- **RAG nodes** in workflows use hybrid search (vector + keyword), optional reranking and multi-query, backed by Neo4j and configured embeddings.
+
+### 5. Tools & Integrations
+
+- **Tools**: CRUD for tools; test tool connection. Tools can be MCP-based (Excel, Draw.io, Firecrawl, Meta Ads, etc.) or Nango-backed (Gmail, GitHub, Telegram, Outlook, etc.).
+- **Tool instructions**: Per-tool instructions (CRUD) to guide the agent on how to use each tool.
+- **OAuth**: Gmail, O365, Slack, GitHub OAuth flows for authenticated tool use. Nango handles Telegram, LinkedIn, Asana, and other integrations.
+
+### 6. LLM & Prompts
+
+- **LLM configs**: CRUD and test connection for LLM provider configurations (used by workflow nodes and planner).
+- **Prompts**: CRUD for reusable prompt templates.
+### 7. Planner
+
+- **Planner (stream)**: Natural-language workflow planning. Accepts a message and optional conversation history (and workflow ID); streams back a plan (e.g. suggested graph) via SSE. Used to generate or refine workflows from descriptions.
+
+### 8. Scheduler
+
+- **Schedules**: Attach schedules to workflows (interval presets or custom cron); get/delete schedule. A background **scheduler loop** runs workflows on their next run time.
+
+### 9. Analytics & Usage
+
+- **Analytics**: Summary, token usage over time, usage by model, usage by workflow (Phoenix-backed — self-hosted UI at port 6006).
+- **Usage dashboard** in the frontend for monitoring consumption.
+
+### 10. Other
+
+- **Departments**: CRUD for departments (e.g. for organizing workflows or access).
+- **Office**: Office/agents listing and status stream (internal or external integrations).
+- **Settings**: System-wide settings (e.g. default LLM); get/update.
+- **Attachments**: Upload attachments (e.g. for chat or execution).
+- **Health**: Health check endpoint for the API.
+
+---
+
+## Frontend Pages (workflow-builder-frontend)
+
+| Route | Purpose |
+|-------|--------|
+| `/` | Dashboard |
+| `/workflows/:id` | Workflow editor (canvas, nodes, edges) |
+| `/llm-configs` | LLM provider configs |
+| `/tools` | Tools list and management |
+| `/tools/:id/instructions` | Tool instructions for a tool |
+| `/prompts` | Prompt library |
+| `/usage` | Usage dashboard |
+| `/rag` | RAG stores list |
+| `/rag/:id` | RAG store detail (documents, query, evaluate) |
+| `/office` | Office/agents |
+| `/settings` | Settings |
+| `/documentation` | Documentation |
+
+The **chat-frontend** provides the chat UI: select workflow, send messages, view history, and resume interrupted threads.
+
+---
+
+## Use Cases
+
+1. **Inbound email triage** — Trigger a workflow from Gmail/Outlook; classify and route support or sales emails, draft replies using RAG over internal docs, and optionally pause for human approval before sending.
+2. **Slack approval flows** — Run a workflow that proposes an action (e.g. spend, content publish); send an interactive Slack message; on Approve/Reject, resume the workflow and update systems (e.g. via tools or webhooks).
+3. **Scheduled reporting** — Attach a schedule to a workflow that pulls data (e.g. via tools or APIs), runs analysis or summarization with an LLM, and posts the report to a channel (Slack, Telegram, email).
+4. **Internal knowledge Q&A** — Build a RAG store from company docs; expose a chat workflow that queries the store and answers in natural language, with citations and optional human review for sensitive topics.
+5. **Lead qualification from webhooks** — Incoming webhook (e.g. form submit, CRM event) triggers a workflow: enrich lead data, score or classify with an agent, and create/update records in external systems via tools.
+6. **Content moderation pipeline** — Messages arrive via Telegram or email; workflow runs PII guardrails, uses an agent to assess policy compliance, and routes to human node for borderline cases before archiving or escalating.
+7. **Multi-step research agents** — Chat or trigger a workflow that plans tasks, calls tools (e.g. Firecrawl, Excel), uses RAG for internal knowledge, and iterates with supervisor/router nodes until a final answer or deliverable is produced.
+8. **Planner-driven workflow design** — Describe a process in natural language; use the planner to generate or refine a workflow graph; drop it into the editor, wire triggers and tools, then run and iterate.
+9. **Department-specific bots** — Per department (or team), deploy workflows that combine shared RAG stores and prompts with department-specific tools (e.g. Meta Ads for marketing, Excel for ops) and channels (Slack workspace, Telegram group).
+10. **Auditable assistive workflows** — Run workflows that always pass sensitive steps through a human node; use approval links or Slack buttons for traceability; track token usage and routing logs for cost and compliance.
+
+---
+
+## Value for Organizations
+
+1. **Unified automation** — One platform to design, trigger, and run agentic workflows from email, chat, webhooks, and schedules instead of stitching separate scripts and services.
+2. **Governance and control** — Human-in-the-loop nodes, guardrails, and approval links keep critical decisions and sensitive data under human oversight while automating the rest.
+3. **Knowledge reuse** — RAG stores and shared prompts let workflows consistently use up-to-date internal knowledge without hardcoding it into each flow.
+4. **Faster iteration** — Visual editor and natural-language planner reduce the time from idea to runnable workflow; streaming and thread resume improve feedback loops.
+5. **Observability** — Routing logs, analytics, usage by workflow/model, and self-hosted Phoenix tracing support debugging, cost control, and compliance reporting.
+6. **Channel flexibility** — Same workflow logic can be triggered or continued via the channel that fits the context (email, Slack, Telegram, API), improving adoption and reach.
+7. **Tool ecosystem** — MCP and OAuth integrations let workflows call existing tools (spreadsheets, ads, messaging, web scrape) without building one-off connectors.
+8. **Scalable execution** — Async workers, Redis-backed queue, and scheduler allow many workflows and runs without blocking the API; rate limiting and backpressure protect downstream services.
+9. **Separation of concerns** — Clear split between design (editor), conversation (chat frontend), and execution (backend/worker) supports different roles (builders, end-users, ops) and safe rollouts.
+10. **Cost and efficiency** — Usage dashboards and per-workflow analytics help organizations optimize model choice, prompt design, and RAG usage to balance quality and cost.
+
+---
+
+## Running the Project
+
+- **Docker**: From the repo root, use `docker-compose up` (or the appropriate compose file). Backend: port **8000**; workflow-builder-frontend: **3000**; chat-frontend: **3001**; Redis: **6379**; Neo4j: **7474** (HTTP), **7687** (Bolt); Ollama: **11434**; ARQ UI: **8070**; Phoenix UI: **6006**; MCP and sandbox ports as in `docker-compose.yml`.
+- **Windows + Docker Desktop (frontends “don’t load” in Chrome)**: Browsers often resolve `localhost` to IPv6 (`::1`). Published container ports are usually reachable on **IPv4 loopback only** (`127.0.0.1`), so `http://localhost:3000` may hang or show `ERR_CONNECTION_RESET` while **`http://127.0.0.1:3000`** (workflow builder) and **`http://127.0.0.1:3001`** (chat) work. If unsure, run `curl -v http://localhost:3000/` vs `curl -v http://127.0.0.1:3000/` from the same machine.
+- **Environment**: Backend uses `.env` (e.g. DB, Redis, LLM keys, OAuth credentials). Passwords and secrets belong in env only, not hardcoded.
+- **Worker**: The workflow-worker runs the ARQ worker for queued jobs; ensure Redis is available.
+
+---
+
+## Project Conventions
+
+- **Separation of responsibilities**: Routes, DTOs, models, DAL, utils, and feature logic are split per area (e.g. `routes/`, `dtos/`, `models/`, `dal/`, `utils/`, `features/`).
+- **Tests**: New and modified functionality should have tests under a `tests/` folder per microservice.
+- **Security & performance**: Endpoints and features follow consistent practices for security, performance, and scalability; credentials only in env.
+
+---
+
+## Summary
+
+Omen Flow is an **AI workflow orchestration platform**: design agentic workflows in a visual editor, run them on demand or via triggers (email, Slack, Telegram, webhooks) or schedules, use RAG and tools (including MCP), and chat with workflows through a dedicated chat app. The backend is FastAPI with LangGraph execution; the frontends are React; and the stack is containerized with Docker.

@@ -1,0 +1,5 @@
+{
+  "name": "aot",
+  "description": "Atom-of-Thought — break problems into smallest independent atomic sub-problems.",
+  "prompt": "Break the problem into the smallest independent atomic sub-problems. Solve each sub-problem independently, then synthesize the individual solutions into the final answer in the required format."
+}

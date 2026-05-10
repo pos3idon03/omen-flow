@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 110">
+  <!-- Hoodie body -->
+  <path d="M30 8 Q28 0 22 0 L10 30 Q8 38 12 40 L20 42 L20 105 Q20 110 25 110 L75 110 Q80 110 80 105 L80 42 L88 40 Q92 38 90 30 L78 0 Q72 0 70 8 Q62 4 50 4 Q38 4 30 8Z" fill="#7C3AED"/>
+  <!-- Hood -->
+  <path d="M30 8 Q38 12 50 12 Q62 12 70 8 Q68 2 50 0 Q32 2 30 8" fill="#6D28D9"/>
+  <!-- Kangaroo pocket -->
+  <rect x="32" y="65" width="36" height="20" rx="8" fill="#6D28D9"/>
+  <!-- Drawstrings -->
+  <line x1="44" y1="12" x2="42" y2="28" stroke="#fff" stroke-width="1" opacity="0.5"/>
+  <line x1="56" y1="12" x2="58" y2="28" stroke="#fff" stroke-width="1" opacity="0.5"/>
+  <!-- Left arm -->
+  <path d="M20 12 Q6 16 4 40 Q2 55 8 62 Q12 58 14 44 L20 42" fill="#7C3AED"/>
+  <!-- Right arm -->
+  <path d="M80 12 Q94 16 96 40 Q98 55 92 62 Q88 58 86 44 L80 42" fill="#7C3AED"/>
+  <!-- Hands -->
+  <ellipse cx="8" cy="64" rx="6" ry="5" fill="#F5D6BA"/>
+  <ellipse cx="92" cy="64" rx="6" ry="5" fill="#F5D6BA"/>
+</svg>

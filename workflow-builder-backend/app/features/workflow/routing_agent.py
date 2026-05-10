@@ -1,0 +1,279 @@
+"""RoutingAgent: dispatcher for global trigger channels via workflows liaison.
+
+1. Pending workflow interrupt resume (same sender).
+2. Pending route selection / attachment summary (liaison HITL).
+3. Attachment summary gate when files are present.
+4. Liaison LLM proposes one workflow; user confirms on-channel before execute.
+5. Routing log entry.
+"""
+
+import uuid
+from typing import Any
+
+from app.dal import trigger_channel_dal, routing_log_dal, pending_interrupt_dal
+from app.features.workflow import workflow_executor
+from app.features.workflow.channel_liaison_flow import (
+    _execute_selected,
+    propose_route_and_persist,
+    start_attachment_summary_gate,
+    try_handle_pending_selection,
+)
+from app.features.workflow.interrupt_notify import store_and_notify_trigger_interrupt
+from app.features.workflow.workflows_liaison_internal import (
+    fetch_candidate_workflows,
+    liaison_result_to_matches,
+    needs_attachment_summary,
+    route_with_liaison_llm,
+    to_liaison_refs,
+)
+from app.features.channels import channel_replier
+from app.utils.logger import get_logger
+
+logger = get_logger(__name__)
+
+
+async def route_incoming_message(
+    channel_id: str,
+    channel_type: str,
+    message: str,
+    sender_info: dict[str, Any],
+    event_payload: dict[str, Any],
+    *,
+    attachments: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Main routing pipeline: resume interrupts, liaison HITL, propose route, log."""
+
+    channel = await trigger_channel_dal.get_channel(channel_id)
+    if not channel:
+        logger.error("Routing agent: channel %s not found", channel_id)
+        return {"status": "error", "detail": "channel not found"}
+
+    sender_key = channel_replier.extract_sender_key(channel_type, event_payload)
+
+    if sender_key:
+        resume_result = await _try_resume_interrupt(
+            channel, channel_id, channel_type, sender_key,
+            message, sender_info, event_payload,
+        )
+        if resume_result is not None:
+            return resume_result
+
+    if sender_key:
+        hitl = await try_handle_pending_selection(
+            channel, channel_id, channel_type, sender_key,
+            message, sender_info, event_payload,
+        )
+        if hitl is not None:
+            if hitl.get("status") == "routed":
+                await _maybe_log_hitl(
+                    channel_id, channel_type, message, sender_info, hitl,
+                )
+            return hitl
+
+    att = attachments or []
+    if att and needs_attachment_summary(att, None).needs_context and sender_key:
+        gate = await start_attachment_summary_gate(
+            channel, channel_id, channel_type, sender_key,
+            message, event_payload, att,
+        )
+        await _create_log(
+            channel_id, channel_type, message, sender_info, [], [],
+        )
+        return gate
+
+    if not channel.get("llm_config_id"):
+        logger.warning("Channel %s has no LLM config; cannot route", channel["id"])
+        await _create_log(
+            channel_id, channel_type, message, sender_info, [], [],
+        )
+        return {"status": "no_match", "matched": [], "detail": "channel_llm_not_configured"}
+
+    if not sender_key:
+        return await _route_without_sender_hitl(
+            channel, channel_id, channel_type, message, sender_info,
+            event_payload, attachments,
+        )
+
+    proposal = await propose_route_and_persist(
+        channel=channel,
+        channel_id=channel_id,
+        channel_type=channel_type,
+        sender_key=sender_key,
+        message=message,
+        event_payload=event_payload,
+        attachments=attachments,
+        attachment_summary=None,
+        routing_context=None,
+    )
+
+    await _maybe_log_hitl(
+        channel_id, channel_type, message, sender_info, proposal,
+    )
+    return proposal
+
+
+async def _route_without_sender_hitl(
+    channel: dict[str, Any],
+    channel_id: str,
+    channel_type: str,
+    message: str,
+    sender_info: dict[str, Any],
+    event_payload: dict[str, Any],
+    attachments: list[dict[str, Any]] | None,
+) -> dict[str, Any]:
+    """When no stable sender key exists, pick one workflow and execute immediately."""
+    workflows = await fetch_candidate_workflows(channel_type, None)
+    if not workflows:
+        await _create_log(channel_id, channel_type, message, sender_info, [], [])
+        return {"status": "no_workflows", "matched": []}
+
+    refs = to_liaison_refs(workflows)
+    llm_cfg = channel.get("llm_config_id")
+    result = await route_with_liaison_llm(
+        channel=channel_type,
+        user_message=message,
+        workflows=refs,
+        llm_config_id=str(llm_cfg) if llm_cfg else None,
+        attachment_summaries=None,
+        routing_context=None,
+        activity_source="routing",
+        activity_actor="routing_agent",
+    )
+    matched, _alts = liaison_result_to_matches(workflows, result)
+    if not matched:
+        await _create_log(channel_id, channel_type, message, sender_info, [], [])
+        return {"status": "no_match", "matched": []}
+
+    wf_id = matched["id"]
+    exec_result = await _execute_selected(
+        channel, channel_id, channel_type, "",
+        wf_id, event_payload, attachments,
+    )
+    out = {
+        "status": "routed",
+        "matched": [wf_id],
+        "results_count": 1,
+        "execution": exec_result,
+    }
+    await _maybe_log_hitl(channel_id, channel_type, message, sender_info, out)
+    return out
+
+
+async def _maybe_log_hitl(
+    channel_id: str,
+    channel_type: str,
+    message: str,
+    sender_info: dict[str, Any],
+    result: dict[str, Any],
+) -> None:
+    status = result.get("status")
+    if status == "routed":
+        matched = result.get("matched") or []
+        exec_part = result.get("execution") or {}
+        await _create_log(
+            channel_id, channel_type, message, sender_info,
+            [{"workflow_id": mid, "name": ""} for mid in matched],
+            [{
+                "workflow_id": exec_part.get("workflow_id", matched[0] if matched else ""),
+                "response": str(exec_part.get("response", ""))[:500],
+                "status": "success" if exec_part.get("response") else "error",
+            }],
+        )
+    elif status in {"no_match", "no_workflows"}:
+        await _create_log(channel_id, channel_type, message, sender_info, [], [])
+
+
+# ---------------------------------------------------------------------------
+# Interrupt helpers
+# ---------------------------------------------------------------------------
+
+
+async def _try_resume_interrupt(
+    channel: dict[str, Any],
+    channel_id: str,
+    channel_type: str,
+    sender_key: str,
+    message: str,
+    sender_info: dict[str, Any],
+    event_payload: dict[str, Any],
+) -> dict[str, Any] | None:
+    """If the sender has a pending interrupt, resume the workflow and return result.
+
+    Returns None when there is no pending interrupt (caller continues to normal routing).
+    """
+    pending = await pending_interrupt_dal.get_pending_for_sender(channel_id, sender_key)
+    if not pending:
+        return None
+
+    prompt = pending.get("interrupt_prompt", "")
+    if prompt.startswith("[Approval Required]"):
+        logger.info(
+            "Skipping auto-resume for approval interrupt: workflow=%s, thread=%s",
+            pending["workflow_id"], pending["thread_id"],
+        )
+        await pending_interrupt_dal.resolve_interrupt(pending["id"])
+        return None
+
+    logger.info(
+        "Resuming interrupted workflow %s (thread=%s) for sender=%s",
+        pending["workflow_id"], pending["thread_id"], sender_key,
+    )
+
+    try:
+        result = await workflow_executor.resume_workflow(
+            pending["workflow_id"], pending["thread_id"], message,
+        )
+    except Exception as exc:
+        logger.error("Failed to resume workflow %s: %s", pending["workflow_id"], exc)
+        await pending_interrupt_dal.resolve_interrupt(pending["id"])
+        return {"status": "resume_error", "detail": str(exc)}
+
+    await pending_interrupt_dal.resolve_interrupt(pending["id"])
+
+    if result.get("interrupted") and sender_key:
+        await store_and_notify_trigger_interrupt(
+            channel, channel_id, channel_type, sender_key,
+            pending["workflow_id"], result, event_payload,
+        )
+    else:
+        response_text = result.get("response", "")
+        if response_text and response_text != "No response generated":
+            await channel_replier.send_channel_message(
+                channel, channel_type, sender_key, response_text, event_payload,
+            )
+
+    await _create_log(
+        channel_id, channel_type, message, sender_info,
+        [{"workflow_id": pending["workflow_id"], "name": "(resumed)"}],
+        [{"workflow_id": pending["workflow_id"],
+          "response": result.get("response", "")[:500],
+          "status": "resumed"}],
+    )
+
+    return {
+        "status": "resumed",
+        "workflow_id": pending["workflow_id"],
+        "thread_id": pending["thread_id"],
+    }
+
+
+async def _create_log(
+    channel_id: str,
+    channel_type: str,
+    message: str,
+    sender_info: dict[str, Any],
+    matched_workflows: list[dict[str, Any]],
+    results: list[dict[str, Any]],
+) -> None:
+    try:
+        await routing_log_dal.create_log({
+            "id": str(uuid.uuid4()),
+            "channel_id": channel_id,
+            "channel_type": channel_type,
+            "incoming_message": message[:2000],
+            "sender_info": sender_info,
+            "matched_workflows": matched_workflows,
+            "results": results,
+        })
+    except Exception as exc:
+        logger.error("Failed to create routing log: %s", exc)

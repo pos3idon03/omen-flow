@@ -1,0 +1,35 @@
+{
+  "name": "Personio Recruiting",
+  "source_tool": "nango_personio_recruiting_toolkit",
+  "summary": "Interact with Personio Recruiting to list and retrieve job positions, applications, candidates, and stage transitions.",
+  "description": "Interact with Personio Recruiting to list and retrieve job positions, applications, candidates, and stage transitions. Submit new applications to open positions. API-key auth is handled by Nango.",
+  "tool_type": "nango",
+  "transport": "http",
+  "instructions": [
+    "Use this tool to interact with Personio Recruiting on behalf of the connected user. API-key auth is handled by Nango. Available operations:",
+    "- nango_personio_recruiting_list_jobs: List open job positions with optional pagination (limit, offset).",
+    "- nango_personio_recruiting_get_job: Get a single job position by its ID.",
+    "- nango_personio_recruiting_list_applications: List applications, optionally filtered by job_id, with pagination.",
+    "- nango_personio_recruiting_get_application: Get a single application by its ID.",
+    "- nango_personio_recruiting_list_stage_transitions: List hiring-pipeline stage transitions for a specific application.",
+    "- nango_personio_recruiting_list_candidates: List candidates with optional pagination.",
+    "- nango_personio_recruiting_get_candidate: Get a single candidate by their ID.",
+    "- nango_personio_recruiting_create_application: Submit a new application to an open job position. Requires job_position_id, first_name, last_name, and email.",
+    "",
+    "When listing resources, use limit and offset for pagination. Use get_job or get_application first to discover IDs before performing further operations."
+  ],
+  "reference": [
+    "Use this tool to interact with Personio Recruiting on behalf of the connected user. API-key auth is handled by Nango. Available operations:",
+    "- nango_personio_recruiting_list_jobs: List open job positions with optional pagination (limit, offset).",
+    "- nango_personio_recruiting_get_job: Get a single job position by its ID.",
+    "- nango_personio_recruiting_list_applications: List applications, optionally filtered by job_id, with pagination.",
+    "- nango_personio_recruiting_get_application: Get a single application by its ID.",
+    "- nango_personio_recruiting_list_stage_transitions: List hiring-pipeline stage transitions for a specific application.",
+    "- nango_personio_recruiting_list_candidates: List candidates with optional pagination.",
+    "- nango_personio_recruiting_get_candidate: Get a single candidate by their ID.",
+    "- nango_personio_recruiting_create_application: Submit a new application to an open job position. Requires job_position_id, first_name, last_name, and email.",
+    "",
+    "When listing resources, use limit and offset for pagination. Use get_job or get_application first to discover IDs before performing further operations."
+  ],
+  "recipes": []
+}

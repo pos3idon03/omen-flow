@@ -1,0 +1,150 @@
+"""Channel endpoints: CRUD, activate/deactivate, and routing log listing."""
+
+from fastapi import APIRouter, HTTPException
+
+from app.dtos.trigger_channel_dto import (
+    ChannelActivateResponse,
+    ChannelResponse,
+    CreateChannelRequest,
+    RoutingLogListResponse,
+    RoutingLogResponse,
+    UpdateChannelRequest,
+)
+from app.features.channels import channel_manager
+from app.dal import routing_log_dal
+from app.utils.errors import WorkflowBuilderError
+from app.utils.logger import get_logger
+
+logger = get_logger(__name__)
+router = APIRouter()
+
+
+# ---------------------------------------------------------------------------
+# CRUD
+# ---------------------------------------------------------------------------
+
+
+@router.get("", response_model=list[ChannelResponse])
+async def list_channels():
+    """List all trigger channels."""
+    channels = await channel_manager.list_channels()
+    return [_to_response(ch) for ch in channels]
+
+
+@router.get("/logs/recent", response_model=RoutingLogListResponse)
+async def list_routing_logs(limit: int = 50, offset: int = 0):
+    """List recent message routing logs across channels."""
+    logs = await routing_log_dal.list_logs(limit=limit, offset=offset)
+    total = await routing_log_dal.count_logs()
+    return RoutingLogListResponse(
+        logs=[_log_to_response(lg) for lg in logs],
+        total=total,
+    )
+
+
+@router.get("/{channel_id}", response_model=ChannelResponse)
+async def get_channel(channel_id: str):
+    """Return a single trigger channel by ID."""
+    channel = await channel_manager.get_channel(channel_id)
+    if not channel:
+        raise HTTPException(status_code=404, detail="Channel not found")
+    return _to_response(channel)
+
+
+@router.post("", response_model=ChannelResponse, status_code=201)
+async def create_channel(body: CreateChannelRequest):
+    """Create a new trigger channel (email, Slack, Telegram, etc.)."""
+    try:
+        channel = await channel_manager.create_channel(body.model_dump())
+        return _to_response(channel)
+    except WorkflowBuilderError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+
+
+@router.put("/{channel_id}", response_model=ChannelResponse)
+async def update_channel(channel_id: str, body: UpdateChannelRequest):
+    """Update a trigger channel's name or configuration."""
+    try:
+        channel = await channel_manager.update_channel(
+            channel_id,
+            body.model_dump(exclude_none=True),
+        )
+        return _to_response(channel)
+    except WorkflowBuilderError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+
+
+@router.delete("/{channel_id}", status_code=204)
+async def delete_channel(channel_id: str):
+    """Delete a trigger channel."""
+    deleted = await channel_manager.delete_channel(channel_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Channel not found")
+
+
+# ---------------------------------------------------------------------------
+# Activate / Deactivate
+# ---------------------------------------------------------------------------
+
+
+@router.post("/{channel_id}/activate", response_model=ChannelActivateResponse)
+async def activate_channel(channel_id: str):
+    """Activate a trigger channel to start receiving events."""
+    try:
+        channel = await channel_manager.activate_channel(channel_id)
+        return ChannelActivateResponse(
+            id=channel["id"],
+            is_active=True,
+            message=f"{channel['channel_type']} channel activated",
+        )
+    except WorkflowBuilderError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+
+
+@router.post("/{channel_id}/deactivate", response_model=ChannelActivateResponse)
+async def deactivate_channel(channel_id: str):
+    """Deactivate a trigger channel."""
+    try:
+        channel = await channel_manager.deactivate_channel(channel_id)
+        return ChannelActivateResponse(
+            id=channel["id"],
+            is_active=False,
+            message="Channel deactivated",
+        )
+    except WorkflowBuilderError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+
+def _to_response(ch: dict) -> ChannelResponse:
+    return ChannelResponse(
+        id=ch["id"],
+        channel_type=ch["channel_type"],
+        name=ch["name"],
+        config=ch.get("config", {}),
+        llm_config_id=ch.get("llm_config_id"),
+        is_active=ch.get("is_active", False),
+        event_key=ch.get("event_key"),
+        watch_expiration=(
+            ch["watch_expiration"] if ch.get("watch_expiration") else None
+        ),
+        created_at=str(ch.get("created_at", "")),
+        updated_at=str(ch["updated_at"]) if ch.get("updated_at") else None,
+    )
+
+
+def _log_to_response(lg: dict) -> RoutingLogResponse:
+    return RoutingLogResponse(
+        id=lg["id"],
+        channel_id=lg.get("channel_id"),
+        channel_type=lg["channel_type"],
+        incoming_message=lg.get("incoming_message", ""),
+        sender_info=lg.get("sender_info", {}),
+        matched_workflows=lg.get("matched_workflows", []),
+        results=lg.get("results", []),
+        created_at=str(lg.get("created_at", "")),
+    )

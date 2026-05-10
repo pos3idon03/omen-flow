@@ -1,0 +1,5 @@
+{
+  "name": "tot",
+  "description": "Tree-of-Thought — generate multiple reasoning paths and select the best one.",
+  "prompt": "Generate multiple reasoning paths briefly and select the best one. For each path, write a brief draft. After evaluating all paths, return the final answer in the required format."
+}

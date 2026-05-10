@@ -1,0 +1,10 @@
+{
+  "plugins": {
+    "supabase": {
+      "enabled": true
+    },
+    "snyk-secure-development": {
+      "enabled": true
+    }
+  }
+}

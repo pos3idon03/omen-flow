@@ -1,0 +1,97 @@
+"""Request/Response DTOs for LLM vendor pricing endpoints."""
+
+import uuid
+from datetime import datetime
+
+from pydantic import BaseModel, Field
+
+
+class CreateLLMVendorRequest(BaseModel):
+    """Register a new LLM model with its per-token pricing."""
+
+    vendor_name: str = Field(
+        ...,
+        min_length=1,
+        description="Name of the LLM provider.",
+        examples=["openai"],
+    )
+    model_name: str = Field(
+        ...,
+        min_length=1,
+        description="Model identifier as used in API calls.",
+        examples=["gpt-4o"],
+    )
+    input_cost_per_million_tokens: float = Field(
+        ...,
+        ge=0.0,
+        description="Cost in USD per 1,000,000 input (prompt) tokens.",
+        examples=[2.50],
+    )
+    output_cost_per_million_tokens: float = Field(
+        ...,
+        ge=0.0,
+        description="Cost in USD per 1,000,000 output (completion) tokens.",
+        examples=[10.00],
+    )
+
+
+class UpdateLLMVendorRequest(BaseModel):
+    """Partial update for an existing LLM vendor pricing record. Only supplied fields are changed."""
+
+    vendor_name: str | None = Field(
+        default=None,
+        min_length=1,
+        description="Updated provider name.",
+        examples=["anthropic"],
+    )
+    model_name: str | None = Field(
+        default=None,
+        min_length=1,
+        description="Updated model identifier.",
+        examples=["claude-sonnet-4-20250514"],
+    )
+    input_cost_per_million_tokens: float | None = Field(
+        default=None,
+        ge=0.0,
+        description="Updated cost in USD per 1,000,000 input tokens.",
+        examples=[3.00],
+    )
+    output_cost_per_million_tokens: float | None = Field(
+        default=None,
+        ge=0.0,
+        description="Updated cost in USD per 1,000,000 output tokens.",
+        examples=[15.00],
+    )
+
+
+class LLMVendorResponse(BaseModel):
+    """Full representation of an LLM vendor pricing record."""
+
+    id: uuid.UUID = Field(
+        description="Unique identifier for the pricing record.",
+        examples=["a1b2c3d4-5678-4d9e-a1b2-c3d4e5f6a7b8"],
+    )
+    vendor_name: str = Field(
+        description="Name of the LLM provider.",
+        examples=["openai"],
+    )
+    model_name: str = Field(
+        description="Model identifier as used in API calls.",
+        examples=["gpt-4o"],
+    )
+    input_cost_per_million_tokens: float = Field(
+        description="Cost in USD per 1,000,000 input (prompt) tokens.",
+        examples=[2.50],
+    )
+    output_cost_per_million_tokens: float = Field(
+        description="Cost in USD per 1,000,000 output (completion) tokens.",
+        examples=[10.00],
+    )
+    created_at: datetime | None = Field(
+        default=None,
+        description="ISO-8601 creation timestamp.",
+    )
+    updated_at: datetime | None = Field(
+        default=None,
+        description="ISO-8601 last-update timestamp.",
+    )

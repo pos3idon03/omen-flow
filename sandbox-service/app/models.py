@@ -1,0 +1,53 @@
+"""Request/Response DTOs for the sandbox service."""
+
+from pydantic import BaseModel, Field
+
+
+class CreateSessionResponse(BaseModel):
+    session_id: str
+
+
+class ExecRequest(BaseModel):
+    command: str = Field(..., max_length=4096)
+    timeout: int = Field(default=30, ge=1, le=120)
+
+
+class ExecResponse(BaseModel):
+    stdout: str
+    stderr: str
+    exit_code: int
+    timed_out: bool = False
+
+
+class WriteFileRequest(BaseModel):
+    path: str = Field(..., max_length=512)
+    content: str = Field(..., max_length=1_048_576)
+
+
+class WriteFileResponse(BaseModel):
+    path: str
+    bytes_written: int
+
+
+class ReadFileRequest(BaseModel):
+    path: str = Field(..., max_length=512)
+
+
+class ReadFileResponse(BaseModel):
+    path: str
+    content: str
+
+
+class ReadFileBinaryResponse(BaseModel):
+    path: str
+    content_base64: str
+    size: int
+
+
+class WriteBinaryFileResponse(BaseModel):
+    path: str
+    bytes_written: int
+
+
+class ErrorResponse(BaseModel):
+    detail: str

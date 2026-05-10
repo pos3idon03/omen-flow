@@ -1,0 +1,5 @@
+{
+  "name": "standard",
+  "description": "Standard prompting — answer directly without extra reasoning steps.",
+  "prompt": "Answer the question directly without any explanation or reasoning."
+}

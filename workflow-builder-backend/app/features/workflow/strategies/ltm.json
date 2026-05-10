@@ -1,0 +1,5 @@
+{
+  "name": "ltm",
+  "description": "Least-to-Most — decompose into sub-problems from easiest to hardest, solving sequentially.",
+  "prompt": "Decompose the problem into sub-problems, ordered from easiest to hardest. Solve each sub-problem in order, using solutions from easier sub-problems to help solve harder ones. Return the final answer in the required format."
+}

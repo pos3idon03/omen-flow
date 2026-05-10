@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 110">
+  <!-- Long sleeve shirt body -->
+  <path d="M30 6 L18 14 L18 105 Q18 110 24 110 L76 110 Q82 110 82 105 L82 14 L70 6 Q60 2 50 2 Q40 2 30 6Z" fill="#2ECC71"/>
+  <!-- Collar -->
+  <path d="M36 6 Q43 10 50 10 Q57 10 64 6 Q58 2 50 2 Q42 2 36 6" fill="#27AE60"/>
+  <!-- Left arm -->
+  <path d="M18 14 Q4 20 2 44 Q0 58 6 66 Q10 62 12 48 L18 30" fill="#2ECC71"/>
+  <!-- Right arm -->
+  <path d="M82 14 Q96 20 98 44 Q100 58 94 66 Q90 62 88 48 L82 30" fill="#2ECC71"/>
+  <!-- Hands -->
+  <ellipse cx="6" cy="68" rx="6" ry="5" fill="#F5D6BA"/>
+  <ellipse cx="94" cy="68" rx="6" ry="5" fill="#F5D6BA"/>
+  <!-- Top button -->
+  <circle cx="50" cy="16" r="1.5" fill="#27AE60"/>
+  <circle cx="50" cy="24" r="1.5" fill="#27AE60"/>
+</svg>

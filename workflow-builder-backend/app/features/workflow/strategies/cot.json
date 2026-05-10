@@ -1,0 +1,5 @@
+{
+  "name": "cot",
+  "description": "Chain-of-Thought — step-by-step reasoning before the final answer.",
+  "prompt": "Think step by step to answer the question. Show your reasoning process, then return the final answer in the required format."
+}

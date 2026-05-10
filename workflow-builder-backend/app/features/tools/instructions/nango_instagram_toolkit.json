@@ -1,0 +1,43 @@
+{
+  "name": "Instagram",
+  "source_tool": "nango_instagram_toolkit",
+  "summary": "Manage Instagram professional accounts via Nango-managed OAuth.",
+  "description": "Manage Instagram professional accounts via Nango-managed OAuth. Publish images, reels, and carousels, read media and comments, and view account analytics.",
+  "tool_type": "nango",
+  "transport": "http",
+  "instructions": [
+    "Use this tool to manage an Instagram professional account on behalf of the connected user. OAuth is handled by Nango. Available operations:",
+    "- nango_instagram_get_profile: Get the authenticated user's profile (username, bio, follower count, etc.).",
+    "- nango_instagram_list_media: List the user's media posts with captions, types, URLs, and engagement counts. Supports pagination.",
+    "- nango_instagram_get_media: Get full details of a specific media item by its ID.",
+    "- nango_instagram_publish_image: Publish a single image post. Requires a public JPEG image URL. Instagram servers fetch the image from the URL.",
+    "- nango_instagram_publish_reel: Publish a Reel (short-form video). Requires a public video URL.",
+    "- nango_instagram_publish_carousel: Publish a carousel post with 2-10 images/videos. Provide items as a JSON array.",
+    "- nango_instagram_get_comments: List comments on a media item.",
+    "- nango_instagram_reply_comment: Post a reply/comment on a media item.",
+    "- nango_instagram_delete_comment: Delete a comment by its ID.",
+    "- nango_instagram_get_account_insights: Get account-level analytics (impressions, reach, profile views, etc.).",
+    "- nango_instagram_get_media_insights: Get analytics for a specific media item (impressions, reach, likes, etc.).",
+    "- nango_instagram_check_publishing_limit: Check the current content publishing rate limit usage (50 posts per 24 hours).",
+    "",
+    "Publishing notes: Only JPEG images are supported. Media URLs must be publicly accessible. Carousel posts require 2-10 items. Videos for Reels should follow Instagram's format requirements. Always check publishing limits before bulk publishing."
+  ],
+  "reference": [
+    "Use this tool to manage an Instagram professional account on behalf of the connected user. OAuth is handled by Nango. Available operations:",
+    "- nango_instagram_get_profile: Get the authenticated user's profile (username, bio, follower count, etc.).",
+    "- nango_instagram_list_media: List the user's media posts with captions, types, URLs, and engagement counts. Supports pagination.",
+    "- nango_instagram_get_media: Get full details of a specific media item by its ID.",
+    "- nango_instagram_publish_image: Publish a single image post. Requires a public JPEG image URL. Instagram servers fetch the image from the URL.",
+    "- nango_instagram_publish_reel: Publish a Reel (short-form video). Requires a public video URL.",
+    "- nango_instagram_publish_carousel: Publish a carousel post with 2-10 images/videos. Provide items as a JSON array.",
+    "- nango_instagram_get_comments: List comments on a media item.",
+    "- nango_instagram_reply_comment: Post a reply/comment on a media item.",
+    "- nango_instagram_delete_comment: Delete a comment by its ID.",
+    "- nango_instagram_get_account_insights: Get account-level analytics (impressions, reach, profile views, etc.).",
+    "- nango_instagram_get_media_insights: Get analytics for a specific media item (impressions, reach, likes, etc.).",
+    "- nango_instagram_check_publishing_limit: Check the current content publishing rate limit usage (50 posts per 24 hours).",
+    "",
+    "Publishing notes: Only JPEG images are supported. Media URLs must be publicly accessible. Carousel posts require 2-10 items. Videos for Reels should follow Instagram's format requirements. Always check publishing limits before bulk publishing."
+  ],
+  "recipes": []
+}

@@ -1,0 +1,15 @@
+{
+  "name": "Code Execution",
+  "source_tool": "code_execution",
+  "summary": "Generate and execute Python code server-side within Google's infrastructure.",
+  "description": "Generate and execute Python code server-side within Google's infrastructure. Useful for calculations, data analysis, and algorithmic tasks. Gemini-native tool — requires a Gemini model.",
+  "tool_type": "library",
+  "transport": "http",
+  "instructions": [
+    "This tool lets the Gemini model write and run Python code to solve problems. The model generates code, executes it on Google's servers, and returns both the code and its output. Ideal for math, data processing, and logic tasks."
+  ],
+  "reference": [
+    "This tool lets the Gemini model write and run Python code to solve problems. The model generates code, executes it on Google's servers, and returns both the code and its output. Ideal for math, data processing, and logic tasks."
+  ],
+  "recipes": []
+}

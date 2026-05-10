@@ -1,0 +1,43 @@
+{
+  "name": "Canva Toolkit",
+  "source_tool": "canva_toolkit",
+  "summary": "Create designs, autofill templates, find existing designs, and export as PDF or images via the Canva AI Connector.",
+  "description": "Create designs, autofill templates, find existing designs, and export as PDF or images via the Canva AI Connector.",
+  "tool_type": "mcp",
+  "transport": "http",
+  "instructions": [
+    "## CORE PRINCIPLES",
+    "- **Design First:** Use 'canva_create_design' to start a new blank design when the user wants to create something from scratch.",
+    "- **Template Autofill:** Use 'canva_autofill' to populate brand templates with user-provided content (text, images). Requires a Canva Enterprise plan.",
+    "- **Search Before Create:** Use 'canva_find_design' or 'canva_list_designs' to locate existing designs before creating duplicates.",
+    "## CAPABILITY MAPPING",
+    "- **Creation:** Create new empty designs with a specified design type (presentation, social media post, etc.).",
+    "- **Autofill:** Fill brand templates with dynamic content — text fields, image placeholders, and colors.",
+    "- **Discovery:** Search and list the user's existing Canva designs by name or recency.",
+    "- **Export:** Export designs as PDF, PNG, or JPG using 'canva_export'. Provide the download link to the user.",
+    "## PARAMETER GUIDANCE",
+    "- **Design Types:** Common types include 'Presentation', 'Instagram Post', 'Facebook Post', 'Poster', 'Logo', 'Flyer'.",
+    "- **Export Formats:** Supported formats are 'pdf', 'png', 'jpg'. Default to 'pdf' for documents and 'png' for images.",
+    "## SAFETY & ERROR HANDLING",
+    "- **Permissions:** Some autofill features require Canva Enterprise. If a request fails with a permissions error, inform the user about plan requirements.",
+    "- **Rate Limits:** Canva may rate-limit requests. If a tool call fails, wait briefly and retry once before reporting the error."
+  ],
+  "reference": [
+    "## CORE PRINCIPLES",
+    "- **Design First:** Use 'canva_create_design' to start a new blank design when the user wants to create something from scratch.",
+    "- **Template Autofill:** Use 'canva_autofill' to populate brand templates with user-provided content (text, images). Requires a Canva Enterprise plan.",
+    "- **Search Before Create:** Use 'canva_find_design' or 'canva_list_designs' to locate existing designs before creating duplicates.",
+    "## CAPABILITY MAPPING",
+    "- **Creation:** Create new empty designs with a specified design type (presentation, social media post, etc.).",
+    "- **Autofill:** Fill brand templates with dynamic content — text fields, image placeholders, and colors.",
+    "- **Discovery:** Search and list the user's existing Canva designs by name or recency.",
+    "- **Export:** Export designs as PDF, PNG, or JPG using 'canva_export'. Provide the download link to the user.",
+    "## PARAMETER GUIDANCE",
+    "- **Design Types:** Common types include 'Presentation', 'Instagram Post', 'Facebook Post', 'Poster', 'Logo', 'Flyer'.",
+    "- **Export Formats:** Supported formats are 'pdf', 'png', 'jpg'. Default to 'pdf' for documents and 'png' for images.",
+    "## SAFETY & ERROR HANDLING",
+    "- **Permissions:** Some autofill features require Canva Enterprise. If a request fails with a permissions error, inform the user about plan requirements.",
+    "- **Rate Limits:** Canva may rate-limit requests. If a tool call fails, wait briefly and retry once before reporting the error."
+  ],
+  "recipes": []
+}

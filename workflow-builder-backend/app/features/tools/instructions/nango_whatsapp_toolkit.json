@@ -1,0 +1,41 @@
+{
+  "name": "WhatsApp Business",
+  "source_tool": "nango_whatsapp_toolkit",
+  "summary": "Send and manage WhatsApp Business messages, templates, media, and business profiles via the WhatsApp Cloud API.",
+  "description": "Send and manage WhatsApp Business messages, templates, media, and business profiles via the WhatsApp Cloud API. OAuth is handled by Nango.",
+  "tool_type": "nango",
+  "transport": "http",
+  "instructions": [
+    "Use this tool to interact with WhatsApp Business on behalf of the connected account. OAuth is handled by Nango. Available operations:",
+    "- nango_whatsapp_send_text_message: Send a plain text message to a phone number (requires phone_number_id and recipient number in international format).",
+    "- nango_whatsapp_send_template_message: Send a pre-approved template message. Required to initiate conversations outside the 24-hour service window.",
+    "- nango_whatsapp_send_media_message: Send image, document, audio, or video via URL or media ID.",
+    "- nango_whatsapp_send_interactive_message: Send interactive messages with reply buttons (max 3) or scrollable list menus.",
+    "- nango_whatsapp_mark_as_read: Mark an incoming message as read (blue checkmarks).",
+    "- nango_whatsapp_get_business_profile: Get the WhatsApp Business profile (about, address, websites).",
+    "- nango_whatsapp_update_business_profile: Update the business profile fields.",
+    "- nango_whatsapp_get_phone_number_info: Get info about a registered business phone number (quality rating, verified name).",
+    "- nango_whatsapp_list_message_templates: List available message templates for the WhatsApp Business Account.",
+    "- nango_whatsapp_upload_media: Upload media for later use in messages.",
+    "- nango_whatsapp_get_media_url: Get the download URL for a media file by ID.",
+    "",
+    "Phone numbers must be in international format without '+' (e.g. '14155238886'). Text messages are limited to 4096 characters. To start a conversation, use a template message first."
+  ],
+  "reference": [
+    "Use this tool to interact with WhatsApp Business on behalf of the connected account. OAuth is handled by Nango. Available operations:",
+    "- nango_whatsapp_send_text_message: Send a plain text message to a phone number (requires phone_number_id and recipient number in international format).",
+    "- nango_whatsapp_send_template_message: Send a pre-approved template message. Required to initiate conversations outside the 24-hour service window.",
+    "- nango_whatsapp_send_media_message: Send image, document, audio, or video via URL or media ID.",
+    "- nango_whatsapp_send_interactive_message: Send interactive messages with reply buttons (max 3) or scrollable list menus.",
+    "- nango_whatsapp_mark_as_read: Mark an incoming message as read (blue checkmarks).",
+    "- nango_whatsapp_get_business_profile: Get the WhatsApp Business profile (about, address, websites).",
+    "- nango_whatsapp_update_business_profile: Update the business profile fields.",
+    "- nango_whatsapp_get_phone_number_info: Get info about a registered business phone number (quality rating, verified name).",
+    "- nango_whatsapp_list_message_templates: List available message templates for the WhatsApp Business Account.",
+    "- nango_whatsapp_upload_media: Upload media for later use in messages.",
+    "- nango_whatsapp_get_media_url: Get the download URL for a media file by ID.",
+    "",
+    "Phone numbers must be in international format without '+' (e.g. '14155238886'). Text messages are limited to 4096 characters. To start a conversation, use a template message first."
+  ],
+  "recipes": []
+}

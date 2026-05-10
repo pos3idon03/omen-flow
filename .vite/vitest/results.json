@@ -1,0 +1,1 @@
+{"version":"2.1.9","results":[[":chat-frontend/src/__tests__/hydrateReconnect.test.ts",{"duration":8.50667599999997,"failed":true}],[":chat-frontend/src/stores/__tests__/hydrateMessageRecovery.test.ts",{"duration":4.6639849999999115,"failed":true}],[":chat-frontend/src/stores/__tests__/activeConversationPersistence.test.ts",{"duration":0,"failed":true}]]}

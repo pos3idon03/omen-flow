@@ -1,0 +1,52 @@
+"""Sandbox service entrypoint."""
+
+import asyncio
+from contextlib import asynccontextmanager
+
+import uvicorn
+from fastapi import FastAPI
+
+from app.routes.sessions import router as sessions_router
+from app.services.container_manager import container_manager
+
+
+async def _cleanup_loop() -> None:
+    """Periodically remove expired sandbox sessions."""
+    while True:
+        await asyncio.sleep(60)
+        try:
+            removed = await container_manager.cleanup_expired()
+            if removed:
+                print(f"Cleaned up {removed} expired sandbox session(s)")
+        except Exception as exc:
+            print(f"Cleanup error: {exc}")
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    task = asyncio.create_task(_cleanup_loop())
+    yield
+    task.cancel()
+    await container_manager.shutdown()
+
+
+app = FastAPI(
+    title="Sandbox Service",
+    description="Manages isolated Docker containers for agent CLI execution",
+    version="1.0.0",
+    lifespan=lifespan,
+)
+
+app.include_router(sessions_router)
+
+
+@app.get("/health")
+async def health():
+    return {
+        "status": "ok",
+        "active_sessions": container_manager.active_session_count,
+    }
+
+
+if __name__ == "__main__":
+    uvicorn.run("main:app", host="0.0.0.0", port=8005, reload=False)

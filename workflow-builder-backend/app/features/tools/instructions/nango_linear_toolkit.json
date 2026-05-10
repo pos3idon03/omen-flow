@@ -1,0 +1,27 @@
+{
+  "name": "Linear",
+  "source_tool": "nango_linear_toolkit",
+  "summary": "Manage Linear issues, projects, and teams via Nango-managed OAuth.",
+  "description": "Manage Linear issues, projects, and teams via Nango-managed OAuth. Tools are discovered dynamically from Linear's official MCP server.",
+  "tool_type": "nango",
+  "transport": "http",
+  "instructions": [
+    "Use this tool to interact with Linear on behalf of the connected user. OAuth is handled by Nango.",
+    "Tools are loaded dynamically from Linear's MCP server and may include operations for:",
+    "- Creating, updating, and searching issues",
+    "- Managing projects, cycles, and teams",
+    "- Viewing and assigning labels, priorities, and statuses",
+    "",
+    "Start by listing teams or projects to discover available team and project identifiers before creating or searching issues."
+  ],
+  "reference": [
+    "Use this tool to interact with Linear on behalf of the connected user. OAuth is handled by Nango.",
+    "Tools are loaded dynamically from Linear's MCP server and may include operations for:",
+    "- Creating, updating, and searching issues",
+    "- Managing projects, cycles, and teams",
+    "- Viewing and assigning labels, priorities, and statuses",
+    "",
+    "Start by listing teams or projects to discover available team and project identifiers before creating or searching issues."
+  ],
+  "recipes": []
+}

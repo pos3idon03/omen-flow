@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 80">
+  <!-- Seated thighs -->
+  <path d="M24 0 L76 0 L82 6 Q86 10 84 20 L78 40 L68 42 L60 20 L50 22 L40 20 L32 42 L22 40 L16 20 Q14 10 18 6 Z" fill="#4A5568"/>
+  <!-- Left lower leg -->
+  <path d="M22 40 L32 42 L34 60 Q34 68 30 72 L20 72 Q16 68 18 60 Z" fill="#4A5568"/>
+  <!-- Right lower leg -->
+  <path d="M68 42 L78 40 L80 60 Q80 68 76 72 L66 72 Q62 68 64 60 Z" fill="#4A5568"/>
+  <!-- Shoes -->
+  <path d="M16 70 L34 70 Q36 70 36 74 L36 78 Q36 80 34 80 L12 80 Q10 80 10 78 L10 74 Q10 70 16 70Z" fill="#1A202C"/>
+  <path d="M62 70 L80 70 Q82 70 82 74 L82 78 Q82 80 80 80 L58 80 Q56 80 56 78 L56 74 Q56 70 62 70Z" fill="#1A202C"/>
+  <!-- Shoe soles -->
+  <rect x="10" y="78" width="26" height="2" rx="1" fill="#2D3748"/>
+  <rect x="56" y="78" width="26" height="2" rx="1" fill="#2D3748"/>
+  <!-- Jean seam -->
+  <line x1="50" y1="0" x2="50" y2="18" stroke="#3D4F65" stroke-width="1"/>
+</svg>

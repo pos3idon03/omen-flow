@@ -1,0 +1,265 @@
+import { useEffect, useState } from 'react';
+import { Plus, Trash2, ChevronDown, ChevronRight, UserPlus } from 'lucide-react';
+import { useRolesStore } from '../../stores/rolesStore';
+import { listUsers, type AdminUserSummary } from '../../api/authAdmin';
+import Modal from '../shared/Modal';
+import Button from '../shared/Button';
+import Input from '../shared/Input';
+import Select from '../shared/Select';
+
+export default function OperationalRolesTab() {
+  const roles = useRolesStore((s) => s.operationalRoles);
+  const loading = useRolesStore((s) => s.loading);
+  const fetchRoles = useRolesStore((s) => s.fetchOperationalRoles);
+  const createRole = useRolesStore((s) => s.createOperationalRole);
+  const deleteRole = useRolesStore((s) => s.deleteOperationalRole);
+  const addMember = useRolesStore((s) => s.addMember);
+  const removeMember = useRolesStore((s) => s.removeMember);
+
+  const [expandedRoleId, setExpandedRoleId] = useState<string | null>(null);
+  const [createModalOpen, setCreateModalOpen] = useState(false);
+  const [memberModalRoleId, setMemberModalRoleId] = useState<string | null>(null);
+
+  const [roleName, setRoleName] = useState('');
+  const [roleDescription, setRoleDescription] = useState('');
+
+  const [users, setUsers] = useState<AdminUserSummary[]>([]);
+  const [selectedUserId, setSelectedUserId] = useState('');
+  const [userSearch, setUserSearch] = useState('');
+
+  useEffect(() => {
+    fetchRoles();
+  }, [fetchRoles]);
+
+  const openCreateModal = () => {
+    setRoleName('');
+    setRoleDescription('');
+    setCreateModalOpen(true);
+  };
+
+  const handleCreate = async () => {
+    if (!roleName.trim()) return;
+    await createRole(roleName.trim(), roleDescription.trim());
+    setCreateModalOpen(false);
+  };
+
+  const openMemberModal = async (roleId: string) => {
+    setMemberModalRoleId(roleId);
+    setSelectedUserId('');
+    setUserSearch('');
+    try {
+      const data = await listUsers();
+      setUsers(data);
+    } catch {
+      setUsers([]);
+    }
+  };
+
+  const handleAddMember = async () => {
+    if (!memberModalRoleId || !selectedUserId) return;
+    const user = users.find((u) => u.id === selectedUserId);
+    if (!user) return;
+    await addMember(memberModalRoleId, user.id, user.username, user.email);
+    setMemberModalRoleId(null);
+  };
+
+  const toggleExpand = (roleId: string) => {
+    setExpandedRoleId((prev) => (prev === roleId ? null : roleId));
+  };
+
+  const filteredUsers = userSearch
+    ? users.filter(
+        (u) =>
+          u.username.toLowerCase().includes(userSearch.toLowerCase()) ||
+          u.email.toLowerCase().includes(userSearch.toLowerCase()),
+      )
+    : users;
+
+  return (
+    <>
+      <div className="flex items-center justify-between mb-4">
+        <h3 className="text-sm font-semibold text-spotify-white">
+          Operational Roles
+        </h3>
+        <Button size="sm" onClick={openCreateModal}>
+          <Plus size={14} />
+          Create Role
+        </Button>
+      </div>
+
+      {loading && roles.length === 0 && (
+        <p className="text-sm text-spotify-silver py-8 text-center">Loading...</p>
+      )}
+
+      {!loading && roles.length === 0 && (
+        <p className="text-sm text-spotify-silver py-8 text-center">
+          No operational roles defined yet. Click "Create Role" to get started.
+        </p>
+      )}
+
+      <div className="space-y-2">
+        {roles.map((role) => {
+          const isExpanded = expandedRoleId === role.id;
+          return (
+            <div
+              key={role.id}
+              className="bg-spotify-darkgray rounded-lg border border-spotify-gray/50 overflow-hidden"
+            >
+              <div
+                className="flex items-center justify-between px-4 py-3 cursor-pointer hover:bg-spotify-gray/30 transition-colors"
+                onClick={() => toggleExpand(role.id)}
+              >
+                <div className="flex items-center gap-2">
+                  {isExpanded ? (
+                    <ChevronDown size={16} className="text-spotify-lightgray" />
+                  ) : (
+                    <ChevronRight size={16} className="text-spotify-lightgray" />
+                  )}
+                  <div>
+                    <span className="text-sm font-medium text-spotify-white">{role.name}</span>
+                    {role.description && (
+                      <p className="text-xs text-spotify-silver mt-0.5">{role.description}</p>
+                    )}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-spotify-lightgray">
+                    {role.members.length} member{role.members.length !== 1 ? 's' : ''}
+                  </span>
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      deleteRole(role.id);
+                    }}
+                    className="text-spotify-silver hover:text-spotify-red transition-colors p-1"
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              </div>
+
+              {isExpanded && (
+                <div className="px-4 pb-3 border-t border-spotify-gray/40">
+                  <div className="flex items-center justify-between mt-3 mb-2">
+                    <span className="text-xs text-spotify-silver uppercase tracking-wider">
+                      Members
+                    </span>
+                    <button
+                      onClick={() => openMemberModal(role.id)}
+                      className="flex items-center gap-1 text-xs text-spotify-green hover:text-spotify-green/80 transition-colors"
+                    >
+                      <UserPlus size={12} />
+                      Add Member
+                    </button>
+                  </div>
+                  {role.members.length === 0 ? (
+                    <p className="text-xs text-spotify-lightgray py-2">No members assigned.</p>
+                  ) : (
+                    <div className="space-y-1">
+                      {role.members.map((m) => (
+                        <div
+                          key={m.id}
+                          className="flex items-center justify-between py-1.5 px-2 rounded hover:bg-spotify-gray/20"
+                        >
+                          <div>
+                            <span className="text-sm text-spotify-white">{m.username}</span>
+                            <span className="text-xs text-spotify-silver ml-2">{m.email}</span>
+                          </div>
+                          <button
+                            onClick={() => removeMember(role.id, m.id)}
+                            className="text-spotify-silver hover:text-spotify-red transition-colors"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="mt-6 p-4 rounded-lg bg-spotify-black/40 border border-spotify-gray/50">
+        <h4 className="text-xs font-semibold text-spotify-silver uppercase tracking-wider mb-2">
+          About Operational Roles
+        </h4>
+        <p className="text-sm text-spotify-silver leading-relaxed">
+          Operational Roles define reusable groups of approvers. When a workflow
+          reaches an approval step, only members assigned to the configured
+          operational role can review and approve or reject the pending action.
+          Create roles like "Finance Approval" or "Legal Review" and assign
+          the appropriate users.
+        </p>
+      </div>
+
+      {/* Create Role Modal */}
+      <Modal
+        open={createModalOpen}
+        onClose={() => setCreateModalOpen(false)}
+        title="Create Operational Role"
+      >
+        <div className="space-y-4">
+          <Input
+            label="Role Name"
+            value={roleName}
+            onChange={(e) => setRoleName(e.target.value)}
+            placeholder="e.g. Finance Approval"
+          />
+          <Input
+            label="Description"
+            value={roleDescription}
+            onChange={(e) => setRoleDescription(e.target.value)}
+            placeholder="e.g. Users who can approve financial transactions"
+          />
+          <div className="flex justify-end gap-3 pt-2">
+            <Button variant="ghost" size="sm" onClick={() => setCreateModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button size="sm" onClick={handleCreate} disabled={!roleName.trim()}>
+              Create
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Add Member Modal */}
+      <Modal
+        open={memberModalRoleId !== null}
+        onClose={() => setMemberModalRoleId(null)}
+        title="Add Member"
+      >
+        <div className="space-y-4">
+          <Input
+            label="Search Users"
+            value={userSearch}
+            onChange={(e) => setUserSearch(e.target.value)}
+            placeholder="Search by name or email..."
+          />
+          <Select
+            label="Select User"
+            value={selectedUserId}
+            onChange={(e) => setSelectedUserId(e.target.value)}
+            options={[
+              { value: '', label: '— Select a user —' },
+              ...filteredUsers.map((u) => ({
+                value: u.id,
+                label: `${u.username} (${u.email})`,
+              })),
+            ]}
+          />
+          <div className="flex justify-end gap-3 pt-2">
+            <Button variant="ghost" size="sm" onClick={() => setMemberModalRoleId(null)}>
+              Cancel
+            </Button>
+            <Button size="sm" onClick={handleAddMember} disabled={!selectedUserId}>
+              Add
+            </Button>
+          </div>
+        </div>
+      </Modal>
+    </>
+  );
+}

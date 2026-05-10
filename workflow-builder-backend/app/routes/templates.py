@@ -1,0 +1,86 @@
+"""Document template CRUD endpoints."""
+
+from typing import Optional
+
+from fastapi import APIRouter, Form, HTTPException, UploadFile, File
+
+from app.dtos.templates_dto import TemplateResponse, UpdateTemplateRequest
+from app.features.templates import template_manager
+from app.utils.errors import WorkflowBuilderError
+from app.utils.logger import get_logger
+
+logger = get_logger(__name__)
+router = APIRouter()
+
+
+@router.get("", response_model=list[TemplateResponse])
+async def list_templates(category: Optional[str] = None):
+    """Return all document templates, optionally filtered by category."""
+    try:
+        rows = await template_manager.list_templates(category)
+        return [TemplateResponse(**r) for r in rows]
+    except WorkflowBuilderError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+
+
+@router.get("/{template_id}", response_model=TemplateResponse)
+async def get_template(template_id: str):
+    """Return a single document template with a fresh signed URL."""
+    try:
+        row = await template_manager.get_template(template_id)
+        return TemplateResponse(**row)
+    except WorkflowBuilderError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+
+
+@router.post("/upload", response_model=TemplateResponse)
+async def upload_template(
+    file: UploadFile = File(...),
+    name: str = Form(...),
+    category: str = Form(...),
+    description: str = Form(""),
+    tags: str = Form(""),
+):
+    """Upload a template file and create a record."""
+    filename = file.filename or "unnamed"
+    content_type = file.content_type or "application/octet-stream"
+    file_bytes = await file.read()
+
+    tag_list = [t.strip() for t in tags.split(",") if t.strip()] if tags else []
+
+    try:
+        row = await template_manager.upload_template(
+            file_bytes=file_bytes,
+            filename=filename,
+            content_type=content_type,
+            name=name,
+            category=category,
+            description=description,
+            tags=tag_list,
+        )
+        return TemplateResponse(**row)
+    except WorkflowBuilderError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+    except Exception as e:
+        logger.error("Template upload failed: %s", e)
+        raise HTTPException(status_code=500, detail=f"Upload failed: {e}")
+
+
+@router.patch("/{template_id}", response_model=TemplateResponse)
+async def update_template(template_id: str, request: UpdateTemplateRequest):
+    """Update template metadata."""
+    try:
+        updates = {k: v for k, v in request.model_dump().items() if v is not None}
+        row = await template_manager.update_template(template_id, updates)
+        return TemplateResponse(**row)
+    except WorkflowBuilderError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+
+
+@router.delete("/{template_id}", status_code=204)
+async def delete_template(template_id: str):
+    """Delete a template file and its database record."""
+    try:
+        await template_manager.delete_template(template_id)
+    except WorkflowBuilderError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)

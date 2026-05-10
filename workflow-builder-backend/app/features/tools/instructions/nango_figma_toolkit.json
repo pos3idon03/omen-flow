@@ -1,0 +1,27 @@
+{
+  "name": "Figma",
+  "source_tool": "nango_figma_toolkit",
+  "summary": "Interact with Figma files, components, and design data via Nango-managed OAuth.",
+  "description": "Interact with Figma files, components, and design data via Nango-managed OAuth. Tools are discovered dynamically from Figma's official MCP server.",
+  "tool_type": "nango",
+  "transport": "http",
+  "instructions": [
+    "Use this tool to interact with Figma on behalf of the connected user. OAuth is handled by Nango.",
+    "Tools are loaded dynamically from Figma's MCP server and may include operations for:",
+    "- Reading and inspecting Figma files, frames, and components",
+    "- Extracting design tokens, styles, and layout information",
+    "- Managing comments and collaboration on design files",
+    "",
+    "You will typically need a Figma file key or URL to begin interacting with specific designs."
+  ],
+  "reference": [
+    "Use this tool to interact with Figma on behalf of the connected user. OAuth is handled by Nango.",
+    "Tools are loaded dynamically from Figma's MCP server and may include operations for:",
+    "- Reading and inspecting Figma files, frames, and components",
+    "- Extracting design tokens, styles, and layout information",
+    "- Managing comments and collaboration on design files",
+    "",
+    "You will typically need a Figma file key or URL to begin interacting with specific designs."
+  ],
+  "recipes": []
+}

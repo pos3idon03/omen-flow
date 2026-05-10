@@ -1,0 +1,43 @@
+{
+  "name": "OneDrive",
+  "source_tool": "nango_onedrive_toolkit",
+  "summary": "Manage files and folders in OneDrive Personal: browse, search, upload, download, move, copy, delete, and share.",
+  "description": "Manage files and folders in OneDrive Personal: browse, search, upload, download, move, copy, delete, and share. OAuth is handled by Nango.",
+  "tool_type": "nango",
+  "transport": "http",
+  "instructions": [
+    "Use this tool to interact with OneDrive Personal on behalf of the connected user. OAuth is handled by Nango. Available operations:",
+    "- nango_onedrive_get_drive: Get the current user's drive information including storage quota.",
+    "- nango_onedrive_list_children: List files and folders in a folder. Omit item_id for the root folder.",
+    "- nango_onedrive_get_item: Get metadata for a specific file or folder by its ID.",
+    "- nango_onedrive_search: Search for files and folders by name or content.",
+    "- nango_onedrive_create_folder: Create a new folder. Omit parent_id to create in the root.",
+    "- nango_onedrive_upload_small_file: Upload a small text file (< 4MB) to OneDrive.",
+    "- nango_onedrive_download_file: Get the download URL for a file.",
+    "- nango_onedrive_delete_item: Permanently delete a file or folder.",
+    "- nango_onedrive_move_item: Move or rename a file or folder.",
+    "- nango_onedrive_copy_item: Copy a file or folder (asynchronous operation).",
+    "- nango_onedrive_get_sharing_link: Create a sharing link for a file or folder.",
+    "- nango_onedrive_list_shared: List files and folders shared with the user.",
+    "",
+    "Use 'nango_onedrive_list_children' to browse folder contents and 'nango_onedrive_search' to find files by name. Item IDs are opaque strings returned by the API."
+  ],
+  "reference": [
+    "Use this tool to interact with OneDrive Personal on behalf of the connected user. OAuth is handled by Nango. Available operations:",
+    "- nango_onedrive_get_drive: Get the current user's drive information including storage quota.",
+    "- nango_onedrive_list_children: List files and folders in a folder. Omit item_id for the root folder.",
+    "- nango_onedrive_get_item: Get metadata for a specific file or folder by its ID.",
+    "- nango_onedrive_search: Search for files and folders by name or content.",
+    "- nango_onedrive_create_folder: Create a new folder. Omit parent_id to create in the root.",
+    "- nango_onedrive_upload_small_file: Upload a small text file (< 4MB) to OneDrive.",
+    "- nango_onedrive_download_file: Get the download URL for a file.",
+    "- nango_onedrive_delete_item: Permanently delete a file or folder.",
+    "- nango_onedrive_move_item: Move or rename a file or folder.",
+    "- nango_onedrive_copy_item: Copy a file or folder (asynchronous operation).",
+    "- nango_onedrive_get_sharing_link: Create a sharing link for a file or folder.",
+    "- nango_onedrive_list_shared: List files and folders shared with the user.",
+    "",
+    "Use 'nango_onedrive_list_children' to browse folder contents and 'nango_onedrive_search' to find files by name. Item IDs are opaque strings returned by the API."
+  ],
+  "recipes": []
+}

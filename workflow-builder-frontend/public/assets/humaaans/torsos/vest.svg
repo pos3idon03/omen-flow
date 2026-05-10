@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 110">
+  <!-- Under shirt (long sleeve) -->
+  <path d="M30 6 L18 14 L18 105 Q18 110 24 110 L76 110 Q82 110 82 105 L82 14 L70 6 Q60 2 50 2 Q40 2 30 6Z" fill="#EDF2F7"/>
+  <!-- Left arm (shirt) -->
+  <path d="M18 14 Q4 20 2 44 Q0 58 6 66 Q10 62 12 48 L18 30" fill="#EDF2F7"/>
+  <!-- Right arm (shirt) -->
+  <path d="M82 14 Q96 20 98 44 Q100 58 94 66 Q90 62 88 48 L82 30" fill="#EDF2F7"/>
+  <!-- Vest overlay -->
+  <path d="M32 8 L22 16 L22 105 Q22 108 26 108 L44 108 L44 50 L50 8 Z" fill="#F39C12"/>
+  <path d="M68 8 L78 16 L78 105 Q78 108 74 108 L56 108 L56 50 L50 8 Z" fill="#F39C12"/>
+  <!-- Vest collar -->
+  <path d="M36 8 L44 30 L50 8" fill="#E67E22"/>
+  <path d="M64 8 L56 30 L50 8" fill="#E67E22"/>
+  <!-- Hands -->
+  <ellipse cx="6" cy="68" rx="6" ry="5" fill="#D4A574"/>
+  <ellipse cx="94" cy="68" rx="6" ry="5" fill="#D4A574"/>
+  <!-- Buttons -->
+  <circle cx="50" cy="45" r="2" fill="#E67E22"/>
+  <circle cx="50" cy="60" r="2" fill="#E67E22"/>
+  <circle cx="50" cy="75" r="2" fill="#E67E22"/>
+</svg>

@@ -1,0 +1,175 @@
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
+import Sidebar from '../components/layout/Sidebar';
+import { useUIStore } from '../stores/uiStore';
+
+vi.mock('../components/channels/ChannelsSidebar', () => ({
+  default: () => <div data-testid="channels-sidebar" />,
+}));
+
+function renderSidebar(route = '/observability') {
+  return render(
+    <MemoryRouter initialEntries={[route]}>
+      <Sidebar />
+    </MemoryRouter>,
+  );
+}
+
+describe('Sidebar', () => {
+  beforeEach(() => {
+    useUIStore.setState({ sidebarOpen: true, toasts: [] });
+  });
+
+  it('renders the OMEN AWB brand text when expanded', () => {
+    renderSidebar();
+    expect(screen.getByText('OMEN AWB')).toBeInTheDocument();
+  });
+
+  it('renders OMEN AWB as a link to /observability', () => {
+    renderSidebar();
+    const brandLink = screen.getByText('OMEN AWB');
+    expect(brandLink.tagName).toBe('A');
+    expect(brandLink).toHaveAttribute('href', '/observability');
+  });
+
+  it('renders OMEN AWB with display font', () => {
+    renderSidebar();
+    const brandEl = screen.getByText('OMEN AWB');
+    expect(brandEl.className).toContain('font-display');
+  });
+
+  describe('category headers', () => {
+    it('renders all category headers as uppercase section labels', () => {
+      renderSidebar();
+      expect(screen.getByText('LLM Hub')).toBeInTheDocument();
+      expect(screen.getByText('AI Automation')).toBeInTheDocument();
+      expect(screen.getByText('AI Point of View')).toBeInTheDocument();
+    });
+
+    it('category headers have same styling as nav items with icon', () => {
+      renderSidebar();
+      const header = screen.getByText('LLM Hub').closest('button');
+      expect(header?.className).toContain('font-semibold');
+      expect(header?.className).toContain('rounded-md');
+    });
+
+    it('renders LLM Hub children (collapsed by default)', () => {
+      renderSidebar();
+      const compareLink = screen.getByText('LLM Compare');
+      expect(compareLink.closest('[class*="max-h-0"]')).toBeTruthy();
+      expect(screen.getByText('LLM Configs')).toBeInTheDocument();
+      expect(screen.getByText('LLM Vendors')).toBeInTheDocument();
+    });
+
+    it('renders AI Automation children including Tools (collapsed by default)', () => {
+      renderSidebar();
+      const workflowsLink = screen.getByText('Workflows');
+      expect(workflowsLink.closest('[class*="max-h-0"]')).toBeTruthy();
+      expect(screen.getByText('Agents')).toBeInTheDocument();
+      expect(screen.getByText('Job Positions')).toBeInTheDocument();
+      expect(screen.getByText('Knowledge Graphs')).toBeInTheDocument();
+      expect(screen.getByText('Prompts')).toBeInTheDocument();
+      expect(screen.getByText('Tools')).toBeInTheDocument();
+    });
+
+    it('renders AI Point of View children (collapsed by default)', () => {
+      renderSidebar();
+      const obsLink = screen.getByText('Observability');
+      expect(obsLink.closest('[class*="max-h-0"]')).toBeTruthy();
+      expect(screen.getByText('MyCompany Office')).toBeInTheDocument();
+      expect(screen.getByText('Simulator')).toBeInTheDocument();
+    });
+  });
+
+  describe('standalone items', () => {
+    it('renders Roles Management as standalone nav item', () => {
+      renderSidebar();
+      expect(screen.getByText('Roles Management')).toBeInTheDocument();
+    });
+
+    it('renders Settings as standalone nav item', () => {
+      renderSidebar();
+      expect(screen.getByText('Settings')).toBeInTheDocument();
+    });
+
+    it('renders Documentation as standalone nav item', () => {
+      renderSidebar();
+      expect(screen.getByText('Documentation')).toBeInTheDocument();
+    });
+  });
+
+  describe('category collapse/expand', () => {
+    it('categories are closed by default', () => {
+      renderSidebar();
+      const compareLink = screen.getByText('LLM Compare');
+      expect(compareLink.closest('[class*="max-h-0"]')).toBeTruthy();
+    });
+
+    it('shows children when category is expanded', async () => {
+      const user = userEvent.setup();
+      renderSidebar();
+
+      await user.click(screen.getByText('LLM Hub'));
+
+      const compareLink = screen.getByText('LLM Compare');
+      expect(compareLink.closest('[class*="max-h-96"]')).toBeTruthy();
+    });
+
+    it('hides children again when category is re-collapsed', async () => {
+      const user = userEvent.setup();
+      renderSidebar();
+
+      const llmHubHeader = screen.getByText('LLM Hub');
+      await user.click(llmHubHeader);
+      await user.click(llmHubHeader);
+
+      const compareLink = screen.getByText('LLM Compare');
+      expect(compareLink.closest('[class*="max-h-0"]')).toBeTruthy();
+    });
+
+    it('expanding one category does not affect others', async () => {
+      const user = userEvent.setup();
+      renderSidebar();
+
+      await user.click(screen.getByText('LLM Hub'));
+
+      const automationChildren = screen.getByText('Workflows');
+      expect(automationChildren.closest('[class*="max-h-0"]')).toBeTruthy();
+    });
+  });
+
+  describe('collapsed sidebar', () => {
+    beforeEach(() => {
+      useUIStore.setState({ sidebarOpen: false, toasts: [] });
+    });
+
+    it('hides brand text when collapsed', () => {
+      renderSidebar();
+      expect(screen.queryByText('OMEN AWB')).not.toBeInTheDocument();
+    });
+
+    it('hides nav item labels when collapsed', () => {
+      renderSidebar();
+      expect(screen.queryByText('Roles Management')).not.toBeInTheDocument();
+      expect(screen.queryByText('Settings')).not.toBeInTheDocument();
+    });
+
+    it('renders category icon buttons with title attribute for tooltip', () => {
+      renderSidebar();
+      expect(screen.getByTitle('LLM Hub')).toBeInTheDocument();
+      expect(screen.getByTitle('AI Automation')).toBeInTheDocument();
+      expect(screen.getByTitle('AI Point of View')).toBeInTheDocument();
+    });
+  });
+
+  describe('routing', () => {
+    it('Workflows links to /workflows', () => {
+      const user = userEvent.setup();
+      renderSidebar();
+      const workflowsLink = screen.getByText('Workflows').closest('a');
+      expect(workflowsLink).toHaveAttribute('href', '/workflows');
+    });
+  });
+});

@@ -1,0 +1,990 @@
+-- ============================================================
+-- Workflow Builder Backend – Consolidated Schema (public)
+-- Idempotent: safe to run on fresh or existing databases.
+-- Tables are ordered to respect foreign-key dependencies.
+-- ============================================================
+
+-- Extension: pgvector
+CREATE EXTENSION IF NOT EXISTS vector;
+
+-- ============================================================
+-- 1. Core tables
+-- ============================================================
+
+-- 1a. workflows
+CREATE TABLE IF NOT EXISTS public.workflows (
+    id              uuid PRIMARY KEY,
+    name            text NOT NULL,
+    description     text NOT NULL DEFAULT '',
+    state           jsonb NOT NULL DEFAULT '{}',
+    memory          jsonb NOT NULL DEFAULT '{}',
+    created_at      timestamptz NOT NULL DEFAULT now(),
+    updated_at      timestamptz
+);
+ALTER TABLE public.workflows ADD COLUMN IF NOT EXISTS pii_guard_config jsonb;
+
+-- 1b. departments
+CREATE TABLE IF NOT EXISTS public.departments (
+    id          uuid PRIMARY KEY,
+    name        text NOT NULL UNIQUE,
+    description text NOT NULL DEFAULT '',
+    color       text NOT NULL DEFAULT '#4A90D9',
+    icon        text NOT NULL DEFAULT '',
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    updated_at  timestamptz
+);
+
+-- 1c. nodes
+CREATE TABLE IF NOT EXISTS public.nodes (
+    id            uuid PRIMARY KEY,
+    workflow_id   uuid NOT NULL REFERENCES public.workflows(id) ON DELETE CASCADE,
+    node_type     text NOT NULL,
+    name          text NOT NULL,
+    description   text NOT NULL DEFAULT '',
+    config        jsonb NOT NULL DEFAULT '{}',
+    created_at    timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE public.nodes ADD COLUMN IF NOT EXISTS department_id uuid REFERENCES public.departments(id) ON DELETE SET NULL;
+
+CREATE INDEX IF NOT EXISTS idx_nodes_workflow_id   ON public.nodes(workflow_id);
+CREATE INDEX IF NOT EXISTS idx_nodes_department_id ON public.nodes(department_id);
+
+-- 1d. edges
+CREATE TABLE IF NOT EXISTS public.edges (
+    id          uuid PRIMARY KEY,
+    workflow_id uuid NOT NULL REFERENCES public.workflows(id) ON DELETE CASCADE,
+    source_id   uuid NOT NULL REFERENCES public.nodes(id) ON DELETE CASCADE,
+    target_id   uuid NOT NULL REFERENCES public.nodes(id) ON DELETE CASCADE,
+    condition   text
+);
+ALTER TABLE public.edges ADD COLUMN IF NOT EXISTS source_handle text;
+ALTER TABLE public.edges ADD COLUMN IF NOT EXISTS target_handle text;
+
+CREATE INDEX IF NOT EXISTS idx_edges_workflow_id ON public.edges(workflow_id);
+CREATE INDEX IF NOT EXISTS idx_edges_source_id   ON public.edges(source_id);
+CREATE INDEX IF NOT EXISTS idx_edges_target_id   ON public.edges(target_id);
+
+-- 1e. llm_configs
+CREATE TABLE IF NOT EXISTS public.llm_configs (
+    id           uuid PRIMARY KEY,
+    vendor_name  text NOT NULL,
+    name         text NOT NULL,
+    type         text NOT NULL DEFAULT 'read_only',
+    status       text NOT NULL DEFAULT 'production',
+    api_key      text DEFAULT '',
+    max_tokens   integer NOT NULL DEFAULT 4096,
+    temperature  double precision NOT NULL DEFAULT 0.0,
+    created_at   timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE public.llm_configs ADD COLUMN IF NOT EXISTS base_url text;
+ALTER TABLE public.llm_configs ADD COLUMN IF NOT EXISTS notes text;
+
+-- 1f. tools
+CREATE TABLE IF NOT EXISTS public.tools (
+    id           uuid PRIMARY KEY,
+    name         text NOT NULL,
+    description  text NOT NULL DEFAULT '',
+    instructions text NOT NULL DEFAULT '',
+    source_tool  text,
+    url          text,
+    api_key      text DEFAULT '',
+    transport    text NOT NULL DEFAULT 'http'
+);
+ALTER TABLE public.tools ADD COLUMN IF NOT EXISTS auth_method text;
+ALTER TABLE public.tools ADD COLUMN IF NOT EXISTS tool_type text NOT NULL DEFAULT 'mcp';
+
+-- 1g. prompts
+CREATE TABLE IF NOT EXISTS public.prompts (
+    id          uuid PRIMARY KEY,
+    name        text NOT NULL,
+    description text NOT NULL DEFAULT '',
+    role        text NOT NULL DEFAULT '',
+    context     text NOT NULL DEFAULT '',
+    task        text NOT NULL DEFAULT '',
+    constraints text NOT NULL DEFAULT '',
+    structure   text NOT NULL DEFAULT '',
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    updated_at  timestamptz
+);
+ALTER TABLE public.prompts ADD COLUMN IF NOT EXISTS source text NOT NULL DEFAULT 'user';
+ALTER TABLE public.prompts ADD COLUMN IF NOT EXISTS examples text NOT NULL DEFAULT '';
+
+CREATE INDEX IF NOT EXISTS idx_prompts_source ON public.prompts(source);
+
+-- ============================================================
+-- 2. Chat tables
+-- ============================================================
+
+-- 2a. chat_conversations
+CREATE TABLE IF NOT EXISTS public.chat_conversations (
+    id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    title       text NOT NULL DEFAULT 'New Chat',
+    mode        text NOT NULL CHECK (mode IN ('manual', 'auto')),
+    workflow_id text,
+    thread_id   text,
+    created_at  timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE public.chat_conversations ADD COLUMN IF NOT EXISTS user_id text;
+
+CREATE INDEX IF NOT EXISTS idx_chat_conversations_user_id ON public.chat_conversations(user_id);
+
+-- 2b. chat_messages
+CREATE TABLE IF NOT EXISTS public.chat_messages (
+    id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    chat_id        uuid NOT NULL REFERENCES public.chat_conversations(id) ON DELETE CASCADE,
+    query          text NOT NULL,
+    response       text NOT NULL DEFAULT '',
+    order_number   integer NOT NULL,
+    workflow_name  text,
+    created_at     timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (chat_id, order_number)
+);
+ALTER TABLE public.chat_messages ADD COLUMN IF NOT EXISTS message_type text NOT NULL DEFAULT 'exchange';
+ALTER TABLE public.chat_messages ADD COLUMN IF NOT EXISTS metadata jsonb DEFAULT '{}';
+
+CREATE INDEX IF NOT EXISTS idx_chat_messages_chat_id_order
+    ON public.chat_messages (chat_id, order_number DESC);
+
+-- ============================================================
+-- 3. Trigger tables
+-- ============================================================
+
+-- 3a. trigger_channels
+CREATE TABLE IF NOT EXISTS public.trigger_channels (
+    id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    channel_type     TEXT NOT NULL,
+    name             TEXT NOT NULL,
+    config           JSONB NOT NULL DEFAULT '{}',
+    llm_config_id    UUID REFERENCES public.llm_configs(id) ON DELETE SET NULL,
+    is_active        BOOLEAN NOT NULL DEFAULT FALSE,
+    event_key        TEXT,
+    watch_resource   TEXT,
+    watch_expiration TIMESTAMPTZ,
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at       TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_trigger_channels_type      ON public.trigger_channels(channel_type);
+CREATE INDEX IF NOT EXISTS idx_trigger_channels_event_key ON public.trigger_channels(channel_type, event_key);
+CREATE INDEX IF NOT EXISTS idx_trigger_channels_active    ON public.trigger_channels(is_active) WHERE is_active = TRUE;
+
+-- 3b. triggers
+CREATE TABLE IF NOT EXISTS public.triggers (
+    id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    workflow_id      UUID NOT NULL REFERENCES public.workflows(id) ON DELETE CASCADE,
+    trigger_node_id  UUID NOT NULL REFERENCES public.nodes(id) ON DELETE CASCADE,
+    trigger_service  TEXT NOT NULL,
+    tool_id          UUID REFERENCES public.tools(id),
+    event_key        TEXT,
+    watch_resource   TEXT,
+    watch_expiration TIMESTAMPTZ,
+    is_active        BOOLEAN DEFAULT FALSE,
+    config           JSONB DEFAULT '{}',
+    created_at       TIMESTAMPTZ DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_triggers_workflow  ON public.triggers(workflow_id);
+CREATE INDEX IF NOT EXISTS idx_triggers_event_key ON public.triggers(trigger_service, event_key);
+CREATE INDEX IF NOT EXISTS idx_triggers_active    ON public.triggers(is_active) WHERE is_active = TRUE;
+
+-- 3c. routing_logs
+CREATE TABLE IF NOT EXISTS public.routing_logs (
+    id                 UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    channel_id         UUID REFERENCES public.trigger_channels(id) ON DELETE SET NULL,
+    channel_type       TEXT NOT NULL,
+    incoming_message   TEXT NOT NULL DEFAULT '',
+    sender_info        JSONB NOT NULL DEFAULT '{}',
+    matched_workflows  JSONB NOT NULL DEFAULT '[]',
+    results            JSONB NOT NULL DEFAULT '[]',
+    created_at         TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_routing_logs_channel ON public.routing_logs(channel_id);
+CREATE INDEX IF NOT EXISTS idx_routing_logs_created ON public.routing_logs(created_at DESC);
+
+-- ============================================================
+-- 4. RAG tables
+-- ============================================================
+
+-- 4a. rag_stores
+CREATE TABLE IF NOT EXISTS public.rag_stores (
+    id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    name           VARCHAR(255) NOT NULL,
+    description    TEXT DEFAULT '',
+    status         VARCHAR(50) DEFAULT 'draft',
+    config         JSONB DEFAULT '{}',
+    neo4j_database VARCHAR(255),
+    document_count INT DEFAULT 0,
+    triple_count   INT DEFAULT 0,
+    error_message  TEXT,
+    created_at     TIMESTAMPTZ DEFAULT now(),
+    updated_at     TIMESTAMPTZ DEFAULT now()
+);
+
+-- 4b. rag_documents
+CREATE TABLE IF NOT EXISTS public.rag_documents (
+    id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    rag_store_id UUID REFERENCES public.rag_stores(id) ON DELETE CASCADE,
+    filename     VARCHAR(500) NOT NULL,
+    file_type    VARCHAR(50),
+    file_size    BIGINT,
+    storage_path VARCHAR(1000),
+    status       VARCHAR(50) DEFAULT 'uploaded',
+    chunk_count  INT DEFAULT 0,
+    created_at   TIMESTAMPTZ DEFAULT now()
+);
+
+-- 4c. rag_embeddings (vector column has no fixed dimension)
+CREATE TABLE IF NOT EXISTS public.rag_embeddings (
+    id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    rag_store_id UUID REFERENCES public.rag_stores(id) ON DELETE CASCADE,
+    document_id  UUID REFERENCES public.rag_documents(id) ON DELETE CASCADE,
+    chunk_text   TEXT NOT NULL,
+    chunk_index  INT,
+    embedding    vector,
+    metadata     JSONB DEFAULT '{}',
+    created_at   TIMESTAMPTZ DEFAULT now()
+);
+ALTER TABLE public.rag_embeddings ADD COLUMN IF NOT EXISTS chunk_tsv tsvector;
+
+CREATE INDEX IF NOT EXISTS rag_embeddings_tsv_idx
+    ON public.rag_embeddings USING gin (chunk_tsv);
+
+-- Auto-populate tsvector on insert/update
+CREATE OR REPLACE FUNCTION rag_embeddings_tsv_trigger() RETURNS trigger AS $$
+BEGIN
+    NEW.chunk_tsv := to_tsvector('english', coalesce(NEW.chunk_text, ''));
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_rag_embeddings_tsv ON public.rag_embeddings;
+CREATE TRIGGER trg_rag_embeddings_tsv
+    BEFORE INSERT OR UPDATE OF chunk_text ON public.rag_embeddings
+    FOR EACH ROW
+    EXECUTE FUNCTION rag_embeddings_tsv_trigger();
+
+-- RPC: keyword search over rag_embeddings
+CREATE OR REPLACE FUNCTION keyword_search_rag_embeddings(
+    query_text TEXT,
+    match_count INT DEFAULT 10,
+    filter_store_id UUID DEFAULT NULL
+)
+RETURNS TABLE (
+    id UUID,
+    chunk_text TEXT,
+    chunk_index INT,
+    metadata JSONB,
+    rank FLOAT
+)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    RETURN QUERY
+    SELECT
+        e.id,
+        e.chunk_text,
+        e.chunk_index,
+        e.metadata,
+        ts_rank(e.chunk_tsv, plainto_tsquery('english', query_text))::FLOAT AS rank
+    FROM rag_embeddings e
+    WHERE
+        (filter_store_id IS NULL OR e.rag_store_id = filter_store_id)
+        AND e.chunk_tsv @@ plainto_tsquery('english', query_text)
+    ORDER BY rank DESC
+    LIMIT match_count;
+END;
+$$;
+
+-- ============================================================
+-- 5. RAG evaluation tables
+-- ============================================================
+
+-- 5a. rag_ground_truth_questions
+CREATE TABLE IF NOT EXISTS public.rag_ground_truth_questions (
+    id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    rag_store_id UUID REFERENCES public.rag_stores(id) ON DELETE CASCADE,
+    question     TEXT NOT NULL,
+    expected_answer TEXT NOT NULL,
+    created_at   TIMESTAMPTZ DEFAULT now()
+);
+ALTER TABLE public.rag_ground_truth_questions ADD COLUMN IF NOT EXISTS relevant_chunk_ids TEXT[] DEFAULT '{}';
+ALTER TABLE public.rag_ground_truth_questions ADD COLUMN IF NOT EXISTS category TEXT DEFAULT 'general';
+ALTER TABLE public.rag_ground_truth_questions ADD COLUMN IF NOT EXISTS is_synthetic BOOLEAN DEFAULT false;
+ALTER TABLE public.rag_ground_truth_questions ADD COLUMN IF NOT EXISTS source_chunk_ids TEXT[] DEFAULT '{}';
+ALTER TABLE public.rag_ground_truth_questions ADD COLUMN IF NOT EXISTS generation_model TEXT;
+ALTER TABLE public.rag_ground_truth_questions ADD COLUMN IF NOT EXISTS status TEXT DEFAULT 'approved';
+ALTER TABLE public.rag_ground_truth_questions ADD COLUMN IF NOT EXISTS difficulty TEXT DEFAULT 'medium';
+
+CREATE INDEX IF NOT EXISTS idx_gt_questions_store_status
+    ON public.rag_ground_truth_questions(rag_store_id, status);
+
+-- 5b. rag_evaluation_results
+CREATE TABLE IF NOT EXISTS public.rag_evaluation_results (
+    id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    rag_store_id UUID REFERENCES public.rag_stores(id) ON DELETE CASCADE,
+    results      JSONB NOT NULL DEFAULT '[]',
+    summary      JSONB NOT NULL DEFAULT '{}',
+    created_at   TIMESTAMPTZ DEFAULT now()
+);
+ALTER TABLE public.rag_evaluation_results ADD COLUMN IF NOT EXISTS run_label TEXT;
+ALTER TABLE public.rag_evaluation_results ADD COLUMN IF NOT EXISTS config_snapshot JSONB DEFAULT '{}';
+ALTER TABLE public.rag_evaluation_results ADD COLUMN IF NOT EXISTS is_baseline BOOLEAN DEFAULT false;
+ALTER TABLE public.rag_evaluation_results ADD COLUMN IF NOT EXISTS regression_alerts JSONB DEFAULT '[]';
+
+CREATE INDEX IF NOT EXISTS idx_eval_results_store_baseline
+    ON public.rag_evaluation_results(rag_store_id, is_baseline);
+
+-- ============================================================
+-- 6. Scheduling
+-- ============================================================
+
+CREATE TABLE IF NOT EXISTS public.workflow_schedules (
+    id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    workflow_id     uuid NOT NULL REFERENCES public.workflows(id) ON DELETE CASCADE,
+    enabled         boolean NOT NULL DEFAULT true,
+    interval_preset text NOT NULL,
+    cron_expression text,
+    start_at        timestamptz NOT NULL,
+    end_at          timestamptz,
+    next_run_at     timestamptz NOT NULL,
+    last_run_at     timestamptz,
+    created_at      timestamptz NOT NULL DEFAULT now(),
+    updated_at      timestamptz,
+    UNIQUE(workflow_id)
+);
+ALTER TABLE public.workflow_schedules ADD COLUMN IF NOT EXISTS prompt text NOT NULL DEFAULT '';
+ALTER TABLE public.workflow_schedules ADD COLUMN IF NOT EXISTS created_by text;
+
+-- ============================================================
+-- 7. System settings
+-- ============================================================
+
+CREATE TABLE IF NOT EXISTS public.system_settings (
+    id                      uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    primary_llm_config_id   uuid REFERENCES public.llm_configs(id) ON DELETE SET NULL,
+    secondary_llm_config_id uuid REFERENCES public.llm_configs(id) ON DELETE SET NULL,
+    tertiary_llm_config_id  uuid REFERENCES public.llm_configs(id) ON DELETE SET NULL,
+    soul_north_star         text,
+    soul_entity_profile     text,
+    soul_voice_tone_style   text,
+    soul_operational_logic  text,
+    soul_cultural_values    text,
+    created_at              timestamptz NOT NULL DEFAULT now(),
+    updated_at              timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE public.system_settings ADD COLUMN IF NOT EXISTS primary_embedding_config_id uuid REFERENCES public.llm_configs(id) ON DELETE SET NULL;
+ALTER TABLE public.system_settings ADD COLUMN IF NOT EXISTS secondary_embedding_config_id uuid REFERENCES public.llm_configs(id) ON DELETE SET NULL;
+
+-- ============================================================
+-- 8. Standalone agents
+-- ============================================================
+
+CREATE TABLE IF NOT EXISTS public.standalone_agents (
+    id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    name          text NOT NULL,
+    description   text NOT NULL DEFAULT '',
+    config        jsonb NOT NULL DEFAULT '{}',
+    department_id uuid REFERENCES public.departments(id) ON DELETE SET NULL,
+    created_at    timestamptz NOT NULL DEFAULT now(),
+    updated_at    timestamptz
+);
+
+CREATE INDEX IF NOT EXISTS idx_standalone_agents_created
+    ON public.standalone_agents(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS public.agent_chat_history (
+    id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    agent_id    uuid NOT NULL REFERENCES public.standalone_agents(id) ON DELETE CASCADE,
+    thread_id   text NOT NULL,
+    role        text NOT NULL,
+    content     text NOT NULL DEFAULT '',
+    tool_calls  jsonb NOT NULL DEFAULT '[]',
+    attachments jsonb NOT NULL DEFAULT '[]',
+    created_at  timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_agent_chat_agent_thread
+    ON public.agent_chat_history(agent_id, thread_id, created_at);
+
+-- ============================================================
+-- 9. Agent planner
+-- ============================================================
+
+CREATE TABLE IF NOT EXISTS public.agent_planner_conversations (
+    id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id    text,
+    title      text NOT NULL DEFAULT 'New Planner Chat',
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_agent_planner_conversations_user_id
+    ON public.agent_planner_conversations (user_id);
+
+CREATE TABLE IF NOT EXISTS public.agent_planner_messages (
+    id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    conversation_id uuid NOT NULL REFERENCES public.agent_planner_conversations(id) ON DELETE CASCADE,
+    role            text NOT NULL CHECK (role IN ('user', 'assistant')),
+    content         text NOT NULL,
+    message_type    text NOT NULL DEFAULT 'message',
+    metadata        jsonb DEFAULT '{}'::jsonb,
+    created_at      timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_agent_planner_messages_conversation_id
+    ON public.agent_planner_messages (conversation_id, created_at ASC);
+
+-- ============================================================
+-- 10. Operational roles & approvals
+-- ============================================================
+
+CREATE TABLE IF NOT EXISTS public.operational_roles (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    name        TEXT UNIQUE NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS public.operational_role_members (
+    id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    role_id    UUID NOT NULL REFERENCES public.operational_roles(id) ON DELETE CASCADE,
+    user_id    UUID NOT NULL,
+    username   TEXT NOT NULL DEFAULT '',
+    email      TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (role_id, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_operational_role_members_role
+    ON public.operational_role_members(role_id);
+
+CREATE TABLE IF NOT EXISTS public.approvals (
+    id                   UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    workflow_id          TEXT NOT NULL,
+    workflow_name        TEXT NOT NULL DEFAULT '',
+    thread_id            TEXT NOT NULL,
+    node_name            TEXT NOT NULL DEFAULT '',
+    title                TEXT NOT NULL DEFAULT '',
+    description          TEXT NOT NULL DEFAULT '',
+    status               TEXT NOT NULL DEFAULT 'pending',
+    operational_role_id  UUID REFERENCES public.operational_roles(id) ON DELETE SET NULL,
+    requested_by         UUID,
+    resolved_by          UUID,
+    resolved_at          TIMESTAMPTZ,
+    interrupt_data       JSONB NOT NULL DEFAULT '{}',
+    created_at           TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE public.approvals ADD COLUMN IF NOT EXISTS feedback text;
+ALTER TABLE public.approvals ADD COLUMN IF NOT EXISTS metadata jsonb DEFAULT '{}';
+
+CREATE INDEX IF NOT EXISTS idx_approvals_status       ON public.approvals(status);
+CREATE INDEX IF NOT EXISTS idx_approvals_role         ON public.approvals(operational_role_id);
+CREATE INDEX IF NOT EXISTS idx_approvals_requested_by ON public.approvals(requested_by);
+CREATE INDEX IF NOT EXISTS idx_approvals_created      ON public.approvals(created_at DESC);
+
+-- ============================================================
+-- 11. Logger activity
+-- ============================================================
+
+CREATE TABLE IF NOT EXISTS public.logger_activity (
+    id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    workflow_id       UUID REFERENCES public.workflows(id) ON DELETE CASCADE,
+    workflow_name     TEXT NOT NULL DEFAULT '',
+    thread_id         TEXT NOT NULL,
+    run_id            TEXT NOT NULL DEFAULT '',
+    parent_activity_id UUID REFERENCES public.logger_activity(id) ON DELETE SET NULL,
+    channel_id        UUID REFERENCES public.trigger_channels(id) ON DELETE SET NULL,
+    channel_type      TEXT NOT NULL DEFAULT 'chat',
+    source            TEXT NOT NULL DEFAULT 'workflow',
+    event_type        TEXT NOT NULL,
+    status            TEXT NOT NULL DEFAULT 'info',
+    actor_name        TEXT NOT NULL DEFAULT '',
+    node_id           UUID REFERENCES public.nodes(id) ON DELETE SET NULL,
+    node_name         TEXT NOT NULL DEFAULT '',
+    node_type         TEXT NOT NULL DEFAULT '',
+    model_name        TEXT NOT NULL DEFAULT '',
+    tool_name         TEXT NOT NULL DEFAULT '',
+    message_direction TEXT NOT NULL DEFAULT '',
+    message_preview   TEXT NOT NULL DEFAULT '',
+    prompt_text       TEXT NOT NULL DEFAULT '',
+    response_text     TEXT NOT NULL DEFAULT '',
+    input_payload     JSONB NOT NULL DEFAULT '{}',
+    output_payload    JSONB NOT NULL DEFAULT '{}',
+    metadata          JSONB NOT NULL DEFAULT '{}',
+    error_payload     JSONB NOT NULL DEFAULT '{}',
+    prompt_tokens     INTEGER NOT NULL DEFAULT 0 CHECK (prompt_tokens >= 0),
+    completion_tokens INTEGER NOT NULL DEFAULT 0 CHECK (completion_tokens >= 0),
+    total_tokens      INTEGER NOT NULL DEFAULT 0 CHECK (total_tokens >= 0),
+    total_cost        NUMERIC(12, 6) NOT NULL DEFAULT 0,
+    duration_ms       INTEGER,
+    started_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    finished_at       TIMESTAMPTZ,
+    created_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE public.logger_activity ADD COLUMN IF NOT EXISTS prompt_tokens_cost NUMERIC(12,6) DEFAULT 0;
+ALTER TABLE public.logger_activity ADD COLUMN IF NOT EXISTS completion_tokens_cost NUMERIC(12,6) DEFAULT 0;
+
+CREATE INDEX IF NOT EXISTS idx_logger_activity_thread_created   ON public.logger_activity(thread_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_logger_activity_workflow_created  ON public.logger_activity(workflow_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_logger_activity_node_created      ON public.logger_activity(node_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_logger_activity_event_created     ON public.logger_activity(event_type, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_logger_activity_channel_created   ON public.logger_activity(channel_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_logger_activity_run               ON public.logger_activity(run_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_logger_activity_errors            ON public.logger_activity(created_at DESC) WHERE status IN ('error', 'failed');
+CREATE INDEX IF NOT EXISTS idx_logger_activity_metadata_gin      ON public.logger_activity USING gin (metadata);
+
+-- ============================================================
+-- 12. LLM vendors
+-- ============================================================
+
+CREATE TABLE IF NOT EXISTS public.llm_vendors (
+    id                               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    vendor_name                      TEXT NOT NULL,
+    model_name                       TEXT NOT NULL,
+    input_cost_per_million_tokens    NUMERIC(12, 6) NOT NULL DEFAULT 0 CHECK (input_cost_per_million_tokens >= 0),
+    output_cost_per_million_tokens   NUMERIC(12, 6) NOT NULL DEFAULT 0 CHECK (output_cost_per_million_tokens >= 0),
+    created_at                       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at                       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_llm_vendors_vendor_model ON public.llm_vendors(vendor_name, model_name);
+CREATE INDEX IF NOT EXISTS idx_llm_vendors_created             ON public.llm_vendors(created_at DESC);
+
+-- ============================================================
+-- 13. Document templates
+-- ============================================================
+
+CREATE TABLE IF NOT EXISTS public.document_templates (
+    id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    name          text NOT NULL,
+    category      text NOT NULL CHECK (category IN (
+                    'presentation', 'newsletter', 'spreadsheet', 'report', 'other'
+                  )),
+    file_type     text NOT NULL,
+    file_size     bigint NOT NULL DEFAULT 0,
+    storage_path  text NOT NULL,
+    description   text DEFAULT '',
+    tags          text[] DEFAULT '{}',
+    is_default    boolean NOT NULL DEFAULT false,
+    created_at    timestamptz NOT NULL DEFAULT now(),
+    updated_at    timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE public.document_templates ADD COLUMN IF NOT EXISTS markdown_content text DEFAULT '';
+
+CREATE INDEX IF NOT EXISTS idx_document_templates_category ON public.document_templates(category);
+
+-- ============================================================
+-- 14. Pending interrupts
+-- ============================================================
+
+CREATE TABLE IF NOT EXISTS public.pending_interrupts (
+    id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    channel_id       UUID REFERENCES public.trigger_channels(id) ON DELETE CASCADE,
+    channel_type     TEXT NOT NULL,
+    workflow_id      TEXT NOT NULL,
+    thread_id        TEXT NOT NULL,
+    interrupt_prompt TEXT NOT NULL DEFAULT '',
+    interrupt_node   TEXT NOT NULL DEFAULT '',
+    sender_key       TEXT NOT NULL,
+    event_payload    JSONB NOT NULL DEFAULT '{}',
+    resolved         BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_pending_interrupts_sender  ON public.pending_interrupts(channel_id, sender_key, resolved);
+CREATE INDEX IF NOT EXISTS idx_pending_interrupts_created ON public.pending_interrupts(created_at DESC);
+
+-- ============================================================
+-- 15. Pending route selections
+-- ============================================================
+
+CREATE TABLE IF NOT EXISTS public.pending_route_selections (
+    id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    channel_id   uuid NOT NULL REFERENCES public.trigger_channels(id) ON DELETE CASCADE,
+    channel_type text NOT NULL,
+    sender_key   text NOT NULL,
+    state        text NOT NULL,
+    payload      jsonb NOT NULL DEFAULT '{}',
+    resolved     boolean NOT NULL DEFAULT false,
+    created_at   timestamptz NOT NULL DEFAULT now(),
+    expires_at   timestamptz
+);
+
+CREATE INDEX IF NOT EXISTS idx_pending_route_selections_active
+    ON public.pending_route_selections (channel_id, sender_key)
+    WHERE resolved = false;
+
+-- ============================================================
+-- 16. Evaluations
+-- ============================================================
+
+CREATE TABLE IF NOT EXISTS public.evaluations (
+    id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    thread_id     TEXT NOT NULL,
+    workflow_id   TEXT NOT NULL,
+    trace_id      TEXT,
+    overall_score NUMERIC(3,2),
+    dimensions    JSONB DEFAULT '[]',
+    path_taken    JSONB DEFAULT '[]',
+    status        TEXT NOT NULL DEFAULT 'pending',
+    created_at    TIMESTAMPTZ DEFAULT now(),
+    completed_at  TIMESTAMPTZ
+);
+ALTER TABLE public.evaluations ADD COLUMN IF NOT EXISTS user_message TEXT;
+ALTER TABLE public.evaluations ADD COLUMN IF NOT EXISTS final_response TEXT;
+ALTER TABLE public.evaluations ADD COLUMN IF NOT EXISTS workflow_name TEXT;
+
+CREATE INDEX IF NOT EXISTS idx_evaluations_thread_id ON public.evaluations(thread_id);
+CREATE INDEX IF NOT EXISTS idx_evaluations_status    ON public.evaluations(status);
+
+-- ============================================================
+-- 17. Workflow accuracy
+-- ============================================================
+
+CREATE TABLE IF NOT EXISTS public.workflow_golden_scenarios (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    workflow_id     UUID NOT NULL REFERENCES public.workflows(id) ON DELETE CASCADE,
+    input_message   TEXT NOT NULL,
+    expected_output TEXT NOT NULL,
+    tags            JSONB NOT NULL DEFAULT '[]',
+    status          TEXT NOT NULL DEFAULT 'approved',
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE public.workflow_golden_scenarios ADD COLUMN IF NOT EXISTS input_attachments JSONB NOT NULL DEFAULT '[]';
+ALTER TABLE public.workflow_golden_scenarios ADD COLUMN IF NOT EXISTS expected_output_attachments JSONB NOT NULL DEFAULT '[]';
+
+CREATE INDEX IF NOT EXISTS idx_golden_scenarios_workflow ON public.workflow_golden_scenarios(workflow_id);
+
+CREATE TABLE IF NOT EXISTS public.workflow_accuracy_runs (
+    id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    workflow_id      UUID NOT NULL REFERENCES public.workflows(id) ON DELETE CASCADE,
+    status           TEXT NOT NULL DEFAULT 'pending',
+    total_scenarios  INT NOT NULL DEFAULT 0,
+    passed           INT NOT NULL DEFAULT 0,
+    failed           INT NOT NULL DEFAULT 0,
+    overall_score    NUMERIC(5, 2),
+    results          JSONB NOT NULL DEFAULT '[]',
+    summary          JSONB NOT NULL DEFAULT '{}',
+    run_label        TEXT,
+    is_baseline      BOOLEAN NOT NULL DEFAULT FALSE,
+    started_at       TIMESTAMPTZ,
+    completed_at     TIMESTAMPTZ,
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_accuracy_runs_workflow ON public.workflow_accuracy_runs(workflow_id);
+
+-- ============================================================
+-- 18. User OAuth / Nango
+-- ============================================================
+
+CREATE TABLE IF NOT EXISTS public.user_oauth_tokens (
+    id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id     uuid NOT NULL,
+    source_tool text NOT NULL,
+    token_data  text NOT NULL,
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    updated_at  timestamptz DEFAULT now(),
+    UNIQUE(user_id, source_tool)
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_oauth_user_id ON public.user_oauth_tokens(user_id);
+
+CREATE TABLE IF NOT EXISTS public.user_nango_connections (
+    id                  uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id             uuid NOT NULL,
+    source_tool         text NOT NULL,
+    integration_id      text NOT NULL,
+    provider_config_key text NOT NULL,
+    connection_id       text NOT NULL,
+    created_at          timestamptz NOT NULL DEFAULT now(),
+    updated_at          timestamptz DEFAULT now(),
+    UNIQUE(user_id, source_tool)
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_nango_conn_user_id ON public.user_nango_connections(user_id);
+
+-- ============================================================
+-- 19. Job positions
+-- ============================================================
+
+CREATE TABLE IF NOT EXISTS public.job_positions (
+    id            uuid PRIMARY KEY,
+    name          text NOT NULL UNIQUE,
+    description   text NOT NULL DEFAULT '',
+    department_id uuid REFERENCES public.departments(id) ON DELETE SET NULL,
+    created_at    timestamptz NOT NULL DEFAULT now(),
+    updated_at    timestamptz
+);
+
+CREATE INDEX IF NOT EXISTS idx_job_positions_department_id ON public.job_positions(department_id);
+
+CREATE TABLE IF NOT EXISTS public.job_position_workflows (
+    job_position_id uuid NOT NULL REFERENCES public.job_positions(id) ON DELETE CASCADE,
+    workflow_id     uuid NOT NULL REFERENCES public.workflows(id) ON DELETE CASCADE,
+    PRIMARY KEY (job_position_id, workflow_id)
+);
+
+CREATE TABLE IF NOT EXISTS public.job_position_agents (
+    job_position_id uuid NOT NULL REFERENCES public.job_positions(id) ON DELETE CASCADE,
+    agent_id        uuid NOT NULL REFERENCES public.standalone_agents(id) ON DELETE CASCADE,
+    PRIMARY KEY (job_position_id, agent_id)
+);
+
+-- ============================================================
+-- 20. Workflow memories
+-- ============================================================
+
+CREATE TABLE IF NOT EXISTS public.workflow_memories (
+    id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    org_id           TEXT NOT NULL,
+    workflow_id      UUID NOT NULL REFERENCES public.workflows(id) ON DELETE CASCADE,
+    memory_type      TEXT NOT NULL CHECK (memory_type IN (
+        'lesson', 'tool_pattern', 'plan_outcome', 'domain_insight'
+    )),
+    scope            TEXT NOT NULL DEFAULT 'workflow' CHECK (scope IN ('workflow', 'org')),
+    content          TEXT NOT NULL,
+    embedding        VECTOR,
+    source_thread_id TEXT,
+    access_count     INT NOT NULL DEFAULT 0,
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE public.workflow_memories ADD COLUMN IF NOT EXISTS pinned boolean NOT NULL DEFAULT false;
+ALTER TABLE public.workflow_memories ADD COLUMN IF NOT EXISTS source text NOT NULL DEFAULT 'auto';
+
+CREATE INDEX IF NOT EXISTS workflow_memories_workflow_idx  ON public.workflow_memories(workflow_id);
+CREATE INDEX IF NOT EXISTS workflow_memories_org_scope_idx ON public.workflow_memories(org_id, scope);
+
+-- RPC: cosine similarity search against workflow memories
+CREATE OR REPLACE FUNCTION match_workflow_memories(
+    query_embedding VECTOR,
+    match_count INT DEFAULT 5,
+    filter_workflow_id UUID DEFAULT NULL,
+    filter_org_id TEXT DEFAULT NULL
+)
+RETURNS TABLE (
+    id UUID,
+    org_id TEXT,
+    workflow_id UUID,
+    memory_type TEXT,
+    scope TEXT,
+    content TEXT,
+    source_thread_id TEXT,
+    access_count INT,
+    similarity FLOAT
+)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    RETURN QUERY
+    SELECT
+        m.id,
+        m.org_id,
+        m.workflow_id,
+        m.memory_type,
+        m.scope,
+        m.content,
+        m.source_thread_id,
+        m.access_count,
+        (1 - (m.embedding <=> query_embedding))::FLOAT AS similarity
+    FROM workflow_memories m
+    WHERE
+        m.embedding IS NOT NULL
+        AND (
+            (filter_workflow_id IS NOT NULL AND m.workflow_id = filter_workflow_id)
+            OR (filter_org_id IS NOT NULL AND m.scope = 'org' AND m.org_id = filter_org_id)
+        )
+    ORDER BY m.embedding <=> query_embedding
+    LIMIT match_count;
+END;
+$$;
+
+-- RPC: atomically increment a memory's access_count
+CREATE OR REPLACE FUNCTION bump_memory_access(mid UUID)
+RETURNS VOID
+LANGUAGE sql
+AS $$
+    UPDATE workflow_memories
+    SET access_count = access_count + 1,
+        updated_at = now()
+    WHERE id = mid;
+$$;
+
+-- ============================================================
+-- GRANTS
+-- ============================================================
+
+GRANT ALL ON TABLE public.workflows              TO anon, authenticated, service_role;
+GRANT ALL ON TABLE public.nodes                  TO anon, authenticated, service_role;
+GRANT ALL ON TABLE public.edges                  TO anon, authenticated, service_role;
+GRANT ALL ON TABLE public.llm_configs            TO anon, authenticated, service_role;
+GRANT ALL ON TABLE public.tools                  TO anon, authenticated, service_role;
+GRANT ALL ON TABLE public.prompts                TO anon, authenticated, service_role;
+GRANT ALL ON TABLE public.chat_conversations     TO anon, authenticated, service_role;
+GRANT ALL ON TABLE public.chat_messages          TO anon, authenticated, service_role;
+GRANT ALL ON TABLE public.trigger_channels       TO anon, authenticated, service_role;
+GRANT ALL ON TABLE public.triggers               TO anon, authenticated, service_role;
+GRANT ALL ON TABLE public.routing_logs           TO anon, authenticated, service_role;
+GRANT ALL ON TABLE public.rag_stores             TO anon, authenticated, service_role;
+GRANT ALL ON TABLE public.rag_documents          TO anon, authenticated, service_role;
+GRANT ALL ON TABLE public.rag_embeddings         TO anon, authenticated, service_role;
+GRANT ALL ON TABLE public.rag_ground_truth_questions TO anon, authenticated, service_role;
+GRANT ALL ON TABLE public.rag_evaluation_results TO anon, authenticated, service_role;
+GRANT ALL ON TABLE public.system_settings        TO anon, authenticated, service_role;
+GRANT ALL ON TABLE public.standalone_agents      TO anon, authenticated, service_role;
+GRANT ALL ON TABLE public.agent_chat_history     TO anon, authenticated, service_role;
+GRANT ALL ON TABLE public.operational_roles      TO anon, authenticated, service_role;
+GRANT ALL ON TABLE public.operational_role_members TO anon, authenticated, service_role;
+GRANT ALL ON TABLE public.approvals              TO anon, authenticated, service_role;
+GRANT ALL ON TABLE public.logger_activity        TO anon, authenticated, service_role;
+GRANT ALL ON TABLE public.llm_vendors            TO anon, authenticated, service_role;
+GRANT ALL ON TABLE public.document_templates     TO anon, authenticated, service_role;
+GRANT ALL ON TABLE public.pending_interrupts     TO anon, authenticated, service_role;
+GRANT ALL ON TABLE public.pending_route_selections TO anon, authenticated, service_role;
+GRANT ALL ON TABLE public.evaluations            TO anon, authenticated, service_role;
+GRANT ALL ON TABLE public.workflow_golden_scenarios TO anon, authenticated, service_role;
+GRANT ALL ON TABLE public.workflow_accuracy_runs TO anon, authenticated, service_role;
+GRANT ALL ON TABLE public.user_oauth_tokens      TO anon, authenticated, service_role;
+GRANT ALL ON TABLE public.user_nango_connections TO anon, authenticated, service_role;
+GRANT ALL ON TABLE public.job_positions          TO anon, authenticated, service_role;
+GRANT ALL ON TABLE public.job_position_workflows TO anon, authenticated, service_role;
+GRANT ALL ON TABLE public.job_position_agents    TO anon, authenticated, service_role;
+GRANT ALL ON TABLE public.workflow_memories       TO anon, authenticated, service_role;
+GRANT ALL ON TABLE public.workflow_schedules     TO anon, authenticated, service_role;
+GRANT ALL ON TABLE public.departments            TO anon, authenticated, service_role;
+GRANT ALL ON TABLE public.agent_planner_conversations TO anon, authenticated, service_role;
+GRANT ALL ON TABLE public.agent_planner_messages TO anon, authenticated, service_role;
+
+-- ============================================================
+-- ROW LEVEL SECURITY
+-- All policies are permissive (shared application data).
+-- Uses DROP IF EXISTS + CREATE to be idempotent.
+-- ============================================================
+
+-- Enable RLS on ALL tables
+ALTER TABLE public.workflows                ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.departments              ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.nodes                    ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.edges                    ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.llm_configs              ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.tools                    ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.prompts                  ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.chat_conversations       ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.chat_messages            ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.trigger_channels         ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.triggers                 ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.routing_logs             ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.rag_stores               ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.rag_documents            ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.rag_embeddings           ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.rag_ground_truth_questions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.rag_evaluation_results   ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.workflow_schedules       ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.system_settings          ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.standalone_agents        ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.agent_chat_history       ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.agent_planner_conversations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.agent_planner_messages   ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.operational_roles        ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.operational_role_members ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.approvals                ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.logger_activity          ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.llm_vendors              ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.document_templates       ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.pending_interrupts       ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.pending_route_selections ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.evaluations              ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.workflow_golden_scenarios ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.workflow_accuracy_runs   ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.user_oauth_tokens        ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.user_nango_connections   ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.job_positions            ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.job_position_workflows   ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.job_position_agents      ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.workflow_memories        ENABLE ROW LEVEL SECURITY;
+
+-- Clean up legacy "Allow all access to ..." FOR ALL policies
+-- (replaced with per-operation policies below for consistency)
+DO $$
+DECLARE
+    tbl TEXT;
+    tables TEXT[] := ARRAY[
+        'rag_stores', 'rag_documents', 'rag_embeddings',
+        'rag_ground_truth_questions', 'rag_evaluation_results',
+        'workflow_memories'
+    ];
+BEGIN
+    FOREACH tbl IN ARRAY tables
+    LOOP
+        EXECUTE format('DROP POLICY IF EXISTS "Allow all access to %s" ON public.%I', tbl, tbl);
+    END LOOP;
+END$$;
+
+-- Standard permissive CRUD policies for all tables
+-- (Using DROP IF EXISTS + CREATE for idempotency)
+DO $$
+DECLARE
+    tbl TEXT;
+    tables TEXT[] := ARRAY[
+        'workflows', 'departments', 'nodes', 'edges', 'llm_configs', 'tools', 'prompts',
+        'chat_conversations', 'chat_messages',
+        'trigger_channels', 'triggers', 'routing_logs',
+        'rag_stores', 'rag_documents', 'rag_embeddings',
+        'rag_ground_truth_questions', 'rag_evaluation_results',
+        'workflow_schedules', 'system_settings',
+        'standalone_agents', 'agent_chat_history',
+        'agent_planner_conversations', 'agent_planner_messages',
+        'operational_roles', 'operational_role_members', 'approvals',
+        'logger_activity', 'llm_vendors', 'document_templates',
+        'pending_interrupts', 'pending_route_selections',
+        'evaluations', 'workflow_golden_scenarios', 'workflow_accuracy_runs',
+        'user_oauth_tokens', 'user_nango_connections',
+        'job_positions', 'workflow_memories'
+    ];
+BEGIN
+    FOREACH tbl IN ARRAY tables
+    LOOP
+        EXECUTE format('DROP POLICY IF EXISTS "%s_select_all" ON public.%I', tbl, tbl);
+        EXECUTE format('CREATE POLICY "%s_select_all" ON public.%I FOR SELECT USING (true)', tbl, tbl);
+
+        EXECUTE format('DROP POLICY IF EXISTS "%s_insert_all" ON public.%I', tbl, tbl);
+        EXECUTE format('CREATE POLICY "%s_insert_all" ON public.%I FOR INSERT WITH CHECK (true)', tbl, tbl);
+
+        EXECUTE format('DROP POLICY IF EXISTS "%s_update_all" ON public.%I', tbl, tbl);
+        EXECUTE format('CREATE POLICY "%s_update_all" ON public.%I FOR UPDATE USING (true) WITH CHECK (true)', tbl, tbl);
+
+        EXECUTE format('DROP POLICY IF EXISTS "%s_delete_all" ON public.%I', tbl, tbl);
+        EXECUTE format('CREATE POLICY "%s_delete_all" ON public.%I FOR DELETE USING (true)', tbl, tbl);
+    END LOOP;
+END$$;
+
+-- Junction tables: SELECT, INSERT, DELETE only (no UPDATE needed)
+DO $$
+DECLARE
+    tbl TEXT;
+    prefix TEXT;
+    pairs TEXT[][] := ARRAY[
+        ARRAY['job_position_workflows', 'jpw'],
+        ARRAY['job_position_agents', 'jpa']
+    ];
+    pair TEXT[];
+BEGIN
+    FOREACH pair SLICE 1 IN ARRAY pairs
+    LOOP
+        tbl := pair[1];
+        prefix := pair[2];
+
+        EXECUTE format('DROP POLICY IF EXISTS "%s_select_all" ON public.%I', prefix, tbl);
+        EXECUTE format('CREATE POLICY "%s_select_all" ON public.%I FOR SELECT USING (true)', prefix, tbl);
+
+        EXECUTE format('DROP POLICY IF EXISTS "%s_insert_all" ON public.%I', prefix, tbl);
+        EXECUTE format('CREATE POLICY "%s_insert_all" ON public.%I FOR INSERT WITH CHECK (true)', prefix, tbl);
+
+        EXECUTE format('DROP POLICY IF EXISTS "%s_delete_all" ON public.%I', prefix, tbl);
+        EXECUTE format('CREATE POLICY "%s_delete_all" ON public.%I FOR DELETE USING (true)', prefix, tbl);
+    END LOOP;
+END$$;
+
+-- Notify PostgREST to refresh its schema cache
+NOTIFY pgrst, 'reload schema';

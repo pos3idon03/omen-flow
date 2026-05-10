@@ -1,0 +1,395 @@
+import { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useAgentStore } from '../stores/agentStore';
+import { useUIStore } from '../stores/uiStore';
+import TopBar from '../components/layout/TopBar';
+import Button from '../components/shared/Button';
+import SearchInput from '../components/shared/SearchInput';
+import SortableHeader from '../components/shared/SortableHeader';
+import Modal from '../components/shared/Modal';
+import Input from '../components/shared/Input';
+import TextArea from '../components/shared/TextArea';
+import ImportPreviewModal from '../components/exchange/ImportPreviewModal';
+import ImportReportModal from '../components/exchange/ImportReportModal';
+import { Plus, Loader2, ExternalLink, Trash2, Bot, Copy, Download, Upload } from 'lucide-react';
+import { getDefaultConfig } from '../utils/nodeDefaults';
+import { useTableSort } from '../hooks/useTableSort';
+import { useExchange } from '../hooks/useExchange';
+import type { StandaloneAgent } from '../types/agent';
+
+export default function AgentsPage() {
+  const navigate = useNavigate();
+  const agents = useAgentStore((s) => s.agents);
+  const loading = useAgentStore((s) => s.loading);
+  const error = useAgentStore((s) => s.error);
+  const fetchAgents = useAgentStore((s) => s.fetchAgents);
+  const createAgent = useAgentStore((s) => s.createAgent);
+  const deleteAgent = useAgentStore((s) => s.deleteAgent);
+  const addToast = useUIStore((s) => s.addToast);
+
+  const [search, setSearch] = useState('');
+  const [createOpen, setCreateOpen] = useState(false);
+  const [newName, setNewName] = useState('');
+  const [newDesc, setNewDesc] = useState('');
+  const [plannerIntent, setPlannerIntent] = useState('');
+  const [creating, setCreating] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+
+  const {
+    exporting,
+    importing,
+    previewBundle,
+    importReport,
+    handleExport,
+    openFilePicker,
+    confirmImport,
+    cancelPreview,
+    closeReport,
+  } = useExchange();
+
+  const toggleSelected = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleAll = () => {
+    if (selectedIds.size === sortedItems.length) {
+      setSelectedIds(new Set());
+    } else {
+      setSelectedIds(new Set(sortedItems.map((a) => a.id)));
+    }
+  };
+
+  const handleExportSelected = async () => {
+    await handleExport({ workflow_ids: [], agent_ids: Array.from(selectedIds) });
+    setSelectedIds(new Set());
+  };
+
+  const handleImportDone = () => {
+    closeReport();
+    fetchAgents();
+  };
+
+  const filtered = useMemo(() => {
+    const q = search.toLowerCase().trim();
+    if (!q) return agents;
+    return agents.filter(
+      (a) =>
+        a.name.toLowerCase().includes(q) ||
+        (a.description ?? '').toLowerCase().includes(q),
+    );
+  }, [agents, search]);
+
+  const sortAccessors = useMemo<Record<string, (a: StandaloneAgent) => string | number | null>>(
+    () => ({
+      model: (a) => getModelLabel(a.config),
+      mode: (a) => getModeLabel(a.config),
+    }),
+    [],
+  );
+
+  const { sortedItems, sortKey, sortDirection, onSort } = useTableSort({
+    items: filtered,
+    defaultSortKey: 'created_at',
+    defaultDirection: 'desc',
+    accessors: sortAccessors,
+  });
+
+  useEffect(() => {
+    fetchAgents();
+  }, [fetchAgents]);
+
+  const handleCreate = async () => {
+    if (!newName.trim()) return;
+    setCreating(true);
+    try {
+      const agent = await createAgent({
+        name: newName.trim(),
+        description: newDesc.trim(),
+        config: getDefaultConfig('agent'),
+      });
+      addToast('Agent created', 'success');
+      setCreateOpen(false);
+      setNewName('');
+      setNewDesc('');
+      navigate(`/agents/${agent.id}`);
+    } catch (err) {
+      addToast((err as Error).message, 'error');
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const handleDelete = async (id: string) => {
+    if (!confirm('Delete this agent? This cannot be undone.')) return;
+    try {
+      await deleteAgent(id);
+      addToast('Agent deleted', 'success');
+    } catch (err) {
+      addToast((err as Error).message, 'error');
+    }
+  };
+
+  const handleDuplicate = async (agent: (typeof agents)[number]) => {
+    try {
+      await createAgent({
+        name: `${agent.name}-copy`,
+        description: agent.description,
+        config: structuredClone(agent.config),
+        department_id: agent.department_id,
+      });
+      addToast('Agent duplicated', 'success');
+    } catch (err) {
+      addToast((err as Error).message, 'error');
+    }
+  };
+
+  const handleGenerate = () => {
+    const fallbackIntent = [
+      newName.trim() ? `Agent name: ${newName.trim()}` : '',
+      newDesc.trim() ? `Description: ${newDesc.trim()}` : '',
+    ].filter(Boolean).join('\n');
+
+    navigate('/agents/planner', {
+      state: {
+        initialIntent: plannerIntent.trim() || fallbackIntent,
+        initialName: newName.trim(),
+        initialDescription: newDesc.trim(),
+      },
+    });
+    setCreateOpen(false);
+  };
+
+  const getModelLabel = (config: Record<string, unknown>): string => {
+    const llm = config?.llm_config as Record<string, unknown> | undefined;
+    const ref = llm?.llm as Record<string, string> | undefined;
+    if (ref?.name) return ref.name;
+    return 'Not set';
+  };
+
+  const getModeLabel = (config: Record<string, unknown>): string => {
+    const mode = config?.execution_mode as string | undefined;
+    return mode ?? 'solo';
+  };
+
+  return (
+    <>
+      <TopBar title="Agents">
+        <div className="flex items-center gap-2">
+          {selectedIds.size > 0 && (
+            <Button variant="secondary" onClick={handleExportSelected} disabled={exporting}>
+              {exporting ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
+              Export ({selectedIds.size})
+            </Button>
+          )}
+          <Button variant="secondary" onClick={openFilePicker}>
+            <Upload size={14} /> Import
+          </Button>
+          <Button onClick={() => setCreateOpen(true)}>
+            <Plus size={16} /> Create Agent
+          </Button>
+        </div>
+      </TopBar>
+
+      <div className="flex-1 overflow-y-auto p-6">
+        <div className="mb-4">
+          <SearchInput
+            value={search}
+            onChange={setSearch}
+            placeholder="Search agents..."
+          />
+        </div>
+
+        {loading && agents.length === 0 && (
+          <div className="flex items-center justify-center h-64">
+            <Loader2 className="animate-spin text-spotify-green" size={32} />
+          </div>
+        )}
+
+        {error && (
+          <div className="bg-spotify-red/10 border border-spotify-red/30 rounded-lg p-4 mb-4">
+            <p className="text-sm text-spotify-red">{error}</p>
+          </div>
+        )}
+
+        {!loading && agents.length > 0 && (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm text-left">
+              <thead>
+                <tr className="border-b border-spotify-gray text-spotify-lightgray text-xs uppercase tracking-wider">
+                  <th className="py-3 px-2 w-8">
+                    <input
+                      type="checkbox"
+                      checked={sortedItems.length > 0 && selectedIds.size === sortedItems.length}
+                      onChange={toggleAll}
+                      className="accent-spotify-green"
+                    />
+                  </th>
+                  <SortableHeader label="Name" sortKey="name" activeSortKey={sortKey} direction={sortDirection} onSort={onSort} />
+                  <SortableHeader label="Description" sortKey="description" activeSortKey={sortKey} direction={sortDirection} onSort={onSort} />
+                  <SortableHeader label="Model" sortKey="model" activeSortKey={sortKey} direction={sortDirection} onSort={onSort} />
+                  <SortableHeader label="Mode" sortKey="mode" activeSortKey={sortKey} direction={sortDirection} onSort={onSort} />
+                  <SortableHeader label="Created" sortKey="created_at" activeSortKey={sortKey} direction={sortDirection} onSort={onSort} />
+                  <th className="py-3 px-4">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {sortedItems.map((agent) => (
+                  <tr
+                    key={agent.id}
+                    className="border-b border-spotify-gray/50 hover:bg-spotify-gray/30 transition-colors"
+                  >
+                    <td className="py-3 px-2 w-8">
+                      <input
+                        type="checkbox"
+                        checked={selectedIds.has(agent.id)}
+                        onChange={() => toggleSelected(agent.id)}
+                        className="accent-spotify-green"
+                      />
+                    </td>
+                    <td className="py-3 px-4 text-spotify-white font-medium">
+                      <button
+                        className="hover:text-spotify-green transition-colors text-left flex items-center gap-2"
+                        onClick={() => navigate(`/agents/${agent.id}`)}
+                      >
+                        <Bot size={14} className="text-spotify-green shrink-0" />
+                        {agent.name}
+                      </button>
+                    </td>
+                    <td className="py-3 px-4 text-spotify-silver max-w-[300px] truncate">
+                      {agent.description || 'No description'}
+                    </td>
+                    <td className="py-3 px-4 text-spotify-silver text-xs">
+                      {getModelLabel(agent.config)}
+                    </td>
+                    <td className="py-3 px-4">
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-spotify-green/15 text-spotify-green border border-spotify-green/30">
+                        {getModeLabel(agent.config)}
+                      </span>
+                    </td>
+                    <td className="py-3 px-4 text-spotify-silver">
+                      {agent.created_at
+                        ? new Date(agent.created_at).toLocaleDateString()
+                        : '—'}
+                    </td>
+                    <td className="py-3 px-4">
+                      <div className="flex gap-2">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => navigate(`/agents/${agent.id}`)}
+                          title="Open agent"
+                        >
+                          <ExternalLink size={12} />
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => handleDuplicate(agent)}
+                          title="Duplicate agent"
+                        >
+                          <Copy size={12} />
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => handleDelete(agent.id)}
+                          title="Delete agent"
+                        >
+                          <Trash2 size={12} />
+                        </Button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {!loading && agents.length === 0 && !error && (
+          <div className="flex flex-col items-center justify-center h-64 text-center">
+            <Bot size={48} className="text-spotify-gray mb-4" />
+            <p className="text-spotify-silver mb-4">
+              No agents yet. Create your first standalone agent.
+            </p>
+            <Button onClick={() => setCreateOpen(true)}>
+              <Plus size={16} /> Create Agent
+            </Button>
+          </div>
+        )}
+      </div>
+
+      <Modal
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        title="Create Agent"
+      >
+        <div className="flex flex-col gap-4">
+          <Input
+            label="Name"
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            placeholder="e.g. Sales Assistant"
+            autoFocus
+          />
+          <TextArea
+            label="Description"
+            value={newDesc}
+            onChange={(e) => setNewDesc(e.target.value)}
+            placeholder="What does this agent do?"
+            rows={3}
+          />
+          <TextArea
+            label="Planner Input"
+            value={plannerIntent}
+            onChange={(e) => setPlannerIntent(e.target.value)}
+            placeholder="Describe what this agent should do. Use Generate to open the planner page."
+            rows={4}
+          />
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="secondary" onClick={() => setCreateOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="secondary"
+              onClick={handleGenerate}
+              disabled={!plannerIntent.trim() && !newName.trim() && !newDesc.trim()}
+            >
+              Generate
+            </Button>
+            <Button
+              onClick={handleCreate}
+              disabled={!newName.trim() || creating}
+            >
+              {creating ? (
+                <Loader2 size={14} className="animate-spin" />
+              ) : (
+                <Plus size={14} />
+              )}
+              Create
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      <ImportPreviewModal
+        open={previewBundle !== null}
+        onClose={cancelPreview}
+        bundle={previewBundle}
+        onConfirm={confirmImport}
+        importing={importing}
+      />
+
+      <ImportReportModal
+        open={importReport !== null}
+        onClose={handleImportDone}
+        report={importReport}
+      />
+    </>
+  );
+}

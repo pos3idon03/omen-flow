@@ -1,0 +1,193 @@
+"""Post-execution output validation against original user intent.
+
+After the ReAct loop completes, this module checks whether the agent's
+output actually fulfills the user's request.  When the output is
+incomplete (e.g. file created but no download link, or search done but
+results not summarized), it returns a retry prompt so the agent can
+complete the missing steps.
+
+Max validation-retry cycles are capped to prevent infinite loops.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+
+from app.utils.llm_content import extract_text_content
+from app.utils.logger import get_logger
+
+logger = get_logger(__name__)
+
+MAX_VALIDATION_RETRIES = 2
+
+_DOWNLOAD_TOOLS = frozenset({
+    "get_excel_download_link",
+    "get_powerpoint_download_link",
+    "get_pdf_download_link",
+    "get_document_download_link",
+})
+
+_CREATION_PREFIXES = ("excel_", "powerpoint_", "pdf_", "document_")
+
+
+@dataclass
+class ValidationResult:
+    """Outcome of output validation."""
+
+    is_complete: bool
+    missing_actions: list[str] = field(default_factory=list)
+    suggested_tools: list[str] = field(default_factory=list)
+    retry_prompt: str = ""
+
+
+def _get_tools_used(messages: list[Any]) -> list[str]:
+    """Extract unique tool names that were successfully called."""
+    names: list[str] = []
+    for m in messages:
+        if isinstance(m, ToolMessage):
+            name = getattr(m, "name", "")
+            content = getattr(m, "content", "") or ""
+            if name and not content.startswith("Error") and name not in names:
+                names.append(name)
+    return names
+
+
+def _has_creation_without_download(tools_used: list[str], tool_map: dict[str, Any]) -> str | None:
+    """Return the download tool name if file was created but no link provided."""
+    has_creation = any(
+        t.startswith(_CREATION_PREFIXES) and ("create" in t or "edit" in t)
+        for t in tools_used
+    )
+    if not has_creation:
+        return None
+
+    has_download = any(t in _DOWNLOAD_TOOLS for t in tools_used)
+    if has_download:
+        return None
+
+    for dt in _DOWNLOAD_TOOLS:
+        if dt in tool_map:
+            return dt
+    return None
+
+
+def _no_tools_used_but_available(
+    tools_used: list[str],
+    tool_map: dict[str, Any],
+    agent_output: str,
+) -> bool:
+    """Detect when no tools were used but the task likely required them."""
+    if tools_used:
+        return False
+    if not tool_map:
+        return False
+    if len(agent_output) < 50:
+        return True
+    intent_phrases = [
+        "i would", "i will", "i can", "you could", "you should",
+        "here's how", "here is how", "to do this",
+        "the steps are", "you need to",
+    ]
+    lower = agent_output.lower()
+    return any(phrase in lower for phrase in intent_phrases)
+
+
+async def validate_output(
+    original_request: str,
+    agent_output: str,
+    new_messages: list[Any],
+    tool_map: dict[str, Any],
+    llm: Any | None = None,
+) -> ValidationResult:
+    """Check if the agent output fulfills the original request.
+
+    Uses rule-based checks first (fast, no LLM cost).  Falls back to
+    LLM-based validation only for ambiguous cases when an LLM is provided.
+    """
+    tools_used = _get_tools_used(new_messages)
+
+    missing_download = _has_creation_without_download(tools_used, tool_map)
+    if missing_download:
+        return ValidationResult(
+            is_complete=False,
+            missing_actions=["File created but download link not provided"],
+            suggested_tools=[missing_download],
+            retry_prompt=(
+                f"SYSTEM: You created a file but did NOT provide a download link. "
+                f"The user cannot access the file without one. You MUST call "
+                f"'{missing_download}' with the filename NOW to generate a "
+                f"downloadable link for the user. Do NOT explain — just call the tool."
+            ),
+        )
+
+    if _no_tools_used_but_available(tools_used, tool_map, agent_output):
+        available = list(tool_map.keys())[:10]
+        return ValidationResult(
+            is_complete=False,
+            missing_actions=["No tools were used despite being available"],
+            suggested_tools=available[:5],
+            retry_prompt=(
+                "SYSTEM: You provided a text-only response but you have tools "
+                "available that can accomplish this task. Do NOT describe what "
+                "could be done — actually DO it by calling the appropriate tools. "
+                f"Available tools include: {', '.join(available[:5])}. "
+                "Execute the task now using your tools."
+            ),
+        )
+
+    if llm and not tools_used and tool_map and len(agent_output) > 100:
+        is_incomplete = await _llm_validate(
+            original_request, agent_output, list(tool_map.keys()), llm,
+        )
+        if is_incomplete:
+            return ValidationResult(
+                is_complete=False,
+                missing_actions=["LLM determined output is incomplete"],
+                suggested_tools=[],
+                retry_prompt=(
+                    "SYSTEM: Your response does not fully complete the user's "
+                    "request. You have tools available — use them to actually "
+                    "perform the requested action instead of just describing it. "
+                    "Complete the task now."
+                ),
+            )
+
+    return ValidationResult(is_complete=True)
+
+
+async def _llm_validate(
+    original_request: str,
+    agent_output: str,
+    available_tools: list[str],
+    llm: Any,
+) -> bool:
+    """Use the LLM to determine if the output is incomplete.
+
+    Returns True if the output is incomplete and needs retry.
+    """
+    tools_str = ", ".join(available_tools[:15])
+    prompt = (
+        "You are a quality checker. Determine if the following agent response "
+        "actually COMPLETES the user's request, or if it merely DESCRIBES what "
+        "could be done without taking action.\n\n"
+        f"User request: {original_request[:500]}\n\n"
+        f"Agent response (first 1000 chars): {agent_output[:1000]}\n\n"
+        f"Available tools the agent had: {tools_str}\n\n"
+        "Respond with ONLY 'COMPLETE' or 'INCOMPLETE'. "
+        "INCOMPLETE means the agent described actions but didn't execute them, "
+        "or left the task half-done."
+    )
+    try:
+        response = await llm.ainvoke([HumanMessage(content=prompt)])
+        content = (
+            response.content
+            if isinstance(response.content, str)
+            else str(response.content)
+        ).strip().upper()
+        return "INCOMPLETE" in content
+    except Exception as exc:
+        logger.warning("LLM validation failed: %s", exc)
+        return False

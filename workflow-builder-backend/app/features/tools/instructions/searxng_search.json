@@ -1,0 +1,29 @@
+{
+  "name": "SearxNG Web Search",
+  "source_tool": "searxng_search",
+  "summary": "Privacy-respecting meta-search engine that aggregates results from multiple search engines (Google, Bing, DuckDuckGo, Wi...",
+  "description": "Privacy-respecting meta-search engine that aggregates results from multiple search engines (Google, Bing, DuckDuckGo, Wikipedia, Wolfram Alpha, etc.). Use for general web search queries. For specialized searches, use the dedicated academic, news, image, or discussion search tools.",
+  "tool_type": "langchain",
+  "transport": "http",
+  "instructions": [
+    "Use this tool for general web search queries. Provide a natural language search query as input.",
+    "The tool aggregates results from multiple search engines including Google, Bing, DuckDuckGo, Wikipedia, and Wolfram Alpha.",
+    "Returns up to 15 results, each with a title, snippet, and source URL.",
+    "For academic/scientific searches, prefer the SearxNG Academic Search tool instead.",
+    "For recent news, prefer the SearxNG News Search tool instead.",
+    "For image lookups, prefer the SearxNG Image Search tool instead.",
+    "For community discussions and Q&A, prefer the SearxNG Discussion Search tool instead.",
+    "You MUST preserve ALL source URLs from the results. Include each URL as an inline Markdown link [Title](url) next to the relevant information, or list them in a Sources section. NEVER omit or summarize away the URLs."
+  ],
+  "reference": [
+    "Use this tool for general web search queries. Provide a natural language search query as input.",
+    "The tool aggregates results from multiple search engines including Google, Bing, DuckDuckGo, Wikipedia, and Wolfram Alpha.",
+    "Returns up to 15 results, each with a title, snippet, and source URL.",
+    "For academic/scientific searches, prefer the SearxNG Academic Search tool instead.",
+    "For recent news, prefer the SearxNG News Search tool instead.",
+    "For image lookups, prefer the SearxNG Image Search tool instead.",
+    "For community discussions and Q&A, prefer the SearxNG Discussion Search tool instead.",
+    "You MUST preserve ALL source URLs from the results. Include each URL as an inline Markdown link [Title](url) next to the relevant information, or list them in a Sources section. NEVER omit or summarize away the URLs."
+  ],
+  "recipes": []
+}

@@ -1,0 +1,27 @@
+{
+  "name": "PayPal",
+  "source_tool": "nango_paypal_toolkit",
+  "summary": "Manage PayPal transactions, invoices, and payments via Nango-managed OAuth.",
+  "description": "Manage PayPal transactions, invoices, and payments via Nango-managed OAuth. Tools are discovered dynamically from PayPal's official MCP server.",
+  "tool_type": "nango",
+  "transport": "http",
+  "instructions": [
+    "Use this tool to interact with PayPal on behalf of the connected user. OAuth is handled by Nango.",
+    "Tools are loaded dynamically from PayPal's MCP server and may include operations for:",
+    "- Creating and managing invoices and payment links",
+    "- Viewing transaction history and payment details",
+    "- Processing refunds and managing disputes",
+    "",
+    "Handle financial data with care. Always confirm amounts and currencies before executing payment-related operations."
+  ],
+  "reference": [
+    "Use this tool to interact with PayPal on behalf of the connected user. OAuth is handled by Nango.",
+    "Tools are loaded dynamically from PayPal's MCP server and may include operations for:",
+    "- Creating and managing invoices and payment links",
+    "- Viewing transaction history and payment details",
+    "- Processing refunds and managing disputes",
+    "",
+    "Handle financial data with care. Always confirm amounts and currencies before executing payment-related operations."
+  ],
+  "recipes": []
+}

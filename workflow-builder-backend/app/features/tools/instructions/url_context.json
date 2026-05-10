@@ -1,0 +1,15 @@
+{
+  "name": "URL Context",
+  "source_tool": "url_context",
+  "summary": "Fetch and use content from URLs to ground responses. The model can read and summarise web pages when given a URL.",
+  "description": "Fetch and use content from URLs to ground responses. The model can read and summarise web pages when given a URL. Gemini-native tool — requires a Gemini model.",
+  "tool_type": "library",
+  "transport": "http",
+  "instructions": [
+    "This tool allows the Gemini model to fetch and incorporate content from URLs provided in the prompt. Include full URLs in your message and the model will retrieve and use the page content to produce grounded answers."
+  ],
+  "reference": [
+    "This tool allows the Gemini model to fetch and incorporate content from URLs provided in the prompt. Include full URLs in your message and the model will retrieve and use the page content to produce grounded answers."
+  ],
+  "recipes": []
+}

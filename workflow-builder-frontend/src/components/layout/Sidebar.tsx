@@ -1,0 +1,274 @@
+import { useState, useCallback } from 'react';
+import { NavLink, Link, useNavigate, useLocation } from 'react-router-dom';
+import type { LucideIcon } from 'lucide-react';
+import {
+  LayoutDashboard, Cpu, Wrench, Activity,
+  ChevronLeft, ChevronRight, ChevronDown,
+  FileText, Network, Building2, BookOpen, Settings,
+  Database, Shield, Bot, LogOut, User, FlaskConical,
+  Briefcase, GitCompareArrows, BrainCircuit, Workflow, Eye,
+} from 'lucide-react';
+import { useAuthStore } from '../../stores/authStore';
+import { useUIStore } from '../../stores/uiStore';
+import ChannelsSidebar from '../channels/ChannelsSidebar';
+
+interface NavItem {
+  to: string;
+  label: string;
+  icon: LucideIcon;
+}
+
+interface NavCategory {
+  label: string;
+  icon: LucideIcon;
+  items: NavItem[];
+}
+
+type SidebarEntry = NavCategory | NavItem;
+
+function isCategory(entry: SidebarEntry): entry is NavCategory {
+  return 'items' in entry;
+}
+
+const sidebarEntries: SidebarEntry[] = [
+  {
+    label: 'LLM Hub',
+    icon: BrainCircuit,
+    items: [
+      { to: '/llm-compare', label: 'LLM Compare', icon: GitCompareArrows },
+      { to: '/llm-configs', label: 'LLM Configs', icon: Cpu },
+      { to: '/llm-vendors', label: 'LLM Vendors', icon: Database },
+    ],
+  },
+  {
+    label: 'AI Automation',
+    icon: Workflow,
+    items: [
+      { to: '/workflows', label: 'Workflows', icon: LayoutDashboard },
+      { to: '/agents', label: 'Agents', icon: Bot },
+      { to: '/job-positions', label: 'Job Positions', icon: Briefcase },
+      { to: '/rag', label: 'Knowledge Graphs', icon: Network },
+      { to: '/prompts', label: 'Prompts', icon: FileText },
+      { to: '/tools', label: 'Tools', icon: Wrench },
+    ],
+  },
+  {
+    label: 'AI Point of View',
+    icon: Eye,
+    items: [
+      { to: '/observability', label: 'Observability', icon: Activity },
+      { to: '/office', label: 'MyCompany Office', icon: Building2 },
+      { to: '/simulator', label: 'Simulator', icon: FlaskConical },
+    ],
+  },
+  { to: '/roles', label: 'Roles Management', icon: Shield },
+  { to: '/settings', label: 'Settings', icon: Settings },
+  { to: '/documentation', label: 'Documentation', icon: BookOpen },
+];
+
+const allCategoryLabels = sidebarEntries.filter(isCategory).map((c) => c.label);
+
+const LINK_BASE = 'flex items-center gap-3 px-4 py-2 mx-2 rounded-md transition-colors text-sm font-semibold';
+const CHILD_LINK_BASE = 'flex items-center gap-3 pl-[46px] pr-4 py-2 mx-2 rounded-md transition-colors text-sm font-semibold';
+const LINK_ACTIVE = 'bg-spotify-gray text-spotify-white';
+const LINK_INACTIVE = 'text-spotify-silver hover:text-spotify-white hover:bg-spotify-gray/50';
+
+function NavItemLink({ item, sidebarOpen }: { item: NavItem; sidebarOpen: boolean }) {
+  return (
+    <NavLink
+      to={item.to}
+      className={({ isActive }) =>
+        `${LINK_BASE} ${isActive ? LINK_ACTIVE : LINK_INACTIVE}`
+      }
+    >
+      <item.icon size={18} className="shrink-0" />
+      {sidebarOpen && <span className="truncate">{item.label}</span>}
+    </NavLink>
+  );
+}
+
+interface CategoryGroupProps {
+  category: NavCategory;
+  sidebarOpen: boolean;
+  expanded: boolean;
+  onToggle: () => void;
+}
+
+function CategoryGroup({ category, sidebarOpen, expanded, onToggle }: CategoryGroupProps) {
+  const location = useLocation();
+  const hasActiveChild = category.items.some((item) =>
+    location.pathname.startsWith(item.to),
+  );
+
+  if (!sidebarOpen) {
+    return (
+      <div className="relative group">
+        <button
+          className={`flex items-center justify-center w-full py-2.5 mx-0 px-0 transition-colors ${
+            hasActiveChild ? 'text-spotify-white' : 'text-spotify-silver hover:text-spotify-white'
+          }`}
+          title={category.label}
+        >
+          <category.icon size={20} className="shrink-0" />
+        </button>
+        <div className="absolute left-full top-0 ml-2 hidden group-hover:block z-50">
+          <div className="bg-spotify-darkgray border border-spotify-gray rounded-lg shadow-lg py-2 min-w-[180px]">
+            <span className="block px-3 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-spotify-lightgray">
+              {category.label}
+            </span>
+            {category.items.map((item) => (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                className={({ isActive }) =>
+                  `flex items-center gap-2 px-3 py-2 text-sm transition-colors ${
+                    isActive
+                      ? 'text-spotify-white bg-spotify-gray'
+                      : 'text-spotify-silver hover:text-spotify-white hover:bg-spotify-gray/50'
+                  }`
+                }
+              >
+                <item.icon size={16} className="shrink-0" />
+                <span>{item.label}</span>
+              </NavLink>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      <button
+        onClick={onToggle}
+        className={`${LINK_BASE} w-full text-left ${
+          hasActiveChild
+            ? 'text-spotify-white'
+            : LINK_INACTIVE
+        }`}
+      >
+        <category.icon size={18} className="shrink-0" />
+        <span className="flex-1 truncate">{category.label}</span>
+        <ChevronDown
+          size={14}
+          className={`shrink-0 text-spotify-lightgray transition-transform duration-200 ${
+            expanded ? '' : '-rotate-90'
+          }`}
+        />
+      </button>
+      <div
+        className={`overflow-hidden transition-all duration-200 ${
+          expanded ? 'max-h-96 opacity-100' : 'max-h-0 opacity-0'
+        }`}
+      >
+        {category.items.map((item) => (
+          <NavLink
+            key={item.to}
+            to={item.to}
+            className={({ isActive }) =>
+              `${CHILD_LINK_BASE} ${isActive ? LINK_ACTIVE : LINK_INACTIVE}`
+            }
+          >
+            <item.icon size={16} className="shrink-0" />
+            <span className="truncate">{item.label}</span>
+          </NavLink>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export default function Sidebar() {
+  const open = useUIStore((s) => s.sidebarOpen);
+  const toggle = useUIStore((s) => s.toggleSidebar);
+  const user = useAuthStore((s) => s.user);
+  const clearSession = useAuthStore((s) => s.clearSession);
+  const navigate = useNavigate();
+
+  const [openCategories, setOpenCategories] = useState<Set<string>>(
+    () => new Set(),
+  );
+
+  const toggleCategory = useCallback((label: string) => {
+    setOpenCategories((prev) => {
+      const next = new Set(prev);
+      if (next.has(label)) next.delete(label);
+      else next.add(label);
+      return next;
+    });
+  }, []);
+
+  const handleLogout = () => {
+    clearSession();
+    navigate('/signin');
+  };
+
+  return (
+    <aside
+      className={`h-screen bg-spotify-black flex flex-col border-r border-spotify-gray
+        transition-all duration-200 ${open ? 'w-64' : 'w-16'}`}
+    >
+      <div className="flex items-center gap-3 px-4 h-16 border-b border-spotify-gray">
+        {open && (
+          <Link
+            to="/observability"
+            className="font-display font-bold text-lg tracking-wider whitespace-nowrap text-spotify-white hover:text-spotify-green transition-colors"
+          >
+            OMEN AWB
+          </Link>
+        )}
+        <button
+          onClick={toggle}
+          className="ml-auto text-spotify-silver hover:text-spotify-white transition-colors"
+        >
+          {open ? <ChevronLeft size={18} /> : <ChevronRight size={18} />}
+        </button>
+      </div>
+
+      <nav className="flex-1 py-2 flex flex-col gap-0.5 overflow-y-auto font-sans">
+        {sidebarEntries.map((entry) =>
+          isCategory(entry) ? (
+            <CategoryGroup
+              key={entry.label}
+              category={entry}
+              sidebarOpen={open}
+              expanded={openCategories.has(entry.label)}
+              onToggle={() => toggleCategory(entry.label)}
+            />
+          ) : (
+            <NavItemLink key={entry.to} item={entry} sidebarOpen={open} />
+          ),
+        )}
+
+        <ChannelsSidebar collapsed={!open} />
+      </nav>
+
+      <div className="px-4 py-4 border-t border-spotify-gray space-y-2">
+        {user && (
+          <div className={`flex items-center gap-2 ${open ? '' : 'justify-center'}`} title={user.email}>
+            <div className="w-7 h-7 rounded-full bg-spotify-gray flex items-center justify-center shrink-0">
+              <User size={14} className="text-spotify-silver" />
+            </div>
+            {open && (
+              <span className="text-xs font-medium text-spotify-silver truncate">
+                {user.username}
+              </span>
+            )}
+          </div>
+        )}
+        <button
+          type="button"
+          onClick={handleLogout}
+          className={`flex items-center gap-2 w-full rounded-md px-2 py-2 text-sm text-spotify-silver hover:text-spotify-white hover:bg-spotify-gray/50 transition-colors ${
+            open ? '' : 'justify-center'
+          }`}
+        >
+          <LogOut size={18} />
+          {open && <span>Sign out</span>}
+        </button>
+        {open && <p className="text-xs text-spotify-lightgray">v1.0.0</p>}
+      </div>
+    </aside>
+  );
+}

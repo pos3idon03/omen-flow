@@ -1,0 +1,66 @@
+import { create } from 'zustand';
+import { AUTH_TOKEN_KEY } from '../constants/auth';
+import type { TokenUser } from '../api/auth';
+import * as authApi from '../api/auth';
+import { useChatStore } from './chatStore';
+import { useWorkflowStore } from './workflowStore';
+import { useApprovalStore } from './approvalStore';
+
+interface AuthState {
+  accessToken: string | null;
+  user: TokenUser | null;
+  hydrated: boolean;
+  setSession: (accessToken: string, user: TokenUser) => void;
+  clearSession: () => void;
+  hydrateFromStorage: () => Promise<void>;
+  refreshMe: () => Promise<void>;
+}
+
+export const useAuthStore = create<AuthState>((set, get) => ({
+  accessToken: null,
+  user: null,
+  hydrated: false,
+
+  setSession: (accessToken, user) => {
+    localStorage.setItem(AUTH_TOKEN_KEY, accessToken);
+    set({ accessToken, user });
+  },
+
+  clearSession: () => {
+    localStorage.removeItem(AUTH_TOKEN_KEY);
+    set({ accessToken: null, user: null });
+    useChatStore.getState().clearAll();
+    useWorkflowStore.getState().reset();
+    useApprovalStore.getState().reset();
+  },
+
+  hydrateFromStorage: async () => {
+    const token = localStorage.getItem(AUTH_TOKEN_KEY);
+    set({ accessToken: token });
+    if (token) {
+      try {
+        const { user, access_token } = await authApi.fetchMe();
+        const effectiveToken = access_token ?? token;
+        if (access_token) localStorage.setItem(AUTH_TOKEN_KEY, access_token);
+        set({ user, accessToken: effectiveToken, hydrated: true });
+      } catch {
+        localStorage.removeItem(AUTH_TOKEN_KEY);
+        set({ accessToken: null, user: null, hydrated: true });
+      }
+    } else {
+      set({ hydrated: true });
+    }
+  },
+
+  refreshMe: async () => {
+    const token = localStorage.getItem(AUTH_TOKEN_KEY);
+    if (!token) {
+      set({ user: null });
+      return;
+    }
+    const { user, access_token } = await authApi.fetchMe();
+    const effectiveToken = access_token ?? token;
+    if (access_token) localStorage.setItem(AUTH_TOKEN_KEY, access_token);
+    set({ user, accessToken: effectiveToken });
+  },
+}));

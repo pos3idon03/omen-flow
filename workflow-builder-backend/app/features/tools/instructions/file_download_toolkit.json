@@ -1,0 +1,42 @@
+{
+  "name": "File Download Links",
+  "source_tool": "file_download_toolkit",
+  "summary": "Generate download links for files created by agents (Excel, PowerPoint, PDF, Word documents).",
+  "description": "Generate download links for files created by agents (Excel, PowerPoint, PDF, Word documents). Uploads files from the shared volume to cloud storage and delivers download links to the user automatically.",
+  "tool_type": "langchain",
+  "instructions": [
+    "Use these tools AFTER creating a file with other tools (e.g. excel_create_workbook) so the user can download it.",
+    "",
+    "Available tools:",
+    "- get_excel_download_link: Upload an Excel file (.xlsx/.xls) and deliver a download link",
+    "- get_powerpoint_download_link: Upload a PowerPoint file (.pptx/.ppt) and deliver a download link",
+    "- get_pdf_download_link: Upload a PDF file (.pdf) and deliver a download link",
+    "- get_document_download_link: Upload a Word document (.docx/.doc) and deliver a download link",
+    "",
+    "Each tool takes a single 'filename' parameter — the exact name of the file (e.g. 'report.xlsx').",
+    "",
+    "IMPORTANT: The download link is delivered to the user automatically as a clickable attachment. Do NOT copy or reproduce the URL in your response — just confirm the file was created and the download is available.",
+    "",
+    "IMPORTANT: Always call the appropriate download link tool after creating a file so the user can download it.",
+    "",
+    "NOTE: These tools only work for files on the shared volume (created by Excel, Word, PowerPoint, or PDF tools). For files created inside the sandbox environment (via sandbox_run_command or sandbox_write_file), use the sandbox_export_file tool from the Sandbox toolkit instead."
+  ],
+  "reference": [
+    "Use these tools AFTER creating a file with other tools (e.g. excel_create_workbook) so the user can download it.",
+    "",
+    "Available tools:",
+    "- get_excel_download_link: Upload an Excel file (.xlsx/.xls) and deliver a download link",
+    "- get_powerpoint_download_link: Upload a PowerPoint file (.pptx/.ppt) and deliver a download link",
+    "- get_pdf_download_link: Upload a PDF file (.pdf) and deliver a download link",
+    "- get_document_download_link: Upload a Word document (.docx/.doc) and deliver a download link",
+    "",
+    "Each tool takes a single 'filename' parameter — the exact name of the file (e.g. 'report.xlsx').",
+    "",
+    "IMPORTANT: The download link is delivered to the user automatically as a clickable attachment. Do NOT copy or reproduce the URL in your response — just confirm the file was created and the download is available.",
+    "",
+    "IMPORTANT: Always call the appropriate download link tool after creating a file so the user can download it.",
+    "",
+    "NOTE: These tools only work for files on the shared volume (created by Excel, Word, PowerPoint, or PDF tools). For files created inside the sandbox environment (via sandbox_run_command or sandbox_write_file), use the sandbox_export_file tool from the Sandbox toolkit instead."
+  ],
+  "recipes": []
+}

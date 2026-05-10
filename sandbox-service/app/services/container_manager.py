@@ -1,0 +1,346 @@
+"""Docker container lifecycle management for sandbox sessions."""
+
+import asyncio
+import json
+import os
+import posixpath
+import time
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import docker
+from docker.errors import NotFound, APIError
+
+SANDBOX_IMAGE = os.environ.get("SANDBOX_IMAGE", "sandbox-base:latest")
+SANDBOX_MEMORY_LIMIT = os.environ.get("SANDBOX_MEMORY_LIMIT", "256m")
+SANDBOX_CPU_LIMIT = float(os.environ.get("SANDBOX_CPU_LIMIT", "0.5"))
+SANDBOX_NETWORK = os.environ.get("SANDBOX_NETWORK", "none")
+SANDBOX_MAX_SESSIONS = int(os.environ.get("SANDBOX_MAX_SESSIONS", "10"))
+SESSION_TTL_SECONDS = int(os.environ.get("SESSION_TTL_SECONDS", "900"))
+SANDBOX_PIDS_LIMIT = int(os.environ.get("SANDBOX_PIDS_LIMIT", "64"))
+SANDBOX_RUNTIME = os.environ.get("SANDBOX_RUNTIME", "")
+SECCOMP_PROFILE_PATH = os.environ.get(
+    "SECCOMP_PROFILE_PATH",
+    str(Path(__file__).resolve().parents[2] / "seccomp-sandbox.json"),
+)
+
+
+@dataclass
+class SandboxSession:
+    session_id: str
+    container_id: str
+    created_at: float = field(default_factory=time.time)
+    last_used: float = field(default_factory=time.time)
+
+
+class ContainerManager:
+    """Manages ephemeral Docker containers for sandbox execution."""
+
+    def __init__(self) -> None:
+        self._client: docker.DockerClient | None = None
+        self._sessions: dict[str, SandboxSession] = {}
+        self._lock = asyncio.Lock()
+
+    @property
+    def client(self) -> docker.DockerClient:
+        if self._client is None:
+            self._client = docker.from_env()
+        return self._client
+
+    @property
+    def active_session_count(self) -> int:
+        return len(self._sessions)
+
+    async def create_session(self) -> str:
+        async with self._lock:
+            if len(self._sessions) >= SANDBOX_MAX_SESSIONS:
+                await self._evict_oldest()
+
+        session_id = uuid.uuid4().hex[:16]
+        container = await asyncio.to_thread(self._start_container, session_id)
+        session = SandboxSession(
+            session_id=session_id,
+            container_id=container.id,
+        )
+        async with self._lock:
+            self._sessions[session_id] = session
+        return session_id
+
+    def _load_seccomp_profile(self) -> str | None:
+        """Load the seccomp JSON profile and return it as a string for Docker."""
+        if not os.path.isfile(SECCOMP_PROFILE_PATH):
+            return None
+        with open(SECCOMP_PROFILE_PATH) as f:
+            profile = json.load(f)
+        return json.dumps(profile)
+
+    def _start_container(self, session_id: str) -> Any:
+        nano_cpus = int(SANDBOX_CPU_LIMIT * 1e9)
+
+        security_opts = ["no-new-privileges"]
+        seccomp_json = self._load_seccomp_profile()
+        if seccomp_json:
+            security_opts.append(f"seccomp={seccomp_json}")
+
+        kwargs: dict[str, Any] = {
+            "image": SANDBOX_IMAGE,
+            "name": f"sandbox-{session_id}",
+            "detach": True,
+            "stdin_open": False,
+            "tty": False,
+            "mem_limit": SANDBOX_MEMORY_LIMIT,
+            "nano_cpus": nano_cpus,
+            "network_mode": SANDBOX_NETWORK,
+            "read_only": True,
+            "tmpfs": {
+                "/workspace": "size=256m,uid=1000,gid=1000",
+                "/tmp": "size=64m,uid=1000,gid=1000",
+            },
+            "working_dir": "/workspace",
+            "user": "sandbox",
+            "command": ["sleep", "infinity"],
+            "labels": {"sandbox.session": session_id},
+            "security_opt": security_opts,
+            "cap_drop": ["ALL"],
+            "pids_limit": SANDBOX_PIDS_LIMIT,
+        }
+
+        if SANDBOX_RUNTIME:
+            kwargs["runtime"] = SANDBOX_RUNTIME
+
+        container = self.client.containers.run(**kwargs)
+        return container
+
+    _MAX_COMMAND_LENGTH = 100_000
+
+    async def exec_command(
+        self,
+        session_id: str,
+        command: str,
+        timeout: int = 30,
+    ) -> dict[str, Any]:
+        command = self._validate_command(command)
+        session = self._get_session(session_id)
+        session.last_used = time.time()
+
+        try:
+            result = await asyncio.wait_for(
+                asyncio.to_thread(
+                    self._docker_exec, session.container_id, command,
+                ),
+                timeout=timeout,
+            )
+            return result
+        except asyncio.TimeoutError:
+            return {
+                "stdout": "",
+                "stderr": f"Command timed out after {timeout}s",
+                "exit_code": -1,
+                "timed_out": True,
+            }
+
+    def _docker_exec(self, container_id: str, command: str) -> dict[str, Any]:
+        container = self.client.containers.get(container_id)
+        exec_result = container.exec_run(
+            cmd=["bash", "-c", command],
+            workdir="/workspace",
+            user="sandbox",
+            demux=True,
+        )
+        stdout_bytes, stderr_bytes = exec_result.output or (b"", b"")
+        return {
+            "stdout": (stdout_bytes or b"").decode("utf-8", errors="replace")[:100_000],
+            "stderr": (stderr_bytes or b"").decode("utf-8", errors="replace")[:100_000],
+            "exit_code": exec_result.exit_code,
+            "timed_out": False,
+        }
+
+    async def write_file(
+        self, session_id: str, path: str, content: str,
+    ) -> int:
+        session = self._get_session(session_id)
+        session.last_used = time.time()
+        safe_path = self._sanitize_path(path)
+        data = content.encode("utf-8")
+        await asyncio.to_thread(
+            self._put_file, session.container_id, safe_path, data,
+        )
+        return len(data)
+
+    async def write_file_binary(
+        self, session_id: str, path: str, data: bytes,
+    ) -> int:
+        """Write raw bytes into the container via exec + base64 chunking."""
+        session = self._get_session(session_id)
+        session.last_used = time.time()
+        safe_path = self._sanitize_path(path)
+        await asyncio.to_thread(
+            self._put_file, session.container_id, safe_path, data,
+        )
+        return len(data)
+
+    _B64_CHUNK = 65536
+
+    def _put_file(
+        self, container_id: str, relative_path: str, data: bytes,
+    ) -> None:
+        """Write arbitrary bytes into the container via exec + base64 chunking.
+
+        Uses chunked base64-encoded exec commands instead of ``put_archive``
+        because Docker rejects ``put_archive`` when the container rootfs is
+        marked read-only (even for tmpfs-mounted paths).
+        """
+        import base64
+
+        full_path = posixpath.join("/workspace", relative_path)
+        dir_path = posixpath.dirname(full_path)
+
+        if dir_path not in ("/workspace", "/workspace/", ""):
+            mkdir_result = self._docker_exec(
+                container_id, f"mkdir -p '{dir_path}'",
+            )
+            if mkdir_result["exit_code"] != 0:
+                raise RuntimeError(f"mkdir -p failed: {mkdir_result['stderr']}")
+
+        if not data:
+            result = self._docker_exec(container_id, f"touch '{full_path}'")
+            if result["exit_code"] != 0:
+                raise RuntimeError(f"touch failed: {result['stderr']}")
+            return
+
+        encoded = base64.b64encode(data).decode("ascii")
+
+        for i in range(0, len(encoded), self._B64_CHUNK):
+            chunk = encoded[i : i + self._B64_CHUNK]
+            redirect = ">" if i == 0 else ">>"
+            result = self._docker_exec(
+                container_id,
+                f"printf '%s' '{chunk}' | base64 -d {redirect} '{full_path}'",
+            )
+            if result["exit_code"] != 0:
+                raise RuntimeError(
+                    f"Write to {full_path} failed at offset {i}: "
+                    f"{result['stderr']}"
+                )
+
+    async def read_file(self, session_id: str, path: str) -> str:
+        safe_path = self._sanitize_path(path)
+        result = await self.exec_command(
+            session_id, f"cat '/workspace/{safe_path}'", timeout=10,
+        )
+        if result["exit_code"] != 0:
+            raise FileNotFoundError(
+                f"Cannot read /workspace/{safe_path}: {result['stderr']}"
+            )
+        return result["stdout"]
+
+    async def read_file_binary(self, session_id: str, path: str) -> bytes:
+        session = self._get_session(session_id)
+        session.last_used = time.time()
+        safe_path = self._sanitize_path(path)
+        return await asyncio.to_thread(
+            self._get_file_bytes, session.container_id, safe_path,
+        )
+
+    def _get_file_bytes(self, container_id: str, relative_path: str) -> bytes:
+        """Read arbitrary bytes from the container via exec + base64.
+
+        Uses ``base64`` inside the container instead of ``get_archive``
+        because Docker's archive API cannot access tmpfs-mounted paths in
+        read-only containers.
+        """
+        import base64
+
+        full_path = f"/workspace/{relative_path}"
+
+        container = self.client.containers.get(container_id)
+        exec_result = container.exec_run(
+            cmd=["bash", "-c", f"base64 '{full_path}'"],
+            workdir="/workspace",
+            user="sandbox",
+            demux=True,
+        )
+        stdout_bytes, stderr_bytes = exec_result.output or (b"", b"")
+
+        if exec_result.exit_code != 0:
+            stderr = (stderr_bytes or b"").decode("utf-8", errors="replace")
+            raise FileNotFoundError(f"Cannot read {full_path}: {stderr}")
+
+        encoded = (stdout_bytes or b"").decode("ascii").strip()
+        return base64.b64decode(encoded)
+
+    async def destroy_session(self, session_id: str) -> None:
+        async with self._lock:
+            session = self._sessions.pop(session_id, None)
+        if session:
+            await asyncio.to_thread(self._stop_container, session.container_id)
+
+    def _stop_container(self, container_id: str) -> None:
+        try:
+            container = self.client.containers.get(container_id)
+            container.stop(timeout=5)
+            container.remove(force=True)
+        except (NotFound, APIError):
+            pass
+
+    async def cleanup_expired(self) -> int:
+        """Remove sessions that have exceeded their TTL. Returns count removed."""
+        now = time.time()
+        expired: list[str] = []
+        async with self._lock:
+            for sid, session in self._sessions.items():
+                if now - session.last_used > SESSION_TTL_SECONDS:
+                    expired.append(sid)
+
+        for sid in expired:
+            await self.destroy_session(sid)
+        return len(expired)
+
+    async def shutdown(self) -> None:
+        session_ids = list(self._sessions.keys())
+        for sid in session_ids:
+            await self.destroy_session(sid)
+        if self._client:
+            self._client.close()
+
+    def _get_session(self, session_id: str) -> SandboxSession:
+        session = self._sessions.get(session_id)
+        if not session:
+            raise KeyError(f"Session '{session_id}' not found")
+        return session
+
+    async def _evict_oldest(self) -> None:
+        if not self._sessions:
+            return
+        oldest_sid = min(
+            self._sessions, key=lambda s: self._sessions[s].last_used,
+        )
+        await self.destroy_session(oldest_sid)
+
+    @classmethod
+    def _validate_command(cls, command: str) -> str:
+        """Sanitise a user-supplied command before execution inside the container.
+
+        The container itself is the primary security boundary (network=none,
+        read-only rootfs, non-root user, no-new-privileges).  This adds
+        defence-in-depth against null-byte injection and oversized payloads.
+        """
+        if "\x00" in command:
+            raise ValueError("Command contains null bytes")
+        if len(command) > cls._MAX_COMMAND_LENGTH:
+            raise ValueError(
+                f"Command exceeds maximum length of {cls._MAX_COMMAND_LENGTH} characters"
+            )
+        return command
+
+    @staticmethod
+    def _sanitize_path(path: str) -> str:
+        cleaned = path.lstrip("/").replace("..", "").replace("\x00", "")
+        if not cleaned:
+            raise ValueError("Invalid file path")
+        return cleaned
+
+
+container_manager = ContainerManager()

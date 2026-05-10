@@ -1,0 +1,172 @@
+"""Request/Response DTOs for workflow endpoints."""
+
+import uuid
+from datetime import datetime
+from typing import Any, Optional
+
+from pydantic import BaseModel, Field
+
+
+class CreateWorkflowRequest(BaseModel):
+    """Create a new workflow with a name and optional description."""
+
+    name: str = Field(
+        ...,
+        min_length=1,
+        max_length=255,
+        description="Human-readable workflow name",
+        examples=["Customer Support Bot", "Invoice Processor"],
+    )
+    description: str = Field(
+        "",
+        description="Optional longer explanation of what the workflow does",
+        examples=["Handles tier-1 support tickets via chat"],
+    )
+
+
+class UpdateWorkflowRequest(BaseModel):
+    """Partial update of workflow metadata and configuration."""
+
+    name: Optional[str] = Field(
+        None,
+        min_length=1,
+        max_length=255,
+        description="New workflow name (omit to keep current)",
+        examples=["Customer Support Bot v2"],
+    )
+    description: Optional[str] = Field(
+        None,
+        description="New description (omit to keep current)",
+    )
+    state_config: Optional[dict[str, Any]] = Field(
+        None,
+        description="Workflow-level state schema. Keys are state variable names; values describe type and default.",
+    )
+    memory_config: Optional[dict[str, Any]] = Field(
+        None,
+        description="Memory / checkpointer settings. Expected keys: 'type' (sqlite | postgres), 'ttl_seconds', etc.",
+    )
+
+
+class UpdateGuardrailsRequest(BaseModel):
+    """Per-workflow PII guardrail configuration."""
+
+    enabled: Optional[bool] = Field(
+        None,
+        description="Enable or disable PII guardrails for this workflow",
+    )
+    strategy: Optional[str] = Field(
+        None,
+        description="PII handling strategy. Allowed values: 'redact', 'mask', 'block'",
+        examples=["redact", "mask", "block"],
+    )
+    pii_types: Optional[list[str]] = Field(
+        None,
+        description="PII entity types to detect, e.g. EMAIL, PHONE, SSN",
+        examples=[["EMAIL", "PHONE", "CREDIT_CARD"]],
+    )
+    apply_to_input: Optional[bool] = Field(
+        None,
+        description="Whether to apply PII guardrails to user input messages",
+    )
+    apply_to_output: Optional[bool] = Field(
+        None,
+        description="Whether to apply PII guardrails to assistant output messages",
+    )
+    whitelisted_emails: Optional[list[str]] = Field(
+        None,
+        description="Email addresses exempt from PII redaction",
+        examples=[["support@example.com"]],
+    )
+
+
+class TriggerSummary(BaseModel):
+    """Compact trigger info embedded in workflow list responses."""
+
+    trigger_service: str = Field(
+        ...,
+        description="Service that fires the trigger. Allowed values: 'chat', 'webhook', 'schedule', 'email'",
+        examples=["chat", "webhook", "schedule"],
+    )
+
+
+class WorkflowSummaryResponse(BaseModel):
+    """Lightweight workflow info returned in list endpoints."""
+
+    id: uuid.UUID = Field(..., description="Workflow unique identifier")
+    name: str = Field(..., description="Workflow display name")
+    description: str = Field(..., description="Workflow description")
+    created_at: datetime = Field(..., description="UTC timestamp when the workflow was created")
+    updated_at: Optional[datetime] = Field(None, description="UTC timestamp of the last update, or null if never updated")
+    node_count: int = Field(..., description="Total number of nodes in the workflow", examples=[5])
+    edge_count: int = Field(..., description="Total number of edges in the workflow", examples=[4])
+    triggers: list[TriggerSummary] = Field(
+        default_factory=list,
+        description="Trigger nodes attached to this workflow",
+    )
+    pii_guard_config: Optional[dict[str, Any]] = Field(
+        None,
+        description="PII guardrail settings if configured. Keys: enabled, strategy, pii_types",
+    )
+    schedule_config: Optional[dict[str, Any]] = Field(
+        None,
+        description="Cron-based schedule configuration if the workflow has a schedule trigger. Keys: cron, timezone",
+    )
+
+
+class WorkflowDetailResponse(BaseModel):
+    """Full workflow data returned by the detail endpoint."""
+
+    id: uuid.UUID = Field(..., description="Workflow unique identifier")
+    name: str = Field(..., description="Workflow display name")
+    description: str = Field(..., description="Workflow description")
+    nodes: list[dict[str, Any]] = Field(
+        ...,
+        description="Ordered list of node objects with their config, position, etc.",
+    )
+    edges: list[dict[str, Any]] = Field(
+        ...,
+        description="Ordered list of edge objects connecting the nodes",
+    )
+    state: dict[str, Any] = Field(
+        ...,
+        description="Current workflow-level state schema and values",
+    )
+    memory: dict[str, Any] = Field(
+        ...,
+        description="Memory / checkpointer configuration",
+    )
+    created_at: datetime = Field(..., description="UTC timestamp when the workflow was created")
+    updated_at: Optional[datetime] = Field(None, description="UTC timestamp of the last update")
+    pii_guard_config: Optional[dict[str, Any]] = Field(
+        None,
+        description="PII guardrail settings if configured",
+    )
+
+
+class WorkflowManifestResponse(BaseModel):
+    """Full exportable configuration of a workflow."""
+
+    id: uuid.UUID = Field(..., description="Workflow unique identifier")
+    name: str = Field(..., description="Workflow display name")
+    description: str = Field(..., description="Workflow description")
+    nodes: list[dict[str, Any]] = Field(
+        ...,
+        description="Complete node definitions including config and position",
+    )
+    edges: list[dict[str, Any]] = Field(
+        ...,
+        description="Complete edge definitions including conditions and handles",
+    )
+    state_config: dict[str, Any] = Field(
+        ...,
+        description="Workflow-level state schema",
+    )
+    memory_config: dict[str, Any] = Field(
+        ...,
+        description="Memory / checkpointer configuration",
+    )
+    pii_guard_config: Optional[dict[str, Any]] = Field(
+        None,
+        description="PII guardrail settings if configured",
+    )

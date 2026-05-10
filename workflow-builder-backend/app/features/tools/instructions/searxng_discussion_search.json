@@ -1,0 +1,25 @@
+{
+  "name": "SearxNG Discussion Search",
+  "source_tool": "searxng_discussion_search",
+  "summary": "Search community discussions, Q&A threads, and forum posts across Reddit, StackOverflow, and other discussion platforms.",
+  "description": "Search community discussions, Q&A threads, and forum posts across Reddit, StackOverflow, and other discussion platforms. Returns thread titles, top answers/comments, and source URLs.",
+  "tool_type": "langchain",
+  "transport": "http",
+  "instructions": [
+    "Use this tool to find community discussions, Q&A answers, and forum threads about a topic.",
+    "Provide a question or topic as input — works best with technical questions, opinions, or experience-based queries.",
+    "Results come from discussion engines: Reddit and StackOverflow.",
+    "Each result includes the thread title, a snippet of the discussion content, and a direct source URL.",
+    "This is ideal for questions like 'best practices for X', 'how to fix Y error', 'experiences with Z product', or opinion-based topics.",
+    "You MUST preserve ALL source URLs from the results. Include each URL as an inline Markdown link [Title](url) next to the relevant information, or list them in a Sources section. NEVER omit or summarize away the URLs."
+  ],
+  "reference": [
+    "Use this tool to find community discussions, Q&A answers, and forum threads about a topic.",
+    "Provide a question or topic as input — works best with technical questions, opinions, or experience-based queries.",
+    "Results come from discussion engines: Reddit and StackOverflow.",
+    "Each result includes the thread title, a snippet of the discussion content, and a direct source URL.",
+    "This is ideal for questions like 'best practices for X', 'how to fix Y error', 'experiences with Z product', or opinion-based topics.",
+    "You MUST preserve ALL source URLs from the results. Include each URL as an inline Markdown link [Title](url) next to the relevant information, or list them in a Sources section. NEVER omit or summarize away the URLs."
+  ],
+  "recipes": []
+}

@@ -1,0 +1,37 @@
+{
+  "name": "Jira",
+  "source_tool": "nango_jira_toolkit",
+  "summary": "Interact with Jira Cloud to search issues via JQL, list projects, create/update issues, add comments, and transition iss...",
+  "description": "Interact with Jira Cloud to search issues via JQL, list projects, create/update issues, add comments, and transition issue statuses. OAuth is handled by Nango.",
+  "tool_type": "nango",
+  "transport": "http",
+  "instructions": [
+    "Use this tool to manage Jira issues and projects on behalf of the connected user. OAuth is handled by Nango. Available operations:",
+    "- nango_jira_search_issues: Search issues with JQL, e.g. 'project = TEST AND assignee = currentUser()'",
+    "- nango_jira_list_projects: List all accessible projects",
+    "- nango_jira_get_project: Get details of a specific project by key or ID",
+    "- nango_jira_create_issue: Create an issue with project_key, summary, issue_type, and optional description/assignee/priority/labels",
+    "- nango_jira_get_issue: Get details of a specific issue by key (e.g. 'PROJ-123')",
+    "- nango_jira_update_issue: Update fields on an existing issue (summary, description, assignee, priority, labels)",
+    "- nango_jira_add_comment: Add a comment to an issue",
+    "- nango_jira_list_transitions: List available status transitions for an issue (use before transitioning)",
+    "- nango_jira_transition_issue: Change an issue's status by providing the transition ID from list_transitions",
+    "",
+    "For issue operations, use the issue key (e.g. 'PROJ-123'). Use pagination parameters (max_results, start_at) for search and list operations."
+  ],
+  "reference": [
+    "Use this tool to manage Jira issues and projects on behalf of the connected user. OAuth is handled by Nango. Available operations:",
+    "- nango_jira_search_issues: Search issues with JQL, e.g. 'project = TEST AND assignee = currentUser()'",
+    "- nango_jira_list_projects: List all accessible projects",
+    "- nango_jira_get_project: Get details of a specific project by key or ID",
+    "- nango_jira_create_issue: Create an issue with project_key, summary, issue_type, and optional description/assignee/priority/labels",
+    "- nango_jira_get_issue: Get details of a specific issue by key (e.g. 'PROJ-123')",
+    "- nango_jira_update_issue: Update fields on an existing issue (summary, description, assignee, priority, labels)",
+    "- nango_jira_add_comment: Add a comment to an issue",
+    "- nango_jira_list_transitions: List available status transitions for an issue (use before transitioning)",
+    "- nango_jira_transition_issue: Change an issue's status by providing the transition ID from list_transitions",
+    "",
+    "For issue operations, use the issue key (e.g. 'PROJ-123'). Use pagination parameters (max_results, start_at) for search and list operations."
+  ],
+  "recipes": []
+}

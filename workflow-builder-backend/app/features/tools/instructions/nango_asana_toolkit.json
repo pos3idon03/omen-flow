@@ -1,0 +1,29 @@
+{
+  "name": "Asana",
+  "source_tool": "nango_asana_toolkit",
+  "summary": "Manage Asana workspaces, projects, tasks, and comments via Nango-managed OAuth.",
+  "description": "Manage Asana workspaces, projects, tasks, and comments via Nango-managed OAuth. Tools are discovered dynamically from Asana's MCP server.",
+  "tool_type": "nango",
+  "transport": "http",
+  "instructions": [
+    "Use this tool to interact with Asana on behalf of the connected user. OAuth is handled by Nango.",
+    "Tools are loaded dynamically from Asana's MCP server and may include operations for:",
+    "- Managing workspaces and projects",
+    "- Creating, updating, and searching tasks",
+    "- Adding comments and subtasks",
+    "- Viewing user profiles and assignments",
+    "",
+    "Start by listing workspaces or getting the current user's profile to discover available workspace and project GIDs."
+  ],
+  "reference": [
+    "Use this tool to interact with Asana on behalf of the connected user. OAuth is handled by Nango.",
+    "Tools are loaded dynamically from Asana's MCP server and may include operations for:",
+    "- Managing workspaces and projects",
+    "- Creating, updating, and searching tasks",
+    "- Adding comments and subtasks",
+    "- Viewing user profiles and assignments",
+    "",
+    "Start by listing workspaces or getting the current user's profile to discover available workspace and project GIDs."
+  ],
+  "recipes": []
+}

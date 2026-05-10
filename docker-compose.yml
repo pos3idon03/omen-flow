@@ -1,0 +1,794 @@
+services:
+  auth-gateway:
+    build:
+      context: ./auth-gateway
+      args:
+        JWT_EXPIRE_DAYS: 7
+    container_name: auth-gateway
+    ports:
+      - "8100:8100"
+    env_file: ./auth-gateway/.env
+    environment:
+      APP_ENV: ${APP_ENV:-production}
+      JWT_EXPIRE_DAYS: 7
+      MOCK_USERS_JSON: ${MOCK_USERS_JSON:-[{"username":"admin","password":"admin123","email":"admin@local","platform_role":"SuperAdmin","workflow_access":[]},{"username":"dev","password":"dev12345","email":"dev@local","platform_role":"Builder","workflow_access":[]}]}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM_EMAIL: ${SMTP_FROM_EMAIL:-}
+      SMTP_USE_TLS: ${SMTP_USE_TLS:-true}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+    restart: unless-stopped
+
+  workflow-builder-backend:
+    build: ./workflow-builder-backend
+    container_name: workflow-builder-backend
+    ports:
+      - "8000:8000"
+    env_file: ./workflow-builder-backend/.env
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      APP_ENV: ${APP_ENV:-production}
+      JWT_SECRET: ${JWT_SECRET:-b4lt4k0s-d3v-jwt-s3cr3t-k3y-ch4ng3-1n-pr0d}
+      ENFORCE_AUTH: ${ENFORCE_AUTH:-true}
+      DOCUMENTS_READER_URL: ${DOCUMENTS_READER_URL:-http://documents-reader:8030}
+      CHECKPOINT_DB_URI: ${CHECKPOINT_DB_URI:-postgresql://checkpoint:checkpoint@checkpoint-db:5432/checkpoints}
+      MCP_INTERNAL_API_KEY: ${MCP_INTERNAL_API_KEY:-}
+    volumes:
+      - shared-files:/app/data/shared
+      - ./workflow-builder-backend/app:/app/app
+      - ./workflow-builder-backend/tests:/app/tests
+    depends_on:
+      - checkpoint-db
+    networks:
+      - default
+      - mcp-internal
+    deploy:
+      resources:
+        limits:
+          memory: 2g
+    restart: unless-stopped
+
+  workflow-worker:
+    build: ./workflow-builder-backend
+    container_name: workflow-worker
+    env_file: ./workflow-builder-backend/.env
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      APP_ENV: ${APP_ENV:-production}
+      CHECKPOINT_DB_URI: ${CHECKPOINT_DB_URI:-postgresql://checkpoint:checkpoint@checkpoint-db:5432/checkpoints}
+      MCP_INTERNAL_API_KEY: ${MCP_INTERNAL_API_KEY:-}
+    volumes:
+      - shared-files:/app/data/shared
+      - ./workflow-builder-backend/app:/app/app
+    depends_on:
+      - redis
+      - neo4j
+      - checkpoint-db
+      # - ollama
+    command: ["python", "-m", "arq", "app.features.queue.worker.WorkerSettings"]
+    networks:
+      - default
+      - mcp-internal
+    deploy:
+      resources:
+        limits:
+          memory: 3g
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    container_name: redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    command: redis-server --appendonly yes
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+    restart: unless-stopped
+
+  arq-ui:
+    image: antonk0/arq-ui:latest
+    container_name: arq-ui
+    ports:
+      - "8070:8000"
+    environment:
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - REDIS_DB=0
+    depends_on:
+      - redis
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+    restart: unless-stopped
+
+  workflow-builder-frontend:
+    build:
+      context: ./workflow-builder-frontend
+      dockerfile: Dockerfile.dev
+      args:
+        VITE_API_URL: /api
+        VITE_AUTH_URL: /auth
+        VITE_NANGO_PUBLIC_URL: ${VITE_NANGO_PUBLIC_URL:-http://localhost:3003}
+        VITE_NANGO_CONNECT_URL: ${VITE_NANGO_CONNECT_URL:-http://localhost:3009}
+    container_name: workflow-builder-frontend
+    # On Windows, use http://127.0.0.1:3000 if localhost fails (IPv6 loopback vs Docker publish).
+    ports:
+      - "3000:80"
+    # depends_on:
+    #   - workflow-builder-backend
+    #   - auth-gateway
+    deploy:
+      resources:
+        limits:
+          memory: 128m
+    restart: unless-stopped
+
+  chat-frontend:
+    build:
+      context: ./chat-frontend
+      dockerfile: Dockerfile.dev
+      args:
+        VITE_API_URL: /api
+        VITE_AUTH_URL: /auth
+        VITE_NANGO_PUBLIC_URL: ${VITE_NANGO_PUBLIC_URL:-http://localhost:3003}
+        VITE_NANGO_CONNECT_URL: ${VITE_NANGO_CONNECT_URL:-http://localhost:3009}
+    container_name: chat-frontend
+    # On Windows, use http://127.0.0.1:3001 if localhost fails (IPv6 loopback vs Docker publish).
+    ports:
+      - "3001:80"
+    # depends_on:
+    #   - workflow-builder-backend
+    #   - auth-gateway
+    deploy:
+      resources:
+        limits:
+          memory: 128m
+    restart: unless-stopped
+
+  documents-reader:
+    build: ./documents-reader
+    container_name: documents-reader
+    ports:
+      - "8030:8030"
+    volumes:
+      - shared-files:/app/data/shared
+      - ./documents-reader/app:/app/app
+      - ./documents-reader/tests:/app/tests
+      - paddlex-models:/root/.paddlex/official_models
+    environment:
+      - OCR_ENABLED=${OCR_ENABLED:-true}
+      - OCR_LANG=${OCR_LANG:-el}
+      - MAX_OCR_CHARS=${MAX_OCR_CHARS:-50000}
+      - MAX_PDF_CHARS=${MAX_PDF_CHARS:-100000}
+      - FLAGS_allocator_strategy=naive_best_fit
+      - FLAGS_eager_delete_tensor_gb=0.0
+      - FLAGS_fraction_of_gpu_memory_to_use=0
+      - OMP_NUM_THREADS=1
+      - MKL_NUM_THREADS=1
+      - PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK=True
+    deploy:
+      resources:
+        limits:
+          memory: 8g
+    restart: unless-stopped
+
+  mcp-drawio:
+    build:
+      context: ./mcp-drawio
+    container_name: mcp-drawio
+    expose:
+      - "8018"
+    environment:
+      MCP_INTERNAL_API_KEY: ${MCP_INTERNAL_API_KEY:-}
+    networks:
+      - mcp-internal
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+    restart: unless-stopped
+
+  mcp-firecrawl:
+    build:
+      context: ./firecrawl-mcp
+    container_name: mcp-firecrawl
+    expose:
+      - "3000"
+    environment:
+      - CLOUD_SERVICE=true
+      - HOST=0.0.0.0
+      - PORT=3000
+      - MCP_INTERNAL_API_KEY=${MCP_INTERNAL_API_KEY:-}
+    networks:
+      - default
+      - mcp-internal
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+    restart: unless-stopped
+
+  mcp-playwright:
+    build:
+      context: ./playwright-mcp
+    container_name: mcp-playwright
+    expose:
+      - "8021"
+      - "6080"
+    environment:
+      MCP_INTERNAL_API_KEY: ${MCP_INTERNAL_API_KEY:-}
+    networks:
+      - default
+      - mcp-internal
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+    restart: unless-stopped
+
+  mcp-mydata:
+    build:
+      context: ./mydata-gov-mcp
+    container_name: mcp-mydata
+    expose:
+      - "8022"
+    environment:
+      MCP_INTERNAL_API_KEY: ${MCP_INTERNAL_API_KEY:-}
+    networks:
+      - default
+      - mcp-internal
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+    restart: unless-stopped
+
+  mcp-excel:
+    build:
+      context: ./excel-mcp
+    container_name: mcp-excel
+    expose:
+      - "8023"
+    environment:
+      MCP_INTERNAL_API_KEY: ${MCP_INTERNAL_API_KEY:-}
+    volumes:
+      - shared-files:/workdir
+    networks:
+      - mcp-internal
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+    restart: unless-stopped
+
+  mcp-markitdown:
+    build:
+      context: ./mcp-markitdown
+    container_name: mcp-markitdown
+    expose:
+      - "8024"
+    environment:
+      MCP_INTERNAL_API_KEY: ${MCP_INTERNAL_API_KEY:-}
+    volumes:
+      - shared-files:/workdir
+    networks:
+      - mcp-internal
+    deploy:
+      resources:
+        limits:
+          memory: 2g
+    restart: unless-stopped
+
+  mcp-word:
+    build:
+      context: ./word-mcp
+    container_name: mcp-word
+    expose:
+      - "8025"
+    environment:
+      MCP_INTERNAL_API_KEY: ${MCP_INTERNAL_API_KEY:-}
+    volumes:
+      - shared-files:/workdir
+    networks:
+      - mcp-internal
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+    restart: unless-stopped
+
+  mcp-powerpoint:
+    build:
+      context: ./powerpoint-mcp
+    container_name: mcp-powerpoint
+    expose:
+      - "8026"
+    environment:
+      MCP_INTERNAL_API_KEY: ${MCP_INTERNAL_API_KEY:-}
+    volumes:
+      - shared-files:/workdir
+    networks:
+      - mcp-internal
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+    restart: unless-stopped
+
+  gotenberg:
+    image: gotenberg/gotenberg:8
+    container_name: gotenberg
+    expose:
+      - "3000"
+    networks:
+      - mcp-internal
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+    restart: unless-stopped
+
+  mcp-pdf:
+    build:
+      context: ./pdf-mcp
+    container_name: mcp-pdf
+    expose:
+      - "8027"
+    volumes:
+      - shared-files:/workdir
+    environment:
+      - GOTENBERG_URL=http://gotenberg:3000
+      - MCP_INTERNAL_API_KEY=${MCP_INTERNAL_API_KEY:-}
+    depends_on:
+      - gotenberg
+    networks:
+      - mcp-internal
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Skyvern — on-premise browser automation via AI (API + MCP proxy)
+  # ---------------------------------------------------------------------------
+
+  skyvern-postgres:
+    image: postgres:14-alpine
+    container_name: skyvern-postgres
+    environment:
+      POSTGRES_USER: skyvern
+      POSTGRES_PASSWORD: skyvern
+      POSTGRES_DB: skyvern
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - skyvern-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U skyvern"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+    restart: unless-stopped
+
+  skyvern:
+    image: public.ecr.aws/skyvern/skyvern:latest
+    container_name: skyvern
+    entrypoint: ["/bin/bash", "/opt/skyvern/entrypoint-mcp.sh"]
+    env_file: ./mcp-skyvern/skyvern.env
+    expose:
+      - "8000"
+      - "8001"
+    ports:
+      - "6080:6080"
+      - "5900:5900"
+    volumes:
+      - ./mcp-skyvern/entrypoint-mcp.sh:/opt/skyvern/entrypoint-mcp.sh:ro
+      - ./mcp-skyvern/start_mcp_server.py:/opt/skyvern/start_mcp_server.py:ro
+      - ./mcp-skyvern/cookie_autodismiss.js:/opt/skyvern/cookie_autodismiss.js:ro
+      - skyvern-artifacts:/data/artifacts
+      - skyvern-videos:/data/videos
+    environment:
+      - DATABASE_STRING=postgresql+psycopg://skyvern:skyvern@skyvern-postgres:5432/skyvern
+      - BROWSER_TYPE=chromium-headful
+      - ENABLE_CODE_BLOCK=true
+      - SKYVERN_TELEMETRY=false
+    depends_on:
+      skyvern-postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "test", "-f", "/app/.streamlit/secrets.toml"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 4g
+    restart: unless-stopped
+
+  mcp-skyvern:
+    build:
+      context: ./mcp-skyvern
+    container_name: mcp-skyvern
+    expose:
+      - "8028"
+    environment:
+      MCP_INTERNAL_API_KEY: ${MCP_INTERNAL_API_KEY:-}
+      SKYVERN_API_URL: http://skyvern:8001
+    depends_on:
+      skyvern:
+        condition: service_healthy
+    networks:
+      - default
+      - mcp-internal
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+    restart: unless-stopped
+
+  mcp-yahoo-finance:
+    build:
+      context: ./yahoo-finance-mcp
+    container_name: mcp-yahoo-finance
+    expose:
+      - "8029"
+    environment:
+      MCP_INTERNAL_API_KEY: ${MCP_INTERNAL_API_KEY:-}
+      YFINANCE_CACHE_TTL_SECONDS: ${YFINANCE_CACHE_TTL_SECONDS:-300}
+      YFINANCE_THROTTLE_SECONDS: ${YFINANCE_THROTTLE_SECONDS:-0.5}
+    networks:
+      - default
+      - mcp-internal
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Browser-Use — AI-powered browser automation via natural language
+  # ---------------------------------------------------------------------------
+
+  browser-use:
+    build:
+      context: ./browser-use-mcp
+    container_name: browser-use
+    env_file: ./browser-use-mcp/.env
+    expose:
+      - "8031"
+      - "8001"
+    ports:
+      - "${BROWSER_USE_NOVNC_PORT:-6081}:6080"
+    environment:
+      MCP_INTERNAL_API_KEY: ${MCP_INTERNAL_API_KEY:-}
+      BROWSER_USE_MAX_STEPS: ${BROWSER_USE_MAX_STEPS:-50}
+      BROWSER_USE_HEADLESS: ${BROWSER_USE_HEADLESS:-true}
+      BROWSER_USE_VNC_PASSWORD: ${BROWSER_USE_VNC_PASSWORD:-}
+      BROWSER_USE_API_KEY: ${BROWSER_USE_API_KEY:-}
+      BROWSER_SESSION_IDLE_TIMEOUT: ${BROWSER_SESSION_IDLE_TIMEOUT:-600}
+      BROWSER_SESSION_MAX_COUNT: ${BROWSER_SESSION_MAX_COUNT:-5}
+      VERTEXAI_PROJECT: ${VERTEXAI_PROJECT:-}
+      VERTEXAI_LOCATION: ${VERTEXAI_LOCATION:-us-central1}
+    volumes:
+      - shared-files:/workdir
+    networks:
+      - default
+      - mcp-internal
+    deploy:
+      resources:
+        limits:
+          memory: 4g
+    restart: unless-stopped
+
+  searxng:
+    image: searxng/searxng:latest
+    container_name: searxng
+    expose:
+      - "8080"
+    volumes:
+      - ./searxng/settings.yml:/etc/searxng/settings.yml:ro
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Nango — self-hosted integration platform (Auth + Proxy)
+  # ---------------------------------------------------------------------------
+
+  nango-db:
+    image: postgres:16-alpine
+    container_name: nango-db
+    ports:
+      - "5433:5432"
+    environment:
+      POSTGRES_USER: ${NANGO_DB_USER:-nango}
+      POSTGRES_PASSWORD: ${NANGO_DB_PASSWORD:-nango}
+      POSTGRES_DB: ${NANGO_DB_NAME:-nango}
+    volumes:
+      - nango-db-data:/var/lib/postgresql/data
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+    restart: unless-stopped
+
+  nango-server:
+    image: nangohq/nango-server:hosted
+    container_name: nango-server
+    platform: linux/amd64
+    ports:
+      - "3003:3003"
+      - "3009:3009"
+    env_file: ./nango/.env
+    environment:
+      - NANGO_DB_HOST=nango-db
+      - NANGO_DB_PORT=5432
+      - NANGO_DB_SSL=false
+      - RECORDS_DATABASE_URL=postgresql://nango:nango@nango-db:5432/nango
+      - FLAG_SERVE_CONNECT_UI=true
+      - NANGO_LOGS_ENABLED=false
+      - TELEMETRY=false
+    depends_on:
+      - nango-db
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+    restart: unless-stopped
+
+  neo4j:
+    image: neo4j:5-community
+    container_name: neo4j
+    ports:
+      - "7474:7474"
+      - "7687:7687"
+    environment:
+      - NEO4J_AUTH=${NEO4J_USER:-neo4j}/${NEO4J_PASSWORD:-changeme}
+      - NEO4J_PLUGINS=["apoc"]
+    volumes:
+      - neo4j-data:/data
+    deploy:
+      resources:
+        limits:
+          memory: 1536m
+    restart: unless-stopped
+
+  # ollama:
+  #   image: ollama/ollama:latest
+  #   container_name: ollama
+  #   ports:
+  #     - "11434:11434"
+  #   volumes:
+  #     - ollama-data:/root/.ollama
+  #   deploy:
+  #     resources:
+  #       limits:
+  #         memory: 4g
+  #       reservations:
+  #         devices:
+  #           - driver: nvidia
+  #             count: all
+  #             capabilities: [gpu]
+  #   restart: unless-stopped
+
+  sandbox-service:
+    build: ./sandbox-service
+    container_name: sandbox-service
+    ports:
+      - "8005:8005"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./sandbox-service/seccomp-sandbox.json:/app/seccomp-sandbox.json:ro
+    environment:
+      - SANDBOX_IMAGE=sandbox-base:latest
+      - SANDBOX_TIMEOUT=30
+      - SANDBOX_MEMORY_LIMIT=256m
+      - SANDBOX_CPU_LIMIT=0.5
+      - SANDBOX_MAX_SESSIONS=10
+      - SESSION_TTL_SECONDS=900
+      - SANDBOX_NETWORK=bridge
+      - SANDBOX_PIDS_LIMIT=64
+      - SECCOMP_PROFILE_PATH=/app/seccomp-sandbox.json
+      # Set SANDBOX_RUNTIME=runsc to use gVisor when available
+      - SANDBOX_RUNTIME=
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+    restart: unless-stopped
+
+  checkpoint-db:
+    image: postgres:16-alpine
+    container_name: checkpoint-db
+    environment:
+      POSTGRES_USER: checkpoint
+      POSTGRES_PASSWORD: checkpoint
+      POSTGRES_DB: checkpoints
+    volumes:
+      - checkpoint-db-data:/var/lib/postgresql/data
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+    restart: unless-stopped
+
+  phoenix-db:
+    image: postgres:16-alpine
+    container_name: phoenix-db
+    environment:
+      POSTGRES_USER: phoenix
+      POSTGRES_PASSWORD: phoenix
+      POSTGRES_DB: phoenix
+    volumes:
+      - phoenix-db-data:/var/lib/postgresql/data
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+    restart: unless-stopped
+
+  phoenix:
+    image: arizephoenix/phoenix:latest
+    container_name: phoenix
+    depends_on:
+      - phoenix-db
+    ports:
+      - "6006:6006"
+    environment:
+      - PHOENIX_SQL_DATABASE_URL=postgresql://phoenix:phoenix@phoenix-db:5432/phoenix
+      - PHOENIX_GRPC_PORT=4317
+      - PHOENIX_PORT=6006
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Monitoring stack (PLG: Prometheus + Loki + Grafana)
+  # ---------------------------------------------------------------------------
+
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.retention.time=30d"
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+    restart: unless-stopped
+
+  loki:
+    image: grafana/loki:latest
+    container_name: loki
+    ports:
+      - "3100:3100"
+    volumes:
+      - ./monitoring/loki/loki.yml:/etc/loki/local-config.yaml:ro
+      - loki-data:/loki
+    command: -config.file=/etc/loki/local-config.yaml -config.expand-env=true
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+    restart: unless-stopped
+
+  promtail:
+    image: grafana/promtail:latest
+    container_name: promtail
+    volumes:
+      - ./monitoring/promtail/promtail.yml:/etc/promtail/config.yml:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    command: -config.file=/etc/promtail/config.yml
+    depends_on:
+      - loki
+    deploy:
+      resources:
+        limits:
+          memory: 128m
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: grafana
+    ports:
+      - "3300:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=${GRAFANA_ADMIN_USER:-admin}
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-admin}
+      - GF_USERS_ALLOW_SIGN_UP=false
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      - prometheus
+      - loki
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+    restart: unless-stopped
+
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:latest
+    container_name: cadvisor
+    ports:
+      - "8081:8080"
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+    restart: unless-stopped
+
+  redis-exporter:
+    image: oliver006/redis_exporter:latest
+    container_name: redis-exporter
+    ports:
+      - "9121:9121"
+    environment:
+      - REDIS_ADDR=redis://redis:6379
+    depends_on:
+      - redis
+    deploy:
+      resources:
+        limits:
+          memory: 64m
+    restart: unless-stopped
+
+networks:
+  default:
+    driver: bridge
+  mcp-internal:
+    driver: bridge
+    internal: true
+
+volumes:
+  nango-db-data:
+  shared-files:
+  neo4j-data:
+  # ollama-data:
+  redis-data:
+  checkpoint-db-data:
+  phoenix-db-data:
+  prometheus-data:
+  loki-data:
+  grafana-data:
+  paddlex-models:
+  skyvern-db-data:
+  skyvern-artifacts:
+  skyvern-videos:

@@ -1,0 +1,5 @@
+{
+  "name": "self-refine",
+  "description": "Self-Refinement — answer, critique, then refine the answer.",
+  "prompt": "First, provide an initial answer. Then, critique your own answer for errors or gaps. Finally, provide a refined, improved answer in the required format."
+}

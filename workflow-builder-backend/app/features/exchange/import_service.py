@@ -1,0 +1,228 @@
+"""Import a JSON bundle into the current instance, creating new entities."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timezone
+from typing import Any
+
+from app.dal import agent_dal, edge_dal, node_dal, workflow_dal, llm_dal, tool_dal
+from app.dtos.exchange_dto import (
+    CURRENT_SCHEMA_VERSION,
+    ImportBundleResponse,
+    ImportWarning,
+    ImportedEntityRef,
+)
+from app.utils.errors import WorkflowBuilderError
+from app.utils.logger import get_logger
+
+logger = get_logger(__name__)
+
+MAX_BUNDLE_SIZE_BYTES = 10 * 1024 * 1024  # 10 MB
+
+
+def validate_bundle(raw: dict[str, Any]) -> None:
+    """Validate that the JSON payload matches the expected bundle schema."""
+    version = raw.get("schema_version")
+    if not version:
+        raise WorkflowBuilderError(
+            "Missing 'schema_version' in bundle", status_code=400,
+        )
+    if version != CURRENT_SCHEMA_VERSION:
+        raise WorkflowBuilderError(
+            f"Unsupported schema_version '{version}'; expected '{CURRENT_SCHEMA_VERSION}'",
+            status_code=400,
+        )
+    if not isinstance(raw.get("workflows"), list):
+        raise WorkflowBuilderError(
+            "Bundle 'workflows' must be an array", status_code=400,
+        )
+    if not isinstance(raw.get("agents"), list):
+        raise WorkflowBuilderError(
+            "Bundle 'agents' must be an array", status_code=400,
+        )
+    if not raw["workflows"] and not raw["agents"]:
+        raise WorkflowBuilderError(
+            "Bundle contains no workflows or agents", status_code=400,
+        )
+
+
+async def import_bundle(raw: dict[str, Any]) -> ImportBundleResponse:
+    """Parse, remap, and persist all entities from a bundle."""
+    validate_bundle(raw)
+
+    warnings: list[ImportWarning] = []
+    created_workflows: list[ImportedEntityRef] = []
+    created_agents: list[ImportedEntityRef] = []
+
+    existing_names = await _fetch_existing_workflow_names()
+
+    for wf_data in raw.get("workflows", []):
+        ref = await _import_single_workflow(wf_data, existing_names, warnings)
+        created_workflows.append(ref)
+        existing_names.add(ref.name)
+
+    for ag_data in raw.get("agents", []):
+        ref = await _import_single_agent(ag_data, warnings)
+        created_agents.append(ref)
+
+    return ImportBundleResponse(
+        workflows=created_workflows,
+        agents=created_agents,
+        warnings=warnings,
+    )
+
+
+async def _import_single_workflow(
+    wf_data: dict[str, Any],
+    existing_names: set[str],
+    warnings: list[ImportWarning],
+) -> ImportedEntityRef:
+    """Create a workflow with fresh UUIDs and remapped node/edge references."""
+    original_id = str(wf_data.get("id", ""))
+    name = _deduplicate_name(wf_data.get("name", "Imported Workflow"), existing_names)
+    description = wf_data.get("description", "")
+
+    new_wf_id = str(uuid.uuid4())
+    now = datetime.now(timezone.utc).isoformat()
+
+    wf_row = await workflow_dal.create_workflow({
+        "id": new_wf_id,
+        "name": name,
+        "description": description,
+        "state": wf_data.get("state_config", {}),
+        "memory": wf_data.get("memory_config", {}),
+        "pii_guard_config": wf_data.get("pii_guard_config"),
+        "created_at": now,
+    })
+    logger.info("Imported workflow '%s' as %s (was %s)", name, new_wf_id, original_id)
+
+    node_id_map: dict[str, str] = {}
+    for node in wf_data.get("nodes", []):
+        old_node_id = str(node.get("id", ""))
+        new_node_id = str(uuid.uuid4())
+        node_id_map[old_node_id] = new_node_id
+
+        config = node.get("config") or {}
+        await _check_llm_reference(config, node.get("name", ""), warnings)
+
+        await node_dal.create_node({
+            "id": new_node_id,
+            "workflow_id": new_wf_id,
+            "node_type": node.get("node_type", "agent"),
+            "name": node.get("name", ""),
+            "description": node.get("description", ""),
+            "config": config,
+            "created_at": now,
+        })
+
+    for edge in wf_data.get("edges", []):
+        old_source = str(edge.get("source_id", ""))
+        old_target = str(edge.get("target_id", ""))
+        new_source = node_id_map.get(old_source)
+        new_target = node_id_map.get(old_target)
+
+        if not new_source or not new_target:
+            wf_name = name
+            warnings.append(ImportWarning(
+                entity_type="workflow",
+                entity_name=wf_name,
+                field="edge",
+                message=(
+                    f"Skipped edge {old_source}->{old_target}: "
+                    "source or target node not found in bundle"
+                ),
+            ))
+            continue
+
+        await edge_dal.create_edge({
+            "id": str(uuid.uuid4()),
+            "workflow_id": new_wf_id,
+            "source_id": new_source,
+            "target_id": new_target,
+            "condition": edge.get("condition"),
+            "source_handle": edge.get("source_handle"),
+            "target_handle": edge.get("target_handle"),
+        })
+
+    return ImportedEntityRef(
+        original_id=original_id,
+        new_id=new_wf_id,
+        name=name,
+    )
+
+
+async def _import_single_agent(
+    ag_data: dict[str, Any],
+    warnings: list[ImportWarning],
+) -> ImportedEntityRef:
+    """Create a standalone agent from exported data."""
+    original_id = str(ag_data.get("id", ""))
+    name = ag_data.get("name", "Imported Agent")
+    description = ag_data.get("description", "")
+    config = ag_data.get("config") or {}
+
+    await _check_llm_reference(config, name, warnings)
+
+    new_id = str(uuid.uuid4())
+    await agent_dal.create_agent({
+        "id": new_id,
+        "name": name,
+        "description": description,
+        "config": config,
+    })
+    logger.info("Imported agent '%s' as %s (was %s)", name, new_id, original_id)
+
+    return ImportedEntityRef(
+        original_id=original_id,
+        new_id=new_id,
+        name=name,
+    )
+
+
+def _deduplicate_name(name: str, existing: set[str]) -> str:
+    """Append ' (imported)' or ' (imported N)' to avoid name collisions."""
+    if name not in existing:
+        return name
+    candidate = f"{name} (imported)"
+    if candidate not in existing:
+        return candidate
+    counter = 2
+    while True:
+        candidate = f"{name} (imported {counter})"
+        if candidate not in existing:
+            return candidate
+        counter += 1
+
+
+async def _fetch_existing_workflow_names() -> set[str]:
+    """Load all current workflow names for deduplication."""
+    rows = await workflow_dal.list_workflows(limit=10_000, offset=0)
+    return {r.get("name", "") for r in rows}
+
+
+async def _check_llm_reference(
+    config: dict[str, Any],
+    entity_name: str,
+    warnings: list[ImportWarning],
+) -> None:
+    """Warn if the LLM vendor+model referenced in config doesn't exist on this instance."""
+    llm_config = config.get("llm_config")
+    if not isinstance(llm_config, dict):
+        return
+    llm = llm_config.get("llm")
+    if not isinstance(llm, dict):
+        return
+    vendor = llm.get("vendor_name", "")
+    model = llm.get("name", "")
+    if not vendor or not model:
+        return
+
+    existing = await llm_dal.get_llm_config_by_model(vendor, model)
+    if not existing:
+        warnings.append(ImportWarning(
+            entity_type="node",
+            entity_name=entity_name,
+            field="llm_config.llm",
+            message=f"LLM '{vendor}/{model}' not found on this instance; reconfigure after import",
+        ))

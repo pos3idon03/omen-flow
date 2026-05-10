@@ -1,0 +1,150 @@
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { vi } from 'vitest';
+import ApprovalCard from '../ApprovalCard';
+import type { Approval } from '../../../types/approval';
+
+const baseApproval: Approval = {
+  id: 'test-1',
+  workflow_id: 'wf-1',
+  workflow_name: 'Test Workflow',
+  thread_id: 't-1',
+  node_name: 'agent-1',
+  title: 'Test Approval',
+  description: 'A test approval description',
+  status: 'pending',
+  created_at: '2026-03-15T10:00:00Z',
+  requested_by_name: 'Jane Smith',
+};
+
+describe('ApprovalCard', () => {
+  it('renders the approval title', () => {
+    render(<ApprovalCard approval={baseApproval} />);
+    expect(screen.getByText('Test Approval')).toBeInTheDocument();
+  });
+
+  it('renders the title fallback in non-compact mode when no action label', () => {
+    render(<ApprovalCard approval={baseApproval} />);
+    expect(screen.getByText('Test Approval')).toBeInTheDocument();
+  });
+
+  it('hides the title fallback in compact mode', () => {
+    render(<ApprovalCard approval={baseApproval} compact />);
+    expect(screen.queryByText('Test Approval')).not.toBeInTheDocument();
+  });
+
+  it('renders the workflow name', () => {
+    render(<ApprovalCard approval={baseApproval} />);
+    expect(screen.getByText('Test Workflow')).toBeInTheDocument();
+  });
+
+  it('renders the triggering user detail', () => {
+    render(<ApprovalCard approval={baseApproval} />);
+    expect(screen.getByText('Triggered by: Jane Smith')).toBeInTheDocument();
+  });
+
+  it('falls back to Unknown when triggering user is missing', () => {
+    render(<ApprovalCard approval={{ ...baseApproval, requested_by_name: null }} />);
+    expect(screen.getByText('Triggered by: Unknown')).toBeInTheDocument();
+  });
+
+  it('falls back to Unknown when triggering user is blank', () => {
+    render(<ApprovalCard approval={{ ...baseApproval, requested_by_name: '   ' }} />);
+    expect(screen.getByText('Triggered by: Unknown')).toBeInTheDocument();
+  });
+
+  it('renders the date', () => {
+    render(<ApprovalCard approval={baseApproval} />);
+    expect(screen.getByText('Mar 15')).toBeInTheDocument();
+  });
+
+  it('shows Pending badge for pending status', () => {
+    render(<ApprovalCard approval={baseApproval} />);
+    expect(screen.getByText('Pending')).toBeInTheDocument();
+  });
+
+  it('renders approved status correctly', () => {
+    const approved: Approval = { ...baseApproval, status: 'approved' };
+    render(<ApprovalCard approval={approved} />);
+    expect(screen.getByText('Approved')).toBeInTheDocument();
+  });
+
+  it('renders rejected status correctly', () => {
+    const rejected: Approval = { ...baseApproval, status: 'rejected' };
+    render(<ApprovalCard approval={rejected} />);
+    expect(screen.getByText('Rejected')).toBeInTheDocument();
+  });
+
+  it('shows Open button when showActions is true, status is pending, and onOpen is provided', () => {
+    const onOpen = vi.fn();
+    render(<ApprovalCard approval={baseApproval} showActions onOpen={onOpen} />);
+    expect(screen.getByText('Open')).toBeInTheDocument();
+  });
+
+  it('calls onOpen when Open button is clicked', async () => {
+    const user = userEvent.setup();
+    const onOpen = vi.fn();
+    render(<ApprovalCard approval={baseApproval} showActions onOpen={onOpen} />);
+    await user.click(screen.getByText('Open'));
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not show Open button when showActions is false', () => {
+    render(<ApprovalCard approval={baseApproval} />);
+    expect(screen.queryByText('Open')).not.toBeInTheDocument();
+  });
+
+  it('does not show Open button for resolved approvals', () => {
+    const approved: Approval = { ...baseApproval, status: 'approved' };
+    const onOpen = vi.fn();
+    render(<ApprovalCard approval={approved} showActions onOpen={onOpen} />);
+    expect(screen.queryByText('Open')).not.toBeInTheDocument();
+  });
+
+  it('does not show Open button when onOpen is not provided', () => {
+    render(<ApprovalCard approval={baseApproval} showActions />);
+    expect(screen.queryByText('Open')).not.toBeInTheDocument();
+  });
+
+  it('shows View button when onView is provided and showActions is false', () => {
+    const onView = vi.fn();
+    render(<ApprovalCard approval={baseApproval} onView={onView} />);
+    expect(screen.getByText('View')).toBeInTheDocument();
+    expect(screen.queryByText('Open')).not.toBeInTheDocument();
+  });
+
+  it('shows View button for approved approvals when onView is provided', () => {
+    const onView = vi.fn();
+    const approved: Approval = { ...baseApproval, status: 'approved' };
+    render(<ApprovalCard approval={approved} onView={onView} />);
+    expect(screen.getByText('View')).toBeInTheDocument();
+  });
+
+  it('shows View button for rejected approvals when onView is provided', () => {
+    const onView = vi.fn();
+    const rejected: Approval = { ...baseApproval, status: 'rejected' };
+    render(<ApprovalCard approval={rejected} onView={onView} />);
+    expect(screen.getByText('View')).toBeInTheDocument();
+  });
+
+  it('calls onView when View button is clicked', async () => {
+    const user = userEvent.setup();
+    const onView = vi.fn();
+    render(<ApprovalCard approval={{ ...baseApproval, status: 'approved' }} onView={onView} />);
+    await user.click(screen.getByText('View'));
+    expect(onView).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows Open instead of View when showActions is true and status is pending', () => {
+    const onOpen = vi.fn();
+    const onView = vi.fn();
+    render(<ApprovalCard approval={baseApproval} showActions onOpen={onOpen} onView={onView} />);
+    expect(screen.getByText('Open')).toBeInTheDocument();
+    expect(screen.queryByText('View')).not.toBeInTheDocument();
+  });
+
+  it('does not show View button when onView is not provided', () => {
+    render(<ApprovalCard approval={{ ...baseApproval, status: 'approved' }} />);
+    expect(screen.queryByText('View')).not.toBeInTheDocument();
+  });
+});

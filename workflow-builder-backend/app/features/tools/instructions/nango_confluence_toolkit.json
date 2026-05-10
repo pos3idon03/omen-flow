@@ -1,0 +1,39 @@
+{
+  "name": "Confluence",
+  "source_tool": "nango_confluence_toolkit",
+  "summary": "Interact with Confluence Cloud to search pages via CQL, manage pages and spaces, list child pages, and manage comments.",
+  "description": "Interact with Confluence Cloud to search pages via CQL, manage pages and spaces, list child pages, and manage comments. OAuth is handled by Nango.",
+  "tool_type": "nango",
+  "transport": "http",
+  "instructions": [
+    "Use this tool to interact with Confluence on behalf of the connected user. OAuth is handled by Nango. Available operations:",
+    "- nango_confluence_search: Search content using CQL (Confluence Query Language), e.g. 'type=page AND space=DEV'",
+    "- nango_confluence_get_page: Get a page by content ID, including body, version, and space info",
+    "- nango_confluence_create_page: Create a new page in a space, optionally nested under a parent page",
+    "- nango_confluence_update_page: Update a page's title and body (requires current version_number from get_page)",
+    "- nango_confluence_delete_page: Delete (trash) a page by its content ID",
+    "- nango_confluence_list_spaces: List spaces, optionally filtered by type ('global' or 'personal')",
+    "- nango_confluence_get_space: Get details of a specific space by key",
+    "- nango_confluence_get_page_children: List child pages of a given page",
+    "- nango_confluence_get_comments: List comments on a page",
+    "- nango_confluence_add_comment: Add a comment to a page",
+    "",
+    "Use 'nango_confluence_search' to find pages and content. Use 'nango_confluence_get_page' before updating to get the current version number. CQL reference: type, space, title, text, label are common fields."
+  ],
+  "reference": [
+    "Use this tool to interact with Confluence on behalf of the connected user. OAuth is handled by Nango. Available operations:",
+    "- nango_confluence_search: Search content using CQL (Confluence Query Language), e.g. 'type=page AND space=DEV'",
+    "- nango_confluence_get_page: Get a page by content ID, including body, version, and space info",
+    "- nango_confluence_create_page: Create a new page in a space, optionally nested under a parent page",
+    "- nango_confluence_update_page: Update a page's title and body (requires current version_number from get_page)",
+    "- nango_confluence_delete_page: Delete (trash) a page by its content ID",
+    "- nango_confluence_list_spaces: List spaces, optionally filtered by type ('global' or 'personal')",
+    "- nango_confluence_get_space: Get details of a specific space by key",
+    "- nango_confluence_get_page_children: List child pages of a given page",
+    "- nango_confluence_get_comments: List comments on a page",
+    "- nango_confluence_add_comment: Add a comment to a page",
+    "",
+    "Use 'nango_confluence_search' to find pages and content. Use 'nango_confluence_get_page' before updating to get the current version number. CQL reference: type, space, title, text, label are common fields."
+  ],
+  "recipes": []
+}

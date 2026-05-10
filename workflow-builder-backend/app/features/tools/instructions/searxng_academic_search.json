@@ -1,0 +1,25 @@
+{
+  "name": "SearxNG Academic Search",
+  "source_tool": "searxng_academic_search",
+  "summary": "Search academic papers, journals, and scientific literature across Google Scholar, arXiv, PubMed, Semantic Scholar, and...",
+  "description": "Search academic papers, journals, and scientific literature across Google Scholar, arXiv, PubMed, Semantic Scholar, and Crossref. Returns titles, abstracts, authors, publication dates, and source URLs.",
+  "tool_type": "langchain",
+  "transport": "http",
+  "instructions": [
+    "Use this tool to search for academic papers, scientific articles, and scholarly literature.",
+    "Provide a research query as input — can be a topic, author name, paper title, or research question.",
+    "Results come from academic engines: Google Scholar, arXiv, PubMed, Semantic Scholar, and Crossref.",
+    "Each result includes the paper title, snippet/abstract, and a direct source URL.",
+    "Use precise academic terminology for best results (e.g. 'transformer attention mechanism NLP' rather than 'how do transformers work').",
+    "You MUST preserve ALL source URLs from the results. Include each URL as an inline Markdown link [Title](url) next to the relevant information, or list them in a Sources section. NEVER omit or summarize away the URLs."
+  ],
+  "reference": [
+    "Use this tool to search for academic papers, scientific articles, and scholarly literature.",
+    "Provide a research query as input — can be a topic, author name, paper title, or research question.",
+    "Results come from academic engines: Google Scholar, arXiv, PubMed, Semantic Scholar, and Crossref.",
+    "Each result includes the paper title, snippet/abstract, and a direct source URL.",
+    "Use precise academic terminology for best results (e.g. 'transformer attention mechanism NLP' rather than 'how do transformers work').",
+    "You MUST preserve ALL source URLs from the results. Include each URL as an inline Markdown link [Title](url) next to the relevant information, or list them in a Sources section. NEVER omit or summarize away the URLs."
+  ],
+  "recipes": []
+}

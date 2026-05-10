@@ -1,0 +1,142 @@
+"""Tool management endpoints."""
+
+import uuid
+
+from fastapi import APIRouter, Depends, HTTPException
+
+from app.dal import tool_dal
+from app.dtos.tool_dto import (
+    CreateToolRequest,
+    UpdateToolRequest,
+    ToolResponse,
+    ToolListResponse,
+    TestToolRequest,
+    TestToolResponse,
+)
+from app.features.auth import AuthContext, get_auth_context
+from app.features.tools.tool_tester import test_tool_connection
+from app.features.versioning import version_service
+from app.utils.errors import WorkflowBuilderError, ToolNotFoundError
+from app.utils.logger import get_logger
+
+logger = get_logger(__name__)
+router = APIRouter()
+
+
+@router.post("", response_model=ToolResponse, status_code=201)
+async def create_tool(
+    request: CreateToolRequest,
+    ctx: AuthContext = Depends(get_auth_context),
+):
+    """Register a new MCP or external tool integration."""
+    try:
+        data = {
+            "id": str(uuid.uuid4()),
+            "name": request.name,
+            "description": request.description,
+            "instructions": request.instructions,
+            "source_tool": request.source_tool,
+            "url": request.url,
+            "api_key": request.api_key or "",
+            "transport": request.transport.value,
+            "tool_type": request.tool_type.value,
+            "auth_method": request.auth_method.value,
+        }
+        row = await tool_dal.create_tool(data)
+        await version_service.snapshot_tool(
+            row["id"], row, ctx.user_id, "Initial version",
+        )
+        return _to_response(row)
+    except WorkflowBuilderError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+
+
+@router.get("", response_model=ToolListResponse)
+async def list_tools():
+    """List all registered tool integrations."""
+    rows = await tool_dal.list_tools()
+    return ToolListResponse(tools=[_to_response(r) for r in rows], total=len(rows))
+
+
+@router.put("/{tool_id}", response_model=ToolResponse)
+async def update_tool(
+    tool_id: str,
+    request: UpdateToolRequest,
+    ctx: AuthContext = Depends(get_auth_context),
+):
+    """Update a tool's name, URL, or configuration."""
+    try:
+        updates = {k: v for k, v in request.model_dump(exclude_none=True).items()}
+        if "transport" in updates:
+            updates["transport"] = updates["transport"].value
+        if "tool_type" in updates:
+            updates["tool_type"] = updates["tool_type"].value
+        if "auth_method" in updates:
+            updates["auth_method"] = updates["auth_method"].value
+        row = await tool_dal.update_tool(tool_id, updates)
+        if not row:
+            raise ToolNotFoundError(tool_id)
+        await version_service.snapshot_tool(
+            tool_id, row, ctx.user_id, request.change_summary or "",
+        )
+        return _to_response(row)
+    except WorkflowBuilderError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+
+
+@router.post("/{tool_id}/test", response_model=TestToolResponse)
+async def test_tool(
+    tool_id: str,
+    request: TestToolRequest | None = None,
+    ctx: AuthContext = Depends(get_auth_context),
+):
+    """Test connectivity for a tool integration."""
+    try:
+        api_key = request.api_key if request else None
+        result = await test_tool_connection(tool_id, api_key, user_id=ctx.user_id)
+        return TestToolResponse(**result)
+    except WorkflowBuilderError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+
+
+@router.delete("/{tool_id}", status_code=204)
+async def delete_tool(
+    tool_id: str,
+    ctx: AuthContext = Depends(get_auth_context),
+):
+    """Delete a tool integration."""
+    try:
+        tool = await tool_dal.get_tool(tool_id)
+        if not tool:
+            raise ToolNotFoundError(tool_id)
+        if tool.get("source_tool"):
+            raise HTTPException(
+                status_code=400,
+                detail="Built-in tools cannot be deleted",
+            )
+        deleted = await tool_dal.delete_tool(tool_id)
+        if not deleted:
+            raise ToolNotFoundError(tool_id)
+        await version_service.delete_entity_history(
+            version_service.ENTITY_TOOL, tool_id, ctx.user_id,
+        )
+    except WorkflowBuilderError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+
+
+def _to_response(row: dict) -> ToolResponse:
+    tool_type = row.get("tool_type", "mcp")
+    auth_method = row.get("auth_method") or "api_key_query"
+    return ToolResponse(
+        id=row["id"],
+        name=row.get("name", ""),
+        description=row.get("description", ""),
+        instructions=row.get("instructions", ""),
+        source_tool=row.get("source_tool"),
+        url=row.get("url"),
+        has_api_key=bool(row.get("api_key")),
+        transport=row.get("transport", "http"),
+        tool_type=tool_type,
+        is_builtin=bool(row.get("source_tool")),
+        auth_method=auth_method,
+    )

@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 90">
+  <!-- Hijab outer -->
+  <path d="M22 38 Q22 8 50 6 Q78 8 78 38 L80 65 Q80 80 65 82 L50 84 L35 82 Q20 80 20 65 Z" fill="#5B7DB1"/>
+  <!-- Hijab inner layer -->
+  <path d="M26 38 Q26 14 50 12 Q74 14 74 38 L75 60 Q75 72 65 74 L50 75 L35 74 Q25 72 25 60 Z" fill="#6B8DC1"/>
+  <!-- Face opening -->
+  <ellipse cx="50" cy="48" rx="20" ry="24" fill="#FDDCB5"/>
+  <!-- Eyes -->
+  <ellipse cx="42" cy="46" rx="3" ry="3.5" fill="#1a1a2e"/>
+  <ellipse cx="58" cy="46" rx="3" ry="3.5" fill="#1a1a2e"/>
+  <circle cx="43" cy="45" r="1" fill="#fff"/>
+  <circle cx="59" cy="45" r="1" fill="#fff"/>
+  <!-- Eyelashes -->
+  <path d="M39 43 L38 41" stroke="#1a1a2e" stroke-width="0.8"/>
+  <path d="M61 43 L62 41" stroke="#1a1a2e" stroke-width="0.8"/>
+  <!-- Mouth -->
+  <path d="M44 58 Q50 63 56 58" fill="none" stroke="#D4956A" stroke-width="1.5" stroke-linecap="round"/>
+  <!-- Neck (covered) -->
+  <rect x="40" y="72" width="20" height="18" rx="6" fill="#5B7DB1"/>
+</svg>
