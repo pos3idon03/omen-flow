@@ -419,13 +419,16 @@ def _env_fallback_row() -> dict[str, Any]:
     """Build a pseudo DB-row from env config so callers can use
     ``init_chat_llm_from_db()`` uniformly."""
     cfg = get_llm_config()
-    model_str = cfg.get("model", "gemini/gemini-2.5-flash")
+    model_str = cfg["model"]
     parts = model_str.split("/", 1)
     vendor = parts[0] if len(parts) == 2 else ""
     name = parts[1] if len(parts) == 2 else model_str
-    return {
+    row: dict[str, Any] = {
         "vendor_name": vendor,
         "name": name,
         "temperature": cfg.get("temperature", 0.0),
         "max_tokens": cfg.get("model_kwargs", {}).get("max_tokens", 16384),
     }
+    if cfg.get("api_base"):
+        row["base_url"] = cfg["api_base"]
+    return row

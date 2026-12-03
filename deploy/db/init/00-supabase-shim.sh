@@ -1,0 +1,71 @@
+#!/bin/sh
+# One-time bootstrap for the local app database (runs on first container start).
+#
+# The backend talks to Postgres through PostgREST using the Supabase client, and
+# its SQL migrations assume a few Supabase-provided objects. This shim creates
+# them so the unmodified migrations apply on a plain Postgres + pgvector image:
+#   - roles:      anon / authenticated / service_role (+ authenticator login)
+#   - extensions: vector, pgcrypto, uuid-ossp
+#   - schema:     auth.users + auth.uid()/auth.role() stand-ins
+#   - privileges: default grants on public, as Supabase does
+#
+# The postgres entrypoint sources this file when it is not executable (as on a
+# Windows checkout), so everything runs in a subshell to keep `set -eu` from
+# leaking into the entrypoint.
+(
+set -eu
+
+psql -v ON_ERROR_STOP=1 \
+     --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" \
+     -v authpw="${AUTHENTICATOR_PASSWORD:-authenticator}" <<'SQL'
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'anon') THEN
+    CREATE ROLE anon NOLOGIN NOINHERIT;
+  END IF;
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'authenticated') THEN
+    CREATE ROLE authenticated NOLOGIN NOINHERIT;
+  END IF;
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'service_role') THEN
+    CREATE ROLE service_role NOLOGIN NOINHERIT BYPASSRLS;
+  END IF;
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'authenticator') THEN
+    CREATE ROLE authenticator LOGIN NOINHERIT;
+  END IF;
+END
+$$;
+
+ALTER ROLE authenticator PASSWORD :'authpw';
+GRANT anon, authenticated, service_role TO authenticator;
+
+CREATE EXTENSION IF NOT EXISTS vector;
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+
+-- Minimal stand-in for Supabase Auth's user table. Identity lives in the
+-- auth-gateway; migrations only need the table to exist.
+CREATE SCHEMA IF NOT EXISTS auth;
+CREATE TABLE IF NOT EXISTS auth.users (
+  id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  email      text,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE OR REPLACE FUNCTION auth.uid() RETURNS uuid
+LANGUAGE sql STABLE AS
+$$ SELECT NULLIF(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
+
+CREATE OR REPLACE FUNCTION auth.role() RETURNS text
+LANGUAGE sql STABLE AS
+$$ SELECT NULLIF(current_setting('request.jwt.claim.role', true), '')::text $$;
+
+GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
+GRANT USAGE ON SCHEMA auth   TO service_role;
+
+-- Objects created later by the migration runner (same role as this script)
+-- become reachable through PostgREST without per-migration GRANTs.
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES    TO anon, authenticated, service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon, authenticated, service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON FUNCTIONS TO anon, authenticated, service_role;
+SQL
+)

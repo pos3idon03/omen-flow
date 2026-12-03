@@ -140,9 +140,9 @@ The **chat-frontend** provides the chat UI: select workflow, send messages, view
 
 ## Running the Project
 
-- **Docker**: From the repo root, use `docker-compose up` (or the appropriate compose file). Backend: port **8000**; workflow-builder-frontend: **3000**; chat-frontend: **3001**; Redis: **6379**; Neo4j: **7474** (HTTP), **7687** (Bolt); Ollama: **11434**; ARQ UI: **8070**; Phoenix UI: **6006**; MCP and sandbox ports as in `docker-compose.yml`.
+- **Docker**: From the repo root, run `docker compose up --build -d`. It needs no `.env` files and no API keys; optional services (Ollama, MCP servers, Neo4j, monitoring, ...) are opt-in profiles. See [`deploy/README.md`](deploy/README.md). Backend: port **8000**; workflow-builder-frontend: **3000**; chat-frontend: **3001**; Redis: **6379**; Neo4j: **7474** (HTTP), **7687** (Bolt); Ollama: **11434**; ARQ UI: **8070**; Phoenix UI: **6006**; MCP and sandbox ports as in `docker-compose.yml`.
 - **Windows + Docker Desktop (frontends “don’t load” in Chrome)**: Browsers often resolve `localhost` to IPv6 (`::1`). Published container ports are usually reachable on **IPv4 loopback only** (`127.0.0.1`), so `http://localhost:3000` may hang or show `ERR_CONNECTION_RESET` while **`http://127.0.0.1:3000`** (workflow builder) and **`http://127.0.0.1:3001`** (chat) work. If unsure, run `curl -v http://localhost:3000/` vs `curl -v http://127.0.0.1:3000/` from the same machine.
-- **Environment**: Backend uses `.env` (e.g. DB, Redis, LLM keys, OAuth credentials). Passwords and secrets belong in env only, not hardcoded.
+- **Environment**: Local defaults ship in `deploy/env/`; an optional `.env` per service (e.g. `workflow-builder-backend/.env`) overrides them (DB, Redis, LLM keys, OAuth credentials). Passwords and secrets belong in env only, not hardcoded.
 - **Worker**: The workflow-worker runs the ARQ worker for queued jobs; ensure Redis is available.
 
 ---

@@ -1,0 +1,6 @@
+# Files mounted into Linux containers must keep LF endings, even when checked
+# out on Windows (CRLF breaks `#!/bin/sh` scripts and nginx configs).
+*.sh   text eol=lf
+*.conf text eol=lf
+*.env  text eol=lf
+deploy/** text eol=lf

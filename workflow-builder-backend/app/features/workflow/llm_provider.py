@@ -158,7 +158,9 @@ def init_chat_llm(
     Expected keys: model, temperature, and optionally model_kwargs
     (top_p, max_tokens) and api_base for self-hosted providers like Ollama.
     """
-    model = config.get("model", "gemini/gemini-2.5-flash")
+    from app.utils.config import DEFAULT_LLM_MODEL
+
+    model = config.get("model", DEFAULT_LLM_MODEL)
 
     if _is_vertex_model(model):
         gemini_model = _strip_litellm_vendor_prefix(model)

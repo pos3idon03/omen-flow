@@ -304,10 +304,17 @@ async def prettify_instructions(
 
     user_content = f"Raw notes:\n\n{raw_text}{tools_block}"
 
+    from app.utils.config import get_llm_config
+
+    cfg = get_llm_config()
+    extra: dict[str, Any] = {}
+    if cfg.get("api_base"):
+        extra["api_base"] = cfg["api_base"]
     llm = ChatLiteLLM(
-        model="gemini/gemini-2.5-flash",
+        model=cfg["model"],
         temperature=0.2,
         max_tokens=8192,
+        **extra,
     )
     response = await llm.ainvoke([
         SystemMessage(content=PRETTIFY_SYSTEM_PROMPT),

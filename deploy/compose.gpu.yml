@@ -1,0 +1,14 @@
+# Optional override: give the local Ollama container an NVIDIA GPU.
+#
+#   docker compose -f docker-compose.yml -f deploy/compose.gpu.yml --profile ollama up -d
+#
+# Requires the NVIDIA Container Toolkit (or Docker Desktop with GPU support).
+services:
+  ollama:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
