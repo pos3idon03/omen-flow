@@ -40,16 +40,45 @@ def get_checkpoint_connect_timeout() -> int:
     return max(5, get_env_int("CHECKPOINT_CONNECT_TIMEOUT", 15))
 
 
+DEFAULT_LLM_MODEL = "ollama/llama3.2:3b"
+DEFAULT_OLLAMA_API_BASE = "http://ollama:11434"
+
+
+def get_llm_api_base(model: str) -> str:
+    """Return the API base URL for *model*, or ``""`` for hosted providers.
+
+    ``LLM_API_BASE`` wins when set. Otherwise Ollama models use
+    ``OLLAMA_API_BASE`` (default: the ``ollama`` compose service). Hosted
+    providers (gemini, openai, ...) need no base URL.
+    """
+    explicit = get_env("LLM_API_BASE")
+    if explicit:
+        return explicit
+    if model.lower().startswith("ollama"):
+        return get_env("OLLAMA_API_BASE", DEFAULT_OLLAMA_API_BASE)
+    return ""
+
+
 def get_llm_config() -> dict[str, Any]:
-    """LLM configuration from environment variables."""
-    return {
-        "model": get_env("LLM_MODEL", "gemini/gemini-2.5-flash"),
+    """LLM configuration from environment variables.
+
+    Defaults to a local Ollama model so the stack works without any
+    hosted-provider API key. Set ``LLM_MODEL`` (e.g. ``gemini/gemini-2.5-flash``)
+    plus the provider's key to use a hosted model instead.
+    """
+    model = get_env("LLM_MODEL", DEFAULT_LLM_MODEL)
+    config: dict[str, Any] = {
+        "model": model,
         "temperature": get_env_float("LLM_TEMPERATURE", 0.0),
         "model_kwargs": {
             "top_p": get_env_float("LLM_TOP_P", 1.0),
             "max_tokens": get_env_int("LLM_MAX_TOKENS", 16384),
         },
     }
+    api_base = get_llm_api_base(model)
+    if api_base:
+        config["api_base"] = api_base
+    return config
 
 
 async def get_system_llm_config_with_fallback() -> dict[str, Any]:
