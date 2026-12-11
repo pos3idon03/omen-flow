@@ -70,7 +70,7 @@ describe('LLMVendorsPage', () => {
     renderPage();
 
     await user.click(screen.getByText('Add Vendor'));
-    await user.type(screen.getByLabelText('Vendor'), 'anthropic');
+    await user.selectOptions(screen.getByLabelText('Vendor'), 'anthropic');
     await user.type(screen.getByLabelText('Model'), 'claude-3-5-sonnet');
     await user.clear(screen.getByLabelText('Input Cost / 1M Tokens'));
     await user.type(screen.getByLabelText('Input Cost / 1M Tokens'), '3');
@@ -110,13 +110,13 @@ describe('LLMVendorsPage', () => {
     });
   });
 
-  it('lowercases vendor and model names on create', async () => {
+  it('lowercases model names on create', async () => {
     const user = userEvent.setup();
     useLLMVendorsStore.setState({ vendors: [] });
     renderPage();
 
     await user.click(screen.getByText('Add Vendor'));
-    await user.type(screen.getByLabelText('Vendor'), 'OpenAI');
+    await user.selectOptions(screen.getByLabelText('Vendor'), 'openai');
     await user.type(screen.getByLabelText('Model'), 'GPT-4o');
     await user.clear(screen.getByLabelText('Input Cost / 1M Tokens'));
     await user.type(screen.getByLabelText('Input Cost / 1M Tokens'), '2.5');
@@ -132,6 +132,29 @@ describe('LLMVendorsPage', () => {
         output_cost_per_million_tokens: 10,
       });
     });
+  });
+
+  it('offers LiteLLM providers in the vendor dropdown and keeps unlisted ones on edit', async () => {
+    const user = userEvent.setup();
+    useLLMVendorsStore.setState({
+      vendors: [
+        {
+          id: 'vendor-legacy',
+          vendor_name: 'google',
+          model_name: 'legacy-model',
+          input_cost_per_million_tokens: 1,
+          output_cost_per_million_tokens: 2,
+        },
+      ],
+    });
+    renderPage();
+
+    await user.click(screen.getByLabelText('Edit google legacy-model'));
+    const vendorSelect = screen.getByLabelText('Vendor') as HTMLSelectElement;
+    const values = Array.from(vendorSelect.options).map((o) => o.value);
+
+    expect(values).toEqual(expect.arrayContaining(['anthropic', 'openai', 'openrouter']));
+    expect(vendorSelect.value).toBe('google');
   });
 
   it('deletes an existing vendor row after confirmation', async () => {
