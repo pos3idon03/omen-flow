@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import Modal from '../shared/Modal';
 import Input from '../shared/Input';
+import Select from '../shared/Select';
 import Button from '../shared/Button';
 import type {
   CreateLLMVendorRequest,
   LLMVendorResponse,
 } from '../../types/llmVendors';
+import { getLiteLLMProviderOptions } from '../../types/litellmProviders';
 
 interface LLMVendorModalProps {
   open: boolean;
@@ -61,11 +63,15 @@ export default function LLMVendorModal({
   return (
     <Modal open={open} onClose={onClose} title={vendor ? 'Edit LLM Vendor' : 'Create LLM Vendor'}>
       <div className="space-y-4">
-        <Input
+        <Select
           label="Vendor"
-          placeholder="openai"
+          tooltip="LiteLLM provider. Requests are sent as <vendor>/<model>."
           value={form.vendor_name}
-          onChange={(e) => setForm((current) => ({ ...current, vendor_name: e.target.value.toLowerCase() }))}
+          onChange={(e) => setForm((current) => ({ ...current, vendor_name: e.target.value }))}
+          options={[
+            { value: '', label: '-- Select provider --' },
+            ...getLiteLLMProviderOptions(vendor?.vendor_name),
+          ]}
         />
         <Input
           label="Model"
