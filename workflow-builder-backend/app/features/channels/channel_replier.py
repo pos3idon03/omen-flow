@@ -16,6 +16,7 @@ logger = get_logger(__name__)
 
 TELEGRAM_BOT_API = "https://api.telegram.org"
 _HTTP_TIMEOUT = 30.0
+_TELEGRAM_PART = 4000
 
 
 def extract_sender_key(channel_type: str, event_payload: dict[str, Any]) -> str:
@@ -118,22 +119,27 @@ async def _send_telegram(
         logger.warning("No usable bot_token for Telegram channel %s", channel.get("id"))
         return False
 
-    payload: dict[str, Any] = {"chat_id": chat_id, "text": text}
+    reply_to = None
     if event_payload and event_payload.get("message_id"):
-        payload["reply_to_message_id"] = int(event_payload["message_id"])
+        reply_to = int(event_payload["message_id"])
 
+    # Telegram refuses more than 4096 characters per message.
     async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT) as client:
-        resp = await client.post(
-            f"{TELEGRAM_BOT_API}/bot{bot_token}/sendMessage",
-            json=payload,
-        )
-        body = resp.json()
-        if not body.get("ok"):
-            logger.error(
-                "Telegram sendMessage failed: %s",
-                scrub(str(body.get("description")), bot_token),
+        for index, part in enumerate(slack_client.split_text(text, _TELEGRAM_PART)):
+            payload: dict[str, Any] = {"chat_id": chat_id, "text": part}
+            if reply_to is not None and index == 0:
+                payload["reply_to_message_id"] = reply_to
+            resp = await client.post(
+                f"{TELEGRAM_BOT_API}/bot{bot_token}/sendMessage",
+                json=payload,
             )
-            return False
+            body = resp.json()
+            if not body.get("ok"):
+                logger.error(
+                    "Telegram sendMessage failed: %s",
+                    scrub(str(body.get("description")), bot_token),
+                )
+                return False
 
     logger.info("Telegram reply sent to chat_id=%s", chat_id)
     return True

@@ -88,3 +88,18 @@ async def claim_pending(pending_id: str) -> bool:
         .execute()
     )
     return bool(result.data)
+
+
+async def update_pending_if_open(
+    pending_id: str, expected_state: str, data: dict[str, Any],
+) -> bool:
+    """Update the row only if it is still unresolved and in ``expected_state``."""
+    result = (
+        db_manager.table(TABLE)
+        .update(data)
+        .eq("id", pending_id)
+        .eq("resolved", False)
+        .eq("state", expected_state)
+        .execute()
+    )
+    return bool(result.data)

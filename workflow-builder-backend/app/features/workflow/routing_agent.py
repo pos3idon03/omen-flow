@@ -27,7 +27,6 @@ from app.features.workflow.workflows_liaison_internal import (
     to_liaison_refs,
 )
 from app.features.channels import channel_replier
-from app.features.channels.pending_questions import has_pending_question
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -65,15 +64,6 @@ async def route_incoming_message(
 
     sender_key = channel_replier.extract_sender_key(channel_type, event_payload)
 
-    if expects_pending and not (
-        sender_key and await has_pending_question(channel_id, sender_key)
-    ):
-        if sender_key:
-            await channel_replier.send_channel_message(
-                channel, channel_type, sender_key, QUESTION_CLOSED_MESSAGE, event_payload,
-            )
-        return {"status": "no_longer_open"}
-
     if sender_key:
         resume_result = await _try_resume_interrupt(
             channel, channel_id, channel_type, sender_key,
@@ -96,6 +86,14 @@ async def route_incoming_message(
                 channel, channel_type, sender_key, event_payload, hitl,
             )
             return hitl
+
+    if expects_pending:
+        # Accepted only for an open question, and neither check found one.
+        if sender_key:
+            await channel_replier.send_channel_message(
+                channel, channel_type, sender_key, QUESTION_CLOSED_MESSAGE, event_payload,
+            )
+        return {"status": "no_longer_open"}
 
     att = attachments or []
     if att and needs_attachment_summary(att, None).needs_context and sender_key:
@@ -330,4 +328,4 @@ async def _create_log(
             "results": results,
         })
     except Exception as exc:
-        logger.error("Failed to create routing log: %s", exc)
+        logger.error("Failed to create routing log: %s", type(exc).__name__)

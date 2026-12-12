@@ -284,10 +284,11 @@ async def try_handle_pending_selection(
                 )
                 return {"status": "rejected_no_alternatives"}
 
-            await pending_route_selection_dal.update_pending(
-                pending["id"],
+            if not await pending_route_selection_dal.update_pending_if_open(
+                pending["id"], STATE_CONFIRM,
                 {"state": STATE_PICK, "payload": {**payload, "alternatives": alts}},
-            )
+            ):
+                return {"status": "already_handled"}
             pick_text = _format_pick_message(alts)
             await channel_replier.send_channel_message(
                 channel, channel_type, sender_key, pick_text, event_payload,

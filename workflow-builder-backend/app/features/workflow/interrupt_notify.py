@@ -76,9 +76,14 @@ async def store_and_notify_trigger_interrupt(
         question = (
             f"{interrupt_prompt}\n\n{interrupt_content}" if interrupt_content else interrupt_prompt
         )
-        await channel_replier.send_channel_message(
+        delivered = await channel_replier.send_channel_message(
             channel, channel_type, sender_key, question, event_payload,
         )
+        if not delivered:
+            logger.warning(
+                "Question not delivered: channel=%s type=%s workflow=%s",
+                channel_id, channel_type, workflow_id,
+            )
 
     logger.info(
         "Stored pending interrupt: workflow=%s, thread=%s, sender=%s, channel=%s",

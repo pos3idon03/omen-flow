@@ -17,7 +17,9 @@ _ID = re.compile(r"[A-Z0-9]{1,32}")
 _TS = re.compile(r"\d{1,12}\.\d{1,12}")
 
 # An unmentioned thread message that opens by addressing someone else is not for the bot.
-_ADDRESSES_SOMEONE = re.compile(r"\s*<@[A-Z0-9]+(?:\|[^>]*)?>")
+_ADDRESSES_SOMEONE = re.compile(
+    r"\s*<(?:@[A-Z0-9]+|!subteam\^[A-Z0-9]+|!here|!channel|!everyone)(?:\|[^>]*)?>"
+)
 
 _ALLOWED_SUBTYPES = frozenset({"file_share", "thread_broadcast"})
 _EVENT_TYPES = frozenset({"message", "app_mention"})

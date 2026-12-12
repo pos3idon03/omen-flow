@@ -997,7 +997,7 @@ async def execute_from_trigger(
     )
     try:
         node_outputs, steps, interrupt = await _run_graph(compiled, query, config)
-    except Exception as exc:
+    except (Exception, asyncio.CancelledError):  # a cancelled run must not stay "running"
         await activity_manager.log_event(
             workflow_id=workflow_id,
             workflow_name=manifest.get("name", ""),
@@ -1089,7 +1089,7 @@ async def resume_workflow(
     )
     try:
         node_outputs, steps, interrupt = await _run_graph(compiled, resume_cmd, config)
-    except Exception as exc:
+    except (Exception, asyncio.CancelledError):  # a cancelled run must not stay "running"
         await activity_manager.log_event(
             workflow_id=workflow_id,
             workflow_name=manifest.get("name", ""),
@@ -1524,7 +1524,7 @@ async def _run_graph(
         if _has_checkpointer(compiled):
             logger.warning(
                 "Graph execution error after %d steps, attempting auto-resume from checkpoint: %s",
-                steps, e,
+                steps, type(e).__name__,
             )
             try:
                 resumed_outputs, resumed_steps = await _auto_resume_from_checkpoint(
@@ -1535,11 +1535,11 @@ async def _run_graph(
             except Exception as resume_exc:
                 logger.error(
                     "Auto-resume also failed: %s (original error: %s)",
-                    resume_exc, e,
+                    type(resume_exc).__name__, type(e).__name__,
                 )
                 raise WorkflowExecutionError(str(e)) from resume_exc
         else:
-            logger.error("Graph execution error: %s", e)
+            logger.error("Graph execution error: %s", type(e).__name__)
             raise WorkflowExecutionError(str(e))
 
     interrupt = await _check_interrupt(compiled, config)

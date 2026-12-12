@@ -66,6 +66,7 @@ async def shutdown(ctx: dict) -> None:
 RESTARTED_MESSAGE = (
     "I was restarted while working on this, so it may not have finished. Please ask again."
 )
+GENERIC_FAILURE_MESSAGE = "Something went wrong while working on that request. Please ask again."
 TOO_LONG_MESSAGE = (
     "That took too long, so I stopped. Please try again or ask for something smaller."
 )
@@ -88,15 +89,34 @@ async def _tell_sender(
 
 
 class _HideTriggerArguments(logging.Filter):
-    """arq logs a job's arguments at INFO; for trigger jobs they hold the user's message."""
+    """arq logs a trigger job's arguments, result and error text; they hold the user's words.
+
+    Formats in arq/worker.py (``args`` = ``(seconds, ref, ...)``):
+      start     '%6.2fs → %s(%s)%s'          (t, ref, arguments, " try=N delayed=Ns")
+      finished  '%6.2fs ← %s ● %s'           (t, ref, repr(result))
+      failed    '%6.2fs ! %s failed, %s: %s' (t, ref, exception class, exception text)
+    The argument count is kept. Only the argument string, the result and the
+    exception text are replaced (``try=`` and ``delayed=`` are numbers), and the
+    traceback, which repeats the exception text, is dropped.
+    """
+
+    _HIDDEN = "<hidden>"
 
     def filter(self, record: logging.LogRecord) -> bool:
-        args = record.args
-        if (
+        args, fmt = record.args, str(record.msg)
+        if not (
             isinstance(args, tuple) and len(args) >= 3
             and isinstance(args[1], str) and args[1].endswith(":run_routed_trigger")
         ):
-            record.args = (*args[:-1], "<arguments hidden>")
+            return True
+        hide = {"→": 2, "←": 2, "failed": 3}
+        for marker, index in hide.items():
+            if marker in fmt and index < len(args):
+                record.args = tuple(self._HIDDEN if i == index else a for i, a in enumerate(args))
+                break
+        else:
+            record.args = (*args[:2], *([self._HIDDEN] * (len(args) - 2)))
+        record.exc_info = record.exc_text = record.stack_info = None
         return True
 
 
@@ -138,6 +158,10 @@ async def run_routed_trigger(
                 attachments=attachments, expects_pending=expects_pending,
             )
         logger.info("Routed trigger complete: channel=%s type=%s", channel_id, channel_type)
+        if result.get("status") == "error":
+            # e.g. a confirmed row without a workflow. (resume_error and
+            # timeouts were already told something more specific.)
+            await _tell_sender(channel_id, channel_type, event_payload, GENERIC_FAILURE_MESSAGE)
         return {"status": result.get("status"), "matched": result.get("matched")}
     except asyncio.CancelledError:
         raise
@@ -147,6 +171,7 @@ async def run_routed_trigger(
                 "Routed trigger failed: channel=%s type=%s error=%s",
                 channel_id, channel_type, type(exc).__name__,
             )
+            await _tell_sender(channel_id, channel_type, event_payload, GENERIC_FAILURE_MESSAGE)
             return {"status": "error", "detail": type(exc).__name__}
         logger.error("Routed trigger timed out: channel=%s type=%s", channel_id, channel_type)
         await _tell_sender(channel_id, channel_type, event_payload, TOO_LONG_MESSAGE)
@@ -156,6 +181,7 @@ async def run_routed_trigger(
             "Routed trigger failed: channel=%s type=%s error=%s",
             channel_id, channel_type, type(exc).__name__,
         )
+        await _tell_sender(channel_id, channel_type, event_payload, GENERIC_FAILURE_MESSAGE)
         return {"status": "error", "detail": type(exc).__name__}
 
 
@@ -489,7 +515,12 @@ async def run_deep_agent_resume(
 _WORKFLOW_TIMEOUT = int(os.environ.get("WORKFLOW_JOB_TIMEOUT", "14400"))  # 4 hours default
 # Our own limit for a trigger run, just below arq's timeout for the job, so the
 # sender is told instead of the job being killed silently.
-_TRIGGER_RUN_TIMEOUT = _WORKFLOW_TIMEOUT - 30
+def trigger_run_limit(job_timeout: int) -> float:
+    """30 s below arq's timeout, but always positive and never above it."""
+    return max(job_timeout - 30, job_timeout / 2, 1) if job_timeout > 1 else 1
+
+
+_TRIGGER_RUN_TIMEOUT = trigger_run_limit(_WORKFLOW_TIMEOUT)
 _RAG_TIMEOUT = int(os.environ.get("RAG_JOB_TIMEOUT", "14400"))  # 4 hours default
 _DEEP_AGENT_TIMEOUT = int(os.environ.get("DEEP_AGENT_JOB_TIMEOUT", "1800"))  # 30 min
 

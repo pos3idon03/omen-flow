@@ -194,8 +194,8 @@ async def _try_liaison_call(
         return parse_liaison_response(str(content), valid_ids)
     except Exception as exc:
         logger.error(
-            "Liaison LLM call failed [%s] (%s: %s)",
-            tier_label, type(exc).__name__, exc,
+            "Liaison LLM call failed [%s] (%s)",
+            tier_label, type(exc).__name__,
         )
         return None
 
