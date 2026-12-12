@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import posixpath
+import shlex
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -195,17 +196,18 @@ class ContainerManager:
         import base64
 
         full_path = posixpath.join("/workspace", relative_path)
+        quoted_path = shlex.quote(full_path)
         dir_path = posixpath.dirname(full_path)
 
         if dir_path not in ("/workspace", "/workspace/", ""):
             mkdir_result = self._docker_exec(
-                container_id, f"mkdir -p '{dir_path}'",
+                container_id, f"mkdir -p {shlex.quote(dir_path)}",
             )
             if mkdir_result["exit_code"] != 0:
                 raise RuntimeError(f"mkdir -p failed: {mkdir_result['stderr']}")
 
         if not data:
-            result = self._docker_exec(container_id, f"touch '{full_path}'")
+            result = self._docker_exec(container_id, f"touch {quoted_path}")
             if result["exit_code"] != 0:
                 raise RuntimeError(f"touch failed: {result['stderr']}")
             return
@@ -217,7 +219,7 @@ class ContainerManager:
             redirect = ">" if i == 0 else ">>"
             result = self._docker_exec(
                 container_id,
-                f"printf '%s' '{chunk}' | base64 -d {redirect} '{full_path}'",
+                f"printf '%s' '{chunk}' | base64 -d {redirect} {quoted_path}",
             )
             if result["exit_code"] != 0:
                 raise RuntimeError(
@@ -227,8 +229,9 @@ class ContainerManager:
 
     async def read_file(self, session_id: str, path: str) -> str:
         safe_path = self._sanitize_path(path)
+        quoted_path = shlex.quote(f"/workspace/{safe_path}")
         result = await self.exec_command(
-            session_id, f"cat '/workspace/{safe_path}'", timeout=10,
+            session_id, f"cat {quoted_path}", timeout=10,
         )
         if result["exit_code"] != 0:
             raise FileNotFoundError(
@@ -257,7 +260,7 @@ class ContainerManager:
 
         container = self.client.containers.get(container_id)
         exec_result = container.exec_run(
-            cmd=["bash", "-c", f"base64 '{full_path}'"],
+            cmd=["bash", "-c", f"base64 {shlex.quote(full_path)}"],
             workdir="/workspace",
             user="sandbox",
             demux=True,
@@ -337,8 +340,13 @@ class ContainerManager:
 
     @staticmethod
     def _sanitize_path(path: str) -> str:
-        cleaned = path.lstrip("/").replace("..", "").replace("\x00", "")
-        if not cleaned:
+        """Return *path* relative to /workspace, or refuse it.
+
+        A path that leaves the workspace is refused, never edited: removing
+        characters can turn a harmless name into a dangerous one.
+        """
+        cleaned = posixpath.normpath(path.lstrip("/"))
+        if "\x00" in path or cleaned in (".", "..") or cleaned.startswith("../"):
             raise ValueError("Invalid file path")
         return cleaned
 

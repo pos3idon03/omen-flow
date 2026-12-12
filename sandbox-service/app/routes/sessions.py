@@ -125,6 +125,8 @@ async def read_file_binary(session_id: str, path: str):
         raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found")
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 
