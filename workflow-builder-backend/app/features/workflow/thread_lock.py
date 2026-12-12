@@ -7,11 +7,15 @@ could answer a question the run has not asked yet.
 The hold is a Redis key with an owner token and an expiry. It is renewed while
 the run lives, so a crashed process blocks a thread for at most HOLD_SECONDS. A
 run that loses its hold is stopped. Every graph run goes through ``Hold.steps``.
+
+No call to Redis waits longer than CALL_SECONDS: a connection that stays silent
+counts as a failure, so a run always ends before its key does.
 """
 
 import asyncio
+import uuid
 from contextlib import asynccontextmanager
-from typing import Any, AsyncIterator
+from typing import Any, AsyncIterator, Awaitable, Callable
 
 from redis.asyncio.lock import Lock
 from redis.exceptions import LockError
@@ -25,30 +29,42 @@ logger = get_logger(__name__)
 KEY_PREFIX = "thread_run:"
 HOLD_SECONDS = 60
 RENEW_SECONDS = 15
+CALL_SECONDS = 5
+SETTLE_SECONDS = 15
 
 _END = object()
+
+Settle = Callable[[], Awaitable[None]]
+
+
+async def _answered(call: Awaitable[Any]) -> Any:
+    """What Redis answers. ``TimeoutError`` when it does not."""
+    async with asyncio.timeout(CALL_SECONDS):
+        return await call
 
 
 class Hold:
     """This process's hold on one thread, and the graph that runs under it."""
 
-    def __init__(self, thread_id: str, lock: Lock) -> None:
+    def __init__(self, thread_id: str, lock: Lock, taken_at: float, settle: Settle | None) -> None:
         self.thread_id = thread_id
         self.lock = lock
         self.lost = False
         self.run: Any = None  # the graph's event iterator
         self.step: asyncio.Task | None = None  # the task that waits for its next event
+        self._settle = settle
+        self._run_closing = asyncio.Lock()
+        self._ending: asyncio.Task | None = None  # what ``finish`` does after the run
         self._closing: asyncio.Task | None = None
-        self.renewing = asyncio.create_task(self._renew())
+        self.renewing = asyncio.create_task(self._renew(taken_at + HOLD_SECONDS))
 
-    async def _renew(self) -> None:
+    async def _renew(self, safe_until: float) -> None:
         clock = asyncio.get_running_loop().time
-        safe_until = clock() + HOLD_SECONDS
         while True:
             await asyncio.sleep(RENEW_SECONDS)
             asked = clock()
             try:
-                await self.lock.extend(HOLD_SECONDS, replace_ttl=True)
+                await _answered(self.lock.extend(HOLD_SECONDS, replace_ttl=True))
                 safe_until = asked + HOLD_SECONDS
             except LockError:
                 break  # expired or someone else's
@@ -56,19 +72,30 @@ class Hold:
                 logger.warning(
                     "Thread not renewed: thread=%s error=%s", self.thread_id, type(exc).__name__,
                 )
-                # Stop before the key can expire, not after.
-                if clock() + RENEW_SECONDS >= safe_until:
+                # Stop while the key still exists, if another failure would come too late.
+                if clock() + RENEW_SECONDS + CALL_SECONDS >= safe_until:
                     break
         logger.error("Run stopped, it lost its thread: thread=%s", self.thread_id)
         self.lost = True
-        if self.step:
+        await self._stop_run()
+
+    async def _stop_run(self, caller: asyncio.Task | None = None) -> None:
+        """End the graph and its steps, whether or not someone waits for its next event."""
+        if self.step and self.step is not caller:
             self.step.cancel()
+            await asyncio.wait({self.step})
+        await self._close_run()
+
+    async def _close_run(self) -> None:
+        async with self._run_closing:
+            if self.run is not None:
+                await self.run.aclose()
 
     async def steps(self, run: Any) -> AsyncIterator[Any]:
         """The events of a graph ``run``, which ends with this iterator."""
         if self.released:
             raise RuntimeError("the thread was released, so no graph may run on it")
-        self.run = run
+        self.run, self._ending = run, None
         try:
             while True:
                 if self.lost:
@@ -87,7 +114,21 @@ class Hold:
                     return
                 yield event
         finally:
-            await run.aclose()
+            await self._close_run()
+
+    async def finish(self, work: Callable[[], Awaitable[Any]]) -> Any:
+        """Do ``work`` after the run, to its end: also when the caller is cancelled.
+
+        The thread is not released before. A second call for the same run waits
+        for the first and returns the same.
+        """
+        if self._ending is None:
+            self._ending = asyncio.create_task(self._finish(work, asyncio.current_task()))
+        return await asyncio.shield(self._ending)
+
+    async def _finish(self, work: Callable[[], Awaitable[Any]], caller: asyncio.Task | None) -> Any:
+        await self._stop_run(caller)
+        return await work()
 
     @property
     def released(self) -> bool:
@@ -106,16 +147,18 @@ class Hold:
 
     async def _close(self, caller: asyncio.Task | None) -> None:
         try:
-            if self.step and self.step is not caller:
-                self.step.cancel()
-                await asyncio.wait({self.step})
-            if self.run is not None:
-                await self.run.aclose()
+            await self._stop_run(caller)
+            if self._ending:
+                await asyncio.wait({self._ending})
+            finished = self._ending and not self._ending.cancelled() and not self._ending.exception()
+            if self._settle and not finished and not self.lost:
+                async with asyncio.timeout(SETTLE_SECONDS):
+                    await self._settle()
         except Exception as exc:
             logger.warning("Run not closed: thread=%s error=%s", self.thread_id, type(exc).__name__)
         self.renewing.cancel()
         try:
-            await self.lock.release()
+            await _answered(self.lock.release())
         except Exception as exc:  # it expires by itself
             logger.warning(
                 "Thread not released: thread=%s error=%s", self.thread_id, type(exc).__name__,
@@ -127,27 +170,65 @@ class Hold:
 _held: dict[str, Hold] = {}
 
 
-async def _acquire(thread_id: str) -> Hold:
+async def _take(lock: Lock) -> bool:
+    # The token is kept before Redis has it, so ``_undo`` can use it whatever happens.
+    lock.local.token = uuid.uuid4().hex.encode()
+    return await _answered(lock.do_acquire(lock.local.token))
+
+
+async def _undo(taking: asyncio.Task, lock: Lock) -> None:
+    """Remove the key of a take whose answer nobody has seen, if Redis stored it."""
+    await asyncio.wait({taking})
+    try:
+        await _answered(lock.release())
+    except Exception:  # nothing was stored, or it expires by itself
+        pass
+
+
+_undoing: set[asyncio.Task] = set()  # the event loop keeps no reference of its own
+
+
+def _start_undo(taking: asyncio.Task, lock: Lock) -> asyncio.Task:
+    task = asyncio.create_task(_undo(taking, lock))
+    _undoing.add(task)
+    task.add_done_callback(_undoing.discard)
+    return task
+
+
+async def _acquire(thread_id: str, settle: Settle | None) -> Hold:
     if thread_id in _held:  # also while a run that lost its key is still stopping
         raise ThreadBusyError()
+    asked = asyncio.get_running_loop().time()
+    lock = taking = None
     try:
         lock = redis_manager.redis.lock(
             f"{KEY_PREFIX}{thread_id}", timeout=HOLD_SECONDS, blocking=False, thread_local=False,
         )
-        acquired = await lock.acquire()
+        taking = asyncio.create_task(_take(lock))
+        acquired = await asyncio.shield(taking)
+    except asyncio.CancelledError:
+        if taking:
+            await asyncio.shield(_start_undo(taking, lock))
+        raise
     except Exception as exc:
+        if taking:
+            _start_undo(taking, lock)
         logger.error("Run refused, no lock: thread=%s error=%s", thread_id, type(exc).__name__)
         raise RunLockUnavailableError() from None
     if not acquired:
         raise ThreadBusyError()
-    _held[thread_id] = hold = Hold(thread_id, lock)
-    return hold
+    _held[thread_id] = held = Hold(thread_id, lock, asked, settle)
+    return held
 
 
 @asynccontextmanager
-async def hold(thread_id: str) -> AsyncIterator[Hold]:
-    """Hold the thread. Raises ``ThreadBusyError`` or ``RunLockUnavailableError``."""
-    held = await _acquire(thread_id)
+async def hold(thread_id: str, settle: Settle | None = None) -> AsyncIterator[Hold]:
+    """Hold the thread. Raises ``ThreadBusyError`` or ``RunLockUnavailableError``.
+
+    ``settle`` is done before the thread is released when the run on it was cut
+    off: when nothing, or nothing that succeeded, was done with ``Hold.finish``.
+    """
+    held = await _acquire(thread_id, settle)
     try:
         yield held
     finally:
@@ -166,7 +247,7 @@ async def ensure_free(thread_id: str | None) -> None:
     if not thread_id:
         return
     try:
-        busy = await redis_manager.redis.exists(f"{KEY_PREFIX}{thread_id}")
+        busy = await _answered(redis_manager.redis.exists(f"{KEY_PREFIX}{thread_id}"))
     except Exception as exc:
         logger.error("Thread not checked: thread=%s error=%s", thread_id, type(exc).__name__)
         raise RunLockUnavailableError() from None

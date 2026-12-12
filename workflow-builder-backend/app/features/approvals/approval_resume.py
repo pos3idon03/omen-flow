@@ -135,6 +135,17 @@ async def requeue_lost_resumes() -> int:
 # ---------------------------------------------------------------------------
 
 
+def is_open(approval: dict[str, Any]) -> bool:
+    """Whether a reviewer can still answer, or the answer given will still be passed on.
+
+    Only while no run is at work on the thread: a resume that has started counts as ended.
+    """
+    if approval["status"] not in ("approved", "rejected"):
+        return approval["status"] == "pending"
+    metadata = approval.get("metadata") or {}
+    return "resume_started_at" not in metadata and "resume_given_up_at" not in metadata
+
+
 async def mark_queued(approval: dict[str, Any]) -> None:
     """A failure is only logged: without the mark the answer is queued again, harmlessly."""
     try:

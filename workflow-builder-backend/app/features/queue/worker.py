@@ -6,7 +6,7 @@ Started via:  python -m arq app.features.queue.worker.WorkerSettings
 import asyncio
 import logging
 import os
-from typing import Any
+from typing import Any, Coroutine
 
 from arq import Retry, func
 from arq.connections import RedisSettings
@@ -73,6 +73,25 @@ GENERIC_FAILURE_MESSAGE = "Something went wrong while working on that request. P
 TOO_LONG_MESSAGE = (
     "That took too long, so I stopped. Please try again or ask for something smaller."
 )
+
+
+class RunTooLongError(Exception):
+    """A run reached our own time limit. The text is for the user."""
+
+
+async def _within(seconds: float, run: Coroutine[Any, Any, dict[str, Any]]) -> dict[str, Any]:
+    """The result of ``run``, or ``RunTooLongError``.
+
+    arq has a limit too, but ends such a job without a word and without a retry.
+    """
+    limit = asyncio.timeout(seconds)
+    try:
+        async with limit:
+            return await run
+    except TimeoutError:
+        if limit.expired():
+            raise RunTooLongError(TOO_LONG_MESSAGE) from None
+        raise
 
 
 async def _tell_sender(
@@ -222,6 +241,19 @@ async def run_scheduled_workflow(
         return {"status": "error", "detail": str(exc)}
 
 
+async def _record_cut_off(run_id: str, workflow_id: str, thread_id: str) -> str:
+    """Tell the user that a worker shutdown cut the run off, unless it had told its end before."""
+    from app.features.workflow import workflow_executor
+    from app.features.workflow.run_event_stream import terminal_status
+
+    if await terminal_status(run_id):
+        return "already_finished"
+    await workflow_executor.record_interrupted_resume(
+        run_id, workflow_id, thread_id, RESTARTED_MESSAGE,
+    )
+    return "restarted"
+
+
 async def run_user_workflow(
     ctx: dict,
     run_id: str,
@@ -231,18 +263,28 @@ async def run_user_workflow(
     attachments: list[dict[str, Any]] | None = None,
     user_id: str | None = None,
 ) -> dict[str, Any]:
-    """Execute a user-initiated workflow via the Redis Streams event bus."""
+    """Execute a user-initiated workflow via the Redis Streams event bus.
+
+    A retry (``job_try`` > 1, after a worker shutdown) runs only when the graph
+    had not begun. Otherwise it would repeat steps that are done: it tells the
+    user, who can ask again.
+    """
     from app.features.workflow import workflow_executor
+    from app.features.workflow.run_event_stream import begun_thread
+
+    if ctx.get("job_try", 1) > 1 and (begun := await begun_thread(run_id)):
+        logger.warning("User workflow retried, not run: run=%s thread=%s", run_id, begun)
+        return {"status": await _record_cut_off(run_id, workflow_id, begun)}
 
     try:
-        result = await workflow_executor.execute_workflow_to_stream(
+        result = await _within(_RUN_LIMIT, workflow_executor.execute_workflow_to_stream(
             run_id=run_id,
             workflow_id=workflow_id,
             message=message,
             thread_id=thread_id,
             attachments=attachments,
             requester_user_id=user_id,
-        )
+        ))
         logger.info("User workflow complete: run=%s workflow=%s", run_id, workflow_id)
         return result
     except Exception as exc:
@@ -350,15 +392,13 @@ async def run_user_resume(
         raise _resume_later(approval_id, exc) from None
     if not run_again:
         logger.warning("User resume retried, not run: run=%s thread=%s", run_id, thread_id)
-        await workflow_executor.record_interrupted_resume(
-            run_id, workflow_id, thread_id, RESTARTED_MESSAGE,
-        )
+        status = await _record_cut_off(run_id, workflow_id, thread_id)
         if approval_id:
             await workflow_executor.ask_reviewer_again(approval_id)
-        return {"status": "restarted"}
+        return {"status": status}
 
     try:
-        result = await workflow_executor.resume_workflow_to_stream(
+        result = await _within(_RUN_LIMIT, workflow_executor.resume_workflow_to_stream(
             run_id=run_id,
             workflow_id=workflow_id,
             thread_id=thread_id,
@@ -367,8 +407,8 @@ async def run_user_resume(
             requester_user_id=user_id,
             approval_id=approval_id,
             interrupt_id=interrupt_id,
-        )
-        if approval_id and result.get("status") == "error":
+        ))
+        if approval_id and result.get("status") in ("error", "terminated"):
             await workflow_executor.ask_reviewer_again(approval_id)
         logger.info("User resume complete: run=%s workflow=%s thread=%s", run_id, workflow_id, thread_id)
         return result
@@ -538,20 +578,41 @@ async def run_deep_agent_execute(
     original_intent: str = "",
     origin: str | None = None,
 ) -> dict[str, Any]:
-    """Execute a deep-agent plan via the Redis Streams event bus."""
-    from app.features.agents.deep_agent_orchestrator import execute_plan_to_stream
+    """Execute a deep-agent plan via the Redis Streams event bus.
+
+    Like ``run_user_workflow``, a retry after a worker shutdown runs only when
+    no step had begun.
+    """
+    from app.features.agents.deep_agent_orchestrator import (
+        execute_plan_to_stream,
+        record_interrupted_resume,
+    )
+    from app.features.workflow.run_event_stream import get_run_status, terminal_status
+
+    if ctx.get("job_try", 1) > 1 and await get_run_status(run_id):  # a step tells when it begins
+        logger.warning("Deep agent execute retried, not run: run=%s conversation=%s", run_id, conversation_id)
+        if await terminal_status(run_id):
+            return {"status": "already_finished"}
+        await record_interrupted_resume(
+            run_id, conversation_id, user_id, origin, RESTARTED_MESSAGE,
+        )
+        return {"status": "restarted"}
 
     try:
-        result = await execute_plan_to_stream(
+        result = await _within(_DEEP_AGENT_LIMIT, execute_plan_to_stream(
             run_id=run_id,
             plan=plan,
             conversation_id=conversation_id,
             user_id=user_id,
             original_intent=original_intent,
             origin=origin,
-        )
+        ))
         logger.info("Deep agent execute complete: run=%s conversation=%s", run_id, conversation_id)
         return result
+    except RunTooLongError as exc:
+        logger.error("Deep agent execute took too long: run=%s", run_id)
+        await record_interrupted_resume(run_id, conversation_id, user_id, origin, str(exc))
+        return {"status": "error", "detail": str(exc)}
     except Exception as exc:
         logger.error("Deep agent execute failed: run=%s error=%s", run_id, exc)
         from app.features.workflow.run_event_stream import publish_event
@@ -591,7 +652,7 @@ async def run_deep_agent_resume(
         return {"status": "restarted"}
 
     try:
-        result = await resume_execute_to_stream(
+        result = await _within(_DEEP_AGENT_LIMIT, resume_execute_to_stream(
             run_id=run_id,
             plan=plan,
             conversation_id=conversation_id,
@@ -601,9 +662,13 @@ async def run_deep_agent_resume(
             user_answer=user_answer,
             prior_context=prior_context,
             origin=origin,
-        )
+        ))
         logger.info("Deep agent resume complete: run=%s conversation=%s", run_id, conversation_id)
         return result
+    except RunTooLongError as exc:
+        logger.error("Deep agent resume took too long: run=%s", run_id)
+        await record_interrupted_resume(run_id, conversation_id, user_id, origin, str(exc))
+        return {"status": "error", "detail": str(exc)}
     except Exception as exc:
         logger.error("Deep agent resume failed: run=%s error=%s", run_id, type(exc).__name__)
         from app.features.workflow.run_event_stream import publish_event
@@ -613,16 +678,18 @@ async def run_deep_agent_resume(
 
 
 _WORKFLOW_TIMEOUT = int(os.environ.get("WORKFLOW_JOB_TIMEOUT", "14400"))  # 4 hours default
-# Our own limit for a trigger run, just below arq's timeout for the job, so the
-# sender is told instead of the job being killed silently.
+# Our own limit for a run, just below arq's timeout for the job, so people are
+# told instead of the job being killed silently.
 def trigger_run_limit(job_timeout: int) -> float:
     """30 s below arq's timeout, but always positive and never above it."""
     return max(job_timeout - 30, job_timeout / 2, 1) if job_timeout > 1 else 1
 
 
 _TRIGGER_RUN_TIMEOUT = trigger_run_limit(_WORKFLOW_TIMEOUT)
+_RUN_LIMIT = trigger_run_limit(_WORKFLOW_TIMEOUT)
 _RAG_TIMEOUT = int(os.environ.get("RAG_JOB_TIMEOUT", "14400"))  # 4 hours default
 _DEEP_AGENT_TIMEOUT = int(os.environ.get("DEEP_AGENT_JOB_TIMEOUT", "1800"))  # 30 min
+_DEEP_AGENT_LIMIT = trigger_run_limit(_DEEP_AGENT_TIMEOUT)
 
 
 # ---------------------------------------------------------------------------

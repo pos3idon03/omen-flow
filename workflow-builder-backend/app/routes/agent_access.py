@@ -10,7 +10,7 @@ from app.dtos.agent_access_dto import (
 )
 from app.features.agents import agent_access_manager
 from app.features.auth.context import AuthContext
-from app.features.auth.dependencies import get_auth_context
+from app.features.auth.dependencies import get_auth_context, require_builder_dep
 from app.utils.errors import WorkflowBuilderError
 from app.utils.logger import get_logger
 
@@ -41,11 +41,12 @@ async def list_user_access(
     )
 
 
-@router.put("/user/{user_id}", response_model=AgentAccessListResponse)
+@router.put(
+    "/user/{user_id}", response_model=AgentAccessListResponse, dependencies=[Depends(require_builder_dep)],
+)
 async def sync_user_access(
     user_id: str,
     body: SyncAgentAccessRequest,
-    ctx: AuthContext = Depends(get_auth_context),
 ):
     """Bulk-replace agent access for a user."""
     agents = [{"agent_id": a.agent_id} for a in body.agents]
@@ -61,10 +62,11 @@ async def sync_user_access(
     )
 
 
-@router.post("", response_model=AgentAccessRow, status_code=201)
+@router.post(
+    "", response_model=AgentAccessRow, status_code=201, dependencies=[Depends(require_builder_dep)],
+)
 async def grant_access(
     body: GrantAgentAccessRequest,
-    ctx: AuthContext = Depends(get_auth_context),
 ):
     """Grant a single user access to one agent."""
     try:
@@ -79,10 +81,9 @@ async def grant_access(
         raise HTTPException(status_code=e.status_code, detail=e.message)
 
 
-@router.delete("/{access_id}", status_code=204)
+@router.delete("/{access_id}", status_code=204, dependencies=[Depends(require_builder_dep)])
 async def revoke_access(
     access_id: str,
-    ctx: AuthContext = Depends(get_auth_context),
 ):
     """Revoke a single agent-access grant."""
     try:

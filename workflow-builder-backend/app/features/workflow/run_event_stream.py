@@ -9,17 +9,23 @@ left off using ``last_event_id``.
 
 from __future__ import annotations
 
+import asyncio
 import json
-from typing import Any, AsyncIterator
+from typing import Any, AsyncIterator, Coroutine
 
 from app.features.queue.redis_pool import redis_manager
+from app.utils.errors import RunStoppedError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
 STREAM_PREFIX = "run:"
 CANCEL_PREFIX = "run_cancel:"
+BEGUN_PREFIX = "run_begun:"
 RUN_TTL_SECONDS = 3600
+BEGUN_TTL_SECONDS = 2 * 24 * 3600  # longer than arq keeps a job
+STOP_CHECK_SECONDS = 0.5
+STOP_ANSWER_SECONDS = 5
 TERMINAL_EVENT_TYPES = frozenset({"done", "interrupted", "interrupt", "terminated", "error"})
 KEEPALIVE_EVENT_TYPE = "__keepalive__"
 
@@ -108,6 +114,24 @@ async def get_run_status(run_id: str) -> dict[str, Any] | None:
     return {"run_id": run_id, "status": status, "last_event_id": entry_id, "last_event": event}
 
 
+async def terminal_status(run_id: str) -> str | None:
+    """How a run ended, in the words of a job's result. None while the app was not told."""
+    last = await get_run_status(run_id)
+    if last is None or last["status"] not in TERMINAL_EVENT_TYPES:
+        return None
+    return {"done": "completed", "interrupt": "interrupted"}.get(last["status"], last["status"])
+
+
+async def mark_begun(run_id: str, thread_id: str) -> None:
+    """Store that the graph of a first run begins. From here on the run must not be repeated."""
+    await redis_manager.redis.set(f"{BEGUN_PREFIX}{run_id}", thread_id, ex=BEGUN_TTL_SECONDS)
+
+
+async def begun_thread(run_id: str) -> str | None:
+    """The thread on which the graph of this run began, if it did."""
+    return await redis_manager.redis.get(f"{BEGUN_PREFIX}{run_id}")
+
+
 async def set_run_ttl(run_id: str, seconds: int = RUN_TTL_SECONDS) -> None:
     """Set TTL on the run stream so it auto-expires after completion."""
     redis = redis_manager.redis
@@ -130,3 +154,37 @@ async def clear_cancellation(run_id: str) -> None:
     """Clean up the cancel flag after processing."""
     redis = redis_manager.redis
     await redis.delete(_cancel_key(run_id))
+
+
+async def _stop_requested(run_id: str) -> bool:
+    try:
+        async with asyncio.timeout(STOP_ANSWER_SECONDS):
+            return await is_cancellation_requested(run_id)
+    except Exception as exc:
+        logger.warning("Stop not checked: run=%s error=%s", run_id, type(exc).__name__)
+        return False
+
+
+async def run_until_stopped(run_id: str, work: Coroutine[Any, Any, Any]) -> Any:
+    """The result of ``work``, which is cancelled as soon as the user asks for it.
+
+    Then ``RunStoppedError`` is raised, after ``work`` has ended. A cancellation
+    from elsewhere, such as a worker shutdown, is passed on to ``work`` and raised.
+    """
+    task = asyncio.create_task(work)
+    stopped = False
+    try:
+        while not task.done():
+            if not stopped and await _stop_requested(run_id):
+                stopped = True
+                task.cancel()
+            await asyncio.wait({task}, timeout=STOP_CHECK_SECONDS)
+    except asyncio.CancelledError:
+        task.cancel()
+        await asyncio.wait({task})
+        if not task.cancelled() and (error := task.exception()):
+            logger.warning("Run ended with an error: run=%s error=%s", run_id, type(error).__name__)
+        raise
+    if stopped and (task.cancelled() or task.exception()):
+        raise RunStoppedError()
+    return task.result()

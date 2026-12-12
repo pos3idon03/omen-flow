@@ -13,7 +13,8 @@ from app.dtos.tool_dto import (
     TestToolRequest,
     TestToolResponse,
 )
-from app.features.auth import AuthContext, get_auth_context
+from app.features.auth import AuthContext
+from app.features.auth.dependencies import require_builder_dep
 from app.features.tools.tool_tester import test_tool_connection
 from app.features.versioning import version_service
 from app.utils.errors import WorkflowBuilderError, ToolNotFoundError
@@ -26,7 +27,7 @@ router = APIRouter()
 @router.post("", response_model=ToolResponse, status_code=201)
 async def create_tool(
     request: CreateToolRequest,
-    ctx: AuthContext = Depends(get_auth_context),
+    ctx: AuthContext = Depends(require_builder_dep),
 ):
     """Register a new MCP or external tool integration."""
     try:
@@ -62,7 +63,7 @@ async def list_tools():
 async def update_tool(
     tool_id: str,
     request: UpdateToolRequest,
-    ctx: AuthContext = Depends(get_auth_context),
+    ctx: AuthContext = Depends(require_builder_dep),
 ):
     """Update a tool's name, URL, or configuration."""
     try:
@@ -88,7 +89,7 @@ async def update_tool(
 async def test_tool(
     tool_id: str,
     request: TestToolRequest | None = None,
-    ctx: AuthContext = Depends(get_auth_context),
+    ctx: AuthContext = Depends(require_builder_dep),
 ):
     """Test connectivity for a tool integration."""
     try:
@@ -102,7 +103,7 @@ async def test_tool(
 @router.delete("/{tool_id}", status_code=204)
 async def delete_tool(
     tool_id: str,
-    ctx: AuthContext = Depends(get_auth_context),
+    ctx: AuthContext = Depends(require_builder_dep),
 ):
     """Delete a tool integration."""
     try:

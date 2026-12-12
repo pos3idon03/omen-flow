@@ -542,9 +542,9 @@ async def _stream_graph_events(
                         yield _sse_event({"type": "tool_result", "name": tool_name})
 
     except asyncio.CancelledError:
-        logger.info("Agent stream cancelled (client disconnected): agent_id=%s", agent_id)
+        logger.info("Agent stream cancelled: agent_id=%s", agent_id)
         yield _sse_event({"type": "terminated", "message": "Client disconnected"})
-        return
+        raise  # or a plan would go on with its next step
     except Exception as exc:
         if _is_expected_interrupt_error(exc):
             logger.info("Agent graph interrupted (guard pending): agent_id=%s", agent_id)

@@ -37,6 +37,7 @@ from app.features.settings.settings_manager import get_system_llm_config
 from app.features.workflow.llm_provider import init_chat_llm_from_db
 from app.features.workflow.prompt_builder import build_date_context
 from app.features.observability import activity_manager
+from app.utils.errors import RunStoppedError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -1197,10 +1198,32 @@ async def _record_failed_execution(
     )
 
 
+async def _record_stopped_execution(
+    run_id: str, conversation_id: str, user_id: str, workflow_name: str,
+) -> dict[str, Any]:
+    """Show a run that the user stopped to the app, as ``_record_failed_execution`` does."""
+    from app.features.workflow.run_event_stream import clear_cancellation, publish_event
+
+    await clear_cancellation(run_id)
+    await publish_event(run_id, {"type": "terminated", "message": "Run cancelled by user."})
+    await _persist_message(
+        conversation_id, "system", "Run was cancelled by user.", "execution_done",
+    )
+    await _update_conversation_status(conversation_id, user_id, "failed")
+    await activity_manager.log_event(
+        thread_id=f"deep-agent-exec-{conversation_id}",
+        workflow_name=workflow_name,
+        source="deep_agent_orchestrator",
+        event_type="workflow_terminated",
+        finished_at=datetime.now(UTC),
+    )
+    return {"status": "terminated", "detail": "Run cancelled by user."}
+
+
 async def record_interrupted_resume(
     run_id: str, conversation_id: str, user_id: str, origin: str | None, message: str,
 ) -> None:
-    """Record a resume that a worker shutdown cut off, as a failed resume is recorded."""
+    """Record a run or resume that was cut off from outside, as a failed one is recorded."""
     await _record_failed_execution(
         run_id, conversation_id, user_id, _resolve_workflow_name(origin), message,
     )
@@ -1223,11 +1246,7 @@ async def execute_plan_to_stream(
 
     Returns a result dict with status and summary.
     """
-    from app.features.workflow.run_event_stream import (
-        is_cancellation_requested,
-        clear_cancellation,
-        publish_event,
-    )
+    from app.features.workflow.run_event_stream import publish_event, run_until_stopped
 
     workflow_name = _resolve_workflow_name(origin)
     thread_id = f"deep-agent-exec-{conversation_id}"
@@ -1289,39 +1308,21 @@ async def execute_plan_to_stream(
                     if step_num < start_from_step:
                         continue
 
-                    if await is_cancellation_requested(run_id):
-                        await clear_cancellation(run_id)
-                        await publish_event(run_id, {
-                            "type": "terminated",
-                            "message": "Run cancelled by user.",
-                        })
-                        await _persist_message(
-                            conversation_id, "system",
-                            "Run was cancelled by user.",
-                            "execution_done",
-                        )
-                        await _update_conversation_status(
-                            conversation_id, user_id, "failed",
-                        )
-                        await activity_manager.log_event(
-                            thread_id=thread_id,
+                    try:
+                        meta = await run_until_stopped(run_id, _run_step_to_stream(
+                            run_id,
+                            step,
+                            accumulated_context=accumulated_context,
+                            user_id=user_id,
+                            project_name=project_name,
+                            tracer=tracer,
+                            llm=llm,
                             workflow_name=workflow_name,
-                            source="deep_agent_orchestrator",
-                            event_type="workflow_terminated",
-                            finished_at=datetime.now(UTC),
+                        ))
+                    except RunStoppedError:
+                        return await _record_stopped_execution(
+                            run_id, conversation_id, user_id, workflow_name,
                         )
-                        return {"status": "terminated", "detail": "Run cancelled by user."}
-
-                    meta = await _run_step_to_stream(
-                        run_id,
-                        step,
-                        accumulated_context=accumulated_context,
-                        user_id=user_id,
-                        project_name=project_name,
-                        tracer=tracer,
-                        llm=llm,
-                        workflow_name=workflow_name,
-                    )
 
                     raw_result = meta.get("raw_result", "(no output)")
                     summary = meta.get("summary", "")

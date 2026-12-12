@@ -8,7 +8,10 @@ from fastapi.routing import APIRoute
 from app.features.auth.context import AuthContext
 from app.features.auth.dependencies import require_admin_dep, require_builder_dep
 from app.features.workflow import workflow_executor
-from app.routes import agents, edges, exchange, nodes, operational_roles, workflows
+from app.routes import (
+    agent_access, agents, edges, exchange, nodes, operational_roles, prompts, tool_instructions, tool_playground, tools,
+    workflows,
+)
 
 ID = str(uuid.uuid4())
 BUILD = [
@@ -25,7 +28,18 @@ ROLES = [
     ("POST", f"/operational-roles/{ID}/members"), ("DELETE", f"/operational-roles/{ID}/members/{ID}"),
     ("DELETE", f"/operational-roles/members/by-user/{ID}"),
 ]
+LIBRARY = [
+    ("POST", "/tools"), ("PUT", f"/tools/{ID}"), ("POST", f"/tools/{ID}/test"), ("DELETE", f"/tools/{ID}"),
+    ("POST", f"/tools/{ID}/instructions/mcp-tools/invoke"), ("POST", f"/tools/{ID}/instructions/prettify"),
+    ("POST", f"/tools/{ID}/playground"),
+    ("POST", "/prompts"), ("PUT", f"/prompts/{ID}"), ("DELETE", f"/prompts/{ID}"),
+    ("PUT", f"/agent-access/user/{ID}"), ("POST", "/agent-access"), ("DELETE", f"/agent-access/{ID}"),
+]
 BODY = {"name": "x", "user_id": ID, "username": "u"}
+LIBRARY_BODY = {
+    **BODY, "agent_id": ID, "agents": [{"agent_id": ID}], "tool_name": "t", "raw_text": "r", "prompt": "p",
+    "description": "new",
+}
 
 
 @pytest.fixture
@@ -44,6 +58,49 @@ def stored(fake_db):
     fake_db.seed("operational_roles", {"id": ID, "name": "Finance"})
     fake_db.seed("operational_role_members", {"id": ID, "role_id": ID, "user_id": ID, "username": "u"})
     return fake_db
+
+
+@pytest.fixture
+def library(stored, monkeypatch):
+    """Tools, prompts and grants, and the calls that reach a tool or a model."""
+    stored.seed("tools", {"id": ID, "name": "Mail", "tool_type": "mcp", "url": "http://tool.example"})
+    stored.seed("prompts", {"id": ID, "name": "Polite"})
+    stored.seed("agent_access", {"id": ID, "user_id": ID, "agent_id": ID, "username": "u"})
+    stored.called = []
+
+    def record(name, answer):
+        async def call(*args, **kwargs):
+            stored.called.append(name)
+            return answer
+
+        return call
+
+    monkeypatch.setattr(tools, "test_tool_connection", record("test", {"success": True, "message": "ok"}))
+    monkeypatch.setattr(tool_instructions, "invoke_mcp_tool", record("invoke", {"success": True}))
+    monkeypatch.setattr(tool_instructions, "prettify_instructions", record("prettify", "text"))
+    monkeypatch.setattr(tool_playground, "run_playground", record(
+        "playground", {"thinking": "", "steps": [], "final_answer": "a", "success": True},
+    ))
+    return stored
+
+
+@pytest.mark.parametrize("method,path", LIBRARY)
+@pytest.mark.parametrize("role", [None, "Viewer", "Builder"])
+async def test_only_builders_change_or_run_tools_prompts_and_grants(client, library, sign_in, method, path, role):
+    sign_in(role)
+    before = repr(library.tables)
+    status = (await client.request(method, path, json=LIBRARY_BODY)).status_code
+    changed = repr(library.tables) != before or bool(library.called)
+    if role == "Builder":
+        assert status in (200, 201, 204) and changed
+    else:
+        assert status == 403 and not changed
+
+
+@pytest.mark.parametrize("path", ["/tools", "/prompts", f"/prompts/{ID}", "/agent-access", f"/agent-access/user/{ID}"])
+async def test_everyone_may_still_read_them(client, library, sign_in, path):
+    sign_in("Viewer")
+    assert (await client.get(path)).status_code == 200
 
 
 @pytest.mark.parametrize("method,path", BUILD + ROLES)
@@ -88,7 +145,10 @@ def test_no_route_of_these_files_is_forgotten():
         "planner_stream", "create_planner_conversation", "update_planner_conversation", "delete_planner_conversation",
         "save_planner_message", "chat_stream", "resume_chat_stream", "delete_chat_thread",
     }
-    for module in (workflows, nodes, edges, agents, exchange, operational_roles):
+    for module in (
+        workflows, nodes, edges, agents, exchange, operational_roles,
+        agent_access, tools, tool_instructions, tool_playground, prompts,
+    ):
         needed = require_admin_dep if module is operational_roles else require_builder_dep
         for route in module.router.routes:
             if isinstance(route, APIRoute) and route.methods & {"POST", "PUT", "PATCH", "DELETE"}:

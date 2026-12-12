@@ -6,12 +6,12 @@ import json
 import uuid
 from contextlib import aclosing, asynccontextmanager
 from datetime import UTC, datetime
-from typing import Any, AsyncIterator
+from typing import Any, AsyncContextManager, AsyncIterator, Coroutine
 
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.errors import GraphRecursionError, UnknownInterruptError
 
-from app.dal import workflow_dal
+from app.dal import approval_dal, workflow_dal
 from app.features.observability import activity_manager
 from app.features.tracing.tracing_integration import flush_traces
 from app.features.tracing.tracing_projects import get_workflow_project_name, project_scope
@@ -25,6 +25,9 @@ from app.utils.errors import (
     OUT_OF_DATE_MESSAGE,
     ApprovalOutOfDateError,
     ConversationRefusedError,
+    RunLockUnavailableError,
+    RunStoppedError,
+    ThreadBusyError,
     WorkflowExecutionError,
 )
 from app.utils.llm_content import extract_text_content
@@ -230,6 +233,11 @@ def new_thread_id() -> str:
     return f"thread_{uuid.uuid4().hex[:12]}"
 
 
+def _hold(thread_id: str) -> AsyncContextManager[thread_lock.Hold]:
+    """The thread for one run. A question of a run that is cut off gets its approval first."""
+    return thread_lock.hold(thread_id, settle=lambda: _ensure_reviewer_asked(thread_id))
+
+
 @asynccontextmanager
 async def _typed_turn(thread_id: str) -> AsyncIterator[thread_lock.Hold]:
     """One message from a person: allowed on this thread, and the only one at work there.
@@ -237,7 +245,7 @@ async def _typed_turn(thread_id: str) -> AsyncIterator[thread_lock.Hold]:
     Raises a ``ConversationRefusedError`` before anything has changed.
     """
     await pause_gate.ensure_typed_allowed(thread_id)
-    async with thread_lock.hold(thread_id) as held:
+    async with _hold(thread_id) as held:
         yield held
 
 
@@ -391,7 +399,7 @@ async def _execute_workflow(
     }
     if interrupt:
         result.update(interrupt)
-        await _dispatch_approval(
+        await thread_lock.current(thread_id).finish(lambda: _dispatch_approval(
             interrupt,
             thread_id,
             workflow_id,
@@ -399,7 +407,7 @@ async def _execute_workflow(
             workflow_name=manifest.get("name", ""),
             user_message=message,
             user_attachments=attachments,
-        )
+        ))
         await activity_manager.log_event(
             workflow_id=workflow_id,
             workflow_name=manifest.get("name", ""),
@@ -1069,72 +1077,72 @@ async def execute_from_trigger(
         event_type="trigger_started",
         started_at=started_at,
     )
-    try:
-        async with thread_lock.hold(thread_id):
+    async with _hold(thread_id):
+        try:
             node_outputs, steps, interrupt = await _run_graph(compiled, query, config)
-    except (Exception, asyncio.CancelledError):  # a cancelled run must not stay "running"
-        await activity_manager.log_event(
-            workflow_id=workflow_id,
-            workflow_name=manifest.get("name", ""),
-            thread_id=thread_id,
-            source="trigger",
-            event_type="workflow_error",
-            started_at=started_at,
-            finished_at=datetime.now(UTC),
-        )
-        raise
-    finally:
-        await _cleanup_workflow_documents(attachments, thread_id)
-        await _cleanup_ephemeral_stores(compiled, config)
+        except (Exception, asyncio.CancelledError):  # a cancelled run must not stay "running"
+            await activity_manager.log_event(
+                workflow_id=workflow_id,
+                workflow_name=manifest.get("name", ""),
+                thread_id=thread_id,
+                source="trigger",
+                event_type="workflow_error",
+                started_at=started_at,
+                finished_at=datetime.now(UTC),
+            )
+            raise
+        finally:
+            await _cleanup_workflow_documents(attachments, thread_id)
+            await _cleanup_ephemeral_stores(compiled, config)
 
-    response_text = _extract_final_response(node_outputs)
-    logger.info(
-        "Trigger execution complete: service=%s, workflow=%s, thread=%s, steps=%d",
-        trigger_service, workflow_id, thread_id, steps,
-    )
-    result: dict[str, Any] = {
-        "thread_id": thread_id,
-        "workflow_id": workflow_id,
-        "response": response_text,
-        "node_outputs": node_outputs,
-        "steps_executed": steps,
-    }
-    if interrupt:
-        result.update(interrupt)
-        result["workflow_name"] = manifest.get("name", "")
-        await _dispatch_approval(
-            interrupt,
-            thread_id,
-            workflow_id,
-            requested_by=requester_user_id,
-            workflow_name=manifest.get("name", ""),
-            user_message=message,
-            user_attachments=attachments,
+        response_text = _extract_final_response(node_outputs)
+        logger.info(
+            "Trigger execution complete: service=%s, workflow=%s, thread=%s, steps=%d",
+            trigger_service, workflow_id, thread_id, steps,
         )
-        await activity_manager.log_event(
-            workflow_id=workflow_id,
-            workflow_name=manifest.get("name", ""),
-            thread_id=thread_id,
-            source="trigger",
-            event_type="workflow_interrupted",
-            started_at=started_at,
-            finished_at=datetime.now(UTC),
-        )
-    else:
-        await activity_manager.log_event(
-            workflow_id=workflow_id,
-            workflow_name=manifest.get("name", ""),
-            thread_id=thread_id,
-            source="trigger",
-            event_type="workflow_completed",
-            started_at=started_at,
-            finished_at=datetime.now(UTC),
-        )
-        await _dispatch_memory_extraction(
-            workflow_id, thread_id, node_outputs,
-            user_message=message, tool_map=tool_map,
-        )
-    return result
+        result: dict[str, Any] = {
+            "thread_id": thread_id,
+            "workflow_id": workflow_id,
+            "response": response_text,
+            "node_outputs": node_outputs,
+            "steps_executed": steps,
+        }
+        if interrupt:
+            result.update(interrupt)
+            result["workflow_name"] = manifest.get("name", "")
+            await thread_lock.current(thread_id).finish(lambda: _dispatch_approval(
+                interrupt,
+                thread_id,
+                workflow_id,
+                requested_by=requester_user_id,
+                workflow_name=manifest.get("name", ""),
+                user_message=message,
+                user_attachments=attachments,
+            ))
+            await activity_manager.log_event(
+                workflow_id=workflow_id,
+                workflow_name=manifest.get("name", ""),
+                thread_id=thread_id,
+                source="trigger",
+                event_type="workflow_interrupted",
+                started_at=started_at,
+                finished_at=datetime.now(UTC),
+            )
+        else:
+            await activity_manager.log_event(
+                workflow_id=workflow_id,
+                workflow_name=manifest.get("name", ""),
+                thread_id=thread_id,
+                source="trigger",
+                event_type="workflow_completed",
+                started_at=started_at,
+                finished_at=datetime.now(UTC),
+            )
+            await _dispatch_memory_extraction(
+                workflow_id, thread_id, node_outputs,
+                user_message=message, tool_map=tool_map,
+            )
+        return result
 
 
 async def resume_workflow(
@@ -1200,7 +1208,7 @@ async def _resume_workflow(
     if interrupt:
         result.update(interrupt)
         result["workflow_name"] = manifest.get("name", "")
-        await _dispatch_approval(
+        await thread_lock.current(thread_id).finish(lambda: _dispatch_approval(
             interrupt,
             thread_id,
             workflow_id,
@@ -1208,7 +1216,7 @@ async def _resume_workflow(
             workflow_name=manifest.get("name", ""),
             user_message=human_input,
             user_attachments=attachments,
-        )
+        ))
         await activity_manager.log_event(
             workflow_id=workflow_id,
             workflow_name=manifest.get("name", ""),
@@ -1373,16 +1381,11 @@ async def _stream_graph(
     async def finish() -> AsyncIterator[str]:
         """Ask, or give the response: the end of a run that did not fail."""
         nonlocal eval_dispatched
-        interrupt = await _check_interrupt(compiled, config)
+        interrupt = await held.finish(lambda: _ask(
+            compiled, config, thread_id, workflow_id,
+            requested_by=requester_user_id, workflow_name=wf_meta_name, user_message=user_message,
+        ))
         if interrupt:
-            await _dispatch_approval(
-                interrupt,
-                thread_id,
-                workflow_id,
-                requested_by=requester_user_id,
-                workflow_name=wf_meta_name,
-                user_message=user_message,
-            )
             await activity_manager.log_event(
                 workflow_id=wf_meta_id,
                 workflow_name=wf_meta_name,
@@ -1616,6 +1619,18 @@ async def _stream_graph(
                 )
 
 
+def _node_output(node_name: str, node_data: Any) -> dict[str, Any]:
+    output: dict[str, Any] = {"node": node_name}
+    if isinstance(node_data, dict):
+        for msg in reversed(node_data.get("messages") or []):
+            if isinstance(msg, AIMessage) and getattr(msg, "content", None):
+                output["response"] = msg.content
+                break
+        if node_files := node_data.get("generated_files"):
+            output["generated_files"] = node_files
+    return output
+
+
 async def _run_graph(
     compiled: Any,
     query: Any,
@@ -1632,22 +1647,13 @@ async def _run_graph(
     steps = 0
     try:
         with project_scope(phoenix_project):
-            async for chunk in held.steps(
+            async with aclosing(held.steps(
                 compiled.astream(query, config=config, stream_mode="updates"),
-            ):
-                for node_name, node_data in chunk.items():
-                    steps += 1
-                    output: dict[str, Any] = {"node": node_name}
-                    if isinstance(node_data, dict):
-                        if "messages" in node_data:
-                            for msg in reversed(node_data["messages"]):
-                                if isinstance(msg, AIMessage) and getattr(msg, "content", None):
-                                    output["response"] = msg.content
-                                    break
-                        node_files = node_data.get("generated_files", [])
-                        if node_files:
-                            output["generated_files"] = node_files
-                    node_outputs.append(output)
+            )) as chunks:
+                async for chunk in chunks:
+                    for node_name, node_data in chunk.items():
+                        steps += 1
+                        node_outputs.append(_node_output(node_name, node_data))
     except GraphRecursionError:
         logger.warning(
             "Graph hit recursion limit after %d steps – returning partial outputs",
@@ -1711,24 +1717,45 @@ async def _auto_resume_from_checkpoint(
     node_outputs: list[dict[str, Any]] = []
     steps = 0
     with project_scope(phoenix_project):
-        async for chunk in held.steps(
+        async with aclosing(held.steps(
             compiled.astream(None, config=config, stream_mode="updates"),
-        ):
-            for node_name, node_data in chunk.items():
-                steps += 1
-                output: dict[str, Any] = {"node": node_name}
-                if isinstance(node_data, dict):
-                    if "messages" in node_data:
-                        for msg in reversed(node_data["messages"]):
-                            if isinstance(msg, AIMessage) and getattr(msg, "content", None):
-                                output["response"] = msg.content
-                                break
-                    node_files = node_data.get("generated_files", [])
-                    if node_files:
-                        output["generated_files"] = node_files
-                node_outputs.append(output)
+        )) as chunks:
+            async for chunk in chunks:
+                for node_name, node_data in chunk.items():
+                    steps += 1
+                    node_outputs.append(_node_output(node_name, node_data))
     logger.info("Auto-resume completed successfully after %d additional steps", steps)
     return node_outputs, steps
+
+
+_PAUSE_KEYS = (
+    "slack_channel_id", "slack_bot_id", "operational_role_id",
+    "tool_name", "tool_args", "slack_tool_args", "error_category",
+    "agent_name", "tool_display_name", "approval_metadata",
+)
+
+
+def _describe_pause(pause_id: str, value: Any) -> dict[str, Any]:
+    """A pause as the app, the approval and the caller of the run read it."""
+    if not isinstance(value, dict):
+        return {
+            "interrupted": True,
+            "interrupt_id": pause_id,
+            "interrupt_prompt": str(value),
+            "interrupt_node": "",
+        }
+    result = {
+        "interrupted": True,
+        "interrupt_id": pause_id,
+        "interrupt_prompt": value.get("prompt", ""),
+        "interrupt_node": value.get("node", ""),
+        "interrupt_type": value.get("type", "input"),
+    }
+    if "content" in value:
+        result["interrupt_content"] = value["content"]
+    result["notification_channel"] = pause_gate.channel_of(value)
+    result.update({key: value[key] for key in _PAUSE_KEYS if value.get(key)})
+    return result
 
 
 async def _check_interrupt(compiled: Any, config: dict[str, Any]) -> dict[str, Any] | None:
@@ -1740,39 +1767,7 @@ async def _check_interrupt(compiled: Any, config: dict[str, Any]) -> dict[str, A
 
         for task in state.tasks:
             if hasattr(task, "interrupts") and task.interrupts:
-                interrupt_value = task.interrupts[0].value
-                if isinstance(interrupt_value, dict):
-                    result = {
-                        "interrupted": True,
-                        "interrupt_id": task.interrupts[0].id,
-                        "interrupt_prompt": interrupt_value.get("prompt", ""),
-                        "interrupt_node": interrupt_value.get("node", ""),
-                        "interrupt_type": interrupt_value.get("type", "input"),
-                    }
-                    if "content" in interrupt_value:
-                        result["interrupt_content"] = interrupt_value["content"]
-                    result["notification_channel"] = pause_gate.channel_of(interrupt_value)
-                    _CHANNEL_KEYS = (
-                        "slack_channel_id", "slack_bot_id",
-                        "operational_role_id",
-                    )
-                    for key in _CHANNEL_KEYS:
-                        if interrupt_value.get(key):
-                            result[key] = interrupt_value[key]
-                    _EXTRA_KEYS = (
-                        "tool_name", "tool_args", "slack_tool_args", "error_category",
-                        "agent_name", "tool_display_name", "approval_metadata",
-                    )
-                    for key in _EXTRA_KEYS:
-                        if interrupt_value.get(key):
-                            result[key] = interrupt_value[key]
-                    return result
-                return {
-                    "interrupted": True,
-                    "interrupt_id": task.interrupts[0].id,
-                    "interrupt_prompt": str(interrupt_value),
-                    "interrupt_node": "",
-                }
+                return _describe_pause(task.interrupts[0].id, task.interrupts[0].value)
 
         return None  # it stopped, for example at its step limit, and asks nothing
     except Exception as exc:
@@ -1786,6 +1781,38 @@ async def _check_interrupt(compiled: Any, config: dict[str, Any]) -> dict[str, A
         else:
             logger.warning("Failed to check interrupt state: %s", exc)
         return None
+
+
+async def _ask(
+    compiled: Any, config: dict[str, Any], thread_id: str, workflow_id: str,
+    *, requested_by: str | None, workflow_name: str, user_message: str,
+) -> dict[str, Any] | None:
+    """The question a run ended with, with its approval stored. None when it asks nothing."""
+    interrupt = await _check_interrupt(compiled, config)
+    if interrupt:
+        await _dispatch_approval(
+            interrupt, thread_id, workflow_id,
+            requested_by=requested_by, workflow_name=workflow_name, user_message=user_message,
+        )
+    return interrupt
+
+
+async def _question_left(
+    compiled: Any, config: dict[str, Any], thread_id: str,
+) -> dict[str, Any] | None:
+    """The question a run that was cut off had already asked, with its approval stored.
+
+    Never raises: the run must still end as cancelled. ``_ensure_reviewer_asked``
+    is tried again when the thread is next used.
+    """
+    try:
+        await _ensure_reviewer_asked(thread_id)
+        interrupt = await _check_interrupt(compiled, config)
+        pause = await pause_gate.find_waiting_pause(thread_id, interrupt) if interrupt else None
+    except Exception as exc:
+        logger.error("Question not checked: thread=%s error=%s", thread_id, type(exc).__name__)
+        return None
+    return interrupt if pause and not pause.answered else None
 
 
 async def _dispatch_approval(
@@ -1897,13 +1924,42 @@ async def execute_workflow_to_stream(
 
     Called by the arq worker so the graph runs independently of any HTTP
     connection.  The frontend subscribes to the stream for real-time updates.
-    The message counts as in ``execute_workflow``.
+    The message counts as in ``execute_workflow``. Stop ends it at any moment.
     """
     thread_id = thread_id or new_thread_id()
-    async with _typed_turn(thread_id):
-        return await _execute_workflow_to_stream(
-            run_id, workflow_id, message, thread_id, attachments, requester_user_id,
-        )
+
+    async def run() -> dict[str, Any]:
+        async with _typed_turn(thread_id):
+            return await _execute_workflow_to_stream(
+                run_id, workflow_id, message, thread_id, attachments, requester_user_id,
+            )
+
+    return await _until_stopped(run_id, thread_id, run())
+
+
+async def _until_stopped(
+    run_id: str, thread_id: str, run: Coroutine[Any, Any, dict[str, Any]],
+) -> dict[str, Any]:
+    """The result of ``run``, which the user can stop."""
+    from app.features.workflow.run_event_stream import (
+        clear_cancellation,
+        publish_event,
+        run_until_stopped,
+        set_run_ttl,
+        terminal_status,
+    )
+
+    try:
+        return await run_until_stopped(run_id, run)
+    except RunStoppedError:
+        await clear_cancellation(run_id)
+        # A question that was already asked stays, and the app was told about it.
+        status = await terminal_status(run_id)
+        if status is None:
+            status = "terminated"
+            await publish_event(run_id, {"type": "terminated", "thread_id": thread_id})
+            await set_run_ttl(run_id)
+        return {"status": status, "thread_id": thread_id}
 
 
 async def _execute_workflow_to_stream(
@@ -1914,7 +1970,7 @@ async def _execute_workflow_to_stream(
     attachments: list[dict[str, Any]] | None,
     requester_user_id: str | None,
 ) -> dict[str, Any]:
-    from app.features.workflow.run_event_stream import publish_event
+    from app.features.workflow.run_event_stream import mark_begun, publish_event
 
     attachments = await _ensure_attachments_processed(
         attachments, workflow_id,
@@ -1958,6 +2014,7 @@ async def _execute_workflow_to_stream(
         started_at=started_at,
     )
 
+    await mark_begun(run_id, thread_id)
     return await _run_graph_to_stream(
         run_id, compiled, query, config, thread_id, workflow_id,
         started_at=started_at,
@@ -1984,12 +2041,16 @@ async def resume_workflow_to_stream(
     ``ApprovalOutOfDateError`` is raised, and nothing runs, when that has ended.
     Without it the answer was typed, and counts as in ``resume_workflow``.
     """
-    turn = thread_lock.hold(thread_id) if approval_id else _typed_turn(thread_id)
-    async with turn:
-        return await _resume_workflow_to_stream(
-            run_id, workflow_id, thread_id, human_input, attachments, requester_user_id,
-            approval_id, interrupt_id,
-        )
+    turn = _hold(thread_id) if approval_id else _typed_turn(thread_id)
+
+    async def run() -> dict[str, Any]:
+        async with turn:
+            return await _resume_workflow_to_stream(
+                run_id, workflow_id, thread_id, human_input, attachments, requester_user_id,
+                approval_id, interrupt_id,
+            )
+
+    return await _until_stopped(run_id, thread_id, run())
 
 
 async def _resume_workflow_to_stream(
@@ -2048,34 +2109,82 @@ async def ask_reviewer_again(approval_id: str) -> None:
     Only a reviewer can continue such a run. Not when the graph has kept the
     first answer: a second could not change it, and anyone may repeat the step.
     """
-    from app.dal import approval_dal
-    from app.features.approvals import approval_resume
-
     try:
         approval = await approval_dal.get_approval(approval_id)
-        if not approval:
-            return
-        pause = await pause_gate.find_waiting_pause(approval["thread_id"], approval["interrupt_data"])
-        if pause is None or pause.answered:
-            return
-        # The new answer counts, so the old one must not be queued again some day.
-        await approval_resume.give_up(approval)
-        original = (approval.get("metadata") or {}).get("original_input") or {}
-        await _dispatch_approval(
-            approval["interrupt_data"], approval["thread_id"], approval["workflow_id"],
-            requested_by=approval.get("requested_by"),
-            workflow_name=approval.get("workflow_name") or "",
-            user_message=original.get("query") or "",
-            user_attachments=original.get("attachments"),
-        )
+        if approval:
+            async with thread_lock.hold(approval["thread_id"]):
+                await _ask_again(approval)
+    except ThreadBusyError:
+        logger.info("Reviewer not asked again, the thread has a new run: approval=%s", approval_id)
     except Exception as exc:
         logger.error("Reviewer not asked again: approval=%s error=%s", approval_id, type(exc).__name__)
+
+
+async def _ask_again(approval: dict[str, Any]) -> None:
+    from app.features.approvals import approval_resume
+
+    pause = await pause_gate.find_waiting_pause(approval["thread_id"], approval["interrupt_data"])
+    if pause is None or pause.answered:
+        return
+    # The new answer counts, so the old one must not be queued again some day.
+    await approval_resume.give_up(approval)
+    original = (approval.get("metadata") or {}).get("original_input") or {}
+    await _dispatch_approval(
+        {**approval["interrupt_data"], "interrupt_id": pause.id},  # old ones have no id
+        approval["thread_id"], approval["workflow_id"],
+        requested_by=approval.get("requested_by"),
+        workflow_name=approval.get("workflow_name") or "",
+        user_message=original.get("query") or "",
+        user_attachments=original.get("attachments"),
+    )
+
+
+async def repair_question(thread_id: str) -> None:
+    """``_ensure_reviewer_asked`` for a thread without a run. Never raises."""
+    try:
+        async with thread_lock.hold(thread_id):
+            await _ensure_reviewer_asked(thread_id)
+    except (ThreadBusyError, RunLockUnavailableError):
+        logger.info("Question not checked, the thread is not free: thread=%s", thread_id)
+    except Exception as exc:
+        logger.error("Question not checked: thread=%s error=%s", thread_id, type(exc).__name__)
+
+
+async def _ensure_reviewer_asked(thread_id: str) -> None:
+    """Give a question for a reviewer its approval when a run was cut off before it could.
+
+    Only for the holder of the thread: a run at work may be about to store the
+    approval, or to use the answer. Nothing happens while an approval is open.
+    """
+    from app.features.approvals import approval_resume
+
+    paused = await pause_gate.reviewer_question(thread_id)
+    if paused is None or not paused.state.get("workflow_id"):
+        return  # nothing is asked, or it is an agent's own chat, which has no approvals
+    state = paused.state
+    shown = [
+        row for row in await approval_dal.list_for_thread(state["workflow_id"], thread_id)
+        if any(pause_gate.shows(row.get("interrupt_data") or {}, pause) for pause in paused.pauses)
+    ]
+    if any(approval_resume.is_open(row) for row in shown):
+        return
+    logger.warning("A question had no open approval, asking the reviewer: thread=%s", thread_id)
+    if shown:
+        await _ask_again(shown[-1])
+        return
+    request = next((m for m in reversed(state.get("messages") or []) if isinstance(m, HumanMessage)), None)
+    await _dispatch_approval(
+        _describe_pause(paused.pauses[0].id, paused.pauses[0].value), thread_id, state["workflow_id"],
+        requested_by=state.get("requester_user_id") or None,
+        workflow_name=state.get("workflow_name") or "",
+        user_message=extract_text_content(request.content) if request else "",
+    )
 
 
 async def record_interrupted_resume(
     run_id: str, workflow_id: str, thread_id: str, message: str,
 ) -> None:
-    """Record a resume that a worker shutdown cut off, as a failed resume is recorded."""
+    """Record a run or resume that a worker shutdown cut off, as a failed one is recorded."""
     from app.features.workflow.run_event_stream import publish_event
 
     workflow_name = ""
@@ -2110,12 +2219,12 @@ async def _run_graph_to_stream(
 ) -> dict[str, Any]:
     """Graph loop that publishes events to a Redis Stream instead of yielding SSE.
 
-    ``note`` and the release of the thread are as in ``_stream_graph``.
+    ``note`` and the release of the thread are as in ``_stream_graph``. A
+    cancelled run tells the app only about a question it had already asked: the
+    caller knows whether the user stopped it or the worker will try it again.
     """
     from app.features.workflow.run_event_stream import (
         publish_event,
-        is_cancellation_requested,
-        clear_cancellation,
         set_run_ttl,
     )
 
@@ -2124,114 +2233,107 @@ async def _run_graph_to_stream(
     all_generated_files: list[dict[str, Any]] = []
     trace_id: str | None = None
     held = thread_lock.current(thread_id)
+    wf_meta_id = str(config.get("metadata", {}).get("workflow_id", workflow_id))
+    wf_meta_name = str(config.get("metadata", {}).get("workflow_name", ""))
+
+    async def tell_question(interrupt: dict[str, Any]) -> dict[str, Any]:
+        await activity_manager.log_event(
+            workflow_id=wf_meta_id,
+            workflow_name=wf_meta_name,
+            thread_id=thread_id,
+            source="workflow",
+            event_type="workflow_interrupted",
+            started_at=started_at,
+            finished_at=datetime.now(UTC),
+        )
+        await held.release()
+        await publish_event(run_id, {
+            "type": "interrupt",
+            "thread_id": thread_id,
+            "workflow_id": workflow_id,
+            **interrupt,
+        })
+        return {"status": "interrupted", "thread_id": thread_id, **interrupt}
+
     if note:
         await publish_event(run_id, {"type": "chunk", "node": "__system__", "content": note})
     try:
         with project_scope(phoenix_project):
             trace_id = _get_current_trace_id()
             try:
-                async for chunk in held.steps(
+                async with aclosing(held.steps(
                     compiled.astream(query, config=config, stream_mode="updates"),
-                ):
-                    # A run that has just asked is over: there is nothing to stop, and
-                    # the question still needs its approval.
-                    if "__interrupt__" not in chunk and await is_cancellation_requested(run_id):
-                        await clear_cancellation(run_id)
-                        raise asyncio.CancelledError()
+                )) as chunks:
+                    async for chunk in chunks:
+                        for node_name, node_data in chunk.items():
+                            ai_content = None
+                            if isinstance(node_data, dict) and "messages" in node_data:
+                                msgs = node_data["messages"]
 
-                    for node_name, node_data in chunk.items():
-                        ai_content = None
-                        if isinstance(node_data, dict) and "messages" in node_data:
-                            msgs = node_data["messages"]
+                                final_ai_idx = None
+                                for i in range(len(msgs) - 1, -1, -1):
+                                    if isinstance(msgs[i], AIMessage) and getattr(msgs[i], "content", None):
+                                        if not bool(getattr(msgs[i], "tool_calls", None)):
+                                            final_ai_idx = i
+                                            raw_content = extract_text_content(msgs[i].content)
+                                            raw_content = raw_content.strip().strip("\u200b").strip() or None
+                                            ai_content = raw_content
+                                        break
 
-                            final_ai_idx = None
-                            for i in range(len(msgs) - 1, -1, -1):
-                                if isinstance(msgs[i], AIMessage) and getattr(msgs[i], "content", None):
-                                    if not bool(getattr(msgs[i], "tool_calls", None)):
-                                        final_ai_idx = i
-                                        raw_content = extract_text_content(msgs[i].content)
-                                        raw_content = raw_content.strip().strip("\u200b").strip() or None
-                                        ai_content = raw_content
-                                    break
+                                for i, msg in enumerate(msgs):
+                                    if not isinstance(msg, AIMessage):
+                                        continue
+                                    if i == final_ai_idx:
+                                        continue
+                                    msg_content = getattr(msg, "content", None)
+                                    has_tools = bool(getattr(msg, "tool_calls", None))
+                                    if msg_content:
+                                        thinking_text = extract_text_content(msg_content)
+                                        if thinking_text:
+                                            await publish_event(run_id, {"type": "thinking", "node": node_name, "content": thinking_text})
+                                    if has_tools:
+                                        for tc in msg.tool_calls:
+                                            tc_name = tc.get("name", "") if isinstance(tc, dict) else getattr(tc, "name", "")
+                                            if tc_name:
+                                                await publish_event(run_id, {"type": "tool_call", "node": node_name, "name": tc_name})
 
-                            for i, msg in enumerate(msgs):
-                                if not isinstance(msg, AIMessage):
-                                    continue
-                                if i == final_ai_idx:
-                                    continue
-                                msg_content = getattr(msg, "content", None)
-                                has_tools = bool(getattr(msg, "tool_calls", None))
-                                if msg_content:
-                                    thinking_text = extract_text_content(msg_content)
-                                    if thinking_text:
-                                        await publish_event(run_id, {"type": "thinking", "node": node_name, "content": thinking_text})
-                                if has_tools:
-                                    for tc in msg.tool_calls:
-                                        tc_name = tc.get("name", "") if isinstance(tc, dict) else getattr(tc, "name", "")
-                                        if tc_name:
-                                            await publish_event(run_id, {"type": "tool_call", "node": node_name, "name": tc_name})
-
-                        node_files = (
-                            node_data.get("generated_files", [])
-                            if isinstance(node_data, dict) else []
-                        )
-                        all_generated_files.extend(node_files)
-                        node_outputs.append({"node": node_name, **({"response": ai_content} if ai_content else {})})
-                        await activity_manager.log_event(
-                            workflow_id=str(config.get("metadata", {}).get("workflow_id", workflow_id)),
-                            workflow_name=str(config.get("metadata", {}).get("workflow_name", "")),
-                            thread_id=thread_id,
-                            source="workflow",
-                            event_type="stream_chunk",
-                            node_name=node_name,
-                            node_type="stream",
-                        )
-                        await publish_event(run_id, {
-                            "type": "chunk",
-                            "node": node_name,
-                            **({"content": ai_content} if ai_content else {}),
-                        })
-            except asyncio.CancelledError:
-                raise
+                            node_files = (
+                                node_data.get("generated_files", [])
+                                if isinstance(node_data, dict) else []
+                            )
+                            all_generated_files.extend(node_files)
+                            node_outputs.append({"node": node_name, **({"response": ai_content} if ai_content else {})})
+                            await activity_manager.log_event(
+                                workflow_id=wf_meta_id,
+                                workflow_name=wf_meta_name,
+                                thread_id=thread_id,
+                                source="workflow",
+                                event_type="stream_chunk",
+                                node_name=node_name,
+                                node_type="stream",
+                            )
+                            await publish_event(run_id, {
+                                "type": "chunk",
+                                "node": node_name,
+                                **({"content": ai_content} if ai_content else {}),
+                            })
             except Exception as exc:
                 if not _is_expected_interrupt_error(exc):
                     raise
                 logger.info("Graph emitted interrupt during queue streaming for thread %s", thread_id)
 
-        interrupt = await _check_interrupt(compiled, config)
+        interrupt = await held.finish(lambda: _ask(
+            compiled, config, thread_id, workflow_id,
+            requested_by=requester_user_id, workflow_name=wf_meta_name, user_message=user_message,
+        ))
         if interrupt:
-            _queue_wf_name = str(config.get("metadata", {}).get("workflow_name", ""))
-            await _dispatch_approval(
-                interrupt,
-                thread_id,
-                workflow_id,
-                requested_by=requester_user_id,
-                workflow_name=_queue_wf_name,
-                user_message=user_message,
-            )
-            await activity_manager.log_event(
-                workflow_id=str(config.get("metadata", {}).get("workflow_id", workflow_id)),
-                workflow_name=_queue_wf_name,
-                thread_id=thread_id,
-                source="workflow",
-                event_type="workflow_interrupted",
-                started_at=started_at,
-                finished_at=datetime.now(UTC),
-            )
-            await held.release()
-            await publish_event(run_id, {
-                "type": "interrupt",
-                "thread_id": thread_id,
-                "workflow_id": workflow_id,
-                **interrupt,
-            })
-            return {"status": "interrupted", "thread_id": thread_id, **interrupt}
+            return await tell_question(interrupt)
         else:
             final_response = _extract_final_response(node_outputs)
             path_taken = [n["node"] for n in node_outputs if n.get("node")]
             await activity_manager.log_event(
-                workflow_id=str(config.get("metadata", {}).get("workflow_id", workflow_id)),
-                workflow_name=str(config.get("metadata", {}).get("workflow_name", "")),
+                workflow_id=wf_meta_id,
+                workflow_name=wf_meta_name,
                 thread_id=thread_id,
                 source="workflow",
                 event_type="workflow_completed",
@@ -2248,13 +2350,12 @@ async def _run_graph_to_stream(
                 done_event["attachments"] = all_generated_files
             await held.release()
             await publish_event(run_id, done_event)
-            wf_name = str(config.get("metadata", {}).get("workflow_name", ""))
             flush_traces()
             await _dispatch_evaluation(
                 thread_id, workflow_id, trace_id, node_outputs,
                 user_message=user_message,
                 final_response=final_response,
-                workflow_name=wf_name,
+                workflow_name=wf_meta_name,
                 phoenix_project=phoenix_project,
             )
             await _dispatch_memory_extraction(
@@ -2264,19 +2365,20 @@ async def _run_graph_to_stream(
             return {"status": "completed", "thread_id": thread_id, "response": final_response}
 
     except asyncio.CancelledError:
-        await activity_manager.log_event(
-            workflow_id=str(config.get("metadata", {}).get("workflow_id", workflow_id)),
-            workflow_name=str(config.get("metadata", {}).get("workflow_name", "")),
-            thread_id=thread_id,
-            source="workflow",
-            event_type="workflow_terminated",
-            started_at=started_at,
-            finished_at=datetime.now(UTC),
-        )
-        await held.release()
-        await publish_event(run_id, {"type": "terminated", "thread_id": thread_id})
-        await set_run_ttl(run_id)
-        return {"status": "terminated", "thread_id": thread_id}
+        question = await held.finish(lambda: _question_left(compiled, config, thread_id))
+        if question:
+            await tell_question(question)
+        else:
+            await activity_manager.log_event(
+                workflow_id=wf_meta_id,
+                workflow_name=wf_meta_name,
+                thread_id=thread_id,
+                source="workflow",
+                event_type="workflow_terminated",
+                started_at=started_at,
+                finished_at=datetime.now(UTC),
+            )
+        raise
 
     except UnknownInterruptError:
         raise ApprovalOutOfDateError() from None
@@ -2284,8 +2386,8 @@ async def _run_graph_to_stream(
     except Exception as exc:
         logger.error("Unhandled error in _run_graph_to_stream: %s", exc, exc_info=True)
         await activity_manager.log_event(
-            workflow_id=str(config.get("metadata", {}).get("workflow_id", workflow_id)),
-            workflow_name=str(config.get("metadata", {}).get("workflow_name", "")),
+            workflow_id=wf_meta_id,
+            workflow_name=wf_meta_name,
             thread_id=thread_id,
             source="workflow",
             event_type="workflow_error",

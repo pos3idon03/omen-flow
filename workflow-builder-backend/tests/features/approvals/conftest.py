@@ -26,7 +26,7 @@ class Run:
         self.ran: list[str] = []
         self.fail_once = False
         self.fail_early = False  # fail once before the question is reached
-        self.before: dict = {}  # step name -> coroutine function awaited when the step begins
+        self.before: dict = {}  # step name -> coroutine function awaited when the step begins; "act": once the answer is taken
         self.texts: list[str] = []  # the last message each agent step saw
         self.compiled = self._compile()
         self.thread_id = "t-1"
@@ -57,6 +57,8 @@ class Run:
                 return {"actions": ["end"]}
             if result is None:
                 return {"actions": ["end"]}
+            if "act" in self.before:
+                await self.before["act"]()
             if self.fail_once:
                 self.fail_once = False
                 raise RuntimeError("purple elephant")

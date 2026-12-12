@@ -62,6 +62,14 @@ class Continuation:
     note: str = ""  # for the sender, when the text was not used
 
 
+@dataclass(frozen=True)
+class ReviewerQuestion:
+    """What a thread asks its reviewers, and the state of the run that asks."""
+
+    pauses: list[WaitingPause]
+    state: dict[str, Any]
+
+
 def channel_of(value: Any) -> str:
     """Where a pause asks. One that does not say goes to the approvals page."""
     channel = value.get("notification_channel") if isinstance(value, dict) else None
@@ -117,11 +125,18 @@ async def _has_answer(checkpointer: Any, saved: Any, pause_id: str) -> bool:
     return bool(answered)
 
 
-async def waiting_pauses(checkpointer: Any, thread_id: str) -> dict[str, WaitingPause]:
-    """The pauses the thread waits at, by id."""
-    saved = await checkpointer.aget_tuple(
+async def _saved(checkpointer: Any, thread_id: str) -> Any:
+    return await checkpointer.aget_tuple(
         {"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}},
     )
+
+
+async def waiting_pauses(checkpointer: Any, thread_id: str) -> dict[str, WaitingPause]:
+    """The pauses the thread waits at, by id."""
+    return await _pauses_in(checkpointer, await _saved(checkpointer, thread_id))
+
+
+async def _pauses_in(checkpointer: Any, saved: Any) -> dict[str, WaitingPause]:
     if saved is None:
         return {}
     return {
@@ -148,9 +163,14 @@ async def _pauses_of(thread_id: str | None) -> list[WaitingPause] | None:
 async def ensure_typed_allowed(thread_id: str | None) -> None:
     """Refuse early, before files are processed or a job is queued.
 
-    ``typed_answer`` decides again when the run continues.
+    ``typed_answer`` decides again when the run continues. A reviewer who was
+    never asked, because the run was cut off, is asked now.
     """
+    from app.features.workflow import workflow_executor
+
     pauses = await _pauses_of(thread_id)
+    if pauses and any(_needs_reviewer(pause) for pause in pauses):
+        await workflow_executor.repair_question(thread_id)
     if pauses and all(_needs_reviewer(pause) for pause in pauses):
         raise ReviewerRequiredError()
 
@@ -218,25 +238,34 @@ _SHOWN = {
 }
 
 
-async def find_waiting_pause(thread_id: str, asked: dict[str, Any]) -> WaitingPause | None:
-    """The pause that ``asked`` (an approval's interrupt data) was made for.
+def shows(asked: dict[str, Any], pause: WaitingPause) -> bool:
+    """Whether ``asked`` (an approval's interrupt data) was made for this pause.
 
-    None when the run no longer waits there. Data from before ids were recorded
-    matches only a pause that shows exactly the same.
+    Data from before ids were recorded matches a pause that shows exactly the same.
     """
+    if recorded := asked.get("interrupt_id"):
+        return recorded == pause.id
+    return isinstance(pause.value, dict) and all(
+        (asked.get(stored) or None) == (pause.value.get(given) or None)
+        for stored, given in _SHOWN.items()
+    )
+
+
+async def reviewer_question(thread_id: str) -> ReviewerQuestion | None:
+    """What the thread asks its reviewers. None when it waits for none of them."""
+    checkpointer = await get_async_postgres_saver()
+    saved = await _saved(checkpointer, thread_id) if checkpointer else None
+    pauses = [p for p in (await _pauses_in(checkpointer, saved)).values() if _needs_reviewer(p)]
+    return ReviewerQuestion(pauses, saved.checkpoint["channel_values"]) if pauses else None
+
+
+async def find_waiting_pause(thread_id: str, asked: dict[str, Any]) -> WaitingPause | None:
+    """The pause that ``asked`` was made for (see ``shows``). None when the run no longer waits there."""
     checkpointer = await get_async_postgres_saver()
     if checkpointer is None:
         raise RuntimeError("no checkpointer")
     pauses = await waiting_pauses(checkpointer, thread_id)
-    if recorded := asked.get("interrupt_id"):
-        return pauses.get(recorded)
-    for pause in pauses.values():
-        if isinstance(pause.value, dict) and all(
-            (asked.get(stored) or None) == (pause.value.get(given) or None)
-            for stored, given in _SHOWN.items()
-        ):
-            return pause
-    return None
+    return next((pause for pause in pauses.values() if shows(asked, pause)), None)
 
 
 # ---------------------------------------------------------------------------

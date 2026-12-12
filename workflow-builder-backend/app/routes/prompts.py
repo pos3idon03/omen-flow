@@ -12,7 +12,8 @@ from app.dtos.prompt_dto import (
     PromptResponse,
     PromptListResponse,
 )
-from app.features.auth import AuthContext, get_auth_context
+from app.features.auth import AuthContext
+from app.features.auth.dependencies import require_builder_dep
 from app.features.versioning import version_service
 from app.utils.errors import WorkflowBuilderError, PromptNotFoundError
 from app.utils.logger import get_logger
@@ -24,7 +25,7 @@ router = APIRouter()
 @router.post("", response_model=PromptResponse, status_code=201)
 async def create_prompt(
     request: CreatePromptRequest,
-    ctx: AuthContext = Depends(get_auth_context),
+    ctx: AuthContext = Depends(require_builder_dep),
 ):
     """Create a new prompt template."""
     try:
@@ -70,7 +71,7 @@ async def get_prompt(prompt_id: str):
 async def update_prompt(
     prompt_id: str,
     request: UpdatePromptRequest,
-    ctx: AuthContext = Depends(get_auth_context),
+    ctx: AuthContext = Depends(require_builder_dep),
 ):
     """Update a prompt template's content or metadata."""
     try:
@@ -90,7 +91,7 @@ async def update_prompt(
 @router.delete("/{prompt_id}", status_code=204)
 async def delete_prompt(
     prompt_id: str,
-    ctx: AuthContext = Depends(get_auth_context),
+    ctx: AuthContext = Depends(require_builder_dep),
 ):
     """Delete a prompt template."""
     try:

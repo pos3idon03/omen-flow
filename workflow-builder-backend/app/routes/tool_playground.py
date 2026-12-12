@@ -7,7 +7,7 @@ from app.dtos.tool_playground_dto import (
     PlaygroundResponse,
     PlaygroundStep,
 )
-from app.features.auth import AuthContext, get_auth_context
+from app.features.auth.dependencies import require_builder_dep
 from app.features.tools.tool_playground import run_playground
 from app.utils.errors import ToolNotFoundError, WorkflowBuilderError
 from app.utils.logger import get_logger
@@ -19,11 +19,11 @@ router = APIRouter()
 @router.post(
     "/{tool_id}/playground",
     response_model=PlaygroundResponse,
+    dependencies=[Depends(require_builder_dep)],
 )
 async def playground_endpoint(
     tool_id: str,
     request: PlaygroundRequest,
-    ctx: AuthContext = Depends(get_auth_context),
 ):
     """Run a playground session: LLM plans and executes MCP tool calls."""
     try:

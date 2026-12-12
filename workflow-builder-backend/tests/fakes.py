@@ -407,6 +407,9 @@ class FakeRedis:
         entries.append((entry_id, dict(fields)))
         return entry_id
 
+    async def xrevrange(self, key: str, count: int | None = None) -> list[tuple[str, dict[str, str]]]:
+        return self.streams.get(key, [])[::-1][:count]
+
     async def zadd(self, key: str, mapping: dict[str, float]) -> int:
         self._purge(key)
         zset = self.zsets.setdefault(key, {})

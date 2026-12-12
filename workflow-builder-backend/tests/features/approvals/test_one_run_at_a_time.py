@@ -278,3 +278,111 @@ async def test_an_agent_chat_holds_the_thread_too(run, fake_db, store, monkeypat
     gate.go.set()
     await first
     assert KEY not in store.store
+
+
+# -- a Redis that does not answer ---------------------------------------------------------------------------------------
+
+async def silent(*args, **kwargs):
+    """A connection that stays open and never answers, as with a paused Redis."""
+    await asyncio.Event().wait()
+
+
+@pytest.fixture
+def impatient(monkeypatch):
+    monkeypatch.setattr(thread_lock, "CALL_SECONDS", 0.05, raising=False)
+
+
+async def test_a_silent_redis_stops_the_run_before_its_hold_ends(run, store, monkeypatch, impatient):
+    monkeypatch.setattr(thread_lock, "RENEW_SECONDS", 0.05)
+    monkeypatch.setattr(thread_lock, "HOLD_SECONDS", 0.6)
+    run.plan, run.before["boss"] = [SEND], Gate()
+    first = asyncio.create_task(type_execute("go"))
+    await reached(run.before["boss"])
+    with monkeypatch.context() as m:
+        m.setattr(store, "get", silent)  # every script of the lock reads the key first
+        done, _ = await asyncio.wait({first}, timeout=2)
+        assert done, "it went on"
+    assert store.expiry[KEY] > time.time(), "the hold had ended before the run did"
+    assert RunLockLostError().message in str(first.exception())
+    run.before["boss"].go.set()
+    await asyncio.sleep(0.02)
+    assert not (await run.state()).interrupts and run.ran == []
+
+
+def test_the_real_times_leave_room_to_stop():
+    """The last renewal that may fail, and its wait, end well before the hold does."""
+    assert thread_lock.CALL_SECONDS <= 5
+    assert thread_lock.HOLD_SECONDS >= 2 * (thread_lock.RENEW_SECONDS + thread_lock.CALL_SECONDS) + 10
+
+
+async def test_a_silent_redis_does_not_keep_a_finished_run(run, store, monkeypatch, impatient):
+    async with asyncio.timeout(1):
+        async with thread_lock.hold("t-1"):
+            monkeypatch.setattr(store, "get", silent)
+    monkeypatch.undo()
+    assert thread_lock._held == {}
+
+
+async def test_a_silent_redis_refuses_a_new_run(store, monkeypatch, impatient):
+    monkeypatch.setattr(store, "set", silent)
+    monkeypatch.setattr(store, "exists", silent)
+    async with asyncio.timeout(1):
+        with pytest.raises(RunLockUnavailableError):
+            async with thread_lock.hold("t-1"):
+                raise AssertionError("it ran")
+        with pytest.raises(RunLockUnavailableError):
+            await thread_lock.ensure_free("t-1")
+
+
+@pytest.mark.parametrize("how", ["cancelled", "no answer"])
+async def test_an_unfinished_take_leaves_no_key(store, monkeypatch, impatient, how):
+    """Redis stored the key, but this process never learned it."""
+    real, stored = store.set, asyncio.Event()
+
+    async def slow(*args, **kwargs):
+        await real(*args, **kwargs)
+        stored.set()
+        await asyncio.Event().wait() if how == "no answer" else await asyncio.sleep(0.02)
+        return True
+
+    monkeypatch.setattr(store, "set", slow)
+
+    async def take():
+        async with thread_lock.hold("t-1"):
+            raise AssertionError("it ran")
+
+    task = asyncio.create_task(take())
+    await asyncio.wait_for(stored.wait(), 1)
+    assert KEY in store.store
+    if how == "cancelled":
+        task.cancel()
+    await asyncio.wait({task}, timeout=1)
+    await asyncio.sleep(0.05)
+    assert task.done() and KEY not in store.store and thread_lock._held == {}
+
+
+async def test_losing_the_thread_stops_steps_while_an_event_is_being_sent(store, monkeypatch):
+    """Other steps of the graph work on while the caller is busy with the last event."""
+    monkeypatch.setattr(thread_lock, "RENEW_SECONDS", 0.01)
+    ended, sending, busy = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def graph():
+        try:
+            yield 1
+            yield 2
+        finally:
+            ended.set()
+
+    async def caller():
+        async with thread_lock.hold("t-1") as held:
+            async for _ in held.steps(graph()):
+                sending.set()
+                await busy.wait()
+
+    task = asyncio.create_task(caller())
+    await asyncio.wait_for(sending.wait(), 1)
+    other_process(store)
+    await asyncio.wait_for(ended.wait(), 1)
+    busy.set()
+    with pytest.raises(RunLockLostError):
+        await task

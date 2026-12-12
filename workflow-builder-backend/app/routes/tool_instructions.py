@@ -1,6 +1,6 @@
 """Endpoints for the Tool Instructions Creator page."""
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
 from app.dtos.tool_instruction_dto import (
     InvokeMcpToolRequest,
@@ -11,6 +11,7 @@ from app.dtos.tool_instruction_dto import (
     PrettifyResponse,
     ToolSchemaResponse,
 )
+from app.features.auth.dependencies import require_builder_dep
 from app.features.tools.tool_instructions import (
     get_tool_schema,
     invoke_mcp_tool,
@@ -68,6 +69,7 @@ async def get_schema_endpoint(tool_id: str, tool_name: str):
 @router.post(
     "/{tool_id}/instructions/mcp-tools/invoke",
     response_model=InvokeMcpToolResponse,
+    dependencies=[Depends(require_builder_dep)],
 )
 async def invoke_tool_endpoint(tool_id: str, request: InvokeMcpToolRequest):
     """Invoke a specific tool on the MCP server."""
@@ -88,6 +90,7 @@ async def invoke_tool_endpoint(tool_id: str, request: InvokeMcpToolRequest):
 @router.post(
     "/{tool_id}/instructions/prettify",
     response_model=PrettifyResponse,
+    dependencies=[Depends(require_builder_dep)],
 )
 async def prettify_endpoint(tool_id: str, request: PrettifyRequest):
     """Use an LLM to reformat raw notes into a structured skill document."""

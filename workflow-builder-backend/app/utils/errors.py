@@ -179,3 +179,7 @@ class BackpressureError(WorkflowBuilderError):
             "Service overloaded — trigger queue is full, try again later",
             status_code=503,
         )
+
+
+class RunStoppedError(Exception):
+    """The user stopped a run. The run itself has ended when this is raised."""
