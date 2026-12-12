@@ -4,7 +4,7 @@ from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
-from app.features.workflow.agent_text import is_note
+from app.features.workflow.agent_text import is_note, since_request
 from app.graph.nodes.node_utils import filter_agent_messages, fallback_last_ai_content
 from app.graph.state import WorkflowState
 from app.utils.agent_summary import format_agent_feedback_block
@@ -124,8 +124,9 @@ def build_supervisor_context(state: WorkflowState) -> list:
 def try_single_agent_passthrough(
     state: WorkflowState,
 ) -> tuple[str, AIMessage | None] | None:
-    """Return the sole agent's output when exactly one agent contributed.
+    """Return the sole agent's output when exactly one agent contributed to this request.
 
+    A question to the user and an answer of the writer are no contribution.
     Avoids a redundant synthesis LLM call for single-agent workflows.
     Returns ``None`` when zero or multiple agents contributed, when the only
     message is a note of the app, **or** when
@@ -133,12 +134,13 @@ def try_single_agent_passthrough(
     that synthesis is needed to condense the response.
     """
     filtered = strip_failed_attempt_messages(
-        filter_agent_messages(list(state.get("messages", [])), cap=0),
+        filter_agent_messages(since_request(list(state.get("messages", []))), cap=0),
     )
     agent_msgs = [
         msg
         for msg in filtered
-        if isinstance(msg, AIMessage) and msg.additional_kwargs.get("agent")
+        if isinstance(msg, AIMessage) and msg.additional_kwargs.get("agent") != "_final_response"
+        and msg.additional_kwargs.get("node_type") != "clarification"
     ]
     if len(agent_msgs) != 1 or is_note(agent_msgs[0]):
         return None
