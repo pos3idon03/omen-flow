@@ -597,7 +597,7 @@ services:
     container_name: arq-ui
     profiles: [monitoring, all]
     ports:
-      - "8070:8000"
+      - "127.0.0.1:8070:8000"
     environment:
       - REDIS_HOST=redis
       - REDIS_PORT=6379
