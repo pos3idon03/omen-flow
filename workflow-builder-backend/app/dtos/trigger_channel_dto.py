@@ -79,10 +79,6 @@ class ChannelResponse(BaseModel):
         description="Service-specific event key for matching inbound webhooks",
         examples=["evt_abc123"],
     )
-    watch_expiration: Optional[str] = Field(
-        None,
-        description="Expiration timestamp for the external watch/subscription (ISO 8601)",
-    )
     created_at: str = Field(..., description="Creation timestamp (ISO 8601)")
     updated_at: Optional[str] = Field(None, description="Last-update timestamp (ISO 8601)")
 

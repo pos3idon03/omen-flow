@@ -4,7 +4,7 @@ Allows users to activate/deactivate trigger channels from the
 Connected Accounts settings page.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException
 
 from app.dal import trigger_channel_dal
 from app.dtos.user_trigger_dto import (

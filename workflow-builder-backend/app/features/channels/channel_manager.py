@@ -5,7 +5,7 @@ Telegram uses bot_token-based authentication.
 
 import os
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any
 
 import httpx
@@ -87,7 +87,7 @@ async def activate_channel(channel_id: str) -> dict[str, Any]:
     channel_type = channel["channel_type"]
     config = channel.get("config", {})
 
-    event_key, watch_resource, expiration = await _register_watch(
+    event_key, watch_resource = await _register_watch(
         channel_type, channel_id, config,
     )
 
@@ -95,7 +95,6 @@ async def activate_channel(channel_id: str) -> dict[str, Any]:
         "is_active": True,
         "event_key": event_key,
         "watch_resource": watch_resource,
-        "watch_expiration": expiration.isoformat() if expiration else None,
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }
 
@@ -124,30 +123,6 @@ async def deactivate_channel(channel_id: str) -> dict[str, Any]:
     return result
 
 
-async def renew_expiring_channel_watches() -> int:
-    """Renew channel watches that expire within the next 12 hours."""
-    cutoff = (datetime.now(timezone.utc) + timedelta(hours=12)).isoformat()
-    expiring = await trigger_channel_dal.list_expiring(cutoff)
-    renewed = 0
-    for channel in expiring:
-        try:
-            channel_type = channel["channel_type"]
-            config = channel.get("config", {})
-            event_key, watch_resource, expiration = await _register_watch(
-                channel_type, channel["id"], config,
-            )
-            await trigger_channel_dal.update_channel(channel["id"], {
-                "event_key": event_key,
-                "watch_resource": watch_resource,
-                "watch_expiration": expiration.isoformat() if expiration else None,
-            })
-            renewed += 1
-        except Exception as exc:
-            logger.error("Failed to renew channel %s: %s", channel["id"], exc)
-    logger.info("Renewed %d/%d expiring channel watches", renewed, len(expiring))
-    return renewed
-
-
 # ---------------------------------------------------------------------------
 # Internals: watch registration per service
 # ---------------------------------------------------------------------------
@@ -157,7 +132,7 @@ async def _register_watch(
     channel_type: str,
     channel_id: str,
     config: dict[str, Any],
-) -> tuple[str, str, datetime | None]:
+) -> tuple[str, str]:
     if channel_type == "telegram":
         return await _register_telegram_webhook(channel_id, config)
     raise TriggerActivationError(
@@ -183,7 +158,7 @@ async def _unregister_watch(
 async def _register_telegram_webhook(
     channel_id: str,
     config: dict[str, Any],
-) -> tuple[str, str, datetime | None]:
+) -> tuple[str, str]:
     bot_token = config.get("bot_token", "")
     if not bot_token:
         raise TriggerActivationError(
@@ -211,7 +186,7 @@ async def _register_telegram_webhook(
             )
 
     logger.info("Telegram channel webhook registered: channel=%s", channel_id)
-    return webhook_secret, webhook_secret, None
+    return webhook_secret, webhook_secret
 
 
 async def _delete_telegram_webhook(channel: dict[str, Any]) -> None:

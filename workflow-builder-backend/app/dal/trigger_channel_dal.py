@@ -107,15 +107,3 @@ async def get_by_user_and_type(
         .execute()
     )
     return result.data[0] if result.data else None
-
-
-async def list_expiring(before_iso: str) -> list[dict[str, Any]]:
-    """Return active channels whose watch expires before the given ISO timestamp."""
-    result = (
-        db_manager.table(TABLE)
-        .select("*")
-        .eq("is_active", True)
-        .lt("watch_expiration", before_iso)
-        .execute()
-    )
-    return result.data

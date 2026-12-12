@@ -109,8 +109,8 @@ async def test_callback_query_is_ignored(client, telegram_channel, fake_redis):
     assert fake_redis.jobs == []
 
 
-async def test_telegram_attachment_is_downloaded_and_queued(
-    client, telegram_channel, fake_redis, telegram_api, monkeypatch,
+async def test_telegram_attachment_without_text_asks_for_a_description(
+    client, telegram_channel, fake_redis, fake_db, telegram_api, monkeypatch,
 ):
     processed: list[tuple[bytes, str, str]] = []
 
@@ -121,13 +121,27 @@ async def test_telegram_attachment_is_downloaded_and_queued(
         )
 
     monkeypatch.setattr(attachment_fetcher, "process_file", fake_process_file)
-    update = telegram_update(caption="x", photo=[{"file_id": "small"}, {"file_id": "big"}])
+    update = telegram_update(photo=[{"file_id": "small"}, {"file_id": "big"}])
 
-    await client.post("/webhooks/telegram/secret1", json=update)
+    resp = await client.post("/webhooks/telegram/secret1", json=update)
 
     assert processed == [(b"jpeg-bytes", "photo.jpg", "image/jpeg")]
     assert telegram_api.gets[0][1] == {"file_id": "big"}
     assert "/file/bot123:abc/photos/p1.jpg" in telegram_api.gets[1][0]
+    # No job yet: the user is asked to describe the file, and the processed
+    # attachment waits in a pending row.
+    assert fake_redis.jobs == []
+    assert resp.json()["status"] == "awaiting_attachment_summary"
+    (pending,) = fake_db.tables["pending_route_selections"]
+    assert pending["channel_id"] == telegram_channel["id"]
+    assert pending["sender_key"] == "1001"
+    assert pending["payload"]["attachments"] == [
+        {"filename": "photo.jpg", "description": "a photo"},
+    ]
+    url, body = telegram_api.posts[0]
+    assert url == "https://api.telegram.org/bot123:abc/sendMessage"
+    assert body["chat_id"] == "1001"
+    assert "describe" in body["text"].lower()
 
 
 # -- removed routes -------------------------------------------------------------
@@ -174,6 +188,23 @@ async def test_activating_telegram_channel_registers_webhook(
     row = fake_db.tables["trigger_channels"][0]
     assert row["is_active"] is True
     assert body["url"] == f"https://omen.example/webhooks/telegram/{row['event_key']}"
+
+
+async def test_deactivating_telegram_channel_deletes_webhook(
+    client, fake_db, telegram_api,
+):
+    cid = "33333333-3333-4333-8333-333333333333"
+    fake_db.seed("trigger_channels", {
+        "id": cid, "channel_type": "telegram", "name": "T",
+        "config": {"bot_token": "123:abc"}, "is_active": True, "event_key": "s",
+    })
+    resp = await client.post(f"/channels/{cid}/deactivate")
+    assert resp.status_code == 200
+    assert resp.json()["is_active"] is False
+    assert [u for u, _ in telegram_api.posts] == [
+        "https://api.telegram.org/bot123:abc/deleteWebhook",
+    ]
+    assert fake_db.tables["trigger_channels"][0]["is_active"] is False
 
 
 @pytest.mark.parametrize("channel_type", ["slack", "gmail", "whatsapp", "email"])

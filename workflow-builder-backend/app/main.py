@@ -1,7 +1,6 @@
 from contextlib import asynccontextmanager
 import asyncio
 import logging
-import os
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -18,21 +17,6 @@ from app.routes import register_routers
 
 logger = logging.getLogger(__name__)
 
-WATCH_RENEWAL_INTERVAL_SECONDS = 6 * 60 * 60  # 6 hours
-
-
-async def _watch_renewal_loop() -> None:
-    """Periodically renew expiring channel watches."""
-    from app.features.channels.channel_manager import renew_expiring_channel_watches
-    while True:
-        await asyncio.sleep(WATCH_RENEWAL_INTERVAL_SECONDS)
-        try:
-            renewed = await renew_expiring_channel_watches()
-            if renewed:
-                logger.info("Watch renewal cycle: %d renewed", renewed)
-        except Exception as exc:
-            logger.error("Watch renewal cycle failed: %s", exc)
-
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -46,8 +30,6 @@ async def lifespan(app: FastAPI):
         await redis_manager.connect()
     except Exception as exc:
         logger.warning("Redis unavailable — queue features disabled: %s", exc)
-    renewal_task = asyncio.create_task(_watch_renewal_loop())
-
     from app.features.scheduler.scheduler_loop import scheduler_loop
     scheduler_task = asyncio.create_task(scheduler_loop())
 
@@ -64,11 +46,6 @@ async def lifespan(app: FastAPI):
     scheduler_task.cancel()
     try:
         await scheduler_task
-    except asyncio.CancelledError:
-        pass
-    renewal_task.cancel()
-    try:
-        await renewal_task
     except asyncio.CancelledError:
         pass
     await redis_manager.disconnect()

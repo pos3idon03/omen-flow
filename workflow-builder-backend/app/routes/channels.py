@@ -129,9 +129,6 @@ def _to_response(ch: dict) -> ChannelResponse:
         llm_config_id=ch.get("llm_config_id"),
         is_active=ch.get("is_active", False),
         event_key=ch.get("event_key"),
-        watch_expiration=(
-            ch["watch_expiration"] if ch.get("watch_expiration") else None
-        ),
         created_at=str(ch.get("created_at", "")),
         updated_at=str(ch["updated_at"]) if ch.get("updated_at") else None,
     )

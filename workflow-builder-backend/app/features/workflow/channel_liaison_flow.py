@@ -68,8 +68,7 @@ async def _execute_selected(
     }
     trigger_user_id = channel.get("user_id")
     logger.info(
-        "Trigger execution: channel=%s user_id=%s channel_user_id=%s",
-        channel_id, trigger_user_id, channel.get("user_id"),
+        "Trigger execution: channel=%s user_id=%s", channel_id, trigger_user_id,
     )
     result = await workflow_executor.execute_from_trigger(
         workflow_id, channel_type, event_payload,
