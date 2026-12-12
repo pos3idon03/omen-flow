@@ -1749,6 +1749,8 @@ async def _run_graph(
                 )
                 node_outputs.extend(resumed_outputs)
                 steps += resumed_steps
+            except RunStoppedError:
+                raise
             except Exception as resume_exc:
                 logger.error(
                     "Auto-resume also failed: %s (original error: %s)",

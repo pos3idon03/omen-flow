@@ -418,6 +418,13 @@ class FakeRedis:
         known.update(members)
         return added
 
+    async def srem(self, key: str, *members: str) -> int:
+        self._purge(key)
+        known = self.sets.get(key, set())
+        removed = len(known & set(members))
+        known.difference_update(members)
+        return removed
+
     async def smembers(self, key: str) -> "set[str]":
         self._purge(key)
         return set(self.sets.get(key, ()))

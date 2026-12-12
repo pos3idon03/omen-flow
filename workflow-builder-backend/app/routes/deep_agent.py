@@ -30,7 +30,7 @@ from app.features.agents.deep_agent_orchestrator import (
 )
 from app.features.auth.context import AuthContext
 from app.features.auth.dependencies import get_auth_context
-from app.utils.errors import WorkflowBuilderError
+from app.utils.errors import ConversationRefusedError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -173,6 +173,8 @@ async def resume_run(
             prior_context=request.prior_context,
             origin=request.origin,
         )
+    except ConversationRefusedError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
     except Exception as exc:
         logger.error("Failed to enqueue deep agent resume: %s", exc, exc_info=True)
         raise HTTPException(status_code=503, detail=f"Queue unavailable: {exc}")

@@ -12,7 +12,7 @@ from arq.constants import (
 from app.features.queue import backpressure, rate_limiter
 from app.features.queue.redis_pool import redis_manager
 from app.features.workflow import pause_gate, thread_lock
-from app.features.workflow.run_event_stream import mark_queued
+from app.features.workflow.run_event_stream import mark_queued, owner_of
 from app.utils.errors import BackpressureError, RateLimitExceededError
 from app.utils.logger import get_logger
 
@@ -88,7 +88,8 @@ async def enqueue_user_workflow(
         raise BackpressureError()
 
     if thread_id:
-        await mark_queued(run_id, thread_id, answers=await pause_gate.takes_text(thread_id))
+        asker = await owner_of(thread_id) if await pause_gate.takes_text(thread_id) else None
+        await mark_queued(run_id, thread_id, asker)
     pool = redis_manager.arq_pool
     job = await pool.enqueue_job(
         "run_user_workflow",
@@ -138,7 +139,7 @@ async def enqueue_user_resume(
         raise BackpressureError()
 
     if not approval_id:  # an approval says itself which question it is for
-        await mark_queued(run_id, thread_id, answers=True)
+        await mark_queued(run_id, thread_id, await owner_of(thread_id))
     pool = redis_manager.arq_pool
     answered = {"approval_id": approval_id, "interrupt_id": interrupt_id} if approval_id else {}
     if target_type != "workflow":
@@ -184,12 +185,6 @@ async def enqueue_rag_extraction(store_id: str) -> dict[str, Any]:
     return {"job_id": job.job_id, "store_id": store_id}
 
 
-def _plan_thread(conversation_id: str) -> str:
-    from app.features.agents import waiting_steps  # which queues jobs here
-
-    return waiting_steps.plan_thread(conversation_id)
-
-
 async def enqueue_deep_agent_execute(
     run_id: str,
     plan: dict[str, Any],
@@ -199,10 +194,12 @@ async def enqueue_deep_agent_execute(
     origin: str | None = None,
 ) -> dict[str, Any]:
     """Enqueue a deep-agent plan execution on the worker."""
+    from app.features.agents import waiting_steps  # which queues jobs here
+
     if await backpressure.is_overloaded():
         raise BackpressureError()
 
-    await mark_queued(run_id, _plan_thread(conversation_id))
+    await mark_queued(run_id, waiting_steps.plan_thread(conversation_id))
     pool = redis_manager.arq_pool
     job = await pool.enqueue_job(
         "run_deep_agent_execute",
@@ -240,12 +237,18 @@ async def enqueue_deep_agent_resume(
     With ``step_response`` the step ``resume_from_step`` has been done, with this
     result, and is not run. ``job_id`` makes queueing idempotent. Raises
     ``QueueReplyLostError`` when the job may have been stored; after any other
-    error it was certainly not.
+    error it was certainly not. Without it this is the user's answer:
+    ``QuestionStoppedError`` when the plan that asked was stopped.
     """
+    from app.features.agents import waiting_steps
+
+    asker = None
+    if step_response is None:
+        asker = await waiting_steps.asker_of(plan, conversation_id, resume_from_step)
     if await backpressure.is_overloaded():
         raise BackpressureError()
 
-    await mark_queued(run_id, _plan_thread(conversation_id))
+    await mark_queued(run_id, waiting_steps.plan_thread(conversation_id), asker)
     pool = redis_manager.arq_pool
     try:
         job = await pool.enqueue_job(

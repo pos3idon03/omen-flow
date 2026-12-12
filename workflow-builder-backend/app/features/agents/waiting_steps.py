@@ -1,4 +1,4 @@
-"""Plan steps that wait for a reviewer.
+"""Plan steps that wait for a reviewer, and plans that wait for the user.
 
 A step is a run of a standalone agent on a thread of its own. When that agent
 asks a reviewer, the plan's job ends and the approval is an ordinary one for the
@@ -10,8 +10,19 @@ An answer counts only for the step that the run has open, which is stored before
 the step begins (``pause_gate.set_open_step``) and cleared when it is over without
 a question, and when the run ends (``close_questions``). The approvals name the run
 too (``marks``), so they are closed at the same time.
+
+A step can also ask the user. Then the run is over, and the answer starts a new run
+that does not say which one it goes on from. So the pause is stored under the plan,
+its step and its conversation (``begin_pause``). The answer takes it over in one
+step with the check that the run that asked was not stopped (``take_pause``), as a
+run does with a thread (``run_event_stream.claim_thread``).
+
+A stop of a plan that waits is stored with the plan's run, not only as a flag in
+Redis, because the answer may come after that has expired.
 """
 
+import hashlib
+import json
 from functools import partial
 from typing import Any
 
@@ -22,12 +33,16 @@ from app.features.queue import queue_manager
 from app.features.workflow import pause_gate
 from app.features.workflow.run_event_stream import (
     TERMINAL_EVENT_TYPES,
+    adopt_thread,
+    claim_thread,
     get_run_status,
     is_cancellation_requested,
     plan_runs,
     publish_event,
+    queued_for,
+    was_stopped,
 )
-from app.utils.errors import ApprovalOutOfDateError
+from app.utils.errors import ApprovalOutOfDateError, QuestionStoppedError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -61,7 +76,7 @@ def is_plan_thread(thread_id: str) -> bool:
 async def runs_on(thread_id: str) -> list[str]:
     """The runs of plans that end with a stop of this thread: a conversation's, or the one that its agent works for."""
     if is_plan_thread(thread_id):
-        return sorted(await plan_runs(thread_id))
+        return sorted(await plan_runs(thread_id) | await queued_for(thread_id))
     step = await step_of(thread_id)
     return [step["run_id"]] if step and await is_wanted(step) else []
 
@@ -167,6 +182,8 @@ async def after_answer(
     repeat: the plan's job has the approval's id. ``QueueReplyLostError`` means
     that this job may have been stored, so it must be repeated.
     """
+    from app.features.workflow import stop
+
     step = await step_of(thread_id)
     if step is None:
         return
@@ -196,6 +213,8 @@ async def after_answer(
             message = FAILED_TEXT
     elif await _is_asked(agent_id, thread_id):  # another action, or the same one again
         await _say_it_waits(step, agent_id, thread_id)
+        if await was_stopped(step["run_id"]):  # before the app, and so the route, could see that it waits again
+            await stop.stop_plan(step["run_id"])
         return
     else:
         message = ApprovalOutOfDateError().message if status == "out_of_date" else FAILED_TEXT
@@ -220,3 +239,68 @@ async def stop_if_waiting(run_id: str) -> str | None:
         run_id, step["conversation_id"], step["user_id"], step["origin"], cut_off[1] if cut_off else "",
     )
     return waits["thread_id"]
+
+
+# ---------------------------------------------------------------------------
+# Plans that wait for the user
+# ---------------------------------------------------------------------------
+
+
+def _pause_id(plan: dict[str, Any], conversation_id: str, step_number: int) -> str:
+    pause = json.dumps([conversation_id, step_number, plan.get("steps", [])], sort_keys=True, default=str)
+    return hashlib.sha256(pause.encode()).hexdigest()
+
+
+async def begin_pause(
+    run_id: str, plan: dict[str, Any], conversation_id: str, user_id: str, origin: str | None, step_number: int,
+) -> None:
+    """Remember that this run waits for the user, before the app is told.
+
+    A failure is only logged: the plan can go on without this, but ``stop_if_paused`` cannot stop it.
+    """
+    try:
+        await pause_gate.set_plan_run(
+            run_id, paused={"conversation_id": conversation_id, "user_id": user_id, "origin": origin},
+        )
+        await pause_gate.set_pause_run(_pause_id(plan, conversation_id, step_number), run_id)
+    except Exception as exc:
+        logger.error("Pause of a plan not stored: run=%s error=%s", run_id, type(exc).__name__)
+
+
+async def asker_of(plan: dict[str, Any], conversation_id: str, step_number: int) -> str | None:
+    """The run that asked the user this, or the last one that took the answer. ``QuestionStoppedError`` when it was stopped."""
+    run_id = await pause_gate.pause_run(_pause_id(plan, conversation_id, step_number))
+    if run_id and (await pause_gate.plan_run(run_id)).get("stopped"):
+        raise QuestionStoppedError()
+    return run_id
+
+
+async def take_pause(run_id: str, plan: dict[str, Any], conversation_id: str, step_number: int) -> None:
+    """Let this run go on with a plan that waits for the user. Nothing may begin when this raises.
+
+    ``QuestionStoppedError`` when the plan was stopped. Safe to repeat for the same run.
+    """
+    asker = await asker_of(plan, conversation_id, step_number)
+    if asker is None or asker == run_id:  # from before this was stored, or this is a second try
+        return
+    if await claim_thread(pause_gate.plan_run_thread(asker), run_id, answers=True) == asker:
+        raise QuestionStoppedError()
+    await pause_gate.set_plan_run(asker, paused={})
+    await pause_gate.set_pause_run(_pause_id(plan, conversation_id, step_number), run_id)
+
+
+async def stop_if_paused(run_id: str) -> bool | None:
+    """End a plan that waits for the user, whose run was flagged: no answer counts any more.
+
+    False when another run has taken the answer. None when that is not known.
+    """
+    paused = (await pause_gate.plan_run(run_id)).get("paused")
+    if paused is None:
+        return None
+    if not paused or await adopt_thread(pause_gate.plan_run_thread(run_id), run_id) != run_id:
+        return False
+    await pause_gate.set_plan_run(run_id, stopped=True)
+    await deep_agent_orchestrator.record_stopped_execution(
+        run_id, paused["conversation_id"], paused["user_id"], paused["origin"],
+    )
+    return True

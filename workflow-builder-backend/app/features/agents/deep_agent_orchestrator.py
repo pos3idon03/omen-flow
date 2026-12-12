@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import uuid
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any, AsyncIterator
@@ -38,7 +39,7 @@ from app.features.settings.settings_manager import get_system_llm_config
 from app.features.workflow.llm_provider import init_chat_llm_from_db
 from app.features.workflow.prompt_builder import build_date_context
 from app.features.observability import activity_manager
-from app.utils.errors import RunStoppedError
+from app.utils.errors import ConversationRefusedError, RunStoppedError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -967,8 +968,18 @@ async def stream_resume_execute(
     """Resume execution after a step asked for clarification.
 
     Re-runs the paused step with the user's answer appended to the
-    accumulated context, then continues with remaining steps.
+    accumulated context, then continues with remaining steps. An answer to a
+    plan that the user stopped is refused.
     """
+    from app.features.agents import waiting_steps
+
+    try:
+        await waiting_steps.take_pause(uuid.uuid4().hex, plan, conversation_id, resume_from_step)
+    except ConversationRefusedError as exc:
+        yield _sse_event({"type": "error", "content": exc.message})
+        yield _sse_event({"type": "done", "summary": ""})
+        return
+
     enriched_context = prior_context
     if user_answer:
         enriched_context += f"\nUser provided additional information: {user_answer}\n"
@@ -1226,11 +1237,16 @@ async def _report_step(
 async def end_run(run_id: str, error: str | None) -> None:
     """Close the questions of a run and end its stream: with ``error``, or as stopped by the user without one."""
     from app.features.agents import waiting_steps
+    from app.features.workflow import pause_gate
     from app.features.workflow.run_event_stream import publish_event
 
     if error is None:
         await waiting_steps.close_questions(run_id, "plan_stopped")
         await publish_event(run_id, {"type": "terminated", "message": "Run cancelled by user."})
+        try:
+            await pause_gate.set_plan_run(run_id, stopped=True)
+        except Exception as exc:
+            logger.error("Stop of a plan not stored: run=%s error=%s", run_id, type(exc).__name__)
     else:
         await waiting_steps.close_questions(run_id)
         await publish_event(run_id, {"type": "error", "content": error})
@@ -1260,20 +1276,46 @@ async def _record_failed_execution(
 async def _record_stopped_execution(
     run_id: str, conversation_id: str, user_id: str, workflow_name: str, note: str = "",
 ) -> dict[str, Any]:
-    """Show a run that the user stopped to the app, as ``_record_failed_execution`` does. ``note`` is for the user."""
-    await end_run(run_id, None)
-    await _persist_message(
-        conversation_id, "system", f"Run was cancelled by user. {note}".rstrip(), "execution_done",
-    )
+    """Show a run that the user stopped to the app, as ``_record_failed_execution`` does. ``note`` is for the user.
+
+    The route and the job may both do this. The user is told once.
+    """
+    from app.features.workflow import stop
+
+    if not await _is_stop_told(run_id):
+        await end_run(run_id, None)
+        await _persist_message(
+            conversation_id, "system", f"Run was cancelled by user. {note}".rstrip(), "execution_done",
+        )
     await _update_conversation_status(conversation_id, user_id, "failed")
-    await activity_manager.log_event(
-        thread_id=f"deep-agent-exec-{conversation_id}",
-        workflow_name=workflow_name,
-        source="deep_agent_orchestrator",
-        event_type="workflow_terminated",
-        finished_at=datetime.now(UTC),
+    await stop.record_stop(
+        f"deep-agent-exec-{conversation_id}", workflow_name=workflow_name, source="deep_agent_orchestrator",
     )
-    return {"status": "terminated", "detail": "Run cancelled by user."}
+    return dict(_STOPPED)
+
+
+_STOPPED = {"status": "terminated", "detail": "Run cancelled by user."}
+
+
+async def _is_stop_told(run_id: str) -> bool:
+    """Whether the app was told that the user stopped this run, also when its stream is gone since."""
+    from app.features.workflow import pause_gate
+    from app.features.workflow.run_event_stream import get_run_status
+
+    if last := await get_run_status(run_id):
+        return last["status"] == "terminated"
+    return bool((await pause_gate.plan_run(run_id)).get("stopped"))
+
+
+async def _end_stopped(
+    run_id: str, conversation_id: str, user_id: str, workflow_name: str,
+) -> dict[str, Any]:
+    """End a run that the user stopped, from its own job: also what it began to wait for meanwhile."""
+    from app.features.workflow import stop
+
+    if await stop.stop_plan(run_id) is stop.Outcome.ENDED:
+        return dict(_STOPPED)
+    return await _record_stopped_execution(run_id, conversation_id, user_id, workflow_name)
 
 
 async def record_stopped_execution(
@@ -1316,7 +1358,12 @@ async def execute_plan_to_stream(
     Returns a result dict with status and summary.
     """
     from app.features.agents import waiting_steps
-    from app.features.workflow.run_event_stream import add_plan_run, publish_event, run_until_stopped
+    from app.features.workflow.run_event_stream import (
+        add_plan_run,
+        publish_event,
+        run_until_stopped,
+        was_stopped,
+    )
 
     workflow_name = _resolve_workflow_name(origin)
     thread_id = waiting_steps.plan_thread(conversation_id)
@@ -1326,6 +1373,11 @@ async def execute_plan_to_stream(
         await publish_event(run_id, {"type": "error", "content": "Plan has no steps to execute."})
         await publish_event(run_id, {"type": "done", "summary": ""})
         return {"status": "error", "detail": "Plan has no steps to execute."}
+
+    if await was_stopped(run_id):  # maybe long ago: the conversation may have a newer plan
+        if await _is_stop_told(run_id):
+            return dict(_STOPPED)
+        return await _end_stopped(run_id, conversation_id, user_id, workflow_name)
 
     exec_started_at = datetime.now(UTC)
     await add_plan_run(thread_id, run_id)
@@ -1401,9 +1453,7 @@ async def execute_plan_to_stream(
                             workflow_name=workflow_name,
                         ))
                     except RunStoppedError:
-                        return await _record_stopped_execution(
-                            run_id, conversation_id, user_id, workflow_name,
-                        )
+                        return await _end_stopped(run_id, conversation_id, user_id, workflow_name)
 
                     if meta.get("failed"):
                         await _record_failed_execution(
@@ -1411,6 +1461,8 @@ async def execute_plan_to_stream(
                         )
                         return {"status": "error", "detail": meta["failed"]}
                     if meta.get("waiting"):
+                        if await was_stopped(run_id):  # nobody reads the flag after this
+                            return await _end_stopped(run_id, conversation_id, user_id, workflow_name)
                         await activity_manager.log_event(
                             thread_id=thread_id,
                             workflow_name=workflow_name,
@@ -1441,12 +1493,17 @@ async def execute_plan_to_stream(
                             s for s in steps if s.get("step_number", 0) > step_num
                         ]
                         await waiting_steps.close_questions(run_id)  # the answer starts a run of its own
+                        await waiting_steps.begin_pause(
+                            run_id, plan, conversation_id, user_id, origin, step_num,
+                        )
                         await publish_event(run_id, {
                             "type": "execution_paused",
                             "paused_at_step": step_num,
                             "remaining_steps": remaining_steps,
                             "accumulated_context": accumulated_context,
                         })
+                        if await was_stopped(run_id):  # nobody reads the flag after this
+                            return await _end_stopped(run_id, conversation_id, user_id, workflow_name)
                         await activity_manager.log_event(
                             thread_id=thread_id,
                             workflow_name=workflow_name,
@@ -1510,7 +1567,13 @@ async def resume_execute_to_stream(
 
     Publishes events to a Redis Stream so the frontend can subscribe. For
     ``step_response`` and what comes with it see ``execute_plan_to_stream``.
+    ``QuestionStoppedError`` when the plan that asked the user was stopped.
     """
+    from app.features.agents import waiting_steps
+    from app.features.workflow.run_event_stream import was_stopped
+
+    if step_response is None and not await was_stopped(run_id):  # a stopped run says so itself
+        await waiting_steps.take_pause(run_id, plan, conversation_id, resume_from_step)
     enriched_context = prior_context
     if user_answer:
         enriched_context += f"\nUser provided additional information: {user_answer}\n"

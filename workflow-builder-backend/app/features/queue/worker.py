@@ -758,6 +758,20 @@ def _plan_job_id(run_id: str, answered_step: int | None) -> str:
     return run_id if answered_step is None else f"{run_id}:step-{answered_step}"
 
 
+async def _end_if_stopped(run_id: str, status: str) -> str:
+    """The ``status`` of a plan's run whose job was cut off, maybe just after the plan had begun to wait.
+
+    The job looks at the flag only after that, so a stop from before would be lost.
+    """
+    from app.features.workflow import stop
+    from app.features.workflow.run_event_stream import terminal_status, was_stopped
+
+    if status in ("waiting", "paused") and await was_stopped(run_id):
+        await stop.stop_plan(run_id)
+        return await terminal_status(run_id) or status
+    return status
+
+
 async def _later_job_began(run_id: str, plan: dict[str, Any], answered_step: int | None) -> bool:
     """Whether a job that goes on with the same run after a later step has begun. It tells the end."""
     from app.features.workflow.run_event_stream import begun_thread
@@ -781,7 +795,10 @@ async def _record_plan_cut_off(
     from app.features.workflow import workflow_executor
     from app.features.workflow.run_event_stream import begun_at, was_stopped
 
-    if await _plan_status(run_id, answered_step) or await _later_job_began(run_id, plan, answered_step):
+    if status := await _plan_status(run_id, answered_step):
+        ended = await _end_if_stopped(run_id, status)
+        return {"status": "already_finished" if ended == status else ended}
+    if await _later_job_began(run_id, plan, answered_step):
         return {"status": "already_finished"}
     stopped = await was_stopped(run_id)
     since = await begun_at(_plan_job_id(run_id, answered_step))
@@ -842,7 +859,7 @@ async def run_deep_agent_execute(
         return result
     except RunTooLongError as exc:
         if ended := await _ended_before(exc, run_id):
-            return ended
+            return {"status": await _end_if_stopped(run_id, ended["status"])}
         logger.error("Deep agent execute took too long: run=%s", run_id)
         await record_interrupted_resume(run_id, conversation_id, user_id, origin, str(exc))
         return {"status": "error", "detail": str(exc)}
@@ -910,7 +927,7 @@ async def run_deep_agent_resume(
         return result
     except RunTooLongError as exc:
         if status := await _plan_status(run_id, answered_step):
-            return {"status": status}
+            return {"status": await _end_if_stopped(run_id, status)}
         logger.error("Deep agent resume took too long: run=%s", run_id)
         await record_interrupted_resume(run_id, conversation_id, user_id, origin, str(exc))
         return {"status": "error", "detail": str(exc)}

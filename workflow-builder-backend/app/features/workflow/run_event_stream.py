@@ -27,7 +27,7 @@ BEGUN_PREFIX = "run_begun:"
 SCHEDULED_PREFIX = "scheduled_run:"
 OWNER_PREFIX = "thread_owner:"
 QUEUED_PREFIX = "run_queued:"
-LAST_QUEUED_PREFIX = "thread_queued:"
+QUEUE_PREFIX = "thread_queue:"
 PLANS_PREFIX = "plan_runs:"
 RUN_TTL_SECONDS = 3600
 # Longer than a job can live: an answer is queued up to a day after it was given
@@ -176,11 +176,12 @@ async def begun_at(run_id: str) -> datetime | None:
     return datetime.fromisoformat(time) if time else None
 
 
-async def mark_queued(run_id: str, thread_id: str, *, answers: bool = False) -> None:
-    """Store where a run will begin, and whose question it ``answers``. Before its job is queued."""
-    asker = await owner_of(thread_id) if answers else None
+async def mark_queued(run_id: str, thread_id: str, asker: str | None = None) -> None:
+    """Store where a run will begin, and the run whose question it answers. Before its job is queued."""
+    key = f"{QUEUE_PREFIX}{thread_id}"
     await redis_manager.redis.set(f"{QUEUED_PREFIX}{run_id}", f"{asker or ''}|{thread_id}", ex=BEGUN_TTL_SECONDS)
-    await redis_manager.redis.set(f"{LAST_QUEUED_PREFIX}{thread_id}", run_id, ex=BEGUN_TTL_SECONDS)
+    await redis_manager.redis.sadd(key, run_id)
+    await redis_manager.redis.expire(key, BEGUN_TTL_SECONDS)
 
 
 async def queued_on(run_id: str) -> tuple[str | None, str | None]:
@@ -189,12 +190,14 @@ async def queued_on(run_id: str) -> tuple[str | None, str | None]:
     return thread_id or None, asker or None
 
 
-async def queued_for(thread_id: str) -> str | None:
-    """The last run of ``mark_queued`` for this thread, when it has neither begun nor ended."""
-    run_id = await redis_manager.redis.get(f"{LAST_QUEUED_PREFIX}{thread_id}")
-    if run_id and not await begun_thread(run_id) and not await terminal_status(run_id):
-        return run_id
-    return None
+async def queued_for(thread_id: str) -> set[str]:
+    """The runs of ``mark_queued`` for this thread that have neither begun nor ended. The others are forgotten."""
+    key = f"{QUEUE_PREFIX}{thread_id}"
+    runs = await redis_manager.redis.smembers(key)
+    over = {run_id for run_id in runs if await begun_thread(run_id) or await terminal_status(run_id)}
+    if over:
+        await redis_manager.redis.srem(key, *over)
+    return runs - over
 
 
 # The stop flags of the owner and of the run that takes over are read in the same

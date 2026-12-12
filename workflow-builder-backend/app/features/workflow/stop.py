@@ -107,6 +107,8 @@ async def _stop_run(run_id: str) -> Outcome:
     if not flagged:
         if answer:
             flagged = bool(await pause_gate.find_waiting_pause(thread_id, answer["interrupt_data"]))
+            if flagged and await waiting_steps.runs_on(thread_id):
+                return await stop_thread(thread_id)  # the plan waits for this answer
         elif queued:  # a typed message, for what waited then
             flagged = owner == asker and await pause_gate.takes_text(thread_id)
         if not flagged and begun and owner is None:
@@ -128,13 +130,28 @@ async def _stop_run(run_id: str) -> Outcome:
     return outcome
 
 
-async def _answer_of(run_id: str) -> dict[str, Any] | None:
-    """The approval whose answer this run passes on, unless that was given up."""
+async def _approval_of(run_id: str) -> dict[str, Any] | None:
     try:
-        approval = await approval_dal.get_approval(str(uuid.UUID(run_id)))
+        return await approval_dal.get_approval(str(uuid.UUID(run_id)))
     except ValueError:
         return None  # not the run of an approval
-    if not approval or approval["status"] not in ("approved", "rejected"):
+
+
+async def _answers_owner(run_id: str, thread_id: str) -> bool:
+    """Whether the question that waits on this thread is the one that this run answers, or its own."""
+    owner = await owner_of(thread_id)
+    if owner == run_id:
+        return True
+    if approval := await _approval_of(run_id):
+        return bool(await pause_gate.find_waiting_pause(thread_id, approval["interrupt_data"]))
+    queued, asker = await queued_on(run_id)
+    return owner == asker if queued else True  # one that was not queued found its question as it took the thread
+
+
+async def _answer_of(run_id: str) -> dict[str, Any] | None:
+    """The approval whose answer this run passes on, or will once it is given. None when it was given up."""
+    approval = await _approval_of(run_id)
+    if not approval or approval["status"] not in ("pending", "approved", "rejected"):
         return None
     return None if "resume_given_up_at" in (approval.get("metadata") or {}) else approval
 
@@ -173,9 +190,9 @@ async def _stop_owner(thread_id: str) -> Outcome:
     if holder:
         await request_cancellation(holder)
     owner = await flag_owner(thread_id)  # after the holder's: that one can become the owner no more
-    queued = await queued_for(thread_id)  # it is about to use the thread
-    if queued:
-        await request_cancellation(queued)
+    queued = await queued_for(thread_id)  # they are about to use the thread
+    for run_id in queued:
+        await request_cancellation(run_id)
     if holder:
         return Outcome.NOT_YET
     outcome = await _hold_and_end(thread_id, owner) if owner else Outcome.NOTHING
@@ -194,24 +211,43 @@ def _together(outcomes: list[Outcome]) -> Outcome:
 
 
 async def stop_plan(run_id: str) -> Outcome:
-    """Stop this run of a plan, and the agent that waits or works for it. May raise."""
+    """Stop this run of a plan, and what it waits for or was to answer. Never raises.
+
+    A plan that waits has no job, so it is ended here. One that has a job looks at the
+    flag before each step and after it has told the app that it waits, so it comes
+    either to a flag that was set before, or the route sees here that it waits.
+    """
+    try:
+        await request_cancellation(run_id)
+        return await _stop_plan(run_id)
+    except Exception as exc:
+        logger.error("Plan not stopped for certain: run=%s error=%s", run_id, type(exc).__name__)
+        return Outcome.FAILED
+
+
+async def _stop_plan(run_id: str) -> Outcome:
     from app.features.agents import waiting_steps
 
-    await request_cancellation(run_id)
     status = await terminal_status(run_id)
-    if status == "waiting":  # no job is there to end it
+    if status == "waiting":
         step_thread = await waiting_steps.stop_if_waiting(run_id)
         if step_thread is None:
             return Outcome.FAILED
         await _stop_owner(step_thread)
         return Outcome.ENDED
+    if status == "paused":
+        ended = await waiting_steps.stop_if_paused(run_id)
+        return Outcome.FAILED if ended is None else Outcome.ENDED if ended else Outcome.OVER
     if status:
         return Outcome.OVER
     if await get_run_status(run_id) or await pause_gate.open_step(run_id) is not None:
         return Outcome.NOT_YET
     if await begun_thread(run_id):
         return Outcome.OVER
-    return Outcome.NOT_BEGUN if (await queued_on(run_id))[0] else Outcome.UNKNOWN
+    queued, asker = await queued_on(run_id)
+    if asker:
+        await stop_plan(asker)  # the plan that this run was to go on with
+    return Outcome.NOT_BEGUN if queued else Outcome.UNKNOWN
 
 
 # ---------------------------------------------------------------------------
@@ -255,7 +291,7 @@ async def end_if_stopped(thread_id: str, run_id: str | None = None, answers: boo
     when nothing waits the stop is recorded all the same.
     """
     run_stopped = bool(run_id) and await was_stopped(run_id)
-    if run_stopped and answers:
+    if run_stopped and answers and await _answers_owner(run_id, thread_id):
         await flag_owner(thread_id)
     owner_stopped = await was_thread_stopped(thread_id)
     if owner_stopped and await pause_gate.waits(thread_id):

@@ -347,11 +347,38 @@ async def end_questions(thread_id: str, note: str = "") -> None:
 
 
 class _PlanRun(TypedDict):
+    """What is known for good about a run of a plan. ``waiting_steps`` says what it means."""
+
     open_step: int | None
+    paused: dict[str, Any]  # who to tell when it is stopped while it waits for the user; empty once that has answered
+    stopped: bool
 
 
-def _plan_thread(run_id: str) -> str:
+class _PlanPause(TypedDict):
+    run_id: str
+
+
+def plan_run_thread(run_id: str) -> str:
     return f"plan-run-{run_id}"
+
+
+async def set_plan_run(run_id: str, **values: Any) -> None:
+    """Remember ``values`` (see ``_PlanRun``) for good, where the questions are."""
+    await _write_state(plan_run_thread(run_id), _PlanRun, values, "nothing")
+
+
+async def plan_run(run_id: str) -> dict[str, Any]:
+    """See ``_PlanRun``. Empty for a run that nothing is known about."""
+    return await state_of(plan_run_thread(run_id))
+
+
+async def set_pause_run(pause_id: str, run_id: str) -> None:
+    """Remember for good which run of a plan waits at this pause, or has taken its answer."""
+    await _write_state(f"plan-pause-{pause_id}", _PlanPause, {"run_id": run_id}, "nothing")
+
+
+async def pause_run(pause_id: str) -> str | None:
+    return (await state_of(f"plan-pause-{pause_id}")).get("run_id")
 
 
 async def set_open_step(run_id: str, step: int | None) -> None:
@@ -359,12 +386,12 @@ async def set_open_step(run_id: str, step: int | None) -> None:
 
     It is kept where the questions are: whoever can read a question can read this.
     """
-    await _write_state(_plan_thread(run_id), _PlanRun, {"open_step": step}, "nothing")
+    await set_plan_run(run_id, open_step=step)
 
 
 async def open_step(run_id: str) -> int | None:
     """See ``set_open_step``. None for a run that nothing is known about."""
-    return (await state_of(_plan_thread(run_id))).get("open_step")
+    return (await plan_run(run_id)).get("open_step")
 
 
 # ---------------------------------------------------------------------------
