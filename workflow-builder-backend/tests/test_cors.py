@@ -18,8 +18,8 @@ async def _answer(origin: str) -> httpx.Headers:
         return (await client.get("/x", headers={"Origin": origin})).headers
 
 
-@pytest.mark.parametrize("value", [None, "", " , "])
-async def test_every_site_but_without_credentials_by_default(monkeypatch, value):
+@pytest.mark.parametrize("value", [None, "", " , ", "*", f"{SITE}, *"])
+async def test_every_site_but_without_credentials(monkeypatch, value):
     if value is None:
         monkeypatch.delenv("CORS_ORIGINS", raising=False)
     else:

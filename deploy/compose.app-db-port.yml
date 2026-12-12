@@ -3,6 +3,11 @@
 #
 #   docker compose -f docker-compose.yml -f deploy/compose.app-db-port.yml up -d
 #
+# On a server, do not use -f: it replaces COMPOSE_FILE from .env, and with it
+# the server setup. Append this file to COMPOSE_FILE instead:
+#
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.server.yml:deploy/compose.app-db-port.yml
+#
 # With Docker Desktop, code in the sandbox can reach this port too. The default
 # user is a superuser with a public password, so set APP_DB_PASSWORD before the
 # first start, or leave the port closed. Without it, this works as well:

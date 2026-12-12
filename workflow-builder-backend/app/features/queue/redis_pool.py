@@ -1,5 +1,6 @@
 """Redis connection manager for the job queue and rate limiting."""
 
+import asyncio
 import os
 from typing import Optional
 from urllib.parse import unquote, urlparse
@@ -11,6 +12,8 @@ from redis.asyncio import Redis
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
+
+RETRY_SECONDS = 5
 
 
 def redis_settings() -> ArqRedisSettings:
@@ -40,9 +43,10 @@ class RedisManager:
         self._arq_pool: Optional[ArqRedis] = None
 
     async def connect(self) -> None:
+        """Both connections, or an error and neither of them."""
         settings = redis_settings()
 
-        self._redis = Redis(
+        client = Redis(
             host=settings.host,
             port=settings.port,
             db=settings.database,
@@ -51,11 +55,27 @@ class RedisManager:
             ssl=settings.ssl,
             decode_responses=True,
         )
-        await self._redis.ping()
+        try:
+            await client.ping()
+            self._arq_pool = await create_pool(settings)
+        except BaseException:
+            await client.aclose()
+            raise
+        self._redis = client
         logger.info("Redis connected: %s:%s/%s (ssl=%s)", settings.host, settings.port, settings.database, settings.ssl)
 
-        self._arq_pool = await create_pool(settings)
-        logger.info("arq pool created")
+    async def keep_connecting(self) -> None:
+        """``connect`` as soon as Redis answers.
+
+        Compose starts Redis first, but after a reboot Docker starts every container at once.
+        """
+        while True:
+            await asyncio.sleep(RETRY_SECONDS)
+            try:
+                await self.connect()
+                return
+            except Exception as exc:
+                logger.debug("Redis still not there: error=%s", type(exc).__name__)
 
     async def disconnect(self) -> None:
         if self._arq_pool is not None:

@@ -107,14 +107,15 @@ other published port answers on `127.0.0.1` only. Redis, `app-db` and
 
   Percent-encode special characters in the address. `REDIS_PASSWORD` needs none.
 - **The app database:** `docker exec -it app-db psql -U omen`. To open port 5434 on
-  `127.0.0.1` for a database program, use `deploy/compose.app-db-port.yml`.
+  `127.0.0.1` for a database program, use `deploy/compose.app-db-port.yml`. On a
+  server, append it to `COMPOSE_FILE` ([why](#3-start)).
 - **`sandbox-service`** answers only calls with `SANDBOX_API_KEY`. The backend and the
   worker send it, and only they share a network with the service.
 
 ### What sandbox code can reach
 
 Code in the sandbox is cut off from Redis, the databases and `sandbox-service`, but
-it has the internet and can also reach your computer:
+it has the internet and can also reach your computer and your local network:
 
 - **Docker Desktop:** every port that is open on your computer, `127.0.0.1` included,
   through `host.docker.internal`. That covers the published ports of this stack (the
@@ -122,6 +123,7 @@ it has the internet and can also reach your computer:
   turned on, and `app-db` if you opened its port) and any other program you run.
 - **Docker Engine on Linux:** the ports that are open to your network, so the gateway,
   backend and frontends, but not those on `127.0.0.1`.
+- **Both:** the other devices in your network, such as the router, a NAS or a printer.
 
 If your sandbox code needs no internet, set `SANDBOX_NETWORK=none` in the root `.env`.
 It then reaches nothing, and cannot install packages or call web addresses.
@@ -209,7 +211,8 @@ COMPOSE_FILE=docker-compose.yml:docker-compose.server.yml:deploy/compose.gpu.yml
 ```
 
 If it happens anyway, `AUTH_PROVIDER=real` in `.env` makes the gateway refuse to
-start, so the mock users do not work. The four main ports are then open on every
+start, so the mock users do not work. That is why the server setup does not start
+without this line. The four main ports are then open on every
 network address until you run plain `docker compose up -d` again.
 
 Check the gateway with `docker logs auth-gateway`. It says
@@ -252,7 +255,10 @@ proxy_read_timeout 300s;`).
 Sign-in attempts are limited per visitor. The gateway takes the visitor's address
 from `X-Forwarded-For`, which Caddy sets itself: it ignores what a visitor sends.
 If something stands in front of Caddy, such as a cloud load balancer, set
-`trusted_proxies` in Caddy, or all visitors share one limit.
+`trusted_proxies` in Caddy, or all visitors share one limit. Another proxy must
+replace the header too, not add to it (in nginx:
+`proxy_set_header X-Forwarded-For $remote_addr;`). All addresses of one IPv6 /64
+network count as one visitor.
 
 ### 5. Firewall
 
@@ -323,6 +329,12 @@ docker run --rm --volumes-from redis -v "$B:/backup" alpine \
 docker run --rm --volumes-from workflow-worker -v "$B:/backup" alpine \
   tar czf /backup/shared-files.tar.gz -C /app/data/shared .
 
+# Only with the graph profile. Neo4j must not run while its files are copied.
+docker compose stop neo4j
+docker run --rm --volumes-from neo4j -v "$B:/backup" alpine \
+  tar czf /backup/neo4j.tar.gz -C /data .
+docker compose start neo4j
+
 docker compose start workflow-builder-backend workflow-worker
 ```
 
@@ -334,7 +346,16 @@ a restore before you need one.
 On a new server, or after `docker compose down -v`, which deletes all data. Use the
 same version of the code as the backup, and run this in the repository.
 
+> [!WARNING]
+> This overwrites the `.env` files in the repository, with every key and password
+> in them, and replaces both databases. Do not run it over data you still need: the
+> Redis, shared and Neo4j files would be mixed with those of the backup. The first
+> command keeps a copy of the present `.env` files in your home folder.
+
 ```bash
+(umask 077; find . -maxdepth 2 -name .env |
+  tar czf "$HOME/env-before-restore-$(date +%Y%m%d-%H%M%S).tar.gz" -T -)
+
 B="$HOME/omen-backup"
 tar xzf "$B/env-files.tar.gz"
 docker compose up --no-start --build        # creates empty volumes, starts nothing
@@ -343,6 +364,9 @@ docker run --rm --volumes-from redis -v "$B:/backup" alpine \
   tar xzf /backup/redis.tar.gz -C /data
 docker run --rm --volumes-from workflow-worker -v "$B:/backup" alpine \
   tar xzf /backup/shared-files.tar.gz -C /app/data/shared
+# Only with the graph profile:
+docker run --rm --volumes-from neo4j -v "$B:/backup" alpine \
+  tar xzf /backup/neo4j.tar.gz -C /data
 
 docker compose up -d app-db checkpoint-db
 for db in app-db checkpoint-db; do

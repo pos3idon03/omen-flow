@@ -29,7 +29,9 @@ services:
     environment:
       APP_ENV: production
       JWT_SECRET: ${JWT_SECRET:?see deploy/server.env.example}
-      AUTH_PROVIDER: real
+      # From .env, so that it also counts when this file is left out by mistake.
+      AUTH_PROVIDER: ${AUTH_PROVIDER:?see deploy/server.env.example}
+      # With AUTH_PROVIDER=mock nobody can sign in.
       MOCK_USERS_JSON: "[]"
       SUPABASE_URL: ${AUTH_SUPABASE_URL:?see deploy/server.env.example}
       SUPABASE_KEY: ${AUTH_SUPABASE_KEY:?see deploy/server.env.example}

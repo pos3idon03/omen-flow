@@ -16,8 +16,8 @@ Uses Supabase Auth for identity management and a dedicated `auth_gateway` schema
 | `JWT_EXPIRE_DAYS` | Access token lifetime in days (default `7`; set at image build via Docker `ARG`) |
 | `MOCK_USERS_JSON` | JSON array of users when `AUTH_PROVIDER=mock` |
 | `SIGNUP_ENABLED` | `false` closes `/auth/signup` (default `true`) |
-| `FORWARDED_ALLOW_IPS` | Proxies whose `X-Forwarded-For` is believed, as addresses or ranges. Sign-in limits count per visitor only with it |
-| `CORS_ORIGINS` | Comma-separated origins; empty allows all |
+| `FORWARDED_ALLOW_IPS` | Proxies whose `X-Forwarded-For` is believed, as addresses or ranges. Sign-in limits count per visitor only with it; an IPv6 visitor is a whole /64 network |
+| `CORS_ORIGINS` | Comma-separated origins. Empty, or a list with `*`, allows every site, without credentials |
 
 ## Auth flow
 

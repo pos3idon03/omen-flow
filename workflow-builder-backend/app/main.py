@@ -35,10 +35,12 @@ async def lifespan(app: FastAPI):
     await boot_governance()
     await seed_builtin_tools()
     await run_dev_seed()
+    redis_task = None
     try:
         await redis_manager.connect()
     except Exception as exc:
-        logger.warning("Redis unavailable — queue features disabled: %s", exc)
+        logger.warning("Redis unavailable — queue features are off until it answers: %s", type(exc).__name__)
+        redis_task = asyncio.create_task(redis_manager.keep_connecting())
     from app.features.scheduler import scheduler_loop
     scheduler_tasks = scheduler_loop.start()
 
@@ -47,11 +49,12 @@ async def lifespan(app: FastAPI):
 
     yield
 
-    cleanup_task.cancel()
-    try:
-        await cleanup_task
-    except asyncio.CancelledError:
-        pass
+    for task in filter(None, (cleanup_task, redis_task)):
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
     await scheduler_loop.stop(scheduler_tasks)
     await redis_manager.disconnect()
     await shutdown_governance()
@@ -73,13 +76,14 @@ app = FastAPI(
 def add_cors(app: FastAPI) -> None:
     """Let the sites in ``CORS_ORIGINS`` call the API; every site when it is empty.
 
-    Credentials are allowed for listed sites only, as in the auth-gateway.
+    Credentials are allowed for listed sites only, as in the auth-gateway, and
+    never when ``*`` is in the list.
     """
-    origins = get_cors_origins()
+    origins = get_cors_origins() or ["*"]
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=origins or ["*"],
-        allow_credentials=bool(origins),
+        allow_origins=origins,
+        allow_credentials="*" not in origins,
         allow_methods=["*"],
         allow_headers=["*"],
     )
