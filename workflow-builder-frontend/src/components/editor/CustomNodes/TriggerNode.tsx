@@ -1,4 +1,4 @@
-import { Send, Zap, MessageSquare } from 'lucide-react';
+import { Hash, Send, Zap, MessageSquare } from 'lucide-react';
 import { Handle, Position } from '@xyflow/react';
 import type { NodeProps } from '@xyflow/react';
 import type { TriggerService } from '../../../types/node';
@@ -6,11 +6,13 @@ import type { TriggerService } from '../../../types/node';
 const SERVICE_ICONS: Record<TriggerService, React.ReactNode> = {
   chat: <MessageSquare size={16} />,
   telegram: <Send size={16} />,
+  slack: <Hash size={16} />,
 };
 
 const SERVICE_LABELS: Record<TriggerService, string> = {
   chat: 'Chat',
   telegram: 'Telegram',
+  slack: 'Slack',
 };
 
 export default function TriggerNode({ data, selected }: NodeProps) {

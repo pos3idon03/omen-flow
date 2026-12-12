@@ -1299,14 +1299,10 @@ export default function WorkflowNodeConfigTabs({
                     value={{
                       notification_channel: (config.notification_channel as NotificationChannel) || 'approvals_page',
                       slack_channel_id: config.slack_channel_id as string,
-                      slack_tool_id: config.slack_tool_id as string,
+                      slack_bot_id: config.slack_bot_id as string,
                       operational_role_id: config.operational_role_id as string,
                     }}
-                    onChange={(updates) => {
-                      for (const [key, val] of Object.entries(updates)) {
-                        updateConfig(key, val);
-                      }
-                    }}
+                    onChange={(updates) => onConfigChange({ ...config, ...updates })}
                   />
                 </div>
               )}

@@ -3,6 +3,7 @@ import Modal from '../shared/Modal';
 import Input from '../shared/Input';
 import Select from '../shared/Select';
 import Button from '../shared/Button';
+import SlackSetup from '../channels/SlackSetup';
 import { useChannelStore } from '../../stores/channelStore';
 import { useLLMStore } from '../../stores/llmStore';
 import { useUIStore } from '../../stores/uiStore';
@@ -14,9 +15,42 @@ interface AddChannelModalProps {
   existingChannel?: TriggerChannel | null;
 }
 
-const CHANNEL_TYPE_OPTIONS = [
-  { value: 'telegram', label: 'Telegram Bot' },
+const CHANNEL_TYPES: { value: ChannelType; label: string }[] = [
+  { value: 'telegram', label: 'Telegram' },
+  { value: 'slack', label: 'Slack' },
 ];
+
+interface SecretField {
+  key: string;
+  label: string;
+  placeholder: string;
+  hint: string;
+}
+
+const SECRETS: Record<ChannelType, SecretField[]> = {
+  telegram: [
+    {
+      key: 'bot_token',
+      label: 'Bot token',
+      placeholder: '123456:ABC-DEF1234ghIkl-zyx57W2v...',
+      hint: 'In Telegram, ask @BotFather for a new bot. It answers with the token.',
+    },
+  ],
+  slack: [
+    {
+      key: 'bot_token',
+      label: 'Bot token',
+      placeholder: 'xoxb-...',
+      hint: 'In your Slack app: OAuth & Permissions, Bot User OAuth Token.',
+    },
+    {
+      key: 'signing_secret',
+      label: 'Signing secret',
+      placeholder: 'Enter the signing secret',
+      hint: 'In your Slack app: Basic Information, App Credentials.',
+    },
+  ],
+};
 
 export default function AddChannelModal({
   open,
@@ -25,135 +59,190 @@ export default function AddChannelModal({
 }: AddChannelModalProps) {
   const createChannel = useChannelStore((s) => s.createChannel);
   const updateChannel = useChannelStore((s) => s.updateChannel);
+  const activateChannel = useChannelStore((s) => s.activateChannel);
   const llmConfigs = useLLMStore((s) => s.configs);
   const fetchLLMConfigs = useLLMStore((s) => s.fetchConfigs);
   const addToast = useUIStore((s) => s.addToast);
 
   const [channelType, setChannelType] = useState<ChannelType>('telegram');
   const [name, setName] = useState('');
-  const [botToken, setBotToken] = useState('');
+  const [secrets, setSecrets] = useState<Record<string, string>>({});
   const [llmConfigId, setLlmConfigId] = useState('');
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  // Created here but refused by the service: the next try uses the same channel.
+  const [createdId, setCreatedId] = useState<string | null>(null);
+  const [connected, setConnected] = useState<TriggerChannel | null>(null);
 
   const isEdit = !!existingChannel;
 
   useEffect(() => {
     if (!open) return;
     fetchLLMConfigs();
-
-    if (existingChannel) {
-      setChannelType(existingChannel.channel_type);
-      setName(existingChannel.name);
-      setBotToken(String(existingChannel.config.bot_token || ''));
-      setLlmConfigId(existingChannel.llm_config_id || '');
-    } else {
-      setChannelType('telegram');
-      setName('');
-      setBotToken('');
-      setLlmConfigId('');
-    }
+    setChannelType(existingChannel?.channel_type ?? 'telegram');
+    setName(existingChannel?.name ?? '');
+    setLlmConfigId(existingChannel?.llm_config_id ?? '');
+    setSecrets({});
+    setError('');
+    setCreatedId(null);
+    setConnected(null);
   }, [open, existingChannel, fetchLLMConfigs]);
 
-  const handleSave = async () => {
-    if (!name.trim()) return;
-    setSaving(true);
-    try {
-      const config: Record<string, unknown> = {};
-      if (channelType === 'telegram') {
-        config.bot_token = botToken;
-      }
+  const fields = SECRETS[channelType];
+  const typed = Object.fromEntries(
+    fields.map((f) => [f.key, (secrets[f.key] ?? '').trim()]).filter(([, value]) => value),
+  );
+  const ready = !!name.trim() && (isEdit || fields.every((f) => typed[f.key]));
 
-      if (isEdit && existingChannel) {
-        await updateChannel(existingChannel.id, {
-          name: name.trim(),
-          config,
-          llm_config_id: llmConfigId || null,
-        });
+  const changes = () => ({
+    name: name.trim(),
+    ...(Object.keys(typed).length > 0 ? { config: typed } : {}),
+    ...(llmConfigId ? { llm_config_id: llmConfigId } : {}),
+  });
+
+  const connect = async () => {
+    let id = createdId;
+    if (id) {
+      await updateChannel(id, changes());
+    } else {
+      const created = await createChannel({
+        channel_type: channelType,
+        name: name.trim(),
+        config: typed,
+        llm_config_id: llmConfigId || null,
+      });
+      id = created.id;
+      setCreatedId(id);
+    }
+    const channel = await activateChannel(id);
+    setSecrets({});
+    addToast(`${name.trim()} is connected`, 'success');
+    if (channel?.channel_type === 'slack') setConnected(channel);
+    else onClose();
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ready || saving) return;
+    setSaving(true);
+    setError('');
+    try {
+      if (existingChannel) {
+        await updateChannel(existingChannel.id, changes());
         addToast('Channel updated', 'success');
+        onClose();
       } else {
-        await createChannel({
-          channel_type: channelType,
-          name: name.trim(),
-          config,
-          llm_config_id: llmConfigId || null,
-        });
-        addToast('Channel created', 'success');
+        await connect();
       }
-      onClose();
     } catch (err) {
-      addToast((err as Error).message, 'error');
+      setError((err as Error).message);
     } finally {
       setSaving(false);
     }
   };
 
+  if (connected) {
+    return (
+      <Modal open={open} onClose={onClose} title={connected.name}>
+        <SlackSetup channel={connected} />
+        <div className="flex justify-end pt-4 border-t border-spotify-gray mt-4">
+          <Button onClick={onClose}>Done</Button>
+        </div>
+      </Modal>
+    );
+  }
+
+  const submitLabel = isEdit ? 'Save Changes' : createdId ? 'Try again' : 'Add Channel';
+
   return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      title={isEdit ? 'Edit Channel' : 'Add Channel'}
-    >
-      <div className="space-y-4">
-        {!isEdit && (
-          <Select
-            label="Channel Type"
-            value={channelType}
-            onChange={(e) => setChannelType(e.target.value as ChannelType)}
-            options={CHANNEL_TYPE_OPTIONS}
-          />
-        )}
+    <Modal open={open} onClose={onClose} title={isEdit ? 'Edit Channel' : 'Add Channel'}>
+      <form onSubmit={handleSubmit}>
+        <div className="space-y-4">
+          {isEdit ? (
+            <div>
+              <p className="text-xs text-spotify-lightgray uppercase tracking-wider mb-1">Type</p>
+              <span className="inline-flex items-center gap-2 text-sm text-spotify-white font-medium bg-spotify-gray px-3 py-1 rounded-full capitalize">
+                {existingChannel?.channel_type}
+              </span>
+            </div>
+          ) : (
+            <Select
+              label="Channel Type"
+              value={channelType}
+              disabled={!!createdId}
+              onChange={(e) => {
+                setChannelType(e.target.value as ChannelType);
+                setSecrets({});
+              }}
+              options={CHANNEL_TYPES}
+            />
+          )}
 
-        {isEdit && (
-          <div>
-            <p className="text-xs text-spotify-lightgray uppercase tracking-wider mb-1">Type</p>
-            <span className="inline-flex items-center gap-2 text-sm text-spotify-white font-medium bg-spotify-gray px-3 py-1 rounded-full capitalize">
-              {existingChannel?.channel_type}
-            </span>
-          </div>
-        )}
+          {existingChannel?.channel_type === 'slack' && <SlackSetup channel={existingChannel} />}
 
-        <Input
-          label="Name"
-          placeholder="e.g. Support Bot"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-        />
-
-        {channelType === 'telegram' && (
           <Input
-            label="Bot Token (from @BotFather)"
-            type="password"
-            placeholder="123456:ABC-DEF1234ghIkl-zyx57W2v..."
-            value={botToken}
-            onChange={(e) => setBotToken(e.target.value)}
+            label="Name"
+            placeholder="e.g. Support Bot"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
           />
-        )}
 
-        <Select
-          label="Routing Agent LLM"
-          value={llmConfigId}
-          onChange={(e) => setLlmConfigId(e.target.value)}
-          options={[
-            { value: '', label: 'Select LLM config...' },
-            ...llmConfigs.map((c) => ({
-              value: c.id,
-              label: `${c.vendor_name}/${c.name} (${c.type})`,
-            })),
-          ]}
-        />
-        <p className="text-[10px] text-spotify-lightgray -mt-2 px-1">
-          The LLM used by the routing agent to decide which workflow(s) to trigger.
-        </p>
-      </div>
+          {fields.map((field) => (
+            <div key={field.key} className="space-y-1.5">
+              <Input
+                label={field.label}
+                type="password"
+                autoComplete="new-password"
+                placeholder={
+                  existingChannel?.config[`${field.key}_set`]
+                    ? 'Saved. Leave blank to keep it.'
+                    : field.placeholder
+                }
+                value={secrets[field.key] ?? ''}
+                onChange={(e) => setSecrets((prev) => ({ ...prev, [field.key]: e.target.value }))}
+              />
+              <p className="text-xs text-spotify-silver">{field.hint}</p>
+            </div>
+          ))}
 
-      <div className="flex justify-end gap-3 pt-4 border-t border-spotify-gray mt-4">
-        <Button variant="secondary" onClick={onClose}>
-          Cancel
-        </Button>
-        <Button onClick={handleSave} disabled={!name.trim() || saving}>
-          {saving ? 'Saving...' : isEdit ? 'Save Changes' : 'Add Channel'}
-        </Button>
-      </div>
+          <div className="space-y-1.5">
+            <Select
+              label="Routing Agent LLM"
+              value={llmConfigId}
+              onChange={(e) => setLlmConfigId(e.target.value)}
+              options={[
+                // The server keeps a stored model when none is sent, so it cannot be cleared.
+                ...(existingChannel?.llm_config_id ? [] : [{ value: '', label: 'Select LLM config...' }]),
+                ...llmConfigs.map((c) => ({
+                  value: c.id,
+                  label: `${c.vendor_name}/${c.name} (${c.type})`,
+                })),
+              ]}
+            />
+            <p className="text-xs text-spotify-silver">
+              The LLM used by the routing agent to decide which workflow(s) to trigger.
+            </p>
+          </div>
+
+          {error && (
+            <div role="alert" className="rounded-lg border border-spotify-red/30 bg-spotify-red/10 p-3 text-sm text-spotify-red">
+              <p>{error}</p>
+              {createdId && (
+                <p className="mt-1">The channel is saved but not connected. Correct the details and try again.</p>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="flex justify-end gap-3 pt-4 border-t border-spotify-gray mt-4">
+          <Button type="button" variant="secondary" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={!ready || saving}>
+            {saving ? (isEdit ? 'Saving...' : 'Connecting...') : submitLabel}
+          </Button>
+        </div>
+      </form>
     </Modal>
   );
 }

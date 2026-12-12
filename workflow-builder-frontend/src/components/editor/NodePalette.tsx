@@ -1,4 +1,4 @@
-import { Bot, Crown, GitBranch, User, Play, Send, Network, Shuffle, MessageSquare, FileSearch } from 'lucide-react';
+import { Bot, Crown, GitBranch, User, Play, Hash, Send, Network, Shuffle, MessageSquare, FileSearch } from 'lucide-react';
 import type { NodeType, TriggerService } from '../../types/node';
 import { NODE_TYPE_COLORS, NODE_TYPE_LABELS } from '../../types/node';
 import { NODE_TYPE_DESCRIPTIONS, TRIGGER_SERVICE_LABELS, TRIGGER_SERVICE_DESCRIPTIONS } from '../../utils/nodeDefaults';
@@ -27,6 +27,7 @@ const LOGIC_ITEMS: PaletteItem[] = [
 const TRIGGER_ITEMS: TriggerItem[] = [
   { service: 'chat', icon: <MessageSquare size={16} /> },
   { service: 'telegram', icon: <Send size={16} /> },
+  { service: 'slack', icon: <Hash size={16} /> },
 ];
 
 interface NodePaletteProps {

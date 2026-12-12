@@ -11,6 +11,7 @@ interface ChannelStore {
   channels: TriggerChannel[];
   routingLogs: RoutingLog[];
   routingLogsTotal: number;
+  routingLogsError: string | null;
   loading: boolean;
   error: string | null;
 
@@ -18,7 +19,8 @@ interface ChannelStore {
   createChannel: (req: CreateChannelRequest) => Promise<TriggerChannel>;
   updateChannel: (id: string, req: UpdateChannelRequest) => Promise<void>;
   deleteChannel: (id: string) => Promise<void>;
-  activateChannel: (id: string) => Promise<void>;
+  /** Resolves to the connected channel, or undefined when the list could not be read again. */
+  activateChannel: (id: string) => Promise<TriggerChannel | undefined>;
   deactivateChannel: (id: string) => Promise<void>;
   fetchRoutingLogs: (limit?: number, offset?: number) => Promise<void>;
 }
@@ -27,6 +29,7 @@ export const useChannelStore = create<ChannelStore>((set, get) => ({
   channels: [],
   routingLogs: [],
   routingLogsTotal: 0,
+  routingLogsError: null,
   loading: false,
   error: null,
 
@@ -59,6 +62,7 @@ export const useChannelStore = create<ChannelStore>((set, get) => ({
   activateChannel: async (id) => {
     await channelApi.activateChannel(id);
     await get().fetchChannels();
+    return get().channels.find((c) => c.id === id && c.is_active);
   },
 
   deactivateChannel: async (id) => {
@@ -69,9 +73,9 @@ export const useChannelStore = create<ChannelStore>((set, get) => ({
   fetchRoutingLogs: async (limit = 50, offset = 0) => {
     try {
       const resp = await channelApi.listRoutingLogs(limit, offset);
-      set({ routingLogs: resp.logs, routingLogsTotal: resp.total });
+      set({ routingLogs: resp.logs, routingLogsTotal: resp.total, routingLogsError: null });
     } catch (err) {
-      set({ error: (err as Error).message });
+      set({ routingLogsError: (err as Error).message });
     }
   },
 }));

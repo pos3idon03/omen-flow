@@ -17,11 +17,12 @@ import Button from '../components/shared/Button';
 import SearchInput from '../components/shared/SearchInput';
 import RoutingLogsTable from '../components/dashboard/RoutingLogsTable';
 import { useExchange } from '../hooks/useExchange';
-import { Plus, Loader2, PenLine, ExternalLink, Trash2, Shield, Clock, Send, MessageSquare, Download, Upload } from 'lucide-react';
+import { Plus, Loader2, PenLine, ExternalLink, Trash2, Shield, Clock, Hash, Send, MessageSquare, Download, Upload } from 'lucide-react';
 
 const TRIGGER_SERVICE_META: Record<string, { icon: React.ReactNode; label: string }> = {
   chat: { icon: <MessageSquare size={14} />, label: 'Chat' },
   telegram: { icon: <Send size={14} />, label: 'Telegram' },
+  slack: { icon: <Hash size={14} />, label: 'Slack' },
 };
 
 export default function DashboardPage() {

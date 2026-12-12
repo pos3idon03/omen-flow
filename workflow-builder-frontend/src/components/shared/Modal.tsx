@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useId, useRef } from 'react';
 import { X } from 'lucide-react';
 
 type ModalSize = 'default' | 'wide' | 'large';
@@ -29,6 +29,8 @@ function contentMinHeight(size: ModalSize): string {
 
 export default function Modal({ open, onClose, title, children, wide, size: sizeProp }: ModalProps) {
   const overlayRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
   const effectiveSize: ModalSize = sizeProp ?? (wide ? 'wide' : 'default');
 
   useEffect(() => {
@@ -39,6 +41,14 @@ export default function Modal({ open, onClose, title, children, wide, size: size
     document.addEventListener('keydown', handler);
     return () => document.removeEventListener('keydown', handler);
   }, [open, onClose]);
+
+  // Keyboard and screen reader users start in the dialog and go back to where they were.
+  useEffect(() => {
+    if (!open) return;
+    const before = document.activeElement as HTMLElement | null;
+    if (!panelRef.current?.contains(before)) panelRef.current?.focus();
+    return () => before?.focus?.();
+  }, [open]);
 
   if (!open) return null;
 
@@ -51,13 +61,19 @@ export default function Modal({ open, onClose, title, children, wide, size: size
       }}
     >
       <div
-        className={`bg-spotify-darkgray rounded-xl shadow-2xl border border-spotify-gray
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        className={`outline-none bg-spotify-darkgray rounded-xl shadow-2xl border border-spotify-gray
           flex flex-col max-h-[90vh] ${widthClasses(effectiveSize)}`}
       >
         <div className="flex items-center justify-between px-6 py-4 border-b border-spotify-gray">
-          <h2 className="text-lg font-bold text-spotify-white">{title}</h2>
+          <h2 id={titleId} className="text-lg font-bold text-spotify-white">{title}</h2>
           <button
             onClick={onClose}
+            aria-label="Close"
             className="text-spotify-silver hover:text-spotify-white transition-colors"
           >
             <X size={20} />

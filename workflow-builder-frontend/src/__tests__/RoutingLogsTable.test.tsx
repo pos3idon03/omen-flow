@@ -121,7 +121,7 @@ describe('RoutingLogsTable – message preview modal', () => {
       expect(screen.getByText('Routing Log Details')).toBeInTheDocument();
     });
 
-    const closeButton = screen.getByRole('button', { name: '' });
+    const closeButton = screen.getByRole('button', { name: 'Close' });
     await user.click(closeButton);
 
     await waitFor(() => {
