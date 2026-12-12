@@ -20,7 +20,11 @@ SIGNATURE_MAX_AGE_SECONDS = 300
 _HTTP_TIMEOUT = 10.0
 
 
-_UNREACHABLE_CODES = frozenset({"timeout", "request_failed", "rate_limited", "invalid_response"})
+# Local codes, plus the ok:false codes Slack uses for its own outages and rate limits.
+_UNREACHABLE_CODES = frozenset({
+    "timeout", "request_failed", "rate_limited", "invalid_response",
+    "service_unavailable", "internal_error", "fatal_error", "request_timeout", "ratelimited",
+})
 
 
 class SlackError(Exception):
@@ -138,8 +142,12 @@ async def post_message(
 ) -> None:
     """Post ``text`` to ``channel``, in order, split over several messages if long.
 
-    ``blocks`` are attached to the first message only.
+    ``blocks`` are attached to the first message only and always need
+    fallback ``text`` (ValueError otherwise). A blank text without blocks sends
+    nothing.
     """
+    if blocks and not text.strip():
+        raise ValueError("blocks need fallback text")
     for index, part in enumerate(_sendable_parts(text)):
         payload: dict = {"channel": channel, "text": part}
         if thread_ts:

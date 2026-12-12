@@ -17,6 +17,7 @@ from app.dal import trigger_channel_dal
 from app.features.channels import slack_client
 from app.features.channels.channel_secrets import (
     SECRET_FIELDS,
+    SERVER_FIELDS,
     get_secret,
     merge_config,
     scrub,
@@ -98,7 +99,7 @@ async def create_and_activate_channel(data: dict[str, Any]) -> dict[str, Any]:
     first try leaves no row behind and cannot disturb a retry.
     """
     channel_data = _new_channel_data(data)
-    candidate, update_data = await _prepare_activation(channel_data, {})
+    candidate, update_data = await _prepare_activation(channel_data, {}, stored=False)
     channel_data.update(update_data)
     channel_data["config"] = candidate["config"]
     try:
@@ -126,9 +127,15 @@ async def update_channel(
             # A running bot gets a new secret only after the service accepts it.
             await activate_channel(channel_id, config=data["config"])
         else:
-            update_data["config"] = merge_config(
+            merged = merge_config(
                 stored["channel_type"], stored.get("config") or {}, data["config"],
             )
+            if stored["channel_type"] == "slack" and _has_new_secret(
+                "slack", {"bot_token": data["config"].get("bot_token")},
+            ) and _has_new_secret("slack", {"signing_secret": data["config"].get("signing_secret")}):
+                # A whole new bot: the next activation records who it is.
+                merged = {k: v for k, v in merged.items() if k not in SERVER_FIELDS}
+            update_data["config"] = merged
     if "name" in data and data["name"] is not None:
         update_data["name"] = data["name"]
     if "llm_config_id" in data:
@@ -183,9 +190,12 @@ def _has_new_secret(channel_type: str, incoming: dict[str, Any]) -> bool:
 
 
 async def _prepare_activation(
-    channel: dict[str, Any], incoming: dict[str, Any],
+    channel: dict[str, Any], incoming: dict[str, Any], *, stored: bool = True,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Verify credentials and register the webhook; store nothing.
+
+    ``stored`` is False for a channel not yet in the database, which has no
+    earlier bot to compare with.
 
     Returns the channel as it would be stored and the columns to write.
     """
@@ -210,7 +220,9 @@ async def _prepare_activation(
             "slack", candidate["config"], {}, server_values=asdict(identity),
         )
 
-    event_key, watch_resource = await _register_watch(channel_type, candidate)
+    event_key, watch_resource = await _register_watch(
+        channel_type, candidate, previous=channel if stored else None,
+    )
     update_data: dict[str, Any] = {
         "is_active": True,
         "event_key": event_key,
@@ -250,9 +262,7 @@ async def activate_channel(
         await _undo_registration(channel, candidate)
         raise
 
-    if channel.get("is_active") and get_secret(channel, "bot_token") != get_secret(
-        candidate, "bot_token",
-    ):
+    if channel.get("is_active") and _replaced_bot(channel, candidate):
         # A different bot replaced the old one: stop it calling this server.
         await _unregister_watch(channel_type, channel)
     logger.info(
@@ -261,23 +271,39 @@ async def activate_channel(
     return result
 
 
+def _telegram_bot_id(token: str) -> str:
+    """Telegram's bot id is the part of the token before the colon."""
+    return token.partition(":")[0]
+
+
+def _same_telegram_bot(old_token: str, new_token: str) -> bool:
+    """True when both tokens are readable and belong to the same bot."""
+    return bool(old_token and new_token) and _telegram_bot_id(old_token) == _telegram_bot_id(new_token)
+
+
+def _replaced_bot(before: dict[str, Any], candidate: dict[str, Any]) -> bool:
+    """True when the candidate is a different, known-before bot than the one running."""
+    if candidate["channel_type"] != "telegram":
+        return False
+    old = get_secret(before, "bot_token")
+    return bool(old) and not _same_telegram_bot(old, get_secret(candidate, "bot_token"))
+
+
 async def _undo_registration(
     before: dict[str, Any] | None, candidate: dict[str, Any],
 ) -> None:
-    """Best effort: put Telegram back as it was after a failed database write.
+    """Best effort: after a failed database write, remove a new Telegram bot's webhook.
 
-    Same bot as before: set the previous webhook again. Otherwise the new
-    bot's webhook is deleted. Slack registers nothing remotely.
+    The same bot keeps its webhook (same key), so nothing needs undoing for it.
+    Slack registers nothing remotely.
     """
     if candidate["channel_type"] != "telegram":
         return
     new_token = get_secret(candidate, "bot_token")
-    previous_key = (before or {}).get("event_key") if (before or {}).get("is_active") else None
+    if before and _same_telegram_bot(get_secret(before, "bot_token"), new_token) and before.get("event_key"):
+        return
     try:
-        if previous_key and get_secret(before, "bot_token") == new_token:
-            await _telegram_call(new_token, "setWebhook", _webhook_payload(previous_key))
-        else:
-            await _telegram_call(new_token, "deleteWebhook")
+        await _telegram_call(new_token, "deleteWebhook")
     except Exception as exc:
         logger.warning("Could not undo Telegram webhook: %s", type(exc).__name__)
 
@@ -306,11 +332,17 @@ async def deactivate_channel(channel_id: str) -> dict[str, Any]:
 
 
 async def _register_watch(
-    channel_type: str, channel: dict[str, Any],
+    channel_type: str, channel: dict[str, Any], previous: dict[str, Any] | None = None,
 ) -> tuple[str, str]:
     if channel_type == "telegram":
+        token = get_secret(channel, "bot_token")
+        old_token = get_secret(previous, "bot_token") if previous else ""
+        same_bot = _same_telegram_bot(old_token, token)
         return await _register_telegram_webhook(
-            channel["id"], get_secret(channel, "bot_token"),
+            channel["id"], token,
+            # The same bot keeps its key, so overlapping activations agree on it.
+            event_key=(previous or {}).get("event_key") if same_bot else None,
+            new_bot=not same_bot,
         )
     if channel_type == "slack":
         return _register_slack(channel)
@@ -381,6 +413,10 @@ def _register_slack(channel: dict[str, Any]) -> tuple[str, str]:
 # ---------------------------------------------------------------------------
 
 
+class _TelegramUncertain(TriggerActivationError):
+    """A Telegram call failed in a way that leaves its outcome unknown."""
+
+
 def _webhook_payload(webhook_secret: str) -> dict[str, str]:
     return {
         "url": f"{webhook_base_url()}/webhooks/telegram/{webhook_secret}",
@@ -403,11 +439,11 @@ async def _telegram_call(
             )
             body = resp.json()
     except (*_HTTP_ERRORS, ValueError) as exc:
-        raise TriggerActivationError(
+        raise _TelegramUncertain(
             f"Telegram {method} request failed: {type(exc).__name__}"
         ) from None
     if not isinstance(body, dict):
-        raise TriggerActivationError(f"Telegram {method} returned an unreadable reply")
+        raise _TelegramUncertain(f"Telegram {method} returned an unreadable reply")
     if not body.get("ok"):
         description = scrub(str(body.get("description", "unknown error")), bot_token)
         raise TriggerActivationError(f"Telegram {method} failed: {description}")
@@ -417,6 +453,9 @@ async def _telegram_call(
 async def _register_telegram_webhook(
     channel_id: str,
     bot_token: str,
+    *,
+    event_key: str | None = None,
+    new_bot: bool = True,
 ) -> tuple[str, str]:
     if not bot_token:
         raise TriggerActivationError(
@@ -424,8 +463,17 @@ async def _register_telegram_webhook(
         )
 
     _require_public_https_url()
-    webhook_secret = uuid.uuid4().hex
-    await _telegram_call(bot_token, "setWebhook", _webhook_payload(webhook_secret))
+    webhook_secret = event_key or uuid.uuid4().hex
+    try:
+        await _telegram_call(bot_token, "setWebhook", _webhook_payload(webhook_secret))
+    except _TelegramUncertain:
+        if new_bot:
+            # The call may have gone through: do not leave a webhook behind.
+            try:
+                await _telegram_call(bot_token, "deleteWebhook")
+            except TriggerActivationError as exc:
+                logger.warning("Could not clean up Telegram webhook: %s", type(exc).__name__)
+        raise
 
     logger.info("Telegram channel webhook registered: channel=%s", channel_id)
     return webhook_secret, webhook_secret

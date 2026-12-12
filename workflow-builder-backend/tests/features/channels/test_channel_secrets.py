@@ -155,7 +155,7 @@ async def test_reads_and_activate_never_return_the_token(client, fake_db, monkey
     assert single.json()["config"] == {"bot_token_set": True}
     assert listing.json()[0]["config"] == {"bot_token_set": True}
 
-    async def fake_register(channel_id, bot_token):
+    async def fake_register(channel_id, bot_token, **_):
         assert bot_token == TOKEN
         return "evt", "evt"
 
@@ -231,7 +231,7 @@ async def test_is_shared_follows_user_id(client, fake_db):
 
 
 async def test_user_trigger_activation_stores_the_token_encrypted(client, fake_db, monkeypatch):
-    async def fake_register(channel_id, bot_token):
+    async def fake_register(channel_id, bot_token, **_):
         return "evt", "evt"
 
     monkeypatch.setattr(channel_manager, "_register_telegram_webhook", fake_register)

@@ -269,3 +269,18 @@ async def test_blank_response_sends_nothing(monkeypatch):
     seen = use_transport(monkeypatch, lambda r: httpx.Response(200, text="ok"))
     await post_response("https://hooks.slack.com/actions/x", "  \n")
     assert seen == []
+
+
+@pytest.mark.parametrize("code", [
+    "service_unavailable", "internal_error", "fatal_error", "request_timeout", "ratelimited", "rate_limited",
+])
+def test_slack_outage_codes_are_unreachable(code):
+    assert SlackError(code).unreachable is True
+
+
+async def test_blocks_without_fallback_text_are_refused(monkeypatch):
+    seen = use_transport(monkeypatch, lambda r: httpx.Response(200, json={"ok": True}))
+    for text in ("", "  \n"):
+        with pytest.raises(ValueError):
+            await post_message(TOKEN, "C1", text, blocks=[{"type": "section"}])
+    assert seen == []

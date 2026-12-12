@@ -13,22 +13,41 @@ _PREFIX = "/webhooks/telegram/"
 _SLACK_PREFIX = "/webhooks/slack/"
 
 
+_SLACK_ROUTES = ("events", "interactivity")
+
+
+def _plain(text: str) -> str:
+    """``text`` with control characters written as %XX, so it fits on one log line."""
+    return "".join(f"%{ord(c):02X}" if ord(c) < 32 or ord(c) == 127 else c for c in text)
+
+
+def _safe_query(query: str) -> str:
+    """The original query when it is plain printable ASCII, else nothing."""
+    ok = query.isascii() and query.isprintable() and " " not in query
+    return f"?{query}" if query and ok else ""
+
+
 def mask_path(path: str) -> str:
-    """Mask the secret in a webhook path (rest of the path and query kept)."""
+    """Mask the secret in a webhook path.
+
+    The decoded path is used only to recognise a webhook path, so
+    /webhooks/%74elegram/<key> is masked too. Nothing decoded is ever
+    returned: a non-webhook path comes back as it was (control characters
+    written as %XX), and a webhook path becomes its known prefix plus ``***``,
+    a known Slack route name and the original query when that is plain text.
+    """
     if not isinstance(path, str):
         return path
-    # Match on the decoded path so /webhooks/%74elegram/<key> is masked too.
-    path = unquote(path) if "%" in path else path
-    if path.startswith(_PREFIX):
-        rest = path[len(_PREFIX):]
-        segment, sep, tail = rest.partition("?")
-        return f"{_PREFIX}***{sep}{tail}"
-    if path.startswith(_SLACK_PREFIX):
-        rest = path[len(_SLACK_PREFIX):]
-        route, query_sep, query = rest.partition("?")
-        _key, slash, remainder = route.partition("/")
-        return f"{_SLACK_PREFIX}***{slash}{remainder}{query_sep}{query}"
-    return path
+    raw_path, _, raw_query = path.partition("?")
+    decoded = unquote(raw_path) if "%" in raw_path else raw_path
+    query = _safe_query(raw_query)
+    if decoded.startswith(_PREFIX):
+        return f"{_PREFIX}***{query}"
+    if decoded.startswith(_SLACK_PREFIX):
+        _key, _, route = decoded[len(_SLACK_PREFIX):].partition("/")
+        suffix = f"/{route}" if route in _SLACK_ROUTES else ""
+        return f"{_SLACK_PREFIX}***{suffix}{query}"
+    return _plain(path)
 
 
 class MaskWebhookPathFilter(logging.Filter):
