@@ -1001,6 +1001,7 @@ async def _run_step_to_stream(
     llm: Any | None,
     waits_for: dict[str, Any],
     response: str | None = None,
+    begun_id: str | None = None,
     workflow_name: str = "Deep Agent",
 ) -> dict[str, Any]:
     """Execute a single plan step and publish events to a Redis Stream.
@@ -1010,6 +1011,7 @@ async def _run_step_to_stream(
     then nothing runs and the app is only told.
 
     From here on the plan counts as begun, so no retry of its job repeats it.
+    ``begun_id`` is the mark of that job when the run had begun before it.
 
     Returns a metadata dict with ``raw_result``, ``summary``, and
     optionally ``clarification`` so the caller can update accumulated context.
@@ -1020,7 +1022,7 @@ async def _run_step_to_stream(
     from app.features.workflow.agent_tester import run_standalone_agent_stream
     from app.features.workflow.run_event_stream import mark_begun, publish_event
 
-    await mark_begun(run_id, thread_id)
+    await mark_begun(begun_id or run_id, thread_id)
     step_num = step.get("step_number", 0)
     agent_id = step.get("agent_id", "")
     agent_name = step.get("agent_name", "Unknown")
@@ -1295,11 +1297,12 @@ async def execute_plan_to_stream(
     origin: str | None = None,
     step_response: str | None = None,
     completed_before: int = 0,
+    begun_id: str | None = None,
 ) -> dict[str, Any]:
     """Execute an approved plan and publish events to a Redis Stream.
 
     With ``step_response`` the first step has been done already, with this
-    result, after ``completed_before`` others.
+    result, after ``completed_before`` others. For ``begun_id`` see ``_run_step_to_stream``.
 
     Called by the arq worker so execution runs independently of any HTTP
     connection. The frontend subscribes to the stream for real-time updates.
@@ -1387,6 +1390,7 @@ async def execute_plan_to_stream(
                                 "completed": completed_before + len(step_summaries),
                             },
                             response=step_response if step_num == start_from_step else None,
+                            begun_id=begun_id,
                             workflow_name=workflow_name,
                         ))
                     except RunStoppedError:
@@ -1493,11 +1497,12 @@ async def resume_execute_to_stream(
     origin: str | None = None,
     step_response: str | None = None,
     completed_before: int = 0,
+    begun_id: str | None = None,
 ) -> dict[str, Any]:
     """Resume execution on the worker after a step asked for clarification, or for a reviewer.
 
     Publishes events to a Redis Stream so the frontend can subscribe. For
-    ``step_response`` see ``execute_plan_to_stream``.
+    ``step_response`` and what comes with it see ``execute_plan_to_stream``.
     """
     enriched_context = prior_context
     if user_answer:
@@ -1514,4 +1519,5 @@ async def resume_execute_to_stream(
         origin=origin,
         step_response=step_response,
         completed_before=completed_before,
+        begun_id=begun_id,
     )

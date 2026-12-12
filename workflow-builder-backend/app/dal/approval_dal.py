@@ -173,6 +173,19 @@ async def list_resumes_given_up(resolved_before: str, limit: int) -> list[dict[s
     return result.data
 
 
+async def list_resolved(resolved_after: str, limit: int) -> list[dict[str, Any]]:
+    """When approvals were answered since a time, and on which threads, oldest first."""
+    result = (
+        db_manager.table(TABLE)
+        .select("thread_id,resolved_at")
+        .gte("resolved_at", resolved_after)
+        .order("resolved_at", desc=False)
+        .limit(limit)
+        .execute()
+    )
+    return result.data
+
+
 async def list_all_pending_thread_ids() -> set[str]:
     """Return thread_ids that have at least one pending approval."""
     result = (

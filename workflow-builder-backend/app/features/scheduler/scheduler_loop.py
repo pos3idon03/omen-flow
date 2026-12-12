@@ -71,8 +71,8 @@ async def _process_due_schedules() -> int:
 
 
 async def run_cycle() -> None:
-    """One pass: start due schedules, then repair answered approvals that were not queued."""
-    from app.features.approvals import approval_resume
+    """One pass: start due schedules, then repair lost answers and questions that nobody was asked."""
+    from app.features.approvals import approval_resume, unasked_questions
 
     try:
         enqueued = await _process_due_schedules()
@@ -84,6 +84,7 @@ async def run_cycle() -> None:
         await approval_resume.requeue_lost_resumes()
     except Exception as exc:
         logger.error("Approval resumes not checked: error=%s", type(exc).__name__)
+    await unasked_questions.ask_where_nobody_was()
 
 
 async def scheduler_loop() -> None:

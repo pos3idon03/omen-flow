@@ -482,6 +482,7 @@ async def _run_user_resume(
         logger.warning("User resume retried, not run: run=%s thread=%s", run_id, thread_id)
         status = await _record_cut_off(run_id, workflow_id, thread_id, target_type)
         if approval_id:
+            await approval_resume.give_up_unstarted(approval_id)
             await workflow_executor.ask_reviewer_again(approval_id)
         return {"status": status}
 
@@ -495,6 +496,8 @@ async def _run_user_resume(
             approval_id=approval_id,
             interrupt_id=interrupt_id,
         ))
+        if approval_id and result.get("status") == "terminated":
+            await approval_resume.give_up_unstarted(approval_id)
         if approval_id and result.get("status") in ("error", "terminated"):
             await workflow_executor.ask_reviewer_again(approval_id)
         logger.info("User resume complete: run=%s %s=%s thread=%s", run_id, target_type, workflow_id, thread_id)
@@ -660,14 +663,26 @@ async def run_tool_memory_consolidation(
         return {"status": "error", "detail": str(exc)}
 
 
+async def _plan_status(run_id: str, answered_step: int | None) -> str | None:
+    """``terminal_status`` for the job that goes on with a plan after ``answered_step``.
+
+    Until that job reports the step, the stream still says that the step waits for its reviewer.
+    """
+    from app.features.workflow.run_event_stream import get_run_status, terminal_status
+
+    last = ((await get_run_status(run_id)) or {}).get("last_event") or {}
+    if answered_step is not None and last.get("waits_for_reviewer") and last.get("step") == answered_step:
+        return None
+    return await terminal_status(run_id)
+
+
 async def _record_plan_cut_off(
-    run_id: str, conversation_id: str, user_id: str, origin: str | None,
+    run_id: str, conversation_id: str, user_id: str, origin: str | None, answered_step: int | None = None,
 ) -> dict[str, Any]:
     """``_record_cut_off`` for a plan."""
     from app.features.agents.deep_agent_orchestrator import record_interrupted_resume
-    from app.features.workflow.run_event_stream import terminal_status
 
-    if await terminal_status(run_id):
+    if await _plan_status(run_id, answered_step):
         return {"status": "already_finished"}
     await record_interrupted_resume(run_id, conversation_id, user_id, origin, RESTARTED_MESSAGE)
     return {"status": "restarted"}
@@ -741,18 +756,26 @@ async def run_deep_agent_resume(
 ) -> dict[str, Any]:
     """Resume a paused deep-agent plan via the Redis Streams event bus.
 
-    Like ``run_user_resume``, a retry after a worker shutdown resumes nothing.
+    Retries are as in ``run_deep_agent_execute``. After a reviewer's answer
+    (``step_response``) the plan goes on as the same run, which has begun long
+    ago, so this job has a mark of its own: a step is answered once.
     """
     from app.features.agents.deep_agent_orchestrator import (
         record_interrupted_resume,
         resume_execute_to_stream,
     )
+    from app.features.workflow.run_event_stream import begun_thread
 
-    if ctx.get("job_try", 1) > 1:
+    answered_step = None if step_response is None else resume_from_step
+    begun_id = run_id if answered_step is None else f"{run_id}:step-{answered_step}"
+    job_try = ctx.get("job_try", 1)
+    if job_try > RUN_TRIES or (
+        job_try > 1 and (await begun_thread(begun_id) or await _plan_status(run_id, answered_step))
+    ):
         logger.warning(
             "Deep agent resume retried, not run: run=%s conversation=%s", run_id, conversation_id,
         )
-        return await _record_plan_cut_off(run_id, conversation_id, user_id, origin)
+        return await _record_plan_cut_off(run_id, conversation_id, user_id, origin, answered_step)
 
     try:
         result = await _within(_DEEP_AGENT_LIMIT, resume_execute_to_stream(
@@ -766,14 +789,14 @@ async def run_deep_agent_resume(
             prior_context=prior_context,
             origin=origin,
             **({} if step_response is None else {
-                "step_response": step_response, "completed_before": completed_before,
+                "step_response": step_response, "completed_before": completed_before, "begun_id": begun_id,
             }),
         ))
         logger.info("Deep agent resume complete: run=%s conversation=%s", run_id, conversation_id)
         return result
     except RunTooLongError as exc:
-        if ended := await _ended_before(exc, run_id):
-            return ended
+        if status := await _plan_status(run_id, answered_step):
+            return {"status": status}
         logger.error("Deep agent resume took too long: run=%s", run_id)
         await record_interrupted_resume(run_id, conversation_id, user_id, origin, str(exc))
         return {"status": "error", "detail": str(exc)}
@@ -839,7 +862,7 @@ class WorkerSettings:
         run_memory_consolidation,
         run_tool_memory_consolidation,
         func(run_deep_agent_execute, timeout=_DEEP_AGENT_TIMEOUT, max_tries=_ALL_TRIES),
-        func(run_deep_agent_resume, timeout=_DEEP_AGENT_TIMEOUT),
+        func(run_deep_agent_resume, timeout=_DEEP_AGENT_TIMEOUT, max_tries=_ALL_TRIES),
     ]
     on_startup = startup
     on_shutdown = shutdown

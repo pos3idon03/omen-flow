@@ -101,6 +101,21 @@ async def test_a_question_that_a_crash_left_can_still_be_answered(run, scheduled
     assert run.ran == ["guard_approved:send_mail"]
 
 
+async def test_a_question_that_a_crash_left_without_an_approval_is_asked(
+    run, scheduled, rows, fake_db, fake_redis, slack_api,
+):
+    run.plan, attempt = [SEND], await scheduled.due()
+    await ended(attempt())
+    fake_db.rows("approvals").clear()
+    slack_api.requests.clear()
+    fake_db.rows("logger_activity").pop()
+    fake_redis.redis.streams.clear()
+    assert await ended(attempt(2)) == {"status": "restarted"}
+    await scheduler_loop.run_cycle()
+    await scheduler_loop.run_cycle()
+    assert [r["status"] for r in rows()] == ["pending"] and len(slack_api.posts) == 1 and run.texts == ["go"]
+
+
 @pytest.mark.parametrize("moment", ["asks", "has asked"])
 async def test_a_shutdown_as_it_asks_keeps_the_question(run, scheduled, rows, monkeypatch, moment):
     run.plan = [SEND]

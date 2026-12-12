@@ -5,6 +5,7 @@ import pytest
 from app.features.agents import deep_agent_orchestrator
 from app.features.queue import worker
 from app.features.workflow import workflow_executor
+from app.features.workflow.run_event_stream import mark_begun
 
 RESUME = ("run-1", "wf-1", "t-1", "approved", None, "user-7")
 PLAN = {"steps": [{"step_number": 1, "agent_name": "A"}, {"step_number": 2, "agent_name": "B"}]}
@@ -48,7 +49,8 @@ async def test_a_first_resume_runs(fake_db, fake_redis, ran):
     assert fake_db.rows("logger_activity") == []
 
 
-async def test_a_retried_deep_agent_resume_is_recorded_as_failed_and_not_run(fake_db, fake_redis, ran, caplog):
+async def test_a_deep_agent_resume_that_had_begun_is_recorded_as_failed_and_not_run(fake_db, fake_redis, ran, caplog):
+    await mark_begun("run-2", "deep-agent-exec-conv-1")
     fake_db.seed("deep_agent_conversations", {"id": "conv-1", "user_id": "user-7", "status": "executing"})
     result = await worker.run_deep_agent_resume({"job_try": 2}, *DEEP)
     assert result == {"status": "restarted"} and ran == []
@@ -70,6 +72,11 @@ async def test_a_failed_resume_logs_the_error_type_only(fake_db, fake_redis, mon
     await worker.run_user_resume({"job_try": 1}, *RESUME)
     await worker.run_deep_agent_resume({"job_try": 1}, *DEEP)
     assert "purple elephant" not in caplog.text and "RuntimeError" in caplog.text
+
+
+async def test_a_deep_agent_resume_that_had_not_begun_runs_on_a_retry(fake_db, fake_redis, ran):
+    assert (await worker.run_deep_agent_resume({"job_try": 2}, *DEEP))["status"] == "completed"
+    assert ran == ["run-2"] and fake_redis.events("run-2") == []
 
 
 async def test_first_runs_from_the_app_still_run_on_a_retry(monkeypatch, fake_redis):

@@ -12,6 +12,7 @@ from typing import Any
 
 from app.dal import approval_dal
 from app.features.queue import queue_manager
+from app.features.workflow.run_event_stream import is_cancellation_requested
 from app.utils.errors import (
     ApprovalOutOfDateError,
     BackpressureError,
@@ -121,8 +122,18 @@ async def _report_given_up(before: str) -> None:
         await give_up(approval)
 
 
+async def _is_stopped(approval: dict[str, Any]) -> bool:
+    """Whether the user stopped the run that this answer goes to, or the plan that waits for it."""
+    plan_run_id = (approval.get("metadata") or {}).get("plan_run_id")
+    return await is_cancellation_requested(run_id_of(approval)) or bool(
+        plan_run_id and await is_cancellation_requested(plan_run_id)
+    )
+
+
 async def requeue_lost_resumes() -> int:
     """Queue answers again that were stored but did not reach the worker. Returns how many.
+
+    An answer whose run was stopped is given up instead.
 
     Safe to repeat: the job id is the same, and the job answers only the pause
     the approval was made for. Approvals without a pause id are from before
@@ -139,6 +150,9 @@ async def requeue_lost_resumes() -> int:
     queued = 0
     for approval in lost:
         try:
+            if await _is_stopped(approval):
+                await give_up(approval)
+                continue
             await queue_resume(approval)
         except BackpressureError:
             logger.warning("Lost approval resumes wait, the queue is full")
@@ -186,6 +200,20 @@ async def give_up(approval: dict[str, Any]) -> None:
     await approval_dal.set_metadata(
         approval["id"], {**(approval.get("metadata") or {}), "resume_given_up_at": _now()},
     )
+
+
+async def give_up_unstarted(approval_id: str) -> None:
+    """``give_up`` for an answer whose job ended before anything ran for it.
+
+    Not a part of asking again, which may be impossible now. A failure is only
+    logged: ``requeue_lost_resumes`` gives a stopped answer up too.
+    """
+    try:
+        approval = await approval_dal.get_approval(approval_id)
+        if approval and approval["status"] != "pending" and is_open(approval):
+            await give_up(approval)
+    except Exception as exc:
+        logger.error("Answer not given up: approval=%s error=%s", approval_id, type(exc).__name__)
 
 
 class ProgressUnknownError(Exception):

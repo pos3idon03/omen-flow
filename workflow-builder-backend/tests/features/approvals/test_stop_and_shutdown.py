@@ -425,6 +425,7 @@ async def test_a_run_that_takes_too_long_says_so_and_loses_no_answer(run, rows, 
 def test_our_limits_end_a_job_before_arq_does():
     limits = {f.name: f.timeout_s for f in worker.WorkerSettings.functions if hasattr(f, "name")}
     assert worker._RUN_LIMIT < limits["run_user_workflow"] and worker._RUN_LIMIT < limits["run_user_resume"]
+    assert worker._RUN_LIMIT < limits["run_scheduled_workflow"]
     assert worker._DEEP_AGENT_LIMIT < limits["run_deep_agent_execute"]
     assert worker._DEEP_AGENT_LIMIT < limits["run_deep_agent_resume"]
 

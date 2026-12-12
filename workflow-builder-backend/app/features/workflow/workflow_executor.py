@@ -1975,7 +1975,6 @@ async def _is_wanted(target_type: str, target_id: str, thread_id: str) -> bool:
 
     row = await (agent_dal.get_agent(target_id) if target_type == "agent" else workflow_dal.get_workflow(target_id))
     if not row:
-        logger.warning("Reviewer not asked, the target was deleted: type=%s id=%s", target_type, target_id)
         return False
     step = await waiting_steps.step_of(thread_id) if target_type == "agent" else None
     return step is None or await waiting_steps.is_wanted(step)
@@ -2207,6 +2206,7 @@ async def _ask_again(approval: dict[str, Any], agent_not_loaded: bool = False) -
         return
     target_type = approval_resume.target_of(approval)
     if not await _is_wanted(target_type, approval["workflow_id"], approval["thread_id"]):
+        logger.warning("Reviewer not asked, no answer could be used: thread=%s", approval["thread_id"])
         return
     # The new answer counts, so the old one must not be queued again some day.
     await approval_resume.give_up(approval)
@@ -2241,6 +2241,40 @@ async def repair_question(thread_id: str) -> bool:
     return False
 
 
+def _who_asks(state: dict[str, Any]) -> tuple[str, str | None]:
+    """The type and the id of what runs on a thread with this state."""
+    if agent_id := state.get("agent_id"):
+        return "agent", agent_id
+    return "workflow", state.get("workflow_id")
+
+
+async def _approvals_of(
+    paused: pause_gate.ReviewerQuestion, target_id: str, thread_id: str,
+) -> list[dict[str, Any]]:
+    """Every approval that was made for this question, oldest first."""
+    return [
+        row for row in await approval_dal.list_for_thread(target_id, thread_id)
+        if any(pause_gate.shows(row.get("interrupt_data") or {}, pause) for pause in paused.pauses)
+    ]
+
+
+async def is_nobody_asked(thread_id: str) -> bool:
+    """Whether the thread waits for a reviewer without an open approval, and could use an answer.
+
+    Only looks, without taking the thread: a run at work may be about to ask.
+    ``repair_question`` finds that out.
+    """
+    from app.features.approvals import approval_resume
+
+    paused = await pause_gate.reviewer_question(thread_id)
+    target_type, target_id = _who_asks(paused.state) if paused else ("", None)
+    if not target_id:
+        return False
+    if any(approval_resume.is_open(row) for row in await _approvals_of(paused, target_id, thread_id)):
+        return False
+    return await _is_wanted(target_type, target_id, thread_id)
+
+
 async def _ensure_reviewer_asked(thread_id: str) -> bool:
     """Give a question for a reviewer its approval when a run was cut off before it could.
 
@@ -2254,17 +2288,13 @@ async def _ensure_reviewer_asked(thread_id: str) -> bool:
     if paused is None:
         return False
     state = paused.state
-    target_type = "agent" if state.get("agent_id") else "workflow"
-    target_id = state.get("agent_id") or state.get("workflow_id")
+    target_type, target_id = _who_asks(state)
     if not target_id:
         # An agent's chat from before these had approvals: nobody can be asked any more.
         logger.warning("A question belongs to no known agent, ended: thread=%s", thread_id)
         await pause_gate.end_questions(thread_id)
         return True
-    shown = [
-        row for row in await approval_dal.list_for_thread(target_id, thread_id)
-        if any(pause_gate.shows(row.get("interrupt_data") or {}, pause) for pause in paused.pauses)
-    ]
+    shown = await _approvals_of(paused, target_id, thread_id)
     if any(approval_resume.is_open(row) for row in shown):
         return False
     logger.warning("A question had no open approval, asking the reviewer: thread=%s", thread_id)
@@ -2272,6 +2302,7 @@ async def _ensure_reviewer_asked(thread_id: str) -> bool:
         await _ask_again(shown[-1])
         return False
     if not await _is_wanted(target_type, target_id, thread_id):
+        logger.warning("Reviewer not asked, no answer could be used: thread=%s", thread_id)
         return False
     request = next((m for m in reversed(state.get("messages") or []) if isinstance(m, HumanMessage)), None)
     question = _describe_pause(paused.pauses[0].id, paused.pauses[0].value)
