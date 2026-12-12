@@ -1,5 +1,6 @@
 -- Remove Nango, per-user OAuth and the unused integrations; add run_origins.
--- Runs in one transaction (migrate.sh applies each file with --single-transaction).
+-- Every statement is safe to repeat and the file needs no outer transaction:
+-- migrate.sh wraps it in one, run-migrations.sh runs it statement by statement.
 --
 -- Foreign keys that point at the rows deleted below:
 --   triggers.tool_id            -> tools(id), NO ACTION: table is dropped first
@@ -19,9 +20,26 @@ DROP TABLE IF EXISTS public.user_nango_connections;
 DROP TABLE IF EXISTS public.user_oauth_tokens;
 
 -- 2. Tools of removed sources. NULL source_tool (and so custom MCP) never matches.
-CREATE TEMP TABLE _removed_tools ON COMMIT DROP AS
-SELECT id
-FROM public.tools
+-- No temp table: this file must also work without an outer transaction
+-- (deployment/scripts/run-migrations.sh), where it would vanish between
+-- statements. Memories go first: once the tools are gone they cannot be found.
+DELETE FROM public.workflow_memories
+WHERE scope = 'tool'
+  AND tool_id IN (
+    SELECT id FROM public.tools
+    WHERE tool_type = 'nango'
+       OR source_tool LIKE 'nango\_%\_toolkit' ESCAPE '\'
+       OR source_tool IN (
+            'mydata_toolkit', 'playwright_toolkit', 'firecrawl_toolkit',
+            'skyvern_toolkit', 'browser_use_toolkit', 'yahoo_finance_toolkit',
+            'meta_ads_toolkit', 'alphavantage', 'stripe_toolkit', 'todoist_toolkit',
+            'slidespeak_toolkit', 'canva_toolkit', 'alai_toolkit',
+            'mermaid_chart_toolkit', 'semgrep_toolkit', 'openweathermap',
+            'tavily_search'
+       )
+  );
+
+DELETE FROM public.tools
 WHERE tool_type = 'nango'
    OR source_tool LIKE 'nango\_%\_toolkit' ESCAPE '\'
    OR source_tool IN (
@@ -32,11 +50,6 @@ WHERE tool_type = 'nango'
         'mermaid_chart_toolkit', 'semgrep_toolkit', 'openweathermap',
         'tavily_search'
    );
-
-DELETE FROM public.workflow_memories
-WHERE scope = 'tool' AND tool_id IN (SELECT id FROM _removed_tools);
-
-DELETE FROM public.tools WHERE id IN (SELECT id FROM _removed_tools);
 
 -- 3. Channels of removed services (pending_* rows cascade; logs keep rows).
 DELETE FROM public.trigger_channels

@@ -19,10 +19,11 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 start() { # name
-  CONTAINERS="$CONTAINERS $1"
-  # No published ports: all access is through docker exec.
+  # No published ports: all access is through docker exec. Register for cleanup
+  # only after the run succeeded, so a name clash never removes a foreign container.
   $DOCKER run -d --name "$1" -e POSTGRES_USER=omen -e POSTGRES_PASSWORD=omen \
     -e POSTGRES_DB=omen "$IMAGE" >/dev/null
+  CONTAINERS="$CONTAINERS $1"
   i=0
   # The entrypoint starts a temporary server, then restarts: wait for the second ready.
   until [ "$($DOCKER logs "$1" 2>&1 | grep -c 'database system is ready to accept connections')" -ge 2 ]; do
@@ -72,3 +73,14 @@ $DOCKER cp "$MIGRATIONS/$TARGET" "$N-b:/mig/$TARGET" 2>/dev/null || true
 migrate "$N-b" /mig >/dev/null
 psql_in "$N-b" -v with_fixture=0 <"$HERE/078_assert.sql"
 echo "pass 2 ok"
+
+echo "== pass 3: deployment/scripts/run-migrations.sh style (no transaction), applied twice =="
+start "$N-c"
+stage "$N-c" /mig before
+migrate "$N-c" /mig >/dev/null
+psql_in "$N-c" <"$HERE/078_fixture.sql"
+# run-migrations.sh: psql --set ON_ERROR_STOP=1 -q -f file, no --single-transaction.
+psql_in "$N-c" <"$MIGRATIONS/$TARGET" >/dev/null
+psql_in "$N-c" <"$MIGRATIONS/$TARGET" >/dev/null
+psql_in "$N-c" -v with_fixture=1 <"$HERE/078_assert.sql"
+echo "pass 3 ok"
