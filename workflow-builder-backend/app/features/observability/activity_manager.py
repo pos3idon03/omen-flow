@@ -1050,6 +1050,7 @@ async def force_stop_run(thread_id: str) -> ForceStopResponse:
         thread_id=thread_id,
         in_memory_cancelled=outcome.stopped,
         message="" if stopped else outcome.message,
+        outcome=outcome.code,
     )
 
 

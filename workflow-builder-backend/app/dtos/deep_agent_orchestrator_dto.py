@@ -7,6 +7,8 @@ from typing import Any, Optional
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.dtos.execution_dto import StopOutcome
+
 
 # ── Plan request / response ────────────────────────────────────
 
@@ -255,6 +257,7 @@ class DeepAgentTerminateResponse(BaseModel):
         "",
         description="Human-readable status message",
     )
+    outcome: StopOutcome = Field(..., description="How the stop ended")
 
 
 # ── Conversation persistence DTOs ──────────────────────────────

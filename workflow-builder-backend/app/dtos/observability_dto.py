@@ -5,6 +5,7 @@ from datetime import datetime
 from pydantic import BaseModel, Field
 
 from app.dtos.evaluation_dto import EvaluationDimension
+from app.dtos.execution_dto import StopOutcome
 
 
 class TokenUsagePoint(BaseModel):
@@ -643,6 +644,7 @@ class ForceStopResponse(BaseModel):
         description="True if an active in-memory task was also cancelled.",
     )
     message: str = Field(default="", description="Why the run was not stopped.")
+    outcome: StopOutcome = Field(..., description="How the stop ended")
 
 
 class AgentListItemResponse(BaseModel):

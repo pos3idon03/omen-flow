@@ -1,7 +1,7 @@
 """Request/Response DTOs for workflow execution endpoints."""
 
 import uuid
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -131,12 +131,17 @@ class ThreadHistoryResponse(BaseModel):
     )
 
 
+# The names of ``stop.Outcome`` in lower case: the screens compare these, not the messages.
+StopOutcome = Literal["ended", "not_yet", "not_begun", "over", "nothing", "unknown", "failed"]
+
+
 class TerminateResponse(BaseModel):
     """Result of forcibly terminating a running workflow thread."""
 
     terminated: bool = Field(..., description="True if the thread was successfully terminated")
     thread_id: str = Field(..., description="ID of the terminated thread")
     message: str = Field("", description="Human-readable status message")
+    outcome: StopOutcome = Field(..., description="How the stop ended")
 
 
 # ---------------------------------------------------------------------------

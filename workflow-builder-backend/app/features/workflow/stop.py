@@ -73,6 +73,11 @@ class Outcome(Enum):
     def message(self) -> str:
         return self.value[1]
 
+    @property
+    def code(self) -> str:
+        """The outcome as the routes return it (``StopOutcome``)."""
+        return self.name.lower()
+
 
 # ---------------------------------------------------------------------------
 # Which runs to flag

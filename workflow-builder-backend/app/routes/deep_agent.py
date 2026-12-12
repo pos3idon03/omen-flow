@@ -246,6 +246,7 @@ async def terminate_run(
             terminated=False,
             run_id=run_id,
             message="Run already finished",
+            outcome=stop.Outcome.OVER.code,
         )
 
     outcome = await stop.stop_plan(run_id)
@@ -253,6 +254,7 @@ async def terminate_run(
         terminated=outcome.stopped,
         run_id=run_id,
         message=outcome.message,
+        outcome=outcome.code,
     )
 
 

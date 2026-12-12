@@ -667,7 +667,9 @@ async def stop_thread(thread_id: str) -> Any:
 async def terminate_workflow(thread_id: str) -> dict[str, Any]:
     """Stop the run on the given thread, at work or waiting for an answer, which then counts no more."""
     outcome = await stop_thread(thread_id)
-    return {"terminated": outcome.stopped, "thread_id": thread_id, "message": outcome.message}
+    return {
+        "terminated": outcome.stopped, "thread_id": thread_id, "message": outcome.message, "outcome": outcome.code,
+    }
 
 
 async def _retrieve_memories_safe(
