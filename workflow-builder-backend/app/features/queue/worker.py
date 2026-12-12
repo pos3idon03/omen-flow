@@ -188,14 +188,24 @@ async def run_routed_trigger(
 
     arq runs a job again (``job_try`` > 1) after a worker shutdown cancelled
     it. By then the question it answered is resolved and the run may have
-    started, so a retry runs nothing and only tells the sender. Nothing the
-    user wrote (message text, error text, the reply) is logged or returned.
+    started, so a retry runs nothing and only tells the sender. Nobody is told to
+    ask again while the run goes on, for example because it waits for a reviewer.
+    Nothing the user wrote (message text, error text, the reply) is logged or returned.
     """
-    from app.features.workflow import routing_agent
+    from app.features.workflow import routing_agent, run_origin
+
+    job_id = ctx.get("job_id", "")
+    run_origin.this_job.set(job_id)
+
+    async def tell_to_ask_again(text: str) -> None:
+        if await run_origin.run_of_job_goes_on(job_id):
+            logger.warning("Sender not told to ask again, the run goes on: channel=%s", channel_id)
+        else:
+            await _tell_sender(channel_id, channel_type, event_payload, text)
 
     if ctx.get("job_try", 1) > 1:
         logger.warning("Routed trigger retried, not run: channel=%s type=%s", channel_id, channel_type)
-        await _tell_sender(channel_id, channel_type, event_payload, RESTARTED_MESSAGE)
+        await tell_to_ask_again(RESTARTED_MESSAGE)
         return {"status": "restarted"}
 
     try:
@@ -208,7 +218,7 @@ async def run_routed_trigger(
         if result.get("status") == "error":
             # e.g. a confirmed row without a workflow. (resume_error and
             # timeouts were already told something more specific.)
-            await _tell_sender(channel_id, channel_type, event_payload, GENERIC_FAILURE_MESSAGE)
+            await tell_to_ask_again(GENERIC_FAILURE_MESSAGE)
         return {"status": result.get("status"), "matched": result.get("matched")}
     except asyncio.CancelledError:
         raise
@@ -222,17 +232,17 @@ async def run_routed_trigger(
                 "Routed trigger failed: channel=%s type=%s error=%s",
                 channel_id, channel_type, type(exc).__name__,
             )
-            await _tell_sender(channel_id, channel_type, event_payload, GENERIC_FAILURE_MESSAGE)
+            await tell_to_ask_again(GENERIC_FAILURE_MESSAGE)
             return {"status": "error", "detail": type(exc).__name__}
         logger.error("Routed trigger timed out: channel=%s type=%s", channel_id, channel_type)
-        await _tell_sender(channel_id, channel_type, event_payload, TOO_LONG_MESSAGE)
+        await tell_to_ask_again(TOO_LONG_MESSAGE)
         return {"status": "timeout"}
     except Exception as exc:
         logger.error(
             "Routed trigger failed: channel=%s type=%s error=%s",
             channel_id, channel_type, type(exc).__name__,
         )
-        await _tell_sender(channel_id, channel_type, event_payload, GENERIC_FAILURE_MESSAGE)
+        await tell_to_ask_again(GENERIC_FAILURE_MESSAGE)
         return {"status": "error", "detail": type(exc).__name__}
 
 
@@ -507,7 +517,7 @@ async def run_user_resume(
     not stopped it. A resume for an approval that cannot begin yet raises
     ``Retry``: the answer is not lost.
 
-    A workflow that was started in a channel tells its outcome there.
+    A workflow that was started in a channel tells the outcome of an approval there.
     """
     from app.features.workflow import run_origin
 
@@ -519,7 +529,7 @@ async def run_user_resume(
         await after_answer(workflow_id, thread_id, run_id, approval_id, result)
     else:
         await run_origin.deliver_resumed_result(
-            thread_id=thread_id, workflow_id=workflow_id, human_input=human_input, result=result,
+            thread_id=thread_id, human_input=human_input, result=result, from_approval=bool(approval_id),
         )
     return result
 

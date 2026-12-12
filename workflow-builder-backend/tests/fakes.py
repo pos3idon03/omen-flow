@@ -123,8 +123,11 @@ class FakeQuery:
         self._op, self._payload = "insert", data
         return self
 
-    def upsert(self, data: Any, on_conflict: str | None = None) -> "FakeQuery":
+    def upsert(
+        self, data: Any, on_conflict: str | None = None, ignore_duplicates: bool = False,
+    ) -> "FakeQuery":
         self._op, self._payload, self._on_conflict = "upsert", data, on_conflict
+        self._ignore_duplicates = ignore_duplicates
         return self
 
     def update(self, data: dict[str, Any]) -> "FakeQuery":
@@ -258,6 +261,8 @@ class FakeQuery:
                 if existing is None:
                     existing = self._store._new_row(item)
                     rows.append(existing)
+                elif self._ignore_duplicates:
+                    continue  # PostgREST returns only the rows it has written
                 else:
                     existing.update(copy.deepcopy(item))
                 result.append(copy.deepcopy(existing))

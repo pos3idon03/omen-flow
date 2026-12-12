@@ -268,11 +268,11 @@ async def _try_resume_interrupt(
     )
 
     thread_id = pending["thread_id"]
-    has_origin = await run_origin.is_known(thread_id)
+    has_origin = await run_origin.begin_channel_answer(thread_id)
     try:
         result = await workflow_executor.resume_workflow(
             pending["workflow_id"], thread_id, message,
-            requester_user_id=channel.get("user_id"),
+            requester_user_id=channel.get("user_id"), from_channel=True,
         )
     except (ConversationRefusedError, RunStoppedError) as exc:
         if isinstance(exc, (ThreadBusyError, RunLockUnavailableError)):
@@ -286,11 +286,13 @@ async def _try_resume_interrupt(
         return {"status": "waiting_for_reviewer" if waiting else "refused"}
     except Exception as exc:
         # Type only: the error text can echo what the user wrote. The question
-        # stays closed, as before; the sender is told to ask again.
+        # stays closed, as before; the sender is told to ask again, but not
+        # when the run had asked its reviewer: it goes on after that answer.
         logger.error(
             "Failed to resume workflow %s: %s", pending["workflow_id"], type(exc).__name__,
         )
-        if await run_origin.flow_may_tell(thread_id) or not has_origin:
+        may_tell = await run_origin.flow_may_tell(thread_id) or not has_origin
+        if may_tell and not await run_origin.asks_reviewer(thread_id):
             await channel_replier.send_channel_message(
                 channel, channel_type, sender_key, RESUME_FAILED_MESSAGE, event_payload,
             )
@@ -306,8 +308,8 @@ async def _try_resume_interrupt(
         )
     else:
         await run_origin.clear_origin(thread_id)
-        response_text = result.get("response", "")
-        if response_text and response_text != "No response generated":
+        response_text = result.get("agent_response", result.get("response", ""))
+        if response_text and response_text != run_origin.NO_RESPONSE:
             await channel_replier.send_channel_message(
                 channel, channel_type, sender_key, response_text, event_payload,
             )

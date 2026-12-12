@@ -17,6 +17,11 @@ logger = get_logger(__name__)
 _APPROVAL_CHANNELS = {"slack", "approvals_page"}
 
 
+def question_id(thread_id: str, pause_id: str | None) -> str:
+    """The id of a question's record: always the same for one pause, so that it is asked once."""
+    return str(uuid.uuid5(uuid.NAMESPACE_OID, f"{thread_id}:{pause_id}") if pause_id else uuid.uuid4())
+
+
 async def store_and_notify_trigger_interrupt(
     channel: dict[str, Any],
     channel_id: str,
@@ -26,7 +31,7 @@ async def store_and_notify_trigger_interrupt(
     result: dict[str, Any],
     event_payload: dict[str, Any],
 ) -> None:
-    """Persist a question for the sender and ask it. Approvals are not the sender's to answer.
+    """Persist a question for the sender and ask it, once. Approvals are not the sender's to answer.
 
     Nor is the question of a run that the user stopped. The flag is read after the
     question is stored, so a stop from before is always seen.
@@ -39,7 +44,7 @@ async def store_and_notify_trigger_interrupt(
     interrupt_content = result.get("interrupt_content")
     thread_id = result.get("thread_id", "")
     stored = await pending_interrupt_dal.create_interrupt({
-        "id": str(uuid.uuid4()),
+        "id": question_id(thread_id, result.get("interrupt_id")),
         "channel_id": channel_id,
         "channel_type": channel_type,
         "workflow_id": workflow_id,
@@ -50,6 +55,9 @@ async def store_and_notify_trigger_interrupt(
         "event_payload": event_payload,
         "resolved": False,
     })
+    if stored is None:
+        logger.info("Question was asked before: thread=%s", thread_id)
+        return
     if await was_thread_stopped(thread_id):
         await pending_interrupt_dal.resolve_interrupt(stored["id"])
         logger.info("Question not asked, its run was stopped: thread=%s", thread_id)

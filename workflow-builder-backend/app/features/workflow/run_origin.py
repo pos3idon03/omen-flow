@@ -5,32 +5,50 @@ Once the run waits for an approval, the answer is given elsewhere and a job goes
 on with the run, so the conversation is stored here under the run's thread, from
 before the run starts until it is over.
 
+Other people can use the thread in the app. A request of theirs clears the origin.
+An origin also names the run it was stored for, and the state of a thread names the
+run it has now, so one that could not be cleared never gets the words of another run.
+
 Whoever tells the outcome takes the origin first, in one database step, and only
 the one who got it sends. So an outcome is told once at most, and lost when the
 process ends in between.
 """
 
 import asyncio
+from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from app.dal import run_origin_dal, trigger_channel_dal
+from app.dal import pending_interrupt_dal, run_origin_dal, trigger_channel_dal
 from app.features.channels import channel_replier
+from app.features.queue.redis_pool import redis_manager
 from app.features.workflow import pause_gate, thread_lock
-from app.features.workflow.interrupt_notify import store_and_notify_trigger_interrupt
+from app.features.workflow.agent_text import last_agent_text
+from app.features.workflow.interrupt_notify import question_id, store_and_notify_trigger_interrupt
+from app.utils.errors import QuestionUnknownError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
 REJECTED_MESSAGE = "Your request was not approved."
+STEP_REJECTED_MESSAGE = "One step was not approved. The run continues."
+DONE_MESSAGE = "Your request was approved and is done."
 FAILED_MESSAGE = "Your request was approved, but the workflow failed. Please try again."
-TYPED_FAILED_MESSAGE = "Something went wrong while continuing that request. Please ask again."
 STOPPED_MESSAGE = "This run was stopped."
 NO_RESPONSE = "No response generated"
 
-KEEP = timedelta(days=30)
+THREAD_PREFIX = "trigger_"  # of the threads that a channel starts: no other one has an origin
 
-_OWNER = "_channel_owner"  # in the stored payload: whose channel it was
+KEEP = timedelta(days=30)
+_REMOVED_KEY = "run_origins:removed"  # while it exists, nobody looks for old ones
+_REMOVE_EVERY_SECONDS = 3600
+
+# In the stored payload, next to what the channel needs for a reply:
+_OWNER = "_channel_owner"  # whose channel it was
+_RUN = "_run"  # the "run_id" in the state of the run it was stored for
+_JOB = "_job"  # the last job of the channel that worked on that run
+
+this_job: ContextVar[str] = ContextVar("this_job", default="")  # set by the worker for a job of a channel
 
 _sending: set[asyncio.Task] = set()  # the event loop keeps no reference of its own
 
@@ -43,6 +61,7 @@ _sending: set[asyncio.Task] = set()  # the event loop keeps no reference of its 
 async def record_origin(
     *,
     thread_id: str,
+    run_id: str,
     workflow_id: str,
     channel_id: str,
     channel_type: str,
@@ -57,22 +76,105 @@ async def record_origin(
         "channel_id": channel_id,
         "channel_type": channel_type,
         "sender_key": sender_key,
-        "event_payload": {**{k: v for k, v in event_payload.items() if k != "text"}, _OWNER: channel_owner},
+        "event_payload": {
+            **{k: v for k, v in event_payload.items() if k != "text"},
+            _OWNER: channel_owner, _RUN: run_id, _JOB: this_job.get(),
+        },
     })
 
 
 async def clear_origin(thread_id: str) -> None:
-    """A failure is only logged: ``remove_old_origins`` comes later."""
+    """A failure is only logged: the origin fits no later run, and ``remove_old_origins`` comes later."""
     try:
         await run_origin_dal.take_origin(thread_id)
     except Exception as exc:
         logger.warning("Origin not cleared: thread=%s error=%s", thread_id, type(exc).__name__)
 
 
-async def is_known(thread_id: str) -> bool:
-    """Whether the thread has an origin. False when the database cannot say it."""
+async def remove_old_origins() -> None:
+    """Remove those of runs whose approval was never answered, or whose end was lost. Looks once an hour."""
+    if not await redis_manager.redis.set(_REMOVED_KEY, "1", nx=True, ex=_REMOVE_EVERY_SECONDS):
+        return
+    removed = await run_origin_dal.delete_older_than((datetime.now(UTC) - KEEP).isoformat())
+    if removed:
+        logger.info("Old origins removed: count=%d", removed)
+
+
+async def _goes_on(thread_id: str) -> bool:
+    """Whether the run still works or waits, so that another job will tell its end. Raises when nobody can tell."""
+    return bool(await thread_lock.holder_of(thread_id)) or await pause_gate.can_be_answered(thread_id)
+
+
+async def _state_of_its_run(origin: dict[str, Any]) -> dict[str, Any] | None:
+    """The state of the run that the origin was stored for.
+
+    None when the thread has another run by now: the origin is cleared then.
+    Raises when it cannot be read, so that nothing is told.
+    """
+    thread_id = origin["thread_id"]
+    state = await pause_gate.state_of(thread_id)
+    if not state.get("run_id"):
+        raise QuestionUnknownError()
+    if state["run_id"] == (origin.get("event_payload") or {}).get(_RUN):
+        return state
+    logger.warning("Nothing told, the thread has another run now: thread=%s", thread_id)
+    await clear_origin(thread_id)
+    return None
+
+
+# ---------------------------------------------------------------------------
+# For what people type in the app. Only for the holder of the thread
+# ---------------------------------------------------------------------------
+
+
+async def begin_app_request(thread_id: str) -> None:
+    """A request from the app begins on this thread: what it says is not for a channel."""
+    if thread_id.startswith(THREAD_PREFIX):
+        await clear_origin(thread_id)
+        await _close_questions(thread_id, [])
+
+
+async def end_app_turn(thread_id: str) -> None:
+    """Something typed in the app was worked on. The origin stays only for a run that still waits.
+
+    A question that was answered there is not open in the channel any more.
+    """
+    if not thread_id.startswith(THREAD_PREFIX):
+        return
     try:
-        return await run_origin_dal.get_origin(thread_id) is not None
+        waiting = await pause_gate.open_pauses(thread_id)
+    except Exception as exc:
+        logger.warning("Run not checked, origin cleared: thread=%s error=%s", thread_id, type(exc).__name__)
+        await clear_origin(thread_id)
+        return
+    if not waiting:
+        await clear_origin(thread_id)
+    await _close_questions(thread_id, [question_id(thread_id, pause.id) for pause in waiting])
+
+
+async def _close_questions(thread_id: str, keep: list[str]) -> None:
+    try:
+        await pending_interrupt_dal.resolve_for_thread(thread_id, keep)
+    except Exception as exc:
+        logger.error("Old questions not closed: thread=%s error=%s", thread_id, type(exc).__name__)
+
+
+# ---------------------------------------------------------------------------
+# For the channel flow
+# ---------------------------------------------------------------------------
+
+
+async def begin_channel_answer(thread_id: str) -> bool:
+    """Whether the thread has an origin. ``this_job`` is the one that works on its run from now on.
+
+    False when the database cannot say it.
+    """
+    try:
+        origin = await run_origin_dal.get_origin(thread_id)
+        if origin is None:
+            return False
+        await run_origin_dal.set_payload(thread_id, {**(origin["event_payload"] or {}), _JOB: this_job.get()})
+        return True
     except Exception as exc:
         logger.warning("Origin not read: thread=%s error=%s", thread_id, type(exc).__name__)
         return False
@@ -96,16 +198,44 @@ async def flow_may_tell(thread_id: str) -> bool:
         return False
 
 
-async def remove_old_origins() -> None:
-    """Remove those of runs whose approval was never answered, or whose end was lost."""
-    removed = await run_origin_dal.delete_older_than((datetime.now(UTC) - KEEP).isoformat())
-    if removed:
-        logger.info("Old origins removed: count=%d", removed)
+async def asks_reviewer(thread_id: str) -> bool:
+    """Whether the run waits for a reviewer, so that the sender must not ask for it again. True when nobody can tell."""
+    try:
+        return any(pause_gate.needs_reviewer(pause) for pause in await pause_gate.open_pauses(thread_id))
+    except Exception as exc:
+        logger.error("Sender not told, run not checked: thread=%s error=%s", thread_id, type(exc).__name__)
+        return True
 
 
-async def _goes_on(thread_id: str) -> bool:
-    """Whether the run still works or waits, so that another job will tell its end. Raises when nobody can tell."""
-    return bool(await thread_lock.holder_of(thread_id)) or await pause_gate.can_be_answered(thread_id)
+async def run_of_job_goes_on(job_id: str) -> bool:
+    """Whether the run that a job of the channel worked on goes on although that job was cut off or failed.
+
+    Then the sender must not ask for it again: an action could be done twice. A
+    question for the sender that was lost with the job is asked now. One whose
+    answer was lost cannot be answered again, so that run is given up. True also
+    when nobody can tell.
+    """
+    if not job_id:
+        return False
+    try:
+        origin = await run_origin_dal.get_of_job(job_id)
+        if origin is None:
+            return False
+        if not await _goes_on(origin["thread_id"]):
+            await clear_origin(origin["thread_id"])
+            return False
+        if await _state_of_its_run(origin) is None:
+            return False
+        await _tell_pause(origin, rejected=False)
+        question = await _question_for_sender(origin["thread_id"])
+        if question and not await pending_interrupt_dal.is_open(
+            question_id(origin["thread_id"], question["interrupt_id"]),
+        ):
+            await clear_origin(origin["thread_id"])
+            return False
+    except Exception as exc:
+        logger.error("Sender not told, run not checked: job=%s error=%s", job_id, type(exc).__name__)
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -114,84 +244,118 @@ async def _goes_on(thread_id: str) -> bool:
 
 
 async def deliver_resumed_result(
-    *, thread_id: str, workflow_id: str, human_input: str, result: dict[str, Any],
+    *, thread_id: str, human_input: str, result: dict[str, Any], from_approval: bool,
 ) -> None:
-    """Tell the conversation that started this thread what became of it after ``human_input``.
+    """Tell the conversation that started this thread what became of it after a reviewer's ``human_input``.
 
-    Does nothing for a thread without an origin, and never raises. Only for a run that has let the thread go.
+    Without ``from_approval`` the text was typed in the app. What the run says to
+    that stays there, whatever the text is, and the origin of a run that is over is cleared.
+    Never raises. Only for a run that has let the thread go.
     """
+    if not thread_id.startswith(THREAD_PREFIX):
+        return
     try:
-        origin = await run_origin_dal.get_origin(thread_id)
-        if origin is None:
+        if not from_approval:
+            if not await _goes_on(thread_id):
+                await clear_origin(thread_id)
             return
-        if result.get("status") == "interrupted":
-            await _deliver_pause(origin, workflow_id, human_input, result)
-        elif result.get("status") == "completed" or not await _goes_on(thread_id):
-            await _deliver_end(thread_id, human_input, result)
+        origin, status = await run_origin_dal.get_origin(thread_id), result.get("status")
+        if origin is None:
+            if status in ("completed", "interrupted", "restarted") or _is_failure(result):
+                logger.warning(
+                    "Outcome not told, its conversation is not known any more: thread=%s status=%s", thread_id, status,
+                )
+            return
+        state = await _state_of_its_run(origin)
+        if state is None:
+            return
+        if status == "interrupted":
+            await _tell_pause(origin, rejected=_is_rejection(human_input))
+        elif status != "completed" and await _goes_on(thread_id):
+            await _tell_pause(origin, rejected=False)  # a repeated job: the first one may not have asked
+        else:
+            await _tell_end(thread_id, _texts_of_end(human_input, result, state), status)
     except Exception as exc:
         logger.error("Outcome not told: thread=%s error=%s", thread_id, type(exc).__name__)
 
 
 async def tell_stopped(thread_id: str, note: str = "") -> None:
     """Tell the conversation that the user stopped its run. Returns before it is sent: the caller holds the thread."""
-    origin = await run_origin_dal.take_origin(thread_id)
-    if origin:
+    origin = await run_origin_dal.get_origin(thread_id)
+    if origin is None or await _state_of_its_run(origin) is None:
+        return
+    if origin := await run_origin_dal.take_origin(thread_id):
         task = asyncio.create_task(_send(origin, [f"{STOPPED_MESSAGE} {note}".strip()]))
         _sending.add(task)
         task.add_done_callback(_sending.discard)
 
 
-async def _deliver_pause(
-    origin: dict[str, Any], workflow_id: str, human_input: str, result: dict[str, Any],
-) -> None:
-    """The origin stays. No other job has this result, so nothing is sent twice."""
-    rejection = _rejection(human_input)
-    asks_sender = pause_gate.channel_of(result) not in pause_gate.REVIEWER_CHANNELS
-    if not rejection and not asks_sender:
-        return
+async def _tell_pause(origin: dict[str, Any], *, rejected: bool) -> None:
+    """The origin stays. Only the job with the result of a rejection says so; a question has a record that is made once."""
     thread_id = origin["thread_id"]
+    question = await _question_for_sender(thread_id)
+    if not rejected and not question:
+        return
     channel = await _channel_of(origin)
     if channel is None:
         await run_origin_dal.take_origin(thread_id)
         return
-    if rejection:
-        await _send(origin, [rejection])
-    if asks_sender:
+    if rejected:
+        await _send(origin, [STEP_REJECTED_MESSAGE])
+    if question:
         await store_and_notify_trigger_interrupt(
             channel, origin["channel_id"], origin["channel_type"], origin["sender_key"],
-            workflow_id, {**result, "thread_id": thread_id}, origin["event_payload"],
+            origin["workflow_id"], {**question, "thread_id": thread_id}, origin["event_payload"],
         )
 
 
-async def _deliver_end(thread_id: str, human_input: str, result: dict[str, Any]) -> None:
-    texts = _texts_of_end(human_input, result)
+async def _question_for_sender(thread_id: str) -> dict[str, Any] | None:
+    """What the run asks its sender now. None while somebody works on the thread: they go on with it."""
+    from app.features.workflow import workflow_executor
+
+    if await thread_lock.holder_of(thread_id):
+        return None
+    for pause in await pause_gate.open_pauses(thread_id):
+        if not pause_gate.needs_reviewer(pause):
+            return workflow_executor.describe_pause(pause.id, pause.value)
+    return None
+
+
+async def _tell_end(thread_id: str, texts: list[str], status: str | None) -> None:
     origin = await run_origin_dal.take_origin(thread_id)
     if origin is None:
         return
     if texts:
         await _send(origin, texts)
     else:
-        logger.warning("Run ended, nothing to tell: thread=%s status=%s", thread_id, result.get("status"))
+        logger.warning("Run ended, nothing to tell: thread=%s status=%s", thread_id, status)
 
 
-def _rejection(human_input: str) -> str:
-    """What to say about a rejection, in the words of ``approval_resume``. Empty for any other answer."""
-    decision, _, feedback = human_input.partition(": ")
-    if decision != "rejected":
-        return ""
-    return f"{REJECTED_MESSAGE} Reason: {feedback}" if feedback else REJECTED_MESSAGE
+def _is_rejection(human_input: str) -> bool:
+    """For the answer of an approval, in the words of ``approval_resume``."""
+    return human_input.partition(": ")[0] == "rejected"
 
 
-def _texts_of_end(human_input: str, result: dict[str, Any]) -> list[str]:
+def _is_failure(result: dict[str, Any]) -> bool:
+    return result.get("status") == "error" and not result.get("refused")  # a refused answer has changed nothing
+
+
+def _texts_of_end(human_input: str, result: dict[str, Any], state: dict[str, Any]) -> list[str]:
     """Empty for an answer that was refused and for a repeated job: these are no outcome."""
-    status, rejection = result.get("status"), _rejection(human_input)
+    status, rejection = result.get("status"), ""
+    if _is_rejection(human_input):
+        reason = human_input.partition(": ")[2]
+        rejection = f"{REJECTED_MESSAGE} Reason: {reason}" if reason else REJECTED_MESSAGE
     if status == "completed":
-        response = result.get("agent_response", result.get("response"))  # the first one has no evaluator's words
-        return [text for text in (rejection, response) if text and text != NO_RESPONSE]
+        response = result.get("agent_response", result.get("response"))
+        response = "" if response == NO_RESPONSE else response
+        if rejection:
+            return [rejection, response] if response else [rejection]
+        return [response or last_agent_text(state.get("messages") or []) or DONE_MESSAGE]
     if status == "terminated":
         return [STOPPED_MESSAGE]
-    if status == "restarted" or (status == "error" and not result.get("refused")):
-        return [rejection or (FAILED_MESSAGE if human_input == "approved" else TYPED_FAILED_MESSAGE)]
+    if status == "restarted" or _is_failure(result):
+        return [rejection or FAILED_MESSAGE]
     return []
 
 

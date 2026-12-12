@@ -71,9 +71,9 @@ async def _execute_selected(
     logger.info(
         "Trigger execution: channel=%s user_id=%s", channel_id, trigger_user_id,
     )
-    thread_id = workflow_executor.new_trigger_thread_id()
+    thread_id, run_id = workflow_executor.new_trigger_thread_id(), workflow_executor.new_graph_run_id()
     has_origin = bool(sender_key) and await _record_origin(
-        channel, channel_id, channel_type, sender_key, workflow_id, event_payload, thread_id,
+        channel, channel_id, channel_type, sender_key, workflow_id, event_payload, thread_id, run_id,
     )
     try:
         result = await workflow_executor.execute_from_trigger(
@@ -82,6 +82,7 @@ async def _execute_selected(
             attachments=attachments,
             requester_user_id=trigger_user_id,
             thread_id=thread_id,
+            run_id=run_id,
         )
     except RunStoppedError as exc:
         exc.sender_told = has_origin and not await run_origin.flow_may_tell(thread_id)
@@ -102,11 +103,8 @@ async def _execute_selected(
     else:
         if has_origin:
             await run_origin.clear_origin(thread_id)
-        response_text = (
-            workflow_executor.extract_agent_response(result.get("node_outputs") or [])
-            or result.get("response", "")
-        )
-        if response_text and response_text != "No response generated" and sender_key:
+        response_text = result.get("agent_response", result.get("response", ""))
+        if response_text and response_text != run_origin.NO_RESPONSE and sender_key:
             await channel_replier.send_channel_message(
                 channel, channel_type, sender_key, response_text, event_payload,
             )
@@ -126,11 +124,13 @@ async def _record_origin(
     workflow_id: str,
     event_payload: dict[str, Any],
     thread_id: str,
+    run_id: str,
 ) -> bool:
     """Before the run starts, so that an approval given at once finds it. The run starts without it too."""
     try:
         await run_origin.record_origin(
-            thread_id=thread_id, workflow_id=workflow_id, channel_id=channel_id, channel_type=channel_type,
+            thread_id=thread_id, run_id=run_id, workflow_id=workflow_id,
+            channel_id=channel_id, channel_type=channel_type,
             sender_key=sender_key, event_payload=event_payload, channel_owner=channel.get("user_id"),
         )
         return True

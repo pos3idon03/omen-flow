@@ -8,6 +8,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from pydantic import BaseModel
 
 from app.features.observability import activity_manager
+from app.features.workflow.agent_text import NOTE
 from app.features.workflow.llm_provider import build_llm_from_config_row
 from app.features.workflow.prompt_builder import build_date_context
 from app.features.workflow.soul_context import append_memory_context, append_relevant_company_context
@@ -189,7 +190,7 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
                 "replan_context": "",
                 "messages": [AIMessage(
                     content="[Supervisor] Max iterations reached — completing workflow.",
-                    additional_kwargs={"agent": node_name},
+                    additional_kwargs={"agent": node_name, "node_type": NOTE},
                 )],
                 "actions": [f"{node_name}:routed:FINISH(max_iterations)"],
                 "invocations": {graph_name: my_count + 1},
@@ -471,7 +472,7 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
                 "current_turn": my_count + 1,
                 "messages": [AIMessage(
                     content=f"[Plan — retry]\n{plan_summary}",
-                    additional_kwargs={"agent": node_name},
+                    additional_kwargs={"agent": node_name, "node_type": NOTE},
                 )],
             }
         elif decision is not None and decision.plan:
@@ -547,7 +548,7 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
                 "current_turn": my_count + 1,
                 "messages": [AIMessage(
                     content=f"[Plan]\n{plan_summary}",
-                    additional_kwargs={"agent": node_name},
+                    additional_kwargs={"agent": node_name, "node_type": NOTE},
                 )],
             }
 

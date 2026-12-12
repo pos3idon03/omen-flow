@@ -14,6 +14,7 @@ from app.utils.logger import get_logger
 logger = get_logger(__name__)
 
 RETRY_SECONDS = 5
+WARN_SECONDS = 300
 
 
 def redis_settings() -> ArqRedisSettings:
@@ -68,14 +69,20 @@ class RedisManager:
         """``connect`` as soon as Redis answers.
 
         Compose starts Redis first, but after a reboot Docker starts every container at once.
+        While it stays away, the log says so every few minutes, by the type of the error: its
+        text can hold the address.
         """
+        clock = asyncio.get_running_loop().time
+        warned = clock()  # the caller has just said it
         while True:
             await asyncio.sleep(RETRY_SECONDS)
             try:
                 await self.connect()
                 return
             except Exception as exc:
-                logger.debug("Redis still not there: error=%s", type(exc).__name__)
+                if clock() - warned >= WARN_SECONDS:
+                    warned = clock()
+                    logger.warning("Redis still not there, the queue is off: error=%s", type(exc).__name__)
 
     async def disconnect(self) -> None:
         if self._arq_pool is not None:

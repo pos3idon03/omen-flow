@@ -10,10 +10,10 @@ logger = get_logger(__name__)
 TABLE = "pending_interrupts"
 
 
-async def create_interrupt(data: dict[str, Any]) -> dict[str, Any]:
-    """Insert a new pending interrupt record."""
-    result = db_manager.table(TABLE).insert(data).execute()
-    return result.data[0]
+async def create_interrupt(data: dict[str, Any]) -> Optional[dict[str, Any]]:
+    """Insert a new pending interrupt record. None when there is one with this id, which stays as it is."""
+    result = db_manager.table(TABLE).upsert(data, on_conflict="id", ignore_duplicates=True).execute()
+    return result.data[0] if result.data else None
 
 
 async def get_pending_for_sender(
@@ -33,6 +33,11 @@ async def get_pending_for_sender(
     return result.data[0] if result.data else None
 
 
+async def is_open(interrupt_id: str) -> bool:
+    result = db_manager.table(TABLE).select("id").eq("id", interrupt_id).eq("resolved", False).execute()
+    return bool(result.data)
+
+
 async def resolve_interrupt(interrupt_id: str) -> Optional[dict[str, Any]]:
     """Mark a pending interrupt as resolved."""
     result = (
@@ -42,6 +47,14 @@ async def resolve_interrupt(interrupt_id: str) -> Optional[dict[str, Any]]:
         .execute()
     )
     return result.data[0] if result.data else None
+
+
+async def resolve_for_thread(thread_id: str, keep: list[str]) -> None:
+    """Resolve the open interrupts of a thread, except those with an id in ``keep``."""
+    query = db_manager.table(TABLE).update({"resolved": True}).eq("thread_id", thread_id).eq("resolved", False)
+    if keep:
+        query = query.not_.in_("id", keep)
+    query.execute()
 
 
 async def reopen_interrupt(interrupt_id: str) -> None:

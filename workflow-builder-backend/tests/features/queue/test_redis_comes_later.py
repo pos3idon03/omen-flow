@@ -109,3 +109,22 @@ async def test_nothing_waits_when_redis_is_there(server):
     server.up = True
     async with main.lifespan(main.app):
         assert works(server.manager) and server.asked == 1
+
+
+async def test_a_redis_that_stays_away_is_reported_now_and_then(server, monkeypatch, caplog):
+    assert redis_pool.WARN_SECONDS == 300
+    monkeypatch.setattr(redis_pool, "WARN_SECONDS", 0.1)
+    monkeypatch.setenv("REDIS_URL", "redis://:green-mango@redis:6379/0")
+    trying = asyncio.create_task(server.manager.keep_connecting())
+    warnings = []
+
+    def warned() -> bool:
+        warnings[:] = [r for r in caplog.records if r.name == redis_pool.logger.name and r.levelname == "WARNING"]
+        return len(warnings) >= 2
+
+    await until(warned)
+    assert server.asked >= 2 * len(warnings), "it warns about every try"
+    trying.cancel()
+    text = " ".join(r.getMessage() for r in warnings)
+    assert "ConnectionError" in text
+    assert not any(word in text for word in ("green-mango", "purple elephant", "redis://"))

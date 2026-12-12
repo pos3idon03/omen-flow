@@ -15,7 +15,8 @@ from app.dal import agent_dal, approval_dal, logger_activity_dal, workflow_dal
 from app.features.observability import activity_manager
 from app.features.tracing.tracing_integration import flush_traces
 from app.features.tracing.tracing_projects import get_workflow_project_name, project_scope
-from app.features.workflow import pause_gate, thread_lock
+from app.features.workflow import pause_gate, run_origin, thread_lock
+from app.features.workflow.agent_text import is_note, plain
 from app.features.workflow.attachment_batcher import batch_attachments, resolve_batch_size_from_manifest
 from app.features.workflow.memory_retriever import retrieve_relevant_memories
 from app.features.workflow.run_event_stream import (
@@ -243,7 +244,12 @@ def new_thread_id() -> str:
 
 
 def new_trigger_thread_id() -> str:
-    return f"trigger_{uuid.uuid4().hex[:12]}"
+    return f"{run_origin.THREAD_PREFIX}{uuid.uuid4().hex[:12]}"
+
+
+def new_graph_run_id() -> str:
+    """The "run_id" in the state of one request, which stays the same when the run goes on after a question."""
+    return f"run_{uuid.uuid4().hex[:12]}"
 
 
 @asynccontextmanager
@@ -268,18 +274,33 @@ async def _hold(thread_id: str, run_id: str | None = None) -> AsyncIterator[thre
 
 
 @asynccontextmanager
-async def _typed_turn(thread_id: str, run_id: str | None = None) -> AsyncIterator[thread_lock.Hold]:
+async def _typed_turn(
+    thread_id: str, run_id: str | None = None, *, from_channel: bool = False,
+) -> AsyncIterator[thread_lock.Hold]:
     """One message from a person: allowed on this thread, and the only one at work there.
 
     Raises a ``ConversationRefusedError`` before anything has changed. An answer
     whose question was stopped while it was queued is refused, not taken for a new request.
+    ``from_channel``: the channel flow passes it on, and answers it itself.
     """
     await pause_gate.ensure_typed_allowed(thread_id)
     async with _hold(thread_id, run_id) as held:
+        if not from_channel:
+            held.at_end = _then_end_app_turn(thread_id, held.at_end)
         _, asker = await queued_on(run_id) if run_id else (None, None)
         if asker and await is_cancellation_requested(asker):
             raise QuestionStoppedError()
         yield held
+
+
+def _then_end_app_turn(thread_id: str, at_end: thread_lock.Settle) -> thread_lock.Settle:
+    async def end() -> None:
+        try:
+            await at_end()
+        finally:
+            await run_origin.end_app_turn(thread_id)
+
+    return end
 
 
 async def _refusals_as_events(events: AsyncIterator[str]) -> AsyncIterator[str]:
@@ -293,7 +314,7 @@ async def _refusals_as_events(events: AsyncIterator[str]) -> AsyncIterator[str]:
 
 
 def _with_note(response: str, note: str) -> str:
-    return f"{response}\n\n{note}" if note else response
+    return "\n\n".join(text for text in (response, note) if text)
 
 
 async def execute_workflow(
@@ -351,6 +372,7 @@ async def _execute_workflow(
             started_at=started_at,
         )
     else:
+        await run_origin.begin_app_request(thread_id)
         soul_context = await retrieve_soul_context(manifest)
         tool_map = _extract_tool_map_from_manifest(manifest)
         memory_context = await _retrieve_memories_safe(
@@ -534,6 +556,7 @@ async def _execute_workflow_stream(
         query, batches = answer.query, []  # the answer holds every file
         start_event = "workflow_resumed"
     else:
+        await run_origin.begin_app_request(thread_id)
         soul_context = await retrieve_soul_context(manifest)
         tool_map = _extract_tool_map_from_manifest(manifest)
         memory_context = await _retrieve_memories_safe(
@@ -809,7 +832,6 @@ def _build_initial_query(
     state_config = manifest.get("state_config", {})
     human_msg = _build_human_message(message, attachments)
     soul_context = soul_context or {}
-    run_id = f"run_{uuid.uuid4().hex[:12]}"
     return {
         "messages": [human_msg],
         "query_parts": {},
@@ -818,7 +840,7 @@ def _build_initial_query(
         "actions": [],
         "current_turn": 0,
         "thread_id": thread_id,
-        "run_id": run_id,
+        "run_id": new_graph_run_id(),
         "workflow_id": workflow_id,
         "agent_id": "",  # an agent's chat may have used this thread before
         "waits_for": None,
@@ -1042,6 +1064,7 @@ def _build_trigger_query(
     workflow_name: str,
     requester_user_id: str | None = None,
     memory_context: str = "",
+    run_id: str | None = None,
 ) -> dict[str, Any]:
     state_config = manifest.get("state_config", {})
     human_msg = _build_human_message(message, attachments)
@@ -1051,7 +1074,6 @@ def _build_trigger_query(
     if channel_meta:
         trigger_context.update(channel_meta)
 
-    run_id = f"run_{uuid.uuid4().hex[:12]}"
     return {
         "messages": [human_msg],
         "query_parts": {},
@@ -1060,7 +1082,7 @@ def _build_trigger_query(
         "actions": [],
         "current_turn": 0,
         "thread_id": thread_id,
-        "run_id": run_id,
+        "run_id": run_id or new_graph_run_id(),
         "workflow_id": workflow_id,
         "agent_id": "",
         "waits_for": None,
@@ -1089,6 +1111,7 @@ async def execute_from_trigger(
     attachments: list[dict[str, Any]] | None = None,
     requester_user_id: str | None = None,
     thread_id: str | None = None,
+    run_id: str | None = None,
 ) -> dict[str, Any]:
     """Execute a workflow triggered by an external event.
 
@@ -1098,7 +1121,9 @@ async def execute_from_trigger(
     originating channel.
 
     ``requester_user_id`` optionally identifies the user the run acts for
-    (approvals and memory).
+    (approvals and memory). ``run_id`` is a ``new_graph_run_id``, for a caller
+    that must recognise the run later. ``agent_response`` in the result is for
+    the channel: ``response`` can be a note of the app.
     """
     compiled, manifest = await _get_or_compile(workflow_id)
     thread_id = thread_id or new_trigger_thread_id()
@@ -1123,6 +1148,7 @@ async def execute_from_trigger(
         workflow_name=manifest.get("name", ""),
         requester_user_id=requester_user_id,
         memory_context=memory_context,
+        run_id=run_id,
     )
     async with _hold(thread_id):
         await activity_manager.log_event(
@@ -1161,6 +1187,7 @@ async def execute_from_trigger(
             "thread_id": thread_id,
             "workflow_id": workflow_id,
             "response": response_text,
+            "agent_response": extract_agent_response(node_outputs),
             "node_outputs": node_outputs,
             "steps_executed": steps,
         }
@@ -1208,9 +1235,14 @@ async def resume_workflow(
     human_input: str,
     attachments: list[dict[str, Any]] | None = None,
     requester_user_id: str | None = None,
+    *,
+    from_channel: bool = False,
 ) -> dict[str, Any]:
-    """Answer the question a workflow waits with. ``NoQuestionError`` when it asked nothing."""
-    async with _typed_turn(thread_id):
+    """Answer the question a workflow waits with. ``NoQuestionError`` when it asked nothing.
+
+    The channel flow says that the answer is ``from_channel``. ``agent_response`` is as in ``execute_from_trigger``.
+    """
+    async with _typed_turn(thread_id, from_channel=from_channel):
         return await _resume_workflow(
             workflow_id, thread_id, human_input, attachments, requester_user_id,
         )
@@ -1261,6 +1293,7 @@ async def _resume_workflow(
         "thread_id": thread_id,
         "workflow_id": workflow_id,
         "response": _with_note(response_text, answer.note),
+        "agent_response": _with_note(extract_agent_response(node_outputs), answer.note),
         "node_outputs": node_outputs,
         "steps_executed": steps,
     }
@@ -1692,6 +1725,8 @@ def _node_output(node_name: str, node_data: Any) -> dict[str, Any]:
         for msg in reversed(node_data.get("messages") or []):
             if isinstance(msg, AIMessage) and getattr(msg, "content", None):
                 output["response"] = msg.content
+                if is_note(msg):
+                    output["note"] = True
                 break
         if node_files := node_data.get("generated_files"):
             output["generated_files"] = node_files
@@ -1810,7 +1845,7 @@ _PAUSE_KEYS = (
 )
 
 
-def _describe_pause(pause_id: str, value: Any) -> dict[str, Any]:
+def describe_pause(pause_id: str, value: Any) -> dict[str, Any]:
     """A pause as the app, the approval and the caller of the run read it."""
     if not isinstance(value, dict):
         return {
@@ -1853,7 +1888,7 @@ async def _check_interrupt(compiled: Any, config: dict[str, Any]) -> dict[str, A
         raise QuestionUnknownError() from exc
     for task in state.tasks:
         if task.interrupts:
-            return _describe_pause(task.interrupts[0].id, task.interrupts[0].value)
+            return describe_pause(task.interrupts[0].id, task.interrupts[0].value)
     return None  # finished, or stopped, for example at its step limit, and asks nothing
 
 
@@ -2112,6 +2147,7 @@ async def _execute_workflow_to_stream(
         query = answer.query
         start_event = "workflow_resumed"
     else:
+        await run_origin.begin_app_request(thread_id)
         soul_context = await retrieve_soul_context(manifest)
         tool_map = _extract_tool_map_from_manifest(manifest)
         memory_context = await _retrieve_memories_safe(
@@ -2364,7 +2400,7 @@ async def _ensure_reviewer_asked(thread_id: str) -> bool:
         logger.warning("Reviewer not asked, no answer could be used: thread=%s", thread_id)
         return False
     request = next((m for m in reversed(state.get("messages") or []) if isinstance(m, HumanMessage)), None)
-    question = _describe_pause(paused.pauses[0].id, paused.pauses[0].value)
+    question = describe_pause(paused.pauses[0].id, paused.pauses[0].value)
     await _dispatch_approval(
         question, thread_id, target_id,
         requested_by=state.get("requester_user_id") or None,
@@ -2528,7 +2564,7 @@ async def _run_graph_to_stream(
                 )) as chunks:
                     async for chunk in chunks:
                         for node_name, node_data in chunk.items():
-                            ai_content = None
+                            ai_content, note_mark = None, {}
                             if isinstance(node_data, dict) and "messages" in node_data:
                                 msgs = node_data["messages"]
 
@@ -2540,6 +2576,7 @@ async def _run_graph_to_stream(
                                             raw_content = extract_text_content(msgs[i].content)
                                             raw_content = raw_content.strip().strip("\u200b").strip() or None
                                             ai_content = raw_content
+                                            note_mark = {"note": True} if is_note(msgs[i]) else {}
                                         break
 
                                 for i, msg in enumerate(msgs):
@@ -2564,7 +2601,9 @@ async def _run_graph_to_stream(
                                 if isinstance(node_data, dict) else []
                             )
                             all_generated_files.extend(node_files)
-                            node_outputs.append({"node": node_name, **({"response": ai_content} if ai_content else {})})
+                            node_outputs.append({
+                                "node": node_name, **({"response": ai_content, **note_mark} if ai_content else {}),
+                            })
                             await activity_manager.log_event(
                                 workflow_id=wf_meta_id,
                                 workflow_name=wf_meta_name,
@@ -2677,14 +2716,11 @@ async def _run_graph_to_stream(
 
 
 def extract_agent_response(node_outputs: list[dict[str, Any]]) -> str:
-    """The last response of an agent, skipping evaluator/internal nodes. Empty when there is none."""
+    """The last response of an agent, without the app's notes: what a channel may get. Empty when there is none."""
     for output in reversed(node_outputs):
-        if output.get("node", "").startswith(("_seq_eval_", "_eval_")):
+        if output.get("note") or output.get("node", "").startswith(("_seq_eval_", "_eval_")):
             continue
-        response = output.get("response", "")
-        if isinstance(response, str):
-            response = response.strip()
-        if response:
+        if response := plain(output.get("response", "")):
             return response
     return ""
 

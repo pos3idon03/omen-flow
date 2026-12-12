@@ -92,7 +92,8 @@ def channel_of(value: Any) -> str:
     return channel or "approvals_page"
 
 
-def _needs_reviewer(pause: WaitingPause) -> bool:
+def needs_reviewer(pause: WaitingPause) -> bool:
+    """Whether it still waits, and for a reviewer."""
     return not pause.answered and channel_of(pause.value) in REVIEWER_CHANNELS
 
 
@@ -181,18 +182,23 @@ async def waits(thread_id: str) -> bool:
     return bool(await _pauses_of(thread_id))
 
 
-async def can_be_answered(thread_id: str) -> bool:
-    """Whether the thread has a question that nobody has answered yet. ``QuestionUnknownError`` when nobody can tell."""
+async def open_pauses(thread_id: str) -> list[WaitingPause]:
+    """The questions of the thread that nobody has answered yet. ``QuestionUnknownError`` when nobody can tell."""
     pauses = await _pauses_of(thread_id)
     if pauses is None and await is_store_down():
         raise QuestionUnknownError()
-    return any(not pause.answered for pause in pauses or [])
+    return [pause for pause in pauses or [] if not pause.answered]
+
+
+async def can_be_answered(thread_id: str) -> bool:
+    """Whether the thread has such a question."""
+    return bool(await open_pauses(thread_id))
 
 
 async def takes_text(thread_id: str) -> bool:
     """Whether typed text would count as the answer to what the thread waits for."""
     pauses = await _pauses_of(thread_id)
-    return bool(pauses) and not all(_needs_reviewer(pause) for pause in pauses)
+    return bool(pauses) and not all(needs_reviewer(pause) for pause in pauses)
 
 
 async def _ensure_not_stopped(thread_id: str | None) -> list[WaitingPause] | None:
@@ -218,10 +224,10 @@ async def ensure_typed_allowed(thread_id: str | None) -> None:
     from app.features.workflow import workflow_executor
 
     pauses = await _ensure_not_stopped(thread_id)
-    if pauses and any(_needs_reviewer(pause) for pause in pauses):
+    if pauses and any(needs_reviewer(pause) for pause in pauses):
         if await workflow_executor.repair_question(thread_id):
             raise QuestionClosedError()
-    if pauses and all(_needs_reviewer(pause) for pause in pauses):
+    if pauses and all(needs_reviewer(pause) for pause in pauses):
         raise ReviewerRequiredError()
 
 
@@ -254,14 +260,14 @@ async def typed_answer(compiled: Any, config: dict[str, Any], value: Any) -> Con
     state = await compiled.aget_state(config)
     shown = [pauses[i.id] for task in state.tasks for i in task.interrupts if i.id in pauses]
     if not shown:  # another graph than the one that paused
-        if any(_needs_reviewer(p) for p in pauses.values()):
+        if any(needs_reviewer(p) for p in pauses.values()):
             raise ReviewerRequiredError()
         return None
     if any(pause.answered for pause in shown):
         thread_lock.goes_on_from_question(config["configurable"]["thread_id"])
         return Continuation(None, RETRIED_MESSAGE)
     pause = shown[0]
-    if _needs_reviewer(pause):
+    if needs_reviewer(pause):
         raise ReviewerRequiredError()
     return Continuation(_resume(config, pause, value))
 
@@ -314,7 +320,7 @@ async def reviewer_question(thread_id: str) -> ReviewerQuestion | None:
     """What the thread asks its reviewers. None when it waits for none of them."""
     checkpointer = await get_async_postgres_saver()
     saved = await _saved(checkpointer, thread_id) if checkpointer else None
-    pauses = [p for p in (await _pauses_in(checkpointer, saved)).values() if _needs_reviewer(p)]
+    pauses = [p for p in (await _pauses_in(checkpointer, saved)).values() if needs_reviewer(p)]
     return ReviewerQuestion(pauses, saved.checkpoint["channel_values"]) if pauses else None
 
 

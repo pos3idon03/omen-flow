@@ -6,7 +6,7 @@ import pytest
 
 from app.features.agents import deep_agent_orchestrator, waiting_steps
 from app.features.queue import worker
-from app.features.workflow import checkpoint_pool, pause_gate, stop
+from app.features.workflow import agent_tester, checkpoint_pool, pause_gate, stop
 from tests.features.approvals.agent_kit import asks, call
 from tests.features.approvals.test_a_stopped_plan_stays_stopped import (  # noqa: F401 (fixtures)
     ASKS, BY_RUN, REQUEST, STOPPED, answer_plan, messages, paused, run_plan_job, start_plan,
@@ -103,6 +103,22 @@ async def test_a_queue_that_is_down_is_not_described(paused, client, fake_redis,
     monkeypatch.setattr(fake_redis.arq_pool, "enqueue_job", fail)
     response = await client.post(f"/deep-agent/{path}", json=body)
     assert response.status_code == 503 and response.json()["detail"] == NOT_QUEUED
+
+
+@pytest.mark.parametrize("where", ["the plan", "its step", "its agent"])
+async def test_the_direct_stream_does_not_describe_an_error(paused, client, monkeypatch, where):  # noqa: F811
+    async def fail(*args, **kwargs):
+        raise ConnectionError("purple elephant")
+        yield
+
+    if where == "the plan":
+        monkeypatch.setattr(deep_agent_orchestrator, "_run_step", fail)
+    else:
+        name = "run_standalone_agent_stream" if where == "its step" else "_agent_events"
+        monkeypatch.setattr(agent_tester, name, fail)
+    events = await stream(client, "execute/stream", REQUEST)
+    told = [e["content"] for e in events if e["type"] in ("error", "step_error")]
+    assert told and "purple elephant" not in str(events)
 
 
 # -- 4: the direct stream -------------------------------------------------------------------------------------------------------

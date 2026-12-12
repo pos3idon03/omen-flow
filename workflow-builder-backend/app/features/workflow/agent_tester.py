@@ -24,7 +24,7 @@ from app.features.tracing.tracing_projects import (
     project_scope,
 )
 from app.features.observability import activity_manager
-from app.features.workflow import pause_gate, thread_lock
+from app.features.workflow import pause_gate, run_origin, thread_lock
 from app.features.workflow.checkpoint_pool import get_async_postgres_saver
 from app.features.workflow.run_event_stream import (
     KEEPALIVE_EVENT_TYPE,
@@ -43,6 +43,7 @@ from app.features.workflow.workflow_executor import (
     _refusals_as_events,
     _typed_turn,
     _until_stopped,
+    new_graph_run_id,
 )
 from app.features.workflow.memory_retriever import retrieve_relevant_memories
 from app.features.workflow.soul_rag import retrieve_soul_context
@@ -276,6 +277,7 @@ def _build_initial_state(
     human_msg = _build_human_message(message, attachments)
     return {
         "messages": [*history, human_msg],
+        "run_id": new_graph_run_id(),
         "query_parts": {},
         "max_iterations": max_iterations,
         "invocations": {},
@@ -772,6 +774,8 @@ async def _run_agent_stream(
     # - Checkpointer available → only new message (checkpoint has history)
     # - No checkpointer → full history from DB (guards won't pause)
     answer = await pause_gate.typed_answer(compiled, run_config, message)
+    if answer is None:
+        await run_origin.begin_app_request(thread_id)
     if answer is not None:
         query: Any = answer.query
         if answer.note:

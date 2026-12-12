@@ -44,6 +44,10 @@ from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
+# What the direct stream says about an error. The log has its own text, which can hold anything.
+STEP_FAILED_MESSAGE = "This step failed. Please try again."
+PLAN_FAILED_MESSAGE = "The plan could not be finished. Please try again."
+
 # Internal orchestration only: do not apply global PII guardrails.
 # Each downstream standalone agent applies its own per-agent pii_guard_config.
 _ORCHESTRATOR_PII_GUARD: dict[str, Any] = {"enabled": False}
@@ -695,7 +699,7 @@ async def _run_step(
                     yield _sse_event({
                         "type": "step_error",
                         "step": step_num,
-                        "content": event.get("message", "Agent error"),
+                        "content": STEP_FAILED_MESSAGE,
                     })
                 elif event_type == "terminated":
                     timed_out = True
@@ -714,7 +718,7 @@ async def _run_step(
             yield _sse_event({
                 "type": "step_error",
                 "step": step_num,
-                "content": str(exc),
+                "content": STEP_FAILED_MESSAGE,
             })
 
     if timed_out:
@@ -928,7 +932,7 @@ async def stream_execute(
 
     except Exception as exc:
         logger.error("Deep agent stream_execute failed: %s", exc, exc_info=True)
-        yield _sse_event({"type": "error", "content": str(exc)})
+        yield _sse_event({"type": "error", "content": PLAN_FAILED_MESSAGE})
         await activity_manager.log_event(
             thread_id=thread_id,
             workflow_name=workflow_name,

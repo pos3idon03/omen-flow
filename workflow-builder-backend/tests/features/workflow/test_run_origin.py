@@ -36,6 +36,7 @@ from tests.features.approvals.test_stop_and_shutdown import Gate, ended, reached
 
 FAILED = "Your request was approved, but the workflow failed. Please try again."
 REJECTED = "Your request was not approved."
+GOES_ON = "One step was not approved. The run continues."
 STOPPED = "This run was stopped."
 PARTLY = (
     "An approved action was at work when this was stopped, so it may already be partly done. "
@@ -230,9 +231,9 @@ async def test_two_approvals_send_one_result(start, answer, said, origins):  # n
 async def test_a_rejection_that_goes_on_is_told_and_the_result_follows(start, answer, said, origins):  # noqa: F811
     await start(REVIEWER, REVIEWER)
     await answer("rejected")
-    assert await said() == [REJECTED] and len(origins()) == 1
+    assert await said() == [GOES_ON] and len(origins()) == 1
     await answer()
-    assert await said() == [REJECTED, "Memo ready"] and origins() == []
+    assert await said() == [GOES_ON, "Memo ready"] and origins() == []
 
 
 async def test_a_question_for_the_sender_is_asked_and_answered_once(
@@ -343,7 +344,7 @@ async def test_two_jobs_at_once_send_one_result(start, said, origins, monkeypatc
 
     monkeypatch.setattr(run_origin_dal, "get_origin", slowly)
     await asyncio.gather(*(run_origin.deliver_resumed_result(
-        thread_id=thread, workflow_id="wf-1", human_input="approved",
+        thread_id=thread, human_input="approved", from_approval=True,
         result={"status": "completed", "response": "Memo ready"},
     ) for _ in range(2)))
     assert await said() == ["Memo ready"] and origins() == []
