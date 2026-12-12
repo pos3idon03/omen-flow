@@ -4,6 +4,7 @@ from typing import Any
 
 from langchain_core.messages import HumanMessage
 
+from app.features.workflow.agent_text import is_context, with_context
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -78,7 +79,7 @@ def extract_rag_query(messages: list) -> str:
         if isinstance(msg, HumanMessage):
             content = msg.content
             if isinstance(content, str) and content.strip():
-                if not content.startswith("[Knowledge Graph Context"):
+                if not is_context(content):
                     return content.strip()
     return ""
 
@@ -130,10 +131,6 @@ async def prepend_rag_context(
         return messages
 
     context_msg = HumanMessage(
-        content=(
-            f"[Knowledge Graph Context from '{store_name}']\n\n"
-            f"{context_text}\n\n"
-            f"[Original Query: {query}]"
-        ),
+        content=with_context(store_name, context_text, query),
     )
     return [context_msg] + messages

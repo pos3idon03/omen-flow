@@ -13,6 +13,7 @@ from app.dal import node_dal
 from app.utils.llm_compat import detect_vendor
 from app.features.tracing.tracing_projects import get_testing_project_name, project_scope
 from app.features.observability import activity_manager
+from app.features.workflow.agent_text import NO_RESPONSE
 from app.graph.nodes.agent_node import create_agent_node
 from app.graph.state import WorkflowState
 from app.utils.errors import NodeNotFoundError, WorkflowBuilderError, text_for_people
@@ -309,7 +310,7 @@ async def run_agent_node_test_stream(
                         yield _sse_event({"type": "chunk", "content": final_text})
                         break
 
-        final_text = final_text or "No response generated"
+        final_text = final_text or NO_RESPONSE
         yield _sse_event({"type": "done", "response": final_text})
 
         await _log_node_test_activity(

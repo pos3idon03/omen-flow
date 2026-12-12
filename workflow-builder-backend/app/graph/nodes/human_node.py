@@ -14,6 +14,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from app.features.approvals.approval_formatter import SHORTENED, clip_for_review
 from app.features.observability import activity_manager
+from app.features.workflow.agent_text import said_by_agent
 from app.features.workflow.llm_provider import init_chat_llm_from_db
 from app.graph.state import WorkflowState
 from app.utils.llm_content import extract_text_content
@@ -82,26 +83,17 @@ def _extract_clarification_question(state: WorkflowState) -> str | None:
 def _extract_conversation_context(state: WorkflowState) -> str:
     """Extract recent agent outputs as context for the human reviewer.
 
-    Walks messages in reverse collecting AI messages from agents until
-    the context budget is exhausted. This provides the human with the
-    actual content to review (e.g., a synthesized proposal) rather than
-    just the node's static description. Whatever is left out is marked.
+    Walks messages in reverse collecting what the agents said, without the
+    app's notes, until the context budget is exhausted. This provides the
+    human with the actual content to review (e.g., a synthesized proposal)
+    rather than just the node's static description. Whatever is left out is marked.
     """
     snippets: list[str] = []
     budget = _MAX_CONTEXT_LEN
 
     for msg in reversed(state.get("messages", [])):
-        if not isinstance(msg, AIMessage):
-            continue
-        content = getattr(msg, "content", None)
-        if not content or not isinstance(content, str):
-            continue
-        agent = getattr(msg, "additional_kwargs", {}).get("agent", "")
-        if not agent:
-            continue
-
-        text = content.strip()
-        if not text:
+        text = said_by_agent(msg)
+        if not text or not msg.additional_kwargs.get("agent"):
             continue
         if budget <= 0:
             snippets.append(SHORTENED)
@@ -161,7 +153,7 @@ async def _format_content_for_review(llm: Any, raw_content: str) -> str:
         if formatted and isinstance(formatted, str) and formatted.strip():
             return _restore_image_urls(formatted.strip(), image_map)
     except Exception as exc:
-        logger.warning("Content formatting LLM call failed, using raw content: %s", exc)
+        logger.warning("Content formatting LLM call failed, using raw content: %s", type(exc).__name__)
     return raw_content
 
 
@@ -196,7 +188,7 @@ async def create_human_node(config: dict[str, Any]) -> Callable:
         except Exception as exc:
             logger.warning(
                 "Human node '%s': failed to init formatting LLM, "
-                "content will be shown raw: %s", node_name, exc,
+                "content will be shown raw: %s", node_name, type(exc).__name__,
             )
 
     static_notification_channel: str | None = None

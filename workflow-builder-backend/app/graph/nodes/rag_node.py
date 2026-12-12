@@ -13,7 +13,7 @@ from langchain_core.messages import HumanMessage
 from app.dal import rag_dal
 from app.features.rag.model_resolver import resolve_rag_embedding_model, resolve_rag_llm_model
 from app.features.rag.rag_query import hybrid_search
-from app.features.workflow.agent_text import note
+from app.features.workflow.agent_text import is_context, note, with_context
 from app.graph.state import WorkflowState
 from app.utils.logger import get_logger
 
@@ -96,11 +96,7 @@ async def create_rag_node(config: dict[str, Any]) -> Callable:
 
         if context_text:
             context_message = HumanMessage(
-                content=(
-                    f"[Knowledge Graph Context from '{store_name}']\n\n"
-                    f"{context_text}\n\n"
-                    f"[Original Query: {query}]"
-                ),
+                content=with_context(store_name, context_text, query),
             )
             meta = result.get("metadata", {})
             response = note(
@@ -126,6 +122,6 @@ def _extract_latest_query(messages: list) -> str:
         if isinstance(msg, HumanMessage):
             content = msg.content
             if isinstance(content, str) and content.strip():
-                if not content.startswith("[Knowledge Graph Context"):
+                if not is_context(content):
                     return content.strip()
     return ""

@@ -24,7 +24,7 @@ from app.dal import pending_interrupt_dal, run_origin_dal, trigger_channel_dal
 from app.features.channels import channel_replier
 from app.features.queue.redis_pool import redis_manager
 from app.features.workflow import pause_gate, thread_lock
-from app.features.workflow.agent_text import last_agent_text
+from app.features.workflow.agent_text import NO_RESPONSE, last_agent_text
 from app.features.workflow.interrupt_notify import question_id, store_and_notify_trigger_interrupt
 from app.utils.errors import QuestionNotReadError, QuestionUnknownError
 from app.utils.logger import get_logger
@@ -37,7 +37,6 @@ DONE_MESSAGE = "Your request was approved and is done."
 FAILED_MESSAGE = "Your request was approved, but the workflow failed. Please try again."
 STOPPED_MESSAGE = "This run was stopped."
 HANDED_OVER_MESSAGE = "This conversation was continued in the app."
-NO_RESPONSE = "No response generated"
 
 THREAD_PREFIX = "trigger_"  # of the threads that a channel starts: no other one has an origin
 
@@ -351,6 +350,12 @@ def _is_failure(result: dict[str, Any]) -> bool:
     return result.get("status") == "error" and not result.get("refused")  # a refused answer has changed nothing
 
 
+def reply_of(result: dict[str, Any]) -> str:
+    """What the sender gets of the result of a run. Empty when there was no reply."""
+    response = result.get("agent_response", result.get("response")) or ""
+    return "" if response == NO_RESPONSE else response
+
+
 def _texts_of_end(human_input: str, result: dict[str, Any], state: dict[str, Any]) -> list[str]:
     """Empty for an answer that was refused and for a repeated job: these are no outcome."""
     status, rejection = result.get("status"), ""
@@ -358,8 +363,7 @@ def _texts_of_end(human_input: str, result: dict[str, Any], state: dict[str, Any
         reason = human_input.partition(": ")[2]
         rejection = f"{REJECTED_MESSAGE} Reason: {reason}" if reason else REJECTED_MESSAGE
     if status == "completed":
-        response = result.get("agent_response", result.get("response"))
-        response = "" if response == NO_RESPONSE else response
+        response = reply_of(result)
         if rejection:
             return [rejection, response] if response else [rejection]
         return [response or last_agent_text(state.get("messages") or []) or DONE_MESSAGE]

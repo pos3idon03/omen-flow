@@ -8,7 +8,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from pydantic import BaseModel
 
 from app.features.observability import activity_manager
-from app.features.workflow.agent_text import NOT_PLANNED, note
+from app.features.workflow.agent_text import CLOSING, NOT_PLANNED, limit_note, note
 from app.features.workflow.llm_provider import build_llm_from_config_row
 from app.features.workflow.prompt_builder import build_date_context
 from app.features.workflow.soul_context import append_memory_context, append_relevant_company_context
@@ -162,6 +162,24 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
             total_cost=total_cost,
         )
 
+    def _finish(state: WorkflowState, my_count: int, message: AIMessage, action: str) -> dict[str, Any]:
+        """End the run here. Every step counts as done, so that nobody comes back to the supervisor."""
+        plan = state.get("plan") or []
+        pv = get_plan_version(state) + 1
+        return {
+            "next_nodes": [],
+            "plan": plan,
+            "step_index": len(plan),
+            "completed_steps": make_completed_steps(pv, list(range(len(plan)))),
+            "active_steps": make_active_steps(pv, []),
+            "evaluation_status": "",
+            "replan_context": "",
+            "messages": [message],
+            "actions": [f"{node_name}:{action}"],
+            "invocations": {graph_name: my_count + 1},
+            "current_turn": my_count + 1,
+        }
+
     async def supervisor_node(state: WorkflowState) -> dict[str, Any]:
         my_count = state.get("invocations", {}).get(graph_name, 0)
 
@@ -178,23 +196,11 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
                 "Supervisor '%s' reached max iterations (%d) – marking plan complete",
                 node_name, max_iterations,
             )
-            plan = state.get("plan") or []
-            pv = get_plan_version(state) + 1
-            return {
-                "next_nodes": [],
-                "plan": plan,
-                "step_index": len(plan),
-                "completed_steps": make_completed_steps(pv, list(range(len(plan)))),
-                "active_steps": make_active_steps(pv, []),
-                "evaluation_status": "",
-                "replan_context": "",
-                "messages": [
-                    note("[Supervisor] Max iterations reached — completing workflow.", agent=node_name),
-                ],
-                "actions": [f"{node_name}:routed:FINISH(max_iterations)"],
-                "invocations": {graph_name: my_count + 1},
-                "current_turn": my_count + 1,
-            }
+            return _finish(
+                state, my_count,
+                limit_note("[Supervisor] Max iterations reached — completing workflow.", agent=node_name),
+                "routed:FINISH(max_iterations)",
+            )
 
         is_replan = state.get("evaluation_status") == "fail"
         replan_context = state.get("replan_context", "")
@@ -410,13 +416,11 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
 
         if _routing_failed:
             await _log_supervisor_event(state, "supervisor_routed")
-            return {
-                "next_nodes": [],
-                "messages": [AIMessage(content=NOT_PLANNED, additional_kwargs={"agent": node_name})],
-                "actions": [f"{node_name}:failure:planning_error"],
-                "invocations": {graph_name: my_count + 1},
-                "current_turn": my_count + 1,
-            }
+            return _finish(
+                state, my_count,
+                AIMessage(content=NOT_PLANNED, additional_kwargs={"agent": node_name, "node_type": CLOSING}),
+                "failure:planning_error",
+            )
 
         name_lookup = {normalize_node_name(a): a for a in agent_list}
 

@@ -5,7 +5,7 @@ from typing import Any, Callable
 
 from langchain_core.messages import AIMessage
 
-from app.features.workflow.agent_text import is_note
+from app.features.workflow.agent_text import is_note, without_wrapper
 from app.graph.state import WorkflowState
 from app.utils.logger import get_logger
 
@@ -44,7 +44,7 @@ def _get_last_content(messages: list) -> str:
             continue
         content = getattr(msg, "content", None)
         if content and isinstance(content, str) and content.strip():
-            return content
+            return without_wrapper(content)
     return ""
 
 

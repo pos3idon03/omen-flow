@@ -36,6 +36,7 @@ from tests.features.workflow.test_run_origin import (  # noqa: F401
 
 WF = "00000000-0000-0000-0000-0000000000f1"
 DONE = "Your request was approved and is done."
+NOTHING_TO_SHOW = "Your request is done. There is no text to show."
 GOES_ON = "One step was not approved. The run continues."
 IN_APP = "This conversation was continued in the app."
 NOT_READ = "I could not check the question you answered, so your answer was not used. Please try again in a moment."
@@ -696,7 +697,7 @@ async def test_notes_alone_are_no_reply(begin, said):  # noqa: F811
     await begin(*NOTES)
     await begin(("ask", ASKER), *NOTES)
     await type_in_slack("blue")
-    assert await said() == ["May I?"]
+    assert await said() == [NOTHING_TO_SHOW, "May I?", NOTHING_TO_SHOW]
 
 
 async def test_what_the_supervisor_notes_is_marked(boss, team, run):  # noqa: F811

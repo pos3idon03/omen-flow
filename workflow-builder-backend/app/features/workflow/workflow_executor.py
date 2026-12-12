@@ -16,7 +16,14 @@ from app.features.observability import activity_manager
 from app.features.tracing.tracing_integration import flush_traces
 from app.features.tracing.tracing_projects import get_workflow_project_name, project_scope
 from app.features.workflow import pause_gate, run_origin, thread_lock
-from app.features.workflow.agent_text import last_agent_text, plain
+from app.features.workflow.agent_text import (
+    AT_LIMIT,
+    NO_RESPONSE,
+    NOTHING_TO_SHOW,
+    is_context,
+    plain,
+    reply_in,
+)
 from app.features.workflow.attachment_batcher import batch_attachments, resolve_batch_size_from_manifest
 from app.features.workflow.memory_retriever import retrieve_relevant_memories
 from app.features.workflow.run_event_stream import (
@@ -1284,7 +1291,7 @@ async def _resume_workflow(
         "thread_id": thread_id,
         "workflow_id": workflow_id,
         "response": _with_note(response_text, answer.note),
-        "agent_response": _with_note(extract_agent_response(node_outputs), answer.note),
+        "agent_response": _with_note(extract_agent_response(node_outputs) or NOTHING_TO_SHOW, answer.note),
         "node_outputs": node_outputs,
         "steps_executed": steps,
     }
@@ -1713,7 +1720,7 @@ async def _stream_graph(
 
 def _for_channel(messages: list[Any], response: Any) -> dict[str, str]:
     """The "agent_response" of a node whose last message is not an agent's, as ``extract_agent_response`` reads it."""
-    said = last_agent_text(messages, with_questions=True)
+    said = reply_in(messages)
     return {} if said == plain(response) else {"agent_response": said}
 
 
@@ -1728,6 +1735,17 @@ def _node_output(node_name: str, node_data: Any) -> dict[str, Any]:
         if node_files := node_data.get("generated_files"):
             output["generated_files"] = node_files
     return output
+
+
+# The last output of a run that the graph has cut off at its step limit.
+_CUT_OFF = {
+    "node": "__system__",
+    "response": (
+        "The workflow reached its maximum complexity limit. "
+        "Partial results from completed agents are included above."
+    ),
+    "agent_response": AT_LIMIT,
+}
 
 
 async def _run_graph(
@@ -1758,13 +1776,7 @@ async def _run_graph(
             "Graph hit recursion limit after %d steps – returning partial outputs",
             steps,
         )
-        node_outputs.append({
-            "node": "__system__",
-            "response": (
-                "The workflow reached its maximum complexity limit. "
-                "Partial results from completed agents are included above."
-            ),
-        })
+        node_outputs.append(_CUT_OFF)
     except UnknownInterruptError:
         raise ApprovalOutOfDateError() from None
     except (ApprovalOutOfDateError, ConversationRefusedError, RunStoppedError):
@@ -1788,6 +1800,8 @@ async def _run_graph(
                 steps += resumed_steps
             except RunStoppedError:
                 raise
+            except GraphRecursionError:
+                node_outputs.append(_CUT_OFF)
             except Exception as resume_exc:
                 logger.error(
                     "Auto-resume also failed: %s (original error: %s)",
@@ -2398,16 +2412,23 @@ async def _ensure_reviewer_asked(thread_id: str) -> bool:
     if not await _is_wanted(target_type, target_id, thread_id):
         logger.warning("Reviewer not asked, no answer could be used: thread=%s", thread_id)
         return False
-    request = next((m for m in reversed(state.get("messages") or []) if isinstance(m, HumanMessage)), None)
     question = describe_pause(paused.pauses[0].id, paused.pauses[0].value)
     await _dispatch_approval(
         question, thread_id, target_id,
         requested_by=state.get("requester_user_id") or None,
         workflow_name=state.get("workflow_name") or question.get("agent_name") or "",
-        user_message=extract_text_content(request.content) if request else "",
+        user_message=_request_in(state),
         target_type=target_type,
     )
     return False
+
+
+def _request_in(state: dict[str, Any]) -> str:
+    """What the user wrote last. Content that was retrieved for the agents looks like a message of theirs."""
+    for message in reversed(state.get("messages") or []):
+        if isinstance(message, HumanMessage) and not is_context(message.content):
+            return extract_text_content(message.content)
+    return ""
 
 
 _STARTS = {"workflow_started", "workflow_resumed"}
@@ -2617,6 +2638,10 @@ async def _run_graph_to_stream(
                                 "node": node_name,
                                 **({"content": ai_content} if ai_content else {}),
                             })
+            except GraphRecursionError:
+                logger.warning("Graph hit its step limit: thread=%s", thread_id)
+                node_outputs.append(_CUT_OFF)
+                await publish_event(run_id, {"type": "chunk", "node": _CUT_OFF["node"], "content": _CUT_OFF["response"]})
             except Exception as exc:
                 if not _is_expected_interrupt_error(exc):
                     raise
@@ -2731,7 +2756,7 @@ def _extract_final_response(node_outputs: list[dict[str, Any]]) -> str:
             text = text.strip().strip("\u200b").strip()
             if text:
                 return text
-    return "No response generated"
+    return NO_RESPONSE
 
 
 def _sse_event(data: dict[str, Any]) -> str:

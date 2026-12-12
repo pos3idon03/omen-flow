@@ -89,9 +89,9 @@ ENOUGH = crew_agent.CrewRouting(finish=True)
 
 # -- notes ------------------------------------------------------------------------------------------------------------------
 
-async def test_a_crew_that_finishes_at_once_says_nothing(from_slack, decides):
+async def test_a_crew_that_finishes_at_once_has_no_text_to_show(from_slack, decides):
     decides(ENOUGH)
-    assert await from_slack("crew", crew_config=CREW) == []
+    assert await from_slack("crew", crew_config=CREW) == ["Your request is done. There is no text to show."]
 
 
 async def test_the_notes_of_a_crew_do_not_hide_what_a_member_said(from_slack, team, decides):  # noqa: F811
@@ -220,7 +220,7 @@ def broken_writer(monkeypatch):
 async def test_the_final_response_repeats_no_note(broken_writer, messages, text):
     node = await final_response_node.create_final_response_node({})
     [said_last] = (await node({"messages": [HumanMessage(content="go"), *messages]}))["messages"]
-    assert said_last.content.rstrip(".") == text
+    assert said_last.content == text
 
 
 async def test_a_note_is_not_transformed():

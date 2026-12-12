@@ -16,6 +16,7 @@ from langchain_core.messages import AIMessage
 
 from app.dal import workflow_accuracy_dal as dal
 from app.dal import storage_dal
+from app.features.workflow.agent_text import NO_RESPONSE
 from app.features.workflow.workflow_compiler import compile_workflow
 from app.features.workflow.workflow_executor import _build_human_message
 from app.features.workflow_accuracy.accuracy_judge import (
@@ -87,7 +88,7 @@ def _extract_response(node_outputs: list[dict[str, Any]]) -> str:
                 text = text.strip().strip("\u200b").strip()
             if text:
                 return text
-    return "No response generated"
+    return NO_RESPONSE
 
 
 async def _invoke_workflow(

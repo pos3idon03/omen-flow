@@ -208,5 +208,5 @@ async def synthesize_agent_responses(
             text = restore_signed_urls(text, original_signed_urls)
         return text, result if isinstance(result, AIMessage) else None
     except Exception as exc:
-        logger.warning("Supervisor synthesis call failed: %s", exc)
+        logger.warning("Supervisor synthesis call failed: %s", type(exc).__name__)
         return fallback_last_ai_content(messages), None

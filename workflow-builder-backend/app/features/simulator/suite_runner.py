@@ -25,6 +25,7 @@ from app.features.tracing.tracing_projects import (
     SIMULATOR_PROJECT,
     project_scope,
 )
+from app.features.workflow.agent_text import NO_RESPONSE
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -129,7 +130,7 @@ async def _invoke_workflow_dry_run(
                 response = text.strip()
                 break
     if not response:
-        response = "No response generated"
+        response = NO_RESPONSE
 
     return response, latency, trace_collector.get_traces()
 
@@ -217,7 +218,7 @@ async def _invoke_agent_dry_run(
     except Exception as exc:
         logger.warning("Failed to extract agent state: %s", exc)
 
-    return "No response generated", latency, trace_collector.get_traces()
+    return NO_RESPONSE, latency, trace_collector.get_traces()
 
 
 def _aggregate_results(

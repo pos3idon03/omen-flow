@@ -13,6 +13,7 @@ from typing import Any
 
 from app.dal import trigger_channel_dal, routing_log_dal, pending_interrupt_dal
 from app.features.workflow import run_origin, workflow_executor
+from app.features.workflow.agent_text import NOTHING_TO_SHOW
 from app.features.workflow.channel_liaison_flow import (
     _execute_selected,
     propose_route_and_persist,
@@ -332,11 +333,9 @@ async def _try_resume_interrupt(
         )
     else:
         await run_origin.clear_origin(thread_id)
-        response_text = result.get("agent_response", result.get("response", ""))
-        if response_text and response_text != run_origin.NO_RESPONSE:
-            await channel_replier.send_channel_message(
-                channel, channel_type, sender_key, response_text, event_payload,
-            )
+        await channel_replier.send_channel_message(
+            channel, channel_type, sender_key, run_origin.reply_of(result) or NOTHING_TO_SHOW, event_payload,
+        )
 
     await _create_log(
         channel_id, channel_type, message, sender_info,

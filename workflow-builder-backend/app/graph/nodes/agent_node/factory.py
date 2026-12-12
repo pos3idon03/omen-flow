@@ -27,7 +27,7 @@ from app.features.tools.tool_manager import (
     LIBRARY_TOOL_KEYS,
     partition_tools,
 )
-from app.features.workflow.agent_text import note
+from app.features.workflow.agent_text import limit_note
 from app.features.workflow.prompt_builder import (
     build_date_context,
     construct_prompt_with_strategy,
@@ -592,7 +592,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
 
         if my_count >= max_iterations:
             logger.warning("Agent '%s' reached max iterations (%d)", node_name, max_iterations)
-            response = note(
+            response = limit_note(
                 f"Agent '{node_name}' reached its maximum iteration limit ({max_iterations}).", agent=node_name,
             )
             return {"result": {

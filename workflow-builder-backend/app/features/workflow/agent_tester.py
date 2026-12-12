@@ -25,6 +25,7 @@ from app.features.tracing.tracing_projects import (
 )
 from app.features.observability import activity_manager
 from app.features.workflow import pause_gate, run_origin, thread_lock
+from app.features.workflow.agent_text import NO_RESPONSE, reply_in
 from app.features.workflow.checkpoint_pool import get_async_postgres_saver
 from app.features.workflow.run_event_stream import (
     KEEPALIVE_EVENT_TYPE,
@@ -294,26 +295,18 @@ def _build_initial_state(
 
 
 def _extract_node_response(event: dict[str, Any]) -> str | None:
-    """Extract the final AI text from an ``on_chain_end`` event for the agent node.
+    """Extract what the agent said last from an ``on_chain_end`` event for the agent node.
 
     When the agent uses execution modes that run a nested graph internally
     (e.g. deep_agent), the inner LLM calls may not produce ``on_chat_model_end``
     events visible to the outer ``astream_events`` stream.  The node's output
     ``messages`` list always contains the authoritative result, so we extract
-    the last non-empty AI message from there as a fallback.
+    it from there as a fallback.
     """
     output = event.get("data", {}).get("output", {})
     if not isinstance(output, dict):
         return None
-    msgs = output.get("messages")
-    if not msgs:
-        return None
-    for msg in reversed(msgs):
-        if isinstance(msg, AIMessage):
-            text = extract_text_content(msg.content)
-            if text.strip():
-                return text.strip()
-    return None
+    return reply_in(output.get("messages") or []) or None
 
 
 # ---------------------------------------------------------------------------
@@ -331,29 +324,18 @@ async def _extract_response_from_state(
     ``ainvoke``, so their inner LLM calls don't emit ``on_chat_model_end``
     events visible to the outer ``astream_events`` stream.  When the
     streaming layer fails to capture any output, this function reads the
-    persisted graph state and extracts the last AI message as a reliable
-    fallback.
+    persisted graph state and extracts what the agent said after the last
+    message of the user as a reliable fallback.
     """
     try:
         state = await compiled.aget_state(run_config)
         values = state.values if state else None
         messages = (values or {}).get("messages", [])
-        for msg in reversed(messages):
-            if isinstance(msg, AIMessage):
-                raw = msg.content
-                logger.info(
-                    "State fallback: AIMessage content_type=%s, repr=%.300s",
-                    type(raw).__name__,
-                    repr(raw)[:300],
-                )
-                text = extract_text_content(raw)
-                if text.strip():
-                    logger.info(
-                        "Recovered agent response from graph state (%d chars)",
-                        len(text),
-                    )
-                    return text.strip()
-        logger.warning("State fallback: no non-empty AIMessage found in %d messages", len(messages))
+        asked = max((i for i, m in enumerate(messages) if isinstance(m, HumanMessage)), default=-1)
+        if text := reply_in(messages[asked + 1:]):
+            logger.info("Recovered agent response from graph state (%d chars)", len(text))
+            return text
+        logger.warning("State fallback: no reply found in %d messages", len(messages))
     except Exception as exc:
         logger.warning("Failed to extract response from graph state: %s", exc)
     return ""
@@ -505,7 +487,7 @@ async def _agent_events(
     if not final_text:
         final_text = await _extract_response_from_state(compiled, run_config)
 
-    final_text = final_text or "No response generated"
+    final_text = final_text or NO_RESPONSE
     await held.release()
     yield {"type": "done", "response": final_text}
     await save_reply(agent_id, thread_id, final_text, tool_names)
