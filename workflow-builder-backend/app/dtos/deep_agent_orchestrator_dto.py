@@ -288,7 +288,7 @@ class SaveDeepAgentMessageRequest(BaseModel):
     content: str = Field(..., min_length=1)
     message_type: str = Field(
         default="message",
-        description="message | plan | plan_feedback | step_result",
+        description="message | plan | plan_feedback | step_result | execution_done",
     )
     metadata: Optional[dict[str, Any]] = Field(None)
 

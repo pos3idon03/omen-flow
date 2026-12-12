@@ -1,6 +1,7 @@
 #!/bin/sh
 # Applies 001-077 (via deploy/db/migrate.sh), an old-data fixture, 078 and the
-# assertions in a throwaway Postgres; then 001-078 on an empty database.
+# assertions in a throwaway Postgres; then 001-078 on an empty database. Then
+# 079 on top of that, in both styles, twice, and where its table does not exist.
 # DOCKER selects the engine, e.g. DOCKER="docker --context default".
 set -eu
 
@@ -84,3 +85,26 @@ psql_in "$N-c" <"$MIGRATIONS/$TARGET" >/dev/null
 psql_in "$N-c" <"$MIGRATIONS/$TARGET" >/dev/null
 psql_in "$N-c" -v with_fixture=1 <"$HERE/078_assert.sql"
 echo "pass 3 ok"
+
+echo "== pass 4: 079, with the old message types in the table =="
+NEXT="079_deep_agent_message_types.sql"
+for c in "$N-b" "$N-c"; do
+  psql_in "$c" <<'SQL'
+INSERT INTO public.deep_agent_conversations (id, user_id) VALUES ('40000000-0000-0000-0000-000000000001', 'u');
+INSERT INTO public.deep_agent_messages (conversation_id, role, content, message_type)
+SELECT '40000000-0000-0000-0000-000000000001', 'user', 'kept', t
+FROM unnest(ARRAY['message', 'plan', 'plan_feedback', 'step_result']) t;
+SQL
+  psql_in "$c" -v closing=0 <"$HERE/079_assert.sql" >/dev/null
+done
+$DOCKER cp "$MIGRATIONS/$NEXT" "$N-b:/mig/$NEXT" 2>/dev/null
+migrate "$N-b" /mig
+psql_in "$N-c" <"$MIGRATIONS/$NEXT"
+for c in "$N-b" "$N-c"; do
+  psql_in "$c" -v closing=1 <"$HERE/079_assert.sql" >/dev/null
+  psql_in "$c" <"$MIGRATIONS/$NEXT"
+  psql_in "$c" -v closing=1 <"$HERE/079_assert.sql" >/dev/null
+done
+$DOCKER exec "$N-c" createdb -U omen nothing
+$DOCKER exec -i "$N-c" psql -U omen -d nothing -v ON_ERROR_STOP=1 -q <"$MIGRATIONS/$NEXT"
+echo "pass 4 ok"

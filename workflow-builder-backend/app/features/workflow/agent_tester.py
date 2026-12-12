@@ -514,17 +514,19 @@ async def _agent_events(
 
 
 async def _save_reply(agent_id: str, thread_id: str, text: str, tool_names: list[str]) -> None:
-    """Add what the agent said to its chat's history. A failure is only logged."""
+    """Add what the agent said to its chat's history."""
+    await _save_message(agent_id, thread_id, "assistant", text, tool_calls=tool_names)
+
+
+async def _save_message(agent_id: str, thread_id: str, role: str, text: str, **details: Any) -> None:
+    """Add a message to the chat's history. A failure is only logged: the run does not need it."""
     try:
         await agent_chat_dal.save_message(
-            agent_id=agent_id,
-            thread_id=thread_id,
-            role="assistant",
-            content=text,
-            tool_calls=tool_names,
+            agent_id=agent_id, thread_id=thread_id, role=role, content=text, **details,
         )
     except Exception as exc:
-        logger.warning("Failed to persist assistant message for agent '%s': %s", agent_id, exc)
+        # The text of a database error can repeat the message.
+        logger.warning("Message not saved: agent=%s role=%s error=%s", agent_id, role, type(exc).__name__)
 
 
 def _question_events(question: dict[str, Any], agent_id: str, thread_id: str) -> list[dict[str, Any]]:
@@ -799,13 +801,7 @@ async def _run_agent_stream(
             waits_for=waits_for,
         )
 
-    await agent_chat_dal.save_message(
-        agent_id=agent_id,
-        thread_id=thread_id,
-        role="user",
-        content=message,
-        attachments=[a for a in (attachments or [])],
-    )
+    await _save_message(agent_id, thread_id, "user", message, attachments=[a for a in (attachments or [])])
 
     stream = _stream_graph_events(
         compiled,
