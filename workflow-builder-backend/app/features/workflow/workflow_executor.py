@@ -2327,31 +2327,46 @@ async def _ensure_reviewer_asked(thread_id: str) -> bool:
 
 _STARTS = {"workflow_started", "workflow_resumed"}
 _ENDS = {"workflow_completed", "workflow_terminated"}
+_OPEN_ENDS = {"workflow_error", "workflow_interrupted"}
 
 
-async def went_on(thread_id: str, since: datetime) -> bool:
-    """Whether the thread has another run, or an end, since the run that began then.
+async def _recorded_since(thread_id: str, since: datetime) -> set[str]:
+    """What the thread has on record since the run that began then: other runs, and ends, also its own.
 
     Compared by ``started_at``, which the app writes: the records of one run share it.
-    False when they cannot be read.
+    Empty when they cannot be read.
     """
     try:
         events = await logger_activity_dal.list_activities(
-            thread_id=thread_id, event_types=[*_STARTS, *_ENDS], limit=50,
+            thread_id=thread_id, event_types=[*_STARTS, *_ENDS, *_OPEN_ENDS], limit=50,
         )
     except Exception as exc:
         logger.error("Records of a thread not read: thread=%s error=%s", thread_id, type(exc).__name__)
-        return False
+        return set()
+    found = set()
     for event in events:
         at = datetime.fromisoformat(event.get("started_at") or event["created_at"])
-        if at > since or (at == since and event["event_type"] in _ENDS):
-            return True
-    return False
+        if at > since or (at == since and event["event_type"] not in _STARTS):
+            found.add(event["event_type"])
+    return found
 
 
-async def end_of_cut_off_run(thread_id: str, since: datetime | None) -> str | None:
-    """What to record now for a run that was cut off, maybe hours ago. None: nothing, its thread went on."""
-    if since and await went_on(thread_id, since):
+async def went_on(thread_id: str, since: datetime) -> bool:
+    """Whether the thread has another run, or is completed or stopped, since the run that began then."""
+    return not (_STARTS | _ENDS).isdisjoint(await _recorded_since(thread_id, since))
+
+
+async def end_of_cut_off_run(thread_id: str, since: datetime | None, stopped: bool = False) -> str | None:
+    """What to record now for a run that was cut off, maybe hours ago, and that the user may have ``stopped``.
+
+    None: nothing, because its thread went on or the run has an end on record.
+    """
+    recorded = await _recorded_since(thread_id, since) if since else set()
+    if recorded & (_STARTS | _ENDS):
+        return None
+    if stopped:
+        return "workflow_terminated"
+    if recorded:
         return None
     try:
         if await pause_gate.reviewer_question(thread_id):

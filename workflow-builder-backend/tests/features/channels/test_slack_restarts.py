@@ -135,7 +135,7 @@ def test_arqs_start_line_hides_trigger_arguments(caplog):
         arq_log.info(
             "%6.2fs → %s(%s)", 0.0, "abc:run_routed_trigger", "('c1', 'slack', 'secret words', {})",
         )
-        arq_log.info("%6.2fs → %s(%s)", 0.0, "abc:run_user_workflow", "('run', 'wf', 'visible')")
+        arq_log.info("%6.2fs → %s(%s)", 0.0, "abc:run_rag_extraction", "('visible',)")
     assert "secret words" not in caplog.text
     assert "abc:run_routed_trigger" in caplog.text
     assert "visible" in caplog.text

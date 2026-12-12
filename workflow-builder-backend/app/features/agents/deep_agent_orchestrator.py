@@ -1223,15 +1223,24 @@ async def _report_step(
     return {"raw_result": raw_result, "summary": raw_result, "clarification": None}
 
 
+async def end_run(run_id: str, error: str | None) -> None:
+    """Close the questions of a run and end its stream: with ``error``, or as stopped by the user without one."""
+    from app.features.agents import waiting_steps
+    from app.features.workflow.run_event_stream import publish_event
+
+    if error is None:
+        await waiting_steps.close_questions(run_id, "plan_stopped")
+        await publish_event(run_id, {"type": "terminated", "message": "Run cancelled by user."})
+    else:
+        await waiting_steps.close_questions(run_id)
+        await publish_event(run_id, {"type": "error", "content": error})
+
+
 async def _record_failed_execution(
     run_id: str, conversation_id: str, user_id: str, workflow_name: str, error: str,
 ) -> None:
     """Show a failed run to the app: its stream, the conversation and Live Runs. Its questions are closed."""
-    from app.features.agents import waiting_steps
-    from app.features.workflow.run_event_stream import publish_event
-
-    await waiting_steps.close_questions(run_id)
-    await publish_event(run_id, {"type": "error", "content": error})
+    await end_run(run_id, error)
     await _persist_message(
         conversation_id, "system",
         f"Execution failed: {error[:500]}",
@@ -1252,11 +1261,7 @@ async def _record_stopped_execution(
     run_id: str, conversation_id: str, user_id: str, workflow_name: str,
 ) -> dict[str, Any]:
     """Show a run that the user stopped to the app, as ``_record_failed_execution`` does."""
-    from app.features.agents import waiting_steps
-    from app.features.workflow.run_event_stream import publish_event
-
-    await waiting_steps.close_questions(run_id, "plan_stopped")
-    await publish_event(run_id, {"type": "terminated", "message": "Run cancelled by user."})
+    await end_run(run_id, None)
     await _persist_message(
         conversation_id, "system", "Run was cancelled by user.", "execution_done",
     )

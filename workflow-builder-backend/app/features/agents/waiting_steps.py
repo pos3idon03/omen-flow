@@ -80,6 +80,11 @@ async def _last_event(step: dict[str, Any]) -> dict[str, Any]:
     return ((await get_run_status(step["run_id"])) or {}).get("last_event") or {}
 
 
+async def ended_long_ago(run_id: str) -> bool:
+    """Whether a run whose stream does not show an end had one: the stream is gone, and so is its open step."""
+    return await get_run_status(run_id) is None and await pause_gate.open_step(run_id) is None
+
+
 async def close_if_unwanted(approval: dict[str, Any]) -> bool:
     """Whether the plan still waits for this approval. If not, its run is told that it is closed."""
     step = await step_of(approval["thread_id"])

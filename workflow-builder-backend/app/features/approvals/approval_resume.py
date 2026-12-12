@@ -14,6 +14,7 @@ from app.dal import approval_dal
 from app.features.queue import queue_manager
 from app.features.workflow.run_event_stream import is_cancellation_requested
 from app.utils.errors import (
+    OUT_OF_DATE_MESSAGE,
     ApprovalOutOfDateError,
     BackpressureError,
     WorkflowCompilationError,
@@ -251,14 +252,28 @@ async def unmark_started(approval_id: str) -> None:
         )
 
 
-async def may_still_start(approval_id: str) -> bool:
-    """Whether nothing ran for this answer and no other took its place. Raises when it cannot be read."""
+async def _read(approval_id: str) -> dict[str, Any] | None:
     try:
-        approval = await approval_dal.get_approval(approval_id)
+        return await approval_dal.get_approval(approval_id)
     except Exception as exc:
         logger.warning("Approval not read: approval=%s error=%s", approval_id, type(exc).__name__)
         raise ProgressUnknownError() from exc
+
+
+async def may_still_start(approval_id: str) -> bool:
+    """Whether nothing ran for this answer and no other took its place. Raises when it cannot be read."""
+    approval = await _read(approval_id)
     return bool(approval) and is_open(approval)
+
+
+async def ensure_not_closed(approval_id: str) -> None:
+    """Refuse an answer whose approval was closed while its job waited, as by a stop. Raises when it cannot be read.
+
+    Before the thread is taken: that would ask the reviewer again.
+    """
+    approval = await _read(approval_id)
+    if approval and approval["status"] == "superseded":
+        raise ApprovalOutOfDateError((approval.get("metadata") or {}).get("closed_reason") or OUT_OF_DATE_MESSAGE)
 
 
 async def mark_out_of_date(approval_id: str, reason: str) -> dict[str, Any] | None:

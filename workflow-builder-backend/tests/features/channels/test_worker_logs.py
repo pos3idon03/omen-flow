@@ -150,8 +150,8 @@ async def test_other_jobs_keep_their_log_lines(caplog):
         return "visible-result"
 
     now_ms = int(time.time() * 1000)
-    job = serialize_job("run_user_workflow", ("run-1", "wf-1", "visible words"), {}, 1, now_ms)
-    worker = Worker([func(other, name="run_user_workflow")], redis_pool=FakePool(job, 1), handle_signals=False)
+    job = serialize_job("run_rag_extraction", ("visible-store",), {}, 1, now_ms)
+    worker = Worker([func(other, name="run_rag_extraction")], redis_pool=FakePool(job, 1), handle_signals=False)
     caplog.set_level(logging.DEBUG)
     await worker.run_job("job-2", now_ms)
-    assert "visible words" in caplog.text and "visible-result" in caplog.text
+    assert "visible-store" in caplog.text and "visible-result" in caplog.text

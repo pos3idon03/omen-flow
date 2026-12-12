@@ -4,9 +4,9 @@ Started via:  python -m arq app.features.queue.worker.WorkerSettings
 """
 
 import asyncio
-import hashlib
 import logging
 import os
+import uuid
 from functools import partial
 from typing import Any, Coroutine
 
@@ -129,7 +129,7 @@ async def _tell_sender(
 class _HideTriggerArguments(logging.Filter):
     """arq logs a job's arguments, result and error text; for these jobs they hold people's words.
 
-    Covers trigger jobs, scheduled runs and resumes (the answer, and the reply of the resumed run).
+    Covers every job but those that are given only ids (document extraction and memory consolidation).
 
     Formats in arq/worker.py (``args`` = ``(seconds, ref, ...)``):
       start     '%6.2fs → %s(%s)%s'          (t, ref, arguments, " try=N delayed=Ns")
@@ -143,7 +143,11 @@ class _HideTriggerArguments(logging.Filter):
     """
 
     _HIDDEN = "<hidden>"
-    _JOBS = (":run_routed_trigger", ":run_scheduled_workflow", ":run_user_resume", ":run_deep_agent_resume")
+    _JOBS = (
+        ":run_routed_trigger", ":run_scheduled_workflow", ":run_user_workflow", ":run_user_resume",
+        ":run_deep_agent_execute", ":run_deep_agent_resume", ":run_evaluation",
+        ":run_memory_extraction", ":run_playground_memory_extraction",
+    )
 
     def filter(self, record: logging.LogRecord) -> bool:
         args, fmt = record.args, str(record.msg)
@@ -231,6 +235,11 @@ async def run_routed_trigger(
         return {"status": "error", "detail": type(exc).__name__}
 
 
+def _scheduled_ids(secret: uuid.UUID) -> tuple[str, str]:
+    """The run id and the thread id of a scheduled run. Neither tells the other, or ``secret``."""
+    return uuid.uuid5(secret, "run").hex, f"thread_{uuid.uuid5(secret, 'thread').hex}"
+
+
 async def run_scheduled_workflow(
     ctx: dict,
     workflow_id: str,
@@ -241,16 +250,16 @@ async def run_scheduled_workflow(
     """Execute a workflow as a scheduled run.
 
     Retries are as in ``run_user_workflow``. The id of the job stands for one due
-    time of the schedule, so the run and its conversation are named after it. It
-    can be queued anew an hour after the job ended, when arq forgets the result,
-    so the first try looks for the mark too.
+    time of the schedule, and every try of it has the same run and conversation.
+    It can be queued anew an hour after the job ended, when arq forgets the
+    result, so the first try looks for the mark too.
     """
     from app.features.workflow import workflow_executor
-    from app.features.workflow.run_event_stream import begun_thread
+    from app.features.workflow.run_event_stream import begun_thread, secret_of_job
 
-    run_id = hashlib.sha256(ctx["job_id"].encode()).hexdigest()[:32]
-    thread_id = f"thread_{run_id}"
+    run_id, thread_id = _scheduled_ids(uuid.uuid4())  # only to record that Redis could not give the job's own
     try:
+        run_id, thread_id = _scheduled_ids(await secret_of_job(ctx["job_id"]))
         begun = await begun_thread(run_id)
     except Exception as exc:
         logger.error("Scheduled run not started, no Redis: schedule=%s error=%s", schedule_id, type(exc).__name__)
@@ -308,20 +317,27 @@ async def _record_cut_off(
     """Tell the user that a worker shutdown cut the run off, unless it had told its end before.
 
     After a crash arq tries again only hours later. What has happened on the
-    thread since is not overwritten.
+    thread since is not overwritten. With ``stopped`` the user has stopped the
+    run meanwhile, so what it asked for is closed.
     """
+    from app.features.approvals import approval_manager
     from app.features.workflow import workflow_executor
     from app.features.workflow.run_event_stream import begun_at, terminal_status
 
     if await terminal_status(run_id):
         return "already_finished"
-    end = await workflow_executor.end_of_cut_off_run(thread_id, await begun_at(run_id) or ctx.get("enqueue_time"))
-    stopped = stopped and end is not None
-    await workflow_executor.record_interrupted_resume(
-        run_id, workflow_id, thread_id, RESTARTED_MESSAGE, target_type,
-        event_type="workflow_terminated" if stopped else end,
+    end = await workflow_executor.end_of_cut_off_run(
+        thread_id, await begun_at(run_id) or ctx.get("enqueue_time"), stopped,
     )
-    return "terminated" if stopped else "restarted"
+    if end == "workflow_terminated":
+        try:
+            await approval_manager.close_for_thread(workflow_id, thread_id, "plan_stopped")
+        except Exception as exc:
+            logger.error("Approvals of a stopped run not closed: run=%s error=%s", run_id, type(exc).__name__)
+    await workflow_executor.record_interrupted_resume(
+        run_id, workflow_id, thread_id, RESTARTED_MESSAGE, target_type, event_type=end,
+    )
+    return "terminated" if end == "workflow_terminated" else "restarted"
 
 
 async def run_user_workflow(
@@ -523,6 +539,8 @@ async def _run_user_resume(
         return {"status": status}
 
     try:
+        if approval_id:
+            await approval_resume.ensure_not_closed(approval_id)
         result = await _within(_RUN_LIMIT, resume(
             run_id=run_id,
             thread_id=thread_id,
@@ -717,18 +735,29 @@ async def _record_plan_cut_off(
     run_id: str, conversation_id: str, user_id: str, origin: str | None,
     answered_step: int | None = None, begun_id: str | None = None,
 ) -> dict[str, Any]:
-    """``_record_cut_off`` for a plan, which a newer job may have taken on, or ended, since."""
-    from app.features.agents.deep_agent_orchestrator import record_interrupted_resume
+    """``_record_cut_off`` for a plan, which a newer job may have taken on, or ended, since.
+
+    When its conversation has a newer plan, only this run and its questions are ended.
+    """
+    from app.features.agents import deep_agent_orchestrator, waiting_steps
     from app.features.workflow import workflow_executor
-    from app.features.workflow.run_event_stream import begun_at
+    from app.features.workflow.run_event_stream import begun_at, was_stopped
 
     if await _plan_status(run_id, answered_step):
         return {"status": "already_finished"}
+    stopped = await was_stopped(run_id)
     since = await begun_at(begun_id or run_id)
     if since and await workflow_executor.went_on(f"deep-agent-exec-{conversation_id}", since):
-        return {"status": "already_finished"}
-    await record_interrupted_resume(run_id, conversation_id, user_id, origin, RESTARTED_MESSAGE)
-    return {"status": "restarted"}
+        if await waiting_steps.ended_long_ago(run_id):
+            return {"status": "already_finished"}
+        await deep_agent_orchestrator.end_run(run_id, None if stopped else RESTARTED_MESSAGE)
+    elif stopped:
+        await deep_agent_orchestrator.record_stopped_execution(run_id, conversation_id, user_id, origin)
+    else:
+        await deep_agent_orchestrator.record_interrupted_resume(
+            run_id, conversation_id, user_id, origin, RESTARTED_MESSAGE,
+        )
+    return {"status": "terminated" if stopped else "restarted"}
 
 
 async def run_deep_agent_execute(

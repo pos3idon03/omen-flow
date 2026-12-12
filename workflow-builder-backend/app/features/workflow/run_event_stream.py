@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import uuid
 from datetime import UTC, datetime
 from typing import Any, AsyncIterator, Coroutine
 
@@ -23,6 +24,7 @@ logger = get_logger(__name__)
 STREAM_PREFIX = "run:"
 CANCEL_PREFIX = "run_cancel:"
 BEGUN_PREFIX = "run_begun:"
+SCHEDULED_PREFIX = "scheduled_run:"
 RUN_TTL_SECONDS = 3600
 # Longer than a job can live: an answer is queued up to a day after it was given
 # (approval_resume.REQUEUE_UNTIL), arq starts a job up to a day after it was
@@ -167,6 +169,17 @@ async def begun_at(run_id: str) -> datetime | None:
     """When the graph of this run began, if it did."""
     time, _ = await _begun(run_id)
     return datetime.fromisoformat(time) if time else None
+
+
+async def secret_of_job(job_id: str) -> uuid.UUID:
+    """A random value that is the same for every try of this job. It must not be logged.
+
+    The id of a scheduled job can be worked out from its schedule, which every
+    user can read, so the ids of its run come from this value instead.
+    """
+    key = f"{SCHEDULED_PREFIX}{job_id}"
+    await redis_manager.redis.set(key, str(uuid.uuid4()), nx=True, ex=BEGUN_TTL_SECONDS)
+    return uuid.UUID(await redis_manager.redis.get(key))
 
 
 async def set_run_ttl(run_id: str, seconds: int = RUN_TTL_SECONDS) -> None:

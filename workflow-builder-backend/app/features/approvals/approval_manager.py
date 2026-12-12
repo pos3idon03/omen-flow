@@ -144,23 +144,36 @@ async def _supersede(approval: dict[str, Any], closed_by: str, reason: str = "")
     closed = await approval_dal.resolve_if_pending(approval["id"], {
         "status": "superseded",
         "resolved_at": datetime.now(timezone.utc).isoformat(),
-        "metadata": {
-            **(approval.get("metadata") or {}), "closed_by": closed_by, **({"closed_reason": reason} if reason else {}),
-        },
+        "metadata": _closed(approval, closed_by, reason),
     })
     return closed is not None
 
 
+def _closed(approval: dict[str, Any], closed_by: str, reason: str) -> dict[str, Any]:
+    return {
+        **(approval.get("metadata") or {}), "closed_by": closed_by, **({"closed_reason": reason} if reason else {}),
+    }
+
+
 async def close_for_plan(plan_run_id: str, closed_by: str, reason: str) -> None:
     """Close what a plan that has ended asked for, also an answer that has not reached its agent yet."""
-    for row in await approval_dal.list_for_plan(plan_run_id):
+    await _close_open(await approval_dal.list_for_plan(plan_run_id), closed_by, reason)
+
+
+async def close_for_thread(target_id: str, thread_id: str, closed_by: str) -> None:
+    """``close_for_plan`` for a run of the workflow or agent ``target_id`` that was stopped on this thread."""
+    await _close_open(await approval_dal.list_for_thread(target_id, thread_id), closed_by)
+
+
+async def _close_open(rows: list[dict[str, Any]], closed_by: str, reason: str = "") -> None:
+    for row in rows:
         if row["status"] == "pending" and await _supersede(row, closed_by, reason):
             continue
         current = await approval_dal.get_approval(row["id"])
         if current and approval_resume.is_open(current):
             await approval_dal.change_status(
                 current["id"], current["status"], "superseded",
-                {**(current.get("metadata") or {}), "closed_by": closed_by, "closed_reason": reason},
+                _closed(current, closed_by, reason),
             )
 
 

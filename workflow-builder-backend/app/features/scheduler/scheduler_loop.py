@@ -2,7 +2,7 @@
 
 import asyncio
 from datetime import datetime, timezone
-from typing import Awaitable, Callable
+from typing import Any, Awaitable, Callable
 
 from app.dal import schedule_dal
 from app.features.scheduler.scheduler import compute_next_run
@@ -14,64 +14,51 @@ POLL_INTERVAL_SECONDS = 30
 
 
 async def _process_due_schedules() -> int:
+    enqueued = 0
+    for sched in await schedule_dal.get_due_schedules():
+        try:
+            enqueued += await _process(sched)
+        except Exception as exc:  # the next ones are still due
+            logger.error("Schedule not processed: schedule=%s error=%s", sched["id"], type(exc).__name__)
+    return enqueued
+
+
+async def _process(sched: dict[str, Any]) -> bool:
+    """Queue the run that is due and set the next time. False when it was queued before, or the schedule is over."""
     from app.features.queue.redis_pool import redis_manager
 
-    due = await schedule_dal.get_due_schedules()
-    if not due:
-        return 0
+    schedule_id = sched["id"]
+    workflow_id = sched["workflow_id"]
 
-    enqueued = 0
-    for sched in due:
-        schedule_id = sched["id"]
-        workflow_id = sched["workflow_id"]
+    end_at_str = sched.get("end_at")
+    if end_at_str:
+        end_at = datetime.fromisoformat(end_at_str)
+        if end_at.tzinfo is None:
+            end_at = end_at.replace(tzinfo=timezone.utc)
+        if end_at <= datetime.now(timezone.utc):
+            await schedule_dal.disable_schedule(schedule_id)
+            logger.info("Schedule expired, disabled: schedule=%s workflow=%s", schedule_id, workflow_id)
+            return False
 
-        end_at_str = sched.get("end_at")
-        if end_at_str:
-            end_at = datetime.fromisoformat(end_at_str)
-            if end_at.tzinfo is None:
-                end_at = end_at.replace(tzinfo=timezone.utc)
-            if end_at <= datetime.now(timezone.utc):
-                await schedule_dal.disable_schedule(schedule_id)
-                logger.info("Schedule expired, disabled: schedule=%s workflow=%s", schedule_id, workflow_id)
-                continue
-
-        try:
-            next_run = compute_next_run(
-                sched["interval_preset"],
-                sched.get("cron_expression"),
-                datetime.now(timezone.utc),
-            )
-        except Exception as exc:
-            logger.error("Failed to compute next_run for schedule=%s: %s", schedule_id, exc)
-            continue
-
-        prompt = sched.get("prompt", "")
-        created_by = sched.get("created_by") or ""
-
-        try:
-            pool = redis_manager.arq_pool
-            # The id names the due time, so queueing it again, because it could not be
-            # marked or by another process, finds the same job (arq then returns None).
-            job = await pool.enqueue_job(
-                "run_scheduled_workflow",
-                workflow_id,
-                schedule_id,
-                prompt,
-                created_by,
-                _job_id=f"scheduled:{schedule_id}:{sched['next_run_at']}",
-            )
-            enqueued += job is not None
-        except Exception as exc:
-            logger.error("Failed to enqueue scheduled run: schedule=%s error=%s", schedule_id, exc)
-            continue
-
-        await schedule_dal.mark_executed(schedule_id, next_run)
-        logger.info(
-            "Scheduled run enqueued: workflow=%s schedule=%s next_run=%s",
-            workflow_id, schedule_id, next_run,
-        )
-
-    return enqueued
+    next_run = compute_next_run(
+        sched["interval_preset"], sched.get("cron_expression"), datetime.now(timezone.utc),
+    )
+    # The id names the due time, so queueing it again, because it could not be
+    # marked or by another process, finds the same job (arq then returns None).
+    job = await redis_manager.arq_pool.enqueue_job(
+        "run_scheduled_workflow",
+        workflow_id,
+        schedule_id,
+        sched.get("prompt", ""),
+        sched.get("created_by") or "",
+        _job_id=f"scheduled:{schedule_id}:{sched['next_run_at']}",
+    )
+    await schedule_dal.mark_executed(schedule_id, next_run)
+    logger.info(
+        "Scheduled run enqueued: workflow=%s schedule=%s next_run=%s",
+        workflow_id, schedule_id, next_run,
+    )
+    return job is not None
 
 
 async def run_cycle() -> None:
