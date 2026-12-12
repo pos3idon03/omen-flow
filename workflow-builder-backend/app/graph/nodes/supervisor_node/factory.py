@@ -31,11 +31,11 @@ from app.utils.logger import get_logger
 
 from .planning import (
     NO_STEPS,
-    UnusablePlanError,
     build_routing_schema,
     normalize_plan_steps,
     plan_step_to_dict,
     revised_plan,
+    why_unusable,
 )
 from .prompt import build_system_prompt
 from .state_inspection import build_iteration_status
@@ -236,51 +236,31 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
         await _log_supervisor_event(state, "llm_request")
 
         if is_replan and replan_context:
-            done_steps = [
-                plan_step_to_dict(existing_plan[i])
-                for i in sorted(completed_step_indices)
-                if i < len(existing_plan)
-            ] if existing_plan else []
-            completed_step_numbers = {
-                s.get("step_number", i + 1) for i, s in enumerate(done_steps)
-            }
-            completed_lines = "\n".join(
-                f"  Step {s.get('step_number', i+1)}. {s.get('agent_name', '?')}: {s.get('task', '?')}"
-                for i, s in enumerate(done_steps)
-            ) or "  (none)"
-            remaining = [
-                plan_step_to_dict(existing_plan[i])
-                for i in range(len(existing_plan))
-                if i not in completed_step_indices
-            ] if existing_plan else []
-            remaining_lines = "\n".join(
-                f"  Step {s.get('step_number', i+1)}. {s.get('agent_name', '?')}: {s.get('task', '?')}"
-                for i, s in enumerate(remaining)
-            ) or "  (none)"
+            def lines(done: bool) -> str:
+                return "\n".join(
+                    f"  Step {i + 1}{' [REJECTED]' if s.get('rejection') and not done else ''}. "
+                    f"{s.get('agent_name', '?')}: {s.get('task', '?')}"
+                    f"{' (depends_on: ' + str(s['depends_on']) + ')' if s.get('depends_on') else ''}"
+                    for i, s in enumerate(existing_plan) if (i in completed_step_indices) is done
+                ) or "  (none)"
+
+            open_numbers = ", ".join(str(i + 1) for i in range(len(existing_plan)) if i not in completed_step_indices)
             replan_msg = (
                 f"[REPLAN REQUIRED] The evaluator rejected step(s)."
                 f"\n{replan_context}\n"
-            )
-            completed_step_nums_str = (
-                ", ".join(str(n) for n in sorted(completed_step_numbers))
-                if completed_step_numbers else "(none)"
-            )
-            replan_msg += (
-                f"Already completed steps (DO NOT repeat these step numbers):\n"
-                f"{completed_lines}\n"
-                f"COMPLETED STEP NUMBERS: {completed_step_nums_str}\n\n"
-                f"Remaining plan steps that MUST ALL be included in your revised plan:\n"
-                f"{remaining_lines}\n\n"
-                f"CRITICAL: Produce a revised plan that covers ALL remaining steps listed "
-                f"above — not just the failed step. You MUST include every step that has "
-                f"not been completed yet, including downstream steps like image creation, "
-                f"email sending, or any other step that depends on the retried step. "
-                f"Do not merge steps; a step you leave out is put back.\n"
-                f"Do NOT re-create steps whose step numbers are already completed "
-                f"({completed_step_nums_str}). "
-                f"Note: the same agent may appear in multiple steps — only skip the "
-                f"specific step numbers listed above, NOT all steps using that agent. "
-                f"Their outputs are preserved and available to downstream steps.\n"
+                f"Completed steps (never list them again, also not in other words; their outputs are "
+                f"preserved and available to the steps that depend on them):\n"
+                f"{lines(True)}\n\n"
+                f"Open steps:\n"
+                f"{lines(False)}\n\n"
+                f"Produce a plan for ALL open steps, not just the rejected one. For each step of your plan, "
+                f"put into \"replaces\" the numbers of the open steps it stands for:\n"
+                f"  - an open step that you keep, reword, move or renumber: its number above, e.g. [2]\n"
+                f"  - open steps that you merge into one: all their numbers, e.g. [2, 3]\n"
+                f"  - an open step that you split into several: the same number on each of them\n"
+                f"  - a step that is new work: []\n"
+                f"Each of these numbers must be in \"replaces\" of at least one step: {open_numbers}. "
+                f"No other number may be. Otherwise the plan cannot be used.\n"
                 f"You MUST produce a plan. Do NOT ask clarification questions during replan."
             )
             messages.append(HumanMessage(content=replan_msg))
@@ -294,6 +274,8 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
 
         _transient_failures = 0
         _parse_failures = 0
+        _unusable = 0
+        keep_open = False
         _active_structured_llm = structured_llm
         _fallback_idx = -1
         while True:
@@ -301,10 +283,19 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
                 structured_result = await _active_structured_llm.ainvoke(messages)
                 decision = structured_result["parsed"]
                 decision_raw_msg = structured_result.get("raw")
-                if is_replan and not (
-                    decision and (decision.plan or getattr(decision, "clarification_question", ""))
-                ):  # without a plan the open steps would run again
-                    raise UnusablePlanError()
+                problem = is_replan and why_unusable(
+                    decision.plan if decision else [], existing_plan, completed_step_indices,
+                )
+                if problem:
+                    _unusable += 1
+                    if _unusable < 2:
+                        logger.warning("Supervisor '%s': the new plan cannot be used, asking once more", node_name)
+                        messages = [*messages, HumanMessage(content=(
+                            f"[REPLAN REQUIRED] Your last answer cannot be used. {problem} "
+                            f"Give the whole plan for the open steps again."
+                        ))]
+                        continue
+                    keep_open = True  # no part of this answer is used: what it leaves out or repeats is not known
                 break
             except Exception as e:
                 if is_transient_llm_error(e):
@@ -430,15 +421,14 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
 
         name_lookup = {normalize_node_name(a): a for a in agent_list}
 
-        if is_replan and decision is not None and not decision.plan and getattr(decision, "clarification_question", ""):
+        if keep_open:
+            full_plan = [plan_step_to_dict(s) for s in existing_plan]
+            new_completed = [i for i in range(len(full_plan)) if i in completed_step_indices]
+            new_step_index = next((i for i in range(len(full_plan)) if i not in completed_step_indices), len(full_plan))
             logger.warning(
-                "Supervisor '%s': replan produced a clarification question "
-                "instead of a revised plan — suppressing clarification and "
-                "retrying the failed step(s). Question was: '%s'",
-                node_name, decision.clarification_question[:200],
+                "Supervisor '%s': no usable plan in two answers, %d open step(s) stay as they were",
+                node_name, len(full_plan) - len(new_completed),
             )
-            full_plan, new_step_index = revised_plan([], existing_plan or [], completed_step_indices, name_lookup, node_name)
-            new_completed = list(range(new_step_index))
             plan_summary = "\n".join(
                 f"  {s.get('step_number', i+1)}. {s.get('agent_name', '?')}: "
                 f"{s.get('task', '?')}"
@@ -461,7 +451,7 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
         elif decision is not None and decision.plan:
             if is_replan:
                 full_plan, new_step_index = revised_plan(
-                    decision.plan, existing_plan or [], completed_step_indices, name_lookup, node_name,
+                    decision.plan, existing_plan, completed_step_indices, name_lookup,
                 )
                 new_completed = list(range(new_step_index))
                 logger.info(

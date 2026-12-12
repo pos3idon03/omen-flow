@@ -194,6 +194,8 @@ def _build_plan_router(
                 if step_data and isinstance(step_data, dict):
                     data_lines = "\n".join(f"  {k}: {v}" for k, v in step_data.items())
                     instruction_text += f"\n\nProvided data:\n{data_lines}"
+                if step.get("rejection"):
+                    instruction_text += f"\n\nYour last result for this step was not accepted: {step['rejection']}"
 
                 agent_templates = agent_template_map.get(resolved_agent, [])
                 if agent_templates:

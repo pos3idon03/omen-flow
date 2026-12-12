@@ -153,7 +153,7 @@ async def test_a_rejected_step_is_planned_again_and_the_open_ones_still_run(plan
     plan.workers.instead = {"two": ["bad"]}
     await plan.go(
         [mail(1, "one"), mail(2, "two"), mail(3, "three"), phone(4, "c1"), phone(5, "c2", [1, 2])],
-        [mail(2, "two better"), mail(3, "three"), phone(5, "c2", [1, 2])],
+        [mail(2, "two better", replaces=[2]), mail(3, "three", replaces=[3]), phone(5, "c2", [1, 2], replaces=[5])],
     )
     assert [t for a, t in plan.given if a == "Mailer"] == ["one", "two", "two better", "three"]
     assert [t for a, t in plan.given if a == "Caller"] == ["c1", "c2"]
@@ -166,7 +166,7 @@ async def test_a_step_next_to_a_rejected_one_keeps_its_result(plan, judged):  # 
     plan.workers.instead = {"c1": ["bad"]}
     await plan.go(
         [mail(1, "m1"), phone(2, "c1"), mail(3, "m2"), paint(4, "p1", [1, 2])],
-        [phone(2, "c1 better"), mail(3, "m2"), paint(4, "p1", [1, 2])],
+        [phone(2, "c1 better", replaces=[2]), mail(3, "m2", replaces=[3]), paint(4, "p1", [1, 2], replaces=[4])],
     )
     assert plan.tasks.index("p1") > plan.tasks.index("m2") and "(mailer)]\ndid m1\n" in plan.told("p1")
     assert "did c1 better\n" in plan.told("p1") and len(plan.tasks) == 5
@@ -324,7 +324,7 @@ async def test_neither_is_one_that_its_judge_rejects(plan, judged, notes, call_i
     """Two agents can give their calls the same id."""
     searches = asks(call("searxng_search", call_id, text="x"))
     plan.workers.instead = {"m1": [asks(call("create_note", "c1", text="x")), "Written."], "c1": [searches, "bad"]}
-    await plan.go([mail(1, "m1"), phone(2, "c1")], [phone(2, "c1 better")])
+    await plan.go([mail(1, "m1"), phone(2, "c1")], [phone(2, "c1 better", replaces=[2])])
     assert sorted(plan.tasks) == ["c1", "c1 better", "m1"] and sorted(await plan.done()) == ["c1 better", "m1"]
     assert not any("created" in text for text in judged if "Written." not in text)
 
@@ -344,7 +344,7 @@ async def test_an_agent_that_wrote_and_then_failed_is_judged(plan, judged, notes
 
 async def test_what_an_agent_wrote_for_its_last_step_is_no_proof_for_this_one(plan, judged, notes):  # noqa: F811
     plan.workers.instead = {"m1": [asks(call("create_note", "c1", text="x")), "Written."], "m2": ["bad"]}
-    await plan.go([mail(1, "m1"), mail(2, "m2")], [mail(2, "m2 better")])
+    await plan.go([mail(1, "m1"), mail(2, "m2")], [mail(2, "m2 better", replaces=[2])])
     assert await plan.done() == ["m1", "m2 better"]
 
 
@@ -360,7 +360,7 @@ async def test_the_limit_of_the_supervisor_is_for_one_request(plan, judged):  # 
     await plan.compile(max_iterations=3)
     for n in range(3):
         plan.workers.instead = {"one": ["bad"], "two": ["bad"]}
-        await plan.go([mail(1, "one")], [mail(1, "two")], [mail(1, "three"), mail(2, "four")], text=f"request {n}")
+        await plan.go([mail(1, "one")], [mail(1, "two", replaces=[1])], [mail(1, "three", replaces=[1]), mail(2, "four")], text=f"request {n}")
         assert await plan.done() == ["three", "four"] and plan.boss.plans == [], f"request {n}"
 
 
@@ -370,7 +370,8 @@ async def test_a_run_that_goes_on_keeps_its_count(plan, judged, answer, pause): 
     await plan.go([mail(1, "before")], text="another request")
     plan.workers.instead = {"send": [asks(call("send_mail", "c1", to="a@example.com")), "Sent."], "one": ["bad"], "two": ["bad"]}
     first = [[mail(1, "send"), mail(2, "one")]] if pause == "approval" else ["Which one?", [mail(1, "one")]]
-    plans = [*first, [mail(2, "two")], [mail(2, "three")]]
+    number = 2 if pause == "approval" else 1
+    plans = [*first, [mail(2, "two", replaces=[number])], [mail(2, "three", replaces=[number])]]
     assert (await plan.go(*plans))["interrupted"]
     await (answer() if pause == "approval" else say("the blue one"))
     assert len(plan.boss.plans) == len(plans) - 2 and "three" not in plan.tasks

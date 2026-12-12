@@ -9,6 +9,7 @@ Whatever is written for a person out of stored messages (a reply, a question, an
 approval, the history of a chat) takes it from ``said_by_agent``.
 """
 
+import re
 from typing import Any, Iterable
 
 from langchain_core.messages import AIMessage, HumanMessage
@@ -24,6 +25,7 @@ CLOSING = "closing"  # the "node_type" of a text that ends the run: nobody sums 
 NO_RESPONSE = "No response generated"
 NOTHING_TO_SHOW = "There is no text to show."
 AT_LIMIT = "Your request could not be finished: it reached its step limit."
+_LINK = re.compile(r"!?\[[^\[\]]*\]\(https?://[^\[)]+\)|https?://\S+")
 _TASK_LENGTH = 150  # of each open step in the reply
 _LIMIT = "limit"  # on the note of a node that may not work any more
 _RETRIEVED = "retrieved"  # on the message with retrieved content: the lengths of the lines before and after it
@@ -76,10 +78,15 @@ def reply_in(messages: list[Any]) -> str:
     return AT_LIMIT if at_limit else ""
 
 
+def _end_before_link(text: str, end: int) -> int:
+    """``end``, or where the link begins that a cut there would go through: half a link leads somewhere else."""
+    return next((link.start() for link in _LINK.finditer(text) if link.start() < end < link.end()), end)
+
+
 def not_carried_out(tasks: list[str]) -> str:
     """The line that tells a person which steps are still open: plain text, as whoever sends it escapes the whole reply."""
     texts = [" ".join(task.split()) for task in tasks]
-    texts = [t if len(t) <= _TASK_LENGTH else f"{t[:_TASK_LENGTH - 3]}..." for t in texts]
+    texts = [t if len(t) <= _TASK_LENGTH else f"{t[:_end_before_link(t, _TASK_LENGTH - 3)]}..." for t in texts]
     return f"Not carried out: {'; '.join(texts)}" if texts else ""
 
 

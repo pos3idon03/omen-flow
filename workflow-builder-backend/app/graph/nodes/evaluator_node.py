@@ -12,10 +12,11 @@ to the user.
 import re
 from typing import Any, Callable
 
-from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from app.features.evaluation.eval_utils import detect_successful_task_completion
 from app.features.evaluation.task_judge import validate_agent_task
+from app.features.workflow.agent_text import WRITTEN, since_request
 from app.graph.nodes.node_utils import handoff_of, normalize_node_name, steps_at_work
 from app.utils.tool_classifier import is_write_tool
 from app.graph.state import (
@@ -124,6 +125,7 @@ async def create_evaluator_node(config: dict[str, Any]) -> Callable:
         passed_reasons: list[str] = []
         failed_indices: list[int] = []
         failed_contexts: list[str] = []
+        rejections: dict[int, str] = {}
 
         for step_idx in active:
             step = plan[step_idx]
@@ -256,11 +258,13 @@ async def create_evaluator_node(config: dict[str, Any]) -> Callable:
                     replan_ctx += f"Suggested retry: {validation.retry_instruction}\n"
                 failed_indices.append(step_idx)
                 failed_contexts.append(replan_ctx)
+                rejections[step_idx] = " ".join(filter(None, (validation.reason, validation.retry_instruction)))
 
         # Each step keeps its own result: the feedback of an agent is that of its last step.
+        # One that was rejected keeps why: its agent is told when the step stays in the plan.
         plan = [
             {**step, "output": handoff_of(_feedback_by_normalized_name(feedback, step.get("agent_name", "")))}
-            if i in passed_indices else step
+            if i in passed_indices else {**step, "rejection": rejections[i]} if i in rejections else step
             for i, step in enumerate(plan)
         ]
 
@@ -418,10 +422,14 @@ def _own_tool_results(messages: list, agent_name: str) -> list:
     """The tool results of this agent, and the evaluator's messages between them.
 
     A result belongs to the agent that spoke last before it. The id of a call does
-    not tell: agents that work at the same time can use the same one.
+    not tell: agents that work at the same time can use the same one. A run that was
+    cut off has no message of the evaluator, so what came before this run is left out:
+    an earlier request, and earlier files of the same one.
     """
     target, author, own = normalize_node_name(agent_name), "", []
-    for msg in messages:
+    for msg in since_request(messages):
+        if isinstance(msg, HumanMessage) and WRITTEN in msg.additional_kwargs:
+            author, own = "", []
         if isinstance(msg, AIMessage):
             author = (msg.additional_kwargs or {}).get("agent", "")
         if author == _EVALUATOR_AGENT_TAG or (isinstance(msg, ToolMessage) and normalize_node_name(author) == target):

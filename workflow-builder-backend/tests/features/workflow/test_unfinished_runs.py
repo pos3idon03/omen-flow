@@ -22,7 +22,7 @@ from app.graph.nodes.transformer_node import create_transformer_node
 from app.utils.llm_compat.gemini import GeminiNormalizer
 from tests.features.approvals.agent_kit import agent_config
 from tests.features.approvals.conftest import agents, answer, flow, rows, run, team, work  # noqa: F401
-from tests.features.approvals.test_follow_up_requests import boss, say  # noqa: F401
+from tests.features.approvals.test_follow_up_requests import boss, say, step  # noqa: F401
 from tests.features.approvals.test_scheduled_runs import scheduled  # noqa: F401
 from tests.features.workflow.test_every_request_is_answered import AT_LIMIT, NOT_PLANNED, SAYS, limited, supervised  # noqa: F401
 from tests.features.workflow.test_only_replies_reach_a_channel import (  # noqa: F401
@@ -346,15 +346,15 @@ async def test_other_ends_have_no_reason(begin, ends):  # noqa: F811
 NOT_PARSED, EMPTY = None, SimpleNamespace(plan=[], clarification_question="")
 
 
-@pytest.mark.parametrize("answers,told,ran", [
-    ([NOT_PARSED, NOT_PARSED], [NOT_PLANNED], 1),
-    ([EMPTY, NOT_PARSED], [NOT_PLANNED], 1),
-    ([NOT_PARSED, ["one again"]], ["good"], 2),
+@pytest.mark.parametrize("answers,task", [
+    ([NOT_PARSED, NOT_PARSED], "one"),
+    ([EMPTY, NOT_PARSED], "one"),
+    ([NOT_PARSED, [step(1, "one again", replaces=[1])]], "one again"),
 ])
 async def test_a_replanning_answer_that_cannot_be_used(
-    boss, from_slack, team, monkeypatch, answers, told, ran,  # noqa: F811
+    boss, from_slack, team, monkeypatch, answers, task,  # noqa: F811
 ):
-    """The model is asked once more, and no open step runs again without a plan."""
+    """The model is asked once more. Then the open step stays as it was."""
     async def judge(agent_output, **kwargs):
         return TaskValidationResult(satisfied=agent_output == "good", reason="r", retry_instruction="", confidence=1.0)
 
@@ -372,8 +372,9 @@ async def test_a_replanning_answer_that_cannot_be_used(
     boss.plans = [["one"], *answers]
     team.says("bad", "good")
     [text] = await from_slack()
-    assert (text == f"{NOT_PLANNED}\n\nNot carried out: one") if told == [NOT_PLANNED] else NOT_PLANNED not in text
-    assert len(asked) == 3 and len(team.model.seen) == ran
+    assert text == "Summary." and len(asked) == 3 and len(team.model.seen) == 2
+    told = [m.content for m in team.model.seen[1] if isinstance(m, HumanMessage)][-1]
+    assert told.partition("[Supervisor Task] ")[2].partition("\n")[0] == task
 
 
 async def test_a_cancel_after_the_end_adds_no_second_one(begin, rows, work, ends, limited, fake_redis, monkeypatch):  # noqa: F811

@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from app.features.workflow import channel_liaison_flow, workflow_executor
+from app.features.workflow import agent_text, channel_liaison_flow, workflow_executor
 from app.graph.nodes.supervisor_node import factory
 from app.utils.errors import RunStoppedError
 from tests.features.approvals.agent_kit import IN_APP, asks, call
@@ -139,3 +139,14 @@ async def test_a_task_is_shortened_and_stays_one_line_of_plain_text(plan, judged
     [text] = await from_slack()
     line = text.rpartition("\n\n")[2]
     assert line == f"Not carried out: one; a &lt;!channel&gt; # b &amp; c; {'x' * 147}...; caller"
+
+
+@pytest.mark.parametrize("task,line", [
+    ("x" * 130 + " https://example.com/a/long/address then", "x" * 130 + " ..."),
+    ("x" * 130 + " [the report](https://example.com/a) then", "x" * 130 + " ..."),
+    ("https://example.com/a " + "x" * 200, "https://example.com/a " + "x" * 125 + "..."),
+    ("https://example.com/" + "a" * 200, "..."),
+    ("x" * 110 + " https://example.com/a/long/addr", "x" * 110 + " https://example.com/a/long/addr"),
+])
+def test_a_link_is_never_cut(task, line):
+    assert agent_text.not_carried_out([task]) == f"Not carried out: {line}"

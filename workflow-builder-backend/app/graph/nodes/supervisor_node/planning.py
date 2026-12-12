@@ -1,6 +1,5 @@
 """Structured planning schema and plan-step normalisation."""
 
-from difflib import SequenceMatcher
 from enum import Enum
 from typing import Any, List, Literal
 
@@ -13,14 +12,9 @@ logger = get_logger(__name__)
 
 INPUT_MODES: set[str] = {"full", "scoped", "prompt_only"}
 _DEFAULT_INPUT_MODE = "full"
-_NUMBER_COUNTS = 0.2  # as much as this difference in the likeness of two tasks, which is from 0 to 1
 
 
 NO_STEPS = "planned:0_steps"  # the action of a supervisor that leaves the request to the writer
-
-
-class UnusablePlanError(ValueError):
-    """The model answered, but not with a plan."""
 
 
 def build_routing_schema(agent_names: list[str]) -> type[BaseModel]:
@@ -73,6 +67,15 @@ def build_routing_schema(agent_names: list[str]) -> type[BaseModel]:
                 "means 'wait for both step 1 AND step 3'."
             ),
         )
+        replaces: List[int] = Field(
+            default_factory=list,
+            description=(
+                "Only on a REPLAN: the numbers of the OPEN steps that this step "
+                "stands for. [2] for step 2, kept or changed; [2, 3] when it merges "
+                "steps 2 and 3; the same number on several steps when they split one. "
+                "Empty list [] for a step that is new work, and in a first plan."
+            ),
+        )
         input_mode: Literal["full", "scoped", "prompt_only"] = Field(
             default="full",
             description=(
@@ -104,7 +107,8 @@ def build_routing_schema(agent_names: list[str]) -> type[BaseModel]:
                 "in parallel; steps with unmet dependencies wait. On first "
                 "call, provide the FULL end-to-end plan covering every agent "
                 "needed. On replan, provide only the REMAINING steps "
-                "(modified as needed based on evaluation feedback)."
+                "(modified as needed based on evaluation feedback), each with "
+                "the open steps that it replaces."
             ),
         )
         clarification_question: str = Field(
@@ -155,6 +159,7 @@ def plan_step_to_dict(step: Any) -> dict[str, Any]:
         "expected_output": getattr(step, "expected_output", ""),
         "data": parse_json_field(getattr(step, "data", "{}"), {}),
         "depends_on": depends_on,
+        "replaces": list(getattr(step, "replaces", None) or []),
         "input_mode": _resolve_input_mode(step),
     }
 
@@ -169,7 +174,33 @@ def normalize_plan_steps(
     with a lower step_number (no forward / circular references).  Invalid
     references are silently dropped.
     """
-    return _placed(_read_steps(raw_steps, name_lookup))
+    steps = _read_steps(raw_steps, name_lookup)
+    numbers = [s.get("step_number") for s in steps]
+    if len(set(numbers)) < len(numbers) or any(not isinstance(n, int) or n < 1 for n in numbers):
+        steps = [{**s, "step_number": place} for place, s in enumerate(steps, 1)]
+    return [{k: v for k, v in s.items() if k != "replaces"} for s in _placed(steps)]
+
+
+def why_unusable(raw_steps: list, plan: list[dict[str, Any]], completed: set[int]) -> str:
+    """Why the app cannot tell from this new plan what becomes of each open step, for the model. Empty when it can."""
+    if not raw_steps:
+        return "There is no plan that can be read in your answer."
+    steps = [plan_step_to_dict(s) for s in raw_steps]
+    open_numbers = {i for i in range(1, len(plan) + 1) if i - 1 not in completed}
+    named = {n for s in steps for n in s.get("replaces") or []}
+    added = {_same(s) for s in steps if not s.get("replaces")}
+    reasons = (
+        ('No step has these open steps in "replaces"', open_numbers - named),
+        ('These numbers in "replaces" are no open steps', named - open_numbers),
+        ("These steps are completed and must not be in the plan", {
+            i for i, s in enumerate(plan, 1) if i not in open_numbers and _same(s) in added
+        }),
+    )
+    return " ".join(f"{text}: {', '.join(map(str, sorted(numbers)))}." for text, numbers in reasons if numbers)
+
+
+def _same(step: dict[str, Any]) -> tuple[str, str]:
+    return normalize_node_name(step.get("agent_name", "")), " ".join(str(step.get("task")).split())
 
 
 def revised_plan(
@@ -177,82 +208,63 @@ def revised_plan(
     plan: list[dict[str, Any]],
     completed: set[int],
     name_lookup: dict[str, str],
-    node_name: str = "supervisor",
 ) -> tuple[list[dict[str, Any]], int]:
     """The plan after a rejection, and how many of its steps are completed: those come first, as they were.
 
-    ``raw_steps`` is what the LLM gave: only the steps that are left, with the numbers
-    they had or numbered from 1, or the whole plan once more. Steps that are done are
-    not repeated. An open step that no step of it stands for (see ``_replacements``) is
-    put back: at the end, or before the first step that needs it. Without ``raw_steps``
-    these are all open steps.
+    ``raw_steps`` are the steps of the LLM that replace the open ones; ``why_unusable``
+    has nothing against them. They get numbers of the app. Each waits for what the LLM
+    says and for what the steps it replaces waited for: for every step that stands for
+    it now. The LLM wins where that would be a circle.
     """
-    places = {i + 1: n for n, i in enumerate(sorted(i for i in completed if i < len(plan)), 1)}
-    old = [{**plan_step_to_dict(s), "step_number": n} for n, s in enumerate(plan, 1)]
-    done = _placed([s for s in old if s["step_number"] in places])
-    left = [s for s in old if s["step_number"] not in places]
+    done_numbers = [i + 1 for i in sorted(completed) if i < len(plan)]
+    old = {n: {**plan_step_to_dict(s), "step_number": n} for n, s in enumerate(plan, 1)}
+    done = _placed([old[n] for n in done_numbers])
+    new = _read_steps(raw_steps, name_lookup)
 
-    given = _read_steps(raw_steps, name_lookup)
-    new = [s for s in given if not _is_repeated(s, old, places)]
-    if len(new) < len(given):
-        logger.info("Supervisor '%s': %d step(s) of the new plan are done already", node_name, len(given) - len(new))
-    given_numbers = {s["step_number"] for s in new}
-    # Numbers from 1 may count the steps that are left, unless the model has shown that it counts the whole plan.
-    in_plan_numbers = len(new) < len(given) or 1 not in given_numbers
-    replaced = _replacements(new, left, in_plan_numbers)
-    missing = [s for s in left if s["step_number"] not in replaced]
-    if missing:
-        logger.info("Supervisor '%s': %d open step(s) were left out, put back into the plan", node_name, len(missing))
+    # From here on a step is its index in ``steps``.
+    steps = [*done, *new]
+    places = range(len(done), len(steps))
+    now_at = {n: [i] for i, n in enumerate(done_numbers)} | {
+        n: [i for i in places if n in (steps[i].get("replaces") or [])] for n in old if n not in done_numbers
+    }
 
-    # From here on a step is its index in ``steps``, which ``now_at`` has for each number of the old plan.
-    steps = [*done, *new, *missing]
-    back = {s["step_number"]: i for i, s in enumerate(missing, len(done) + len(new))}
-    now_at = {**{n: p - 1 for n, p in places.items()}, **{n: len(done) + i for n, i in replaced.items()}, **back}
-    stands_for = {i: old[n - 1] for n, i in replaced.items()}
-    waits_for: list[list[int]] = [[] for _ in done]
-    known = {n: i for n, i in now_at.items() if n in places or n not in given_numbers}
-    for i, step in enumerate(new):
-        needs = [known[n] for n in _numbers_waited_for(step) if n in known]
-        needs += [back[n] for n in _numbers_waited_for(stands_for.get(i, {})) if n in back]  # the model has left it out
-        waits_for.append(list(dict.fromkeys(needs)))
-        known[step["step_number"]] = len(done) + i
-    waits_for += [[now_at[n] for n in _numbers_waited_for(step) if n in now_at] for step in missing]
+    def meant(number: int, by: int) -> list[int]:
+        """The steps that the LLM means with this number: its own come first, unless a completed step fits better."""
+        own = [i for i in places if i != by and steps[i].get("step_number") == number]
+        if number in done_numbers and not any(i < by for i in own):
+            return now_at[number]
+        return own or now_at.get(number, [])
 
-    order = _ordered(waits_for)
-    place = {i: n for n, i in enumerate(order, 1)}
-    last_new = place[len(done) + len(new) - 1] if new else 0
-    revised = list(done)
-    for i in order[len(done):]:
-        depends_on = [place[j] for j in waits_for[i] if place[j] < place[i]]
-        if i in back.values() and not depends_on and 0 < last_new < place[i]:
-            depends_on = [last_new]
-        revised.append({**steps[i], "step_number": place[i], "depends_on": depends_on})
-    return revised, len(done)
-
-
-def _replacements(new: list[dict[str, Any]], left: list[dict[str, Any]], in_plan_numbers: bool) -> dict[int, int]:
-    """For each open step that a new one stands for: its number, and the index of that new step.
-
-    A new step stands for at most one open step of its agent: the one with the task
-    that is most like its own. ``in_plan_numbers`` says that its number is one of the
-    old plan, which then counts too. When another new step is more like that one, it
-    stands for none: a step that was divided into two must not hide an open one.
-    """
-    def fit(s: dict[str, Any], o: dict[str, Any]) -> tuple[bool, float]:
-        """The same task fits best. Else the number decides between tasks that are about as much alike."""
-        same_number = in_plan_numbers and s["step_number"] == o["step_number"]
-        return s.get("task") == o.get("task"), _likeness(s, o) + (_NUMBER_COUNTS if same_number else 0)
-
-    pairs = [
-        (fit(s, o), i, o["step_number"]) for i, s in enumerate(new) for o in left
-        if normalize_node_name(s["agent_name"]) == normalize_node_name(o["agent_name"])
+    waits = [(i, j) for i in places for n in _numbers_waited_for(steps[i]) for j in meant(n, i)]
+    waits += [
+        (i, j) for n in old if n not in done_numbers for i in now_at[n]
+        for d in _numbers_waited_for(old[n]) for j in now_at.get(d, [])
     ]
-    best = {i: max(fits for fits, j, _ in pairs if j == i) for _, i, _ in pairs}
-    replaced: dict[int, int] = {}
-    for fits, i, number in sorted(pairs, key=lambda pair: pair[0], reverse=True):  # in their order when equal
-        if fits == best[i] and number not in replaced and i not in replaced.values():
-            replaced[number] = i
-    return replaced
+    waits_for: list[set[int]] = [set() for _ in steps]
+    for i, j in waits:
+        if i not in _needed_for(j, waits_for):
+            waits_for[i].add(j)
+
+    order = list(range(len(done)))
+    for i in places:
+        order += [j for j in sorted(_needed_for(i, waits_for), key=lambda j: (len(_needed_for(j, waits_for)), j)) if j not in order]
+    place = {i: n for n, i in enumerate(order, 1)}
+    revised = [
+        {**steps[i], "step_number": place[i], "depends_on": sorted(place[j] for j in waits_for[i])}
+        for i in order[len(done):]
+    ]
+    return done + [{k: v for k, v in s.items() if k != "replaces"} for s in revised], len(done)
+
+
+def _needed_for(step: int, waits_for: list[set[int]]) -> set[int]:
+    """This step and all that must be done before it."""
+    needed, to_see = set(), [step]
+    while to_see:
+        i = to_see.pop()
+        if i not in needed:
+            needed.add(i)
+            to_see.extend(waits_for[i])
+    return needed
 
 
 def _numbers_waited_for(step: dict[str, Any]) -> list[int]:
@@ -260,32 +272,12 @@ def _numbers_waited_for(step: dict[str, Any]) -> list[int]:
     return [n for n in waits_for if isinstance(n, int)] if isinstance(waits_for, list) else []
 
 
-def _ordered(waits_for: list[list[int]]) -> list[int]:
-    """The steps in this order, but each one after those it waits for. One that waits for itself in a circle does not."""
-    order: list[int] = []
-    begun: set[int] = set()
-
-    def add(i: int) -> None:
-        if i not in begun:
-            begun.add(i)
-            for j in waits_for[i]:
-                add(j)
-            order.append(i)
-
-    for i in range(len(waits_for)):
-        add(i)
-    return order
-
-
 def _read_steps(raw_steps: list, name_lookup: dict[str, str]) -> list[dict[str, Any]]:
-    """The steps of the LLM, with the numbers it gave them. Their places, when these cannot be its numbers."""
+    """The steps of the LLM, with the numbers it gave them."""
     steps = [dict(plan_step_to_dict(step)) for step in raw_steps]
-    numbers = [s.get("step_number") for s in steps]
-    if len(set(numbers)) < len(numbers) or any(not isinstance(n, int) or n < 1 for n in numbers):
-        numbers = range(1, len(steps) + 1)
-    for number, step in zip(numbers, steps):
+    for step in steps:
         safe = normalize_node_name(step.get("agent_name", ""))
-        step.update(step_number=number, agent_name=name_lookup.get(safe, safe))
+        step["agent_name"] = name_lookup.get(safe, safe)
         if isinstance(step.get("data"), str):
             step["data"] = parse_json_field(step["data"], {})
     return steps
@@ -301,24 +293,3 @@ def _placed(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
         })
         places[step["step_number"]] = place
     return placed
-
-
-def _likeness(step: dict[str, Any], other: dict[str, Any]) -> float:
-    return SequenceMatcher(None, str(step.get("task"))[:500], str(other.get("task"))[:500]).ratio()
-
-
-def _is_repeated(step: dict[str, Any], plan: list[dict[str, Any]], completed: dict[int, int]) -> bool:
-    """Whether this new step is the completed one with its number.
-
-    Not when it has another agent, or a task that is more like an open step of that
-    agent: then the LLM has numbered the steps that are left from 1.
-    """
-    if step["step_number"] not in completed:
-        return False
-
-    agent = normalize_node_name(step["agent_name"])
-    before = plan[step["step_number"] - 1]
-    return normalize_node_name(before["agent_name"]) == agent and not any(
-        _likeness(step, s) > _likeness(step, before) for s in plan
-        if s["step_number"] not in completed and normalize_node_name(s["agent_name"]) == agent
-    )
