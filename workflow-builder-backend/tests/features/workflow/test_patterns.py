@@ -3,7 +3,7 @@
 from itertools import accumulate
 
 import pytest
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, ToolMessage
 
 from app.features.channels import slack_events
 from app.features.workflow.workflows_liaison_internal.liaison_llm import parse_liaison_response
@@ -16,6 +16,7 @@ SIGNED = ("https://", "a.co", "/storage/v1/object/sign/", "b")
 LINK = ("[", "a", "](", *SIGNED, ")")
 GEMINI = ("[", "a", "](", "https://generativelanguage.googleapis.com/", "b", ")")
 FILE = ("shared_filename:", " ", "a.pdf", ", ", "uri:")
+STORED = {"b.pdf": "https://a.co/storage/v1/object/sign/b.pdf?token=c"}
 TEXT = ("[", "PDF content", " ", "-", " a", "]:\n", "b", "\n[")
 
 
@@ -27,6 +28,10 @@ def spoken_to(text: str):
     return slack_events.interpret(
         {"type": "message", "channel_type": "im", "channel": "D1", "ts": "1.1", "user": "U2", "text": text}, "U1",
     )
+
+
+def created(text: str):
+    return solo_loop._extract_created_filename([ToolMessage(content=text, name="excel_create_workbook", tool_call_id="1")])
 
 
 READERS = {  # what reads the text, and a text it is for, in its parts
@@ -48,6 +53,12 @@ READERS = {  # what reads the text, and a text it is for, in its parts
     "links cut off": (agent_summary.truncate_preserving_links, LINK),
     "signed links": (said(lambda m: url_preservation.extract_signed_urls_from_messages([m])), LINK),
     "signed addresses": (said(lambda m: url_preservation.build_url_placeholder_mapping([m])), SIGNED),
+    "places of signed links": (
+        lambda text: url_preservation.expand_url_placeholders(text, {"{{DOWNLOAD:b}}": "c"}), ("{{", "DOWNLOAD:", "a", "}", "}"),
+    ),
+    "missing signed link": (lambda text: url_preservation.restore_signed_urls(text, STORED), ("[", "a", "](", "b.pdf", "d", ")")),
+    "quoted new file": (created, ("Created ", "'", "a", ".", "xlsx", "'")),
+    "new file": (created, ("Created", ":", " ", "a", ":", "b", ".", "xlsx", ".")),
     "fenced answer": (lambda text: parse_liaison_response(text, {"w"}), ("```", "json", " ", "{", '"a":', "{", "}", "}", "```")),
     "answer in a text": (lambda text: parse_liaison_response(text, {"w"}), ("so ", "{", '"a"', ":", "{", "}", ",", '"b":1', "}")),
     "file of a message": (lambda text: document_ingestion_node._collect_shared_file_refs(text, []), FILE),
@@ -95,6 +106,32 @@ def test_links_are_still_found():
     for text in (f"[b.pdf]({signed})", f"at {signed}"):
         assert list(url_preservation.build_url_placeholder_mapping([AIMessage(content=text)])) == [signed]
     assert url_preservation.build_url_placeholder_mapping([AIMessage(content="https://a.co/b")]) == {}
+
+
+def test_the_places_of_signed_links_are_still_filled():
+    text = "See [b]({{DOWNLOAD:b.pdf:2}}), {{DOWNLOAD:c d.pdf}} and {{DOWNLOAD:other}} {{x}}"
+    places = {"{{DOWNLOAD:b.pdf:2}}": "https://a.co/2", "{{DOWNLOAD:c d.pdf}}": "https://a.co/c"}
+    assert url_preservation.expand_url_placeholders(text, places) == (
+        "See [b](https://a.co/2), https://a.co/c and {{DOWNLOAD:other}} {{x}}"
+    )
+
+
+@pytest.mark.parametrize("text,added", [
+    ("See b.pdf", True), ("See [the file](files/b.pdf)", False), ("See [1] [B](https://b.co/b.pdf?x=y) there", False),
+    ("See [b.pdf](https://b.co/c)", True), ("[a](b.co) and (b.pdf)", True), ("[b.pdf", True), ("no file", False),
+])
+def test_a_signed_link_is_added_only_when_the_text_has_none_to_the_file(text, added):
+    restored = url_preservation.restore_signed_urls(text, STORED)
+    assert restored == (f"{text}\n\n**Download:** [b.pdf]({STORED['b.pdf']})" if added else text)
+
+
+@pytest.mark.parametrize("text,name", [
+    ("Workbook 'a b.xlsx' created", "a b.xlsx"), ("Created: a.xlsx", "a.xlsx"), ("Created:a.b.xlsx.", "a.b.xlsx"),
+    ("Saved: C:\\x\\a.xlsx now", "C:\\x\\a.xlsx"), ("a:: a.pptx", "a.pptx"), ("ok: done path: /x/a.pptx, b", "/x/a.pptx"),
+    ("a.xlsx", None), ("Created: it", None), ("Created: .xlsx", None), ("Created:", None),
+])
+def test_the_name_of_a_new_file_is_still_found(text, name):
+    assert created(text) == name
 
 
 @pytest.mark.parametrize("text", [

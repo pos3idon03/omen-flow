@@ -256,9 +256,13 @@ def _extract_created_filename(messages: list[Any]) -> str | None:
         match = re.search(r"'([^']+\.\w{3,4})'", content)
         if match:
             return match.group(1)
-        match = re.search(r":\s*(\S+\.\w{3,4})", content)
-        if match:
-            return match.group(1).rstrip(".")
+        # After the first colon that has one. Word by word: a search from each colon would read a long word over and over.
+        words = content.split()
+        for word, next_word in zip(words, [*words[1:], ""]):
+            _, colon, rest = word.partition(":")
+            for text in (rest, next_word if word.endswith(":") else ""):
+                if colon and (match := re.match(r"\S+\.\w{3,4}", text)):
+                    return match.group(0).rstrip(".")
     return None
 
 

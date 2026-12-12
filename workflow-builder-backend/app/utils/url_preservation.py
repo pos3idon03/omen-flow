@@ -29,7 +29,8 @@ logger = get_logger(__name__)
 _MD_LINK_RE = re.compile(r"\[([^\[\]]*)\]\((https?://[^\s\[)]+)\)")
 _SIGNED_URL_MARKER = "/storage/v1/object/sign/"
 _BARE_URL_RE = re.compile(r"(?<!\()https?://[^\s\)]+")  # after '(' it is one of a markdown link
-_PLACEHOLDER_RE = re.compile(r"\{\{DOWNLOAD:([^}]+)\}\}")
+_ANY_MD_LINK_RE = re.compile(r"\[([^\[\]]*)\]\(([^\[)]*)\)")  # to any address, also a relative one
+_PLACEHOLDER_RE = re.compile(r"\{\{DOWNLOAD:([^{}]+)\}\}")
 
 
 def _is_signed_storage_url(url: str) -> bool:
@@ -270,12 +271,7 @@ def restore_signed_urls(
         if fname in result.lower():
             md_link = f"[{fname}]({original_url})"
             if md_link not in result:
-                has_link_with_name = bool(
-                    re.search(
-                        rf"\[[^\]]*\]\([^\)]*{re.escape(fname)}[^\)]*\)",
-                        result,
-                    )
-                )
+                has_link_with_name = any(fname in m.group(2) for m in _ANY_MD_LINK_RE.finditer(result))
                 if not has_link_with_name:
                     logger.info(
                         "Appending missing signed URL for '%s'", fname,
