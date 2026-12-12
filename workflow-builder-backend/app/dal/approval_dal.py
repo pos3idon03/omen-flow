@@ -16,24 +16,17 @@ async def create_approval(data: dict[str, Any]) -> dict[str, Any]:
     return result.data[0]
 
 
-async def get_pending_approval_for_context(
-    workflow_id: str,
-    thread_id: str,
-    node_name: str,
-) -> Optional[dict[str, Any]]:
-    """Return an existing pending approval for the same workflow/thread/node context."""
+async def list_for_thread(workflow_id: str, thread_id: str) -> list[dict[str, Any]]:
+    """Every approval of one run, oldest first."""
     result = (
         db_manager.table(TABLE)
         .select("*")
         .eq("workflow_id", workflow_id)
         .eq("thread_id", thread_id)
-        .eq("node_name", node_name)
-        .eq("status", "pending")
         .order("created_at", desc=False)
-        .limit(1)
         .execute()
     )
-    return result.data[0] if result.data else None
+    return result.data
 
 
 async def get_approval(approval_id: str) -> Optional[dict[str, Any]]:
@@ -83,6 +76,52 @@ async def reopen(
     return result.data[0] if result.data else None
 
 
+async def change_status(approval_id: str, current: str, new: str) -> None:
+    """Set ``new`` only while the status is still ``current``."""
+    (
+        db_manager.table(TABLE)
+        .update({"status": new})
+        .eq("id", approval_id)
+        .eq("status", current)
+        .execute()
+    )
+
+
+async def mark_queued(approval_id: str, metadata: dict[str, Any]) -> None:
+    """Store ``metadata`` unless the worker has already written that the resume began."""
+    (
+        db_manager.table(TABLE)
+        .update({"metadata": metadata})
+        .eq("id", approval_id)
+        .is_("metadata->>resume_started_at", "null")
+        .execute()
+    )
+
+
+async def set_metadata(approval_id: str, metadata: dict[str, Any]) -> None:
+    db_manager.table(TABLE).update({"metadata": metadata}).eq("id", approval_id).execute()
+
+
+async def list_resumes_never_queued(
+    resolved_after: str, resolved_before: str, limit: int,
+) -> list[dict[str, Any]]:
+    """Answered approvals with a known pause whose resume was neither queued nor begun."""
+    result = (
+        db_manager.table(TABLE)
+        .select("*")
+        .in_("status", ["approved", "rejected"])
+        .gt("resolved_at", resolved_after)
+        .lt("resolved_at", resolved_before)
+        .not_.is_("interrupt_data->>interrupt_id", "null")
+        .is_("metadata->>resume_queued_at", "null")
+        .is_("metadata->>resume_started_at", "null")
+        .order("resolved_at", desc=False)
+        .limit(limit)
+        .execute()
+    )
+    return result.data
+
+
 async def list_all_pending_thread_ids() -> set[str]:
     """Return thread_ids that have at least one pending approval."""
     result = (
@@ -109,6 +148,19 @@ async def list_pending_for_roles(role_ids: list[str]) -> list[dict[str, Any]]:
     return result.data
 
 
+async def list_pending_without_role() -> list[dict[str, Any]]:
+    """Pending approvals that no operational role was chosen for."""
+    result = (
+        db_manager.table(TABLE)
+        .select("*")
+        .is_("operational_role_id", "null")
+        .eq("status", "pending")
+        .order("created_at", desc=False)
+        .execute()
+    )
+    return result.data
+
+
 async def list_requested_by(user_id: str) -> list[dict[str, Any]]:
     """Approvals the user requested (To Receive) -- pending items they are waiting on."""
     result = (
@@ -122,20 +174,21 @@ async def list_requested_by(user_id: str) -> list[dict[str, Any]]:
     return result.data
 
 
-async def list_done_for_user(user_id: str, role_ids: list[str]) -> list[dict[str, Any]]:
+async def list_done_for_user(user_id: str | None, role_ids: list[str]) -> list[dict[str, Any]]:
     """Resolved approvals relevant to the user (approved or rejected)."""
     results: list[dict[str, Any]] = []
 
-    requested = (
-        db_manager.table(TABLE)
-        .select("*")
-        .eq("requested_by", user_id)
-        .in_("status", ["approved", "rejected"])
-        .order("resolved_at", desc=True)
-        .limit(50)
-        .execute()
-    )
-    results.extend(requested.data)
+    if user_id:
+        requested = (
+            db_manager.table(TABLE)
+            .select("*")
+            .eq("requested_by", user_id)
+            .in_("status", ["approved", "rejected"])
+            .order("resolved_at", desc=True)
+            .limit(50)
+            .execute()
+        )
+        results.extend(requested.data)
 
     if role_ids:
         acted = (

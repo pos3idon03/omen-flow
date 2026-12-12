@@ -11,6 +11,7 @@ from typing import Any
 from arq import func
 from arq.connections import RedisSettings
 
+from app.utils.errors import ApprovalOutOfDateError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -282,6 +283,31 @@ async def run_evaluation(
         return {"status": "error", "detail": str(exc)}
 
 
+async def _answer_out_of_date(
+    run_id: str, approval_id: str | None, message: str,
+) -> dict[str, Any]:
+    """Tell everyone who thinks the answer counted. Only a repeated job says nothing."""
+    from app.features.approvals import approval_resume
+    from app.features.channels.slack_approval import send_out_of_date_notice
+    from app.features.workflow.run_event_stream import publish_event
+
+    approval = None
+    if approval_id:
+        try:
+            approval = await approval_resume.mark_out_of_date(approval_id)
+        except Exception as exc:
+            logger.error("Approval not closed: approval=%s error=%s", approval_id, type(exc).__name__)
+            approval = {}
+        if approval is None:
+            logger.info("Approval was already passed on: approval=%s", approval_id)
+            return {"status": "already_resumed"}
+    logger.warning("Answer out of date, nothing resumed: run=%s approval=%s", run_id, approval_id)
+    await publish_event(run_id, {"type": "error", "message": message})
+    if approval and (approval.get("metadata") or {}).get("resolved_via") == "slack":
+        await send_out_of_date_notice(approval)
+    return {"status": "out_of_date"}
+
+
 async def run_user_resume(
     ctx: dict,
     run_id: str,
@@ -290,19 +316,28 @@ async def run_user_resume(
     human_input: str,
     attachments: list[dict[str, Any]] | None = None,
     user_id: str | None = None,
+    approval_id: str | None = None,
+    interrupt_id: str | None = None,
 ) -> dict[str, Any]:
     """Resume an interrupted workflow via the Redis Streams event bus.
 
-    A retry (``job_try`` > 1, after a worker shutdown) resumes nothing: the
-    first try may already have acted on the answer.
+    ``approval_id`` and ``interrupt_id`` name the approval this answers and the
+    only pause it may answer. A retry (``job_try`` > 1, after a worker
+    shutdown) resumes nothing, because the first try may already have acted on
+    the answer, unless the approval shows that it never began.
     """
+    from app.features.approvals import approval_resume
     from app.features.workflow import workflow_executor
 
-    if ctx.get("job_try", 1) > 1:
+    if ctx.get("job_try", 1) > 1 and not (
+        approval_id and await approval_resume.never_started(approval_id)
+    ):
         logger.warning("User resume retried, not run: run=%s thread=%s", run_id, thread_id)
         await workflow_executor.record_interrupted_resume(
             run_id, workflow_id, thread_id, RESTARTED_MESSAGE,
         )
+        if approval_id:
+            await workflow_executor.ask_reviewer_again(approval_id)
         return {"status": "restarted"}
 
     try:
@@ -313,10 +348,18 @@ async def run_user_resume(
             human_input=human_input,
             attachments=attachments,
             requester_user_id=user_id,
+            approval_id=approval_id,
+            interrupt_id=interrupt_id,
         )
+        if approval_id and result.get("status") == "error":
+            await workflow_executor.ask_reviewer_again(approval_id)
         logger.info("User resume complete: run=%s workflow=%s thread=%s", run_id, workflow_id, thread_id)
         return result
+    except ApprovalOutOfDateError as exc:
+        return await _answer_out_of_date(run_id, approval_id, exc.message)
     except Exception as exc:
+        if approval_id:
+            await workflow_executor.ask_reviewer_again(approval_id)
         logger.error(
             "User resume failed: run=%s thread=%s error=%s", run_id, thread_id, type(exc).__name__,
         )

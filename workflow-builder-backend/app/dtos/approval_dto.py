@@ -61,7 +61,7 @@ class ApprovalResponse(BaseModel):
     )
     status: str = Field(
         ...,
-        description="Current approval status: 'pending', 'approved', or 'rejected'",
+        description="Current approval status: 'pending', 'approved', 'rejected', or 'superseded' (out of date)",
         examples=["pending"],
     )
     operational_role_id: Optional[uuid.UUID] = Field(

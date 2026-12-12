@@ -4,6 +4,7 @@ from typing import Any
 
 from app.features.queue import backpressure, rate_limiter
 from app.features.queue.redis_pool import redis_manager
+from app.features.workflow import pause_gate
 from app.utils.errors import BackpressureError, RateLimitExceededError
 from app.utils.logger import get_logger
 
@@ -68,7 +69,11 @@ async def enqueue_user_workflow(
     attachments: list[dict[str, Any]] | None = None,
     user_id: str | None = None,
 ) -> dict[str, Any]:
-    """Enqueue a user-initiated workflow execution."""
+    """Enqueue a user-initiated workflow execution.
+
+    Raises ``ReviewerRequiredError`` when the thread waits for a reviewer.
+    """
+    await pause_gate.ensure_typed_allowed(thread_id)
     if await backpressure.is_overloaded():
         raise BackpressureError()
 
@@ -86,6 +91,10 @@ async def enqueue_user_workflow(
     return {"job_id": job.job_id, "run_id": run_id}
 
 
+class QueueReplyLostError(Exception):
+    """The queue did not confirm a job: it may or may not have been stored."""
+
+
 async def enqueue_user_resume(
     run_id: str,
     workflow_id: str,
@@ -95,25 +104,38 @@ async def enqueue_user_resume(
     user_id: str | None = None,
     *,
     job_id: str | None = None,
+    approval_id: str | None = None,
+    interrupt_id: str | None = None,
 ) -> dict[str, Any]:
     """Enqueue a user-initiated workflow resume.
 
     ``job_id`` makes queueing idempotent: an id that already exists counts as queued.
+    ``interrupt_id`` is the only pause the job may answer, for ``approval_id``.
+    Raises ``QueueReplyLostError`` when the job may have been stored; after any
+    other error it was certainly not. Without an approval the answer was typed:
+    ``ReviewerRequiredError`` when the thread waits for a reviewer.
     """
+    if not approval_id:
+        await pause_gate.ensure_typed_allowed(thread_id)
     if await backpressure.is_overloaded():
         raise BackpressureError()
 
     pool = redis_manager.arq_pool
-    job = await pool.enqueue_job(
-        "run_user_resume",
-        run_id,
-        workflow_id,
-        thread_id,
-        human_input,
-        attachments,
-        user_id,
-        _job_id=job_id,
-    )
+    answered = {"approval_id": approval_id, "interrupt_id": interrupt_id} if approval_id else {}
+    try:
+        job = await pool.enqueue_job(
+            "run_user_resume",
+            run_id,
+            workflow_id,
+            thread_id,
+            human_input,
+            attachments,
+            user_id,
+            _job_id=job_id,
+            **answered,
+        )
+    except Exception as exc:
+        raise QueueReplyLostError(type(exc).__name__) from exc
     if job is None:  # arq: this job id already exists
         logger.warning("User resume already queued: job=%s thread=%s", job_id, thread_id)
         return {"job_id": job_id, "run_id": run_id}

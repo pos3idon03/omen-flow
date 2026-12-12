@@ -6,6 +6,7 @@ from typing import Any
 from app.features.channels import channel_manager, slack_client
 from app.features.channels.channel_replier import escape_slack
 from app.features.channels.channel_secrets import get_secret
+from app.utils.errors import OUT_OF_DATE_MESSAGE
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -15,7 +16,7 @@ APPROVAL_ACTIONS = {"workflow_approve": "approved", "workflow_reject": "rejected
 _VALUE_SEPARATOR = "|"
 
 MAX_SECTION_LENGTH = 3000  # Slack refuses the whole message above this
-SHORTENED_NOTE = "\n… (shortened; the full text is in the app)"
+SHORTENED_NOTE = "\n… (shortened; the app shows more)"
 _DEFAULT_PROMPT = "A workflow needs your approval."
 _FENCE = "```"
 
@@ -50,6 +51,11 @@ def shorten(raw: str, limit: int, note: str = SHORTENED_NOTE) -> str:
     """Escape ``raw`` in at most ``limit`` characters, ending with ``note`` when cut."""
     text, was_cut = _escape_within(raw, limit - len(note))
     return text + note if was_cut else text
+
+
+def fits_in_section(raw: str) -> bool:
+    """True when ``raw`` is shown whole, so nothing of it has to be looked up in the app."""
+    return not _escape_within(raw, MAX_SECTION_LENGTH - len(SHORTENED_NOTE))[1]
 
 
 def _section(text: str) -> dict[str, Any]:
@@ -135,3 +141,20 @@ async def send_approval_message(
         return False
     logger.info("Slack approval sent: approval=%s bot=%s", approval_id, slack_bot_id)
     return True
+
+
+async def send_out_of_date_notice(approval: dict[str, Any]) -> None:
+    """Correct an "Approved by" message whose answer came too late to count."""
+    asked = approval.get("interrupt_data") or {}
+    bot = await channel_manager.get_shared_slack_bot(asked.get("slack_bot_id") or "")
+    token = get_secret(bot, "bot_token") if bot else ""
+    if not token:
+        logger.warning("Out-of-date notice not sent, no bot: approval=%s", approval["id"])
+        return
+    title = shorten(approval.get("title") or "", 300, note="…")
+    try:
+        await slack_client.post_message(
+            token, asked.get("slack_channel_id") or "", f"{OUT_OF_DATE_MESSAGE} ({title})",
+        )
+    except slack_client.SlackError as exc:
+        logger.error("Out-of-date notice not sent: approval=%s code=%s", approval["id"], exc.code)

@@ -1,6 +1,6 @@
 fastapi>=0.104.0
 uvicorn[standard]>=0.24.0
-langgraph>=0.2.0
+langgraph>=1.3.3  # each interrupt() has its own id; approvals rely on it
 langchain-core>=0.3.0
 langchain-litellm>=0.1.0
 deepagents>=0.1.0

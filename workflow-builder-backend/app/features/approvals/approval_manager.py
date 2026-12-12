@@ -1,14 +1,28 @@
-"""Business logic for the approvals system."""
+"""Business logic for the approvals system.
 
+An approval belongs to one pause of one run: ``interrupt_data["interrupt_id"]``
+is the pause it was shown for, and an answer may reach no other. An approval
+whose pause ended another way has the status ``superseded``.
+"""
+
+import asyncio
 import uuid
 from datetime import datetime, timezone
 from typing import Any
 
 from app.dal import approval_dal, operational_role_dal
-from app.utils.errors import WorkflowBuilderError
+from app.features.approvals import approval_resume
+from app.features.auth.context import AuthContext
+from app.features.queue.queue_manager import QueueReplyLostError
+from app.features.workflow import pause_gate
+from app.utils.errors import ApprovalOutOfDateError, WorkflowBuilderError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
+
+# Slack waits three seconds for a click to be acknowledged. The worker checks
+# the pause again, so an answer is never passed on unchecked.
+PAUSE_CHECK_SECONDS = 1.5
 
 
 class ApprovalNotFoundError(WorkflowBuilderError):
@@ -16,14 +30,17 @@ class ApprovalNotFoundError(WorkflowBuilderError):
         super().__init__(f"Approval '{approval_id}' not found", status_code=404)
 
 
+class ApprovalNotAllowedError(WorkflowBuilderError):
+    def __init__(self) -> None:
+        super().__init__("You are not allowed to answer this approval", status_code=403)
+
+
 class ApprovalAlreadyResolvedError(WorkflowBuilderError):
     """Someone answered first. ``approval`` is the row as it stands."""
 
     def __init__(self, approval: dict[str, Any]):
         self.approval = approval
-        super().__init__(
-            f"Approval '{approval['id']}' is already {approval['status']}", status_code=409,
-        )
+        super().__init__(f"This request was already {approval['status']}.", status_code=409)
 
 
 class ApprovalNotQueuedError(WorkflowBuilderError):
@@ -32,6 +49,24 @@ class ApprovalNotQueuedError(WorkflowBuilderError):
             "Your answer could not be passed on to the workflow. Please try again.",
             status_code=503,
         )
+
+
+def _as_uuid(value: str | None) -> str | None:
+    """``value`` if a UUID column can hold it. The user id of local development cannot."""
+    try:
+        return str(uuid.UUID(str(value)))
+    except ValueError:
+        return None
+
+
+def _pause_of(approval: dict[str, Any]) -> str | None:
+    return (approval.get("interrupt_data") or {}).get("interrupt_id")
+
+
+def _not_pending(approval: dict[str, Any]) -> WorkflowBuilderError:
+    if approval["status"] == "superseded":
+        return ApprovalOutOfDateError()
+    return ApprovalAlreadyResolvedError(approval)
 
 
 async def create_approval(
@@ -49,20 +84,25 @@ async def create_approval(
 ) -> dict[str, Any]:
     """Create a new pending approval record when a workflow hits an approval interrupt.
 
-    A row still pending for the same workflow, thread and node is returned
-    instead, with ``reused`` set.
+    ``interrupt_data`` names the pause. Its own pending row is returned instead,
+    with ``reused`` set; the run's other pending rows are closed, because the
+    run no longer waits for them.
     """
-    existing = await approval_dal.get_pending_approval_for_context(
-        workflow_id=workflow_id,
-        thread_id=thread_id,
-        node_name=node_name,
-    )
+    pending = [
+        row for row in await approval_dal.list_for_thread(workflow_id, thread_id)
+        if row["status"] == "pending"
+    ]
+    existing = next((r for r in pending if _pause_of(r) == interrupt_data["interrupt_id"]), None)
+    for row in pending:
+        if row is not existing:
+            await _supersede(row, "new_pause")
     if existing:
-        logger.info(
-            "Reusing pending approval: id=%s workflow=%s thread=%s node=%s",
-            existing["id"], workflow_id, thread_id, node_name,
-        )
+        logger.info("Reusing pending approval: id=%s thread=%s", existing["id"], thread_id)
         return {**existing, "reused": True}
+
+    requester = _as_uuid(requested_by) if requested_by else None
+    if requested_by and not requester:
+        logger.warning("Approval created without its requester, not a UUID: thread=%s", thread_id)
 
     data: dict[str, Any] = {
         "id": str(uuid.uuid4()),
@@ -79,8 +119,8 @@ async def create_approval(
     }
     if operational_role_id:
         data["operational_role_id"] = operational_role_id
-    if requested_by:
-        data["requested_by"] = requested_by
+    if requester:
+        data["requested_by"] = requester
 
     row = await approval_dal.create_approval(data)
     logger.info(
@@ -88,6 +128,73 @@ async def create_approval(
         row["id"], workflow_id, thread_id, data.get("operational_role_id"),
     )
     return row
+
+
+async def _supersede(approval: dict[str, Any], closed_by: str) -> bool:
+    """Close a pending approval without an answer. False when it was answered just before."""
+    closed = await approval_dal.resolve_if_pending(approval["id"], {
+        "status": "superseded",
+        "resolved_at": datetime.now(timezone.utc).isoformat(),
+        "metadata": {**(approval.get("metadata") or {}), "closed_by": closed_by},
+    })
+    return closed is not None
+
+
+async def _current_pause(approval: dict[str, Any]) -> str:
+    """The id of the pause this approval was made for, if the run still waits there.
+
+    Closes the approval and raises ``ApprovalOutOfDateError`` when it does not.
+    When that cannot be found out in time, the recorded id is returned and the
+    worker decides.
+    """
+    try:
+        pause = await asyncio.wait_for(
+            pause_gate.find_waiting_pause(
+                approval["thread_id"], approval.get("interrupt_data") or {},
+            ),
+            PAUSE_CHECK_SECONDS,
+        )
+    except Exception as exc:
+        logger.warning(
+            "Pause not checked before the answer: approval=%s error=%s",
+            approval["id"], type(exc).__name__,
+        )
+        recorded = _pause_of(approval)
+        if not recorded:  # from before pauses were recorded: never pass it on unchecked
+            raise ApprovalNotQueuedError() from None
+        return recorded
+    if pause is None:
+        await _supersede(approval, "out_of_date")
+        raise ApprovalOutOfDateError()
+    return pause.id
+
+
+async def resolve_in_app(
+    approval_id: str, decision: str, ctx: AuthContext, feedback: str | None = None,
+) -> dict[str, Any]:
+    """``resolve_approval`` for a signed-in caller, who must be allowed to answer."""
+    approval = await approval_dal.get_approval(approval_id)
+    if not approval:
+        raise ApprovalNotFoundError(approval_id)
+    if not await _may_answer(approval, ctx):
+        raise ApprovalNotAllowedError()
+    return await resolve_approval(approval_id, decision, ctx.user_id, feedback, resolved_via="app")
+
+
+async def _may_answer(approval: dict[str, Any], ctx: AuthContext) -> bool:
+    """Members of the approval's role; builders and above when it has none."""
+    if ctx.unrestricted:
+        return True
+    role_id = approval.get("operational_role_id")
+    if not role_id:
+        return ctx.can_mutate_workflows()
+    return str(role_id) in await _role_ids(_as_uuid(ctx.user_id))
+
+
+async def _role_ids(user_id: str | None) -> list[str]:
+    if not user_id:
+        return []
+    return [str(m["role_id"]) for m in await operational_role_dal.get_roles_for_user(user_id)]
 
 
 async def resolve_approval(
@@ -100,30 +207,34 @@ async def resolve_approval(
 ) -> dict[str, Any]:
     """Mark an approval as approved or rejected and queue the workflow's resume.
 
-    The first answer wins, wherever it is given: later ones get
-    ``ApprovalAlreadyResolvedError`` and queue nothing. ``resolved_via`` and the
-    Slack user who clicked are kept in the approval's metadata. If the resume
-    cannot be queued, the approval is opened again and
-    ``ApprovalNotQueuedError`` is raised.
+    Callers check first who may answer. The first answer wins, wherever it is
+    given: later ones get ``ApprovalAlreadyResolvedError`` and queue nothing.
+    ``ApprovalOutOfDateError`` means that the run no longer waits for this
+    approval. ``resolved_via`` and the Slack user who clicked are kept in the
+    metadata. If the resume was certainly not queued, the approval is opened
+    again and ``ApprovalNotQueuedError`` is raised. If that is uncertain the
+    decision stands, and the scheduler queues the same job again.
     """
     row = await approval_dal.get_approval(approval_id)
     if not row:
         raise ApprovalNotFoundError(approval_id)
     if row["status"] != "pending":
-        raise ApprovalAlreadyResolvedError(row)
+        raise _not_pending(row)
+    pause = await _current_pause(row)
 
     metadata = row.get("metadata") or {}
     updates: dict[str, Any] = {
         "status": decision,
         "resolved_at": datetime.now(timezone.utc).isoformat(),
+        "interrupt_data": {**(row.get("interrupt_data") or {}), "interrupt_id": pause},
         "metadata": {
             **metadata,
             **({"resolved_via": resolved_via} if resolved_via else {}),
             **({"slack_user_id": slack_user_id} if slack_user_id else {}),
         },
     }
-    if user_id:
-        updates["resolved_by"] = user_id
+    if resolver := _as_uuid(user_id):
+        updates["resolved_by"] = resolver
     if feedback:
         updates["feedback"] = feedback
 
@@ -132,10 +243,15 @@ async def resolve_approval(
         current = await approval_dal.get_approval(approval_id)
         if not current:
             raise ApprovalNotFoundError(approval_id)
-        raise ApprovalAlreadyResolvedError(current)
+        raise _not_pending(current)
 
     try:
-        run_id = await _enqueue_workflow_resume(updated, decision, feedback)
+        await approval_resume.queue_resume(updated)
+    except QueueReplyLostError as exc:
+        logger.error(
+            "Approval resume not confirmed, it will be queued again: approval=%s error=%s",
+            approval_id, exc,
+        )
     except Exception as exc:
         logger.error(
             "Resume not queued after approval: approval=%s error=%s",
@@ -143,9 +259,7 @@ async def resolve_approval(
         )
         await _reopen(approval_id, decision, metadata)
         raise ApprovalNotQueuedError() from None
-    if run_id:
-        updated["run_id"] = run_id
-    return updated
+    return {**updated, "run_id": approval_resume.run_id_of(updated)}
 
 
 async def _reopen(approval_id: str, decision: str, metadata: dict[str, Any]) -> None:
@@ -162,16 +276,22 @@ async def _reopen(approval_id: str, decision: str, metadata: dict[str, Any]) -> 
         logger.error("Approval not reopened, the row has changed: approval=%s", approval_id)
 
 
-async def get_approvals_for_user(user_id: str | None) -> dict[str, list[dict[str, Any]]]:
-    """Return categorised approvals for the current user."""
-    role_ids: list[str] = []
-    if user_id:
-        memberships = await operational_role_dal.get_roles_for_user(user_id)
-        role_ids = [m["role_id"] for m in memberships]
+async def get_approvals_for_user(ctx: AuthContext) -> dict[str, list[dict[str, Any]]]:
+    """Return categorised approvals for the caller.
+
+    Approvals without an operational role are for builders and above to give.
+    """
+    user_id = _as_uuid(ctx.user_id)
+    role_ids = await _role_ids(user_id)
 
     to_give = await approval_dal.list_pending_for_roles(role_ids) if role_ids else []
+    if ctx.can_mutate_workflows():
+        to_give = sorted(
+            to_give + await approval_dal.list_pending_without_role(),
+            key=lambda row: row.get("created_at") or "",
+        )
     to_receive = await approval_dal.list_requested_by(user_id) if user_id else []
-    done = await approval_dal.list_done_for_user(user_id or "", role_ids)
+    done = await approval_dal.list_done_for_user(user_id, role_ids)
     requester_names = await _get_requester_names(to_give, to_receive, done)
     to_give = _attach_requester_names(to_give, requester_names)
     to_receive = _attach_requester_names(to_receive, requester_names)
@@ -223,48 +343,3 @@ def _attach_requester_names(
             }
         enriched.append(approval)
     return enriched
-
-
-async def _enqueue_workflow_resume(
-    approval: dict[str, Any],
-    decision: str,
-    feedback: str | None = None,
-) -> str | None:
-    """Enqueue the workflow resume so events are published to a Redis Stream.
-
-    Returns the ``run_id`` that the frontend can subscribe to for real-time
-    updates, or ``None`` when the approval names no workflow run. Raises when
-    the queue does not accept the job.
-    """
-    from app.features.queue.queue_manager import enqueue_user_resume
-
-    workflow_id = approval.get("workflow_id", "")
-    thread_id = approval.get("thread_id", "")
-    if not workflow_id or not thread_id:
-        logger.warning("Cannot resume workflow: missing workflow_id or thread_id in approval %s", approval["id"])
-        return None
-
-    if decision == "approved":
-        human_input = "approved"
-    elif feedback:
-        human_input = f"rejected: {feedback}"
-    else:
-        human_input = "rejected"
-
-    # Both ids come from the approval: if the queue stored the job but its reply
-    # was lost, answering again finds that job instead of adding a second one.
-    run_id = str(approval["id"]).replace("-", "")
-    requested_by = approval.get("requested_by")
-    await enqueue_user_resume(
-        run_id=run_id,
-        workflow_id=workflow_id,
-        thread_id=thread_id,
-        human_input=human_input,
-        user_id=str(requested_by) if requested_by else None,
-        job_id=f"approval_resume:{approval['id']}",
-    )
-    logger.info(
-        "Workflow resume enqueued after approval: approval=%s decision=%s thread=%s run_id=%s",
-        approval["id"], decision, thread_id, run_id,
-    )
-    return run_id

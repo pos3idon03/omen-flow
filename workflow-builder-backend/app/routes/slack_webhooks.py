@@ -22,7 +22,7 @@ from app.features.channels.pending_questions import has_pending_question
 from app.features.channels.slack_approval import APPROVAL_ACTIONS, decode_action_value, shorten
 from app.features.channels.slack_events import SlackMessage, interpret
 from app.features.queue import queue_manager
-from app.utils.errors import RateLimitExceededError
+from app.utils.errors import ApprovalOutOfDateError, RateLimitExceededError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -250,11 +250,13 @@ async def _record_answer(
         row = await approval_manager.resolve_approval(
             approval_id, decision, None, resolved_via="slack", slack_user_id=slack_user_id,
         )
+    except ApprovalOutOfDateError as exc:
+        return exc.message, True
     except approval_manager.ApprovalAlreadyResolvedError as exc:
         # Answered in the app: the message still shows buttons, so take them away.
         # Answered in Slack: the message already says by whom.
         answered_in_slack = (exc.approval.get("metadata") or {}).get("resolved_via") == "slack"
-        return f"This request was already {exc.approval['status']}.", not answered_in_slack
+        return exc.message, not answered_in_slack
     except Exception as exc:
         logger.error(
             "Slack approval click failed: channel=%s approval=%s error=%s",

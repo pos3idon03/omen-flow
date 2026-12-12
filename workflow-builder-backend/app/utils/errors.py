@@ -10,6 +10,26 @@ class WorkflowBuilderError(Exception):
         super().__init__(self.message)
 
 
+OUT_OF_DATE_MESSAGE = "This request is out of date, so nothing was approved."
+
+
+class ApprovalOutOfDateError(WorkflowBuilderError):
+    """The answered pause is no longer the one the workflow waits at."""
+
+    def __init__(self) -> None:
+        super().__init__(OUT_OF_DATE_MESSAGE, status_code=409)
+
+
+class ReviewerRequiredError(WorkflowBuilderError):
+    """Someone tried to continue a run that only a reviewer may continue."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "This is waiting for a reviewer's approval. It will continue once they answer.",
+            status_code=409,
+        )
+
+
 class WorkflowNotFoundError(WorkflowBuilderError):
     def __init__(self, workflow_id: str):
         super().__init__(f"Workflow '{workflow_id}' not found", status_code=404)

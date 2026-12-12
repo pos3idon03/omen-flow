@@ -9,6 +9,8 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
+from postgrest.exceptions import APIError
+
 
 # --------------------------------------------------------------------------
 # fake Supabase
@@ -37,16 +39,46 @@ class _Not:
         self._q = query
 
     def is_(self, column: str, value: Any) -> "FakeQuery":
-        return self._q._add(lambda r: not _is_match(r.get(column), value))
+        return self._q._add(lambda r: not _is_match(_read(r, column), value))
 
     def eq(self, column: str, value: Any) -> "FakeQuery":
-        return self._q._add(lambda r: r.get(column) != value)
+        return self._q._add(lambda r: _read(r, column) != value)
 
     def in_(self, column: str, values: list[Any]) -> "FakeQuery":
-        return self._q._add(lambda r: r.get(column) not in values)
+        return self._q._add(lambda r: _read(r, column) not in values)
 
     def __getattr__(self, name: str) -> Any:
         raise FakeDBError(f"fake_db does not support .not_.{name}()")
+
+
+def _read(row: dict[str, Any], column: str) -> Any:
+    """A column, or ``column->>key``: one key of a JSON column as text, as PostgREST reads it."""
+    if "->>" not in column:
+        return row.get(column)
+    column, key = column.split("->>")
+    value = (row.get(column) or {}).get(key)
+    return value if value is None or isinstance(value, str) else json.dumps(value)
+
+
+# Columns of type UUID: Postgres refuses any other text in them, in filters too.
+_UUID_COLUMNS = {
+    "approvals": {"requested_by", "resolved_by", "operational_role_id"},
+    "operational_role_members": {"user_id", "role_id"},
+}
+
+
+def _check_uuids(table: str, values: dict[str, Any]) -> None:
+    for column in _UUID_COLUMNS.get(table, set()) & set(values):
+        found = values[column]
+        for value in found if isinstance(found, (list, set, tuple)) else [found]:
+            try:
+                if value is not None:
+                    uuid.UUID(str(value))
+            except ValueError:
+                raise APIError({
+                    "message": f'invalid input syntax for type uuid: "{value}"',
+                    "code": "22P02", "hint": None, "details": None,
+                }) from None
 
 
 def _is_match(actual: Any, value: Any) -> bool:
@@ -106,35 +138,37 @@ class FakeQuery:
         return self
 
     def eq(self, column: str, value: Any) -> "FakeQuery":
-        return self._add(lambda r: r.get(column) == value)
+        _check_uuids(self._table, {column: value})
+        return self._add(lambda r: _read(r, column) == value)
 
     def neq(self, column: str, value: Any) -> "FakeQuery":
-        return self._add(lambda r: r.get(column) != value)
+        return self._add(lambda r: _read(r, column) != value)
 
     def in_(self, column: str, values: list[Any]) -> "FakeQuery":
-        return self._add(lambda r: r.get(column) in list(values))
+        _check_uuids(self._table, {column: values})
+        return self._add(lambda r: _read(r, column) in list(values))
 
     def is_(self, column: str, value: Any) -> "FakeQuery":
-        return self._add(lambda r: _is_match(r.get(column), value))
+        return self._add(lambda r: _is_match(_read(r, column), value))
 
     @property
     def not_(self) -> _Not:
         return _Not(self)
 
     def lt(self, column: str, value: Any) -> "FakeQuery":
-        return self._add(lambda r: r.get(column) is not None and r[column] < value)
+        return self._add(lambda r: _read(r, column) is not None and _read(r, column) < value)
 
     def lte(self, column: str, value: Any) -> "FakeQuery":
-        return self._add(lambda r: r.get(column) is not None and r[column] <= value)
+        return self._add(lambda r: _read(r, column) is not None and _read(r, column) <= value)
 
     def gt(self, column: str, value: Any) -> "FakeQuery":
-        return self._add(lambda r: r.get(column) is not None and r[column] > value)
+        return self._add(lambda r: _read(r, column) is not None and _read(r, column) > value)
 
     def gte(self, column: str, value: Any) -> "FakeQuery":
-        return self._add(lambda r: r.get(column) is not None and r[column] >= value)
+        return self._add(lambda r: _read(r, column) is not None and _read(r, column) >= value)
 
     def ilike(self, column: str, pattern: str) -> "FakeQuery":
-        return self._add(lambda r: _ilike_to_match(pattern, r.get(column)))
+        return self._add(lambda r: _ilike_to_match(pattern, _read(r, column)))
 
     # -- modifiers ------------------------------------------------------------
     def order(self, column: str, desc: bool = False, **kwargs: Any) -> "FakeQuery":
@@ -187,6 +221,9 @@ class FakeQuery:
                 f"fake_db: .{self._op}() on {self._table!r} has no filter and would "
                 "affect every row; add an explicit filter"
             )
+
+        for item in self._payload if isinstance(self._payload, list) else [self._payload]:
+            _check_uuids(self._table, item or {})
 
         if self._op == "insert":
             items = self._payload if isinstance(self._payload, list) else [self._payload]

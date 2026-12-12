@@ -27,6 +27,7 @@ from app.features.workflow.workflows_liaison_internal import (
     to_liaison_refs,
 )
 from app.features.channels import channel_replier
+from app.utils.errors import ReviewerRequiredError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -262,7 +263,13 @@ async def _try_resume_interrupt(
     try:
         result = await workflow_executor.resume_workflow(
             pending["workflow_id"], pending["thread_id"], message,
+            requester_user_id=channel.get("user_id"),
         )
+    except ReviewerRequiredError as exc:
+        await channel_replier.send_channel_message(
+            channel, channel_type, sender_key, exc.message, event_payload,
+        )
+        return {"status": "waiting_for_reviewer"}
     except Exception as exc:
         # Type only: the error text can echo what the user wrote. The question
         # stays closed, as before; the sender is told to ask again.

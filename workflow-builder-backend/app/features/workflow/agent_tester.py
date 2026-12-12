@@ -13,7 +13,6 @@ from typing import Any, AsyncIterator
 
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.graph import END, START, StateGraph
-from langgraph.types import Command
 
 from app.dal import agent_dal, agent_chat_dal
 from app.utils.llm_compat import detect_vendor
@@ -22,19 +21,19 @@ from app.features.tracing.tracing_projects import (
     project_scope,
 )
 from app.features.observability import activity_manager
+from app.features.workflow import pause_gate
 from app.features.workflow.checkpoint_pool import get_async_postgres_saver
 from app.features.workflow.workflow_executor import (
     _iter_with_heartbeat,
     _KEEPALIVE_SENTINEL,
     _check_interrupt,
-    _has_pending_interrupt,
     _is_expected_interrupt_error,
 )
 from app.features.workflow.memory_retriever import retrieve_relevant_memories
 from app.features.workflow.soul_rag import retrieve_soul_context
 from app.graph.nodes.agent_node import create_agent_node
 from app.graph.state import WorkflowState
-from app.utils.errors import WorkflowBuilderError
+from app.utils.errors import ReviewerRequiredError, WorkflowBuilderError
 from app.utils.image_upload import extract_and_upload_images
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
@@ -183,7 +182,7 @@ def _build_agent_run_config(thread_id: str, max_iterations: int) -> dict[str, An
     """Build the LangGraph run config with thread-scoped checkpointing."""
     return {
         "recursion_limit": max(max_iterations * 4, 20),
-        "configurable": {"thread_id": thread_id},
+        "configurable": {"thread_id": thread_id, **pause_gate.STRICT_RESUME},
     }
 
 
@@ -729,6 +728,12 @@ async def run_standalone_agent_stream(
     if not agent_row:
         raise WorkflowBuilderError(f"Standalone agent '{agent_id}' not found", status_code=404)
 
+    try:
+        await pause_gate.ensure_typed_allowed(thread_id)
+    except ReviewerRequiredError as exc:
+        yield _sse_event({"type": "error", "message": exc.message})
+        return
+
     from app.features.channels.file_processor import needs_processing, process_raw_attachment
     if attachments and any(needs_processing(a) for a in attachments):
         agent_config = agent_row.get("config", {}) or {}
@@ -778,9 +783,12 @@ async def run_standalone_agent_stream(
     # - Pending interrupt → auto-resume with user message
     # - Checkpointer available → only new message (checkpoint has history)
     # - No checkpointer → full history from DB (guards won't pause)
-    if has_checkpointer and await _has_pending_interrupt(compiled, run_config):
-        query: Any = Command(resume=message)
-    elif has_checkpointer:
+    try:
+        query: Any = await pause_gate.typed_answer(compiled, run_config, message)
+    except ReviewerRequiredError as exc:
+        yield _sse_event({"type": "error", "message": exc.message})
+        return
+    if query is None and has_checkpointer:
         skill_ids = _extract_skill_ids_from_config(config)
         memory_context, soul_summary = await asyncio.gather(
             _retrieve_agent_memories_safe(agent_id, message, tool_ids=skill_ids),
@@ -795,7 +803,7 @@ async def run_standalone_agent_stream(
             memory_context=memory_context,
             soul_summary=soul_summary,
         )
-    else:
+    elif query is None:
         history = await _load_chat_history(agent_id, thread_id)
         skill_ids = _extract_skill_ids_from_config(config)
         memory_context, soul_summary = await asyncio.gather(
@@ -893,12 +901,6 @@ async def resume_standalone_agent_stream(
     project_name = get_agent_testing_project_name(agent_name, agent_id)
     run_config = _build_agent_run_config(thread_id, max_iterations)
 
-    if not await _has_pending_interrupt(compiled, run_config):
-        raise WorkflowBuilderError(
-            f"No pending guard interrupt for thread '{thread_id}'",
-            status_code=409,
-        )
-
     if decision == "approved":
         human_input = "approved"
     elif feedback:
@@ -906,7 +908,16 @@ async def resume_standalone_agent_stream(
     else:
         human_input = "rejected"
 
-    resume_cmd = Command(resume=human_input)
+    try:
+        resume_cmd = await pause_gate.typed_answer(compiled, run_config, human_input)
+    except ReviewerRequiredError as exc:
+        yield _sse_event({"type": "error", "message": exc.message})
+        return
+    if resume_cmd is None:
+        raise WorkflowBuilderError(
+            f"No pending guard interrupt for thread '{thread_id}'",
+            status_code=409,
+        )
 
     async for chunk in _stream_graph_events(
         compiled,

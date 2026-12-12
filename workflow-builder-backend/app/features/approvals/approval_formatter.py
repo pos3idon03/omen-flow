@@ -4,6 +4,8 @@ Converts tool names into readable labels and extracts typed content previews
 so the frontend can render clean approval cards instead of raw prompt dumps.
 """
 
+import json
+import re
 from typing import Any
 
 
@@ -16,6 +18,51 @@ def get_tool_display_name(tool_name: str) -> str:
 def clip_for_review(text: str, limit: int = 2000) -> str:
     """At most ``limit`` characters of ``text``; a reviewer is told when some were cut."""
     return text if len(text) <= limit else f"{text[:limit]}\n… (shortened)"
+
+
+_SECRET_NAMES = ("token", "secret", "password", "apikey", "authorization", "credential")
+MASKED = "••••"
+
+
+def mask_secrets(value: Any) -> Any:
+    """``value`` without anything stored under a name that looks like a secret, at any depth.
+
+    Text that holds a JSON object or list is searched as well.
+    """
+    if isinstance(value, dict):
+        return {
+            k: MASKED if _names_a_secret(str(k)) else mask_secrets(v) for k, v in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [mask_secrets(v) for v in value]
+    if isinstance(value, str) and value.lstrip()[:1] in ("{", "["):
+        try:
+            parsed = json.loads(value)
+        except (ValueError, RecursionError):
+            return value
+        masked = mask_secrets(parsed)
+        return value if masked == parsed else json.dumps(masked, ensure_ascii=False)
+    return value
+
+
+def _names_a_secret(name: str) -> bool:
+    plain = re.sub(r"[^a-z]", "", name.lower())
+    return any(secret in plain for secret in _SECRET_NAMES)
+
+
+# Characters that end a line or change the reading direction, left alone by json.dumps.
+_INVISIBLE = re.compile("[\x7f-\x9f\u2028-\u202e\u2066-\u2069]")
+
+
+def _quote(value: Any) -> str:
+    """``value`` as JSON on one line, so that it cannot look like another argument."""
+    text = json.dumps(value, ensure_ascii=False, default=str)
+    return _INVISIBLE.sub(lambda m: f"\\u{ord(m.group()):04x}", text)
+
+
+def format_arguments(args: dict[str, Any]) -> str:
+    """One ``"name": "value"`` line for each argument."""
+    return "\n".join(f"{_quote(str(k))}: {_quote(v)}" for k, v in args.items())
 
 
 def extract_content_preview(tool_name: str, tool_args: dict[str, Any]) -> dict[str, Any]:
@@ -32,8 +79,10 @@ def format_guard_title(agent_name: str, tool_name: str) -> str:
 def format_guard_description(tool_name: str, tool_args: dict[str, Any]) -> str:
     """Build a short description summarising the action for the approval card."""
     preview = extract_content_preview(tool_name, tool_args)
-    pairs = [f"**{k}**: {v}" for k, v in preview.get("args", {}).items()]
-    return "\n".join(pairs)[:2000] if pairs else ""
+    return "\n".join(
+        f"**{k}**: {v if len(v.splitlines()) <= 1 else _quote(v)}"
+        for k, v in preview.get("args", {}).items()
+    )
 
 
 def format_guard_metadata(
@@ -103,7 +152,7 @@ def _looks_like_media_url(key: str, value: str) -> bool:
 
 def _generic_preview(args: dict[str, Any]) -> dict[str, Any]:
     trimmed: dict[str, str] = {}
-    for k, v in list(args.items())[:8]:
+    for k, v in args.items():
         val = str(v)
-        trimmed[k] = val if _looks_like_media_url(k, val) else val[:2000]
+        trimmed[k] = val if _looks_like_media_url(k, val) else clip_for_review(val)
     return {"type": "generic", "args": trimmed}

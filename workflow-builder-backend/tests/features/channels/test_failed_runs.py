@@ -170,7 +170,7 @@ async def test_a_question_that_starts_like_an_approval_is_answered_too(slack, fa
     })
     answers = []
 
-    async def resume(workflow_id, thread_id, message):
+    async def resume(workflow_id, thread_id, message, requester_user_id=None):
         answers.append((workflow_id, thread_id, message))
         return {"response": "Done."}
 

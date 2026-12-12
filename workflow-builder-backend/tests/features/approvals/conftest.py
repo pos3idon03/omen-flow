@@ -1,0 +1,135 @@
+"""Runs of a real graph that pauses for approvals, with the real guard and gate code."""
+
+import pytest
+from langgraph.checkpoint.memory import MemorySaver
+from langgraph.graph import END, START, StateGraph
+from langgraph.types import Command
+
+from app.features.queue import worker
+from app.features.workflow import checkpoint_pool, pause_gate, workflow_executor
+from app.graph.nodes.agent_node.tool_execution import build_guard_data
+from app.graph.nodes.supervisor_node.guards import handle_pending_guard, request_gate_approval
+from app.graph.state import WorkflowState
+
+IN_SLACK = {"notification_channel": "slack", "slack_bot_id": "chan-sl-1", "slack_channel_id": "C1"}
+
+
+class Run:
+    """One workflow whose supervisor asks before each tool in ``plan``, in order.
+
+    ``"gate"`` in the plan asks to review the output instead. ``ran`` lists what
+    was let through, so a test can see which action an answer reached.
+    """
+
+    def __init__(self) -> None:
+        self.plan: list = []
+        self.ran: list[str] = []
+        self.fail_once = False
+        self.compiled = self._compile()
+        self.thread_id = "t-1"
+
+    def _compile(self, nested: bool = False):
+        async def agent(state):
+            step = sum(a.startswith("agent:") for a in state["actions"])
+            if step >= len(self.plan) or self.plan[step] == "gate":
+                return {"actions": ["agent:done"]}
+            tool, args = self.plan[step]
+            return {
+                "actions": [f"agent:{tool}"],
+                "pending_guard_approval": [build_guard_data(tool, args, "mailer", IN_SLACK)],
+            }
+
+        async def supervisor(state):
+            result = handle_pending_guard(state, "boss", "boss", 0)
+            if result is None and "gate" in self.plan:
+                self.ran.append(f"gate:{request_gate_approval('The summary', 'boss', IN_SLACK)}")
+                return {"actions": ["end"]}
+            if result is None:
+                return {"actions": ["end"]}
+            if self.fail_once:
+                self.fail_once = False
+                raise RuntimeError("purple elephant")
+            self.ran.extend(a.split(":", 1)[1] for a in result["actions"])
+            return {k: result[k] for k in ("actions", "handled_guard_ids") if k in result}
+
+        builder = StateGraph(WorkflowState)
+        builder.add_node("agent", agent)
+        builder.add_node("boss", supervisor)
+        builder.add_edge(START, "agent")
+        builder.add_edge("agent", "boss")
+        builder.add_conditional_edges("boss", lambda s: END if "end" in s["actions"] else "agent")
+        if not nested:
+            return builder.compile(checkpointer=MemorySaver())
+        outer = StateGraph(WorkflowState)
+        outer.add_node("team", builder.compile())
+        outer.add_edge(START, "team")
+        outer.add_edge("team", END)
+        return outer.compile(checkpointer=MemorySaver())
+
+    def nest(self) -> None:
+        """Put the whole run inside a subgraph."""
+        self.compiled = self._compile(nested=True)
+
+    async def start(self, *plan) -> dict:
+        self.plan = list(plan)
+        return await workflow_executor.execute_workflow("wf-1", "go", thread_id=self.thread_id)
+
+    async def replace_pause(self, answer: str = "yes") -> None:
+        """Answer the pause behind the app's back, as a restart or a lost write can leave it."""
+        config = {"configurable": {"thread_id": self.thread_id}}
+        await self.compiled.ainvoke(Command(resume={await self.pause_id(): answer}), config)
+
+    async def announce(self) -> None:
+        """Ask for the approval of the current pause, as the end of every run does."""
+        config = {"configurable": {"thread_id": self.thread_id}}
+        await workflow_executor._dispatch_approval(
+            await workflow_executor._check_interrupt(self.compiled, config), self.thread_id, "wf-1",
+            requested_by=None, workflow_name="Mailer", user_message="go",
+        )
+
+    async def snapshot(self) -> tuple:
+        """Everything the checkpoint says, to prove that nothing changed."""
+        saved = await self.compiled.checkpointer.aget_tuple({"configurable": {"thread_id": self.thread_id}})
+        return saved.checkpoint["id"], repr(saved.checkpoint["channel_values"]), repr(saved.pending_writes)
+
+    async def state(self):
+        return await self.compiled.aget_state({"configurable": {"thread_id": self.thread_id}})
+
+    async def pause_id(self) -> str:
+        return (await self.state()).interrupts[0].id
+
+
+@pytest.fixture
+def run(monkeypatch, fake_db, slack_channel, slack, fake_redis):
+    run = Run()
+
+    async def get_compiled(workflow_id):
+        return run.compiled, {"id": workflow_id, "name": "Mailer", "nodes": []}
+
+    async def nothing(*a, **k):
+        return None
+
+    async def saver():
+        return run.compiled.checkpointer
+
+    monkeypatch.setattr(workflow_executor, "_get_or_compile", get_compiled)
+    monkeypatch.setattr(pause_gate, "get_async_postgres_saver", saver)
+    monkeypatch.setattr(checkpoint_pool, "get_async_postgres_saver", saver)
+    for name in (
+        "retrieve_soul_context", "_retrieve_memories_safe", "_dispatch_evaluation", "_dispatch_memory_extraction",
+    ):
+        monkeypatch.setattr(workflow_executor, name, nothing)
+    return run
+
+
+@pytest.fixture
+def work(fake_redis):
+    """Run the queued resumes that have not run yet, as the worker does."""
+    done: set[str] = set()
+
+    async def go(job_try: int = 1, again: bool = False) -> list[dict]:
+        jobs = [j for j in fake_redis.jobs if j.name == "run_user_resume" and (again or j.job_id not in done)]
+        done.update(j.job_id for j in jobs)
+        return [await worker.run_user_resume({"job_try": job_try}, *j.args, **j.kwargs) for j in jobs]
+
+    return go

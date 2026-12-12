@@ -8,19 +8,24 @@ from datetime import UTC, datetime
 from typing import Any, AsyncIterator
 
 from langchain_core.messages import AIMessage, HumanMessage
-from langgraph.errors import GraphRecursionError
-from langgraph.types import Command
+from langgraph.errors import GraphRecursionError, UnknownInterruptError
 
 from app.dal import workflow_dal
 from app.features.observability import activity_manager
 from app.features.tracing.tracing_integration import flush_traces
 from app.features.tracing.tracing_projects import get_workflow_project_name, project_scope
+from app.features.workflow import pause_gate
 from app.features.workflow.attachment_batcher import batch_attachments, resolve_batch_size_from_manifest
 from app.features.workflow.memory_retriever import retrieve_relevant_memories
 from app.features.workflow.soul_rag import retrieve_soul_context
 from app.features.workflow.workflow_compiler import compile_workflow
 from app.graph.nodes.agent_node.documents import cleanup_document_resources
-from app.utils.errors import WorkflowExecutionError
+from app.utils.errors import (
+    OUT_OF_DATE_MESSAGE,
+    ApprovalOutOfDateError,
+    ReviewerRequiredError,
+    WorkflowExecutionError,
+)
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
 
@@ -110,7 +115,10 @@ def _is_expected_interrupt_error(exc: Exception) -> bool:
 
     LangGraph versions may bubble interrupt exceptions using different class
     names/modules, so detect known variants across the exception chain.
+    A refused answer is not a pause, although its name says "interrupt".
     """
+    if isinstance(exc, UnknownInterruptError):
+        return False
     current: Exception | None = exc
     while current is not None:
         cls = current.__class__
@@ -229,6 +237,7 @@ async def execute_workflow(
     If the given ``thread_id`` has a pending interrupt from a prior run,
     the message is treated as a resume so conversation context is preserved.
     """
+    await pause_gate.ensure_typed_allowed(thread_id)
     attachments = await _ensure_attachments_processed(attachments, workflow_id)
     compiled, manifest = await _get_or_compile(workflow_id)
     thread_id = thread_id or f"thread_{uuid.uuid4().hex[:12]}"
@@ -238,10 +247,9 @@ async def execute_workflow(
     batch_size = resolve_batch_size_from_manifest(manifest)
     batches = batch_attachments(attachments, batch_size)
 
-    if await _has_pending_interrupt(compiled, config):
+    query = await pause_gate.typed_answer(compiled, config, _build_resume_value(message, attachments))
+    if query is not None:
         logger.info("Auto-resuming interrupted thread %s", thread_id)
-        resume_value = _build_resume_value(message, attachments)
-        query = Command(resume=resume_value)
         await activity_manager.log_event(
             workflow_id=workflow_id,
             workflow_name=manifest.get("name", ""),
@@ -386,6 +394,11 @@ async def execute_workflow_stream(
     If the given ``thread_id`` has a pending interrupt from a prior run,
     the message is treated as a resume so conversation context is preserved.
     """
+    try:
+        await pause_gate.ensure_typed_allowed(thread_id)
+    except ReviewerRequiredError as exc:
+        yield _sse_event({"type": "error", "message": exc.message})
+        return
     attachments = await _ensure_attachments_processed(attachments, workflow_id)
     compiled, manifest = await _get_or_compile(workflow_id)
     thread_id = thread_id or f"thread_{uuid.uuid4().hex[:12]}"
@@ -395,10 +408,15 @@ async def execute_workflow_stream(
     batch_size = resolve_batch_size_from_manifest(manifest)
     batches = batch_attachments(attachments, batch_size)
 
-    if await _has_pending_interrupt(compiled, config):
+    try:
+        query = await pause_gate.typed_answer(
+            compiled, config, _build_resume_value(message, attachments),
+        )
+    except ReviewerRequiredError as exc:
+        yield _sse_event({"type": "error", "message": exc.message})
+        return
+    if query is not None:
         logger.info("Auto-resuming interrupted thread %s (stream)", thread_id)
-        resume_value = _build_resume_value(message, attachments)
-        query = Command(resume=resume_value)
         start_event = "workflow_resumed"
     else:
         soul_context = await retrieve_soul_context(manifest)
@@ -448,6 +466,8 @@ async def execute_workflow_stream(
         yield event
 
     for batch_idx in range(1, len(batches)):
+        if await _check_interrupt(compiled, config):
+            break  # the run waits for an answer; another batch would replace the question
         batch = batches[batch_idx]
         continuation_msg = (
             f"Continue processing the remaining attachments. "
@@ -641,7 +661,7 @@ def _build_run_config(
     )
 
     return {
-        "configurable": {"thread_id": thread_id},
+        "configurable": {"thread_id": thread_id, **pause_gate.STRICT_RESUME},
         "recursion_limit": state_config.get("max_iterations", 25) * 4,
         "metadata": {
             "workflow_id": workflow_id,
@@ -849,7 +869,7 @@ def _build_resume_value(
     human_input: str,
     attachments: list[dict[str, Any]] | None = None,
 ) -> str | dict[str, Any]:
-    """Build the value passed to ``Command(resume=...)``.
+    """Build the value that answers a pause.
 
     When attachments are present the resume value becomes a dict so the
     human node can construct a proper multimodal ``HumanMessage``.
@@ -1072,7 +1092,7 @@ async def resume_workflow(
     started_at = datetime.now(UTC)
 
     resume_value = _build_resume_value(human_input, attachments)
-    resume_cmd = Command(resume=resume_value)
+    resume_cmd = await pause_gate.typed_resume(compiled, config, resume_value)
     await activity_manager.log_event(
         workflow_id=workflow_id,
         workflow_name=manifest.get("name", ""),
@@ -1157,7 +1177,11 @@ async def resume_workflow_stream(
     started_at = datetime.now(UTC)
 
     resume_value = _build_resume_value(human_input, attachments)
-    resume_cmd = Command(resume=resume_value)
+    try:
+        resume_cmd = await pause_gate.typed_resume(compiled, config, resume_value)
+    except ReviewerRequiredError as exc:
+        yield _sse_event({"type": "error", "message": exc.message})
+        return
     await activity_manager.log_event(
         workflow_id=workflow_id,
         workflow_name=manifest.get("name", ""),
@@ -1372,6 +1396,8 @@ async def _stream_graph(
         )
         yield _sse_event({"type": "terminated", "thread_id": thread_id})
         raise
+    except UnknownInterruptError:
+        yield _sse_event({"type": "error", "message": OUT_OF_DATE_MESSAGE})
     except Exception as exc:
         if _has_checkpointer(compiled):
             logger.warning(
@@ -1501,6 +1527,8 @@ async def _run_graph(
                 "Partial results from completed agents are included above."
             ),
         })
+    except UnknownInterruptError:
+        raise ApprovalOutOfDateError() from None
     except Exception as e:
         if _is_expected_interrupt_error(e):
             logger.info("Graph emitted interrupt while executing")
@@ -1567,22 +1595,6 @@ async def _auto_resume_from_checkpoint(
     return node_outputs, steps
 
 
-async def _has_pending_interrupt(compiled: Any, config: dict[str, Any]) -> bool:
-    """Check whether the thread has a pending interrupt from a prior run.
-
-    Used as a safety net: if the frontend calls execute instead of resume
-    on a thread that is waiting for human input, auto-switch to resume mode.
-    Returns ``False`` when the checkpointer is missing or on any error.
-    """
-    try:
-        state = await compiled.aget_state(config)
-        if state and state.next:
-            return True
-    except Exception:
-        pass
-    return False
-
-
 async def _check_interrupt(compiled: Any, config: dict[str, Any]) -> dict[str, Any] | None:
     """Inspect the graph state after streaming to detect a pending interrupt."""
     try:
@@ -1596,15 +1608,14 @@ async def _check_interrupt(compiled: Any, config: dict[str, Any]) -> dict[str, A
                 if isinstance(interrupt_value, dict):
                     result = {
                         "interrupted": True,
+                        "interrupt_id": task.interrupts[0].id,
                         "interrupt_prompt": interrupt_value.get("prompt", ""),
                         "interrupt_node": interrupt_value.get("node", ""),
                         "interrupt_type": interrupt_value.get("type", "input"),
                     }
                     if "content" in interrupt_value:
                         result["interrupt_content"] = interrupt_value["content"]
-                    nc = interrupt_value.get("notification_channel")
-                    if nc:
-                        result["notification_channel"] = nc
+                    result["notification_channel"] = pause_gate.channel_of(interrupt_value)
                     _CHANNEL_KEYS = (
                         "slack_channel_id", "slack_bot_id",
                         "operational_role_id",
@@ -1613,7 +1624,7 @@ async def _check_interrupt(compiled: Any, config: dict[str, Any]) -> dict[str, A
                         if interrupt_value.get(key):
                             result[key] = interrupt_value[key]
                     _EXTRA_KEYS = (
-                        "tool_name", "tool_args", "error_category",
+                        "tool_name", "tool_args", "slack_tool_args", "error_category",
                         "agent_name", "tool_display_name", "approval_metadata",
                     )
                     for key in _EXTRA_KEYS:
@@ -1622,6 +1633,7 @@ async def _check_interrupt(compiled: Any, config: dict[str, Any]) -> dict[str, A
                     return result
                 return {
                     "interrupted": True,
+                    "interrupt_id": task.interrupts[0].id,
                     "interrupt_prompt": str(interrupt_value),
                     "interrupt_node": "",
                 }
@@ -1657,11 +1669,18 @@ async def _dispatch_approval(
     """
     from app.features.approvals import approval_manager
     from app.features.approvals.approval_formatter import (
+        format_arguments,
         format_guard_description,
+        mask_secrets,
     )
+    from app.features.channels.slack_approval import fits_in_section, send_approval_message
 
-    channel = interrupt.get("notification_channel", "approvals_page")
-    if channel not in ("approvals_page", "slack"):
+    channel = pause_gate.channel_of(interrupt)
+    if channel not in pause_gate.REVIEWER_CHANNELS:
+        return
+    if not interrupt.get("interrupt_id"):
+        # The run stopped early without asking anything: there is nothing to approve.
+        logger.warning("No approval for a run that asks nothing: thread=%s", thread_id)
         return
 
     node_name = interrupt.get("interrupt_node", "")
@@ -1672,15 +1691,17 @@ async def _dispatch_approval(
             workflow_id, thread_id, node_name,
         )
 
-    # What the reviewer decides on. Slack shows every argument; the app has its own preview.
+    # What the reviewer decides on. Whatever Slack has no room for must be in the app.
     slack_content = interrupt.get("interrupt_content")
     description = slack_content or prompt
+    if slack_content and not fits_in_section(prompt):
+        description = f"{prompt}\n\n{slack_content}"
     if interrupt.get("interrupt_type") == "guard" and interrupt.get("tool_name"):
         tool_args = interrupt.get("tool_args") or {}
         description = format_guard_description(interrupt["tool_name"], tool_args)
-        slack_content = "\n".join(f"{k}: {v}" for k, v in tool_args.items())
+        slack_content = format_arguments(interrupt.get("slack_tool_args") or mask_secrets(tool_args))
 
-    metadata = interrupt.get("approval_metadata") or {}
+    metadata = dict(interrupt.get("approval_metadata") or {})
     if user_message or user_attachments:
         metadata["original_input"] = {
             "query": user_message,
@@ -1709,8 +1730,6 @@ async def _dispatch_approval(
 
     if channel != "slack" or approval.get("reused"):
         return
-    from app.features.channels.slack_approval import send_approval_message
-
     try:
         await send_approval_message(
             approval_id=approval["id"],
@@ -1745,6 +1764,7 @@ async def execute_workflow_to_stream(
     """
     from app.features.workflow.run_event_stream import publish_event
 
+    await pause_gate.ensure_typed_allowed(thread_id)
     attachments = await _ensure_attachments_processed(
         attachments, workflow_id,
         publish_fn=publish_event, run_id=run_id,
@@ -1757,10 +1777,9 @@ async def execute_workflow_to_stream(
 
     await publish_event(run_id, {"type": "thread_id", "thread_id": thread_id})
 
-    if await _has_pending_interrupt(compiled, config):
+    query = await pause_gate.typed_answer(compiled, config, _build_resume_value(message, attachments))
+    if query is not None:
         logger.info("Auto-resuming interrupted thread %s (stream-to-redis)", thread_id)
-        resume_value = _build_resume_value(message, attachments)
-        query = Command(resume=resume_value)
         start_event = "workflow_resumed"
     else:
         soul_context = await retrieve_soul_context(manifest)
@@ -1804,8 +1823,15 @@ async def resume_workflow_to_stream(
     human_input: str,
     attachments: list[dict[str, Any]] | None = None,
     requester_user_id: str | None = None,
+    approval_id: str | None = None,
+    interrupt_id: str | None = None,
 ) -> dict[str, Any]:
-    """Resume an interrupted workflow and publish events to a Redis Stream."""
+    """Resume an interrupted workflow and publish events to a Redis Stream.
+
+    With ``approval_id`` the answer is for the pause ``interrupt_id`` only;
+    ``ApprovalOutOfDateError`` is raised, and nothing runs, when that has ended.
+    """
+    from app.features.approvals import approval_resume
     from app.features.workflow.run_event_stream import publish_event
 
     compiled, manifest = await _get_or_compile(workflow_id)
@@ -1813,7 +1839,11 @@ async def resume_workflow_to_stream(
     started_at = datetime.now(UTC)
 
     resume_value = _build_resume_value(human_input, attachments)
-    resume_cmd = Command(resume=resume_value)
+    if approval_id:
+        resume_cmd = await pause_gate.approval_answer(compiled, config, interrupt_id, resume_value)
+        await approval_resume.mark_started(approval_id)
+    else:
+        resume_cmd = await pause_gate.typed_resume(compiled, config, resume_value)
 
     await publish_event(run_id, {"type": "thread_id", "thread_id": thread_id})
 
@@ -1826,13 +1856,45 @@ async def resume_workflow_to_stream(
         started_at=started_at,
     )
 
-    return await _run_graph_to_stream(
-        run_id, compiled, resume_cmd, config, thread_id, workflow_id,
-        started_at=started_at,
-        requester_user_id=requester_user_id,
-        user_message=human_input,
-        tool_map=_extract_tool_map_from_manifest(manifest),
-    )
+    try:
+        return await _run_graph_to_stream(
+            run_id, compiled, resume_cmd, config, thread_id, workflow_id,
+            started_at=started_at,
+            requester_user_id=requester_user_id,
+            user_message=human_input,
+            tool_map=_extract_tool_map_from_manifest(manifest),
+        )
+    except ApprovalOutOfDateError:
+        if approval_id:
+            await approval_resume.unmark_started(approval_id)
+        raise
+
+
+async def ask_reviewer_again(approval_id: str) -> None:
+    """Make a new approval when an answered one stopped without reaching the run.
+
+    Only a reviewer can continue such a run. Not after the step itself failed:
+    the graph keeps the first answer then, and a second could not change it.
+    """
+    from app.dal import approval_dal
+
+    try:
+        approval = await approval_dal.get_approval(approval_id)
+        if not approval:
+            return
+        pause = await pause_gate.find_waiting_pause(approval["thread_id"], approval["interrupt_data"])
+        if pause is None or pause.failed:
+            return
+        original = (approval.get("metadata") or {}).get("original_input") or {}
+        await _dispatch_approval(
+            approval["interrupt_data"], approval["thread_id"], approval["workflow_id"],
+            requested_by=approval.get("requested_by"),
+            workflow_name=approval.get("workflow_name") or "",
+            user_message=original.get("query") or "",
+            user_attachments=original.get("attachments"),
+        )
+    except Exception as exc:
+        logger.error("Reviewer not asked again: approval=%s error=%s", approval_id, type(exc).__name__)
 
 
 async def record_interrupted_resume(
@@ -2026,6 +2088,9 @@ async def _run_graph_to_stream(
         await publish_event(run_id, {"type": "terminated", "thread_id": thread_id})
         await set_run_ttl(run_id)
         return {"status": "terminated", "thread_id": thread_id}
+
+    except UnknownInterruptError:
+        raise ApprovalOutOfDateError() from None
 
     except Exception as exc:
         logger.error("Unhandled error in _run_graph_to_stream: %s", exc, exc_info=True)

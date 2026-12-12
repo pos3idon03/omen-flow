@@ -70,12 +70,23 @@ async def _process_due_schedules() -> int:
     return enqueued
 
 
+async def run_cycle() -> None:
+    """One pass: start due schedules, then repair answered approvals that were not queued."""
+    from app.features.approvals import approval_resume
+
+    try:
+        enqueued = await _process_due_schedules()
+        if enqueued:
+            logger.info("Scheduler cycle: %d jobs enqueued", enqueued)
+    except Exception as exc:
+        logger.error("Scheduler cycle failed: %s", exc)
+    try:
+        await approval_resume.requeue_lost_resumes()
+    except Exception as exc:
+        logger.error("Approval resumes not checked: error=%s", type(exc).__name__)
+
+
 async def scheduler_loop() -> None:
     while True:
         await asyncio.sleep(POLL_INTERVAL_SECONDS)
-        try:
-            enqueued = await _process_due_schedules()
-            if enqueued:
-                logger.info("Scheduler cycle: %d jobs enqueued", enqueued)
-        except Exception as exc:
-            logger.error("Scheduler cycle failed: %s", exc)
+        await run_cycle()

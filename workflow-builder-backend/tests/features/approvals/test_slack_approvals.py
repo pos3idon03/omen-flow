@@ -62,7 +62,7 @@ def other_bot(fake_db):
 def slack_interrupt(**fields) -> dict:
     """What ``_check_interrupt`` returns for a human node that asks in Slack."""
     return {
-        "interrupted": True, "interrupt_prompt": "Send the invoice?", "interrupt_node": "approver",
+        "interrupted": True, "interrupt_id": "pause-1", "interrupt_prompt": "Send the invoice?", "interrupt_node": "approver",
         "interrupt_type": "input", "interrupt_content": "Invoice 42", "notification_channel": "slack",
         "slack_bot_id": "chan-sl-1", "slack_channel_id": "C1",
         "approval_metadata": {"agent_name": "approver", "action_type": "input"}, **fields,
@@ -215,11 +215,13 @@ async def test_a_click_resolves_records_who_and_resumes(slack, shared_bot, pendi
     assert r.status_code == 200
     row = stored(fake_db)
     assert row["status"] == "approved" and row["resolved_at"]
+    assert row["metadata"].pop("resume_queued_at")
     assert row["metadata"] == {"agent_name": "approver", "resolved_via": "slack", "slack_user_id": "U42"}
     assert row.get("resolved_by") is None  # a UUID column: a Slack id does not fit there
     [job] = fake_redis.jobs
     assert job.name == "run_user_resume"
     assert job.args[1:] == ("wf-1", "t-1", "approved", None, None)
+    assert job.kwargs == {"approval_id": row["id"], "interrupt_id": "pause-1"}
     assert slack_api.responses == [
         {"text": "Approved by <@U42>: Invoices requires approval", "replace_original": "true"},
     ]
@@ -301,22 +303,6 @@ async def test_a_resume_that_cannot_be_queued_reopens_the_approval(client, slack
     assert fake_redis.jobs == []
     assert pending_slack_approval["id"] in caplog.text and "BackpressureError" in caplog.text
     # Now it works, from either place.
-    await slack.click(shared_bot, f"{pending_slack_approval['id']}|approved")
-    assert stored(fake_db)["status"] == "approved" and len(fake_redis.jobs) == 1
-
-
-async def test_a_lost_queue_reply_cannot_resume_twice(slack, shared_bot, pending_slack_approval, fake_db, fake_redis, monkeypatch):
-    """The job was stored but the reply got lost: the retry finds the same job."""
-    real = fake_redis.arq_pool.enqueue_job
-
-    async def stored_then_lost(*a, **k):
-        await real(*a, **k)
-        raise ConnectionError("connection lost")
-
-    with monkeypatch.context() as m:
-        m.setattr(fake_redis.arq_pool, "enqueue_job", stored_then_lost)
-        await slack.click(shared_bot, f"{pending_slack_approval['id']}|approved")
-    assert stored(fake_db)["status"] == "pending"
     await slack.click(shared_bot, f"{pending_slack_approval['id']}|approved")
     assert stored(fake_db)["status"] == "approved" and len(fake_redis.jobs) == 1
 
@@ -425,7 +411,7 @@ async def test_a_guard_shows_what_the_tool_would_do(dispatch, slack):
         tool_args={"to": "ceo@example.com", "body": "Hello"},
     )
     text = json.dumps(slack.sent[0].blocks)
-    assert "to: ceo@example.com" in text and "body: Hello" in text
+    assert json.dumps('"to": "ceo@example.com"\n"body": "Hello"')[1:-1] in text
 
 
 def sections(blocks: list[dict]) -> list[str]:
@@ -448,7 +434,7 @@ async def test_long_text_is_shortened_and_says_so(dispatch, slack, char):
     [message] = slack.sent  # one message, not one per part
     for text in sections(message.blocks):
         assert 2500 < len(text) <= 3000
-        assert text.endswith("(shortened; the full text is in the app)")
+        assert text.endswith("(shortened; the app shows more)")
         assert "&am…" not in text and "&l…" not in text
     assert len(message.text) <= 3000
 

@@ -1,6 +1,7 @@
 """Tool execution, guard lookup/data, and failure escalation."""
 
 import asyncio
+import json
 import time
 from datetime import UTC, datetime
 from typing import Any
@@ -58,6 +59,7 @@ def build_guard_data(
         format_guard_metadata,
         format_guard_title,
         get_tool_display_name,
+        mask_secrets,
     )
 
     channel = guard_cfg.get("notification_channel") or "approvals_page"
@@ -78,6 +80,11 @@ def build_guard_data(
         "type": "guard",
         "tool_name": tool_name,
         "tool_args": {k: clip_for_review(str(v)) for k, v in tool_args.items()},
+        # Masked before it is turned into text and cut, while names can still be told apart.
+        "slack_tool_args": {
+            k: clip_for_review(v if isinstance(v, str) else json.dumps(v, ensure_ascii=False, default=str))
+            for k, v in mask_secrets(tool_args).items()
+        },
         "notification_channel": channel,
         "agent_name": node_name,
         "tool_display_name": display_name,

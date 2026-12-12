@@ -21,7 +21,7 @@ router = APIRouter()
 @router.get("", response_model=ApprovalListResponse)
 async def list_approvals(request: Request):
     ctx: AuthContext = get_auth_context(request)
-    data = await approval_manager.get_approvals_for_user(ctx.user_id)
+    data = await approval_manager.get_approvals_for_user(ctx)
     all_items = data["to_give"] + data["to_receive"] + data["done"]
     return ApprovalListResponse(
         approvals=[_to_response(r) for r in all_items],
@@ -33,7 +33,7 @@ async def list_approvals(request: Request):
 async def list_approvals_categorised(request: Request):
     """Return approvals split into to_give, to_receive, and done."""
     ctx: AuthContext = get_auth_context(request)
-    data = await approval_manager.get_approvals_for_user(ctx.user_id)
+    data = await approval_manager.get_approvals_for_user(ctx)
     return CategorisedApprovalsResponse(
         to_give=[_to_response(r) for r in data["to_give"]],
         to_receive=[_to_response(r) for r in data["to_receive"]],
@@ -45,12 +45,8 @@ async def list_approvals_categorised(request: Request):
 async def resolve_approval(approval_id: str, body: ResolveApprovalRequest, request: Request):
     ctx: AuthContext = get_auth_context(request)
     try:
-        row = await approval_manager.resolve_approval(
-            approval_id=approval_id,
-            decision=body.decision,
-            user_id=ctx.user_id,
-            feedback=body.feedback,
-            resolved_via="app",
+        row = await approval_manager.resolve_in_app(
+            approval_id, body.decision, ctx, feedback=body.feedback,
         )
         return _to_response(row)
     except WorkflowBuilderError as e:
