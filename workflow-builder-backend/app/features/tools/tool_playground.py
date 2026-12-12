@@ -406,7 +406,7 @@ async def run_playground(
     llm_row = await get_system_llm_config()
 
     try:
-        raw = await _load_tool_from_config(cfg, llm_config=llm_row)
+        raw = await _load_tool_from_config(cfg)
         if raw is None and cfg.get("source_tool") in OAUTH_SOURCE_TOOLS and user_id:
             oauth_result = await load_user_oauth_tools(user_id, [cfg])
             if oauth_result.tools:

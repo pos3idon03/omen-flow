@@ -183,16 +183,16 @@ async def load_tools_and_instructions(
     skills_config: list[dict[str, Any]],
     tool_configs: dict[str, Any] | None = None,
     *,
-    skip_persistent: bool = False,
-    llm_config: dict[str, Any] | None = None,
+    workflow_id: str = "",
+    node_name: str = "",
 ) -> tuple[list[Any], list[str], list[dict[str, str]], dict[str, str], list[str]]:
     if not skills_config:
         return [], [], [], {}, []
     raw_tools, instructions, tool_metadata, tool_name_to_skill_id, failed_sources = (
         await get_tools_and_instructions_for_node(
             skills_config, tool_configs or {},
-            skip_persistent=skip_persistent,
-            llm_config=llm_config,
+            workflow_id=workflow_id,
+            node_name=node_name,
         )
     )
     return flatten_tools(raw_tools), instructions, tool_metadata, tool_name_to_skill_id, failed_sources

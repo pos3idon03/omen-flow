@@ -346,7 +346,7 @@ class GeminiNormalizer(MessageNormalizer):
         Gemini struggles to produce valid function calls when the input
         contains ``image_url`` content blocks alongside tool declarations.
         This method extracts the image URL into a plain-text reference so
-        the model can pass it to tools like ``nango_linkedin_create_image_post``
+        the model can pass it to tools that accept an image URL
         without entering the (buggy) multimodal + tool-calling code path.
         """
         for msg in messages:

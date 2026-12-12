@@ -4,9 +4,6 @@ Replaces raw ``read_document_pages`` ToolMessage content with a compact
 stub once the agent has summarised the chunk via ``write_scratchpad``.
 This keeps the LLM context bounded across ReAct-loop iterations instead
 of letting every raw page dump accumulate indefinitely.
-
-The approach mirrors :func:`browser_result_compressor.dedup_snapshot_messages`
-which does the same for Playwright browser snapshots.
 """
 
 from __future__ import annotations

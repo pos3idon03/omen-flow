@@ -187,7 +187,7 @@ async def _invoke_planner(
     agents_json = json.dumps(agents_catalogue, indent=2, ensure_ascii=False)
     system_prompt = _PLAN_SYSTEM_PROMPT.format(agents_json=agents_json)
 
-    date_ctx = build_date_context(include_tavily_time_sensitive_guidance=False)
+    date_ctx = build_date_context()
     system_prompt = f"{system_prompt}\n\n{date_ctx}"
 
     history_text = "\n".join(

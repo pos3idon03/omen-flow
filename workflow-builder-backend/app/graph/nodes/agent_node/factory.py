@@ -22,12 +22,9 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from app.features.observability import activity_manager
 from app.features.tools.tool_manager import (
-    detect_persistent_session_sources,
     get_library_tool_names,
     LIBRARY_TOOL_KEYS,
     partition_tools,
-    create_persistent_playwright_session,
-    PersistentMCPSession,
     OAUTH_SOURCE_TOOLS,
     load_user_oauth_tools,
 )
@@ -267,15 +264,12 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
             finished_at=finished_at,
         )
 
-    persistent_sources = await detect_persistent_session_sources(skills_config)
-    needs_persistent = bool(persistent_sources)
-
     resolved_llm_config = await resolve_llm_config(llm_config)
 
     all_tools, _tool_instructions, tool_metadata, tool_name_to_skill_id, failed_tool_sources = (
         await load_tools_and_instructions(
-            skills_config, tool_configs, skip_persistent=needs_persistent,
-            llm_config=resolved_llm_config,
+            skills_config, tool_configs,
+            workflow_id=status_workflow_id, node_name=node_name,
         )
     )
 
@@ -634,42 +628,9 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
 
         approved_tools = set(state.get("approved_guard_tools", []))
 
-        persistent_session: PersistentMCPSession | None = None
         run_tool_map = dict(tool_map)
         run_llm_with_tools = llm_with_tools
         run_llm_followup = llm_followup
-
-        if needs_persistent and "playwright_toolkit" in persistent_sources:
-            try:
-                persistent_session = await create_persistent_playwright_session()
-                session_tools = await persistent_session.start()
-                for st in session_tools:
-                    run_tool_map[st.name] = st
-                all_run_tools = list(effective_regular_tools) + session_tools
-                run_llm_with_tools, run_llm_followup, _, _ = _build_tool_bindings(
-                    all_run_tools, library_tools,
-                )
-                logger.info(
-                    "Agent '%s': persistent Playwright session active (%d tools)",
-                    node_name, len(session_tools),
-                )
-            except (asyncio.CancelledError, asyncio.TimeoutError) as exc:
-                logger.error(
-                    "Agent '%s': Playwright MCP session init timed out / cancelled "
-                    "(the MCP server may be unreachable): %s",
-                    node_name, exc,
-                )
-                persistent_session = None
-                if "playwright_toolkit" not in failed_tool_sources:
-                    failed_tool_sources.append("playwright_toolkit")
-            except Exception as exc:
-                logger.error(
-                    "Agent '%s': failed to create persistent Playwright session: %s",
-                    node_name, exc,
-                )
-                persistent_session = None
-                if "playwright_toolkit" not in failed_tool_sources:
-                    failed_tool_sources.append("playwright_toolkit")
 
         if failed_tool_sources and not run_tool_map and not library_tools:
             failed_labels = ", ".join(
@@ -842,9 +803,9 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                     n.startswith("markitdown_") for n in run_tool_map
                 )
                 if not has_markitdown:
-                    from app.features.tools.tool_manager import _load_markitdown_toolkit
+                    from app.features.tools.loaders.mcp import load_markitdown_toolkit
                     try:
-                        md_tools = await _load_markitdown_toolkit({})
+                        md_tools = await load_markitdown_toolkit({})
                         if md_tools:
                             for mt in md_tools:
                                 run_tool_map[mt.name] = mt
@@ -1262,8 +1223,6 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
 
             return result
         finally:
-            if persistent_session:
-                await persistent_session.stop()
             if document_ids:
                 await cleanup_document_resources(
                     document_ids, state.get("thread_id", ""),

@@ -35,27 +35,9 @@ BUILTIN_BY_SOURCE: dict[str, dict[str, Any]] = {
 
 async def seed_builtin_tools() -> None:
     """Ensure all built-in tools exist in the database (idempotent)."""
-    await _cleanup_stale_tavily_duplicates()
     await _cleanup_removed_builtins()
     for tool_def in BUILTIN_TOOLS:
         await _seed_single_tool(tool_def)
-
-
-async def _cleanup_stale_tavily_duplicates() -> None:
-    """Remove duplicate Tavily tool rows that are not the canonical builtin.
-
-    This handles stale rows left over from manual creation or earlier
-    naming schemes that show up under "Custom" in the UI.
-    """
-    try:
-        deleted = await tool_dal.delete_duplicates_by_name(
-            name_pattern="%tavily%",
-            keep_source_tool="tavily_search",
-        )
-        if deleted:
-            logger.info("Cleaned up %d stale Tavily duplicate(s)", deleted)
-    except Exception as exc:
-        logger.warning("Failed to clean up Tavily duplicates: %s", exc)
 
 
 _REMOVED_BUILTIN_SOURCES = frozenset({
@@ -64,6 +46,55 @@ _REMOVED_BUILTIN_SOURCES = frozenset({
     "o365_toolkit",
     "linkedin_toolkit",
     "google_drive_toolkit",
+    "alai_toolkit",
+    "alphavantage",
+    "browser_use_toolkit",
+    "canva_toolkit",
+    "firecrawl_toolkit",
+    "mermaid_chart_toolkit",
+    "meta_ads_toolkit",
+    "mydata_toolkit",
+    "nango_asana_toolkit",
+    "nango_atlassian_toolkit",
+    "nango_confluence_toolkit",
+    "nango_facebook_toolkit",
+    "nango_figma_toolkit",
+    "nango_github_toolkit",
+    "nango_gitlab_toolkit",
+    "nango_gmail_toolkit",
+    "nango_google_calendar_toolkit",
+    "nango_google_docs_toolkit",
+    "nango_google_drive_toolkit",
+    "nango_google_sheets_toolkit",
+    "nango_google_slides_toolkit",
+    "nango_instagram_toolkit",
+    "nango_jira_toolkit",
+    "nango_linear_toolkit",
+    "nango_linkedin_org_toolkit",
+    "nango_linkedin_toolkit",
+    "nango_mailchimp_toolkit",
+    "nango_notion_toolkit",
+    "nango_onedrive_toolkit",
+    "nango_outlook_toolkit",
+    "nango_paypal_toolkit",
+    "nango_personio_recruiting_toolkit",
+    "nango_salesforce_toolkit",
+    "nango_sap_s4hana_toolkit",
+    "nango_slack_toolkit",
+    "nango_square_toolkit",
+    "nango_telegram_toolkit",
+    "nango_twitter_toolkit",
+    "nango_whatsapp_toolkit",
+    "nango_zendesk_toolkit",
+    "openweathermap",
+    "playwright_toolkit",
+    "semgrep_toolkit",
+    "skyvern_toolkit",
+    "slidespeak_toolkit",
+    "stripe_toolkit",
+    "tavily_search",
+    "todoist_toolkit",
+    "yahoo_finance_toolkit",
 })
 
 

@@ -112,8 +112,7 @@ def format_generated_files_block(
         "already uploaded to cloud storage.",
         "IMPORTANT: Do NOT call get_*_download_link for these files. "
         "They are already uploaded. Use the storage_path values below "
-        "directly when attaching to emails (nango_gmail_send_message / "
-        "nango_gmail_create_draft attachments parameter).",
+        "directly when a tool accepts file attachments.",
         "",
     ]
     for i, entry in enumerate(entries, 1):

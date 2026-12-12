@@ -109,21 +109,6 @@ def get_max_tool_result_chars() -> int:
     return max(1000, get_env_int("MAX_TOOL_RESULT_CHARS", 50_000))
 
 
-def get_playwright_action_max_retries() -> int:
-    """Retries for Playwright action tools. Default 1; set PLAYWRIGHT_ACTION_MAX_RETRIES to override."""
-    return max(0, get_env_int("PLAYWRIGHT_ACTION_MAX_RETRIES", 1))
-
-
-def get_playwright_stabilize_wait_ms() -> int:
-    """Stabilization wait (ms) before Playwright action retries. Default 750."""
-    return max(0, get_env_int("PLAYWRIGHT_STABILIZE_WAIT_MS", 750))
-
-
-def get_playwright_escalate_to_vision_after() -> int:
-    """Optional threshold for suggesting vision fallback. 0 disables."""
-    return max(0, get_env_int("PLAYWRIGHT_ESCALATE_TO_VISION_AFTER", 0))
-
-
 def get_download_file_wait_retries() -> int:
     """Retries when the shared-volume file is not yet visible. Default 3."""
     return max(0, get_env_int("DOWNLOAD_FILE_WAIT_RETRIES", 3))

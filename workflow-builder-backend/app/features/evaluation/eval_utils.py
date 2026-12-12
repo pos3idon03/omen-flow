@@ -86,7 +86,7 @@ def detect_successful_task_completion(
 
     Looks for write/communication tools that returned success indicators
     (non-error responses with action confirmations).  Returns a pass
-    reason string like ``"tool_execution_confirmed:nango_gmail_send_message"``
+    reason string like ``"tool_execution_confirmed:send_email"``
     or ``None`` if no confident determination can be made.
     """
     tags = evaluator_tags or _EVALUATOR_AGENT_TAGS

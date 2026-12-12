@@ -221,9 +221,7 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
             system_prompt,
             state.get("memory_context"),
         )
-        date_ctx = build_date_context(
-            include_tavily_time_sensitive_guidance=False,
-        )
+        date_ctx = build_date_context()
         system_prompt = (
             f"{system_prompt}\n\n{date_ctx}" if system_prompt else date_ctx
         )

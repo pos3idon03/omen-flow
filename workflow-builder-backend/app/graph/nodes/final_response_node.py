@@ -161,7 +161,7 @@ def _build_synthesis_messages(
 
     url_to_placeholder = {v: k for k, v in placeholder_to_url.items()}
 
-    date_ctx = build_date_context(include_tavily_time_sensitive_guidance=False)
+    date_ctx = build_date_context()
     system_prompt = f"{_FINAL_RESPONSE_SYSTEM_PROMPT}\n\n{date_ctx}"
     synthesis = [SystemMessage(content=system_prompt)] + filtered
 

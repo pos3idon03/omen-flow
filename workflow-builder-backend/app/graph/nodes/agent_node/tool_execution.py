@@ -19,29 +19,6 @@ from .schema_utils import GuardApprovalRequired, get_required_params
 logger = get_logger(__name__)
 
 _PERMANENT_TOOL_FAILURE_THRESHOLD = 3
-_PLAYWRIGHT_ACTION_TOOLS = frozenset({
-    "playwright_browser_click",
-    "playwright_browser_type",
-    "playwright_browser_hover",
-    "playwright_browser_select_option",
-    "playwright_browser_press_key",
-    "playwright_browser_drag",
-    "playwright_browser_file_upload",
-    "playwright_browser_fill_form",
-})
-_PLAYWRIGHT_RETRIABLE_CATEGORIES = frozenset({
-    "browser_error",
-    "browser_stale_ref",
-    "browser_not_actionable",
-    "browser_navigation_race",
-    "timeout",
-    "network_error",
-    "server_error",
-})
-
-
-def _is_playwright_action_tool(tool_name: str) -> bool:
-    return tool_name in _PLAYWRIGHT_ACTION_TOOLS
 
 
 def build_guard_lookup(
@@ -179,8 +156,6 @@ async def execute_single_tool(
     """Execute a single tool call with timeout and result validation."""
     from app.utils.config import (
         get_max_tool_result_chars,
-        get_playwright_action_max_retries,
-        get_playwright_stabilize_wait_ms,
         get_tool_timeout,
     )
     from app.utils.tool_error_classifier import classify_tool_error
@@ -190,9 +165,6 @@ async def execute_single_tool(
     tool_call_id = call.get("id", "")
     tool_timeout = tool_timeout if tool_timeout is not None else get_tool_timeout()
     max_result_chars = max_tool_result_chars if max_tool_result_chars is not None else get_max_tool_result_chars()
-    is_playwright_action = _is_playwright_action_tool(tool_name)
-    max_retries = get_playwright_action_max_retries() if is_playwright_action else 0
-    stabilize_wait_seconds = get_playwright_stabilize_wait_ms() / 1000.0 if max_retries > 0 else 0.0
 
     tool = tool_map.get(tool_name)
     if tool is None:
@@ -265,28 +237,7 @@ async def execute_single_tool(
                 started_at=tool_started_at,
             )
 
-        attempt = 0
-        while True:
-            try:
-                result = await asyncio.wait_for(tool.ainvoke(tool_args), timeout=tool_timeout)
-                break
-            except Exception as exc:
-                err_info = classify_tool_error(exc)
-                should_retry = (
-                    is_playwright_action
-                    and attempt < max_retries
-                    and not bool(err_info.get("is_permanent", False))
-                    and str(err_info.get("category", "")) in _PLAYWRIGHT_RETRIABLE_CATEGORIES
-                )
-                if not should_retry:
-                    raise
-                attempt += 1
-                logger.warning(
-                    "Agent '%s' retrying Playwright tool '%s' after %s (attempt %d/%d)",
-                    node_name, tool_name, err_info.get("category", "unknown"), attempt, max_retries,
-                )
-                if stabilize_wait_seconds > 0:
-                    await asyncio.sleep(stabilize_wait_seconds)
+        result = await asyncio.wait_for(tool.ainvoke(tool_args), timeout=tool_timeout)
         elapsed = time.monotonic() - t0
         content = result if isinstance(result, str) else str(result)
 
@@ -294,10 +245,6 @@ async def execute_single_tool(
             content = f"Tool '{tool_name}' returned empty result. Try different parameters or a different tool."
         elif len(content) > max_result_chars:
             content = content[:max_result_chars] + f"\n...[truncated from {len(content)} chars]"
-
-        if tool_name.startswith("playwright_"):
-            from app.utils.browser_result_compressor import compress_playwright_result
-            content = compress_playwright_result(content)
 
         logger.info(
             "Agent '%s' tool '%s' completed in %.1fs",
@@ -344,11 +291,6 @@ async def execute_single_tool(
     except Exception as e:
         err_info = classify_tool_error(e)
         err_content = f"Error executing '{tool_name}': {e}\n[{err_info['category']}] {err_info['retry_hint']}"
-        if is_playwright_action:
-            err_content += (
-                "\nPlaywright recovery: take a fresh snapshot, make sure the target is visible/actionable, "
-                "then retry with refs from the latest snapshot only."
-            )
         logger.error("Agent '%s' tool '%s' failed: %s", node_name, tool_name, e)
         if activity_context:
             await activity_manager.log_event(

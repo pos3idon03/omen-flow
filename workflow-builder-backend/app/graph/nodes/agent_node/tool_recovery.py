@@ -30,10 +30,6 @@ _CATEGORY_GUIDANCE: dict[str, str] = {
         "The requested resource was not found.  Verify identifiers or use a "
         "different tool to achieve the same goal."
     ),
-    "browser_invalid_target": (
-        "The browser target was invalid.  Take a fresh snapshot and retry "
-        "with refs from the latest page state."
-    ),
 }
 
 _DEFAULT_GUIDANCE = (

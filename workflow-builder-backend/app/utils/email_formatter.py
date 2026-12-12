@@ -14,7 +14,7 @@ from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-_EMAIL_SEND_TOOLS: set[str] = {"o365_send_message", "nango_gmail_send_message"}
+_EMAIL_SEND_TOOLS: set[str] = {"o365_send_message"}
 
 _HTML_BLOCK_TAG_RE = re.compile(r"<(?:p|ul|ol|li|h[1-6]|div|table|br)\b", re.IGNORECASE)
 

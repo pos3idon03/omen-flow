@@ -582,7 +582,6 @@ async def run_solo(
 
         new_messages.append(response)
         consecutive_llm_failures = 0
-        _has_playwright = any(k.startswith("playwright_") for k in tool_map)
         while (
             tool_map
             and _has_tool_calls(response)
@@ -637,10 +636,6 @@ async def run_solo(
             nudge = build_scratchpad_nudge(full_history, tool_map)
             if nudge:
                 full_history = [*full_history, nudge]
-
-            if _has_playwright:
-                from app.utils.browser_result_compressor import dedup_snapshot_messages
-                full_history = dedup_snapshot_messages(full_history)
 
             t_llm = time.monotonic()
             try:
