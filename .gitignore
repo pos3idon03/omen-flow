@@ -9,6 +9,8 @@ data
 docs
 examples
 tests
+!/docs/
+!/workflow-builder-backend/tests/
 .env
 .env.*example
 .env.production
@@ -18,3 +20,4 @@ __pycache__
 debug-*.log
 *.pyc
 test-reports
+.venv
