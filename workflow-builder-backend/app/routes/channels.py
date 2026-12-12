@@ -11,6 +11,7 @@ from app.dtos.trigger_channel_dto import (
     UpdateChannelRequest,
 )
 from app.features.channels import channel_manager
+from app.features.channels.channel_secrets import redact_config
 from app.dal import routing_log_dal
 from app.utils.errors import WorkflowBuilderError
 from app.utils.logger import get_logger
@@ -125,7 +126,8 @@ def _to_response(ch: dict) -> ChannelResponse:
         id=ch["id"],
         channel_type=ch["channel_type"],
         name=ch["name"],
-        config=ch.get("config", {}),
+        config=redact_config(ch["channel_type"], ch.get("config") or {}),
+        is_shared=ch.get("user_id") is None,
         llm_config_id=ch.get("llm_config_id"),
         is_active=ch.get("is_active", False),
         event_key=ch.get("event_key"),

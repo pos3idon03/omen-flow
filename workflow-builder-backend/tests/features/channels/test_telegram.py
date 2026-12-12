@@ -8,6 +8,7 @@ import pytest
 
 from app.features.channels import attachment_fetcher, channel_manager, channel_replier
 from app.graph.nodes.agent_node.triggers import build_trigger_reply_instructions
+from app.utils.encryption import encrypt_value
 from app.models.enums import TriggerService
 from app.features.workflow import workflow_compiler
 
@@ -179,7 +180,7 @@ async def test_activating_telegram_channel_registers_webhook(
 ):
     fake_db.seed("trigger_channels", {
         "id": "11111111-1111-4111-8111-111111111111", "channel_type": "telegram", "name": "T",
-        "config": {"bot_token": "123:abc"}, "is_active": False,
+        "config": {"bot_token": encrypt_value("123:abc")}, "is_active": False,
     })
     resp = await client.post("/channels/11111111-1111-4111-8111-111111111111/activate")
     assert resp.status_code == 200
@@ -196,7 +197,7 @@ async def test_deactivating_telegram_channel_deletes_webhook(
     cid = "33333333-3333-4333-8333-333333333333"
     fake_db.seed("trigger_channels", {
         "id": cid, "channel_type": "telegram", "name": "T",
-        "config": {"bot_token": "123:abc"}, "is_active": True, "event_key": "s",
+        "config": {"bot_token": encrypt_value("123:abc")}, "is_active": True, "event_key": "s",
     })
     resp = await client.post(f"/channels/{cid}/deactivate")
     assert resp.status_code == 200

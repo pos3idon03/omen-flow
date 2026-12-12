@@ -8,6 +8,7 @@ from typing import Any
 
 from app.dal import trigger_channel_dal
 from app.features.channels import attachment_fetcher, channel_replier
+from app.features.channels.channel_secrets import get_secret
 from app.features.queue import queue_manager
 from app.features.workflow.channel_liaison_flow import start_attachment_summary_gate
 from app.features.workflow.workflows_liaison_internal import needs_attachment_summary
@@ -91,7 +92,7 @@ async def handle_telegram_webhook(
     }
 
     tg_attachments: list[dict[str, Any]] = []
-    bot_token = channel.get("config", {}).get("bot_token", "")
+    bot_token = get_secret(channel, "bot_token")
     if bot_token:
         tg_attachments = await attachment_fetcher.fetch_telegram_attachments(
             bot_token, tg_message,

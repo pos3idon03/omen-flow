@@ -10,6 +10,7 @@ from typing import Any
 
 import httpx
 
+from app.features.channels.channel_secrets import scrub
 from app.features.channels.file_processor import ALLOWED_MIMES, process_file
 from app.utils.logger import get_logger
 
@@ -109,6 +110,10 @@ async def fetch_telegram_attachments(
                 results.append(payload.model_dump())
                 logger.info("Processed Telegram attachment: %s (%s)", filename, mime_type)
             except Exception as exc:
-                logger.warning("Failed to process Telegram attachment %s: %s", filename, exc)
+                # httpx errors embed the request URL, which holds the bot token.
+                logger.warning(
+                    "Failed to process Telegram attachment %s: %s",
+                    filename, scrub(f"{type(exc).__name__}: {exc}", bot_token),
+                )
 
     return results

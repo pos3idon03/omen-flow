@@ -9,6 +9,7 @@ from typing import Any
 
 import httpx
 
+from app.features.channels.channel_secrets import get_secret
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -43,7 +44,7 @@ async def send_channel_message(
     except Exception as exc:
         logger.error(
             "channel_replier failed: type=%s, recipient=%s, error=%s",
-            channel_type, recipient_key, exc,
+            channel_type, recipient_key, type(exc).__name__,
         )
         return False
 
@@ -59,9 +60,9 @@ async def _send_telegram(
     text: str,
     event_payload: dict[str, Any] | None,
 ) -> bool:
-    bot_token = channel.get("config", {}).get("bot_token", "")
+    bot_token = get_secret(channel, "bot_token")
     if not bot_token:
-        logger.warning("No bot_token in Telegram channel config")
+        logger.warning("No usable bot_token for Telegram channel %s", channel.get("id"))
         return False
 
     payload: dict[str, Any] = {"chat_id": chat_id, "text": text}

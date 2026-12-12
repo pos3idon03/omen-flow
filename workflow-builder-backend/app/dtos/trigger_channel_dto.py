@@ -21,7 +21,7 @@ class CreateChannelRequest(BaseModel):
     )
     config: dict[str, Any] = Field(
         default_factory=dict,
-        description="Channel-specific configuration (e.g. email address, bot token, webhook secret)",
+        description="Channel-specific configuration (e.g. bot token). Secrets are encrypted before storage",
     )
     llm_config_id: Optional[str] = Field(
         None,
@@ -40,7 +40,10 @@ class UpdateChannelRequest(BaseModel):
     )
     config: Optional[dict[str, Any]] = Field(
         None,
-        description="Replacement channel-specific configuration object",
+        description=(
+            "Configuration changes. A blank or missing secret keeps the stored one; "
+            "'<field>_set' keys are ignored"
+        ),
     )
     llm_config_id: Optional[str] = Field(
         None,
@@ -64,7 +67,14 @@ class ChannelResponse(BaseModel):
     name: str = Field(..., description="Channel display name")
     config: dict[str, Any] = Field(
         default_factory=dict,
-        description="Channel-specific configuration (sensitive values may be redacted)",
+        description=(
+            "Channel-specific configuration. Secrets are never returned; "
+            "each is replaced by a '<field>_set' boolean."
+        ),
+    )
+    is_shared: bool = Field(
+        ...,
+        description="True when the channel has no owner (user_id is null)",
     )
     llm_config_id: Optional[uuid.UUID] = Field(
         None,

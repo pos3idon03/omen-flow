@@ -11,6 +11,7 @@ from typing import Any
 import httpx
 
 from app.dal import trigger_channel_dal
+from app.features.channels.channel_secrets import get_secret, merge_config, scrub
 from app.utils.errors import TriggerActivationError
 from app.utils.logger import get_logger
 
@@ -32,7 +33,7 @@ async def create_channel(data: dict[str, Any]) -> dict[str, Any]:
         "id": str(uuid.uuid4()),
         "channel_type": data["channel_type"],
         "name": data["name"],
-        "config": data.get("config", {}),
+        "config": merge_config(data["channel_type"], {}, data.get("config") or {}),
         "llm_config_id": data.get("llm_config_id"),
         "is_active": False,
     }
@@ -50,7 +51,12 @@ async def update_channel(
     if "name" in data and data["name"] is not None:
         update_data["name"] = data["name"]
     if "config" in data and data["config"] is not None:
-        update_data["config"] = data["config"]
+        stored = await trigger_channel_dal.get_channel(channel_id)
+        if not stored:
+            raise TriggerActivationError(f"Channel {channel_id} not found")
+        update_data["config"] = merge_config(
+            stored["channel_type"], stored.get("config") or {}, data["config"],
+        )
     if "llm_config_id" in data:
         update_data["llm_config_id"] = data["llm_config_id"]
 
@@ -85,11 +91,8 @@ async def activate_channel(channel_id: str) -> dict[str, Any]:
         return channel
 
     channel_type = channel["channel_type"]
-    config = channel.get("config", {})
 
-    event_key, watch_resource = await _register_watch(
-        channel_type, channel_id, config,
-    )
+    event_key, watch_resource = await _register_watch(channel_type, channel)
 
     update_data: dict[str, Any] = {
         "is_active": True,
@@ -129,12 +132,12 @@ async def deactivate_channel(channel_id: str) -> dict[str, Any]:
 
 
 async def _register_watch(
-    channel_type: str,
-    channel_id: str,
-    config: dict[str, Any],
+    channel_type: str, channel: dict[str, Any],
 ) -> tuple[str, str]:
     if channel_type == "telegram":
-        return await _register_telegram_webhook(channel_id, config)
+        return await _register_telegram_webhook(
+            channel["id"], get_secret(channel, "bot_token"),
+        )
     raise TriggerActivationError(
         f"channel type '{channel_type}' cannot be activated; only telegram is supported"
     )
@@ -147,7 +150,11 @@ async def _unregister_watch(
         if channel_type == "telegram":
             await _delete_telegram_webhook(channel)
     except Exception as exc:
-        logger.warning("Failed to unregister %s channel watch: %s", channel_type, exc)
+        # The exception text can embed the request URL, which holds the token.
+        logger.warning(
+            "Failed to unregister %s channel watch: %s",
+            channel_type, type(exc).__name__,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -157,9 +164,8 @@ async def _unregister_watch(
 
 async def _register_telegram_webhook(
     channel_id: str,
-    config: dict[str, Any],
+    bot_token: str,
 ) -> tuple[str, str]:
-    bot_token = config.get("bot_token", "")
     if not bot_token:
         raise TriggerActivationError(
             "Telegram channel requires a bot_token (get one from @BotFather)"
@@ -174,25 +180,32 @@ async def _register_telegram_webhook(
     webhook_secret = uuid.uuid4().hex
     webhook_url = f"{WEBHOOK_BASE_URL}/webhooks/telegram/{webhook_secret}"
 
-    async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT) as client:
-        resp = await client.post(
-            f"{TELEGRAM_BOT_API}/bot{bot_token}/setWebhook",
-            json={"url": webhook_url, "secret_token": webhook_secret},
-        )
-        body = resp.json()
-        if not body.get("ok"):
-            raise TriggerActivationError(
-                f"Telegram setWebhook failed: {body.get('description', 'unknown error')}"
+    try:
+        async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT) as client:
+            resp = await client.post(
+                f"{TELEGRAM_BOT_API}/bot{bot_token}/setWebhook",
+                json={"url": webhook_url, "secret_token": webhook_secret},
             )
+            body = resp.json()
+    except httpx.HTTPError as exc:
+        # httpx puts the request URL, and so the token, in its messages.
+        raise TriggerActivationError(
+            f"Telegram setWebhook request failed: {type(exc).__name__}"
+        ) from None
+    if not body.get("ok"):
+        description = scrub(str(body.get("description", "unknown error")), bot_token)
+        raise TriggerActivationError(f"Telegram setWebhook failed: {description}")
 
     logger.info("Telegram channel webhook registered: channel=%s", channel_id)
     return webhook_secret, webhook_secret
 
 
 async def _delete_telegram_webhook(channel: dict[str, Any]) -> None:
-    bot_token = channel.get("config", {}).get("bot_token", "")
+    bot_token = get_secret(channel, "bot_token")
     if not bot_token:
-        logger.warning("No bot_token in channel config, cannot delete webhook")
+        logger.warning(
+            "No usable bot_token for channel %s, cannot delete webhook", channel["id"],
+        )
         return
 
     async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT) as client:

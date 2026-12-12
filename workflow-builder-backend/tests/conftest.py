@@ -15,6 +15,7 @@ os.environ["ENFORCE_AUTH"] = "false"
 import httpx  # noqa: E402
 import pytest  # noqa: E402
 
+from app.utils.encryption import encrypt_value  # noqa: E402
 from app.dal.database import db_manager  # noqa: E402
 from app.features.queue.redis_pool import redis_manager  # noqa: E402
 from app.main import app  # noqa: E402
@@ -49,12 +50,12 @@ async def client():
 
 @pytest.fixture
 def telegram_channel(fake_db: FakeDB) -> dict:
-    """An active shared Telegram channel whose webhook secret is ``secret1``."""
+    """An active shared Telegram channel (token ``123:abc``, stored encrypted) whose webhook secret is ``secret1``."""
     row = {
         "id": "chan-tg-1",
         "channel_type": "telegram",
         "name": "Telegram",
-        "config": {"bot_token": "123:abc"},
+        "config": {"bot_token": encrypt_value("123:abc")},
         "is_active": True,
         "event_key": "secret1",
         "user_id": None,
