@@ -6,13 +6,16 @@ Whatever it answers, every open step is carried out once: as the new plan says, 
 import random
 
 import pytest
+from pydantic import ValidationError
 from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 
 from app.features.evaluation.task_judge import TaskValidationResult
 from app.features.workflow import llm_provider, workflow_executor
 from app.graph.nodes import evaluator_node
+from app.graph.nodes.supervisor_node import factory
 from app.graph.nodes.supervisor_node.planning import build_routing_schema, revised_plan, why_unusable
+from app.graph.nodes.supervisor_node.synthesis import strip_failed_attempt_messages
 from tests.features.approvals.agent_kit import asks, call
 from tests.features.approvals.conftest import answer, flow, rows, run, team, work  # noqa: F401
 from tests.features.approvals.test_follow_up_requests import Boss, boss, judged, say, step  # noqa: F401
@@ -34,8 +37,10 @@ def asked(monkeypatch):
 
     async def ainvoke(self, messages):
         asked.append([str(m.content) for m in messages])
-        if self.plans[0] is None:  # an answer that could not be parsed
-            return {"parsed": self.plans.pop(0), "raw": AIMessage(content="")}
+        if isinstance(self.plans[0], Exception):
+            raise self.plans.pop(0)
+        if self.plans[0] is None or isinstance(self.plans[0], dict):  # an answer that could not be parsed
+            return self.plans.pop(0) or {"parsed": None, "raw": AIMessage(content="")}
         return await real(self, messages)
 
     monkeypatch.setattr(Boss, "ainvoke", ainvoke)
@@ -65,9 +70,10 @@ def of(plan, agent="Mailer") -> list[str]:  # noqa: F811
 ], ids=["reworded", "reordered", "merged", "split", "added", "renumbered"])
 async def test_the_model_says_what_becomes_of_each_open_step(plan, judged, asked, answer, mailer, caller):  # noqa: F811
     plan.workers.instead = {INVOICE: ["bad"]}
-    result = await plan.go(FIVE, answer)
+    new_work = any(not s["replaces"] for s in answer)  # for the mailer, who has completed a step: that is asked about
+    result = await plan.go(FIVE, answer, *([answer] if new_work else []))
     assert of(plan) == [LOOK, INVOICE, *mailer] and of(plan, "Caller") == caller
-    assert result["response"] == "Summary." and len(asked) == 2
+    assert result["response"] == "Summary." and len(asked) == 2 + new_work
     assert sorted(await plan.done()) == sorted([LOOK, *mailer, *caller])
     told = plan.told(caller[0])
     for task in mailer:  # the call waits for every step that replaced the invoice, and for no other one
@@ -118,6 +124,161 @@ async def test_the_model_sees_the_open_steps_and_which_one_was_rejected(plan, ju
     assert f"  Step 2 [REJECTED]. mailer: {INVOICE} (depends_on: [1])\n  Step 3. mailer: {REMIND}\n" in left
     assert 'in "replaces" of at least one step: 2, 3, 4, 5.' in left
     assert "**replaces**" in asked[0][0] and "Do not merge" not in "".join(asked[1])
+
+
+# -- a completed step does not run again -----------------------------------------------------------------------------------------
+
+THREE = [mail(1, INVOICE), mail(2, REMIND), mail(3, REPORT)]
+KEPT = [mail(2, REMIND, replaces=[2]), mail(3, REPORT, replaces=[3])]
+QUESTION = "Is it one of these completed steps? Then leave it out."
+
+
+async def test_a_completed_step_in_the_place_of_an_open_one_is_refused(plan, judged, asked):  # noqa: F811
+    """Next to the open step that it claims to replace."""
+    plan.workers.instead = {REMIND: ["bad"]}
+    answer = [mail(1, f" {INVOICE}\n", replaces=[2]), *KEPT]
+    result = await plan.go(THREE, answer, answer)
+    assert plan.tasks == [INVOICE, REMIND, REMIND, REPORT] and result["response"] == "Summary."
+    assert "These steps are completed and must not be in the plan: 1." in asked[2][-1]
+
+
+async def test_a_plan_may_hold_a_task_twice(plan, judged, asked):  # noqa: F811
+    plan.workers.instead = {REMIND: ["bad"]}
+    await plan.go(
+        [mail(1, "check the inbox"), mail(2, REMIND), mail(3, "check the inbox", [2])],
+        [mail(2, REMIND, replaces=[2]), mail(3, "check the inbox", replaces=[3])],
+    )
+    assert plan.tasks == ["check the inbox", REMIND, REMIND, "check the inbox"] and len(asked) == 2
+
+
+@pytest.mark.parametrize("still_there", [False, True])
+async def test_new_work_for_an_agent_that_has_completed_a_step_is_asked_about_once(plan, judged, asked, still_there):  # noqa: F811
+    plan.workers.instead = {REMIND: ["bad"]}
+    answer = [mail(7, EMAIL, replaces=[]), *KEPT]
+    result = await plan.go(THREE, answer, answer if still_there else KEPT)
+    assert plan.tasks == [INVOICE, REMIND, *([EMAIL] if still_there else []), REMIND, REPORT]
+    assert result["response"] == "Summary." and len(asked) == 3 and plan.boss.plans == []
+    question = asked[2][-1]
+    assert f"Step 7 is new work. {QUESTION}\n  Step 1. mailer: {INVOICE}\n" in question
+    assert "cannot be used" not in question
+
+
+async def test_new_work_for_another_agent_is_not_asked_about(plan, judged, asked):  # noqa: F811
+    plan.workers.instead = {REMIND: ["bad"]}
+    await plan.go(THREE, [phone(7, "ask for the address", replaces=[]), *KEPT])
+    assert of(plan) == [INVOICE, REMIND, REMIND, REPORT] and of(plan, "Caller") == ["ask for the address"] and len(asked) == 2
+
+
+async def test_both_things_are_asked_in_one_question(plan, judged, asked):  # noqa: F811
+    plan.workers.instead = {REMIND: ["bad"]}
+    await plan.go(THREE, [mail(7, EMAIL, replaces=[]), KEPT[0]], [mail(7, EMAIL, replaces=[]), *KEPT])
+    assert plan.tasks == [INVOICE, REMIND, EMAIL, REMIND, REPORT] and len(asked) == 3
+    assert "cannot be used" in asked[2][-1] and '"replaces": 3.' in asked[2][-1] and QUESTION in asked[2][-1]
+
+
+async def test_the_same_new_step_twice_is_refused(plan, judged, asked):  # noqa: F811
+    plan.workers.instead = {REMIND: ["bad"]}
+    answer = [mail(2, EMAIL, replaces=[2, 3]), mail(3, EMAIL, replaces=[3, 2])]
+    await plan.go(THREE, answer, answer)
+    assert plan.tasks == [INVOICE, REMIND, REMIND, REPORT]
+    assert "The same step is in the plan more than once: 2, 3." in asked[2][-1]
+
+
+# -- what a step that is kept has besides its task ----------------------------------------------------------------------------------
+
+WITH_MORE = [
+    mail(1, LOOK, expected_output="a name"), mail(2, REMIND),
+    mail(3, INVOICE, data='{"to": "ann@example.com"}', expected_output="the number", input_mode="prompt_only"),
+]
+MORE = {"data": {"to": "ann@example.com"}, "expected_output": "the number", "input_mode": "prompt_only"}
+NOTHING = {"data": {}, "expected_output": "", "input_mode": "full"}
+
+
+@pytest.mark.parametrize("step_,has", [
+    (mail(3, INVOICE, replaces=[3]), MORE),
+    (mail(3, f"{INVOICE} ", replaces=[3], data='{"to": "bob@example.com"}'), MORE | {"data": {"to": "bob@example.com"}}),
+    (mail(3, INVOICE, replaces=[3], expected_output="a date", input_mode="full"), MORE | {"expected_output": "a date", "input_mode": "full"}),
+    (mail(3, EMAIL, replaces=[3]), NOTHING),
+    (phone(3, INVOICE, replaces=[3]), NOTHING),
+])
+async def test_a_step_that_is_kept_keeps_all_of_it(plan, judged, asked, step_, has):  # noqa: F811
+    plan.workers.instead = {REMIND: ["bad"]}
+    await plan.go(WITH_MORE, [mail(2, REMIND, replaces=[2]), step_])
+    last = (await plan.values())["plan"][-1]
+    assert {field: last[field] for field in MORE} == has
+    told = next(told for _, task, told in plan.workers.given if task.strip() == step_["task"].strip())
+    assert all(value in told for value in has["data"].values()) and (has["expected_output"] in told)
+    assert ("ann@example.com" in told) == (has["data"] == MORE["data"])
+
+
+async def test_steps_that_are_merged_take_nothing_by_themselves(plan, judged):  # noqa: F811
+    plan.workers.instead = {INVOICE: ["bad"]}
+    await plan.go([WITH_MORE[2] | {"step_number": 1}, mail(2, REMIND)], [mail(1, INVOICE, replaces=[1, 2])])
+    assert plan.tasks == [INVOICE, INVOICE]
+    assert "ann@example.com" not in plan.workers.given[-1][2]
+
+
+async def test_the_model_sees_all_of_an_open_step(plan, judged, asked):  # noqa: F811
+    plan.workers.instead = {REMIND: ["bad"]}
+    await plan.go(WITH_MORE, KEPT)
+    done, _, left = asked[1][-1].partition("Open steps:\n")
+    assert "a name" not in done
+    assert f"""  Step 3. mailer: {INVOICE}
+      data: {{"to": "ann@example.com"}}
+      expected_output: the number
+      input_mode: prompt_only
+
+""" in left and left.count("data: ") == left.count("input_mode: ") == 1
+    assert "copy its data, expected_output and input_mode" in left
+
+
+# -- the second question ------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("as_read", [True, False])
+async def test_the_second_question_holds_the_last_answer_and_what_was_wrong(plan, judged, asked, as_read):  # noqa: F811
+    schema, given = build_routing_schema(["mailer"]), {"analysis": "", "plan": [step(2, EMAIL, agent="postman", replaces=None)]}
+    with pytest.raises(ValidationError) as wrong:
+        schema.model_validate(given)
+    raw = asks(call("PlanDecision", "c1", **given)) if as_read else AIMessage(content="", invalid_tool_calls=[
+        {"name": "PlanDecision", "id": "c1", "args": '{"agent_name": "postman"', "error": None, "type": "invalid_tool_call"},
+    ])
+    unread = {"parsed": None, "raw": raw, "parsing_error": wrong.value}
+    plan.workers.instead = {REMIND: ["bad"]}
+    await plan.go(THREE, unread, KEPT[:1])
+    question = asked[2][-1]
+    assert "plan.0.agent_name" in question and "plan.0.replaces" in question
+    assert '"agent_name": "postman"' in question.replace("\\", "")
+    assert plan.tasks == [INVOICE, REMIND, REMIND, REPORT]
+
+
+async def test_so_it_does_when_the_answer_could_be_read(plan, judged, asked):  # noqa: F811
+    plan.workers.instead = {REMIND: ["bad"]}
+    await plan.go(THREE, KEPT[:1], KEPT)
+    assert f'"task":"{REMIND}"' in asked[2][-1]
+
+
+@pytest.mark.parametrize("error,calls", [(RuntimeError("x"), 2), (RuntimeError("503 service unavailable"), 4)])
+@pytest.mark.parametrize("first", [KEPT[:1], [mail(7, EMAIL, replaces=[]), *KEPT]], ids=["unusable", "asked about new work"])
+async def test_the_open_steps_stay_when_the_second_question_fails(plan, judged, asked, monkeypatch, error, calls, first):  # noqa: F811
+    monkeypatch.setattr(factory, "_ROUTING_BASE_DELAY", 0)
+    plan.workers.instead = {REMIND: ["bad"]}
+    result = await plan.go(THREE, first, *[error] * calls)
+    assert plan.tasks == [INVOICE, REMIND, REMIND, REPORT] and result["response"] == "Summary."
+    assert len(asked) == 2 + calls and plan.boss.plans == []
+
+
+async def test_without_any_answer_the_request_is_not_planned(plan, judged, asked):  # noqa: F811
+    plan.workers.instead = {REMIND: ["bad"]}
+    result = await plan.go(THREE, RuntimeError("x"), RuntimeError("x"))
+    assert plan.tasks == [INVOICE, REMIND] and "Not carried out: " in result["response"]
+
+
+async def test_the_note_of_a_plan_that_stays_is_dropped_like_any_other(plan, judged, asked):  # noqa: F811
+    plan.workers.instead = {REMIND: ["bad"]}
+    await plan.go(THREE, KEPT[:1], KEPT[:1])
+    messages = (await plan.values())["messages"]
+    assert sum("[Plan" in str(m.content) for m in messages) == 2
+    assert not [m for m in strip_failed_attempt_messages(messages) if "[Plan" in str(m.content)]
 
 
 # The rows of the review: a new step was taken for the wrong open one, as their words are much alike.
@@ -255,7 +416,7 @@ def test_any_new_plan_replaces_each_open_step_by_the_steps_that_name_it():
 
 
 async def test_any_answer_on_the_real_graph_carries_out_each_open_step_once(plan, judged):  # noqa: F811
-    dice, kept = random.Random(7), 0
+    dice, kept, asked_about = random.Random(7), 0, 0
     for round_ in range(60):
         steps = any_plan(dice)
         bad = dice.choice(steps)["task"]
@@ -280,8 +441,12 @@ async def test_any_answer_on_the_real_graph_carries_out_each_open_step_once(plan
             patch.setattr(Boss, "ainvoke", Dice.ainvoke)
             result = await say(f"request {round_}")
         ran = plan.tasks
-        usable = next((a for a, left in made if can_be_used(a, set(left))), None)
-        assert 1 <= len(made) <= 2 and (len(made) == 1) == can_be_used(made[0][0], set(made[0][1]))
+        first, left = made[0]
+        done = {s["agent_name"] for s in steps if s["step_number"] not in left}
+        clear = can_be_used(first, set(left)) and not any(s["agent_name"] in done for s in first if not s["replaces"])
+        asked_about += can_be_used(first, set(left)) and not clear
+        assert len(made) == (1 if clear else 2)
+        usable = made[-1][0] if can_be_used(made[-1][0], set(left)) else None
         once = {s["task"] for s in usable} if usable else set()
         kept += usable is None
         for s in steps:
@@ -293,7 +458,7 @@ async def test_any_answer_on_the_real_graph_carries_out_each_open_step_once(plan
                 assert ran.count(s["task"]) == 1
         assert sorted(t for t in ran if t.startswith("new")) == sorted(once)
         assert result["response"] == "Summary."
-    assert 5 < kept < 55
+    assert 5 < kept < 55 and asked_about > 2
 
 
 # -- the models -----------------------------------------------------------------------------------------------------------------

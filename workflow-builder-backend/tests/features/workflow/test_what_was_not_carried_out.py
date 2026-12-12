@@ -144,6 +144,8 @@ async def test_a_task_is_shortened_and_stays_one_line_of_plain_text(plan, judged
 @pytest.mark.parametrize("task,line", [
     ("x" * 130 + " https://example.com/a/long/address then", "x" * 130 + " ..."),
     ("x" * 130 + " [the report](https://example.com/a) then", "x" * 130 + " ..."),
+    ("x" * 130 + " HTTPS://example.com/a/long/address then", "x" * 130 + " ..."),
+    ("x" * 105 + " [the report](https://example.com/a_(b)/long) then", "x" * 105 + " ..."),
     ("https://example.com/a " + "x" * 200, "https://example.com/a " + "x" * 125 + "..."),
     ("https://example.com/" + "a" * 200, "..."),
     ("x" * 110 + " https://example.com/a/long/addr", "x" * 110 + " https://example.com/a/long/addr"),

@@ -1,9 +1,11 @@
 """Structured planning schema and plan-step normalisation."""
 
+import json
+from collections import Counter
 from enum import Enum
 from typing import Any, List, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from app.graph.nodes.node_utils import normalize_node_name, parse_json_field
 from app.utils.logger import get_logger
@@ -12,6 +14,7 @@ logger = get_logger(__name__)
 
 INPUT_MODES: set[str] = {"full", "scoped", "prompt_only"}
 _DEFAULT_INPUT_MODE = "full"
+_KEPT_FIELDS = ("data", "expected_output", "input_mode")  # what a step has besides its agent, task and place
 
 
 NO_STEPS = "planned:0_steps"  # the action of a supervisor that leaves the request to the writer
@@ -188,15 +191,67 @@ def why_unusable(raw_steps: list, plan: list[dict[str, Any]], completed: set[int
     steps = [plan_step_to_dict(s) for s in raw_steps]
     open_numbers = {i for i in range(1, len(plan) + 1) if i - 1 not in completed}
     named = {n for s in steps for n in s.get("replaces") or []}
-    added = {_same(s) for s in steps if not s.get("replaces")}
+    seen = [(*_same(s), frozenset(s.get("replaces") or [])) for s in steps]
+    times = Counter(seen)
+
+    def runs_again(old: dict[str, Any]) -> bool:
+        """Whether a step is this completed one, and not an open one with the same task."""
+        return any(
+            (agent, task) == _same(old) and task not in {_same(plan[n - 1])[1] for n in replaces & open_numbers}
+            for agent, task, replaces in seen
+        )
+
     reasons = (
         ('No step has these open steps in "replaces"', open_numbers - named),
         ('These numbers in "replaces" are no open steps', named - open_numbers),
         ("These steps are completed and must not be in the plan", {
-            i for i, s in enumerate(plan, 1) if i not in open_numbers and _same(s) in added
+            i for i, s in enumerate(plan, 1) if i not in open_numbers and runs_again(s)
+        }),
+        ("The same step is in the plan more than once", {
+            s.get("step_number", 0) for s, key in zip(steps, seen) if times[key] > 1
         }),
     )
     return " ".join(f"{text}: {', '.join(map(str, sorted(numbers)))}." for text, numbers in reasons if numbers)
+
+
+def ask_about_new_work(raw_steps: list, plan: list[dict[str, Any]], completed: set[int]) -> str:
+    """The question whether new work for an agent is a step that it has completed, in other words. Empty without one."""
+    questions = []
+    for step in map(plan_step_to_dict, raw_steps):
+        done = [
+            f"  Step {i}. {s.get('agent_name', '?')}: {s.get('task', '?')}\n"
+            for i, s in enumerate(plan, 1) if i - 1 in completed and _same(s)[0] == _same(step)[0]
+        ]
+        if done and not step.get("replaces"):
+            questions.append(
+                f"Step {step.get('step_number', '?')} is new work. Is it one of these completed steps? Then leave it out.\n"
+                f"{''.join(done)}"
+            )
+    return "".join(questions)
+
+
+def last_answer(result: dict[str, Any]) -> str:
+    """What the model answered and which fields of it were wrong, for the model. It may hold private data: not for a log."""
+    answer, raw, wrong = result.get("parsed"), result.get("raw"), result.get("parsing_error")
+    if answer is not None:
+        said = answer.model_dump_json()
+    else:
+        calls = [*getattr(raw, "tool_calls", []), *getattr(raw, "invalid_tool_calls", [])]
+        said = json.dumps([c["args"] for c in calls], ensure_ascii=False) if calls else str(getattr(raw, "content", ""))
+    errors = wrong.errors() if isinstance(wrong, ValidationError) else []
+    fields = "".join(f"Wrong in it: {'.'.join(map(str, e['loc']))}: {e['msg']}\n" for e in errors)
+    return f"{fields}Your last answer was:\n{said}\n"
+
+
+def details(step: dict[str, Any]) -> str:
+    """The lines with what a step has besides its agent and task, where that is set."""
+    data, mode = step.get("data"), _resolve_input_mode(step)
+    shown = {
+        "data": data if isinstance(data, str) or not data else json.dumps(data, ensure_ascii=False),
+        "expected_output": step.get("expected_output"),
+        "input_mode": mode if mode != _DEFAULT_INPUT_MODE else "",
+    }
+    return "".join(f"\n      {field}: {value}" for field, value in shown.items() if value)
 
 
 def _same(step: dict[str, Any]) -> tuple[str, str]:
@@ -220,6 +275,16 @@ def revised_plan(
     old = {n: {**plan_step_to_dict(s), "step_number": n} for n, s in enumerate(plan, 1)}
     done = _placed([old[n] for n in done_numbers])
     new = _read_steps(raw_steps, name_lookup)
+    for raw, step in zip(raw_steps, new):
+        replaced = set(step.get("replaces") or [])
+        before = old[min(replaced)] if len(replaced) == 1 else None
+        if before and _same(before) == _same(step):
+            # The mode has a default, so only what the LLM has set shows whether it chose one.
+            chosen = raw if isinstance(raw, dict) else raw.model_fields_set
+            step.update({
+                field: before[field] for field in _KEPT_FIELDS
+                if before.get(field) and (not step.get(field) or field not in chosen)
+            })
 
     # From here on a step is its index in ``steps``.
     steps = [*done, *new]

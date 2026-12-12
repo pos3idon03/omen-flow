@@ -31,7 +31,10 @@ from app.utils.logger import get_logger
 
 from .planning import (
     NO_STEPS,
+    ask_about_new_work,
     build_routing_schema,
+    details,
+    last_answer,
     normalize_plan_steps,
     plan_step_to_dict,
     revised_plan,
@@ -241,6 +244,7 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
                     f"  Step {i + 1}{' [REJECTED]' if s.get('rejection') and not done else ''}. "
                     f"{s.get('agent_name', '?')}: {s.get('task', '?')}"
                     f"{' (depends_on: ' + str(s['depends_on']) + ')' if s.get('depends_on') else ''}"
+                    f"{'' if done else details(s)}"
                     for i, s in enumerate(existing_plan) if (i in completed_step_indices) is done
                 ) or "  (none)"
 
@@ -261,6 +265,7 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
                 f"  - a step that is new work: []\n"
                 f"Each of these numbers must be in \"replaces\" of at least one step: {open_numbers}. "
                 f"No other number may be. Otherwise the plan cannot be used.\n"
+                f"For an open step that you keep, also copy its data, expected_output and input_mode, where it has them.\n"
                 f"You MUST produce a plan. Do NOT ask clarification questions during replan."
             )
             messages.append(HumanMessage(content=replan_msg))
@@ -274,7 +279,7 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
 
         _transient_failures = 0
         _parse_failures = 0
-        _unusable = 0
+        _asked_again = False  # a new plan is asked about once, whatever the reason
         keep_open = False
         _active_structured_llm = structured_llm
         _fallback_idx = -1
@@ -283,19 +288,20 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
                 structured_result = await _active_structured_llm.ainvoke(messages)
                 decision = structured_result["parsed"]
                 decision_raw_msg = structured_result.get("raw")
-                problem = is_replan and why_unusable(
-                    decision.plan if decision else [], existing_plan, completed_step_indices,
-                )
-                if problem:
-                    _unusable += 1
-                    if _unusable < 2:
-                        logger.warning("Supervisor '%s': the new plan cannot be used, asking once more", node_name)
+                if is_replan:
+                    known = (decision.plan if decision else [], existing_plan, completed_step_indices)
+                    problem = why_unusable(*known)
+                    doubt = ask_about_new_work(*known)
+                    if (problem or doubt) and not _asked_again:
+                        _asked_again = True
+                        logger.warning("Supervisor '%s': the new plan is not clear, asking once more", node_name)
+                        refused = f"Your last answer cannot be used. {problem}\n" if problem else ""
                         messages = [*messages, HumanMessage(content=(
-                            f"[REPLAN REQUIRED] Your last answer cannot be used. {problem} "
+                            f"[REPLAN REQUIRED] {refused}{doubt}{last_answer(structured_result)}"
                             f"Give the whole plan for the open steps again."
                         ))]
                         continue
-                    keep_open = True  # no part of this answer is used: what it leaves out or repeats is not known
+                    keep_open = bool(problem)  # no part of it is used: what it leaves out or repeats is not known
                 break
             except Exception as e:
                 if is_transient_llm_error(e):
@@ -411,7 +417,8 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
                 )
                 break
 
-        if _routing_failed:
+        keep_open = keep_open or (_routing_failed and _asked_again)
+        if _routing_failed and not keep_open:
             await _log_supervisor_event(state, "supervisor_routed")
             return _finish(
                 state, my_count,
@@ -426,7 +433,7 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
             new_completed = [i for i in range(len(full_plan)) if i in completed_step_indices]
             new_step_index = next((i for i in range(len(full_plan)) if i not in completed_step_indices), len(full_plan))
             logger.warning(
-                "Supervisor '%s': no usable plan in two answers, %d open step(s) stay as they were",
+                "Supervisor '%s': no usable plan after asking once more, %d open step(s) stay as they were",
                 node_name, len(full_plan) - len(new_completed),
             )
             plan_summary = "\n".join(
@@ -446,7 +453,7 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
                 "actions": [f"{node_name}:planned:{len(full_plan)}_steps(replan_forced)"],
                 "invocations": {graph_name: my_count + 1},
                 "current_turn": my_count + 1,
-                "messages": [note(f"[Plan — retry]\n{plan_summary}", agent=node_name)],
+                "messages": [note(f"[Plan]\n{plan_summary}", agent=node_name)],
             }
         elif decision is not None and decision.plan:
             if is_replan:
