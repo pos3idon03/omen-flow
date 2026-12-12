@@ -1,4 +1,4 @@
-export type ChannelType = 'telegram' | 'gmail' | 'outlook' | 'whatsapp' | 'google_calendar';
+export type ChannelType = 'telegram';
 
 export interface TriggerChannel {
   id: string;
@@ -7,8 +7,6 @@ export interface TriggerChannel {
   config: Record<string, unknown>;
   llm_config_id: string | null;
   is_active: boolean;
-  event_key: string | null;
-  watch_expiration: string | null;
   created_at: string;
   updated_at: string | null;
 }

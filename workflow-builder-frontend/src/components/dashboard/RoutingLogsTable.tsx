@@ -1,18 +1,14 @@
 import { useEffect, useState } from 'react';
 import { useChannelStore } from '../../stores/channelStore';
-import { Mail, Inbox, Send, Loader2 } from 'lucide-react';
+import { Send, Loader2 } from 'lucide-react';
 import type { RoutingLog } from '../../types/channel';
 import Modal from '../shared/Modal';
 
 const CHANNEL_ICONS: Record<string, React.ReactNode> = {
-  gmail: <Mail size={12} />,
-  outlook: <Inbox size={12} />,
   telegram: <Send size={12} />,
 };
 
 const CHANNEL_ICONS_LG: Record<string, React.ReactNode> = {
-  gmail: <Mail size={16} />,
-  outlook: <Inbox size={16} />,
   telegram: <Send size={16} />,
 };
 

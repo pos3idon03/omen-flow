@@ -18,10 +18,6 @@ import { useUIStore } from '../stores/uiStore';
 import { useChannelStore } from '../stores/channelStore';
 
 vi.mock('../api/tools', () => ({
-  nangoAuthStart: vi.fn(),
-  nangoSaveConnection: vi.fn(),
-  nangoAuthStatus: vi.fn().mockResolvedValue([]),
-  nangoAuthDisconnect: vi.fn(),
   runToolPlayground: vi.fn(),
 }));
 
@@ -104,8 +100,8 @@ describe('ToolsPage search filtering', () => {
     vi.clearAllMocks();
     useToolStore.setState({
       tools: [
-        { id: '1', name: 'nango_gmail_toolkit', description: 'Email tool', instructions: '', source_tool: 'nango_gmail_toolkit', url: '', transport: 'http', has_api_key: false, tool_type: 'mcp', is_builtin: true, auth_method: 'api_key_query' },
-        { id: '2', name: 'tavily_search', description: 'Web search', instructions: '', source_tool: 'tavily_search', url: '', transport: 'http', has_api_key: false, tool_type: 'langchain', is_builtin: true, auth_method: 'api_key_query' },
+        { id: '1', name: 'excel_toolkit', description: 'Spreadsheet tool', instructions: '', source_tool: 'excel_toolkit', url: '', transport: 'http', has_api_key: false, tool_type: 'mcp', is_builtin: true, auth_method: 'api_key_query' },
+        { id: '2', name: 'searxng_search', description: 'Web search', instructions: '', source_tool: 'searxng_search', url: '', transport: 'http', has_api_key: false, tool_type: 'langchain', is_builtin: true, auth_method: 'api_key_query' },
         { id: '3', name: 'my_custom_tool', description: 'Custom integration', instructions: '', source_tool: 'my_custom_tool', url: 'http://example.com', transport: 'http', has_api_key: false, tool_type: 'mcp', is_builtin: false, auth_method: 'bearer' },
       ],
       loading: false,
@@ -123,9 +119,9 @@ describe('ToolsPage search filtering', () => {
     const user = userEvent.setup();
     wrap(<ToolsPage />, '/tools');
 
-    await user.type(screen.getByPlaceholderText('Search tools...'), 'nango_gmail');
+    await user.type(screen.getByPlaceholderText('Search tools...'), 'excel');
 
-    expect(screen.getByTestId('category-email')).toBeInTheDocument();
+    expect(screen.getByTestId('category-office')).toBeInTheDocument();
     expect(screen.queryByTestId('category-search')).not.toBeInTheDocument();
     expect(screen.queryByTestId('category-custom')).not.toBeInTheDocument();
   });
@@ -137,7 +133,7 @@ describe('ToolsPage search filtering', () => {
     await user.type(screen.getByPlaceholderText('Search tools...'), 'Web search');
 
     expect(screen.getByTestId('category-search')).toBeInTheDocument();
-    expect(screen.queryByTestId('category-email')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('category-office')).not.toBeInTheDocument();
   });
 
   it('hides categories with no matching tools', async () => {
@@ -147,7 +143,7 @@ describe('ToolsPage search filtering', () => {
     await user.type(screen.getByPlaceholderText('Search tools...'), 'custom');
 
     expect(screen.getByTestId('category-custom')).toBeInTheDocument();
-    expect(screen.queryByTestId('category-email')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('category-office')).not.toBeInTheDocument();
     expect(screen.queryByTestId('category-search')).not.toBeInTheDocument();
   });
 });

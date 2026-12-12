@@ -102,7 +102,7 @@ const TOOLS: ToolResponse[] = [
     name: 'GitHub',
     description: 'GitHub integration',
     instructions: '',
-    source_tool: 'nango_github_toolkit',
+    source_tool: 'github_mcp',
     url: '',
     transport: 'http',
     has_api_key: true,

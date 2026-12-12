@@ -25,18 +25,14 @@ import { usePromptStore } from '../../stores/promptStore';
 import { useTemplateStore } from '../../stores/templateStore';
 import { useRAGStore } from '../../stores/ragStore';
 import { useUIStore } from '../../stores/uiStore';
-import { useToolAuthStatus } from '../../hooks/useToolAuthStatus';
 import type { PIIGuardConfig, PIIStrategy, PIITypeKey } from '../../types/workflow';
 import {
-  Cpu, Wrench, Settings2, BookOpen, Shield, AlertTriangle,
+  Cpu, Wrench, BookOpen, Shield, AlertTriangle,
   Plus, Trash2, Users, FileSpreadsheet, ChevronDown, Save, Database, X,
 } from 'lucide-react';
-import { TOOL_CATEGORIES, ALL_CATEGORIZED_TOOLS } from '../../types/tool';
+import { TOOL_CATEGORIES, ALL_CATEGORIZED_TOOLS, LIBRARY_SOURCES, isToolAuthorized } from '../../types/tool';
 import type { ToolResponse } from '../../types/tool';
 import BrandIcon from '../shared/BrandIcon';
-
-const TOOLS_WITH_CONFIG = new Set(['nango_telegram_toolkit', 'nango_outlook_toolkit']);
-const LIBRARY_SOURCES = new Set(['google_search', 'google_maps', 'url_context', 'code_execution']);
 
 interface AgentConfigTabsProps {
   name: string;
@@ -152,7 +148,6 @@ export default function AgentConfigTabs({
   const createPromptInLibrary = usePromptStore((s) => s.createPrompt);
   const updatePromptInLibrary = usePromptStore((s) => s.updatePrompt);
   const addToast = useUIStore((s) => s.addToast);
-  const { isToolAuthorized } = useToolAuthStatus();
 
   const [tab, setTab] = useState<TabKey>('general');
   const [llmModalOpen, setLlmModalOpen] = useState(false);
@@ -244,14 +239,6 @@ export default function AgentConfigTabs({
     }
 
     onSave();
-  };
-
-  const updateToolConfig = (toolId: string, field: keyof ToolInstanceConfig, value: unknown) => {
-    const prev = (config.tool_configs as Record<string, ToolInstanceConfig>) || {};
-    onConfigChange({
-      ...config,
-      tool_configs: { ...prev, [toolId]: { ...prev[toolId], [field]: value } },
-    });
   };
 
   const toggleSkillSection = (key: string) => {
@@ -509,8 +496,6 @@ export default function AgentConfigTabs({
                               const skills = (config.skills as string[]) || [];
                               const checked = skills.includes(tool.id);
                               const toolConfigs = (config.tool_configs as Record<string, ToolInstanceConfig>) || {};
-                              const toolCfg = toolConfigs[tool.id] || {};
-                              const hasPerToolConfig = TOOLS_WITH_CONFIG.has(tool.source_tool);
                               const isLibrary = LIBRARY_SOURCES.has(tool.source_tool);
                               const approvalConfigs = (config.skill_approval_configs as Record<string, SkillApprovalConfig>) || {};
                               const hasGuard = approvalConfigs[tool.id]?.enabled;
@@ -565,34 +550,7 @@ export default function AgentConfigTabs({
                                         <Shield size={13} />
                                       </button>
                                     )}
-                                    {checked && hasPerToolConfig && (
-                                      <Settings2 size={13} className="text-spotify-silver shrink-0" />
-                                    )}
                                   </label>
-                                  {checked && hasPerToolConfig && (
-                                    <div className="mx-4 mb-2 p-3 rounded-lg bg-spotify-gray/40 space-y-3">
-                                      {tool.source_tool === 'nango_telegram_toolkit' && (
-                                        <Input
-                                          label="Telegram Recipients (chat ID or @username)"
-                                          placeholder="@my_bot, +1234567890, chat_id"
-                                          value={(toolCfg.recipients || []).join(', ')}
-                                          onChange={(e) =>
-                                            updateToolConfig(tool.id, 'recipients', e.target.value.split(',').map((s) => s.trim()).filter(Boolean))
-                                          }
-                                        />
-                                      )}
-                                      {tool.source_tool === 'nango_outlook_toolkit' && (
-                                        <Input
-                                          label="Recipients (comma-separated emails)"
-                                          placeholder="user@example.com, other@example.com"
-                                          value={(toolCfg.recipients || []).join(', ')}
-                                          onChange={(e) =>
-                                            updateToolConfig(tool.id, 'recipients', e.target.value.split(',').map((s) => s.trim()).filter(Boolean))
-                                          }
-                                        />
-                                      )}
-                                    </div>
-                                  )}
                                 </div>
                               );
                             })}

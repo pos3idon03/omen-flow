@@ -5,10 +5,6 @@ import type {
   CreateToolRequest,
   UpdateToolRequest,
   TestToolResponse,
-  NangoAuthStartResponse,
-  NangoAuthVerifyResponse,
-  NangoSaveConnectionResponse,
-  NangoAuthStatusItem,
   ListMcpToolsResponse,
   ToolSchemaResponse,
   InvokeMcpToolResponse,
@@ -48,46 +44,6 @@ export async function testToolConnection(
   const body = apiKey ? { api_key: apiKey } : {};
   const { data } = await apiClient.post(`/tools/${id}/test`, body);
   return data;
-}
-
-export async function nangoAuthStart(
-  sourceTool: string,
-): Promise<NangoAuthStartResponse> {
-  const { data } = await apiClient.post('/tools/nango/auth/start', {
-    source_tool: sourceTool,
-  });
-  return data;
-}
-
-export async function nangoAuthVerify(
-  sourceTool: string,
-): Promise<NangoAuthVerifyResponse> {
-  const { data } = await apiClient.post('/tools/nango/auth/verify', {
-    source_tool: sourceTool,
-  });
-  return data;
-}
-
-export async function nangoSaveConnection(
-  sourceTool: string,
-  connectionId: string,
-): Promise<NangoSaveConnectionResponse> {
-  const { data } = await apiClient.post('/tools/nango/auth/save-connection', {
-    source_tool: sourceTool,
-    connection_id: connectionId,
-  });
-  return data;
-}
-
-export async function nangoAuthStatus(): Promise<NangoAuthStatusItem[]> {
-  const { data } = await apiClient.get('/tools/nango/auth/status');
-  return data;
-}
-
-export async function nangoAuthDisconnect(
-  sourceTool: string,
-): Promise<void> {
-  await apiClient.delete(`/tools/nango/auth/${encodeURIComponent(sourceTool)}`);
 }
 
 export async function listMcpTools(

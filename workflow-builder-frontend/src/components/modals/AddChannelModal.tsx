@@ -5,7 +5,6 @@ import Select from '../shared/Select';
 import Button from '../shared/Button';
 import { useChannelStore } from '../../stores/channelStore';
 import { useLLMStore } from '../../stores/llmStore';
-import { useToolStore } from '../../stores/toolStore';
 import { useUIStore } from '../../stores/uiStore';
 import type { TriggerChannel, ChannelType } from '../../types/channel';
 
@@ -17,10 +16,6 @@ interface AddChannelModalProps {
 
 const CHANNEL_TYPE_OPTIONS = [
   { value: 'telegram', label: 'Telegram Bot' },
-  { value: 'gmail', label: 'Gmail' },
-  { value: 'outlook', label: 'Outlook' },
-  { value: 'whatsapp', label: 'WhatsApp Business' },
-  { value: 'google_calendar', label: 'Google Calendar' },
 ];
 
 export default function AddChannelModal({
@@ -32,14 +27,11 @@ export default function AddChannelModal({
   const updateChannel = useChannelStore((s) => s.updateChannel);
   const llmConfigs = useLLMStore((s) => s.configs);
   const fetchLLMConfigs = useLLMStore((s) => s.fetchConfigs);
-  const tools = useToolStore((s) => s.tools);
-  const fetchTools = useToolStore((s) => s.fetchTools);
   const addToast = useUIStore((s) => s.addToast);
 
   const [channelType, setChannelType] = useState<ChannelType>('telegram');
   const [name, setName] = useState('');
   const [botToken, setBotToken] = useState('');
-  const [toolId, setToolId] = useState('');
   const [llmConfigId, setLlmConfigId] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -48,22 +40,19 @@ export default function AddChannelModal({
   useEffect(() => {
     if (!open) return;
     fetchLLMConfigs();
-    fetchTools();
 
     if (existingChannel) {
       setChannelType(existingChannel.channel_type);
       setName(existingChannel.name);
       setBotToken(String(existingChannel.config.bot_token || ''));
-      setToolId(String(existingChannel.config.tool_id || ''));
       setLlmConfigId(existingChannel.llm_config_id || '');
     } else {
       setChannelType('telegram');
       setName('');
       setBotToken('');
-      setToolId('');
       setLlmConfigId('');
     }
-  }, [open, existingChannel, fetchLLMConfigs, fetchTools]);
+  }, [open, existingChannel, fetchLLMConfigs]);
 
   const handleSave = async () => {
     if (!name.trim()) return;
@@ -72,8 +61,6 @@ export default function AddChannelModal({
       const config: Record<string, unknown> = {};
       if (channelType === 'telegram') {
         config.bot_token = botToken;
-      } else {
-        if (toolId) config.tool_id = toolId;
       }
 
       if (isEdit && existingChannel) {
@@ -99,18 +86,6 @@ export default function AddChannelModal({
       setSaving(false);
     }
   };
-
-  const SOURCE_TOOL_MAP: Record<string, string> = {
-    gmail: 'nango_gmail_toolkit',
-    outlook: 'nango_outlook_toolkit',
-    whatsapp: 'nango_whatsapp_toolkit',
-    google_calendar: 'nango_google_calendar_toolkit',
-  };
-
-  const oauthTools = tools.filter((t) => {
-    const expected = SOURCE_TOOL_MAP[channelType];
-    return expected ? t.source_tool === expected : false;
-  });
 
   return (
     <Modal
@@ -139,7 +114,7 @@ export default function AddChannelModal({
 
         <Input
           label="Name"
-          placeholder="e.g. Support Bot, Sales Email"
+          placeholder="e.g. Support Bot"
           value={name}
           onChange={(e) => setName(e.target.value)}
         />
@@ -151,18 +126,6 @@ export default function AddChannelModal({
             placeholder="123456:ABC-DEF1234ghIkl-zyx57W2v..."
             value={botToken}
             onChange={(e) => setBotToken(e.target.value)}
-          />
-        )}
-
-        {SOURCE_TOOL_MAP[channelType] && (
-          <Select
-            label="OAuth Tool (credentials)"
-            value={toolId}
-            onChange={(e) => setToolId(e.target.value)}
-            options={[
-              { value: '', label: 'Select a tool...' },
-              ...oauthTools.map((t) => ({ value: t.id, label: t.name })),
-            ]}
           />
         )}
 

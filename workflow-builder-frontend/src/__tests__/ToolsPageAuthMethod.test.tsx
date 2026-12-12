@@ -164,7 +164,7 @@ describe('ToolsPage – Auth Method', () => {
     expect(screen.getByText('Bearer')).toBeInTheDocument();
   });
 
-  it('shows None auth badge after selecting the Custom category', async () => {
+  it('shows No Auth badge after selecting the Custom category', async () => {
     useToolStore.setState({
       tools: [makeCustomTool({ auth_method: 'none', has_api_key: false })],
     });
@@ -173,7 +173,7 @@ describe('ToolsPage – Auth Method', () => {
 
     await user.click(screen.getByTestId('category-custom'));
 
-    const noneElements = screen.getAllByText('None');
+    const noneElements = screen.getAllByText('No Auth');
     expect(noneElements.length).toBeGreaterThanOrEqual(1);
   });
 

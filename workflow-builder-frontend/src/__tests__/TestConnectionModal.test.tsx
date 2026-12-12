@@ -8,19 +8,15 @@ import { useUIStore } from '../stores/uiStore';
 import type { ToolResponse } from '../types/tool';
 
 vi.mock('../api/tools', () => ({
-  nangoAuthStart: vi.fn(),
-  nangoSaveConnection: vi.fn(),
-  nangoAuthStatus: vi.fn().mockResolvedValue([]),
-  nangoAuthDisconnect: vi.fn(),
   runToolPlayground: vi.fn(),
 }));
 
 const makeTool = (overrides: Partial<ToolResponse> = {}): ToolResponse => ({
   id: 'tool-1',
-  name: 'nango_gmail_toolkit',
-  description: 'Gmail integration',
+  name: 'excel_toolkit',
+  description: 'Spreadsheets',
   instructions: '',
-  source_tool: 'nango_gmail_toolkit',
+  source_tool: 'excel_toolkit',
   url: '',
   transport: 'http',
   has_api_key: true,
@@ -159,7 +155,7 @@ describe('TestConnectionModal', () => {
   it('shows error message when test fails', async () => {
     mockTestConnection.mockResolvedValue({
       success: false,
-      message: 'No Nango Slack connection found. Please authorize first.',
+      message: 'MCP connection failed: timed out',
       details: {},
     });
 
@@ -177,7 +173,7 @@ describe('TestConnectionModal', () => {
     await user.click(modalTestButtons[0]);
 
     await waitFor(() => {
-      expect(screen.getByText('No Nango Slack connection found. Please authorize first.')).toBeInTheDocument();
+      expect(screen.getByText('MCP connection failed: timed out')).toBeInTheDocument();
     });
   });
 
@@ -284,6 +280,7 @@ describe('TestConnectionModal', () => {
     await waitFor(() => {
       expect(mockUpdateTool).toHaveBeenCalledWith('tool-1', {
         instructions: expectedInstructions,
+        change_summary: 'Auto-updated from MCP connection test',
       });
       expect(mockAddToast).toHaveBeenCalledWith('Instructions updated', 'success');
     });

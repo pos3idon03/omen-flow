@@ -105,12 +105,6 @@ export default function NodeConfigPanel({ onEditNode }: NodeConfigPanelProps) {
                 {config?.is_active ? 'Active' : 'Inactive'}
               </span>
             </div>
-            {config?.tool_id && (
-              <div>
-                <p className="text-xs text-spotify-lightgray uppercase tracking-wider mb-1">Tool ID</p>
-                <p className="text-[10px] text-spotify-silver font-mono truncate">{String(config.tool_id)}</p>
-              </div>
-            )}
           </>
         )}
 

@@ -173,21 +173,17 @@ export const NODE_TYPE_DESCRIPTIONS: Record<NodeType, string> = {
   transformer: 'Data format transformation (JSON, list, Markdown)',
   start: 'Workflow entry point (LangGraph START)',
   end: 'Workflow terminal point (LangGraph END)',
-  trigger: 'External event trigger (Chat, Gmail, Outlook, Telegram)',
+  trigger: 'External event trigger (Chat, Telegram)',
   rag: 'GraphRAG knowledge retrieval node',
   document_ingestion: 'Pre-process documents once for multi-agent retrieval',
 };
 
 export const TRIGGER_SERVICE_LABELS: Record<string, string> = {
   chat: 'Chat',
-  gmail: 'Gmail',
-  outlook: 'Outlook',
   telegram: 'Telegram',
 };
 
 export const TRIGGER_SERVICE_DESCRIPTIONS: Record<string, string> = {
   chat: 'Eligible for in-app chat routing (workflows liaison)',
-  gmail: 'Trigger on new Gmail emails',
-  outlook: 'Trigger on new Outlook emails',
   telegram: 'Trigger on new Telegram messages',
 };

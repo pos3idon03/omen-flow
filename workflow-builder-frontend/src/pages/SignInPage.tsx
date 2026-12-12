@@ -5,6 +5,7 @@ import { useAuthStore } from '../stores/authStore';
 import Button from '../components/shared/Button';
 import Input from '../components/shared/Input';
 import AuthLayout from '../components/auth/AuthLayout';
+import { isSignupOpen } from '../utils/runtimeConfig';
 import { sanitizeRedirectPath } from '../utils/sanitizeRedirect';
 
 export default function SignInPage() {
@@ -134,12 +135,14 @@ export default function SignInPage() {
           Forgot password?
         </Link>
       </div>
-      <p className="mt-4 text-center text-sm text-spotify-silver">
-        No account?{' '}
-        <Link to="/signup" className="text-spotify-green hover:underline">
-          Sign up
-        </Link>
-      </p>
+      {isSignupOpen() && (
+        <p className="mt-4 text-center text-sm text-spotify-silver">
+          No account?{' '}
+          <Link to="/signup" className="text-spotify-green hover:underline">
+            Sign up
+          </Link>
+        </p>
+      )}
     </AuthLayout>
   );
 }

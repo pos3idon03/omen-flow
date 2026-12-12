@@ -27,10 +27,6 @@ const mockUploadAttachment = vi.fn().mockResolvedValue({
 });
 
 vi.mock('../api/tools', () => ({
-  nangoAuthStart: vi.fn(),
-  nangoSaveConnection: vi.fn(),
-  nangoAuthStatus: vi.fn().mockResolvedValue([]),
-  nangoAuthDisconnect: vi.fn(),
   runToolPlayground: (...args: unknown[]) => mockRunToolPlayground(...args),
 }));
 
@@ -40,10 +36,10 @@ vi.mock('../api/execution', () => ({
 
 const makeTool = (overrides: Partial<ToolResponse> = {}): ToolResponse => ({
   id: 'tool-1',
-  name: 'nango_gmail_toolkit',
-  description: 'Gmail',
+  name: 'excel_toolkit',
+  description: 'Spreadsheets',
   instructions: '',
-  source_tool: 'nango_gmail_toolkit',
+  source_tool: 'excel_toolkit',
   url: '',
   transport: 'http',
   has_api_key: true,

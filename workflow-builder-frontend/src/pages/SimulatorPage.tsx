@@ -371,7 +371,7 @@ function SuiteBuilderTab() {
               </div>
               <div className="flex-1">
                 <label className="block text-xs text-spotify-silver mb-1">
-                  Config JSON (e.g. {`{"tool_name": "gmail_send"}`})
+                  Config JSON (e.g. {`{"tool_name": "searxng_search"}`})
                 </label>
                 <input
                   className="spotify-input text-sm w-full"

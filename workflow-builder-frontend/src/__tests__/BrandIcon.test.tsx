@@ -4,7 +4,7 @@ import BrandIcon from '../components/shared/BrandIcon';
 
 describe('BrandIcon', () => {
   it('renders an icon for a known tool name', () => {
-    const { container } = render(<BrandIcon name="nango_gmail_toolkit" />);
+    const { container } = render(<BrandIcon name="google_search" />);
     const svg = container.querySelector('svg');
     expect(svg).toBeTruthy();
   });
@@ -27,7 +27,7 @@ describe('BrandIcon', () => {
 
   it('applies custom size and className', () => {
     const { container } = render(
-      <BrandIcon name="nango_slack_toolkit" size={24} className="text-red-500" />,
+      <BrandIcon name="excel_toolkit" size={24} className="text-red-500" />,
     );
     const svg = container.querySelector('svg');
     expect(svg).toBeTruthy();
@@ -36,7 +36,7 @@ describe('BrandIcon', () => {
 
   it('prefers tool name lookup over vendor', () => {
     const { container } = render(
-      <BrandIcon name="nango_github_toolkit" vendor="openai" />,
+      <BrandIcon name="pdf_toolkit" vendor="openai" />,
     );
     const svg = container.querySelector('svg');
     expect(svg).toBeTruthy();
@@ -50,18 +50,15 @@ describe('BrandIcon', () => {
     expect(svg).toBeTruthy();
   });
 
-  it('renders icons for all major tool integrations', () => {
+  it('renders icons for the tools that have a brand', () => {
     const tools = [
-      'nango_gmail_toolkit',
-      'nango_slack_toolkit',
-      'nango_github_toolkit',
-      'nango_google_drive_toolkit',
-      'nango_salesforce_toolkit',
-      'nango_linkedin_toolkit',
-      'nango_instagram_toolkit',
-      'nango_twitter_toolkit',
       'google_search',
-      'canva_toolkit',
+      'google_maps',
+      'excel_toolkit',
+      'word_toolkit',
+      'powerpoint_toolkit',
+      'pdf_toolkit',
+      'code_execution',
     ];
     tools.forEach((tool) => {
       const { container, unmount } = render(<BrandIcon name={tool} />);

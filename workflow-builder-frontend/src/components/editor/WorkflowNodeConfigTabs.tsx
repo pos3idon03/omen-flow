@@ -36,17 +36,13 @@ import { useChannelStore } from '../../stores/channelStore';
 import { useTemplateStore } from '../../stores/templateStore';
 import { useLLMStore } from '../../stores/llmStore';
 import { useUIStore } from '../../stores/uiStore';
-import { useToolAuthStatus } from '../../hooks/useToolAuthStatus';
 import {
-  Cpu, Wrench, Settings2, BookOpen, Shield, AlertTriangle,
+  Cpu, Wrench, BookOpen, Shield, AlertTriangle,
   Plus, Trash2, Users, FileSpreadsheet, ChevronDown, Save, Database,
 } from 'lucide-react';
-import { TOOL_CATEGORIES, ALL_CATEGORIZED_TOOLS } from '../../types/tool';
+import { TOOL_CATEGORIES, ALL_CATEGORIZED_TOOLS, LIBRARY_SOURCES, isToolAuthorized } from '../../types/tool';
 import type { ToolResponse } from '../../types/tool';
 import BrandIcon from '../shared/BrandIcon';
-
-const TOOLS_WITH_CONFIG = new Set(['nango_telegram_toolkit', 'nango_outlook_toolkit']);
-const LIBRARY_SOURCES = new Set(['google_search', 'google_maps', 'url_context', 'code_execution']);
 
 const PROMPT_SUMMARY_LABELS: Record<string, Partial<Record<string, string>>> = {
   agent: { role: 'Role', task: 'Execution Protocol (SOP)', constraints: 'Constraints' },
@@ -117,7 +113,6 @@ export default function WorkflowNodeConfigTabs({
   const llmConfigs = useLLMStore((s) => s.configs);
   const fetchLLMConfigs = useLLMStore((s) => s.fetchConfigs);
   const addToast = useUIStore((s) => s.addToast);
-  const { isToolAuthorized } = useToolAuthStatus();
 
   const [tab, setTab] = useState<TabKey>('general');
   const [llmModalOpen, setLlmModalOpen] = useState(false);
@@ -187,14 +182,6 @@ export default function WorkflowNodeConfigTabs({
       }
     }
     onSave();
-  };
-
-  const updateToolConfig = (toolId: string, field: keyof ToolInstanceConfig, value: unknown) => {
-    const prev = (config.tool_configs as Record<string, ToolInstanceConfig>) || {};
-    onConfigChange({
-      ...config,
-      tool_configs: { ...prev, [toolId]: { ...prev[toolId], [field]: value } },
-    });
   };
 
   const toggleSkillSection = (key: string) => {
@@ -500,8 +487,6 @@ export default function WorkflowNodeConfigTabs({
                               const skills = (config.skills as string[]) || [];
                               const checked = skills.includes(tool.id);
                               const toolConfigs = (config.tool_configs as Record<string, ToolInstanceConfig>) || {};
-                              const toolCfg = toolConfigs[tool.id] || {};
-                              const hasPerToolConfig = TOOLS_WITH_CONFIG.has(tool.source_tool);
                               const isLibrary = LIBRARY_SOURCES.has(tool.source_tool);
                               const approvalConfigs = (config.skill_approval_configs as Record<string, SkillApprovalConfig>) || {};
                               const hasGuard = approvalConfigs[tool.id]?.enabled;
@@ -560,43 +545,7 @@ export default function WorkflowNodeConfigTabs({
                                         <Shield size={13} />
                                       </button>
                                     )}
-                                    {checked && hasPerToolConfig && (
-                                      <Settings2 size={13} className="text-spotify-silver shrink-0" />
-                                    )}
                                   </label>
-
-                                  {checked && hasPerToolConfig && (
-                                    <div className="mx-4 mb-2 p-3 rounded-lg bg-spotify-gray/40 space-y-3">
-                                      {tool.source_tool === 'nango_telegram_toolkit' && (
-                                        <Input
-                                          label="Telegram Recipients (chat ID or @username)"
-                                          placeholder="@my_bot, +1234567890, chat_id"
-                                          value={(toolCfg.recipients || []).join(', ')}
-                                          onChange={(e) =>
-                                            updateToolConfig(
-                                              tool.id,
-                                              'recipients',
-                                              e.target.value.split(',').map((s) => s.trim()).filter(Boolean),
-                                            )
-                                          }
-                                        />
-                                      )}
-                                      {tool.source_tool === 'nango_outlook_toolkit' && (
-                                        <Input
-                                          label="Recipients (comma-separated emails)"
-                                          placeholder="user@example.com, other@example.com"
-                                          value={(toolCfg.recipients || []).join(', ')}
-                                          onChange={(e) =>
-                                            updateToolConfig(
-                                              tool.id,
-                                              'recipients',
-                                              e.target.value.split(',').map((s) => s.trim()).filter(Boolean),
-                                            )
-                                          }
-                                        />
-                                      )}
-                                    </div>
-                                  )}
                                 </div>
                               );
                             })}
@@ -1377,7 +1326,7 @@ export default function WorkflowNodeConfigTabs({
                     <strong className="text-spotify-silver">
                       {String(config.trigger_service || 'chat')}
                     </strong>{' '}
-                    triggers. Configure bots and email accounts globally in the sidebar Channels section.
+                    triggers. Set up the bots under Channels in the sidebar.
                   </p>
                 </div>
               )}

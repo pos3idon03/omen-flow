@@ -12,7 +12,7 @@ export type NodeType =
 
 export const CONTROL_FLOW_TYPES: ReadonlySet<NodeType> = new Set(['start', 'trigger']);
 
-export type TriggerService = 'chat' | 'gmail' | 'outlook' | 'telegram' | 'whatsapp' | 'google_calendar';
+export type TriggerService = 'chat' | 'telegram';
 
 export type OutputFormat = 'markdown' | 'json' | 'text' | 'image' | 'video';
 export type Capability = 'read_only' | 'actionable';

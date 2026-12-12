@@ -2,14 +2,7 @@ import { useEffect, useMemo, useState, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useToolStore } from '../stores/toolStore';
 import { useUIStore } from '../stores/uiStore';
-import {
-  nangoAuthStart,
-  nangoSaveConnection,
-  nangoAuthStatus,
-  nangoAuthDisconnect,
-  runToolPlayground,
-} from '../api/tools';
-import { useToolAuthStatus } from '../hooks/useToolAuthStatus';
+import { runToolPlayground } from '../api/tools';
 import { uploadAttachment } from '../api/execution';
 import TopBar from '../components/layout/TopBar';
 import Button from '../components/shared/Button';
@@ -20,7 +13,7 @@ import TextArea from '../components/shared/TextArea';
 import Select from '../components/shared/Select';
 import {
   Plus, Edit2, Trash2, Loader2, Zap,
-  CheckCircle2, XCircle, Shield, ExternalLink,
+  CheckCircle2, XCircle, Shield,
   ChevronDown, RefreshCw, BookOpen, FlaskConical, History, Brain,
   Paperclip, X,
 } from 'lucide-react';
@@ -28,66 +21,26 @@ import type { Attachment } from '../types/execution';
 import VersionHistoryPanel from '../components/versioning/VersionHistoryPanel';
 import ToolMemoriesModal from '../components/tools/ToolMemoriesModal';
 import BrandIcon from '../components/shared/BrandIcon';
-import { getRuntimeConfig } from '../utils/runtimeConfig';
-import type { ToolResponse, TestToolResponse, AuthMethod, PlaygroundResponse, NangoAuthStatusItem } from '../types/tool';
-import { TOOL_CATEGORIES, ALL_CATEGORIZED_TOOLS, NANGO_SOURCE_TOOLS } from '../types/tool';
+import type { ToolResponse, TestToolResponse, AuthMethod, PlaygroundResponse } from '../types/tool';
+import { TOOL_CATEGORIES, ALL_CATEGORIZED_TOOLS, isToolAuthorized } from '../types/tool';
 
 type TestStatus = 'idle' | 'testing' | 'success' | 'error';
-
-function isNangoSource(tool: ToolResponse | null): boolean {
-  return !!tool && tool.source_tool in NANGO_SOURCE_TOOLS;
-}
 
 function isLibraryTool(tool: ToolResponse | null): boolean {
   return !!tool && tool.tool_type === 'library';
 }
 
-function isMyDataSource(tool: ToolResponse | null): boolean {
-  return !!tool && tool.source_tool === 'mydata_toolkit';
-}
-
 const DISPLAY_NAME_OVERRIDES: Record<string, string> = {
-  nango_google_drive_toolkit: 'Google Drive',
-  nango_google_sheets_toolkit: 'Google Sheets',
-  nango_google_docs_toolkit: 'Google Docs',
-  nango_google_slides_toolkit: 'Google Slides',
   google_search: 'Google Search',
   google_maps: 'Google Maps',
-  nango_slack_toolkit: 'Slack',
-  nango_telegram_toolkit: 'Telegram',
   url_context: 'URL Context',
   code_execution: 'Code Execution',
   draw_io: 'Draw.io',
-  canva_toolkit: 'Canva',
-  slidespeak_toolkit: 'SlideSpeak',
-  alai_toolkit: 'Alai Presentations',
-  nango_facebook_toolkit: 'Meta Ads',
-  playwright_toolkit: 'Playwright',
-  mydata_toolkit: 'myDATA Gov',
-  mermaid_chart_toolkit: 'Mermaid Chart',
   excel_toolkit: 'Excel',
   word_toolkit: 'Word',
   powerpoint_toolkit: 'PowerPoint',
   markitdown_toolkit: 'MarkItDown',
   pdf_toolkit: 'PDF Converter',
-  nango_google_calendar_toolkit: 'Google Calendar',
-  nango_gmail_toolkit: 'Gmail',
-  nango_github_toolkit: 'GitHub',
-  nango_outlook_toolkit: 'Outlook',
-  nango_linkedin_toolkit: 'LinkedIn',
-  nango_linkedin_org_toolkit: 'LinkedIn Org',
-  nango_asana_toolkit: 'Asana',
-  nango_instagram_toolkit: 'Instagram',
-  nango_zendesk_toolkit: 'Zendesk',
-  nango_notion_toolkit: 'Notion',
-  nango_confluence_toolkit: 'Confluence',
-  nango_twitter_toolkit: 'Twitter / X',
-  nango_gitlab_toolkit: 'GitLab',
-  nango_onedrive_toolkit: 'OneDrive',
-  nango_personio_recruiting_toolkit: 'Personio Recruiting',
-  nango_sap_s4hana_toolkit: 'SAP S/4HANA Cloud',
-  nango_mailchimp_toolkit: 'Mailchimp',
-  nango_salesforce_toolkit: 'Salesforce CRM',
 };
 
 function formatToolName(name: string): string {
@@ -114,7 +67,6 @@ export default function ToolsPage() {
   const updateTool = useToolStore((s) => s.updateTool);
   const deleteTool = useToolStore((s) => s.deleteTool);
   const addToast = useUIStore((s) => s.addToast);
-  const { isToolAuthorized, refreshStatuses: loadNangoStatuses } = useToolAuthStatus();
 
   const [search, setSearch] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
@@ -125,15 +77,13 @@ export default function ToolsPage() {
   const [url, setUrl] = useState('');
   const [authMethod, setAuthMethod] = useState<AuthMethod>('bearer');
   const [apiKey, setApiKey] = useState('');
-  const [mydataUserId, setMydataUserId] = useState('');
-  const [mydataSubKey, setMydataSubKey] = useState('');
   const [saving, setSaving] = useState(false);
   const [testModalTool, setTestModalTool] = useState<ToolResponse | null>(null);
   const [playgroundTool, setPlaygroundTool] = useState<ToolResponse | null>(null);
   const [historyTool, setHistoryTool] = useState<ToolResponse | null>(null);
   const [memoryTool, setMemoryTool] = useState<ToolResponse | null>(null);
   const [changeSummary, setChangeSummary] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState('email');
+  const [chosenCategory, setChosenCategory] = useState<string | null>(null);
 
   const filteredTools = useMemo(() => {
     const q = search.toLowerCase().trim();
@@ -166,6 +116,7 @@ export default function ToolsPage() {
   }, [filteredTools]);
 
   const isSearching = search.trim().length > 0;
+  const selectedCategory = chosenCategory ?? groupedTools[0]?.key ?? '';
 
   const displayedTools = useMemo(() => {
     if (isSearching) return filteredTools;
@@ -182,49 +133,17 @@ export default function ToolsPage() {
   }, [isSearching, groupedTools, selectedCategory]);
 
   const isBuiltin = editing?.is_builtin ?? false;
-  const isNango = isNangoSource(editing);
   const isLibrary = isLibraryTool(editing);
-  const isMyData = isMyDataSource(editing);
 
   useEffect(() => {
     fetchTools();
-    handleOAuthReturn();
   }, [fetchTools]);
-
-  function handleOAuthReturn() {
-    const params = new URLSearchParams(window.location.search);
-
-    const gmailAuth = params.get('gmail_auth');
-    if (gmailAuth) {
-      window.history.replaceState({}, '', window.location.pathname);
-      if (gmailAuth === 'success') {
-        addToast('Gmail authorized successfully', 'success');
-        fetchTools();
-      } else {
-        addToast('Gmail authorization failed', 'error');
-      }
-      return;
-    }
-
-    const gcalAuth = params.get('gcal_auth');
-    if (gcalAuth) {
-      window.history.replaceState({}, '', window.location.pathname);
-      if (gcalAuth === 'success') {
-        addToast('Google Calendar authorized successfully', 'success');
-        fetchTools();
-      } else {
-        addToast('Google Calendar authorization failed', 'error');
-      }
-      return;
-    }
-
-  }
 
   const openCreate = () => {
     setEditing(null);
     setName(''); setDescription(''); setInstructions('');
     setUrl(''); setAuthMethod('bearer'); setApiKey('');
-    setMydataUserId(''); setMydataSubKey(''); setChangeSummary('');
+    setChangeSummary('');
     setModalOpen(true);
   };
 
@@ -233,7 +152,7 @@ export default function ToolsPage() {
     setName(t.name); setDescription(t.description);
     setInstructions(t.instructions); setUrl(t.url);
     setAuthMethod(t.auth_method ?? 'api_key_query'); setApiKey('');
-    setMydataUserId(''); setMydataSubKey(''); setChangeSummary('');
+    setChangeSummary('');
     setModalOpen(true);
   };
 
@@ -241,27 +160,18 @@ export default function ToolsPage() {
     if (!name.trim()) return;
     setSaving(true);
     try {
-      let effectiveApiKey = apiKey;
-      if (isMyData && (mydataUserId || mydataSubKey)) {
-        effectiveApiKey = JSON.stringify({
-          user_id: mydataUserId,
-          subscription_key: mydataSubKey,
-        });
-      }
-
       if (editing) {
         const summaryField = changeSummary ? { change_summary: changeSummary } : {};
         const payload = isBuiltin
           ? {
               description,
               instructions,
-              ...(effectiveApiKey ? { api_key: effectiveApiKey } : {}),
               ...summaryField,
             }
           : {
               name, description, instructions, url,
               auth_method: authMethod,
-              ...(effectiveApiKey ? { api_key: effectiveApiKey } : {}),
+              ...(apiKey ? { api_key: apiKey } : {}),
               ...summaryField,
             };
         await updateTool(editing.id, payload);
@@ -270,7 +180,7 @@ export default function ToolsPage() {
         await createTool({
           name, description, instructions, url,
           auth_method: authMethod,
-          ...(effectiveApiKey ? { api_key: effectiveApiKey } : {}),
+          ...(apiKey ? { api_key: apiKey } : {}),
         });
         addToast('Tool created', 'success');
       }
@@ -311,7 +221,7 @@ export default function ToolsPage() {
                 <button
                   key={section.key}
                   type="button"
-                  onClick={() => { setSelectedCategory(section.key); setSearch(''); }}
+                  onClick={() => { setChosenCategory(section.key); setSearch(''); }}
                   data-testid={`category-${section.key}`}
                   className={`w-full flex items-center justify-between px-4 py-2.5 text-sm font-medium transition-colors ${
                     !isSearching && selectedCategory === section.key
@@ -389,7 +299,7 @@ export default function ToolsPage() {
                         <td className="py-3 px-4 text-spotify-silver max-w-[200px] truncate">{t.description}</td>
                         <td className="py-3 px-4">
                           <span className="px-2 py-0.5 rounded-full text-xs bg-spotify-gray text-spotify-silver">
-                            {isNangoSource(t) ? 'OAuth'
+                            {t.is_builtin ? 'No Auth'
                               : t.auth_method === 'bearer' ? 'Bearer'
                               : t.auth_method === 'api_key_query' ? 'API Key'
                               : 'No Auth'}
@@ -453,9 +363,7 @@ export default function ToolsPage() {
               <p className={`text-xs ${isLibrary ? 'text-blue-400' : 'text-spotify-green'}`}>
                 {isLibrary
                   ? 'Gemini-native tool. No additional credentials required — uses your configured Gemini API key. Only works with Gemini models.'
-                  : isNango
-                    ? 'This is a built-in tool. Authorize via OAuth below to connect.'
-                    : 'This is a built-in tool. You can edit the description, instructions, and API key.'}
+                  : 'This is a built-in tool. It needs no key. You can edit the description and instructions.'}
               </p>
             </div>
           )}
@@ -500,48 +408,17 @@ export default function ToolsPage() {
             </div>
           )}
 
-          <div className="shrink-0">
-            {isLibrary ? null
-              : isNango && editing ? (
-                <NangoOAuthSection
-                  sourceTool={editing.source_tool}
-                  onAuthComplete={() => { fetchTools(); loadNangoStatuses(); }}
-                />
-              ) : isMyData ? (
-                <div className="space-y-3">
-                  <label className="text-sm text-spotify-silver font-medium">AADE myDATA Credentials</label>
-                  <Input
-                    label="User ID (aade-user-id)"
-                    placeholder={editing?.has_api_key ? '********' : 'Enter your AADE User ID'}
-                    value={mydataUserId}
-                    onChange={(e) => setMydataUserId(e.target.value)}
-                  />
-                  <Input
-                    label="Subscription Key (API Key)"
-                    type="password"
-                    placeholder={editing?.has_api_key ? '********' : 'Enter your AADE subscription key'}
-                    value={mydataSubKey}
-                    onChange={(e) => setMydataSubKey(e.target.value)}
-                  />
-                </div>
-              ) : isBuiltin ? (
-                <Input
-                  label="API Key"
-                  type="password"
-                  placeholder={editing?.has_api_key ? '********' : 'Enter API key'}
-                  value={apiKey}
-                  onChange={(e) => setApiKey(e.target.value)}
-                />
-              ) : authMethod !== 'none' ? (
-                <Input
-                  label={authMethod === 'bearer' ? 'Bearer Token' : 'API Key'}
-                  type="password"
-                  placeholder={editing?.has_api_key ? '********' : authMethod === 'bearer' ? 'Enter bearer token' : 'Enter API key'}
-                  value={apiKey}
-                  onChange={(e) => setApiKey(e.target.value)}
-                />
-              ) : null}
-          </div>
+          {!isBuiltin && authMethod !== 'none' && (
+            <div className="shrink-0">
+              <Input
+                label={authMethod === 'bearer' ? 'Bearer Token' : 'API Key'}
+                type="password"
+                placeholder={editing?.has_api_key ? '********' : authMethod === 'bearer' ? 'Enter bearer token' : 'Enter API key'}
+                value={apiKey}
+                onChange={(e) => setApiKey(e.target.value)}
+              />
+            </div>
+          )}
 
           {editing && (
             <div className="shrink-0">
@@ -591,122 +468,6 @@ export default function ToolsPage() {
         toolName={memoryTool ? formatToolName(memoryTool.name) : ''}
       />
     </>
-  );
-}
-
-function NangoOAuthSection({
-  sourceTool,
-  onAuthComplete,
-}: {
-  sourceTool: string;
-  onAuthComplete: () => void;
-}) {
-  const addToast = useUIStore((s) => s.addToast);
-  const [busy, setBusy] = useState(false);
-  const [connected, setConnected] = useState(false);
-  const [error, setError] = useState('');
-
-  useEffect(() => {
-    nangoAuthStatus()
-      .then((items: NangoAuthStatusItem[]) => {
-        const match = items.find((i) => i.source_tool === sourceTool);
-        setConnected(match?.connected ?? false);
-      })
-      .catch(() => setConnected(false));
-  }, [sourceTool]);
-
-  const displayName = DISPLAY_NAME_OVERRIDES[sourceTool] ?? formatToolName(sourceTool);
-
-  const handleAuthorize = async () => {
-    setBusy(true);
-    setError('');
-    try {
-      const { session_token } = await nangoAuthStart(sourceTool);
-      const nangoModule = await import('@nangohq/frontend');
-      const Nango = nangoModule.default;
-      const nangoApiUrl = getRuntimeConfig('VITE_NANGO_PUBLIC_URL') || 'http://localhost:3003';
-      const nangoConnectUrl = getRuntimeConfig('VITE_NANGO_CONNECT_URL') || 'http://localhost:3009';
-      const nango = new Nango({ host: nangoApiUrl });
-      const connectUI = nango.openConnectUI({
-        baseURL: nangoConnectUrl,
-        apiURL: nangoApiUrl,
-        onEvent: async (event: import('@nangohq/frontend').ConnectUIEvent) => {
-          if (event.type === 'connect') {
-            try {
-              await nangoSaveConnection(sourceTool, event.payload.connectionId);
-              setConnected(true);
-              onAuthComplete();
-              addToast(`${displayName} connected`, 'success');
-            } catch (err) {
-              setError((err as Error).message);
-            }
-          }
-          if (event.type === 'close') {
-            setBusy(false);
-          }
-        },
-      });
-      connectUI.setSessionToken(session_token);
-    } catch (err) {
-      setError((err as Error).message);
-      setBusy(false);
-    }
-  };
-
-  const handleDisconnect = async () => {
-    setBusy(true);
-    setError('');
-    try {
-      await nangoAuthDisconnect(sourceTool);
-      setConnected(false);
-      onAuthComplete();
-      addToast(`${displayName} disconnected`, 'success');
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  if (connected) {
-    return (
-      <div className="space-y-2">
-        <label className="flex items-center gap-2 text-sm text-spotify-silver font-medium">
-          <BrandIcon name={sourceTool} size={16} className="opacity-80" />
-          {displayName} Authorization
-        </label>
-        <div className="flex items-center gap-3">
-          <span className="flex items-center gap-1.5 text-xs text-spotify-green">
-            <CheckCircle2 size={14} /> Connected
-          </span>
-          <Button size="sm" variant="secondary" onClick={handleDisconnect} disabled={busy}>
-            Disconnect
-          </Button>
-          <Button size="sm" variant="secondary" onClick={handleAuthorize} disabled={busy}>
-            <ExternalLink size={12} /> Re-authorize
-          </Button>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="space-y-3">
-      <label className="flex items-center gap-2 text-sm text-spotify-silver font-medium">
-        <BrandIcon name={sourceTool} size={16} className="opacity-80" />
-        {displayName} Authorization
-      </label>
-      <p className="text-xs text-spotify-lightgray">
-        Connect your {displayName} account via OAuth. A modal will open to complete authorization.
-      </p>
-      {error && <p className="text-xs text-red-400">{error}</p>}
-      <Button onClick={handleAuthorize} disabled={busy}>
-        {busy
-          ? <><Loader2 size={14} className="animate-spin" /> Connecting...</>
-          : <><ExternalLink size={14} /> Authorize {displayName}</>
-        }
-      </Button>
-    </div>
   );
 }
 

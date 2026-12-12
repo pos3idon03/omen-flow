@@ -12,13 +12,11 @@ vi.mock('../components/modals/AddChannelModal', () => ({
 
 const makeChannel = (overrides: Partial<TriggerChannel> = {}): TriggerChannel => ({
   id: 'ch-1',
-  channel_type: 'gmail',
-  name: 'My Gmail',
+  channel_type: 'telegram',
+  name: 'My bot',
   config: {},
   llm_config_id: null,
   is_active: false,
-  event_key: null,
-  watch_expiration: null,
   created_at: '2025-01-01T00:00:00Z',
   updated_at: null,
   ...overrides,
@@ -54,7 +52,7 @@ describe('ChannelsSidebar', () => {
 
   it('renders a toggle switch for each channel', () => {
     useChannelStore.setState({
-      channels: [makeChannel(), makeChannel({ id: 'ch-2', name: 'Outlook', channel_type: 'outlook' })],
+      channels: [makeChannel(), makeChannel({ id: 'ch-2', name: 'Other bot' })],
     });
 
     render(<ChannelsSidebar collapsed={false} />);

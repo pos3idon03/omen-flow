@@ -1,24 +1,16 @@
 import { useEffect, useState } from 'react';
 import { useChannelStore } from '../../stores/channelStore';
 import { useUIStore } from '../../stores/uiStore';
-import { Mail, Inbox, Send, Plus, Trash2, Loader2, MessageCircle, Calendar } from 'lucide-react';
+import { Send, Plus, Trash2, Loader2 } from 'lucide-react';
 import type { TriggerChannel } from '../../types/channel';
 import AddChannelModal from '../modals/AddChannelModal';
 
 const CHANNEL_ICONS: Record<string, React.ReactNode> = {
-  gmail: <Mail size={20} />,
-  outlook: <Inbox size={20} />,
   telegram: <Send size={20} />,
-  whatsapp: <MessageCircle size={20} />,
-  google_calendar: <Calendar size={20} />,
 };
 
 const CHANNEL_COLORS: Record<string, string> = {
-  gmail: 'text-red-400',
-  outlook: 'text-blue-400',
   telegram: 'text-sky-400',
-  whatsapp: 'text-green-400',
-  google_calendar: 'text-yellow-400',
 };
 
 interface ChannelsSidebarProps {
@@ -104,7 +96,7 @@ export default function ChannelsSidebar({ collapsed }: ChannelsSidebarProps) {
               }`}
             >
               <span className={`shrink-0 ${CHANNEL_COLORS[ch.channel_type] || 'text-spotify-silver'}`}>
-                {CHANNEL_ICONS[ch.channel_type] ?? <Mail size={20} />}
+                {CHANNEL_ICONS[ch.channel_type] ?? <Send size={20} />}
               </span>
 
               {!collapsed && (

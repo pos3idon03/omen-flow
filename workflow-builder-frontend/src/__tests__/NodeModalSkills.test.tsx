@@ -11,10 +11,6 @@ import { useTemplateStore } from '../stores/templateStore';
 import type { ToolResponse } from '../types/tool';
 
 vi.mock('../api/tools', () => ({
-  nangoAuthStatus: vi.fn().mockResolvedValue([]),
-  nangoAuthStart: vi.fn(),
-  nangoSaveConnection: vi.fn(),
-  nangoAuthDisconnect: vi.fn(),
   runToolPlayground: vi.fn(),
 }));
 
@@ -34,10 +30,10 @@ const makeTool = (overrides: Partial<ToolResponse> = {}): ToolResponse => ({
 });
 
 const SEED_TOOLS: ToolResponse[] = [
-  makeTool({ id: '1', name: 'Gmail (Nango)', source_tool: 'nango_gmail_toolkit', tool_type: 'mcp' }),
-  makeTool({ id: '2', name: 'Google Drive (Nango)', source_tool: 'nango_google_drive_toolkit', tool_type: 'nango' }),
-  makeTool({ id: '3', name: 'Slack (Nango)', source_tool: 'nango_slack_toolkit', tool_type: 'nango' }),
-  makeTool({ id: '4', name: 'Tavily Search', source_tool: 'tavily_search', tool_type: 'langchain' }),
+  makeTool({ id: '1', name: 'Excel', source_tool: 'excel_toolkit', tool_type: 'mcp' }),
+  makeTool({ id: '2', name: 'Word', source_tool: 'word_toolkit', tool_type: 'mcp' }),
+  makeTool({ id: '3', name: 'Draw.io', source_tool: 'drawio_toolkit', tool_type: 'mcp' }),
+  makeTool({ id: '4', name: 'Web Search', source_tool: 'searxng_search', tool_type: 'langchain' }),
   makeTool({ id: '5', name: 'My Custom Tool', source_tool: 'my_custom_mcp', is_builtin: false }),
 ];
 
@@ -131,93 +127,91 @@ describe('NodeModal – Skills tab collapsible sections', () => {
   it('renders section headers for populated categories', async () => {
     await navigateToSkillsTab();
 
-    expect(screen.getByTestId('skill-section-header-google')).toBeInTheDocument();
-    expect(screen.getByTestId('skill-section-header-collaboration')).toBeInTheDocument();
-    expect(screen.getByTestId('skill-section-header-web_search')).toBeInTheDocument();
+    expect(screen.getByTestId('skill-section-header-office')).toBeInTheDocument();
+    expect(screen.getByTestId('skill-section-header-design')).toBeInTheDocument();
+    expect(screen.getByTestId('skill-section-header-search')).toBeInTheDocument();
     expect(screen.getByTestId('skill-section-header-custom')).toBeInTheDocument();
   });
 
   it('does not render section headers for empty categories', async () => {
     await navigateToSkillsTab();
 
-    expect(screen.queryByTestId('skill-section-header-microsoft')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('skill-section-header-finance')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('skill-section-header-marketing')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('skill-section-header-coding')).not.toBeInTheDocument();
   });
 
   it('shows correct tool count per section', async () => {
     await navigateToSkillsTab();
 
-    const googleHeader = screen.getByTestId('skill-section-header-google');
-    expect(googleHeader).toHaveTextContent('2 tools');
+    const officeHeader = screen.getByTestId('skill-section-header-office');
+    expect(officeHeader).toHaveTextContent('2 tools');
 
-    const collabHeader = screen.getByTestId('skill-section-header-collaboration');
-    expect(collabHeader).toHaveTextContent('1 tool');
+    const designHeader = screen.getByTestId('skill-section-header-design');
+    expect(designHeader).toHaveTextContent('1 tool');
   });
 
   it('starts with all sections collapsed', async () => {
     await navigateToSkillsTab();
 
-    expect(screen.queryByText('Gmail (Nango)')).not.toBeInTheDocument();
-    expect(screen.queryByText('Slack (Nango)')).not.toBeInTheDocument();
+    expect(screen.queryByText('Excel')).not.toBeInTheDocument();
+    expect(screen.queryByText('Draw.io')).not.toBeInTheDocument();
     expect(screen.queryByText('My Custom Tool')).not.toBeInTheDocument();
   });
 
   it('expands a section when its header is clicked', async () => {
     const user = await navigateToSkillsTab();
 
-    expect(screen.queryByText('Gmail (Nango)')).not.toBeInTheDocument();
+    expect(screen.queryByText('Excel')).not.toBeInTheDocument();
 
-    await user.click(screen.getByTestId('skill-section-header-google'));
+    await user.click(screen.getByTestId('skill-section-header-office'));
 
-    expect(screen.getByText('Gmail (Nango)')).toBeInTheDocument();
-    expect(screen.getByText('Google Drive (Nango)')).toBeInTheDocument();
+    expect(screen.getByText('Excel')).toBeInTheDocument();
+    expect(screen.getByText('Word')).toBeInTheDocument();
   });
 
   it('collapses an expanded section when header is clicked again', async () => {
     const user = await navigateToSkillsTab();
 
-    await user.click(screen.getByTestId('skill-section-header-google'));
-    expect(screen.getByText('Gmail (Nango)')).toBeInTheDocument();
+    await user.click(screen.getByTestId('skill-section-header-office'));
+    expect(screen.getByText('Excel')).toBeInTheDocument();
 
-    await user.click(screen.getByTestId('skill-section-header-google'));
-    expect(screen.queryByText('Gmail (Nango)')).not.toBeInTheDocument();
+    await user.click(screen.getByTestId('skill-section-header-office'));
+    expect(screen.queryByText('Excel')).not.toBeInTheDocument();
   });
 
   it('expanding one section does not affect others', async () => {
     const user = await navigateToSkillsTab();
 
-    await user.click(screen.getByTestId('skill-section-header-google'));
+    await user.click(screen.getByTestId('skill-section-header-office'));
 
-    expect(screen.getByText('Gmail (Nango)')).toBeInTheDocument();
-    expect(screen.queryByText('Slack (Nango)')).not.toBeInTheDocument();
+    expect(screen.getByText('Excel')).toBeInTheDocument();
+    expect(screen.queryByText('Draw.io')).not.toBeInTheDocument();
     expect(screen.queryByText('My Custom Tool')).not.toBeInTheDocument();
   });
 
   it('can select a tool checkbox within an expanded section', async () => {
     const user = await navigateToSkillsTab();
 
-    await user.click(screen.getByTestId('skill-section-header-google'));
+    await user.click(screen.getByTestId('skill-section-header-office'));
 
-    const gmailCheckbox = within(screen.getByText('Gmail (Nango)').closest('label')!).getByRole('checkbox');
-    expect(gmailCheckbox).not.toBeChecked();
+    const excelCheckbox = within(screen.getByText('Excel').closest('label')!).getByRole('checkbox');
+    expect(excelCheckbox).not.toBeChecked();
 
-    await user.click(gmailCheckbox);
-    expect(gmailCheckbox).toBeChecked();
+    await user.click(excelCheckbox);
+    expect(excelCheckbox).toBeChecked();
   });
 
   it('can deselect a previously selected tool checkbox', async () => {
     const user = await navigateToSkillsTab();
 
-    await user.click(screen.getByTestId('skill-section-header-google'));
+    await user.click(screen.getByTestId('skill-section-header-office'));
 
-    const gmailCheckbox = within(screen.getByText('Gmail (Nango)').closest('label')!).getByRole('checkbox');
+    const excelCheckbox = within(screen.getByText('Excel').closest('label')!).getByRole('checkbox');
 
-    await user.click(gmailCheckbox);
-    expect(gmailCheckbox).toBeChecked();
+    await user.click(excelCheckbox);
+    expect(excelCheckbox).toBeChecked();
 
-    await user.click(gmailCheckbox);
-    expect(gmailCheckbox).not.toBeChecked();
+    await user.click(excelCheckbox);
+    expect(excelCheckbox).not.toBeChecked();
   });
 
   it('groups uncategorized tools into the Custom section', async () => {
@@ -238,7 +232,7 @@ describe('NodeModal – Skills tab collapsible sections', () => {
   it('skills content area is independently scrollable so footer buttons do not overlap', async () => {
     await navigateToSkillsTab();
 
-    const toolHeader = screen.getByTestId('skill-section-header-google');
+    const toolHeader = screen.getByTestId('skill-section-header-office');
     const contentArea = toolHeader.closest('.overflow-y-auto');
     expect(contentArea).not.toBeNull();
 

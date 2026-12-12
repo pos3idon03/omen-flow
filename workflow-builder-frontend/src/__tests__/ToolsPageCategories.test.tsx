@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import ToolsPage from '../pages/ToolsPage';
@@ -7,10 +7,6 @@ import { useToolStore } from '../stores/toolStore';
 import type { ToolResponse } from '../types/tool';
 
 vi.mock('../api/tools', () => ({
-  nangoAuthStart: vi.fn(),
-  nangoSaveConnection: vi.fn(),
-  nangoAuthStatus: vi.fn().mockResolvedValue([]),
-  nangoAuthDisconnect: vi.fn(),
   runToolPlayground: vi.fn(),
 }));
 
@@ -29,29 +25,33 @@ const makeTool = (overrides: Partial<ToolResponse> = {}): ToolResponse => ({
   ...overrides,
 });
 
-const SEED_TOOLS: ToolResponse[] = [
-  makeTool({ id: '1', name: 'nango_gmail_toolkit', source_tool: 'nango_gmail_toolkit', tool_type: 'mcp' }),
-  makeTool({ id: '2', name: 'nango_google_drive_toolkit', source_tool: 'nango_google_drive_toolkit', tool_type: 'mcp' }),
-  makeTool({ id: '3', name: 'nango_outlook_toolkit', source_tool: 'nango_outlook_toolkit', tool_type: 'mcp' }),
-  makeTool({ id: '4', name: 'nango_slack_toolkit', source_tool: 'nango_slack_toolkit', tool_type: 'mcp' }),
-  makeTool({ id: '5', name: 'tavily_search', source_tool: 'tavily_search', tool_type: 'langchain' }),
-  makeTool({ id: '6', name: 'alphavantage', source_tool: 'alphavantage', tool_type: 'mcp' }),
-  makeTool({ id: '7', name: 'code_execution', source_tool: 'code_execution', tool_type: 'library' }),
-  makeTool({ id: '18', name: 'excel_toolkit', source_tool: 'excel_toolkit', tool_type: 'mcp' }),
-  makeTool({ id: '19', name: 'slidespeak_toolkit', source_tool: 'slidespeak_toolkit', tool_type: 'mcp' }),
-  makeTool({ id: '20', name: 'alai_toolkit', source_tool: 'alai_toolkit', tool_type: 'mcp' }),
-  makeTool({ id: '8', name: 'openweathermap', source_tool: 'openweathermap', tool_type: 'langchain' }),
-  makeTool({ id: '9', name: 'my_custom_mcp', source_tool: 'my_custom_mcp', is_builtin: false }),
-  makeTool({ id: '11', name: 'nango_salesforce_toolkit', source_tool: 'nango_salesforce_toolkit', tool_type: 'mcp' }),
-  makeTool({ id: '12', name: 'nango_zendesk_toolkit', source_tool: 'nango_zendesk_toolkit', tool_type: 'mcp' }),
-  makeTool({ id: '13', name: 'nango_confluence_toolkit', source_tool: 'nango_confluence_toolkit', tool_type: 'mcp' }),
-  makeTool({ id: '14', name: 'nango_twitter_toolkit', source_tool: 'nango_twitter_toolkit', tool_type: 'mcp' }),
-  makeTool({ id: '15', name: 'nango_onedrive_toolkit', source_tool: 'nango_onedrive_toolkit', tool_type: 'mcp' }),
-  makeTool({ id: '16', name: 'nango_personio_recruiting_toolkit', source_tool: 'nango_personio_recruiting_toolkit', tool_type: 'mcp' }),
-  makeTool({ id: '17', name: 'nango_mailchimp_toolkit', source_tool: 'nango_mailchimp_toolkit', tool_type: 'mcp' }),
-  makeTool({ id: '21', name: 'canva_toolkit', source_tool: 'canva_toolkit', tool_type: 'mcp' }),
-  makeTool({ id: '22', name: 'powerpoint_toolkit', source_tool: 'powerpoint_toolkit', tool_type: 'mcp' }),
+// Every tool that the backend seeds.
+const BUILTIN = [
+  'google_search',
+  'google_maps',
+  'url_context',
+  'searxng_search',
+  'searxng_news_search',
+  'searxng_academic_search',
+  'searxng_image_search',
+  'searxng_discussion_search',
+  'code_execution',
+  'sandbox_toolkit',
+  'drawio_toolkit',
+  'excel_toolkit',
+  'word_toolkit',
+  'powerpoint_toolkit',
+  'pdf_toolkit',
+  'markitdown_toolkit',
+  'file_download_toolkit',
 ];
+
+const SEED_TOOLS: ToolResponse[] = [
+  ...BUILTIN.map((source_tool) => makeTool({ id: source_tool, source_tool })),
+  makeTool({ id: 'custom', name: 'my_custom_mcp', source_tool: 'my_custom_mcp', is_builtin: false }),
+];
+
+const open = () => render(<MemoryRouter><ToolsPage /></MemoryRouter>);
 
 describe('ToolsPage – category sidebar', () => {
   beforeEach(() => {
@@ -68,154 +68,60 @@ describe('ToolsPage – category sidebar', () => {
     });
   });
 
-  it('renders category sidebar items for populated categories', () => {
-    render(<MemoryRouter><ToolsPage /></MemoryRouter>);
+  it('places every built-in tool in a category and only those', () => {
+    open();
 
-    expect(screen.getByTestId('category-email')).toBeInTheDocument();
-    expect(screen.getByTestId('category-messaging')).toBeInTheDocument();
-    expect(screen.getByTestId('category-storage')).toBeInTheDocument();
-    expect(screen.getByTestId('category-search')).toBeInTheDocument();
-    expect(screen.getByTestId('category-finance')).toBeInTheDocument();
-    expect(screen.getByTestId('category-coding')).toBeInTheDocument();
-    expect(screen.getByTestId('category-collaboration')).toBeInTheDocument();
-    expect(screen.getByTestId('category-customer_support')).toBeInTheDocument();
-    expect(screen.getByTestId('category-office')).toBeInTheDocument();
-    expect(screen.getByTestId('category-marketing')).toBeInTheDocument();
-    expect(screen.getByTestId('category-social')).toBeInTheDocument();
-    expect(screen.getByTestId('category-hr')).toBeInTheDocument();
-    expect(screen.getByTestId('category-other')).toBeInTheDocument();
-    expect(screen.getByTestId('category-custom')).toBeInTheDocument();
+    // Each button reads: label, tools ready / all, all.
+    const shown = within(screen.getByTestId('category-sidebar'))
+      .getAllByRole('button')
+      .map((el) => el.textContent);
+    expect(shown).toEqual(['Search8/88', 'Coding2/22', 'Design1/11', 'Office6/66', 'Custom0/11']);
   });
 
-  it('defaults to Email category and shows its tools', () => {
-    render(<MemoryRouter><ToolsPage /></MemoryRouter>);
+  it('opens the first category that has tools', () => {
+    open();
 
-    expect(screen.getByText('Gmail')).toBeInTheDocument();
-    expect(screen.getByText('Outlook')).toBeInTheDocument();
-
-    expect(screen.queryByText('Slack')).not.toBeInTheDocument();
-    expect(screen.queryByText('Google Drive')).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('Search');
+    expect(screen.getByText('Google Maps')).toBeInTheDocument();
+    expect(screen.queryByText('Excel')).not.toBeInTheDocument();
   });
 
-  it('shows correct tool count in the sidebar badges', () => {
-    render(<MemoryRouter><ToolsPage /></MemoryRouter>);
+  it('opens the custom category when there is nothing else', () => {
+    useToolStore.setState({ tools: SEED_TOOLS.filter((t) => !t.is_builtin) });
+    open();
 
-    const emailBtn = screen.getByTestId('category-email');
-    expect(emailBtn).toHaveTextContent('2');
-
-    const storageBtn = screen.getByTestId('category-storage');
-    expect(storageBtn).toHaveTextContent('2');
-
-    const customerSupportBtn = screen.getByTestId('category-customer_support');
-    expect(customerSupportBtn).toHaveTextContent('2');
+    expect(screen.getByText('My Custom Mcp')).toBeInTheDocument();
   });
 
   it('switches to another category when clicked', async () => {
     const user = userEvent.setup();
-    render(<MemoryRouter><ToolsPage /></MemoryRouter>);
-
-    expect(screen.getByText('Gmail')).toBeInTheDocument();
-
-    await user.click(screen.getByTestId('category-storage'));
-
-    expect(screen.getByText('Google Drive')).toBeInTheDocument();
-    expect(screen.getByText('OneDrive')).toBeInTheDocument();
-    expect(screen.queryByText('Gmail')).not.toBeInTheDocument();
-  });
-
-  it('places tools into the correct category', async () => {
-    const user = userEvent.setup();
-    render(<MemoryRouter><ToolsPage /></MemoryRouter>);
-
-    await user.click(screen.getByTestId('category-finance'));
-    expect(screen.getByText('Alphavantage')).toBeInTheDocument();
+    open();
 
     await user.click(screen.getByTestId('category-office'));
+
+    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('Office');
+    expect(screen.getByText('6 tools')).toBeInTheDocument();
     expect(screen.getByText('Excel')).toBeInTheDocument();
     expect(screen.getByText('PowerPoint')).toBeInTheDocument();
-    expect(screen.getByText('SlideSpeak')).toBeInTheDocument();
-    expect(screen.getByText('Alai Presentations')).toBeInTheDocument();
-
-    await user.click(screen.getByTestId('category-coding'));
-    expect(screen.getByText('Code Execution')).toBeInTheDocument();
-  });
-
-  it('places Zendesk into customer_support and Personio into hr', async () => {
-    const user = userEvent.setup();
-    render(<MemoryRouter><ToolsPage /></MemoryRouter>);
-
-    await user.click(screen.getByTestId('category-customer_support'));
-    expect(screen.getByText('Zendesk')).toBeInTheDocument();
-
-    await user.click(screen.getByTestId('category-hr'));
-    expect(screen.getByText('Personio Recruiting')).toBeInTheDocument();
-  });
-
-  it('places Twitter into social and Mailchimp into marketing', async () => {
-    const user = userEvent.setup();
-    render(<MemoryRouter><ToolsPage /></MemoryRouter>);
-
-    await user.click(screen.getByTestId('category-social'));
-    expect(screen.getByText('Twitter / X')).toBeInTheDocument();
-
-    await user.click(screen.getByTestId('category-marketing'));
-    expect(screen.getByText('Mailchimp')).toBeInTheDocument();
-  });
-
-  it('places OneDrive into storage section', async () => {
-    const user = userEvent.setup();
-    render(<MemoryRouter><ToolsPage /></MemoryRouter>);
-
-    await user.click(screen.getByTestId('category-storage'));
-    expect(screen.getByText('OneDrive')).toBeInTheDocument();
-  });
-
-  it('places Confluence into collaboration section', async () => {
-    const user = userEvent.setup();
-    render(<MemoryRouter><ToolsPage /></MemoryRouter>);
-
-    await user.click(screen.getByTestId('category-collaboration'));
-    expect(screen.getByText('Confluence')).toBeInTheDocument();
-  });
-
-  it('places Canva into design section and shows OAuth auth badge', async () => {
-    const user = userEvent.setup();
-    render(<MemoryRouter><ToolsPage /></MemoryRouter>);
-
-    await user.click(screen.getByTestId('category-design'));
-    expect(screen.getByText('Canva')).toBeInTheDocument();
-    expect(screen.getByText('OAuth')).toBeInTheDocument();
+    expect(screen.queryByText('Google Maps')).not.toBeInTheDocument();
+    expect(screen.queryByText('My Custom Mcp')).not.toBeInTheDocument();
   });
 
   it('groups uncategorized tools into the Custom section', async () => {
     const user = userEvent.setup();
-    render(<MemoryRouter><ToolsPage /></MemoryRouter>);
+    open();
 
     await user.click(screen.getByTestId('category-custom'));
     expect(screen.getByText('My Custom Mcp')).toBeInTheDocument();
-  });
-
-  it('selecting one category does not show tools from others', async () => {
-    const user = userEvent.setup();
-    render(<MemoryRouter><ToolsPage /></MemoryRouter>);
-
-    await user.click(screen.getByTestId('category-messaging'));
-
-    expect(screen.getByText('Slack')).toBeInTheDocument();
-    expect(screen.queryByText('Gmail')).not.toBeInTheDocument();
-    expect(screen.queryByText('Outlook')).not.toBeInTheDocument();
-    expect(screen.queryByText('My Custom Mcp')).not.toBeInTheDocument();
-  });
-
-  it('displays section heading with label and tool count', async () => {
-    const user = userEvent.setup();
-    render(<MemoryRouter><ToolsPage /></MemoryRouter>);
-
-    const heading = screen.getByRole('heading', { level: 2 });
-    expect(heading).toHaveTextContent('Email');
-
-    await user.click(screen.getByTestId('category-other'));
-    expect(heading).toHaveTextContent('Other');
     expect(screen.getByText('1 tool')).toBeInTheDocument();
+  });
+
+  it('asks for no key on a built-in tool', async () => {
+    const user = userEvent.setup();
+    open();
+
+    await user.click(screen.getByTestId('category-design'));
+    expect(screen.getByText('No Auth')).toBeInTheDocument();
+    expect(screen.queryByText('Not Authorized')).not.toBeInTheDocument();
   });
 });

@@ -67,6 +67,9 @@ services:
       args:
         VITE_API_URL: ${VITE_API_URL:-/api}
         VITE_AUTH_URL: ${VITE_AUTH_URL:-/auth}
+    environment:
+      # The same switch as auth-gateway: it hides the sign-up form.
+      VITE_SIGNUP_ENABLED: ${SIGNUP_ENABLED:-false}
     ports: !override
       - "127.0.0.1:${BUILDER_FRONTEND_PORT:-3000}:80"
 
