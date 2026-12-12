@@ -25,11 +25,17 @@ class Run:
         self.plan: list = []
         self.ran: list[str] = []
         self.fail_once = False
+        self.fail_early = False  # fail once before the question is reached
+        self.before: dict = {}  # step name -> coroutine function awaited when the step begins
+        self.texts: list[str] = []  # the last message each agent step saw
         self.compiled = self._compile()
         self.thread_id = "t-1"
 
     def _compile(self, nested: bool = False):
         async def agent(state):
+            self.texts.append(state["messages"][-1].content)
+            if "agent" in self.before:
+                await self.before["agent"]()
             step = sum(a.startswith("agent:") for a in state["actions"])
             if step >= len(self.plan) or self.plan[step] == "gate":
                 return {"actions": ["agent:done"]}
@@ -40,6 +46,11 @@ class Run:
             }
 
         async def supervisor(state):
+            if "boss" in self.before:
+                await self.before["boss"]()
+            if self.fail_early:
+                self.fail_early = False
+                raise RuntimeError("purple elephant")
             result = handle_pending_guard(state, "boss", "boss", 0)
             if result is None and "gate" in self.plan:
                 self.ran.append(f"gate:{request_gate_approval('The summary', 'boss', IN_SLACK)}")

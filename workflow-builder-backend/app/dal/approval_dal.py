@@ -115,6 +115,46 @@ async def list_resumes_never_queued(
         .not_.is_("interrupt_data->>interrupt_id", "null")
         .is_("metadata->>resume_queued_at", "null")
         .is_("metadata->>resume_started_at", "null")
+        .is_("metadata->>resume_given_up_at", "null")
+        .order("resolved_at", desc=False)
+        .limit(limit)
+        .execute()
+    )
+    return result.data
+
+
+async def list_resumes_never_started(
+    resolved_after: str, resolved_before: str, limit: int, offset: int = 0,
+) -> list[dict[str, Any]]:
+    """Answered approvals with a known pause whose resume was queued but did not begin."""
+    result = (
+        db_manager.table(TABLE)
+        .select("*")
+        .in_("status", ["approved", "rejected"])
+        .gt("resolved_at", resolved_after)
+        .lt("resolved_at", resolved_before)
+        .not_.is_("interrupt_data->>interrupt_id", "null")
+        .not_.is_("metadata->>resume_queued_at", "null")
+        .is_("metadata->>resume_started_at", "null")
+        .is_("metadata->>resume_given_up_at", "null")
+        .order("resolved_at", desc=False)
+        .order("id", desc=False)
+        .range(offset, offset + limit - 1)
+        .execute()
+    )
+    return result.data
+
+
+async def list_resumes_given_up(resolved_before: str, limit: int) -> list[dict[str, Any]]:
+    """Answers that never began and are too old to queue again, if not yet reported."""
+    result = (
+        db_manager.table(TABLE)
+        .select("*")
+        .in_("status", ["approved", "rejected"])
+        .lt("resolved_at", resolved_before)
+        .not_.is_("interrupt_data->>interrupt_id", "null")
+        .is_("metadata->>resume_started_at", "null")
+        .is_("metadata->>resume_given_up_at", "null")
         .order("resolved_at", desc=False)
         .limit(limit)
         .execute()

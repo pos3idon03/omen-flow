@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
+from app.features.approvals.approval_formatter import SHORTENED, clip_for_review
 from app.features.observability import activity_manager
 from app.features.workflow.llm_provider import init_chat_llm_from_db
 from app.graph.state import WorkflowState
@@ -84,7 +85,7 @@ def _extract_conversation_context(state: WorkflowState) -> str:
     Walks messages in reverse collecting AI messages from agents until
     the context budget is exhausted. This provides the human with the
     actual content to review (e.g., a synthesized proposal) rather than
-    just the node's static description.
+    just the node's static description. Whatever is left out is marked.
     """
     snippets: list[str] = []
     budget = _MAX_CONTEXT_LEN
@@ -99,13 +100,14 @@ def _extract_conversation_context(state: WorkflowState) -> str:
         if not agent:
             continue
 
-        snippet = content[:budget].strip()
-        if not snippet:
+        text = content.strip()
+        if not text:
             continue
-        snippets.append(snippet)
-        budget -= len(snippet)
         if budget <= 0:
+            snippets.append(SHORTENED)
             break
+        snippets.append(clip_for_review(text, budget))
+        budget -= len(text)
 
     if not snippets:
         return ""

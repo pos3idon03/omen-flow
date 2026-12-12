@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 import uuid
+from contextlib import aclosing, asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any, AsyncIterator
 
@@ -14,7 +15,7 @@ from app.dal import workflow_dal
 from app.features.observability import activity_manager
 from app.features.tracing.tracing_integration import flush_traces
 from app.features.tracing.tracing_projects import get_workflow_project_name, project_scope
-from app.features.workflow import pause_gate
+from app.features.workflow import pause_gate, thread_lock
 from app.features.workflow.attachment_batcher import batch_attachments, resolve_batch_size_from_manifest
 from app.features.workflow.memory_retriever import retrieve_relevant_memories
 from app.features.workflow.soul_rag import retrieve_soul_context
@@ -23,7 +24,7 @@ from app.graph.nodes.agent_node.documents import cleanup_document_resources
 from app.utils.errors import (
     OUT_OF_DATE_MESSAGE,
     ApprovalOutOfDateError,
-    ReviewerRequiredError,
+    ConversationRefusedError,
     WorkflowExecutionError,
 )
 from app.utils.llm_content import extract_text_content
@@ -225,6 +226,35 @@ async def _ensure_attachments_processed(
     return processed
 
 
+def new_thread_id() -> str:
+    return f"thread_{uuid.uuid4().hex[:12]}"
+
+
+@asynccontextmanager
+async def _typed_turn(thread_id: str) -> AsyncIterator[thread_lock.Hold]:
+    """One message from a person: allowed on this thread, and the only one at work there.
+
+    Raises a ``ConversationRefusedError`` before anything has changed.
+    """
+    await pause_gate.ensure_typed_allowed(thread_id)
+    async with thread_lock.hold(thread_id) as held:
+        yield held
+
+
+async def _refusals_as_events(events: AsyncIterator[str]) -> AsyncIterator[str]:
+    """A stream has no status code to refuse with, so the reason is its only event."""
+    try:
+        async with aclosing(events):
+            async for event in events:
+                yield event
+    except ConversationRefusedError as exc:
+        yield _sse_event({"type": "error", "message": exc.message})
+
+
+def _with_note(response: str, note: str) -> str:
+    return f"{response}\n\n{note}" if note else response
+
+
 async def execute_workflow(
     workflow_id: str,
     message: str,
@@ -234,22 +264,36 @@ async def execute_workflow(
 ) -> dict[str, Any]:
     """Execute a compiled workflow and return the full response.
 
-    If the given ``thread_id`` has a pending interrupt from a prior run,
-    the message is treated as a resume so conversation context is preserved.
+    If the given ``thread_id`` waits for an answer from the chat, the message
+    is that answer. A run that stopped without a question is not continued: the
+    message starts a new request, with the conversation so far as its context.
     """
-    await pause_gate.ensure_typed_allowed(thread_id)
+    thread_id = thread_id or new_thread_id()
+    async with _typed_turn(thread_id):
+        return await _execute_workflow(
+            workflow_id, message, thread_id, attachments, requester_user_id,
+        )
+
+
+async def _execute_workflow(
+    workflow_id: str,
+    message: str,
+    thread_id: str,
+    attachments: list[dict[str, Any]] | None,
+    requester_user_id: str | None,
+) -> dict[str, Any]:
     attachments = await _ensure_attachments_processed(attachments, workflow_id)
     compiled, manifest = await _get_or_compile(workflow_id)
-    thread_id = thread_id or f"thread_{uuid.uuid4().hex[:12]}"
     config = _build_run_config(thread_id, manifest, workflow_id)
     started_at = datetime.now(UTC)
 
     batch_size = resolve_batch_size_from_manifest(manifest)
     batches = batch_attachments(attachments, batch_size)
 
-    query = await pause_gate.typed_answer(compiled, config, _build_resume_value(message, attachments))
-    if query is not None:
+    answer = await pause_gate.typed_answer(compiled, config, _build_resume_value(message, attachments))
+    if answer is not None:
         logger.info("Auto-resuming interrupted thread %s", thread_id)
+        query, batches = answer.query, []  # the answer holds every file
         await activity_manager.log_event(
             workflow_id=workflow_id,
             workflow_name=manifest.get("name", ""),
@@ -341,7 +385,7 @@ async def execute_workflow(
     result: dict[str, Any] = {
         "thread_id": thread_id,
         "workflow_id": workflow_id,
-        "response": response_text,
+        "response": _with_note(response_text, answer.note if answer else ""),
         "node_outputs": node_outputs,
         "steps_executed": total_steps,
     }
@@ -389,34 +433,42 @@ async def execute_workflow_stream(
     attachments: list[dict[str, Any]] | None = None,
     requester_user_id: str | None = None,
 ) -> AsyncIterator[str]:
-    """Execute a workflow with SSE streaming.
+    """Execute a workflow with SSE streaming. The message counts as in ``execute_workflow``."""
+    thread_id = thread_id or new_thread_id()
 
-    If the given ``thread_id`` has a pending interrupt from a prior run,
-    the message is treated as a resume so conversation context is preserved.
-    """
-    try:
-        await pause_gate.ensure_typed_allowed(thread_id)
-    except ReviewerRequiredError as exc:
-        yield _sse_event({"type": "error", "message": exc.message})
-        return
+    async def events() -> AsyncIterator[str]:
+        async with _typed_turn(thread_id):
+            async with aclosing(_execute_workflow_stream(
+                workflow_id, message, thread_id, attachments, requester_user_id,
+            )) as run:
+                async for event in run:
+                    yield event
+
+    async with aclosing(_refusals_as_events(events())) as stream:
+        async for event in stream:
+            yield event
+
+
+async def _execute_workflow_stream(
+    workflow_id: str,
+    message: str,
+    thread_id: str,
+    attachments: list[dict[str, Any]] | None,
+    requester_user_id: str | None,
+) -> AsyncIterator[str]:
+    held = thread_lock.current(thread_id)
     attachments = await _ensure_attachments_processed(attachments, workflow_id)
     compiled, manifest = await _get_or_compile(workflow_id)
-    thread_id = thread_id or f"thread_{uuid.uuid4().hex[:12]}"
     config = _build_run_config(thread_id, manifest, workflow_id)
     started_at = datetime.now(UTC)
 
     batch_size = resolve_batch_size_from_manifest(manifest)
     batches = batch_attachments(attachments, batch_size)
 
-    try:
-        query = await pause_gate.typed_answer(
-            compiled, config, _build_resume_value(message, attachments),
-        )
-    except ReviewerRequiredError as exc:
-        yield _sse_event({"type": "error", "message": exc.message})
-        return
-    if query is not None:
+    answer = await pause_gate.typed_answer(compiled, config, _build_resume_value(message, attachments))
+    if answer is not None:
         logger.info("Auto-resuming interrupted thread %s (stream)", thread_id)
+        query, batches = answer.query, []  # the answer holds every file
         start_event = "workflow_resumed"
     else:
         soul_context = await retrieve_soul_context(manifest)
@@ -451,7 +503,7 @@ async def execute_workflow_stream(
         started_at=started_at,
     )
 
-    async for event in _stream_graph(
+    async with aclosing(_stream_graph(
         compiled,
         query,
         config,
@@ -462,11 +514,14 @@ async def execute_workflow_stream(
         user_message=message,
         tool_map=_extract_tool_map_from_manifest(manifest),
         attachments=first_batch if batches else attachments,
-    ):
-        yield event
+        note=answer.note if answer else "",
+        last=len(batches) <= 1,
+    )) as events:
+        async for event in events:
+            yield event
 
     for batch_idx in range(1, len(batches)):
-        if await _check_interrupt(compiled, config):
+        if held.released:
             break  # the run waits for an answer; another batch would replace the question
         batch = batches[batch_idx]
         continuation_msg = (
@@ -483,7 +538,7 @@ async def execute_workflow_stream(
             workflow_name=manifest.get("name", ""),
             requester_user_id=requester_user_id,
         )
-        async for event in _stream_graph(
+        async with aclosing(_stream_graph(
             compiled,
             continuation_query,
             config,
@@ -494,8 +549,10 @@ async def execute_workflow_stream(
             user_message=continuation_msg,
             tool_map=_extract_tool_map_from_manifest(manifest),
             attachments=batch,
-        ):
-            yield event
+            last=batch_idx == len(batches) - 1,
+        )) as events:
+            async for event in events:
+                yield event
 
 
 async def terminate_workflow(thread_id: str) -> dict[str, Any]:
@@ -1013,7 +1070,8 @@ async def execute_from_trigger(
         started_at=started_at,
     )
     try:
-        node_outputs, steps, interrupt = await _run_graph(compiled, query, config)
+        async with thread_lock.hold(thread_id):
+            node_outputs, steps, interrupt = await _run_graph(compiled, query, config)
     except (Exception, asyncio.CancelledError):  # a cancelled run must not stay "running"
         await activity_manager.log_event(
             workflow_id=workflow_id,
@@ -1086,13 +1144,26 @@ async def resume_workflow(
     attachments: list[dict[str, Any]] | None = None,
     requester_user_id: str | None = None,
 ) -> dict[str, Any]:
-    """Resume an interrupted workflow with the human's response."""
+    """Answer the question a workflow waits with. ``NoQuestionError`` when it asked nothing."""
+    async with _typed_turn(thread_id):
+        return await _resume_workflow(
+            workflow_id, thread_id, human_input, attachments, requester_user_id,
+        )
+
+
+async def _resume_workflow(
+    workflow_id: str,
+    thread_id: str,
+    human_input: str,
+    attachments: list[dict[str, Any]] | None,
+    requester_user_id: str | None,
+) -> dict[str, Any]:
     compiled, manifest = await _get_or_compile(workflow_id)
     config = _build_run_config(thread_id, manifest, workflow_id)
     started_at = datetime.now(UTC)
 
     resume_value = _build_resume_value(human_input, attachments)
-    resume_cmd = await pause_gate.typed_resume(compiled, config, resume_value)
+    answer = await pause_gate.typed_resume(compiled, config, resume_value)
     await activity_manager.log_event(
         workflow_id=workflow_id,
         workflow_name=manifest.get("name", ""),
@@ -1102,7 +1173,7 @@ async def resume_workflow(
         started_at=started_at,
     )
     try:
-        node_outputs, steps, interrupt = await _run_graph(compiled, resume_cmd, config)
+        node_outputs, steps, interrupt = await _run_graph(compiled, answer.query, config)
     except (Exception, asyncio.CancelledError):  # a cancelled run must not stay "running"
         await activity_manager.log_event(
             workflow_id=workflow_id,
@@ -1122,7 +1193,7 @@ async def resume_workflow(
     result: dict[str, Any] = {
         "thread_id": thread_id,
         "workflow_id": workflow_id,
-        "response": response_text,
+        "response": _with_note(response_text, answer.note),
         "node_outputs": node_outputs,
         "steps_executed": steps,
     }
@@ -1171,17 +1242,34 @@ async def resume_workflow_stream(
     attachments: list[dict[str, Any]] | None = None,
     requester_user_id: str | None = None,
 ) -> AsyncIterator[str]:
-    """Resume an interrupted workflow with SSE streaming."""
+    """``resume_workflow`` with SSE streaming."""
+
+    async def events() -> AsyncIterator[str]:
+        async with _typed_turn(thread_id):
+            async with aclosing(_resume_workflow_stream(
+                workflow_id, thread_id, human_input, attachments, requester_user_id,
+            )) as run:
+                async for event in run:
+                    yield event
+
+    async with aclosing(_refusals_as_events(events())) as stream:
+        async for event in stream:
+            yield event
+
+
+async def _resume_workflow_stream(
+    workflow_id: str,
+    thread_id: str,
+    human_input: str,
+    attachments: list[dict[str, Any]] | None,
+    requester_user_id: str | None,
+) -> AsyncIterator[str]:
     compiled, manifest = await _get_or_compile(workflow_id)
     config = _build_run_config(thread_id, manifest, workflow_id)
     started_at = datetime.now(UTC)
 
     resume_value = _build_resume_value(human_input, attachments)
-    try:
-        resume_cmd = await pause_gate.typed_resume(compiled, config, resume_value)
-    except ReviewerRequiredError as exc:
-        yield _sse_event({"type": "error", "message": exc.message})
-        return
+    answer = await pause_gate.typed_resume(compiled, config, resume_value)
     await activity_manager.log_event(
         workflow_id=workflow_id,
         workflow_name=manifest.get("name", ""),
@@ -1190,9 +1278,9 @@ async def resume_workflow_stream(
         event_type="workflow_resumed",
         started_at=started_at,
     )
-    async for event in _stream_graph(
+    async with aclosing(_stream_graph(
         compiled,
-        resume_cmd,
+        answer.query,
         config,
         thread_id,
         workflow_id,
@@ -1201,8 +1289,10 @@ async def resume_workflow_stream(
         user_message=human_input,
         tool_map=_extract_tool_map_from_manifest(manifest),
         attachments=attachments,
-    ):
-        yield event
+        note=answer.note,
+    )) as events:
+        async for event in events:
+            yield event
 
 
 # ---------------------------------------------------------------------------
@@ -1223,17 +1313,26 @@ async def _iter_with_heartbeat(
     ``ainvoke``) blocks for minutes without producing ``astream`` updates.
     """
     aiter = aiterable.__aiter__()
-    while True:
-        fut = asyncio.ensure_future(aiter.__anext__())
+    fut: asyncio.Future | None = None
+    try:
         while True:
-            done, _ = await asyncio.wait({fut}, timeout=interval)
-            if done:
-                try:
-                    yield fut.result()
-                except StopAsyncIteration:
-                    return
-                break
-            yield _KEEPALIVE_SENTINEL
+            fut = asyncio.ensure_future(aiter.__anext__())
+            while True:
+                done, _ = await asyncio.wait({fut}, timeout=interval)
+                if done:
+                    try:
+                        event = fut.result()
+                    except StopAsyncIteration:
+                        return
+                    yield event
+                    break
+                yield _KEEPALIVE_SENTINEL
+    finally:
+        # Without this the graph would go on with its step after the reader left.
+        if fut and not fut.done():
+            fut.cancel()
+            await asyncio.wait({fut})
+        await aiter.aclose()
 
 
 async def _stream_graph(
@@ -1248,23 +1347,102 @@ async def _stream_graph(
     user_message: str = "",
     tool_map: dict[str, str] | None = None,
     attachments: list[dict[str, Any]] | None = None,
+    note: str = "",
+    last: bool = True,
 ) -> AsyncIterator[str]:
-    """Shared SSE streaming loop used by both execute and resume paths."""
+    """Shared SSE streaming loop used by both execute and resume paths.
+
+    ``note`` is told to the sender first and again with the response. The thread
+    is released before the event that ends the run; ``last`` is False while
+    another batch of files follows.
+    """
     phoenix_project = config.get("metadata", {}).get("phoenix_project", "")
     yield _sse_event({"type": "thread_id", "thread_id": thread_id})
+    if note:
+        yield _sse_event({"type": "chunk", "node": "__system__", "content": note})
 
-    _active_run_tasks[thread_id] = asyncio.current_task()
+    held = thread_lock.current(thread_id)
+    _active_run_tasks[thread_id] = task = asyncio.current_task()
     node_outputs: list[dict[str, Any]] = []
     all_generated_files: list[dict[str, Any]] = []
     trace_id: str | None = None
     eval_dispatched = False
     wf_meta_id = str(config.get("metadata", {}).get("workflow_id", workflow_id))
     wf_meta_name = str(config.get("metadata", {}).get("workflow_name", ""))
+
+    async def finish() -> AsyncIterator[str]:
+        """Ask, or give the response: the end of a run that did not fail."""
+        nonlocal eval_dispatched
+        interrupt = await _check_interrupt(compiled, config)
+        if interrupt:
+            await _dispatch_approval(
+                interrupt,
+                thread_id,
+                workflow_id,
+                requested_by=requester_user_id,
+                workflow_name=wf_meta_name,
+                user_message=user_message,
+            )
+            await activity_manager.log_event(
+                workflow_id=wf_meta_id,
+                workflow_name=wf_meta_name,
+                thread_id=thread_id,
+                source="workflow",
+                event_type="workflow_interrupted",
+                started_at=started_at,
+                finished_at=datetime.now(UTC),
+            )
+            await held.release()
+            yield _sse_event({
+                "type": "interrupt",
+                "thread_id": thread_id,
+                "workflow_id": workflow_id,
+                **interrupt,
+            })
+        else:
+            final_response = _extract_final_response(node_outputs)
+            path_taken = [n["node"] for n in node_outputs if n.get("node")]
+            await activity_manager.log_event(
+                workflow_id=wf_meta_id,
+                workflow_name=wf_meta_name,
+                thread_id=thread_id,
+                source="workflow",
+                event_type="workflow_completed",
+                started_at=started_at,
+                finished_at=datetime.now(UTC),
+            )
+            done_event: dict[str, Any] = {
+                "type": "done",
+                "response": _with_note(final_response, note),
+                "trace_id": trace_id,
+                "path_taken": path_taken,
+            }
+            if all_generated_files:
+                done_event["attachments"] = all_generated_files
+            if last:
+                await held.release()
+            yield _sse_event(done_event)
+            flush_traces()
+            await _dispatch_evaluation(
+                thread_id, workflow_id, trace_id, node_outputs,
+                user_message=user_message,
+                final_response=final_response,
+                workflow_name=wf_meta_name,
+                phoenix_project=phoenix_project,
+            )
+            await _dispatch_memory_extraction(
+                workflow_id, thread_id, node_outputs,
+                user_message=user_message, tool_map=tool_map,
+            )
+            eval_dispatched = True
+
     try:
         with project_scope(phoenix_project):
             trace_id = _get_current_trace_id()
             try:
-                async for chunk in _iter_with_heartbeat(compiled.astream(query, config=config, stream_mode="updates")):
+                async for chunk in _iter_with_heartbeat(
+                    held.steps(compiled.astream(query, config=config, stream_mode="updates")),
+                ):
                     if chunk is _KEEPALIVE_SENTINEL:
                         yield ": keepalive\n\n"
                         continue
@@ -1325,65 +1503,8 @@ async def _stream_graph(
                     raise
                 logger.info("Graph emitted interrupt during streaming for thread %s", thread_id)
 
-        interrupt = await _check_interrupt(compiled, config)
-        if interrupt:
-            await _dispatch_approval(
-                interrupt,
-                thread_id,
-                workflow_id,
-                requested_by=requester_user_id,
-                workflow_name=wf_meta_name,
-                user_message=user_message,
-            )
-            await activity_manager.log_event(
-                workflow_id=wf_meta_id,
-                workflow_name=wf_meta_name,
-                thread_id=thread_id,
-                source="workflow",
-                event_type="workflow_interrupted",
-                started_at=started_at,
-                finished_at=datetime.now(UTC),
-            )
-            yield _sse_event({
-                "type": "interrupt",
-                "thread_id": thread_id,
-                "workflow_id": workflow_id,
-                **interrupt,
-            })
-        else:
-            final_response = _extract_final_response(node_outputs)
-            path_taken = [n["node"] for n in node_outputs if n.get("node")]
-            await activity_manager.log_event(
-                workflow_id=wf_meta_id,
-                workflow_name=wf_meta_name,
-                thread_id=thread_id,
-                source="workflow",
-                event_type="workflow_completed",
-                started_at=started_at,
-                finished_at=datetime.now(UTC),
-            )
-            done_event: dict[str, Any] = {
-                "type": "done",
-                "response": final_response,
-                "trace_id": trace_id,
-                "path_taken": path_taken,
-            }
-            if all_generated_files:
-                done_event["attachments"] = all_generated_files
-            yield _sse_event(done_event)
-            flush_traces()
-            await _dispatch_evaluation(
-                thread_id, workflow_id, trace_id, node_outputs,
-                user_message=user_message,
-                final_response=final_response,
-                workflow_name=wf_meta_name,
-                phoenix_project=phoenix_project,
-            )
-            await _dispatch_memory_extraction(
-                workflow_id, thread_id, node_outputs,
-                user_message=user_message, tool_map=tool_map,
-            )
-            eval_dispatched = True
+        async for event in finish():
+            yield event
     except asyncio.CancelledError:
         await activity_manager.log_event(
             workflow_id=wf_meta_id,
@@ -1405,7 +1526,9 @@ async def _stream_graph(
                 thread_id, exc,
             )
             try:
-                async for chunk in _iter_with_heartbeat(compiled.astream(None, config=config, stream_mode="updates")):
+                async for chunk in _iter_with_heartbeat(
+                    held.steps(compiled.astream(None, config=config, stream_mode="updates")),
+                ):
                     if chunk is _KEEPALIVE_SENTINEL:
                         yield ": keepalive\n\n"
                         continue
@@ -1425,6 +1548,8 @@ async def _stream_graph(
                             **({"content": ai_content} if ai_content else {}),
                         })
                 logger.info("Auto-resume streaming succeeded for thread %s", thread_id)
+                async for event in finish():
+                    yield event
             except Exception as resume_exc:
                 logger.error(
                     "Auto-resume streaming also failed for thread %s: %s (original: %s)",
@@ -1439,6 +1564,8 @@ async def _stream_graph(
                     started_at=started_at,
                     finished_at=datetime.now(UTC),
                 )
+                if last:
+                    await held.release()
                 yield _sse_event({"type": "done", "response": f"Workflow error: {exc}"})
         else:
             logger.error("Unhandled error in _stream_graph: %s", exc, exc_info=True)
@@ -1451,9 +1578,12 @@ async def _stream_graph(
                 started_at=started_at,
                 finished_at=datetime.now(UTC),
             )
+            if last:
+                await held.release()
             yield _sse_event({"type": "done", "response": f"Workflow error: {exc}"})
     finally:
-        _active_run_tasks.pop(thread_id, None)
+        if _active_run_tasks.get(thread_id) is task:  # or the next run has begun
+            del _active_run_tasks[thread_id]
         try:
             await _cleanup_workflow_documents(attachments, thread_id)
         except Exception as cleanup_exc:
@@ -1497,11 +1627,14 @@ async def _run_graph(
     one auto-resume attempt is made from the last checkpoint before giving up.
     """
     phoenix_project = config.get("metadata", {}).get("phoenix_project", "")
+    held = thread_lock.current(config["configurable"]["thread_id"])
     node_outputs: list[dict[str, Any]] = []
     steps = 0
     try:
         with project_scope(phoenix_project):
-            async for chunk in compiled.astream(query, config=config, stream_mode="updates"):
+            async for chunk in held.steps(
+                compiled.astream(query, config=config, stream_mode="updates"),
+            ):
                 for node_name, node_data in chunk.items():
                     steps += 1
                     output: dict[str, Any] = {"node": node_name}
@@ -1574,10 +1707,13 @@ async def _auto_resume_from_checkpoint(
 
     Returns (node_outputs, steps) from the resumed execution.
     """
+    held = thread_lock.current(config["configurable"]["thread_id"])
     node_outputs: list[dict[str, Any]] = []
     steps = 0
     with project_scope(phoenix_project):
-        async for chunk in compiled.astream(None, config=config, stream_mode="updates"):
+        async for chunk in held.steps(
+            compiled.astream(None, config=config, stream_mode="updates"),
+        ):
             for node_name, node_data in chunk.items():
                 steps += 1
                 output: dict[str, Any] = {"node": node_name}
@@ -1638,7 +1774,7 @@ async def _check_interrupt(compiled: Any, config: dict[str, Any]) -> dict[str, A
                     "interrupt_node": "",
                 }
 
-        return {"interrupted": True, "interrupt_prompt": "", "interrupt_node": ""}
+        return None  # it stopped, for example at its step limit, and asks nothing
     except Exception as exc:
         err_msg = str(exc).lower()
         if "checkpointer" in err_msg or "no checkpointer" in err_msg:
@@ -1761,25 +1897,40 @@ async def execute_workflow_to_stream(
 
     Called by the arq worker so the graph runs independently of any HTTP
     connection.  The frontend subscribes to the stream for real-time updates.
+    The message counts as in ``execute_workflow``.
     """
+    thread_id = thread_id or new_thread_id()
+    async with _typed_turn(thread_id):
+        return await _execute_workflow_to_stream(
+            run_id, workflow_id, message, thread_id, attachments, requester_user_id,
+        )
+
+
+async def _execute_workflow_to_stream(
+    run_id: str,
+    workflow_id: str,
+    message: str,
+    thread_id: str,
+    attachments: list[dict[str, Any]] | None,
+    requester_user_id: str | None,
+) -> dict[str, Any]:
     from app.features.workflow.run_event_stream import publish_event
 
-    await pause_gate.ensure_typed_allowed(thread_id)
     attachments = await _ensure_attachments_processed(
         attachments, workflow_id,
         publish_fn=publish_event, run_id=run_id,
     )
 
     compiled, manifest = await _get_or_compile(workflow_id)
-    thread_id = thread_id or f"thread_{uuid.uuid4().hex[:12]}"
     config = _build_run_config(thread_id, manifest, workflow_id)
     started_at = datetime.now(UTC)
 
     await publish_event(run_id, {"type": "thread_id", "thread_id": thread_id})
 
-    query = await pause_gate.typed_answer(compiled, config, _build_resume_value(message, attachments))
-    if query is not None:
+    answer = await pause_gate.typed_answer(compiled, config, _build_resume_value(message, attachments))
+    if answer is not None:
         logger.info("Auto-resuming interrupted thread %s (stream-to-redis)", thread_id)
+        query = answer.query
         start_event = "workflow_resumed"
     else:
         soul_context = await retrieve_soul_context(manifest)
@@ -1813,6 +1964,7 @@ async def execute_workflow_to_stream(
         requester_user_id=requester_user_id,
         user_message=message,
         tool_map=_extract_tool_map_from_manifest(manifest),
+        note=answer.note if answer else "",
     )
 
 
@@ -1830,7 +1982,26 @@ async def resume_workflow_to_stream(
 
     With ``approval_id`` the answer is for the pause ``interrupt_id`` only;
     ``ApprovalOutOfDateError`` is raised, and nothing runs, when that has ended.
+    Without it the answer was typed, and counts as in ``resume_workflow``.
     """
+    turn = thread_lock.hold(thread_id) if approval_id else _typed_turn(thread_id)
+    async with turn:
+        return await _resume_workflow_to_stream(
+            run_id, workflow_id, thread_id, human_input, attachments, requester_user_id,
+            approval_id, interrupt_id,
+        )
+
+
+async def _resume_workflow_to_stream(
+    run_id: str,
+    workflow_id: str,
+    thread_id: str,
+    human_input: str,
+    attachments: list[dict[str, Any]] | None,
+    requester_user_id: str | None,
+    approval_id: str | None,
+    interrupt_id: str | None,
+) -> dict[str, Any]:
     from app.features.approvals import approval_resume
     from app.features.workflow.run_event_stream import publish_event
 
@@ -1840,10 +2011,10 @@ async def resume_workflow_to_stream(
 
     resume_value = _build_resume_value(human_input, attachments)
     if approval_id:
-        resume_cmd = await pause_gate.approval_answer(compiled, config, interrupt_id, resume_value)
+        answer = await pause_gate.approval_answer(compiled, config, interrupt_id, resume_value)
         await approval_resume.mark_started(approval_id)
     else:
-        resume_cmd = await pause_gate.typed_resume(compiled, config, resume_value)
+        answer = await pause_gate.typed_resume(compiled, config, resume_value)
 
     await publish_event(run_id, {"type": "thread_id", "thread_id": thread_id})
 
@@ -1858,11 +2029,12 @@ async def resume_workflow_to_stream(
 
     try:
         return await _run_graph_to_stream(
-            run_id, compiled, resume_cmd, config, thread_id, workflow_id,
+            run_id, compiled, answer.query, config, thread_id, workflow_id,
             started_at=started_at,
             requester_user_id=requester_user_id,
             user_message=human_input,
             tool_map=_extract_tool_map_from_manifest(manifest),
+            note=answer.note,
         )
     except ApprovalOutOfDateError:
         if approval_id:
@@ -1873,18 +2045,21 @@ async def resume_workflow_to_stream(
 async def ask_reviewer_again(approval_id: str) -> None:
     """Make a new approval when an answered one stopped without reaching the run.
 
-    Only a reviewer can continue such a run. Not after the step itself failed:
-    the graph keeps the first answer then, and a second could not change it.
+    Only a reviewer can continue such a run. Not when the graph has kept the
+    first answer: a second could not change it, and anyone may repeat the step.
     """
     from app.dal import approval_dal
+    from app.features.approvals import approval_resume
 
     try:
         approval = await approval_dal.get_approval(approval_id)
         if not approval:
             return
         pause = await pause_gate.find_waiting_pause(approval["thread_id"], approval["interrupt_data"])
-        if pause is None or pause.failed:
+        if pause is None or pause.answered:
             return
+        # The new answer counts, so the old one must not be queued again some day.
+        await approval_resume.give_up(approval)
         original = (approval.get("metadata") or {}).get("original_input") or {}
         await _dispatch_approval(
             approval["interrupt_data"], approval["thread_id"], approval["workflow_id"],
@@ -1931,8 +2106,12 @@ async def _run_graph_to_stream(
     requester_user_id: str | None = None,
     user_message: str = "",
     tool_map: dict[str, str] | None = None,
+    note: str = "",
 ) -> dict[str, Any]:
-    """Graph loop that publishes events to a Redis Stream instead of yielding SSE."""
+    """Graph loop that publishes events to a Redis Stream instead of yielding SSE.
+
+    ``note`` and the release of the thread are as in ``_stream_graph``.
+    """
     from app.features.workflow.run_event_stream import (
         publish_event,
         is_cancellation_requested,
@@ -1944,12 +2123,19 @@ async def _run_graph_to_stream(
     node_outputs: list[dict[str, Any]] = []
     all_generated_files: list[dict[str, Any]] = []
     trace_id: str | None = None
+    held = thread_lock.current(thread_id)
+    if note:
+        await publish_event(run_id, {"type": "chunk", "node": "__system__", "content": note})
     try:
         with project_scope(phoenix_project):
             trace_id = _get_current_trace_id()
             try:
-                async for chunk in compiled.astream(query, config=config, stream_mode="updates"):
-                    if await is_cancellation_requested(run_id):
+                async for chunk in held.steps(
+                    compiled.astream(query, config=config, stream_mode="updates"),
+                ):
+                    # A run that has just asked is over: there is nothing to stop, and
+                    # the question still needs its approval.
+                    if "__interrupt__" not in chunk and await is_cancellation_requested(run_id):
                         await clear_cancellation(run_id)
                         raise asyncio.CancelledError()
 
@@ -2032,6 +2218,7 @@ async def _run_graph_to_stream(
                 started_at=started_at,
                 finished_at=datetime.now(UTC),
             )
+            await held.release()
             await publish_event(run_id, {
                 "type": "interrupt",
                 "thread_id": thread_id,
@@ -2053,12 +2240,13 @@ async def _run_graph_to_stream(
             )
             done_event: dict[str, Any] = {
                 "type": "done",
-                "response": final_response,
+                "response": _with_note(final_response, note),
                 "trace_id": trace_id,
                 "path_taken": path_taken,
             }
             if all_generated_files:
                 done_event["attachments"] = all_generated_files
+            await held.release()
             await publish_event(run_id, done_event)
             wf_name = str(config.get("metadata", {}).get("workflow_name", ""))
             flush_traces()
@@ -2085,6 +2273,7 @@ async def _run_graph_to_stream(
             started_at=started_at,
             finished_at=datetime.now(UTC),
         )
+        await held.release()
         await publish_event(run_id, {"type": "terminated", "thread_id": thread_id})
         await set_run_ttl(run_id)
         return {"status": "terminated", "thread_id": thread_id}
@@ -2103,6 +2292,7 @@ async def _run_graph_to_stream(
             started_at=started_at,
             finished_at=datetime.now(UTC),
         )
+        await held.release()
         await publish_event(run_id, {"type": "error", "message": str(exc)})
         await set_run_ttl(run_id)
         return {"status": "error", "thread_id": thread_id, "error": str(exc)}

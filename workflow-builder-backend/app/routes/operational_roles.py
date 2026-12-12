@@ -1,7 +1,8 @@
 """Operational role management endpoints."""
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
+from app.features.auth.dependencies import require_admin_dep
 from app.features.operational_roles import operational_role_manager
 from app.dtos.operational_role_dto import (
     CreateOperationalRoleRequest,
@@ -17,8 +18,11 @@ from app.utils.logger import get_logger
 logger = get_logger(__name__)
 router = APIRouter()
 
+# The members of a role are the reviewers, so only an admin changes them.
+_ADMIN = [Depends(require_admin_dep)]
 
-@router.post("", response_model=OperationalRoleResponse, status_code=201)
+
+@router.post("", response_model=OperationalRoleResponse, status_code=201, dependencies=_ADMIN)
 async def create_role(request: CreateOperationalRoleRequest):
     """Create a new operational role."""
     try:
@@ -51,7 +55,7 @@ async def get_role(role_id: str):
         raise HTTPException(status_code=e.status_code, detail=e.message)
 
 
-@router.put("/{role_id}", response_model=OperationalRoleResponse)
+@router.put("/{role_id}", response_model=OperationalRoleResponse, dependencies=_ADMIN)
 async def update_role(role_id: str, request: UpdateOperationalRoleRequest):
     """Update an operational role's name or description."""
     try:
@@ -62,7 +66,7 @@ async def update_role(role_id: str, request: UpdateOperationalRoleRequest):
         raise HTTPException(status_code=e.status_code, detail=e.message)
 
 
-@router.delete("/{role_id}", status_code=204)
+@router.delete("/{role_id}", status_code=204, dependencies=_ADMIN)
 async def delete_role(role_id: str):
     """Delete an operational role."""
     try:
@@ -71,7 +75,7 @@ async def delete_role(role_id: str):
         raise HTTPException(status_code=e.status_code, detail=e.message)
 
 
-@router.post("/{role_id}/members", response_model=MemberResponse, status_code=201)
+@router.post("/{role_id}/members", response_model=MemberResponse, status_code=201, dependencies=_ADMIN)
 async def add_member(role_id: str, request: AddMemberRequest):
     """Add a user to an operational role."""
     try:
@@ -86,7 +90,7 @@ async def add_member(role_id: str, request: AddMemberRequest):
         raise HTTPException(status_code=e.status_code, detail=e.message)
 
 
-@router.delete("/{role_id}/members/{member_id}", status_code=204)
+@router.delete("/{role_id}/members/{member_id}", status_code=204, dependencies=_ADMIN)
 async def remove_member(role_id: str, member_id: str):
     """Remove a member from an operational role."""
     try:
@@ -95,7 +99,7 @@ async def remove_member(role_id: str, member_id: str):
         raise HTTPException(status_code=e.status_code, detail=e.message)
 
 
-@router.delete("/members/by-user/{user_id}", status_code=204)
+@router.delete("/members/by-user/{user_id}", status_code=204, dependencies=_ADMIN)
 async def remove_user_from_all_roles(user_id: str):
     """Remove a user from all operational roles."""
     try:

@@ -34,3 +34,10 @@ async def require_builder_dep(request: Request) -> AuthContext:
             detail="Builder role or higher required",
         )
     return ctx
+
+
+async def require_admin_dep(request: Request) -> AuthContext:
+    ctx = get_auth_context(request)
+    if not ctx.can_manage_roles():
+        raise HTTPException(status_code=403, detail="Admin role or higher required")
+    return ctx

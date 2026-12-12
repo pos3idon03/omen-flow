@@ -11,7 +11,14 @@ import pytest
 from app.dal import pending_interrupt_dal, pending_route_selection_dal
 from app.features.channels import channel_replier
 from app.features.queue import worker
-from app.features.workflow import channel_liaison_flow, interrupt_notify, routing_agent, workflow_executor
+from app.features.workflow import (
+    channel_liaison_flow,
+    interrupt_notify,
+    pause_gate,
+    routing_agent,
+    thread_lock,
+    workflow_executor,
+)
 from tests.features.channels.test_slack_events import pending_row, routed  # noqa: F401
 
 GENERIC = "Something went wrong while working on that request. Please ask again."
@@ -224,7 +231,7 @@ def test_the_trigger_limit_is_positive_and_below_the_job_timeout(timeout):
 # -- 7. a resume stopped by the limit is closed in Live Runs ---------------------------------------------------
 
 @pytest.mark.parametrize("name", ["resume_workflow", "execute_from_trigger"])
-async def test_a_cancelled_run_writes_the_terminal_event(monkeypatch, name):
+async def test_a_cancelled_run_writes_the_terminal_event(monkeypatch, fake_redis, name):
     events = []
 
     async def log_event(**kwargs):
@@ -242,6 +249,10 @@ async def test_a_cancelled_run_writes_the_terminal_event(monkeypatch, name):
     async def soul(*a, **k):
         return {}
 
+    async def asked(*a, **k):
+        return pause_gate.Continuation(None)
+
+    monkeypatch.setattr(pause_gate, "typed_resume", asked)
     monkeypatch.setattr(workflow_executor.activity_manager, "log_event", log_event)
     monkeypatch.setattr(workflow_executor, "_get_or_compile", compiled)
     monkeypatch.setattr(workflow_executor, "_build_run_config", lambda *a, **k: {})
@@ -271,7 +282,7 @@ async def test_an_unmentioned_reply_that_opens_with_a_broadcast_is_ignored(slack
 
 # -- 9. error text stays out of logs --------------------------------------------------------------------------------
 
-async def test_graph_errors_are_logged_by_type(caplog):
+async def test_graph_errors_are_logged_by_type(caplog, fake_redis):
     class Compiled:
         checkpointer = object()
 
@@ -286,10 +297,12 @@ async def test_graph_errors_are_logged_by_type(caplog):
     workflow_executor._auto_resume_from_checkpoint = resume
     try:
         with pytest.raises(Exception):
-            await workflow_executor._run_graph(Compiled(), {}, {})
+            async with thread_lock.hold("t-1"):
+                await workflow_executor._run_graph(Compiled(), {}, {"configurable": {"thread_id": "t-1"}})
         Compiled.checkpointer = None
         with pytest.raises(Exception):
-            await workflow_executor._run_graph(Compiled(), {}, {})
+            async with thread_lock.hold("t-1"):
+                await workflow_executor._run_graph(Compiled(), {}, {"configurable": {"thread_id": "t-1"}})
     finally:
         workflow_executor._auto_resume_from_checkpoint = original
     assert "purple elephant" not in caplog.text

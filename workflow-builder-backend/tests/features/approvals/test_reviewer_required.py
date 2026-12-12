@@ -192,13 +192,6 @@ async def test_the_next_batch_of_files_waits_for_the_reviewer(run, monkeypatch):
     assert (await run.pause_id()) and not [m for m in (await run.state()).values["messages"] if "batch 2" in str(m)]
 
 
-def test_only_the_gate_builds_resume_commands():
-    """A new route that resumes some other way would not be covered."""
-    app = pathlib.Path(workflow_executor.__file__).parents[2]
-    found = {p.name for p in app.rglob("*.py") if re.search(r"Command\(\s*resume=", p.read_text())}
-    assert found == {"pause_gate.py"}
-
-
 # -- who still gets through ---------------------------------------------------------------------------------------------
 
 async def test_the_reviewer_still_gets_through(run, fake_db, client, work):

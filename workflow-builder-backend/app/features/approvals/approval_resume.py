@@ -2,8 +2,9 @@
 
 The answer is stored first and queued second. Two times in the approval's
 metadata say how far it got: ``resume_queued_at`` and ``resume_started_at``
-(just before the graph runs). An answer with neither was lost on the way, and
-``requeue_lost_resumes`` queues it again.
+(just before the graph runs). An answer that did not start, and has no job that
+could still start it, was lost on the way: ``requeue_lost_resumes`` queues it
+again.
 """
 
 from datetime import datetime, timedelta, timezone
@@ -11,7 +12,7 @@ from typing import Any
 
 from app.dal import approval_dal
 from app.features.queue import queue_manager
-from app.utils.errors import BackpressureError
+from app.utils.errors import ApprovalOutOfDateError, BackpressureError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -32,6 +33,10 @@ def _human_input(approval: dict[str, Any]) -> str:
     return f"rejected: {feedback}" if feedback else "rejected"
 
 
+def _job_id(approval: dict[str, Any]) -> str:
+    return f"approval_resume:{approval['id']}"
+
+
 def run_id_of(approval: dict[str, Any]) -> str:
     """The run id under which the app can follow the resume."""
     return str(approval["id"]).replace("-", "")
@@ -50,7 +55,7 @@ async def queue_resume(approval: dict[str, Any]) -> None:
         thread_id=approval["thread_id"],
         human_input=_human_input(approval),
         user_id=str(requested_by) if requested_by else None,
-        job_id=f"approval_resume:{approval['id']}",
+        job_id=_job_id(approval),
         approval_id=str(approval["id"]),
         interrupt_id=approval["interrupt_data"]["interrupt_id"],
     )
@@ -61,17 +66,53 @@ async def queue_resume(approval: dict[str, Any]) -> None:
     )
 
 
+async def _with_lost_jobs(after: str, before: str) -> list[dict[str, Any]]:
+    """Answers that were queued and did not start, whose job certainly no longer exists.
+
+    All of them are looked at, because answers that wait for their turn may come first.
+    """
+    lost: list[dict[str, Any]] = []
+    offset = 0
+    while len(lost) < REQUEUE_BATCH:
+        page = await approval_dal.list_resumes_never_started(after, before, REQUEUE_BATCH, offset)
+        for approval in page:
+            if await queue_manager.is_job_gone(_job_id(approval)):
+                logger.warning(
+                    "Approval answer was queued but its job is lost, queueing it again: approval=%s",
+                    approval["id"],
+                )
+                lost.append(approval)
+        if len(page) < REQUEUE_BATCH:
+            break
+        offset += REQUEUE_BATCH
+    return lost
+
+
+async def _report_given_up(before: str) -> None:
+    """Log, once, each answer that never reached its workflow and is too old to be repeated."""
+    for approval in await approval_dal.list_resumes_given_up(before, REQUEUE_BATCH):
+        logger.error(
+            "Approval answer never reached its workflow and is now too old: approval=%s workflow=%s thread=%s",
+            approval["id"], approval.get("workflow_id"), approval.get("thread_id"),
+        )
+        await give_up(approval)
+
+
 async def requeue_lost_resumes() -> int:
-    """Queue answers that were stored but never confirmed as queued. Returns how many.
+    """Queue answers again that were stored but did not reach the worker. Returns how many.
 
     Safe to repeat: the job id is the same, and the job answers only the pause
     the approval was made for. Approvals without a pause id are from before
     this was recorded and are left alone.
     """
     now = datetime.now(timezone.utc)
-    lost = await approval_dal.list_resumes_never_queued(
-        (now - REQUEUE_UNTIL).isoformat(), (now - REQUEUE_AFTER).isoformat(), REQUEUE_BATCH,
-    )
+    after, before = (now - REQUEUE_UNTIL).isoformat(), (now - REQUEUE_AFTER).isoformat()
+    lost = await approval_dal.list_resumes_never_queued(after, before, REQUEUE_BATCH)
+    for step in (_report_given_up(after), _with_lost_jobs(after, before)):
+        try:
+            lost += await step or []
+        except Exception as exc:  # the others are still repaired
+            logger.error("Lost approval answers not checked: error=%s", type(exc).__name__)
     queued = 0
     for approval in lost:
         try:
@@ -106,39 +147,55 @@ async def mark_queued(approval: dict[str, Any]) -> None:
         )
 
 
-async def _change_metadata(approval_id: str, key: str, value: str | None) -> None:
-    """Set or remove one key. Only the approval's own job calls this."""
-    try:
-        approval = await approval_dal.get_approval(approval_id)
-        if not approval:
-            return
-        metadata = {k: v for k, v in (approval.get("metadata") or {}).items() if k != key}
-        if value:
-            metadata[key] = value
-        await approval_dal.set_metadata(approval_id, metadata)
-    except Exception as exc:
-        logger.warning(
-            "Approval progress not stored: approval=%s key=%s error=%s",
-            approval_id, key, type(exc).__name__,
-        )
+async def give_up(approval: dict[str, Any]) -> None:
+    """Never queue this answer again."""
+    await approval_dal.set_metadata(
+        approval["id"], {**(approval.get("metadata") or {}), "resume_given_up_at": _now()},
+    )
+
+
+class ProgressUnknownError(Exception):
+    """The database cannot say or store how far a resume got. Nothing has run: try again."""
 
 
 async def mark_started(approval_id: str) -> None:
-    await _change_metadata(approval_id, "resume_started_at", _now())
+    """Store that the run begins. It must not begin when this raises."""
+    try:
+        approval = await approval_dal.get_approval(approval_id)
+        if approval:
+            metadata = {**(approval.get("metadata") or {}), "resume_started_at": _now()}
+            await approval_dal.set_metadata(approval_id, metadata)
+    except Exception as exc:
+        logger.warning(
+            "Approval start not stored, nothing run: approval=%s error=%s",
+            approval_id, type(exc).__name__,
+        )
+        raise ProgressUnknownError() from exc
+    if not approval:
+        raise ApprovalOutOfDateError()
 
 
 async def unmark_started(approval_id: str) -> None:
-    """The graph refused the answer, so nothing started after all."""
-    await _change_metadata(approval_id, "resume_started_at", None)
+    """The graph refused the answer, so nothing started after all. A failure is only logged."""
+    try:
+        approval = await approval_dal.get_approval(approval_id)
+        if approval:
+            metadata = dict(approval.get("metadata") or {})
+            metadata.pop("resume_started_at", None)
+            await approval_dal.set_metadata(approval_id, metadata)
+    except Exception as exc:
+        logger.warning(
+            "Approval start not taken back: approval=%s error=%s", approval_id, type(exc).__name__,
+        )
 
 
 async def never_started(approval_id: str) -> bool:
-    """True only when the approval is readable and says that nothing ran for it."""
+    """Whether the approval says that nothing ran for it. Raises when it cannot be read."""
     try:
         approval = await approval_dal.get_approval(approval_id)
     except Exception as exc:
         logger.warning("Approval not read: approval=%s error=%s", approval_id, type(exc).__name__)
-        return False
+        raise ProgressUnknownError() from exc
     return bool(approval) and "resume_started_at" not in (approval.get("metadata") or {})
 
 

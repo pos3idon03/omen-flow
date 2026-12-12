@@ -8,6 +8,7 @@ with a conditional edge from guard_checker back to agent (on approval) or to END
 import asyncio
 import json
 import uuid
+from contextlib import aclosing
 from datetime import UTC, datetime
 from typing import Any, AsyncIterator
 
@@ -21,19 +22,20 @@ from app.features.tracing.tracing_projects import (
     project_scope,
 )
 from app.features.observability import activity_manager
-from app.features.workflow import pause_gate
+from app.features.workflow import pause_gate, thread_lock
 from app.features.workflow.checkpoint_pool import get_async_postgres_saver
 from app.features.workflow.workflow_executor import (
     _iter_with_heartbeat,
     _KEEPALIVE_SENTINEL,
     _check_interrupt,
     _is_expected_interrupt_error,
+    _refusals_as_events,
 )
 from app.features.workflow.memory_retriever import retrieve_relevant_memories
 from app.features.workflow.soul_rag import retrieve_soul_context
 from app.graph.nodes.agent_node import create_agent_node
 from app.graph.state import WorkflowState
-from app.utils.errors import ReviewerRequiredError, WorkflowBuilderError
+from app.utils.errors import WorkflowBuilderError
 from app.utils.image_upload import extract_and_upload_images
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
@@ -459,6 +461,7 @@ async def _stream_graph_events(
     Deduplication: tracks already-emitted text hashes so the same content
     is never sent as both ``thinking`` and ``chunk``.
     """
+    held = thread_lock.current(thread_id)
     full_response_parts: list[str] = []
     tool_names: list[str] = []
     started_at = datetime.now(UTC)
@@ -478,11 +481,7 @@ async def _stream_graph_events(
     try:
         with project_scope(project_name):
             async for event in _iter_with_heartbeat(
-                compiled.astream_events(
-                    query,
-                    config=run_config,
-                    version="v2",
-                ),
+                held.steps(compiled.astream_events(query, config=run_config, version="v2")),
             ):
                 if event is _KEEPALIVE_SENTINEL:
                     yield ": keepalive\n\n"
@@ -559,6 +558,7 @@ async def _stream_graph_events(
         interrupt_data = await _check_interrupt(compiled, run_config)
 
     if interrupt_data:
+        await held.release()
         yield _sse_event({
             "type": "guard_pending",
             "thread_id": thread_id,
@@ -594,6 +594,7 @@ async def _stream_graph_events(
         final_text = await _extract_response_from_state(compiled, run_config)
 
     final_text = final_text or "No response generated"
+    await held.release()
     yield _sse_event({"type": "done", "response": final_text})
 
     try:
@@ -727,13 +728,35 @@ async def run_standalone_agent_stream(
     agent_row = await agent_dal.get_agent(agent_id)
     if not agent_row:
         raise WorkflowBuilderError(f"Standalone agent '{agent_id}' not found", status_code=404)
+    thread_id = thread_id or f"ag-{agent_id[:8]}-{uuid.uuid4().hex[:8]}"
 
-    try:
+    async def events() -> AsyncIterator[str]:
         await pause_gate.ensure_typed_allowed(thread_id)
-    except ReviewerRequiredError as exc:
-        yield _sse_event({"type": "error", "message": exc.message})
-        return
+        async with thread_lock.hold(thread_id):
+            async with aclosing(_run_agent_stream(
+                agent_row, agent_id, message, thread_id, attachments, requester_user_id,
+                project_name_override, timeout_seconds, source_override, workflow_name_override,
+            )) as run:
+                async for event in run:
+                    yield event
 
+    async with aclosing(_refusals_as_events(events())) as stream:
+        async for event in stream:
+            yield event
+
+
+async def _run_agent_stream(
+    agent_row: dict[str, Any],
+    agent_id: str,
+    message: str,
+    thread_id: str,
+    attachments: list[dict[str, Any]] | None,
+    requester_user_id: str | None,
+    project_name_override: str | None,
+    timeout_seconds: int | None,
+    source_override: str | None,
+    workflow_name_override: str | None,
+) -> AsyncIterator[str]:
     from app.features.channels.file_processor import needs_processing, process_raw_attachment
     if attachments and any(needs_processing(a) for a in attachments):
         agent_config = agent_row.get("config", {}) or {}
@@ -757,9 +780,6 @@ async def run_standalone_agent_stream(
             enriched.append(att)
         attachments = enriched
 
-    if not thread_id:
-        thread_id = f"ag-{agent_id[:8]}-{uuid.uuid4().hex[:8]}"
-
     yield _sse_event({"type": "thread_id", "thread_id": thread_id})
 
     config = agent_row.get("config", {}) or {}
@@ -780,15 +800,15 @@ async def run_standalone_agent_stream(
     run_config = _build_agent_run_config(thread_id, max_iterations)
 
     # Determine the graph input:
-    # - Pending interrupt → auto-resume with user message
+    # - Pending question → the user message answers it
     # - Checkpointer available → only new message (checkpoint has history)
     # - No checkpointer → full history from DB (guards won't pause)
-    try:
-        query: Any = await pause_gate.typed_answer(compiled, run_config, message)
-    except ReviewerRequiredError as exc:
-        yield _sse_event({"type": "error", "message": exc.message})
-        return
-    if query is None and has_checkpointer:
+    answer = await pause_gate.typed_answer(compiled, run_config, message)
+    if answer is not None:
+        query: Any = answer.query
+        if answer.note:
+            yield _sse_event({"type": "chunk", "content": answer.note})
+    elif has_checkpointer:
         skill_ids = _extract_skill_ids_from_config(config)
         memory_context, soul_summary = await asyncio.gather(
             _retrieve_agent_memories_safe(agent_id, message, tool_ids=skill_ids),
@@ -803,7 +823,7 @@ async def run_standalone_agent_stream(
             memory_context=memory_context,
             soul_summary=soul_summary,
         )
-    elif query is None:
+    else:
         history = await _load_chat_history(agent_id, thread_id)
         skill_ids = _extract_skill_ids_from_config(config)
         memory_context, soul_summary = await asyncio.gather(
@@ -880,6 +900,27 @@ async def resume_standalone_agent_stream(
             f"Standalone agent '{agent_id}' not found", status_code=404,
         )
 
+    async def events() -> AsyncIterator[str]:
+        await pause_gate.ensure_typed_allowed(thread_id)
+        async with thread_lock.hold(thread_id):
+            async with aclosing(
+                _resume_agent_stream(agent_row, agent_id, thread_id, decision, feedback),
+            ) as run:
+                async for event in run:
+                    yield event
+
+    async with aclosing(_refusals_as_events(events())) as stream:
+        async for event in stream:
+            yield event
+
+
+async def _resume_agent_stream(
+    agent_row: dict[str, Any],
+    agent_id: str,
+    thread_id: str,
+    decision: str,
+    feedback: str | None,
+) -> AsyncIterator[str]:
     config = agent_row.get("config", {}) or {}
     agent_name = agent_row.get("name", "standalone_agent")
     config["node_name"] = agent_name
@@ -908,20 +949,13 @@ async def resume_standalone_agent_stream(
     else:
         human_input = "rejected"
 
-    try:
-        resume_cmd = await pause_gate.typed_answer(compiled, run_config, human_input)
-    except ReviewerRequiredError as exc:
-        yield _sse_event({"type": "error", "message": exc.message})
-        return
-    if resume_cmd is None:
-        raise WorkflowBuilderError(
-            f"No pending guard interrupt for thread '{thread_id}'",
-            status_code=409,
-        )
+    answer = await pause_gate.typed_resume(compiled, run_config, human_input)
+    if answer.note:
+        yield _sse_event({"type": "chunk", "content": answer.note})
 
     async for chunk in _stream_graph_events(
         compiled,
-        resume_cmd,
+        answer.query,
         run_config,
         project_name,
         agent_id=agent_id,

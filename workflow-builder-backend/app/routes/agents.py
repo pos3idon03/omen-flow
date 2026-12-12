@@ -30,7 +30,7 @@ from app.features.agents.agent_planner_manager import stream_agent_planner
 from app.features.agents import agent_planner_history
 from app.features.approvals.approval_settings import validate_approval_settings
 from app.features.auth.context import AuthContext
-from app.features.auth.dependencies import get_auth_context
+from app.features.auth.dependencies import get_auth_context, require_builder_dep
 from app.features.workflow.agent_tester import (
     run_standalone_agent_stream,
     resume_standalone_agent_stream,
@@ -200,7 +200,12 @@ async def save_planner_message(
 # ---------------------------------------------------------------------------
 
 
-@router.post("", response_model=AgentResponse, status_code=201)
+@router.post(
+    "",
+    response_model=AgentResponse,
+    status_code=201,
+    dependencies=[Depends(require_builder_dep)],
+)
 async def create_agent(request: CreateAgentRequest):
     """Create a new standalone agent."""
     data: dict[str, Any] = {
@@ -241,7 +246,11 @@ async def get_agent(agent_id: str):
     return _to_response(row)
 
 
-@router.put("/{agent_id}", response_model=AgentResponse)
+@router.put(
+    "/{agent_id}",
+    response_model=AgentResponse,
+    dependencies=[Depends(require_builder_dep)],
+)
 async def update_agent(agent_id: str, request: UpdateAgentRequest):
     """Update a standalone agent's name, description, or configuration."""
     updates = request.model_dump(exclude_none=True)
@@ -262,7 +271,7 @@ async def update_agent(agent_id: str, request: UpdateAgentRequest):
         raise HTTPException(status_code=500, detail=str(exc))
 
 
-@router.delete("/{agent_id}", status_code=204)
+@router.delete("/{agent_id}", status_code=204, dependencies=[Depends(require_builder_dep)])
 async def delete_agent(agent_id: str):
     """Delete a standalone agent."""
     deleted = await agent_dal.delete_agent(agent_id)

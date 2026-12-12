@@ -116,7 +116,11 @@ async def update_node_position(
         raise HTTPException(status_code=e.status_code, detail=e.message)
 
 
-@router.delete("/{workflow_id}/nodes/{node_id}", status_code=204)
+@router.delete(
+    "/{workflow_id}/nodes/{node_id}",
+    status_code=204,
+    dependencies=[Depends(require_builder_dep)],
+)
 async def delete_node(workflow_id: str, node_id: str):
     """Delete a node and its connected edges."""
     try:

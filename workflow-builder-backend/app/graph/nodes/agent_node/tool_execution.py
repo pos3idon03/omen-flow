@@ -109,6 +109,8 @@ def check_tool_failure_escalation(
     for the first tool that exceeded ``_PERMANENT_TOOL_FAILURE_THRESHOLD``,
     or ``None`` if no escalation is needed.
     """
+    from app.features.approvals.approval_formatter import clip_for_review
+
     for msg in tool_results:
         tool_name = getattr(msg, "name", "") or ""
         extra = getattr(msg, "additional_kwargs", {}) or {}
@@ -139,7 +141,7 @@ def check_tool_failure_escalation(
                     f"Tool '{tool_name}' has failed {count} times with a permanent error "
                     f"({category or 'unknown'}). Please provide guidance: fix the issue, "
                     f"skip this tool, or suggest an alternative approach.\n"
-                    f"Error: {error_content[:500]}"
+                    f"Error: {clip_for_review(str(error_content), 500)}"
                 ),
                 "node": node_name,
                 "type": "tool_failure",

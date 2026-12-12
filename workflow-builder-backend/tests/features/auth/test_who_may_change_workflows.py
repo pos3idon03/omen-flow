@@ -1,0 +1,111 @@
+"""A reviewer cannot be removed from a workflow, or added to a role, by someone without the right."""
+
+import uuid
+
+import pytest
+from fastapi.routing import APIRoute
+
+from app.features.auth.context import AuthContext
+from app.features.auth.dependencies import require_admin_dep, require_builder_dep
+from app.features.workflow import workflow_executor
+from app.routes import agents, edges, exchange, nodes, operational_roles, workflows
+
+ID = str(uuid.uuid4())
+BUILD = [
+    ("POST", "/workflows"), ("PUT", f"/workflows/{ID}"), ("DELETE", f"/workflows/{ID}"),
+    ("PATCH", f"/workflows/{ID}/guardrails"),
+    ("POST", f"/workflows/{ID}/nodes"), ("PUT", f"/workflows/{ID}/nodes/n"), ("DELETE", f"/workflows/{ID}/nodes/n"),
+    ("PATCH", f"/workflows/{ID}/nodes/n/position"),
+    ("POST", f"/workflows/{ID}/edges"), ("DELETE", f"/workflows/{ID}/edges/e"),
+    ("POST", "/agents"), ("PUT", f"/agents/{ID}"), ("DELETE", f"/agents/{ID}"),
+    ("POST", "/exchange/import"),
+]
+ROLES = [
+    ("POST", "/operational-roles"), ("PUT", f"/operational-roles/{ID}"), ("DELETE", f"/operational-roles/{ID}"),
+    ("POST", f"/operational-roles/{ID}/members"), ("DELETE", f"/operational-roles/{ID}/members/{ID}"),
+    ("DELETE", f"/operational-roles/members/by-user/{ID}"),
+]
+BODY = {"name": "x", "user_id": ID, "username": "u"}
+
+
+@pytest.fixture
+def sign_in(monkeypatch):
+    def as_(role, access=()):
+        ctx = AuthContext(unrestricted=False, user_id=ID, platform_role=role, workflow_access=list(access))
+        monkeypatch.setattr(AuthContext, "dev_unrestricted", classmethod(lambda cls: ctx))
+
+    return as_
+
+
+@pytest.fixture
+def stored(fake_db):
+    fake_db.seed("standalone_agents", {"id": ID, "name": "Mailer", "config": {}})
+    fake_db.seed("nodes", {"id": "n", "workflow_id": ID, "name": "ask", "node_type": "human", "config": {}})
+    fake_db.seed("operational_roles", {"id": ID, "name": "Finance"})
+    fake_db.seed("operational_role_members", {"id": ID, "role_id": ID, "user_id": ID, "username": "u"})
+    return fake_db
+
+
+@pytest.mark.parametrize("method,path", BUILD + ROLES)
+@pytest.mark.parametrize("role", [None, "Viewer"])
+async def test_others_change_nothing(client, stored, sign_in, method, path, role):
+    sign_in(role)
+    before = repr(stored.tables)
+    assert (await client.request(method, path, json=BODY)).status_code == 403
+    assert repr(stored.tables) == before
+
+
+@pytest.mark.parametrize("method,path", ROLES)
+async def test_a_builder_cannot_change_reviewers(client, stored, sign_in, method, path):
+    sign_in("Builder")
+    before = repr(stored.tables)
+    assert (await client.request(method, path, json=BODY)).status_code == 403
+    assert repr(stored.tables) == before
+
+
+@pytest.mark.parametrize("role", ["Admin", "SuperAdmin"])
+async def test_an_admin_can(client, stored, sign_in, role):
+    sign_in(role)
+    assert (await client.delete(f"/operational-roles/{ID}/members/{ID}")).status_code == 204
+    assert stored.rows("operational_role_members") == []
+    assert (await client.put(f"/agents/{ID}", json={"name": "New"})).status_code == 200
+
+
+async def test_a_builder_can_still_build(client, stored, sign_in):
+    sign_in("Builder")
+    assert (await client.put(f"/agents/{ID}", json={"name": "New"})).status_code == 200
+    assert (await client.delete(f"/agents/{ID}")).status_code == 204
+
+
+async def test_everyone_may_still_read_the_roles(client, stored, sign_in):
+    sign_in("Viewer")
+    assert (await client.get("/operational-roles")).status_code == 200
+
+
+def test_no_route_of_these_files_is_forgotten():
+    """A new route that changes something needs a check, or a place in the list of exceptions."""
+    free = {  # running an agent, and the caller's own planner history
+        "planner_stream", "create_planner_conversation", "update_planner_conversation", "delete_planner_conversation",
+        "save_planner_message", "chat_stream", "resume_chat_stream", "delete_chat_thread",
+    }
+    for module in (workflows, nodes, edges, agents, exchange, operational_roles):
+        needed = require_admin_dep if module is operational_roles else require_builder_dep
+        for route in module.router.routes:
+            if isinstance(route, APIRoute) and route.methods & {"POST", "PUT", "PATCH", "DELETE"}:
+                checks = [d.call for d in route.dependant.dependencies]
+                assert needed in checks or route.endpoint.__name__ in free, route.path
+
+
+async def test_chat_users_still_run_workflows_and_agents(client, stored, sign_in, monkeypatch):
+    sign_in("Viewer", [{"workflow_id": ID, "access_level": "Executor"}])
+
+    async def execute(**kwargs):
+        return {"thread_id": "t", "workflow_id": ID, "response": "ok", "node_outputs": [], "steps_executed": 1}
+
+    async def stream(**kwargs):
+        yield "data: {}\n\n"
+
+    monkeypatch.setattr(workflow_executor, "execute_workflow", execute)
+    monkeypatch.setattr(agents, "run_standalone_agent_stream", stream)
+    assert (await client.post(f"/workflows/{ID}/execute", json={"message": "hi"})).status_code == 200
+    assert (await client.post(f"/agents/{ID}/chat/stream", json={"message": "hi"})).status_code == 200

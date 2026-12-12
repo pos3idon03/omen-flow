@@ -20,13 +20,52 @@ class ApprovalOutOfDateError(WorkflowBuilderError):
         super().__init__(OUT_OF_DATE_MESSAGE, status_code=409)
 
 
-class ReviewerRequiredError(WorkflowBuilderError):
+class ConversationRefusedError(WorkflowBuilderError):
+    """A message was refused before anything changed. The text is meant for its sender."""
+
+
+class ReviewerRequiredError(ConversationRefusedError):
     """Someone tried to continue a run that only a reviewer may continue."""
 
     def __init__(self) -> None:
         super().__init__(
             "This is waiting for a reviewer's approval. It will continue once they answer.",
             status_code=409,
+        )
+
+
+class NoQuestionError(ConversationRefusedError):
+    """Someone answered, but the run does not wait for an answer."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "There is no question waiting for an answer. Send a new message to continue.",
+            status_code=409,
+        )
+
+
+class ThreadBusyError(ConversationRefusedError):
+    """The thread already has a run."""
+
+    def __init__(self) -> None:
+        super().__init__("This conversation is still working on your last message.", status_code=409)
+
+
+class RunLockUnavailableError(ConversationRefusedError):
+    """Redis cannot say whether the thread is free."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "This cannot be started right now. Please try again in a moment.", status_code=503,
+        )
+
+
+class RunLockLostError(WorkflowBuilderError):
+    """A run was stopped because another one may have started on its thread."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "This was stopped because of a connection problem. Please try again.", status_code=503,
         )
 
 

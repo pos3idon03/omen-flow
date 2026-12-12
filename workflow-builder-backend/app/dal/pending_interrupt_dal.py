@@ -44,6 +44,11 @@ async def resolve_interrupt(interrupt_id: str) -> Optional[dict[str, Any]]:
     return result.data[0] if result.data else None
 
 
+async def reopen_interrupt(interrupt_id: str) -> None:
+    """Let a claimed question be answered again."""
+    db_manager.table(TABLE).update({"resolved": False}).eq("id", interrupt_id).execute()
+
+
 async def claim_interrupt(interrupt_id: str) -> bool:
     """Resolve the interrupt only if it is still open; True for the one caller that did."""
     result = (

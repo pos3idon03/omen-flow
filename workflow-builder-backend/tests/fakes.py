@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from postgrest.exceptions import APIError
+from redis.asyncio.lock import Lock
 
 
 # --------------------------------------------------------------------------
@@ -361,8 +362,12 @@ class FakeRedis:
     async def ping(self) -> bool:
         return True
 
-    async def set(self, key: str, value: Any, nx: bool = False, ex: int | None = None) -> bool | None:
+    async def set(
+        self, key: str, value: Any, nx: bool = False, ex: int | None = None, px: int | None = None,
+    ) -> bool | None:
         self._purge(key)
+        if px is not None:
+            ex = px / 1000
         if nx and key in self.store:
             return None
         self.store[key] = value
@@ -426,19 +431,61 @@ class FakeRedis:
     def pipeline(self, transaction: bool = True) -> FakePipeline:
         return FakePipeline(self)
 
+    def lock(self, name: str, **options: Any) -> Lock:
+        """The client's own lock class, on this store."""
+        return Lock(self, name, **options)
+
+    def register_script(self, script: str) -> "FakeScript":
+        return FakeScript(script)
+
+
+class FakeScript:
+    """What the lock class's scripts do; any other script is refused.
+
+    An object, as in the client: the lock class keeps it in a class attribute.
+    """
+
+    def __init__(self, script: str) -> None:
+        if script not in (Lock.LUA_RELEASE_SCRIPT, Lock.LUA_EXTEND_SCRIPT, Lock.LUA_REACQUIRE_SCRIPT):
+            raise AssertionError("FakeRedis does not know this script")
+        self.script = script
+
+    async def __call__(self, keys: list[str], args: list[Any], client: FakeRedis) -> int:
+        if await client.get(keys[0]) != args[0]:
+            return 0
+        if self.script == Lock.LUA_RELEASE_SCRIPT:
+            await client.delete(keys[0])
+            return 1
+        left = client.expiry[keys[0]] - time.time() if args[2:] == ["0"] else 0
+        client.expiry[keys[0]] = time.time() + left + args[1] / 1000
+        return 1
+
 
 class FakeArqPool:
     def __init__(self) -> None:
         self.jobs: list[SimpleNamespace] = []
+        self.running: set[str] = set()  # ids of jobs a worker has started
+        self.results: set[str] = set()  # ids of finished jobs whose result is still kept
 
     async def enqueue_job(self, name: str, *args: Any, **kwargs: Any) -> SimpleNamespace | None:
         """Like arq: ``_job_id`` names the job, and an id that already exists returns None."""
         job_id = kwargs.pop("_job_id", None) or uuid.uuid4().hex
-        if any(j.job_id == job_id for j in self.jobs):
+        if job_id in self.results or any(j.job_id == job_id for j in self.jobs):
             return None
         job = SimpleNamespace(name=name, args=args, kwargs=kwargs, job_id=job_id)
         self.jobs.append(job)
         return job
+
+
+    async def exists(self, *keys: str) -> int:
+        """arq's own keys of a job: ``arq:job:``, ``arq:in-progress:`` and ``arq:result:``."""
+        known = {f"arq:job:{j.job_id}" for j in self.jobs}
+        known |= {f"arq:in-progress:{i}" for i in self.running} | {f"arq:result:{i}" for i in self.results}
+        return sum(k in known for k in keys)
+
+    async def zscore(self, key: str, member: str) -> float | None:
+        assert key == "arq:queue"
+        return 1.0 if any(j.job_id == member for j in self.jobs) else None
 
 
 class FakeRedisHandle:

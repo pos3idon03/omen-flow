@@ -2,9 +2,16 @@
 
 from typing import Any
 
+from arq.constants import (
+    default_queue_name,
+    in_progress_key_prefix,
+    job_key_prefix,
+    result_key_prefix,
+)
+
 from app.features.queue import backpressure, rate_limiter
 from app.features.queue.redis_pool import redis_manager
-from app.features.workflow import pause_gate
+from app.features.workflow import pause_gate, thread_lock
 from app.utils.errors import BackpressureError, RateLimitExceededError
 from app.utils.logger import get_logger
 
@@ -71,9 +78,11 @@ async def enqueue_user_workflow(
 ) -> dict[str, Any]:
     """Enqueue a user-initiated workflow execution.
 
-    Raises ``ReviewerRequiredError`` when the thread waits for a reviewer.
+    Raises ``ReviewerRequiredError`` when the thread waits for a reviewer, and
+    ``ThreadBusyError`` while it still has a run.
     """
     await pause_gate.ensure_typed_allowed(thread_id)
+    await thread_lock.ensure_free(thread_id)
     if await backpressure.is_overloaded():
         raise BackpressureError()
 
@@ -113,10 +122,14 @@ async def enqueue_user_resume(
     ``interrupt_id`` is the only pause the job may answer, for ``approval_id``.
     Raises ``QueueReplyLostError`` when the job may have been stored; after any
     other error it was certainly not. Without an approval the answer was typed:
-    ``ReviewerRequiredError`` when the thread waits for a reviewer.
+    ``ReviewerRequiredError`` when the thread waits for a reviewer,
+    ``ThreadBusyError`` while it still has a run, ``NoQuestionError`` when
+    nothing was asked.
     """
     if not approval_id:
         await pause_gate.ensure_typed_allowed(thread_id)
+        await thread_lock.ensure_free(thread_id)
+        await pause_gate.ensure_question(thread_id)
     if await backpressure.is_overloaded():
         raise BackpressureError()
 
@@ -141,6 +154,15 @@ async def enqueue_user_resume(
         return {"job_id": job_id, "run_id": run_id}
     logger.info("Enqueued user resume: job=%s run=%s thread=%s", job.job_id, run_id, thread_id)
     return {"job_id": job.job_id, "run_id": run_id}
+
+
+async def is_job_gone(job_id: str) -> bool:
+    """Whether the job waits nowhere, runs nowhere and has no result, so its id is free again."""
+    pool = redis_manager.arq_pool
+    keys = (job_key_prefix, in_progress_key_prefix, result_key_prefix)
+    if await pool.exists(*(f"{prefix}{job_id}" for prefix in keys)):
+        return False
+    return await pool.zscore(default_queue_name, job_id) is None
 
 
 async def enqueue_rag_extraction(store_id: str) -> dict[str, Any]:

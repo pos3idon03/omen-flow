@@ -15,12 +15,18 @@ def get_tool_display_name(tool_name: str) -> str:
     return label.title() if label else tool_name
 
 
+SHORTENED = "… (shortened)"
+
+
 def clip_for_review(text: str, limit: int = 2000) -> str:
     """At most ``limit`` characters of ``text``; a reviewer is told when some were cut."""
-    return text if len(text) <= limit else f"{text[:limit]}\n… (shortened)"
+    return text if len(text) <= limit else f"{text[:limit]}\n{SHORTENED}"
 
 
-_SECRET_NAMES = ("token", "secret", "password", "apikey", "authorization", "credential")
+_SECRET_NAMES = (
+    "token", "secret", "password", "passwd", "pwd", "passphrase", "apikey", "accesskey", "privatekey",
+    "authorization", "credential", "cookie",
+)
 MASKED = "••••"
 
 

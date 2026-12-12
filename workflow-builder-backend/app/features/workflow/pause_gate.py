@@ -4,6 +4,11 @@ A pause that waits for a reviewer continues only through its approval
 (``approval_answer``). Everything else a person can send is a typed answer
 (``typed_answer``) and is refused there, for every role and every text.
 
+Each command names its pause. LangGraph gives an answer without a name to the
+next question the run asks, whatever that is and whoever it is for, so a run
+that stopped without a question is never resumed with text: it gets a new
+request instead.
+
 The pause is read from the stored checkpoint, not through the compiled graph: a
 thread belongs to no workflow, so a graph other than the one that paused sees no
 pause, and its run would silently replace it.
@@ -12,26 +17,49 @@ pause, and its run would silently replace it.
 from dataclasses import dataclass
 from typing import Any
 
+from langgraph.checkpoint.memory import MemorySaver
+from langgraph.errors import UnknownInterruptError
+from langgraph.graph import END, START, StateGraph
 from langgraph.pregel._task_status import read_task_statuses
-from langgraph.types import Command
+from langgraph.types import Command, _interrupt_id, interrupt
 
 from app.features.workflow.checkpoint_pool import get_async_postgres_saver
-from app.utils.errors import ApprovalOutOfDateError, ReviewerRequiredError
+from app.utils.errors import ApprovalOutOfDateError, NoQuestionError, ReviewerRequiredError
+from app.utils.logger import get_logger
+
+logger = get_logger(__name__)
 
 # LangGraph's strict resume, for the "configurable" of a run: an answer to a
 # pause that has ended is refused with UnknownInterruptError. Without it the
 # answer goes to the node's next pause. The library has no public name for this
-# yet, nor for read_task_statuses.
+# yet, nor for read_task_statuses, _interrupt_id and the channels below.
+# ``check_library`` proves at startup that they all mean what is assumed here.
 STRICT_RESUME = {"__pregel_strict_resume": True}
+_ANSWERS = "__resume__"  # the answers a step has received, in order
+_STEP_TRIGGER = "branch:to:"  # + step name: the channel that starts a step
+_SENT_STEPS = "__pregel_tasks"  # steps started with Send
 
 REVIEWER_CHANNELS = frozenset({"approvals_page", "slack"})
+
+RETRIED_MESSAGE = (
+    "The last step failed after its question was answered, so I tried it again with that "
+    "answer. Your new message was not used. Please send it again if you still need it."
+)
 
 
 @dataclass(frozen=True)
 class WaitingPause:
     id: str
     value: Any
-    failed: bool  # it was answered, but the step failed afterwards
+    answered: bool  # the answer is stored, but the step did not finish
+
+
+@dataclass(frozen=True)
+class Continuation:
+    """How a run goes on. ``query`` None repeats the failed step with its stored answer."""
+
+    query: Command | None
+    note: str = ""  # for the sender, when the text was not used
 
 
 def channel_of(value: Any) -> str:
@@ -41,7 +69,52 @@ def channel_of(value: Any) -> str:
 
 
 def _needs_reviewer(pause: WaitingPause) -> bool:
-    return channel_of(pause.value) in REVIEWER_CHANNELS
+    return not pause.answered and channel_of(pause.value) in REVIEWER_CHANNELS
+
+
+# ---------------------------------------------------------------------------
+# Reading the checkpoint
+# ---------------------------------------------------------------------------
+
+
+def _is_answered(saved: Any, pause_id: str) -> bool | None:
+    """Whether this checkpoint holds the answer to the pause. None when the pause is not its own.
+
+    A pause's id is made from its step and the number of answers the step had
+    when it asked. So the answer is there when the step has more answers now.
+    """
+    checkpoint = saved.checkpoint
+    names = {
+        c.removeprefix(_STEP_TRIGGER)
+        for c in checkpoint["channel_versions"] if c.startswith(_STEP_TRIGGER)
+    }
+    sent = checkpoint["channel_values"].get(_SENT_STEPS) or []
+    names |= {getattr(step, "node", "") for step in sent}
+    inside = saved.config["configurable"].get("checkpoint_ns")
+    prefix = f"{inside}|" if inside else ""
+
+    writes = saved.pending_writes or []
+    for task_id in {task_id for task_id, _, _ in writes}:
+        stored = next((v for t, c, v in writes if t == task_id and c == _ANSWERS), [])
+        answers = len(stored) if isinstance(stored, list) else 1
+        for name in names:
+            for number in range(answers + 1):
+                if _interrupt_id(f"{prefix}{name}:{task_id}", number) == pause_id:
+                    return number < answers
+    return None
+
+
+async def _has_answer(checkpointer: Any, saved: Any, pause_id: str) -> bool:
+    answered = _is_answered(saved, pause_id)
+    if answered is None:  # asked inside a subgraph, which keeps checkpoints of its own
+        thread = {"configurable": {"thread_id": saved.config["configurable"]["thread_id"]}}
+        async for inner in checkpointer.alist(thread):
+            answered = _is_answered(inner, pause_id)
+            if answered is not None:
+                break
+    if answered is None:
+        logger.warning("A pause belongs to no known step, taken as unanswered: pause=%s", pause_id)
+    return bool(answered)
 
 
 async def waiting_pauses(checkpointer: Any, thread_id: str) -> dict[str, WaitingPause]:
@@ -52,10 +125,24 @@ async def waiting_pauses(checkpointer: Any, thread_id: str) -> dict[str, Waiting
     if saved is None:
         return {}
     return {
-        pause.id: WaitingPause(pause.id, pause.value, status.error is not None)
+        pause.id: WaitingPause(
+            pause.id, pause.value, await _has_answer(checkpointer, saved, pause.id),
+        )
         for status in read_task_statuses(saved.pending_writes or []).values()
         for pause in status.pending_interrupts
     }
+
+
+# ---------------------------------------------------------------------------
+# Typed answers
+# ---------------------------------------------------------------------------
+
+
+async def _pauses_of(thread_id: str | None) -> list[WaitingPause] | None:
+    checkpointer = await get_async_postgres_saver() if thread_id else None
+    if checkpointer is None:
+        return None
+    return list((await waiting_pauses(checkpointer, thread_id)).values())
 
 
 async def ensure_typed_allowed(thread_id: str | None) -> None:
@@ -63,52 +150,65 @@ async def ensure_typed_allowed(thread_id: str | None) -> None:
 
     ``typed_answer`` decides again when the run continues.
     """
-    checkpointer = await get_async_postgres_saver() if thread_id else None
-    if checkpointer is None:
-        return
-    pauses = (await waiting_pauses(checkpointer, thread_id)).values()
+    pauses = await _pauses_of(thread_id)
     if pauses and all(_needs_reviewer(pause) for pause in pauses):
         raise ReviewerRequiredError()
 
 
-async def typed_answer(compiled: Any, config: dict[str, Any], value: Any) -> Command | None:
-    """The command that answers the pause the person was shown with ``value``.
+async def ensure_question(thread_id: str) -> None:
+    """Refuse an answer early when nothing was asked."""
+    if await _pauses_of(thread_id) == []:
+        raise NoQuestionError()
 
-    None when the run is not paused. Raises ``ReviewerRequiredError`` when the
-    pause waits for a reviewer. Errors while reading are raised, never taken
-    for "not paused".
+
+async def typed_answer(compiled: Any, config: dict[str, Any], value: Any) -> Continuation | None:
+    """How the run goes on when a person sends ``value``. None: as a new request.
+
+    Raises ``ReviewerRequiredError`` when the pause waits for a reviewer. A step
+    that failed after its answer is repeated with that answer, and ``value`` is
+    not used. Errors while reading are raised, never taken for "not paused".
     """
     checkpointer = getattr(compiled, "checkpointer", None)
     if checkpointer is None:
         return None
     pauses = await waiting_pauses(checkpointer, config["configurable"]["thread_id"])
-    state = await compiled.aget_state(config)
     if not pauses:
-        return Command(resume=value) if state.next else None  # stopped without a question
-    shown = [pause.id for task in state.tasks for pause in task.interrupts]
-    pause = pauses.get(shown[0]) if shown else None
-    if pause is None:  # another graph than the one that paused
+        return None  # new, finished, or stopped without a question
+    state = await compiled.aget_state(config)
+    shown = [pauses[i.id] for task in state.tasks for i in task.interrupts if i.id in pauses]
+    if not shown:  # another graph than the one that paused
         if any(_needs_reviewer(p) for p in pauses.values()):
             raise ReviewerRequiredError()
         return None
+    if any(pause.answered for pause in shown):
+        return Continuation(None, RETRIED_MESSAGE)
+    pause = shown[0]
     if _needs_reviewer(pause):
         raise ReviewerRequiredError()
-    return Command(resume={pause.id: value})
+    return Continuation(Command(resume={pause.id: value}))
 
 
-async def typed_resume(compiled: Any, config: dict[str, Any], value: Any) -> Command:
-    """``typed_answer`` for callers that always resume, paused or not."""
-    return await typed_answer(compiled, config, value) or Command(resume=value)
+async def typed_resume(compiled: Any, config: dict[str, Any], value: Any) -> Continuation:
+    """``typed_answer`` for callers that only answer. ``NoQuestionError`` when nothing was asked."""
+    answer = await typed_answer(compiled, config, value)
+    if answer is None:
+        raise NoQuestionError()
+    return answer
+
+
+# ---------------------------------------------------------------------------
+# Approvals
+# ---------------------------------------------------------------------------
 
 
 async def approval_answer(
     compiled: Any, config: dict[str, Any], interrupt_id: str | None, value: Any,
-) -> Command:
+) -> Continuation:
     """The command that gives an approval's answer to its own pause, and to no other."""
     pauses = await waiting_pauses(compiled.checkpointer, config["configurable"]["thread_id"])
-    if interrupt_id not in pauses:
+    if interrupt_id not in pauses or pauses[interrupt_id].answered:
         raise ApprovalOutOfDateError()
-    return Command(resume={interrupt_id: value})
+    return Continuation(Command(resume={interrupt_id: value}))
 
 
 # What an approval showed, as _check_interrupt names it and as the node gave it.
@@ -137,3 +237,55 @@ async def find_waiting_pause(thread_id: str, asked: dict[str, Any]) -> WaitingPa
         ):
             return pause
     return None
+
+
+# ---------------------------------------------------------------------------
+# Startup check
+# ---------------------------------------------------------------------------
+
+
+async def check_library() -> None:
+    """Refuse to start when LangGraph does not store pauses and answers as read above.
+
+    Pauses a small graph twice, in memory, and lets its step fail after the
+    second answer. Raises ``RuntimeError``.
+    """
+    async def ask_twice(state: dict[str, Any]) -> dict[str, Any]:
+        interrupt("one")
+        interrupt("two")
+        raise ValueError("after the answer")
+
+    builder = StateGraph(dict)
+    builder.add_node("ask", ask_twice)
+    builder.add_edge(START, "ask")
+    builder.add_edge("ask", END)
+    graph = builder.compile(checkpointer=MemorySaver())
+    config = {"configurable": {"thread_id": "check", **STRICT_RESUME}}
+
+    async def waiting(text: str, answered: bool) -> str:
+        [pause] = (await waiting_pauses(graph.checkpointer, "check")).values()
+        if (pause.value, pause.answered) != (text, answered):
+            raise ValueError("a pause is stored in another way")
+        return pause.id
+
+    try:
+        await graph.ainvoke({"a": 1}, config)
+        first = await waiting("one", False)
+        await graph.ainvoke(Command(resume={first: "yes"}), config)
+        second = await waiting("two", False)
+        try:
+            await graph.ainvoke(Command(resume={first: "yes"}), config)
+        except UnknownInterruptError:
+            pass
+        else:
+            raise ValueError("an old answer is accepted")
+        try:
+            await graph.ainvoke(Command(resume={second: "yes"}), config)
+        except ValueError:
+            pass
+        await waiting("two", True)
+    except Exception as exc:
+        raise RuntimeError(
+            "The installed LangGraph does not fit app/features/workflow/pause_gate.py, so approvals "
+            f"would not be safe. Install the version in requirements.txt. ({type(exc).__name__}: {exc})"
+        ) from exc

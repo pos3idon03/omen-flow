@@ -8,10 +8,10 @@ import logging
 import os
 from typing import Any
 
-from arq import func
+from arq import Retry, func
 from arq.connections import RedisSettings
 
-from app.utils.errors import ApprovalOutOfDateError
+from app.utils.errors import ApprovalOutOfDateError, RunLockUnavailableError, ThreadBusyError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -40,7 +40,9 @@ async def startup(ctx: dict) -> None:
     from app.dal.database import db_manager
     from app.features.tracing.tracing_integration import init_tracing
     from app.features.queue.redis_pool import redis_manager
+    from app.features.workflow import pause_gate
 
+    await pause_gate.check_library()
     init_tracing()
     hide_trigger_arguments()
     await db_manager.connect()
@@ -283,6 +285,16 @@ async def run_evaluation(
         return {"status": "error", "detail": str(exc)}
 
 
+# An approved resume waits for the thread or the database by trying again. It may
+# do so for as long as another run can last.
+RESUME_RETRY_SECONDS = 15
+
+
+def _resume_later(approval_id: str, exc: Exception) -> Retry:
+    logger.info("Approval resume waits: approval=%s reason=%s", approval_id, type(exc).__name__)
+    return Retry(defer=RESUME_RETRY_SECONDS)
+
+
 async def _answer_out_of_date(
     run_id: str, approval_id: str | None, message: str,
 ) -> dict[str, Any]:
@@ -324,14 +336,19 @@ async def run_user_resume(
     ``approval_id`` and ``interrupt_id`` name the approval this answers and the
     only pause it may answer. A retry (``job_try`` > 1, after a worker
     shutdown) resumes nothing, because the first try may already have acted on
-    the answer, unless the approval shows that it never began.
+    the answer, unless the approval shows that it never began. A resume for an
+    approval that cannot begin yet raises ``Retry``: the answer is not lost.
     """
     from app.features.approvals import approval_resume
     from app.features.workflow import workflow_executor
 
-    if ctx.get("job_try", 1) > 1 and not (
-        approval_id and await approval_resume.never_started(approval_id)
-    ):
+    try:
+        run_again = ctx.get("job_try", 1) == 1 or bool(
+            approval_id and await approval_resume.never_started(approval_id)
+        )
+    except approval_resume.ProgressUnknownError as exc:
+        raise _resume_later(approval_id, exc) from None
+    if not run_again:
         logger.warning("User resume retried, not run: run=%s thread=%s", run_id, thread_id)
         await workflow_executor.record_interrupted_resume(
             run_id, workflow_id, thread_id, RESTARTED_MESSAGE,
@@ -358,6 +375,10 @@ async def run_user_resume(
     except ApprovalOutOfDateError as exc:
         return await _answer_out_of_date(run_id, approval_id, exc.message)
     except Exception as exc:
+        if approval_id and isinstance(
+            exc, (ThreadBusyError, RunLockUnavailableError, approval_resume.ProgressUnknownError),
+        ):
+            raise _resume_later(approval_id, exc) from None
         if approval_id:
             await workflow_executor.ask_reviewer_again(approval_id)
         logger.error(
@@ -613,7 +634,11 @@ class WorkerSettings:
         func(run_routed_trigger, timeout=_WORKFLOW_TIMEOUT),
         func(run_scheduled_workflow, timeout=_WORKFLOW_TIMEOUT),
         func(run_user_workflow, timeout=_WORKFLOW_TIMEOUT),
-        func(run_user_resume, timeout=_WORKFLOW_TIMEOUT),
+        # Only a resume for an approval uses more than two tries, to wait (_resume_later).
+        func(
+            run_user_resume, timeout=_WORKFLOW_TIMEOUT,
+            max_tries=_WORKFLOW_TIMEOUT // RESUME_RETRY_SECONDS + 20,
+        ),
         func(run_evaluation, timeout=_WORKFLOW_TIMEOUT),
         func(run_rag_extraction, timeout=_RAG_TIMEOUT),
         run_memory_extraction,

@@ -22,7 +22,7 @@ from app.dtos.execution_dto import (
 )
 from app.features.workflow import workflow_executor
 from app.features.workflow.workflow_compiler import compile_workflow
-from app.utils.errors import ReviewerRequiredError, WorkflowBuilderError
+from app.utils.errors import ConversationRefusedError, WorkflowBuilderError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -221,7 +221,7 @@ async def start_run(
             attachments=attachments,
             user_id=ctx.user_id,
         )
-    except ReviewerRequiredError as exc:
+    except ConversationRefusedError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message)
     except Exception as exc:
         raise HTTPException(status_code=503, detail=f"Queue unavailable: {exc}")
@@ -252,7 +252,7 @@ async def resume_run(
             attachments=attachments,
             user_id=ctx.user_id,
         )
-    except ReviewerRequiredError as exc:
+    except ConversationRefusedError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message)
     except Exception as exc:
         raise HTTPException(status_code=503, detail=f"Queue unavailable: {exc}")

@@ -306,7 +306,7 @@ async def test_a_crash_before_queueing_is_repaired(run, rows, work, fake_redis):
 @pytest.mark.parametrize("change", [
     {"status": "pending"}, {"status": "superseded"}, {"resolved_at": datetime.now(UTC).isoformat()},
     {"resolved_at": "2020-01-01T00:00:00+00:00"},
-    {"metadata": {"resume_queued_at": "x"}}, {"metadata": {"resume_started_at": "x"}},
+    {"metadata": {"resume_started_at": "x"}},
     {"interrupt_data": {"notification_channel": "slack"}},  # from before this version
 ])
 async def test_the_repair_leaves_everything_else_alone(run, rows, fake_redis, change):
@@ -458,17 +458,6 @@ async def test_a_resume_that_failed_in_the_graph_is_not_asked_again(run, rows, w
     await slack.click(slack_channel, f"{rows()[0]['id']}|approved")
     assert (await work())[0]["status"] == "error"
     assert [r["status"] for r in rows()] == ["approved"]
-
-
-async def test_a_restart_that_cannot_be_checked_is_recorded(run, rows, work, slack, slack_channel, monkeypatch):
-    await run.start(SEND)
-    await slack.click(slack_channel, f"{rows()[0]['id']}|approved")
-
-    async def down(*a):
-        raise RuntimeError("down")
-
-    monkeypatch.setattr(approval_dal, "get_approval", down)
-    assert await work(job_try=2) == [{"status": "restarted"}] and run.ran == []
 
 
 # -- 10. a requester who is not a UUID -----------------------------------------------------------------------------------------

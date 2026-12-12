@@ -47,6 +47,10 @@ class AuthContext:
             return False
         return self.platform_role in ("Builder", "Admin", "SuperAdmin")
 
+    def can_manage_roles(self) -> bool:
+        """Who may decide who the reviewers are."""
+        return self.unrestricted or self.platform_role in ("Admin", "SuperAdmin")
+
     def workflow_access_level(self, workflow_id: str) -> str | None:
         if self.unrestricted:
             return "Executor"

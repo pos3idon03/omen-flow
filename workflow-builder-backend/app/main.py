@@ -25,6 +25,9 @@ logging.getLogger("uvicorn.access").addFilter(MaskWebhookPathFilter())
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    from app.features.workflow.pause_gate import check_library
+
+    await check_library()
     await db_manager.connect()
     logger.info("Database connected")
     init_tracing()
