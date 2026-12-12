@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import datetime, timezone
+from typing import Awaitable, Callable
 
 from app.dal import schedule_dal
 from app.features.scheduler.scheduler import compute_next_run
@@ -49,14 +50,17 @@ async def _process_due_schedules() -> int:
 
         try:
             pool = redis_manager.arq_pool
-            await pool.enqueue_job(
+            # The id names the due time, so queueing it again, because it could not be
+            # marked or by another process, finds the same job (arq then returns None).
+            job = await pool.enqueue_job(
                 "run_scheduled_workflow",
                 workflow_id,
                 schedule_id,
                 prompt,
                 created_by,
+                _job_id=f"scheduled:{schedule_id}:{sched['next_run_at']}",
             )
-            enqueued += 1
+            enqueued += job is not None
         except Exception as exc:
             logger.error("Failed to enqueue scheduled run: schedule=%s error=%s", schedule_id, exc)
             continue
@@ -71,15 +75,19 @@ async def _process_due_schedules() -> int:
 
 
 async def run_cycle() -> None:
-    """One pass: start due schedules, then repair lost answers and questions that nobody was asked."""
-    from app.features.approvals import approval_resume, unasked_questions
-
+    """Start the schedules that are due."""
     try:
         enqueued = await _process_due_schedules()
         if enqueued:
             logger.info("Scheduler cycle: %d jobs enqueued", enqueued)
     except Exception as exc:
         logger.error("Scheduler cycle failed: %s", exc)
+
+
+async def repair_cycle() -> None:
+    """Repair answers that were lost, and questions that nobody was asked."""
+    from app.features.approvals import approval_resume, unasked_questions
+
     try:
         await approval_resume.requeue_lost_resumes()
     except Exception as exc:
@@ -87,7 +95,22 @@ async def run_cycle() -> None:
     await unasked_questions.ask_where_nobody_was()
 
 
-async def scheduler_loop() -> None:
+async def _repeat(cycle: Callable[[], Awaitable[None]]) -> None:
     while True:
         await asyncio.sleep(POLL_INTERVAL_SECONDS)
-        await run_cycle()
+        try:
+            await cycle()
+        except Exception as exc:
+            logger.error("Scheduler pass failed: pass=%s error=%s", cycle.__name__, type(exc).__name__)
+
+
+def start() -> list[asyncio.Task]:
+    """Schedules and repairs, each in a task of its own: a slow repair holds up no schedule."""
+    return [asyncio.create_task(_repeat(cycle)) for cycle in (run_cycle, repair_cycle)]
+
+
+async def stop(tasks: list[asyncio.Task]) -> None:
+    """End both. A repair that has begun to ask a reviewer does that to its end first."""
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)

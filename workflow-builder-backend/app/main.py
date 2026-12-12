@@ -38,8 +38,8 @@ async def lifespan(app: FastAPI):
         await redis_manager.connect()
     except Exception as exc:
         logger.warning("Redis unavailable — queue features disabled: %s", exc)
-    from app.features.scheduler.scheduler_loop import scheduler_loop
-    scheduler_task = asyncio.create_task(scheduler_loop())
+    from app.features.scheduler import scheduler_loop
+    scheduler_tasks = scheduler_loop.start()
 
     from app.features.shared_files.cleanup import shared_files_cleanup_loop
     cleanup_task = asyncio.create_task(shared_files_cleanup_loop())
@@ -51,11 +51,7 @@ async def lifespan(app: FastAPI):
         await cleanup_task
     except asyncio.CancelledError:
         pass
-    scheduler_task.cancel()
-    try:
-        await scheduler_task
-    except asyncio.CancelledError:
-        pass
+    await scheduler_loop.stop(scheduler_tasks)
     await redis_manager.disconnect()
     await shutdown_governance()
     from app.features.workflow.checkpoint_pool import close_checkpoint_pool

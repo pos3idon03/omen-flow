@@ -366,7 +366,8 @@ async def _persist_message(
             **({"metadata": metadata} if metadata else {}),
         })
     except Exception as exc:
-        logger.warning("Failed to persist deep-agent message: %s", exc)
+        # The text of a database error can repeat the message.
+        logger.warning("Deep-agent message not saved: type=%s error=%s", message_type, type(exc).__name__)
 
 
 async def _update_conversation_status(

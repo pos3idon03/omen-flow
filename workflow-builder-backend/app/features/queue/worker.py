@@ -4,6 +4,7 @@ Started via:  python -m arq app.features.queue.worker.WorkerSettings
 """
 
 import asyncio
+import hashlib
 import logging
 import os
 from functools import partial
@@ -128,7 +129,7 @@ async def _tell_sender(
 class _HideTriggerArguments(logging.Filter):
     """arq logs a job's arguments, result and error text; for these jobs they hold people's words.
 
-    Covers trigger jobs and resumes (the answer, and the reply of the resumed run).
+    Covers trigger jobs, scheduled runs and resumes (the answer, and the reply of the resumed run).
 
     Formats in arq/worker.py (``args`` = ``(seconds, ref, ...)``):
       start     '%6.2fs → %s(%s)%s'          (t, ref, arguments, " try=N delayed=Ns")
@@ -142,7 +143,7 @@ class _HideTriggerArguments(logging.Filter):
     """
 
     _HIDDEN = "<hidden>"
-    _JOBS = (":run_routed_trigger", ":run_user_resume", ":run_deep_agent_resume")
+    _JOBS = (":run_routed_trigger", ":run_scheduled_workflow", ":run_user_resume", ":run_deep_agent_resume")
 
     def filter(self, record: logging.LogRecord) -> bool:
         args, fmt = record.args, str(record.msg)
@@ -239,17 +240,25 @@ async def run_scheduled_workflow(
 ) -> dict[str, Any]:
     """Execute a workflow as a scheduled run.
 
-    Retries are as in ``run_user_workflow``. The id of the job, which each try
-    has, is the run's id and names its conversation.
+    Retries are as in ``run_user_workflow``. The id of the job stands for one due
+    time of the schedule, so the run and its conversation are named after it. It
+    can be queued anew an hour after the job ended, when arq forgets the result,
+    so the first try looks for the mark too.
     """
     from app.features.workflow import workflow_executor
     from app.features.workflow.run_event_stream import begun_thread
 
-    run_id, job_try = ctx["job_id"], ctx.get("job_try", 1)
-    thread_id = f"thread_{run_id[:12]}"
-    if job_try > RUN_TRIES or (job_try > 1 and await begun_thread(run_id)):
-        logger.warning("Scheduled run retried, not run: workflow=%s schedule=%s", workflow_id, schedule_id)
-        return {"status": await _record_cut_off(run_id, workflow_id, thread_id)}
+    run_id = hashlib.sha256(ctx["job_id"].encode()).hexdigest()[:32]
+    thread_id = f"thread_{run_id}"
+    try:
+        begun = await begun_thread(run_id)
+    except Exception as exc:
+        logger.error("Scheduled run not started, no Redis: schedule=%s error=%s", schedule_id, type(exc).__name__)
+        await _record_failed_start(run_id, workflow_id, thread_id)
+        return {"status": "error", "detail": type(exc).__name__}
+    if begun or ctx.get("job_try", 1) > RUN_TRIES:
+        logger.warning("Scheduled run repeated, not run: workflow=%s schedule=%s", workflow_id, schedule_id)
+        return {"status": await _record_cut_off(ctx, run_id, workflow_id, thread_id)}
 
     try:
         result = await _within(_RUN_LIMIT, workflow_executor.execute_workflow(
@@ -270,24 +279,49 @@ async def run_scheduled_workflow(
     except Exception as exc:
         logger.error(
             "Scheduled run failed: workflow=%s schedule=%s error=%s",
-            workflow_id, schedule_id, exc,
+            workflow_id, schedule_id, type(exc).__name__,
         )
+        await _record_failed_start(run_id, workflow_id, thread_id)
         return {"status": "error", "detail": str(exc)}
 
 
-async def _record_cut_off(
-    run_id: str, workflow_id: str, thread_id: str, target_type: str = "workflow",
-) -> str:
-    """Tell the user that a worker shutdown cut the run off, unless it had told its end before."""
+async def _record_failed_start(run_id: str, workflow_id: str, thread_id: str) -> None:
+    """Record a scheduled run that failed, unless the run has recorded its end, as it does once it has begun."""
+    from app.dal import logger_activity_dal
     from app.features.workflow import workflow_executor
-    from app.features.workflow.run_event_stream import terminal_status
+
+    try:
+        if not await logger_activity_dal.list_activities(
+            thread_id=thread_id, limit=1,
+            event_types=["workflow_error", "workflow_completed", "workflow_interrupted", "workflow_terminated"],
+        ):
+            await workflow_executor.record_interrupted_resume(
+                run_id, workflow_id, thread_id, GENERIC_FAILURE_MESSAGE,
+            )
+    except Exception as exc:
+        logger.error("Scheduled run's failure not fully recorded: run=%s error=%s", run_id, type(exc).__name__)
+
+
+async def _record_cut_off(
+    ctx: dict, run_id: str, workflow_id: str, thread_id: str, target_type: str = "workflow", stopped: bool = False,
+) -> str:
+    """Tell the user that a worker shutdown cut the run off, unless it had told its end before.
+
+    After a crash arq tries again only hours later. What has happened on the
+    thread since is not overwritten.
+    """
+    from app.features.workflow import workflow_executor
+    from app.features.workflow.run_event_stream import begun_at, terminal_status
 
     if await terminal_status(run_id):
         return "already_finished"
+    end = await workflow_executor.end_of_cut_off_run(thread_id, await begun_at(run_id) or ctx.get("enqueue_time"))
+    stopped = stopped and end is not None
     await workflow_executor.record_interrupted_resume(
         run_id, workflow_id, thread_id, RESTARTED_MESSAGE, target_type,
+        event_type="workflow_terminated" if stopped else end,
     )
-    return "restarted"
+    return "terminated" if stopped else "restarted"
 
 
 async def run_user_workflow(
@@ -306,14 +340,16 @@ async def run_user_workflow(
     ``RUN_TRIES``, it tells the user, who can ask again.
     """
     from app.features.workflow import workflow_executor
-    from app.features.workflow.run_event_stream import begun_thread, terminal_status
+    from app.features.workflow.run_event_stream import begun_thread, terminal_status, was_stopped
 
     job_try = ctx.get("job_try", 1)
     if job_try > 1:
         begun = await begun_thread(run_id)
         if begun or job_try > RUN_TRIES or await terminal_status(run_id):
             logger.warning("User workflow retried, not run: run=%s thread=%s", run_id, begun)
-            return {"status": await _record_cut_off(run_id, workflow_id, begun or thread_id or "")}
+            return {"status": await _record_cut_off(
+                ctx, run_id, workflow_id, begun or thread_id or "", stopped=await was_stopped(run_id),
+            )}
 
     try:
         result = await _within(_RUN_LIMIT, workflow_executor.execute_workflow_to_stream(
@@ -480,7 +516,7 @@ async def _run_user_resume(
         raise _resume_later(approval_id, exc) from None
     if not run_again:
         logger.warning("User resume retried, not run: run=%s thread=%s", run_id, thread_id)
-        status = await _record_cut_off(run_id, workflow_id, thread_id, target_type)
+        status = await _record_cut_off(ctx, run_id, workflow_id, thread_id, target_type)
         if approval_id:
             await approval_resume.give_up_unstarted(approval_id)
             await workflow_executor.ask_reviewer_again(approval_id)
@@ -664,25 +700,32 @@ async def run_tool_memory_consolidation(
 
 
 async def _plan_status(run_id: str, answered_step: int | None) -> str | None:
-    """``terminal_status`` for the job that goes on with a plan after ``answered_step``.
+    """``terminal_status`` for the job that goes on with a plan after ``answered_step``, or that began it.
 
-    Until that job reports the step, the stream still says that the step waits for its reviewer.
+    That job ended too when a later step waited for a reviewer: another one has
+    the plan since. That ``answered_step`` waited says nothing about it.
     """
-    from app.features.workflow.run_event_stream import get_run_status, terminal_status
+    from app.features.workflow.run_event_stream import steps_that_waited, terminal_status
 
-    last = ((await get_run_status(run_id)) or {}).get("last_event") or {}
-    if answered_step is not None and last.get("waits_for_reviewer") and last.get("step") == answered_step:
-        return None
-    return await terminal_status(run_id)
+    if any(answered_step is None or step > answered_step for step in await steps_that_waited(run_id)):
+        return await terminal_status(run_id) or "waiting"
+    status = await terminal_status(run_id)
+    return None if status == "waiting" else status
 
 
 async def _record_plan_cut_off(
-    run_id: str, conversation_id: str, user_id: str, origin: str | None, answered_step: int | None = None,
+    run_id: str, conversation_id: str, user_id: str, origin: str | None,
+    answered_step: int | None = None, begun_id: str | None = None,
 ) -> dict[str, Any]:
-    """``_record_cut_off`` for a plan."""
+    """``_record_cut_off`` for a plan, which a newer job may have taken on, or ended, since."""
     from app.features.agents.deep_agent_orchestrator import record_interrupted_resume
+    from app.features.workflow import workflow_executor
+    from app.features.workflow.run_event_stream import begun_at
 
     if await _plan_status(run_id, answered_step):
+        return {"status": "already_finished"}
+    since = await begun_at(begun_id or run_id)
+    if since and await workflow_executor.went_on(f"deep-agent-exec-{conversation_id}", since):
         return {"status": "already_finished"}
     await record_interrupted_resume(run_id, conversation_id, user_id, origin, RESTARTED_MESSAGE)
     return {"status": "restarted"}
@@ -775,7 +818,7 @@ async def run_deep_agent_resume(
         logger.warning(
             "Deep agent resume retried, not run: run=%s conversation=%s", run_id, conversation_id,
         )
-        return await _record_plan_cut_off(run_id, conversation_id, user_id, origin, answered_step)
+        return await _record_plan_cut_off(run_id, conversation_id, user_id, origin, answered_step, begun_id)
 
     try:
         result = await _within(_DEEP_AGENT_LIMIT, resume_execute_to_stream(

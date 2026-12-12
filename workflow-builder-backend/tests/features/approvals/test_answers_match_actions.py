@@ -295,7 +295,7 @@ async def test_a_crash_before_queueing_is_repaired(run, rows, work, fake_redis):
     await run.start(SEND)
     long_ago = (datetime.now(UTC) - timedelta(minutes=5)).isoformat()
     rows()[0].update(status="rejected", feedback="wrong person", resolved_at=long_ago)
-    await scheduler_loop.run_cycle()
+    await scheduler_loop.repair_cycle()
     [job] = [j for j in fake_redis.jobs if j.name == "run_user_resume"]
     assert job.job_id == f"approval_resume:{rows()[0]['id']}" and job.args[3] == "rejected: wrong person"
     assert rows()[0]["metadata"]["resume_queued_at"]
@@ -329,6 +329,7 @@ async def test_one_failing_part_of_the_cycle_does_not_stop_the_other(monkeypatch
     monkeypatch.setattr(scheduler_loop, "_process_due_schedules", fails)
     monkeypatch.setattr(approval_resume, "requeue_lost_resumes", works)
     await scheduler_loop.run_cycle()
+    await scheduler_loop.repair_cycle()
     assert done == [1]
 
 

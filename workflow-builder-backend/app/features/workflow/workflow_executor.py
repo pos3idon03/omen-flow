@@ -11,7 +11,7 @@ from typing import Any, AsyncIterator, Coroutine
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.errors import GraphRecursionError, UnknownInterruptError
 
-from app.dal import agent_dal, approval_dal, workflow_dal
+from app.dal import agent_dal, approval_dal, logger_activity_dal, workflow_dal
 from app.features.observability import activity_manager
 from app.features.tracing.tracing_integration import flush_traces
 from app.features.tracing.tracing_projects import get_workflow_project_name, project_scope
@@ -397,7 +397,7 @@ async def _execute_workflow(
 
     try:
         if run_id:
-            await mark_begun(run_id, thread_id)
+            await mark_begun(run_id, thread_id, started_at)
         node_outputs, steps, interrupt = await _run_graph(compiled, query, config)
         all_node_outputs.extend(node_outputs)
         total_steps += steps
@@ -1969,15 +1969,23 @@ async def _dispatch_approval(
 async def _is_wanted(target_type: str, target_id: str, thread_id: str) -> bool:
     """Whether an answer could still be used. Nobody is asked when it could not.
 
-    Not when the workflow or agent was deleted, or the plan that waits for the agent has ended.
+    Not when the workflow or agent was deleted or has nothing to run, or the plan
+    that waits for the agent has ended.
     """
     from app.features.agents import waiting_steps
+    from app.features.approvals import approval_resume
 
     row = await (agent_dal.get_agent(target_id) if target_type == "agent" else workflow_dal.get_workflow(target_id))
     if not row:
         return False
-    step = await waiting_steps.step_of(thread_id) if target_type == "agent" else None
-    return step is None or await waiting_steps.is_wanted(step)
+    if target_type == "agent":
+        step = await waiting_steps.step_of(thread_id)
+        return step is None or await waiting_steps.is_wanted(step)
+    try:
+        await _get_or_compile(target_id)
+    except Exception as exc:
+        return not approval_resume.is_gone(exc)
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -2085,7 +2093,7 @@ async def _execute_workflow_to_stream(
         started_at=started_at,
     )
 
-    await mark_begun(run_id, thread_id)
+    await mark_begun(run_id, thread_id, started_at)
     return await _run_graph_to_stream(
         run_id, compiled, query, config, thread_id, workflow_id,
         started_at=started_at,
@@ -2135,7 +2143,7 @@ async def _resume_workflow_to_stream(
     interrupt_id: str | None,
 ) -> dict[str, Any]:
     from app.features.approvals import approval_resume
-    from app.features.workflow.run_event_stream import publish_event
+    from app.features.workflow.run_event_stream import mark_begun, publish_event
 
     try:
         compiled, manifest = await _get_or_compile(workflow_id)
@@ -2150,9 +2158,11 @@ async def _resume_workflow_to_stream(
     resume_value = _build_resume_value(human_input, attachments)
     if approval_id:
         answer = await pause_gate.approval_answer(compiled, config, interrupt_id, resume_value)
-        await approval_resume.mark_started(approval_id)
     else:
         answer = await pause_gate.typed_resume(compiled, config, resume_value)
+    await mark_begun(run_id, thread_id, started_at)  # only for its time: an approval knows if it was used
+    if approval_id:
+        await approval_resume.mark_started(approval_id)
 
     await publish_event(run_id, {"type": "thread_id", "thread_id": thread_id})
 
@@ -2230,10 +2240,10 @@ async def _ask_again(approval: dict[str, Any], agent_not_loaded: bool = False) -
 
 
 async def repair_question(thread_id: str) -> bool:
-    """``_ensure_reviewer_asked`` for a thread without a run. Never raises."""
+    """``_ensure_reviewer_asked`` for a thread without a run, to its end when cancelled. No other errors."""
     try:
-        async with thread_lock.hold(thread_id):
-            return await _ensure_reviewer_asked(thread_id)
+        async with thread_lock.hold(thread_id) as held:
+            return await held.finish(lambda: _ensure_reviewer_asked(thread_id))
     except (ThreadBusyError, RunLockUnavailableError):
         logger.info("Question not checked, the thread is not free: thread=%s", thread_id)
     except Exception as exc:
@@ -2258,16 +2268,15 @@ async def _approvals_of(
     ]
 
 
-async def is_nobody_asked(thread_id: str) -> bool:
-    """Whether the thread waits for a reviewer without an open approval, and could use an answer.
+async def is_nobody_asked(thread_id: str, paused: pause_gate.ReviewerQuestion) -> bool:
+    """Whether this question of the thread has no open approval, and an answer could be used.
 
     Only looks, without taking the thread: a run at work may be about to ask.
     ``repair_question`` finds that out.
     """
     from app.features.approvals import approval_resume
 
-    paused = await pause_gate.reviewer_question(thread_id)
-    target_type, target_id = _who_asks(paused.state) if paused else ("", None)
+    target_type, target_id = _who_asks(paused.state)
     if not target_id:
         return False
     if any(approval_resume.is_open(row) for row in await _approvals_of(paused, target_id, thread_id)):
@@ -2316,28 +2325,72 @@ async def _ensure_reviewer_asked(thread_id: str) -> bool:
     return False
 
 
+_STARTS = {"workflow_started", "workflow_resumed"}
+_ENDS = {"workflow_completed", "workflow_terminated"}
+
+
+async def went_on(thread_id: str, since: datetime) -> bool:
+    """Whether the thread has another run, or an end, since the run that began then.
+
+    Compared by ``started_at``, which the app writes: the records of one run share it.
+    False when they cannot be read.
+    """
+    try:
+        events = await logger_activity_dal.list_activities(
+            thread_id=thread_id, event_types=[*_STARTS, *_ENDS], limit=50,
+        )
+    except Exception as exc:
+        logger.error("Records of a thread not read: thread=%s error=%s", thread_id, type(exc).__name__)
+        return False
+    for event in events:
+        at = datetime.fromisoformat(event.get("started_at") or event["created_at"])
+        if at > since or (at == since and event["event_type"] in _ENDS):
+            return True
+    return False
+
+
+async def end_of_cut_off_run(thread_id: str, since: datetime | None) -> str | None:
+    """What to record now for a run that was cut off, maybe hours ago. None: nothing, its thread went on."""
+    if since and await went_on(thread_id, since):
+        return None
+    try:
+        if await pause_gate.reviewer_question(thread_id):
+            return "workflow_interrupted"
+    except Exception as exc:
+        logger.error("Thread of a cut off run not checked: thread=%s error=%s", thread_id, type(exc).__name__)
+    return "workflow_error"
+
+
 async def record_interrupted_resume(
     run_id: str, workflow_id: str, thread_id: str, message: str, target_type: str = "workflow",
+    event_type: str | None = "workflow_error",
 ) -> None:
-    """Record a run or resume that a worker shutdown cut off, as a failed one is recorded."""
+    """Record a run or resume that was cut off, as a failed one is recorded.
+
+    ``event_type`` is what the activity log gets; with None only the run's stream is told.
+    """
     from app.features.workflow.run_event_stream import publish_event
 
     is_agent = target_type == "agent"
     workflow_name = ""
-    if not is_agent:
+    if event_type and not is_agent:
         try:
             workflow_name = (await workflow_dal.get_workflow(workflow_id) or {}).get("name", "")
         except Exception as exc:
             logger.warning("Workflow name not read: workflow=%s error=%s", workflow_id, type(exc).__name__)
-    await activity_manager.log_event(
-        workflow_id=None if is_agent else workflow_id,
-        workflow_name=workflow_name,
-        thread_id=thread_id,
-        source="agent_testing" if is_agent else "workflow",
-        event_type="workflow_error",
-        finished_at=datetime.now(UTC),
-    )
-    await publish_event(run_id, {"type": "error", "message": message})
+    if event_type:
+        await activity_manager.log_event(
+            workflow_id=None if is_agent else workflow_id,
+            workflow_name=workflow_name,
+            thread_id=thread_id,
+            source="agent_testing" if is_agent else "workflow",
+            event_type=event_type,
+            finished_at=datetime.now(UTC),
+        )
+    if event_type == "workflow_terminated":
+        await publish_event(run_id, {"type": "terminated", "thread_id": thread_id})
+    else:
+        await publish_event(run_id, {"type": "error", "message": message})
 
 
 async def _run_graph_to_stream(
@@ -2363,6 +2416,7 @@ async def _run_graph_to_stream(
     from app.features.workflow.run_event_stream import (
         publish_event,
         set_run_ttl,
+        was_stopped,
     )
 
     phoenix_project = config.get("metadata", {}).get("phoenix_project", "")
@@ -2511,7 +2565,7 @@ async def _run_graph_to_stream(
                 workflow_name=wf_meta_name,
                 thread_id=thread_id,
                 source="workflow",
-                event_type="workflow_terminated",
+                event_type="workflow_terminated" if await was_stopped(run_id) else "workflow_error",
                 started_at=started_at,
                 finished_at=datetime.now(UTC),
             )

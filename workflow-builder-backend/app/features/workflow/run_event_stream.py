@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import UTC, datetime
 from typing import Any, AsyncIterator, Coroutine
 
 from app.features.queue.redis_pool import redis_manager
@@ -133,14 +134,39 @@ async def terminal_status(run_id: str) -> str | None:
     return {"done": "completed", "interrupt": "interrupted"}.get(last["status"], last["status"])
 
 
-async def mark_begun(run_id: str, thread_id: str) -> None:
-    """Store that the graph of a first run begins. From here on the run must not be repeated."""
-    await redis_manager.redis.set(f"{BEGUN_PREFIX}{run_id}", thread_id, ex=BEGUN_TTL_SECONDS)
+async def steps_that_waited(run_id: str) -> set[int]:
+    """The steps of a plan's run of which its stream says that they waited for a reviewer."""
+    entries = await redis_manager.redis.xrevrange(_stream_key(run_id))
+    events = [json.loads(fields.get("data", "{}")) for _, fields in entries]
+    return {event["step"] for event in events if event.get("waits_for_reviewer")}
+
+
+async def mark_begun(run_id: str, thread_id: str, started_at: datetime | None = None) -> None:
+    """Store that the graph of a run begins. From here on the run must not be repeated.
+
+    ``started_at`` is the time that the run's activity records have.
+    """
+    mark = f"{(started_at or datetime.now(UTC)).isoformat()}|{thread_id}"
+    await redis_manager.redis.set(f"{BEGUN_PREFIX}{run_id}", mark, ex=BEGUN_TTL_SECONDS)
+
+
+async def _begun(run_id: str) -> tuple[str | None, str | None]:
+    mark = await redis_manager.redis.get(f"{BEGUN_PREFIX}{run_id}")
+    if mark is None:
+        return None, None
+    time, bar, thread_id = mark.partition("|")
+    return (time, thread_id) if bar else (None, mark)  # a mark from before it had a time
 
 
 async def begun_thread(run_id: str) -> str | None:
     """The thread on which the graph of this run began, if it did."""
-    return await redis_manager.redis.get(f"{BEGUN_PREFIX}{run_id}")
+    return (await _begun(run_id))[1]
+
+
+async def begun_at(run_id: str) -> datetime | None:
+    """When the graph of this run began, if it did."""
+    time, _ = await _begun(run_id)
+    return datetime.fromisoformat(time) if time else None
 
 
 async def set_run_ttl(run_id: str, seconds: int = RUN_TTL_SECONDS) -> None:
@@ -164,7 +190,8 @@ async def is_cancellation_requested(run_id: str) -> bool:
     return await redis.exists(_cancel_key(run_id)) > 0
 
 
-async def _stop_requested(run_id: str) -> bool:
+async def was_stopped(run_id: str) -> bool:
+    """``is_cancellation_requested``, or False when Redis cannot say it."""
     try:
         async with asyncio.timeout(STOP_ANSWER_SECONDS):
             return await is_cancellation_requested(run_id)
@@ -182,7 +209,7 @@ async def run_until_stopped(run_id: str, work: Coroutine[Any, Any, Any]) -> Any:
     """
     begins = False
     try:
-        begins = not await _stop_requested(run_id)
+        begins = not await was_stopped(run_id)
     finally:
         if not begins:
             work.close()
@@ -192,7 +219,7 @@ async def run_until_stopped(run_id: str, work: Coroutine[Any, Any, Any]) -> Any:
     stopped = False
     try:
         while not task.done():
-            if not stopped and await _stop_requested(run_id):
+            if not stopped and await was_stopped(run_id):
                 stopped = True
                 task.cancel()
             await asyncio.wait({task}, timeout=STOP_CHECK_SECONDS)

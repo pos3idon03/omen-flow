@@ -51,13 +51,13 @@ def statuses(rows) -> list[str]:
 async def test_a_question_without_an_approval_is_asked_once(run, rows, slack_api, work, monkeypatch):
     await not_asked(run, monkeypatch)
     assert rows() == [] and slack_api.posts == []
-    await scheduler_loop.run_cycle()
-    await scheduler_loop.run_cycle()
+    await scheduler_loop.repair_cycle()
+    await scheduler_loop.repair_cycle()
     assert statuses(rows) == ["pending"] and len(slack_api.posts) == 1 and run.texts == ["go"]
     await approval_manager.resolve_approval(rows()[0]["id"], "approved", None)
-    await scheduler_loop.run_cycle()
+    await scheduler_loop.repair_cycle()
     await work()
-    await scheduler_loop.run_cycle()
+    await scheduler_loop.repair_cycle()
     assert run.ran == ["guard_approved:send_mail"] and statuses(rows) == ["approved"]
 
 
@@ -65,9 +65,9 @@ async def test_a_failure_to_ask_is_tried_again(run, rows, slack_api, monkeypatch
     await not_asked(run, monkeypatch)
     with monkeypatch.context() as patch:
         patch.setattr(approval_manager, "create_approval", down)
-        await scheduler_loop.run_cycle()
+        await scheduler_loop.repair_cycle()
     assert rows() == []
-    await scheduler_loop.run_cycle()
+    await scheduler_loop.repair_cycle()
     assert statuses(rows) == ["pending"] and len(slack_api.posts) == 1
 
 
@@ -81,8 +81,8 @@ async def test_an_answer_given_up_before_asking_failed_is_asked_again(run, rows,
         assert (await work())[0]["status"] == "error"
     assert statuses(rows) == ["approved"] and "resume_given_up_at" in rows()[0]["metadata"]
     fake_db.rows("logger_activity").clear()
-    await scheduler_loop.run_cycle()
-    await scheduler_loop.run_cycle()
+    await scheduler_loop.repair_cycle()
+    await scheduler_loop.repair_cycle()
     assert statuses(rows) == ["approved", "pending"] and len(slack_api.posts) == 2
 
 
@@ -98,7 +98,7 @@ async def test_a_standalone_agent_is_asked_for_again(agents, team, rows, work, s
         patch.setattr(approval_manager, "create_approval", down)
         await work()
     assert statuses(rows) == ["approved"] and team.ran == []
-    await scheduler_loop.run_cycle()
+    await scheduler_loop.repair_cycle()
     assert statuses(rows) == ["approved", "pending"]
 
 
@@ -107,14 +107,14 @@ async def test_a_standalone_agent_is_asked_for_again(agents, team, rows, work, s
 async def test_nobody_is_asked_for_a_run_at_work(run, rows, monkeypatch):
     await not_asked(run, monkeypatch)
     async with thread_lock.hold("t-1"):
-        await scheduler_loop.run_cycle()
+        await scheduler_loop.repair_cycle()
     assert rows() == []
 
 
 async def test_nobody_is_asked_for_a_stopped_run(run, rows, monkeypatch):
     await not_asked(run, monkeypatch)
     await activity_manager.force_stop_run("t-1")
-    await scheduler_loop.run_cycle()
+    await scheduler_loop.repair_cycle()
     assert rows() == []
 
 
@@ -122,7 +122,7 @@ async def test_nobody_is_asked_for_a_deleted_workflow(run, rows, fake_db, caplog
     await not_asked(run, monkeypatch)
     fake_db.rows("workflows").clear()
     caplog.clear()
-    await scheduler_loop.run_cycle()
+    await scheduler_loop.repair_cycle()
     assert rows() == [] and [r for r in caplog.records if r.levelname in ("WARNING", "ERROR")] == []
 
 
@@ -130,7 +130,7 @@ async def test_nobody_is_asked_what_the_sender_is_asked(run, rows, monkeypatch):
     with monkeypatch.context() as patch:
         patch.setattr(pause_gate, "REVIEWER_CHANNELS", frozenset())
         await run.start(SEND)
-        await scheduler_loop.run_cycle()
+        await scheduler_loop.repair_cycle()
     assert rows() == []
 
 
@@ -146,7 +146,7 @@ async def test_nobody_is_asked_for_a_plan_that_has_ended(plan, team, rows, clien
 
         await deep_agent_orchestrator.record_interrupted_resume("r1", "conv-1", "u", None, "cut off")
     rows()[0]["resolved_at"] = datetime.now(UTC).isoformat()
-    await scheduler_loop.run_cycle()
+    await scheduler_loop.repair_cycle()
     assert statuses(rows) == ["superseded"]
 
 
@@ -172,9 +172,9 @@ async def test_a_pass_looks_at_a_few_threads_and_comes_to_all(run, rows, fake_db
     monkeypatch.setattr(pause_gate, "reviewer_question", look)
     for _ in range(3):
         looked.clear()
-        await scheduler_loop.run_cycle()
+        await scheduler_loop.repair_cycle()
         assert 0 < len(looked) <= unasked_questions.BATCH and rows() == []
-    await scheduler_loop.run_cycle()
+    await scheduler_loop.repair_cycle()
     assert statuses(rows) == ["pending"]
 
 
@@ -184,7 +184,7 @@ async def test_what_is_too_old_is_left_alone(run, rows, fake_db, monkeypatch):
     await not_asked(run, monkeypatch)
     for event in fake_db.rows("logger_activity"):
         event["created_at"] = (datetime.now(UTC) - unasked_questions.LOOK_BACK * 2).isoformat()
-    await scheduler_loop.run_cycle()
+    await scheduler_loop.repair_cycle()
     assert rows() == []
 
 
@@ -197,12 +197,14 @@ async def test_one_failure_does_not_stop_the_others(run, rows, fake_db, monkeypa
     real = pause_gate.reviewer_question
 
     async def look(thread_id):
-        return await (down() if thread_id == "broken" else real(thread_id))
+        if thread_id == "broken":
+            raise ValueError("unreadable")
+        return await real(thread_id)
 
     monkeypatch.setattr(pause_gate, "reviewer_question", look)
     monkeypatch.setattr(approval_dal, "list_resolved", down)
     monkeypatch.setattr(approval_resume, "requeue_lost_resumes", down)
-    await scheduler_loop.run_cycle()
+    await scheduler_loop.repair_cycle()
     assert statuses(rows) == ["pending"]
 
 
@@ -253,7 +255,7 @@ async def test_the_sweep_gives_a_stopped_answer_up(run, rows, work, fake_redis, 
         rows()[0]["metadata"].pop("resume_queued_at")
     assert await approval_resume.requeue_lost_resumes() == 0
     assert fake_redis.jobs == [] and "resume_given_up_at" in rows()[0]["metadata"]
-    await scheduler_loop.run_cycle()
+    await scheduler_loop.repair_cycle()
     assert statuses(rows) == ["approved", "pending"] and run.ran == []
 
 

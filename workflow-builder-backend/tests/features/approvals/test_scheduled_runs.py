@@ -111,8 +111,8 @@ async def test_a_question_that_a_crash_left_without_an_approval_is_asked(
     fake_db.rows("logger_activity").pop()
     fake_redis.redis.streams.clear()
     assert await ended(attempt(2)) == {"status": "restarted"}
-    await scheduler_loop.run_cycle()
-    await scheduler_loop.run_cycle()
+    await scheduler_loop.repair_cycle()
+    await scheduler_loop.repair_cycle()
     assert [r["status"] for r in rows()] == ["pending"] and len(slack_api.posts) == 1 and run.texts == ["go"]
 
 
