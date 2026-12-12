@@ -203,9 +203,14 @@ class FakeQuery:
         )
 
     # -- execution ------------------------------------------------------------
+    def _rows(self) -> list[dict[str, Any]]:
+        """Only a write makes a table, so a test can see that nothing was written."""
+        if self._op in ("insert", "upsert"):
+            return self._store.tables.setdefault(self._table, [])
+        return self._store.tables.get(self._table, [])
+
     def _matching(self) -> list[dict[str, Any]]:
-        rows = self._store.tables.setdefault(self._table, [])
-        return [r for r in rows if all(f(r) for f in self._filters)]
+        return [r for r in self._rows() if all(f(r) for f in self._filters)]
 
     def _project(self, row: dict[str, Any]) -> dict[str, Any]:
         if self._columns.strip() == "*":
@@ -216,7 +221,7 @@ class FakeQuery:
         return {n: copy.deepcopy(row.get(n)) for n in names}
 
     def execute(self) -> SimpleNamespace:
-        rows = self._store.tables.setdefault(self._table, [])
+        rows = self._rows()
         count: int | None = None
 
         if self._op in ("update", "delete") and not self._filters:

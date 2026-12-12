@@ -8,7 +8,7 @@ from typing import Any
 
 from app.dal import pending_route_selection_dal
 from app.features.channels import channel_replier
-from app.features.workflow import workflow_executor
+from app.features.workflow import run_origin, workflow_executor
 from app.features.workflow.workflows_liaison_internal import (
     fetch_candidate_workflows,
     liaison_result_to_matches,
@@ -17,6 +17,7 @@ from app.features.workflow.workflows_liaison_internal import (
     to_liaison_refs,
 )
 from app.features.workflow.workflows_liaison_internal.types import RoutingContextInput
+from app.utils.errors import RunStoppedError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -70,12 +71,25 @@ async def _execute_selected(
     logger.info(
         "Trigger execution: channel=%s user_id=%s", channel_id, trigger_user_id,
     )
-    result = await workflow_executor.execute_from_trigger(
-        workflow_id, channel_type, event_payload,
-        channel_meta=channel_meta,
-        attachments=attachments,
-        requester_user_id=trigger_user_id,
+    thread_id = workflow_executor.new_trigger_thread_id()
+    has_origin = bool(sender_key) and await _record_origin(
+        channel, channel_id, channel_type, sender_key, workflow_id, event_payload, thread_id,
     )
+    try:
+        result = await workflow_executor.execute_from_trigger(
+            workflow_id, channel_type, event_payload,
+            channel_meta=channel_meta,
+            attachments=attachments,
+            requester_user_id=trigger_user_id,
+            thread_id=thread_id,
+        )
+    except RunStoppedError as exc:
+        exc.sender_told = has_origin and not await run_origin.flow_may_tell(thread_id)
+        raise
+    except BaseException:  # cut off, it may have asked its reviewer just before
+        if has_origin:
+            await run_origin.flow_may_tell(thread_id)
+        raise
     if result.get("interrupted") and sender_key:
         from app.features.workflow.interrupt_notify import (
             store_and_notify_trigger_interrupt,
@@ -86,7 +100,12 @@ async def _execute_selected(
             workflow_id, result, event_payload,
         )
     else:
-        response_text = _extract_agent_response(result) or result.get("response", "")
+        if has_origin:
+            await run_origin.clear_origin(thread_id)
+        response_text = (
+            workflow_executor.extract_agent_response(result.get("node_outputs") or [])
+            or result.get("response", "")
+        )
         if response_text and response_text != "No response generated" and sender_key:
             await channel_replier.send_channel_message(
                 channel, channel_type, sender_key, response_text, event_payload,
@@ -99,19 +118,25 @@ async def _execute_selected(
     }
 
 
-def _extract_agent_response(result: dict[str, Any]) -> str:
-    """Extract the actual agent response, skipping evaluator/internal nodes."""
-    node_outputs = result.get("node_outputs") or []
-    for output in reversed(node_outputs):
-        node_name = output.get("node", "")
-        if node_name.startswith("_seq_eval_") or node_name.startswith("_eval_"):
-            continue
-        resp = output.get("response", "")
-        if isinstance(resp, str):
-            resp = resp.strip()
-        if resp:
-            return resp
-    return ""
+async def _record_origin(
+    channel: dict[str, Any],
+    channel_id: str,
+    channel_type: str,
+    sender_key: str,
+    workflow_id: str,
+    event_payload: dict[str, Any],
+    thread_id: str,
+) -> bool:
+    """Before the run starts, so that an approval given at once finds it. The run starts without it too."""
+    try:
+        await run_origin.record_origin(
+            thread_id=thread_id, workflow_id=workflow_id, channel_id=channel_id, channel_type=channel_type,
+            sender_key=sender_key, event_payload=event_payload, channel_owner=channel.get("user_id"),
+        )
+        return True
+    except Exception as exc:
+        logger.error("Origin not stored: thread=%s error=%s", thread_id, type(exc).__name__)
+        return False
 
 
 async def propose_route_and_persist(

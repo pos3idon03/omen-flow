@@ -7,11 +7,12 @@
 5. Routing log entry.
 """
 
+import asyncio
 import uuid
 from typing import Any
 
 from app.dal import trigger_channel_dal, routing_log_dal, pending_interrupt_dal
-from app.features.workflow import workflow_executor
+from app.features.workflow import run_origin, workflow_executor
 from app.features.workflow.channel_liaison_flow import (
     _execute_selected,
     propose_route_and_persist,
@@ -266,18 +267,21 @@ async def _try_resume_interrupt(
         pending["workflow_id"], pending["thread_id"], sender_key,
     )
 
+    thread_id = pending["thread_id"]
+    has_origin = await run_origin.is_known(thread_id)
     try:
         result = await workflow_executor.resume_workflow(
-            pending["workflow_id"], pending["thread_id"], message,
+            pending["workflow_id"], thread_id, message,
             requester_user_id=channel.get("user_id"),
         )
     except (ConversationRefusedError, RunStoppedError) as exc:
         if isinstance(exc, (ThreadBusyError, RunLockUnavailableError)):
             # The question was not answered: the sender can try again.
             await pending_interrupt_dal.reopen_interrupt(pending["id"])
-        await channel_replier.send_channel_message(
-            channel, channel_type, sender_key, exc.message, event_payload,
-        )
+        if await run_origin.flow_may_tell(thread_id) or not has_origin:
+            await channel_replier.send_channel_message(
+                channel, channel_type, sender_key, exc.message, event_payload,
+            )
         waiting = isinstance(exc, ReviewerRequiredError)
         return {"status": "waiting_for_reviewer" if waiting else "refused"}
     except Exception as exc:
@@ -286,10 +290,14 @@ async def _try_resume_interrupt(
         logger.error(
             "Failed to resume workflow %s: %s", pending["workflow_id"], type(exc).__name__,
         )
-        await channel_replier.send_channel_message(
-            channel, channel_type, sender_key, RESUME_FAILED_MESSAGE, event_payload,
-        )
+        if await run_origin.flow_may_tell(thread_id) or not has_origin:
+            await channel_replier.send_channel_message(
+                channel, channel_type, sender_key, RESUME_FAILED_MESSAGE, event_payload,
+            )
         return {"status": "resume_error", "detail": type(exc).__name__}
+    except asyncio.CancelledError:
+        await run_origin.flow_may_tell(thread_id)
+        raise
 
     if result.get("interrupted") and sender_key:
         await store_and_notify_trigger_interrupt(
@@ -297,6 +305,7 @@ async def _try_resume_interrupt(
             pending["workflow_id"], result, event_payload,
         )
     else:
+        await run_origin.clear_origin(thread_id)
         response_text = result.get("response", "")
         if response_text and response_text != "No response generated":
             await channel_replier.send_channel_message(

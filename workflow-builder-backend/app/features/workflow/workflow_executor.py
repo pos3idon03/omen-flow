@@ -242,6 +242,10 @@ def new_thread_id() -> str:
     return f"thread_{uuid.uuid4().hex[:12]}"
 
 
+def new_trigger_thread_id() -> str:
+    return f"trigger_{uuid.uuid4().hex[:12]}"
+
+
 @asynccontextmanager
 async def _hold(thread_id: str, run_id: str | None = None) -> AsyncIterator[thread_lock.Hold]:
     """The thread for one run. A question of a run that is cut off gets its approval first.
@@ -1084,6 +1088,7 @@ async def execute_from_trigger(
     channel_meta: dict[str, str] | None = None,
     attachments: list[dict[str, Any]] | None = None,
     requester_user_id: str | None = None,
+    thread_id: str | None = None,
 ) -> dict[str, Any]:
     """Execute a workflow triggered by an external event.
 
@@ -1096,7 +1101,7 @@ async def execute_from_trigger(
     (approvals and memory).
     """
     compiled, manifest = await _get_or_compile(workflow_id)
-    thread_id = f"trigger_{uuid.uuid4().hex[:12]}"
+    thread_id = thread_id or new_trigger_thread_id()
     config = _build_run_config(thread_id, manifest, workflow_id)
     started_at = datetime.now(UTC)
 
@@ -2619,7 +2624,10 @@ async def _run_graph_to_stream(
                 workflow_id, thread_id, node_outputs,
                 user_message=user_message, tool_map=tool_map,
             )
-            return {"status": "completed", "thread_id": thread_id, "response": final_response}
+            return {
+                "status": "completed", "thread_id": thread_id, "response": final_response,
+                "agent_response": extract_agent_response(node_outputs),
+            }
 
     except asyncio.CancelledError:
         question = await held.finish(lambda: _question_left(compiled, config, thread_id))
@@ -2666,6 +2674,19 @@ async def _run_graph_to_stream(
         await publish_event(run_id, {"type": "error", "message": str(exc)})
         await set_run_ttl(run_id)
         return {"status": "error", "thread_id": thread_id, "error": str(exc)}
+
+
+def extract_agent_response(node_outputs: list[dict[str, Any]]) -> str:
+    """The last response of an agent, skipping evaluator/internal nodes. Empty when there is none."""
+    for output in reversed(node_outputs):
+        if output.get("node", "").startswith(("_seq_eval_", "_eval_")):
+            continue
+        response = output.get("response", "")
+        if isinstance(response, str):
+            response = response.strip()
+        if response:
+            return response
+    return ""
 
 
 def _extract_final_response(node_outputs: list[dict[str, Any]]) -> str:

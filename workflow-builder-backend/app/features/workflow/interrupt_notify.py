@@ -7,6 +7,7 @@ from typing import Any
 
 from app.dal import pending_interrupt_dal
 from app.features.channels import channel_replier
+from app.features.workflow.run_event_stream import was_thread_stopped
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -25,7 +26,11 @@ async def store_and_notify_trigger_interrupt(
     result: dict[str, Any],
     event_payload: dict[str, Any],
 ) -> None:
-    """Persist a question for the sender and ask it. Approvals are not the sender's to answer."""
+    """Persist a question for the sender and ask it. Approvals are not the sender's to answer.
+
+    Nor is the question of a run that the user stopped. The flag is read after the
+    question is stored, so a stop from before is always seen.
+    """
     notification_channel = result.get("notification_channel", "")
     if notification_channel in _APPROVAL_CHANNELS:
         return
@@ -33,7 +38,7 @@ async def store_and_notify_trigger_interrupt(
     interrupt_prompt = result.get("interrupt_prompt", "")
     interrupt_content = result.get("interrupt_content")
     thread_id = result.get("thread_id", "")
-    await pending_interrupt_dal.create_interrupt({
+    stored = await pending_interrupt_dal.create_interrupt({
         "id": str(uuid.uuid4()),
         "channel_id": channel_id,
         "channel_type": channel_type,
@@ -43,7 +48,12 @@ async def store_and_notify_trigger_interrupt(
         "interrupt_node": result.get("interrupt_node", ""),
         "sender_key": sender_key,
         "event_payload": event_payload,
+        "resolved": False,
     })
+    if await was_thread_stopped(thread_id):
+        await pending_interrupt_dal.resolve_interrupt(stored["id"])
+        logger.info("Question not asked, its run was stopped: thread=%s", thread_id)
+        return
     if interrupt_prompt:
         question = (
             f"{interrupt_prompt}\n\n{interrupt_content}" if interrupt_content else interrupt_prompt

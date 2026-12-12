@@ -26,13 +26,14 @@ from langgraph.pregel._task_status import read_task_statuses
 from langgraph.types import Command, _interrupt_id, interrupt
 
 from app.features.workflow import thread_lock
-from app.features.workflow.checkpoint_pool import get_async_postgres_saver
+from app.features.workflow.checkpoint_pool import get_async_postgres_saver, is_store_down
 from app.features.workflow.run_event_stream import was_thread_stopped
 from app.graph.state import WorkflowState
 from app.utils.errors import (
     ApprovalOutOfDateError,
     NoQuestionError,
     QuestionClosedError,
+    QuestionUnknownError,
     ReviewerRequiredError,
     ThreadBusyError,
 )
@@ -178,6 +179,14 @@ async def _pauses_of(thread_id: str | None) -> list[WaitingPause] | None:
 async def waits(thread_id: str) -> bool:
     """Whether the thread has a question, for anyone, or an answered one whose step did not finish."""
     return bool(await _pauses_of(thread_id))
+
+
+async def can_be_answered(thread_id: str) -> bool:
+    """Whether the thread has a question that nobody has answered yet. ``QuestionUnknownError`` when nobody can tell."""
+    pauses = await _pauses_of(thread_id)
+    if pauses is None and await is_store_down():
+        raise QuestionUnknownError()
+    return any(not pause.answered for pause in pauses or [])
 
 
 async def takes_text(thread_id: str) -> bool:

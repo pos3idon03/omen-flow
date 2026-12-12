@@ -17,6 +17,7 @@ from arq.constants import expires_extra_ms
 from app.utils.errors import (
     AgentNotLoadedError,
     ApprovalOutOfDateError,
+    ConversationRefusedError,
     RunLockUnavailableError,
     RunStoppedError,
     ThreadBusyError,
@@ -212,7 +213,8 @@ async def run_routed_trigger(
     except asyncio.CancelledError:
         raise
     except RunStoppedError as exc:
-        await _tell_sender(channel_id, channel_type, event_payload, exc.message)
+        if not exc.sender_told:
+            await _tell_sender(channel_id, channel_type, event_payload, exc.message)
         return {"status": "terminated"}
     except TimeoutError as exc:
         if not limit.expired():
@@ -504,13 +506,21 @@ async def run_user_resume(
     the answer, unless the approval shows that it never began and the user had
     not stopped it. A resume for an approval that cannot begin yet raises
     ``Retry``: the answer is not lost.
+
+    A workflow that was started in a channel tells its outcome there.
     """
+    from app.features.workflow import run_origin
+
     result = await _run_user_resume(
         ctx, run_id, workflow_id, thread_id, human_input, attachments, user_id,
         approval_id, interrupt_id, target_type,
     )
     if target_type == "agent":
         await after_answer(workflow_id, thread_id, run_id, approval_id, result)
+    else:
+        await run_origin.deliver_resumed_result(
+            thread_id=thread_id, workflow_id=workflow_id, human_input=human_input, result=result,
+        )
     return result
 
 
@@ -589,7 +599,8 @@ async def _run_user_resume(
         from app.features.workflow.run_event_stream import publish_event
 
         await publish_event(run_id, {"type": "error", "message": str(exc)})
-        return {"status": "error", "detail": str(exc)}
+        refused = {"refused": True} if isinstance(exc, ConversationRefusedError) else {}  # nothing has changed
+        return {"status": "error", "detail": str(exc), **refused}
 
 
 async def run_rag_extraction(ctx: dict, store_id: str) -> dict[str, Any]:

@@ -72,13 +72,18 @@ async def run_cycle() -> None:
 
 
 async def repair_cycle() -> None:
-    """Repair answers that were lost, and questions that nobody was asked."""
+    """Repair answers that were lost, and questions that nobody was asked. Forget origins that are too old."""
     from app.features.approvals import approval_resume, unasked_questions
+    from app.features.workflow import run_origin
 
     try:
         await approval_resume.requeue_lost_resumes()
     except Exception as exc:
         logger.error("Approval resumes not checked: error=%s", type(exc).__name__)
+    try:
+        await run_origin.remove_old_origins()
+    except Exception as exc:
+        logger.error("Old origins not removed: error=%s", type(exc).__name__)
     await unasked_questions.ask_where_nobody_was()
 
 

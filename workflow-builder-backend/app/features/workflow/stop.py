@@ -28,7 +28,7 @@ from typing import Any
 from app.dal import approval_dal, logger_activity_dal
 from app.features.approvals import approval_manager, approval_resume
 from app.features.observability import activity_manager
-from app.features.workflow import pause_gate, thread_lock
+from app.features.workflow import pause_gate, run_origin, thread_lock
 from app.features.workflow.run_event_stream import (
     adopt_thread,
     begun_at,
@@ -339,11 +339,16 @@ async def _end(thread_id: str, run_id: str | None) -> str | None:
         if cut_off and approval_resume.target_of(cut_off[0]) == "agent":
             await agent_tester.save_reply(cut_off[0]["workflow_id"], thread_id, note, [])
 
+    async def tell_the_sender() -> None:
+        if last != "workflow_completed":  # it ended just before
+            await run_origin.tell_stopped(thread_id, note)
+
     for step in (
         close_approvals,
         lambda: _end_questions(thread_id, note),
         record,
         tell_the_chat,
+        tell_the_sender,
     ):
         try:
             await step()

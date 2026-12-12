@@ -246,5 +246,7 @@ class BackpressureError(WorkflowBuilderError):
 class RunStoppedError(WorkflowBuilderError):
     """The user stopped a run. Its graph has ended, or did not begin, when this is raised."""
 
+    sender_told = False  # in the conversation of a channel that started the run
+
     def __init__(self) -> None:
         super().__init__("This was stopped.", status_code=409)
