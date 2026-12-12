@@ -10,6 +10,7 @@ from typing import Any
 from langchain_core.messages import AIMessage, HumanMessage
 
 from app.features.workflow.agent_text import NO_RESPONSE, last_agent_text
+from app.graph.state import WorkflowState, get_active_steps, get_completed_steps
 from app.utils.agent_summary import truncate_preserving_links
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
@@ -28,6 +29,26 @@ def normalize_node_name(name: str) -> str:
     names like ``"Research Agent"`` resolve to ``"research_agent"``.
     """
     return name.strip().lower().replace(" ", "_").replace("-", "_")
+
+
+def steps_at_work(state: WorkflowState) -> dict[str, int]:
+    """The index of the plan step that each agent works on, by the agent's normalized name.
+
+    An agent works on one step at a time. State saved when it was given several at once
+    names them all, but the agent was only told the last one.
+    """
+    plan, done = state.get("plan") or [], get_completed_steps(state)
+    return {
+        normalize_node_name(plan[i].get("agent_name", "")): i
+        for i in sorted(get_active_steps(state)) if i not in done and i < len(plan)
+    }
+
+
+def handoff_of(feedback: Any) -> str:
+    """What an agent's feedback holds for the steps that need its result."""
+    if not isinstance(feedback, dict):
+        return ""
+    return (feedback.get("handoff_output") or feedback.get("result_summary") or "").strip()
 
 
 def parse_json_field(raw: str, fallback: Any = None) -> Any:

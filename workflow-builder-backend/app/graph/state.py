@@ -75,7 +75,7 @@ def _versioned_int_list_reducer(
     left: VersionedIntList,
     right: VersionedIntList,
 ) -> VersionedIntList:
-    """Version-aware reducer for completed_steps / active_steps.
+    """Version-aware reducer for completed_steps.
 
     Format: ``{"v": <plan_version>, "items": <list of int indices>}``
 
@@ -185,7 +185,7 @@ class WorkflowState(TypedDict):
     plan: NotRequired[List[dict[str, Any]]]
     step_index: NotRequired[int]
     completed_steps: NotRequired[Annotated[VersionedIntList, _versioned_int_list_reducer]]
-    active_steps: NotRequired[Annotated[VersionedIntList, _versioned_int_list_reducer]]
+    active_steps: NotRequired[VersionedIntList]  # those of the last round alone, see steps_at_work
     evaluation_status: NotRequired[str]
     replan_context: NotRequired[str]
     sequential_eval_retries: NotRequired[Annotated[dict[str, int], _replace_dicts]]

@@ -170,8 +170,9 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
         )
 
     def _finish(state: WorkflowState, my_count: int, message: AIMessage, action: str) -> dict[str, Any]:
-        """End the run here. Every step counts as done, so that nobody comes back to the supervisor."""
-        plan = state.get("plan") or []
+        """End the run here. Only the steps that are done stay in the plan, so that nobody comes back to the supervisor."""
+        done = get_completed_steps(state)
+        plan = [step for i, step in enumerate(state.get("plan") or []) if i in done]
         pv = get_plan_version(state) + 1
         return {
             "next_nodes": [],

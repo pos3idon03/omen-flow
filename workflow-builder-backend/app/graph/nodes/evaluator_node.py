@@ -16,7 +16,7 @@ from langchain_core.messages import AIMessage, ToolMessage
 
 from app.features.evaluation.eval_utils import detect_successful_task_completion
 from app.features.evaluation.task_judge import validate_agent_task
-from app.graph.nodes.node_utils import normalize_node_name
+from app.graph.nodes.node_utils import handoff_of, normalize_node_name, steps_at_work
 from app.utils.tool_classifier import is_write_tool
 from app.graph.state import (
     WorkflowState,
@@ -102,12 +102,12 @@ async def create_evaluator_node(config: dict[str, Any]) -> Callable:
         plan = state.get("plan") or []
         messages = state.get("messages", [])
         feedback = state.get("agent_feedback") or {}
-        active = get_active_steps(state)
+        active = sorted(steps_at_work(state).values())
         already_completed = get_completed_steps(state)
         plan_version = get_plan_version(state)
 
         # Backward compat: fall back to step_index when active_steps is empty
-        if not active:
+        if not get_active_steps(state):
             step_index = state.get("step_index", 0)
             if step_index < len(plan):
                 active = [step_index]
@@ -126,11 +126,6 @@ async def create_evaluator_node(config: dict[str, Any]) -> Callable:
         failed_contexts: list[str] = []
 
         for step_idx in active:
-            if step_idx >= len(plan):
-                passed_indices.append(step_idx)
-                passed_reasons.append("Step index out of range — auto-pass")
-                continue
-
             step = plan[step_idx]
             task_description = step.get("task", "")
             expected_agent = step.get("agent_name", "")
@@ -259,18 +254,25 @@ async def create_evaluator_node(config: dict[str, Any]) -> Callable:
                 failed_indices.append(step_idx)
                 failed_contexts.append(replan_ctx)
 
+        # Each step keeps its own result: the feedback of an agent is that of its last step.
+        plan = [
+            {**step, "output": handoff_of(_feedback_by_normalized_name(feedback, step.get("agent_name", "")))}
+            if i in passed_indices else step
+            for i, step in enumerate(plan)
+        ]
+
         if failed_indices:
             return _build_batch_fail_result(
                 passed_indices, failed_indices, failed_contexts,
                 graph_name, node_name, already_completed,
                 plan_version=plan_version,
-            )
+            ) | {"plan": plan}
 
         return _build_batch_pass_result(
             passed_indices, plan, graph_name, node_name,
             already_completed, plan_version=plan_version,
             reasons=passed_reasons,
-        )
+        ) | {"plan": plan}
 
     return evaluator_node
 

@@ -12,6 +12,7 @@ from app.features.workflow.agent_text import is_note, plain
 from app.graph.nodes.code_exec_agent import run_code_exec
 from app.graph.nodes.crew_agent import run_crew
 from app.graph.nodes.debate_agent import run_debate
+from app.graph.nodes.node_utils import normalize_node_name, steps_at_work
 from app.graph.nodes.plan_execute_agent import run_plan_execute
 from app.features.workflow.deep_agent_runner import run_deep_agent
 from app.models.agent_feedback import AgentFeedback, _HANDOFF_MAX_LEN, _SUMMARY_MAX_LEN
@@ -366,7 +367,7 @@ async def validate_and_retry(
             )
 
         plan = state.get("plan") or []
-        step_index = state.get("step_index", 0)
+        step_index = steps_at_work(state).get(normalize_node_name(node_name), state.get("step_index", 0))
         plan_ctx = build_plan_context(plan, step_index) if plan else ""
 
         result = await validate_agent_task(

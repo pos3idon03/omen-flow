@@ -45,6 +45,7 @@ from app.graph.nodes.crew_agent import run_crew
 from app.graph.nodes.debate_agent import run_debate
 from app.graph.nodes.plan_execute_agent import run_plan_execute
 from app.features.workflow.deep_agent_runner import run_deep_agent
+from app.graph.nodes.node_utils import normalize_node_name, steps_at_work
 from app.graph.state import WorkflowState
 from app.models.agent_feedback import AgentFeedback, _SUMMARY_MAX_LEN
 from app.utils.agent_status_bus import AgentStatusBus, AgentStatusEvent
@@ -517,7 +518,9 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                  for m in reversed(messages) if isinstance(m, HumanMessage)),
                 None,
             )
-            if last_user_query and last_user_query != scoped_instruction:
+            # The request itself is the prompt, unless the plan has divided it into several steps of this agent.
+            own_steps = [s for s in state.get("plan") or [] if normalize_node_name(s.get("agent_name", "")) == graph_name]
+            if last_user_query and last_user_query != scoped_instruction and len(own_steps) < 2:
                 scoped_instruction = last_user_query
 
         data_map = state.get("agent_data", {})
@@ -590,7 +593,8 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
             f"{effective_prompt}\n\n{date_ctx}" if effective_prompt else date_ctx
         )
 
-        if my_count >= max_iterations:
+        # The steps of a plan are no loop of this agent: the supervisor and the graph limit them.
+        if my_count >= max_iterations and graph_name not in steps_at_work(state):
             logger.warning("Agent '%s' reached max iterations (%d)", node_name, max_iterations)
             response = limit_note(
                 f"Agent '{node_name}' reached its maximum iteration limit ({max_iterations}).", agent=node_name,
@@ -629,6 +633,10 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                 "messages": [*transcript, response],
                 "actions": [f"{node_name}:failure:tools_failed_to_load"],
                 "invocations": {graph_name: my_count + 1},
+                # Else the evaluator takes that of the agent's last step for this one.
+                "agent_feedback": {graph_name: AgentFeedback(
+                    status="failure", result_summary=msg, error_detail="tools_failed_to_load",
+                ).model_dump()},
             }}
 
         run_guard_configs = dict(guard_configs)
