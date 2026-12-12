@@ -35,8 +35,8 @@ from tests.features.workflow.test_run_origin import (  # noqa: F401
 )
 
 WF = "00000000-0000-0000-0000-0000000000f1"
-DONE = "Your request was approved and is done."
-NOTHING_TO_SHOW = "Your request is done. There is no text to show."
+DONE = "Your request was approved. There is no text to show."
+NOTHING_TO_SHOW = "There is no text to show."
 GOES_ON = "One step was not approved. The run continues."
 IN_APP = "This conversation was continued in the app."
 NOT_READ = "I could not check the question you answered, so your answer was not used. Please try again in a moment."

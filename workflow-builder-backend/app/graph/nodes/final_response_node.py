@@ -14,6 +14,7 @@ from app.features.workflow.agent_text import CLOSING, NO_RESPONSE, is_note, note
 from app.features.workflow.prompt_builder import build_date_context
 from app.graph.nodes.node_utils import filter_agent_messages
 from app.graph.state import WorkflowState
+from app.graph.nodes.supervisor_node.planning import NO_STEPS
 from app.graph.nodes.supervisor_node.synthesis import try_single_agent_passthrough
 from app.utils.agent_summary import (
     append_agent_feedback_if_links_missing,
@@ -86,11 +87,10 @@ async def create_final_response_node(config: dict[str, Any]) -> Callable:
 
         messages = list(state.get("messages", []))
         last = messages[-1] if messages else None
-        if isinstance(last, AIMessage):  # not for a request that the supervisor leaves to the writer
-            if last.additional_kwargs.get("node_type") == CLOSING:
-                return _end_with(last.content, f"{node_name}:complete:closed")
-            if not _agent_outputs(messages):
-                return _end_with(NO_RESPONSE, f"{node_name}:complete:nothing_said")
+        if isinstance(last, AIMessage) and last.additional_kwargs.get("node_type") == CLOSING:
+            return _end_with(last.content, f"{node_name}:complete:closed")
+        if _supervisor_planned(state) and not _agent_outputs(messages):
+            return _end_with(NO_RESPONSE, f"{node_name}:complete:nothing_said")
 
         passthrough = try_single_agent_passthrough(state)
         if passthrough is not None:
@@ -210,6 +210,12 @@ def _filter_for_synthesis(messages: list) -> list:
 def _fallback_aggregate(state: WorkflowState) -> str:
     """Build a plain-text fallback when the synthesis LLM call fails."""
     return "\n\n---\n\n".join(_agent_outputs(state.get("messages", []))) or NO_RESPONSE
+
+
+def _supervisor_planned(state: WorkflowState) -> bool:
+    """Whether the supervisor gave the request to its agents, or reached its limit. Else it is for the writer."""
+    decisions = [a for a in state.get("actions") or [] if ":planned:" in a or ":routed:" in a]
+    return bool(decisions) and not decisions[-1].endswith(f":{NO_STEPS}")
 
 
 def _agent_outputs(messages: list) -> list[str]:

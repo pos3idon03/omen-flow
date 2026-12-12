@@ -91,7 +91,7 @@ ENOUGH = crew_agent.CrewRouting(finish=True)
 
 async def test_a_crew_that_finishes_at_once_has_no_text_to_show(from_slack, decides):
     decides(ENOUGH)
-    assert await from_slack("crew", crew_config=CREW) == ["Your request is done. There is no text to show."]
+    assert await from_slack("crew", crew_config=CREW) == ["There is no text to show."]
 
 
 async def test_the_notes_of_a_crew_do_not_hide_what_a_member_said(from_slack, team, decides):  # noqa: F811

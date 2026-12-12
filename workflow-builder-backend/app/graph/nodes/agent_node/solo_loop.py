@@ -37,12 +37,12 @@ _TOOL_INTENT_PHRASES = re.compile(
     r"(?:I\s+will\s+(?:now\s+)?(?:use|call|invoke|run|execute)|"
     r"let\s+me\s+(?:now\s+)?(?:use|call|invoke|run|execute)|"
     r"(?:next|now)\s+I\s+(?:will\s+|need\s+to\s+)(?:use|call|invoke|run|execute)|"
-    r"I(?:'ll|\s+will)\s+.*?\btool\b)",
+    r"I(?:'ll|\s+will)\s+.{0,500}?\btool\b)",
     re.IGNORECASE,
 )
 
 _FABRICATED_FILE_LINK_RE = re.compile(
-    r"\[.+?\]\(https://generativelanguage\.googleapis\.com/[^\)]+\)",
+    r"\]\(https://generativelanguage\.googleapis\.com/[^\)]+\)",
 )
 
 _FABRICATED_SUPABASE_PUBLIC_RE = re.compile(
@@ -50,7 +50,7 @@ _FABRICATED_SUPABASE_PUBLIC_RE = re.compile(
 )
 
 _UPLOADED_IMAGE_MD_RE = re.compile(
-    r"!\[[^\]]*\]\(https?://[^\s\)]+/storage/v1/object/sign/[^\s\)]+\)",
+    r"!\[[^\]]{0,500}\]\(https?://[^\s\)]+/storage/v1/object/sign/[^\s\)]+\)",
 )
 
 _IMAGE_GEN_NUDGE = (

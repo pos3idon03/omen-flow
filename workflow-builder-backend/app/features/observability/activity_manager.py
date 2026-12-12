@@ -166,6 +166,9 @@ async def extract_usage_details(
     }
 
 
+STEP_LIMIT = "step_limit"  # the reason of a "workflow_error": the graph was cut off, and its sender was told
+
+
 async def log_event(
     *,
     workflow_id: str | None = None,
@@ -185,8 +188,12 @@ async def log_event(
     total_cost: float = 0.0,
     started_at: datetime | None = None,
     finished_at: datetime | None = None,
+    reason: str = "",
 ) -> dict[str, Any] | None:
-    """Persist an append-only observability record without breaking workflows."""
+    """Persist an append-only observability record without breaking workflows.
+
+    ``reason`` is a fixed word for why a run did not finish, never the text of an error.
+    """
     if not thread_id:
         logger.debug("Skipping activity log without thread_id for event '%s'", event_type)
         return None
@@ -209,6 +216,7 @@ async def log_event(
         "total_cost": total_cost,
         "started_at": started_at.isoformat() if started_at else datetime.now(UTC).isoformat(),
         "finished_at": finished_at.isoformat() if finished_at else None,
+        **({"error_payload": {"reason": reason}} if reason else {}),
     }
     try:
         return await logger_activity_dal.create_activity(payload)
@@ -955,6 +963,11 @@ _TERMINAL_EVENTS = {"workflow_completed", "workflow_terminated"}
 _RUNNING_EVENTS = {"workflow_started", "workflow_resumed", "stream_chunk"}
 
 
+def reason_of(record: dict[str, Any]) -> str:
+    """The ``reason`` that ``log_event`` stored."""
+    return str((record.get("error_payload") or {}).get("reason", ""))
+
+
 def _map_run_status(latest_event_type: str, thread_id: str, pending_thread_ids: set[str]) -> str:
     if latest_event_type == "workflow_error":
         return "error"
@@ -1011,6 +1024,7 @@ async def get_live_runs() -> LiveRunsResponse:
             started_at=started_at,
             current_step=current_step,
             status=status,
+            reason=reason_of(latest),
         ))
 
     items.sort(key=lambda i: i.started_at or datetime.min.replace(tzinfo=UTC), reverse=True)

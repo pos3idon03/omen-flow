@@ -13,6 +13,7 @@ from langgraph.errors import GraphRecursionError, UnknownInterruptError
 
 from app.dal import agent_dal, approval_dal, logger_activity_dal, workflow_dal
 from app.features.observability import activity_manager
+from app.features.observability.activity_manager import STEP_LIMIT
 from app.features.tracing.tracing_integration import flush_traces
 from app.features.tracing.tracing_projects import get_workflow_project_name, project_scope
 from app.features.workflow import pause_gate, run_origin, thread_lock
@@ -20,7 +21,7 @@ from app.features.workflow.agent_text import (
     AT_LIMIT,
     NO_RESPONSE,
     NOTHING_TO_SHOW,
-    is_context,
+    last_request,
     plain,
     reply_in,
 )
@@ -409,7 +410,7 @@ async def _execute_workflow(
             workflow_name=manifest.get("name", ""),
             thread_id=thread_id,
             source="workflow",
-            event_type="workflow_interrupted" if asked else "workflow_completed",
+            **({"event_type": "workflow_interrupted"} if asked else _end_of(all_node_outputs)),
             started_at=started_at,
             finished_at=datetime.now(UTC),
         )
@@ -1213,7 +1214,7 @@ async def execute_from_trigger(
                 workflow_name=manifest.get("name", ""),
                 thread_id=thread_id,
                 source="trigger",
-                event_type="workflow_completed",
+                **_end_of(node_outputs),
                 started_at=started_at,
                 finished_at=datetime.now(UTC),
             )
@@ -1322,7 +1323,7 @@ async def _resume_workflow(
             workflow_name=manifest.get("name", ""),
             thread_id=thread_id,
             source="chat",
-            event_type="workflow_completed",
+            **_end_of(node_outputs),
             started_at=started_at,
             finished_at=datetime.now(UTC),
         )
@@ -1469,6 +1470,11 @@ async def _stream_graph(
     wf_meta_id = str(config.get("metadata", {}).get("workflow_id", workflow_id))
     wf_meta_name = str(config.get("metadata", {}).get("workflow_name", ""))
 
+    def cut_off() -> str:
+        logger.warning("Graph hit its step limit: thread=%s", thread_id)
+        node_outputs.append(_CUT_OFF)
+        return _sse_event({"type": "chunk", "node": _CUT_OFF["node"], "content": _CUT_OFF["response"]})
+
     async def finish() -> AsyncIterator[str]:
         """Ask, or give the response: the end of a run that did not fail."""
         nonlocal eval_dispatched
@@ -1501,7 +1507,7 @@ async def _stream_graph(
                 workflow_name=wf_meta_name,
                 thread_id=thread_id,
                 source="workflow",
-                event_type="workflow_completed",
+                **_end_of(node_outputs),
                 started_at=started_at,
                 finished_at=datetime.now(UTC),
             )
@@ -1592,6 +1598,8 @@ async def _stream_graph(
                             "node": node_name,
                             **({"content": ai_content} if ai_content else {}),
                         })
+            except GraphRecursionError:
+                yield cut_off()
             except Exception as exc:
                 if not _is_expected_interrupt_error(exc):
                     raise
@@ -1647,6 +1655,10 @@ async def _stream_graph(
                             **({"content": ai_content} if ai_content else {}),
                         })
                 logger.info("Auto-resume streaming succeeded for thread %s", thread_id)
+                async for event in finish():
+                    yield event
+            except GraphRecursionError:
+                yield cut_off()
                 async for event in finish():
                     yield event
             except RunStoppedError:
@@ -1746,6 +1758,13 @@ _CUT_OFF = {
     ),
     "agent_response": AT_LIMIT,
 }
+
+
+def _end_of(node_outputs: list[dict[str, Any]]) -> dict[str, str]:
+    """What to record for a run that ended and asks nothing: one that was cut off has not finished."""
+    if _CUT_OFF in node_outputs:
+        return {"event_type": "workflow_error", "reason": STEP_LIMIT}
+    return {"event_type": "workflow_completed"}
 
 
 async def _run_graph(
@@ -2417,18 +2436,10 @@ async def _ensure_reviewer_asked(thread_id: str) -> bool:
         question, thread_id, target_id,
         requested_by=state.get("requester_user_id") or None,
         workflow_name=state.get("workflow_name") or question.get("agent_name") or "",
-        user_message=_request_in(state),
+        user_message=last_request(state.get("messages") or []),
         target_type=target_type,
     )
     return False
-
-
-def _request_in(state: dict[str, Any]) -> str:
-    """What the user wrote last. Content that was retrieved for the agents looks like a message of theirs."""
-    for message in reversed(state.get("messages") or []):
-        if isinstance(message, HumanMessage) and not is_context(message.content):
-            return extract_text_content(message.content)
-    return ""
 
 
 _STARTS = {"workflow_started", "workflow_resumed"}
@@ -2661,7 +2672,7 @@ async def _run_graph_to_stream(
                 workflow_name=wf_meta_name,
                 thread_id=thread_id,
                 source="workflow",
-                event_type="workflow_completed",
+                **_end_of(node_outputs),
                 started_at=started_at,
                 finished_at=datetime.now(UTC),
             )

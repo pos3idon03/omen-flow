@@ -34,7 +34,7 @@ logger = get_logger(__name__)
 _EVALUATOR_AGENT_TAG = "_evaluator"
 
 _GENERATED_IMAGE_MD_RE = re.compile(
-    r"!\[(?:Generated Image|[^\]]*)\]\(https?://[^\s\)]+\)",
+    r"!\[(?:Generated Image|[^\]]{0,500})\]\(https?://[^\s\)]+\)",
 )
 _GENERATED_IMAGE_URL_LINE_RE = re.compile(
     r"Generated Image URL:\s*https?://[^\s]+",

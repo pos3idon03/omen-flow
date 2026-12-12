@@ -14,6 +14,13 @@ INPUT_MODES: set[str] = {"full", "scoped", "prompt_only"}
 _DEFAULT_INPUT_MODE = "full"
 
 
+NO_STEPS = "planned:0_steps"  # the action of a supervisor that leaves the request to the writer
+
+
+class UnusablePlanError(ValueError):
+    """The model answered, but not with a plan."""
+
+
 def build_routing_schema(agent_names: list[str]) -> type[BaseModel]:
     """Build a PlanDecision Pydantic model for Plan-and-Execute mode.
 

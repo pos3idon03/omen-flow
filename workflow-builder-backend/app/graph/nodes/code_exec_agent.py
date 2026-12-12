@@ -37,7 +37,7 @@ from app.utils.logger import get_logger
 logger = get_logger(__name__)
 
 _CODE_BLOCK_RE = re.compile(
-    r"```(?:python|py)\s*\n(.*?)```",
+    r"```(?:python|py)[^\S\n]*\n(.*?)```",
     re.DOTALL,
 )
 

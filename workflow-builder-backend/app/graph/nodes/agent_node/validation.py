@@ -101,7 +101,7 @@ def extract_native_tools_used(messages: list[Any]) -> list[str]:
 
 
 _GENERATED_IMAGE_MD_RE = re.compile(
-    r"!\[(?:Generated Image|[^\]]*)\]\(https?://[^\s\)]+\)",
+    r"!\[[^\]]{0,500}\]\(https?://[^\s\)]+\)",
 )
 
 _GENERATED_IMAGE_URL_LINE_RE = re.compile(
@@ -227,9 +227,9 @@ async def build_agent_feedback(
     next_step_hint = ""
     if continuation_needed:
         notes = [plain(m.content) for m in new_messages if isinstance(m, AIMessage) and is_note(m)]
-        hints = [m for n in notes if (m := re.search(r"\[NEXT:\s*(.+?)\]\s*$", n))]
+        hints = [n[len("[NEXT:"):-1].strip() for n in notes if n.startswith("[NEXT:") and n.endswith("]")]
         if hints:
-            next_step_hint = hints[-1].group(1).strip()[:200]
+            next_step_hint = hints[-1][:200]
         elif summary:
             next_step_hint = summary[-100:]
 

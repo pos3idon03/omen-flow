@@ -8,12 +8,10 @@ a new HumanMessage for downstream agent nodes to consume.
 
 from typing import Any, Callable
 
-from langchain_core.messages import HumanMessage
-
 from app.dal import rag_dal
 from app.features.rag.model_resolver import resolve_rag_embedding_model, resolve_rag_llm_model
 from app.features.rag.rag_query import hybrid_search
-from app.features.workflow.agent_text import is_context, note, with_context
+from app.features.workflow.agent_text import last_request, note, retrieved
 from app.graph.state import WorkflowState
 from app.utils.logger import get_logger
 
@@ -54,7 +52,7 @@ async def create_rag_node(config: dict[str, Any]) -> Callable:
     async def rag_node(state: WorkflowState) -> dict[str, Any]:
         messages = list(state.get("messages", []))
 
-        query = _extract_latest_query(messages)
+        query = last_request(messages)
         if not query:
             logger.warning("RAG node '%s': no query found in messages", node_name)
             return {"messages": [note("No query found to search the knowledge graph.", agent=node_name)]}
@@ -95,9 +93,7 @@ async def create_rag_node(config: dict[str, Any]) -> Callable:
             result = {}
 
         if context_text:
-            context_message = HumanMessage(
-                content=with_context(store_name, context_text, query),
-            )
+            context_message = retrieved(store_name, context_text, query)
             meta = result.get("metadata", {})
             response = note(
                 f"Retrieved context from knowledge graph '{store_name}' "
@@ -114,14 +110,3 @@ async def create_rag_node(config: dict[str, Any]) -> Callable:
         ]}
 
     return rag_node
-
-
-def _extract_latest_query(messages: list) -> str:
-    """Walk messages in reverse to find the most recent user query."""
-    for msg in reversed(messages):
-        if isinstance(msg, HumanMessage):
-            content = msg.content
-            if isinstance(content, str) and content.strip():
-                if not is_context(content):
-                    return content.strip()
-    return ""

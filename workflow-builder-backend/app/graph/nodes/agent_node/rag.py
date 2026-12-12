@@ -2,9 +2,7 @@
 
 from typing import Any
 
-from langchain_core.messages import HumanMessage
-
-from app.features.workflow.agent_text import is_context, with_context
+from app.features.workflow.agent_text import last_request, retrieved
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -75,13 +73,7 @@ async def load_rag_config(
 
 def extract_rag_query(messages: list) -> str:
     """Extract the best query for RAG from the conversation context."""
-    for msg in reversed(messages):
-        if isinstance(msg, HumanMessage):
-            content = msg.content
-            if isinstance(content, str) and content.strip():
-                if not is_context(content):
-                    return content.strip()
-    return ""
+    return last_request(messages)
 
 
 async def prepend_rag_context(
@@ -130,7 +122,4 @@ async def prepend_rag_context(
         logger.info("Agent '%s': RAG returned no context", node_name)
         return messages
 
-    context_msg = HumanMessage(
-        content=with_context(store_name, context_text, query),
-    )
-    return [context_msg] + messages
+    return [retrieved(store_name, context_text, query)] + messages

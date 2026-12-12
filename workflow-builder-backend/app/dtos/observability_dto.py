@@ -610,6 +610,11 @@ class LiveRunItem(BaseModel):
         description="Current run status. Allowed values: 'running', 'waiting_approval'.",
         examples=["running"],
     )
+    reason: str = Field(
+        default="",
+        description="Why a run with an error did not finish, when that is known: 'step_limit'.",
+        examples=["step_limit"],
+    )
 
 
 class LiveRunsResponse(BaseModel):

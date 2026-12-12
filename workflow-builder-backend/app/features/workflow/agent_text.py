@@ -9,10 +9,9 @@ Whatever is written for a person out of stored messages (a reply, a question, an
 approval, the history of a chat) takes it from ``said_by_agent``.
 """
 
-import re
 from typing import Any, Iterable
 
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, HumanMessage
 
 from app.utils.llm_content import extract_text_content
 
@@ -23,10 +22,12 @@ NOT_PLANNED = "This request could not be planned because of an error. Please try
 CLOSING = "closing"  # the "node_type" of a text that ends the run: nobody sums it up
 # To the app when there is no reply, and to a channel, which is never left without an answer.
 NO_RESPONSE = "No response generated"
-NOTHING_TO_SHOW = "Your request is done. There is no text to show."
+NOTHING_TO_SHOW = "There is no text to show."
 AT_LIMIT = "Your request could not be finished: it reached its step limit."
 _LIMIT = "limit"  # on the note of a node that may not work any more
-_CONTEXT = re.compile(r"\[Knowledge Graph Context from '.*?'\]\n\n(.*)\n\n\[Original Query: .*\]", re.DOTALL)
+_RETRIEVED = "retrieved"  # on the message with retrieved content: the lengths of the lines before and after it
+_HEAD, _HEAD_END, _TAIL = "[Knowledge Graph Context from '", "']\n\n", "\n\n[Original Query: "
+_FOUND = "Retrieved context from knowledge graph '"  # how the note after it begins
 _EVALUATORS = frozenset({"_evaluator", "_seq_evaluator"})  # the "agent" of theirs
 
 
@@ -75,15 +76,37 @@ def reply_in(messages: list[Any]) -> str:
 # Retrieved content goes to the agents as a message of the user, with a line of the app before and after it.
 
 
-def with_context(store: str, found: str, query: str) -> str:
-    return f"[Knowledge Graph Context from '{store}']\n\n{found}\n\n[Original Query: {query}]"
+def retrieved(store: str, found: str, query: str) -> HumanMessage:
+    """The message that holds retrieved content. Its mark says how long the two lines of the app are."""
+    head, tail = f"{_HEAD}{store}{_HEAD_END}", f"{_TAIL}{query}]"
+    return HumanMessage(content=f"{head}{found}{tail}", additional_kwargs={_RETRIEVED: [len(head), len(tail)]})
 
 
-def is_context(content: Any) -> bool:
-    return isinstance(content, str) and _CONTEXT.fullmatch(content) is not None
+def retrieved_text(messages: list[Any], index: int) -> str | None:
+    """The retrieved content in this message, without the lines of the app. None when it is any other message.
+
+    Never known by its text alone: a user can write the same. Messages stored before
+    the mark existed are known by what the app has said right after them.
+    """
+    message = messages[index]
+    content = message.content
+    if not isinstance(message, HumanMessage) or not isinstance(content, str):
+        return None
+    if lines := message.additional_kwargs.get(_RETRIEVED):
+        return content[lines[0]:len(content) - lines[1]]
+    said_next = messages[index + 1] if index + 1 < len(messages) else None
+    if not isinstance(said_next, AIMessage) or not plain(said_next.content).startswith(_FOUND):
+        return None
+    begin, end = content.find(_HEAD_END), content.rfind(_TAIL)
+    if not content.startswith(_HEAD) or not 0 <= begin <= end - len(_HEAD_END):
+        return None
+    return content[begin + len(_HEAD_END):end]
 
 
-def without_wrapper(content: str) -> str:
-    """Retrieved content without the lines of the app. Any other text as it is."""
-    match = _CONTEXT.fullmatch(content)
-    return match.group(1) if match else content
+def last_request(messages: list[Any]) -> str:
+    """What the user wrote last, without retrieved content. Empty when there is nothing."""
+    for index in range(len(messages) - 1, -1, -1):
+        if isinstance(messages[index], HumanMessage) and retrieved_text(messages, index) is None:
+            if text := extract_text_content(messages[index].content).strip():
+                return text
+    return ""

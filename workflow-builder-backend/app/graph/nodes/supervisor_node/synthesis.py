@@ -1,6 +1,5 @@
 """Agent-response synthesis and single-agent passthrough logic."""
 
-import re
 from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
@@ -15,7 +14,6 @@ from app.utils.url_preservation import extract_signed_urls_from_messages, restor
 
 logger = get_logger(__name__)
 
-_EVAL_FAIL_RE = re.compile(r"\[Evaluation\].*?failed", re.IGNORECASE)
 _EVALUATOR_AGENT_TAG = "_evaluator"
 
 _PASSTHROUGH_MAX_LEN = 20_000
@@ -69,7 +67,7 @@ def strip_failed_attempt_messages(messages: list) -> list:
         eval_idx = _find_next_evaluator(messages, i + 1)
         if eval_idx is not None:
             eval_content = extract_text_content(messages[eval_idx].content)
-            if _EVAL_FAIL_RE.search(eval_content):
+            if _says_failed(eval_content):
                 keep[i] = False
                 keep[eval_idx] = False
                 logger.debug(
@@ -87,6 +85,10 @@ def strip_failed_attempt_messages(messages: list) -> list:
             keep[idx] = False
 
     return [m for m, k in zip(messages, keep) if k]
+
+
+def _says_failed(evaluation: str) -> bool:
+    return any("failed" in line.partition("[evaluation]")[2] for line in evaluation.lower().split("\n"))
 
 
 def _find_next_evaluator(messages: list, start: int) -> int | None:

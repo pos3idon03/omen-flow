@@ -261,27 +261,15 @@ def _extract_attachments(messages: list[Any]) -> list[dict[str, Any]]:
     return attachments
 
 
-_ATTACHMENT_PATTERNS = [
-    re.compile(
-        r"\[(?:PDF|Word|Excel|PowerPoint|Image).*?'([^']+)'.*?"
-        r"(?:document_id:\s*(\S+)|shared_filename:\s*(\S+))",
-        re.IGNORECASE,
-    ),
-    re.compile(
-        r"\[(?:Excel file content|PowerPoint content|PDF content|Word document content)"
-        r"\s*[–—-]\s*([^\]]+)\]",
-        re.IGNORECASE,
-    ),
-]
-
+# A file name is never longer than that, so a long text without an end is left at once.
 _FILE_URL_RE = re.compile(r"storage_path='([^']+)'")
-_SHARED_FNAME_RE = re.compile(r"shared_filename:\s*(.+?)(?=,\s*uri:|[]\"]|$)")
+_SHARED_FNAME_RE = re.compile(r"shared_filename:\s{0,9}(\S.{0,300}?)(?=,\s*uri:|[]\"]|$)")
 _DOC_ID_RE = re.compile(r"document_id:\s*(\S+)")
 
 _INLINE_TEXT_RE = re.compile(
     r"\[(?:OCR text extracted from|Excel file content\s*[–—-]|"
     r"PowerPoint content\s*[–—-]|PDF content\s*[–—-]|"
-    r"Word document content\s*[–—-])\s*([^\]]+)\]:\n([\s\S]*?)(?=\n\[|\Z)",
+    r"Word document content\s*[–—-])([^\]]{1,300})\]:\n([\s\S]*?)(?=\n\[|\Z)",
 )
 
 

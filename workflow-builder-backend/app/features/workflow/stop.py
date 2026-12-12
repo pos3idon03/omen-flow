@@ -386,6 +386,9 @@ async def _end_questions(thread_id: str, note: str) -> None:
 
 
 async def _record_and_tell(thread_id: str, run_id: str | None, note: str = "") -> str | None:
+    last = await _last_record(thread_id)
+    if activity_manager.reason_of(last) == activity_manager.STEP_LIMIT:
+        return "workflow_completed"  # over too, and its end is on record
     before = await record_stop(thread_id)
     if before != "workflow_completed":  # it ended just before
         last = await get_run_status(run_id) if run_id else None

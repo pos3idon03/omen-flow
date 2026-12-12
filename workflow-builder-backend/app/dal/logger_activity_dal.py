@@ -103,7 +103,7 @@ async def list_live_run_activities(
     since = (datetime.now(timezone.utc) - timedelta(hours=lookback_hours)).isoformat()
     query = (
         db_manager.table(TABLE)
-        .select("thread_id,workflow_id,workflow_name,event_type,node_name,started_at,created_at")
+        .select("thread_id,workflow_id,workflow_name,event_type,node_name,error_payload,started_at,created_at")
         .gte("created_at", since)
         .in_("event_type", _LIFECYCLE_EVENT_TYPES)
         .order("created_at", desc=False)

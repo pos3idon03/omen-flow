@@ -23,7 +23,7 @@ from tests.features.workflow.test_run_origin import (  # noqa: F401
 
 SECRET = "purple elephant"
 NOT_PLANNED = "This request could not be planned because of an error. Please try again."
-NOTHING_TO_SHOW = "Your request is done. There is no text to show."
+NOTHING_TO_SHOW = "There is no text to show."
 AT_LIMIT = "Your request could not be finished: it reached its step limit."
 NOTE = ("boss", [AIMessage(content="[Plan]\n  1. a: b", additional_kwargs={"agent": "boss", "node_type": "note"})])
 
@@ -129,9 +129,15 @@ async def test_the_history_of_a_chat_holds_no_note(agents, team, decides, fake_d
     assert "[Crew" not in last and "The final text" not in last and agent_text.NO_RESPONSE in last
 
 
-async def test_an_approval_asked_again_names_the_request_and_not_what_was_retrieved():
-    found = HumanMessage(content=agent_text.with_context("Handbook", "x", "Send it"))
-    assert workflow_executor._request_in({"messages": [HumanMessage(content="Send it"), found]}) == "Send it"
+async def test_an_approval_asked_again_names_the_request_and_not_what_was_retrieved(run, rows, fake_db):  # noqa: F811
+    from tests.features.workflow.test_own_conversation import chain
+
+    chain(run, ("k", [agent_text.retrieved("Handbook", "x", "Send it")]), ("ask", REVIEWER))
+    await workflow_executor.execute_workflow("wf-1", "Send it", thread_id="t-1")
+    rows().clear()
+    await workflow_executor._ensure_reviewer_asked("t-1")
+    [row] = rows("pending")
+    assert "Send it" in str(row) and "Handbook" not in str(row)
 
 
 # -- 2: a supervisor that cannot plan ----------------------------------------------------------------------------------------

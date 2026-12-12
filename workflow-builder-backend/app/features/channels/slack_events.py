@@ -18,7 +18,7 @@ _TS = re.compile(r"\d{1,12}\.\d{1,12}")
 
 # An unmentioned thread message that opens by addressing someone else is not for the bot.
 _ADDRESSES_SOMEONE = re.compile(
-    r"\s*<(?:@[A-Z0-9]+|!subteam\^[A-Z0-9]+|!here|!channel|!everyone)(?:\|[^>]*)?>"
+    r"\s*<(?:@[A-Z0-9]+|!subteam\^[A-Z0-9]+|!here|!channel|!everyone)(?:\|[^<>]*)?>"
 )
 
 _ALLOWED_SUBTYPES = frozenset({"file_share", "thread_broadcast"})
@@ -75,7 +75,7 @@ def interpret(event: Any, bot_user_id: str) -> SlackMessage | None:
     if not isinstance(raw_text, str):
         return None
 
-    mention = re.compile(rf"<@{re.escape(bot_user_id)}(?:\|[^>]*)?>")
+    mention = re.compile(rf"<@{re.escape(bot_user_id)}(?:\|[^<>]*)?>")
     mentioned = mention.search(raw_text) is not None
     text = decode_entities(mention.sub("", raw_text)).strip()
     if not text:

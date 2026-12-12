@@ -28,7 +28,14 @@ from app.utils.llm_compat import detect_vendor, get_normalizer, get_invoke_strat
 from app.utils.llm_compat.transient_errors import is_transient_llm_error
 from app.utils.logger import get_logger
 
-from .planning import backfill_missing_replan_steps, build_routing_schema, normalize_plan_steps, plan_step_to_dict
+from .planning import (
+    NO_STEPS,
+    UnusablePlanError,
+    backfill_missing_replan_steps,
+    build_routing_schema,
+    normalize_plan_steps,
+    plan_step_to_dict,
+)
 from .prompt import build_system_prompt
 from .state_inspection import build_iteration_status
 from .synthesis import build_supervisor_context
@@ -299,6 +306,10 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
                 structured_result = await _active_structured_llm.ainvoke(messages)
                 decision = structured_result["parsed"]
                 decision_raw_msg = structured_result.get("raw")
+                if is_replan and not (
+                    decision and (decision.plan or getattr(decision, "clarification_question", ""))
+                ):  # without a plan the open steps would run again
+                    raise UnusablePlanError()
                 break
             except Exception as e:
                 if is_transient_llm_error(e):
@@ -586,7 +597,7 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
                     "evaluation_status": "",
                     "replan_context": "",
                     "next_nodes": [],
-                    "actions": [f"{node_name}:planned:0_steps"],
+                    "actions": [f"{node_name}:{NO_STEPS}"],
                     "invocations": {graph_name: my_count + 1},
                     "current_turn": my_count + 1,
                 }

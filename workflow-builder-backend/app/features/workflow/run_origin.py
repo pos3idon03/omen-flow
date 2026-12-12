@@ -33,7 +33,7 @@ logger = get_logger(__name__)
 
 REJECTED_MESSAGE = "Your request was not approved."
 STEP_REJECTED_MESSAGE = "One step was not approved. The run continues."
-DONE_MESSAGE = "Your request was approved and is done."
+DONE_MESSAGE = "Your request was approved. There is no text to show."
 FAILED_MESSAGE = "Your request was approved, but the workflow failed. Please try again."
 STOPPED_MESSAGE = "This run was stopped."
 HANDED_OVER_MESSAGE = "This conversation was continued in the app."
