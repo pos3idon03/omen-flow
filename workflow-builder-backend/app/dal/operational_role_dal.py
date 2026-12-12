@@ -26,6 +26,12 @@ async def get_role(role_id: str) -> Optional[dict[str, Any]]:
     return result.data[0] if result.data else None
 
 
+async def get_role_names(role_ids: list[str]) -> dict[str, str]:
+    """The names of these roles by id."""
+    result = db_manager.table(ROLES_TABLE).select("id,name").in_("id", role_ids).execute()
+    return {str(row["id"]): row["name"] for row in result.data}
+
+
 async def list_roles() -> list[dict[str, Any]]:
     result = (
         db_manager.table(ROLES_TABLE)

@@ -9,6 +9,7 @@ logger = get_logger(__name__)
 
 TABLE = "approvals"
 MEMBERS_TABLE = "operational_role_members"
+_DONE = ["approved", "rejected", "superseded"]
 
 
 async def create_approval(data: dict[str, Any]) -> dict[str, Any]:
@@ -244,7 +245,7 @@ async def list_requested_by(user_id: str) -> list[dict[str, Any]]:
 
 
 async def list_done_for_user(user_id: str | None, role_ids: list[str]) -> list[dict[str, Any]]:
-    """Resolved approvals relevant to the user (approved or rejected)."""
+    """Approvals relevant to the user that were answered, or closed without an answer (superseded)."""
     results: list[dict[str, Any]] = []
 
     if user_id:
@@ -252,7 +253,7 @@ async def list_done_for_user(user_id: str | None, role_ids: list[str]) -> list[d
             db_manager.table(TABLE)
             .select("*")
             .eq("requested_by", user_id)
-            .in_("status", ["approved", "rejected"])
+            .in_("status", _DONE)
             .order("resolved_at", desc=True)
             .limit(50)
             .execute()
@@ -264,7 +265,7 @@ async def list_done_for_user(user_id: str | None, role_ids: list[str]) -> list[d
             db_manager.table(TABLE)
             .select("*")
             .in_("operational_role_id", role_ids)
-            .in_("status", ["approved", "rejected"])
+            .in_("status", _DONE)
             .order("resolved_at", desc=True)
             .limit(50)
             .execute()

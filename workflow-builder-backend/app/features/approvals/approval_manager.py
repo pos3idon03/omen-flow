@@ -349,7 +349,9 @@ async def resolve_in_app(
         raise ApprovalNotFoundError(approval_id)
     if not await _may_answer(approval, ctx):
         raise ApprovalNotAllowedError()
-    return await resolve_approval(approval_id, decision, ctx.user_id, feedback, resolved_via="app")
+    answered = await resolve_approval(approval_id, decision, ctx.user_id, feedback, resolved_via="app")
+    await _name_roles([answered])
+    return answered
 
 
 async def _may_answer(approval: dict[str, Any], ctx: AuthContext) -> bool:
@@ -471,6 +473,7 @@ async def get_approvals_for_user(ctx: AuthContext) -> dict[str, list[dict[str, A
     to_give = _attach_requester_names(to_give, requester_names)
     to_receive = _attach_requester_names(to_receive, requester_names)
     done = _attach_requester_names(done, requester_names)
+    await _name_roles(to_give + to_receive + done)
 
     logger.debug(
         "get_approvals_for_user: user_id=%s role_ids=%s "
@@ -483,6 +486,20 @@ async def get_approvals_for_user(ctx: AuthContext) -> dict[str, list[dict[str, A
         "to_receive": to_receive,
         "done": done,
     }
+
+
+async def _name_roles(approvals: list[dict[str, Any]]) -> None:
+    """Add the name of the role that may answer, with one query for all. It is only shown: a failure is logged."""
+    role_ids = {str(row["operational_role_id"]) for row in approvals if row.get("operational_role_id")}
+    if not role_ids:
+        return
+    try:
+        names = await operational_role_dal.get_role_names(sorted(role_ids))
+    except Exception as exc:
+        logger.warning("Roles of approvals not named: error=%s", type(exc).__name__)
+        return
+    for row in approvals:
+        row["operational_role_name"] = names.get(str(row.get("operational_role_id")))
 
 
 async def _get_requester_names(*approval_lists: list[dict[str, Any]]) -> dict[str, str]:
