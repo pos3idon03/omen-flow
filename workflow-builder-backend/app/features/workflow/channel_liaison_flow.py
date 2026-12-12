@@ -206,7 +206,8 @@ async def try_handle_pending_selection(
             )
             return {"status": "awaiting_attachment_summary"}
 
-        await pending_route_selection_dal.resolve_pending(pending["id"])
+        if not await pending_route_selection_dal.claim_pending(pending["id"]):
+            return {"status": "already_handled"}
         draft = str(payload.get("draft_message", ""))
         combined = f"{draft}\n\nAttachment summary:\n{summary}".strip()
         att = payload.get("attachments") or []
@@ -227,7 +228,8 @@ async def try_handle_pending_selection(
         clarify_m = re.match(r"^\s*clarify\s*:\s*(.+)$", message, re.IGNORECASE | re.DOTALL)
         if clarify_m:
             notes = clarify_m.group(1).strip()
-            await pending_route_selection_dal.resolve_pending(pending["id"])
+            if not await pending_route_selection_dal.claim_pending(pending["id"]):
+                return {"status": "already_handled"}
             primary = payload.get("primary") or {}
             rc = RoutingContextInput(
                 user_message=str(payload.get("original_message", "")),
@@ -253,9 +255,11 @@ async def try_handle_pending_selection(
             primary = payload.get("primary") or {}
             wf_id = primary.get("id")
             if not wf_id:
-                await pending_route_selection_dal.resolve_pending(pending["id"])
+                if not await pending_route_selection_dal.claim_pending(pending["id"]):
+                    return {"status": "already_handled"}
                 return {"status": "error", "detail": "missing primary workflow"}
-            await pending_route_selection_dal.resolve_pending(pending["id"])
+            if not await pending_route_selection_dal.claim_pending(pending["id"]):
+                return {"status": "already_handled"}
             exec_result = await _execute_selected(
                 channel, channel_id, channel_type, sender_key, str(wf_id),
                 payload.get("event_payload") or event_payload,
@@ -271,7 +275,8 @@ async def try_handle_pending_selection(
         if reply in {"no", "n", "reject", "cancel"}:
             alts = payload.get("alternatives") or []
             if not alts:
-                await pending_route_selection_dal.resolve_pending(pending["id"])
+                if not await pending_route_selection_dal.claim_pending(pending["id"]):
+                    return {"status": "already_handled"}
                 await channel_replier.send_channel_message(
                     channel, channel_type, sender_key,
                     "No alternative workflows were suggested. Send a new message to try again.",
@@ -317,7 +322,8 @@ async def try_handle_pending_selection(
             )
             return {"status": "awaiting_pick"}
 
-        await pending_route_selection_dal.resolve_pending(pending["id"])
+        if not await pending_route_selection_dal.claim_pending(pending["id"]):
+            return {"status": "already_handled"}
         exec_result = await _execute_selected(
             channel, channel_id, channel_type, sender_key, wid,
             payload.get("event_payload") or event_payload,

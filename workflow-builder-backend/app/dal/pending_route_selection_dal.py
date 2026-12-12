@@ -76,3 +76,15 @@ async def update_pending(
         .execute()
     )
     return result.data[0] if result.data else None
+
+
+async def claim_pending(pending_id: str) -> bool:
+    """Resolve the row only if it is still open; True for the one caller that did."""
+    result = (
+        db_manager.table(TABLE)
+        .update({"resolved": True})
+        .eq("id", pending_id)
+        .eq("resolved", False)
+        .execute()
+    )
+    return bool(result.data)

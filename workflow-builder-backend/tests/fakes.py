@@ -374,8 +374,12 @@ class FakeArqPool:
     def __init__(self) -> None:
         self.jobs: list[SimpleNamespace] = []
 
-    async def enqueue_job(self, name: str, *args: Any, **kwargs: Any) -> SimpleNamespace:
-        job = SimpleNamespace(name=name, args=args, kwargs=kwargs, job_id=uuid.uuid4().hex)
+    async def enqueue_job(self, name: str, *args: Any, **kwargs: Any) -> SimpleNamespace | None:
+        """Like arq: ``_job_id`` names the job, and an id that already exists returns None."""
+        job_id = kwargs.pop("_job_id", None) or uuid.uuid4().hex
+        if any(j.job_id == job_id for j in self.jobs):
+            return None
+        job = SimpleNamespace(name=name, args=args, kwargs=kwargs, job_id=job_id)
         self.jobs.append(job)
         return job
 

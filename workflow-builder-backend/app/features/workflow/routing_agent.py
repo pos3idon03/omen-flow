@@ -27,11 +27,14 @@ from app.features.workflow.workflows_liaison_internal import (
     to_liaison_refs,
 )
 from app.features.channels import channel_replier
+from app.features.channels.pending_questions import has_pending_question
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
 NO_WORKFLOW_MESSAGE = "I couldn't find a workflow for that. Try describing it another way."
+QUESTION_CLOSED_MESSAGE = "That question is no longer open. Mention me to start a new request."
+RESUME_FAILED_MESSAGE = "Something went wrong while continuing that request. Please ask again."
 NO_MODEL_MESSAGE = (
     "This bot isn't ready to run workflows yet. "
     "Ask whoever set it up to choose a model for it."
@@ -46,8 +49,14 @@ async def route_incoming_message(
     event_payload: dict[str, Any],
     *,
     attachments: list[dict[str, Any]] | None = None,
+    expects_pending: bool = False,
 ) -> dict[str, Any]:
-    """Main routing pipeline: resume interrupts, liaison HITL, propose route, log."""
+    """Main routing pipeline: resume interrupts, liaison HITL, propose route, log.
+
+    ``expects_pending`` means the message was accepted only because the
+    sender had an open question; if that question is gone by now, nothing is
+    routed or run.
+    """
 
     channel = await trigger_channel_dal.get_channel(channel_id)
     if not channel:
@@ -55,6 +64,15 @@ async def route_incoming_message(
         return {"status": "error", "detail": "channel not found"}
 
     sender_key = channel_replier.extract_sender_key(channel_type, event_payload)
+
+    if expects_pending and not (
+        sender_key and await has_pending_question(channel_id, sender_key)
+    ):
+        if sender_key:
+            await channel_replier.send_channel_message(
+                channel, channel_type, sender_key, QUESTION_CLOSED_MESSAGE, event_payload,
+            )
+        return {"status": "no_longer_open"}
 
     if sender_key:
         resume_result = await _try_resume_interrupt(
@@ -233,13 +251,17 @@ async def _try_resume_interrupt(
     if not pending:
         return None
 
+    # Take the question before acting: a second reply that arrives during the
+    # resume finds it already taken and resumes nothing.
+    if not await pending_interrupt_dal.claim_interrupt(pending["id"]):
+        return {"status": "already_handled"}
+
     prompt = pending.get("interrupt_prompt", "")
     if prompt.startswith("[Approval Required]"):
         logger.info(
             "Skipping auto-resume for approval interrupt: workflow=%s, thread=%s",
             pending["workflow_id"], pending["thread_id"],
         )
-        await pending_interrupt_dal.resolve_interrupt(pending["id"])
         return None
 
     logger.info(
@@ -252,11 +274,15 @@ async def _try_resume_interrupt(
             pending["workflow_id"], pending["thread_id"], message,
         )
     except Exception as exc:
-        logger.error("Failed to resume workflow %s: %s", pending["workflow_id"], exc)
-        await pending_interrupt_dal.resolve_interrupt(pending["id"])
-        return {"status": "resume_error", "detail": str(exc)}
-
-    await pending_interrupt_dal.resolve_interrupt(pending["id"])
+        # Type only: the error text can echo what the user wrote. The question
+        # stays closed, as before; the sender is told to ask again.
+        logger.error(
+            "Failed to resume workflow %s: %s", pending["workflow_id"], type(exc).__name__,
+        )
+        await channel_replier.send_channel_message(
+            channel, channel_type, sender_key, RESUME_FAILED_MESSAGE, event_payload,
+        )
+        return {"status": "resume_error", "detail": type(exc).__name__}
 
     if result.get("interrupted") and sender_key:
         await store_and_notify_trigger_interrupt(

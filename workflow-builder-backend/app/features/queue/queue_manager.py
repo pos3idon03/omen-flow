@@ -18,8 +18,19 @@ async def enqueue_workflow_trigger(
     event_payload: dict[str, Any],
     *,
     attachments: list[dict[str, Any]] | None = None,
+    job_id: str | None = None,
+    expects_pending: bool = False,
 ) -> dict[str, Any]:
-    """Enqueue a routed-trigger job after passing rate-limit and backpressure."""
+    """Enqueue a routed-trigger job after passing rate-limit and backpressure.
+
+    The sender's own limit is checked first so one person cannot use up the
+    channel's. ``job_id`` makes queueing idempotent: an id that already exists
+    counts as queued. ``expects_pending`` tells the job the message was only
+    accepted because a question was open.
+    """
+    subject = rate_limiter.limit_subject(channel_type, event_payload)
+    if subject and not await rate_limiter.check_sender_limit(channel_id, subject):
+        raise RateLimitExceededError(channel_id)
     if not await rate_limiter.check_rate_limit(channel_id):
         raise RateLimitExceededError(channel_id)
 
@@ -27,6 +38,11 @@ async def enqueue_workflow_trigger(
         raise BackpressureError()
 
     pool = redis_manager.arq_pool
+    options: dict[str, Any] = {}
+    if job_id:
+        options["_job_id"] = job_id
+    if expects_pending:
+        options["expects_pending"] = True
     job = await pool.enqueue_job(
         "run_routed_trigger",
         channel_id,
@@ -35,7 +51,11 @@ async def enqueue_workflow_trigger(
         sender_info,
         event_payload,
         attachments,
+        **options,
     )
+    if job is None:  # arq: this job id already exists
+        logger.info("Routed trigger already queued: channel=%s type=%s", channel_id, channel_type)
+        return {"job_id": job_id, "channel_id": channel_id}
     logger.info("Enqueued routed trigger: job=%s channel=%s type=%s", job.job_id, channel_id, channel_type)
     return {"job_id": job.job_id, "channel_id": channel_id}
 

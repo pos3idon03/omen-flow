@@ -7,7 +7,7 @@ Redis/arq job queue.
 from typing import Any
 
 from app.dal import trigger_channel_dal
-from app.features.channels import attachment_fetcher, channel_replier
+from app.features.channels import attachment_fetcher, channel_replier, rate_limit_notice
 from app.features.channels.channel_secrets import get_secret
 from app.features.queue import queue_manager
 from app.features.workflow.channel_liaison_flow import start_attachment_summary_gate
@@ -47,6 +47,7 @@ async def _enqueue_routed_or_attachment_gate(
             attachments=attachments or None,
         )
     except RateLimitExceededError:
+        await rate_limit_notice.tell_sender(channel, channel_type, event_payload)
         return {"status": "rate_limited", "channel_id": channel["id"]}
     except BackpressureError:
         return {"status": "overloaded", "detail": "queue is full"}

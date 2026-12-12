@@ -16,6 +16,11 @@ async def claim(key: str, ttl_seconds: int = 3600) -> bool:
     return bool(stored)
 
 
+async def extend(key: str, ttl_seconds: int) -> None:
+    """Keep a claimed ``key`` for ``ttl_seconds`` more (after the event was queued)."""
+    await redis_manager.redis.expire(_PREFIX + key, ttl_seconds)
+
+
 async def release(key: str) -> None:
     """Forget ``key`` so a retry of the event is accepted again."""
     await redis_manager.redis.delete(_PREFIX + key)

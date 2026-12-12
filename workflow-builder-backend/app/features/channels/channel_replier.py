@@ -60,6 +60,24 @@ async def send_channel_message(
 # ---------------------------------------------------------------------------
 
 
+def _escape_slack(text: str) -> str:
+    """Make ``text`` literal for Slack: no mentions, no links (``&`` first, then ``<``, ``>``)."""
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _fit(raw: str) -> list[str]:
+    escaped = _escape_slack(raw)
+    if len(escaped) <= slack_client.MAX_TEXT_LENGTH or len(raw) < 2:
+        return [escaped]
+    middle = len(raw) // 2
+    return _fit(raw[:middle]) + _fit(raw[middle:])
+
+
+def _escaped_parts(text: str) -> list[str]:
+    """Split first, escape after, so no part ends inside an entity."""
+    return [piece for raw in slack_client.split_text(text) for piece in _fit(raw)]
+
+
 async def _send_slack(
     channel: dict[str, Any],
     text: str,
@@ -76,7 +94,8 @@ async def _send_slack(
         logger.warning("No usable bot_token for Slack channel %s", channel.get("id"))
         return False
     try:
-        await slack_client.post_message(bot_token, slack_channel, text, thread_ts=thread_ts)
+        for part in _escaped_parts(text):
+            await slack_client.post_message(bot_token, slack_channel, part, thread_ts=thread_ts)
     except slack_client.SlackError as exc:
         logger.error("Slack reply failed: channel=%s code=%s", channel.get("id"), exc.code)
         return False

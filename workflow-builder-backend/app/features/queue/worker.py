@@ -3,6 +3,8 @@
 Started via:  python -m arq app.features.queue.worker.WorkerSettings
 """
 
+import asyncio
+import logging
 import os
 from typing import Any
 
@@ -39,6 +41,7 @@ async def startup(ctx: dict) -> None:
     from app.features.queue.redis_pool import redis_manager
 
     init_tracing()
+    hide_trigger_arguments()
     await db_manager.connect()
     logger.info("Worker startup: database connected")
     await redis_manager.connect()
@@ -60,6 +63,50 @@ async def shutdown(ctx: dict) -> None:
 # Task functions
 # ---------------------------------------------------------------------------
 
+RESTARTED_MESSAGE = (
+    "I was restarted while working on this, so it may not have finished. Please ask again."
+)
+TOO_LONG_MESSAGE = (
+    "That took too long, so I stopped. Please try again or ask for something smaller."
+)
+
+
+async def _tell_sender(
+    channel_id: str, channel_type: str, event_payload: dict[str, Any], text: str,
+) -> None:
+    """Reply to the sender of a trigger job. Never raises (a failure is logged by type)."""
+    from app.dal import trigger_channel_dal
+    from app.features.channels import channel_replier
+
+    try:
+        channel = await trigger_channel_dal.get_channel(channel_id)
+        if channel:
+            key = channel_replier.extract_sender_key(channel_type, event_payload)
+            await channel_replier.send_channel_message(channel, channel_type, key, text, event_payload)
+    except Exception as exc:
+        logger.error("Trigger notice not sent: channel=%s error=%s", channel_id, type(exc).__name__)
+
+
+class _HideTriggerArguments(logging.Filter):
+    """arq logs a job's arguments at INFO; for trigger jobs they hold the user's message."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if (
+            isinstance(args, tuple) and len(args) >= 3
+            and isinstance(args[1], str) and args[1].endswith(":run_routed_trigger")
+        ):
+            record.args = (*args[:-1], "<arguments hidden>")
+        return True
+
+
+def hide_trigger_arguments() -> None:
+    """Install the filter on arq's worker logger (once)."""
+    arq_logger = logging.getLogger("arq.worker")
+    if not any(isinstance(f, _HideTriggerArguments) for f in arq_logger.filters):
+        arq_logger.addFilter(_HideTriggerArguments())
+
+
 async def run_routed_trigger(
     ctx: dict,
     channel_id: str,
@@ -68,20 +115,48 @@ async def run_routed_trigger(
     sender_info: dict[str, Any],
     event_payload: dict[str, Any],
     attachments: list[dict[str, Any]] | None = None,
+    expects_pending: bool = False,
 ) -> dict[str, Any]:
-    """Execute a trigger via the routing agent (channel-based flow)."""
+    """Execute a trigger via the routing agent (channel-based flow).
+
+    arq runs a job again (``job_try`` > 1) after a worker shutdown cancelled
+    it. By then the question it answered is resolved and the run may have
+    started, so a retry runs nothing and only tells the sender. Nothing the
+    user wrote (message text, error text, the reply) is logged or returned.
+    """
     from app.features.workflow import routing_agent
 
+    if ctx.get("job_try", 1) > 1:
+        logger.warning("Routed trigger retried, not run: channel=%s type=%s", channel_id, channel_type)
+        await _tell_sender(channel_id, channel_type, event_payload, RESTARTED_MESSAGE)
+        return {"status": "restarted"}
+
     try:
-        result = await routing_agent.route_incoming_message(
-            channel_id, channel_type, message, sender_info, event_payload,
-            attachments=attachments,
-        )
+        async with asyncio.timeout(_TRIGGER_RUN_TIMEOUT) as limit:
+            result = await routing_agent.route_incoming_message(
+                channel_id, channel_type, message, sender_info, event_payload,
+                attachments=attachments, expects_pending=expects_pending,
+            )
         logger.info("Routed trigger complete: channel=%s type=%s", channel_id, channel_type)
-        return result
+        return {"status": result.get("status"), "matched": result.get("matched")}
+    except asyncio.CancelledError:
+        raise
+    except TimeoutError as exc:
+        if not limit.expired():
+            logger.error(
+                "Routed trigger failed: channel=%s type=%s error=%s",
+                channel_id, channel_type, type(exc).__name__,
+            )
+            return {"status": "error", "detail": type(exc).__name__}
+        logger.error("Routed trigger timed out: channel=%s type=%s", channel_id, channel_type)
+        await _tell_sender(channel_id, channel_type, event_payload, TOO_LONG_MESSAGE)
+        return {"status": "timeout"}
     except Exception as exc:
-        logger.error("Routed trigger failed: channel=%s type=%s error=%s", channel_id, channel_type, exc)
-        return {"status": "error", "detail": str(exc)}
+        logger.error(
+            "Routed trigger failed: channel=%s type=%s error=%s",
+            channel_id, channel_type, type(exc).__name__,
+        )
+        return {"status": "error", "detail": type(exc).__name__}
 
 
 async def run_scheduled_workflow(
@@ -412,6 +487,9 @@ async def run_deep_agent_resume(
 
 
 _WORKFLOW_TIMEOUT = int(os.environ.get("WORKFLOW_JOB_TIMEOUT", "14400"))  # 4 hours default
+# Our own limit for a trigger run, just below arq's timeout for the job, so the
+# sender is told instead of the job being killed silently.
+_TRIGGER_RUN_TIMEOUT = _WORKFLOW_TIMEOUT - 30
 _RAG_TIMEOUT = int(os.environ.get("RAG_JOB_TIMEOUT", "14400"))  # 4 hours default
 _DEEP_AGENT_TIMEOUT = int(os.environ.get("DEEP_AGENT_JOB_TIMEOUT", "1800"))  # 30 min
 

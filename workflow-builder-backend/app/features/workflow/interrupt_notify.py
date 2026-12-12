@@ -73,8 +73,11 @@ async def store_and_notify_trigger_interrupt(
             workflow_id=workflow_id,
         )
     elif interrupt_prompt:
+        question = (
+            f"{interrupt_prompt}\n\n{interrupt_content}" if interrupt_content else interrupt_prompt
+        )
         await channel_replier.send_channel_message(
-            channel, channel_type, sender_key, interrupt_prompt, event_payload,
+            channel, channel_type, sender_key, question, event_payload,
         )
 
     logger.info(

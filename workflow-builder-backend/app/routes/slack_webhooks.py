@@ -11,18 +11,23 @@ from typing import Any
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from pydantic import BaseModel
 
-from app.dal import pending_interrupt_dal, pending_route_selection_dal, trigger_channel_dal
-from app.features.channels import event_dedup, slack_client
+from app.dal import trigger_channel_dal
+from app.features.channels import event_dedup, rate_limit_notice, slack_client
 from app.features.channels.channel_secrets import get_secret
+from app.features.channels.pending_questions import has_pending_question
 from app.features.channels.slack_events import SlackMessage, interpret
 from app.features.queue import queue_manager
-from app.utils.errors import BackpressureError, RateLimitExceededError
+from app.utils.errors import RateLimitExceededError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 router = APIRouter()
 
 MAX_BODY_BYTES = 1024 * 1024
+# Short claim until the event is queued, then kept for an hour: a crash in
+# between must not lose the message for a whole hour.
+CLAIM_TTL_SECONDS = 60
+QUEUED_TTL_SECONDS = 3600
 BARE_ANSWER_HINT = (
     "Please reply in the thread under my question so I know which request you mean."
 )
@@ -83,13 +88,6 @@ async def load_verified_slack_channel(request: Request, event_key: str) -> tuple
     return channel, body
 
 
-async def _has_pending_question(channel_id: str, sender_key: str) -> bool:
-    """True when this exact sender key (on this channel row) awaits an answer."""
-    if await pending_route_selection_dal.get_active_for_sender(channel_id, sender_key):
-        return True
-    return bool(await pending_interrupt_dal.get_pending_for_sender(channel_id, sender_key))
-
-
 async def _send_hint(channel: dict, message: SlackMessage) -> None:
     token = get_secret(channel, "bot_token")
     if not token:
@@ -97,8 +95,8 @@ async def _send_hint(channel: dict, message: SlackMessage) -> None:
     payload = message.event_payload
     try:
         await slack_client.post_message(
-            token, payload["slack_channel"], BARE_ANSWER_HINT, thread_ts=payload["ts"],
-        )
+            token, payload["slack_channel"], BARE_ANSWER_HINT,
+        )  # top-level: a threaded hint would make the next "yes" a new request
     except slack_client.SlackError as exc:
         logger.warning("Slack hint not sent: channel=%s code=%s", channel["id"], exc.code)
 
@@ -135,14 +133,14 @@ async def slack_events(
         return SlackEventAck()
 
     try:
-        if message.needs_pending and not await _has_pending_question(
+        if message.needs_pending and not await has_pending_question(
             channel_id, message.sender_key,
         ):
             return SlackEventAck()
 
         p = message.event_payload
         dedup_key = f"slack:{channel_id}:{p['slack_channel']}:{p['ts']}"
-        if not await event_dedup.claim(dedup_key):
+        if not await event_dedup.claim(dedup_key, CLAIM_TTL_SECONDS):
             return SlackEventAck()
     except Exception as exc:
         # Redis or the database is unavailable: let Slack retry.
@@ -159,8 +157,12 @@ async def slack_events(
     try:
         await queue_manager.enqueue_workflow_trigger(
             channel_id, "slack", message.text, sender_info, message.event_payload,
+            job_id=dedup_key, expects_pending=message.needs_pending,
         )
     except RateLimitExceededError:
+        background_tasks.add_task(
+            rate_limit_notice.tell_sender, channel, "slack", message.event_payload,
+        )
         return SlackEventAck()
     except Exception as exc:
         logger.error("Slack event not queued: channel=%s error=%s", channel_id, type(exc).__name__)
@@ -172,4 +174,8 @@ async def slack_events(
                 channel_id, type(release_exc).__name__,
             )
         raise HTTPException(status_code=503, detail="Temporarily unavailable") from None
+    try:
+        await event_dedup.extend(dedup_key, QUEUED_TTL_SECONDS)
+    except Exception as exc:  # queued already: the job id still blocks a second job
+        logger.warning("Slack dedup key not extended: channel=%s error=%s", channel_id, type(exc).__name__)
     return SlackEventAck()

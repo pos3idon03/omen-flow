@@ -9,10 +9,15 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from app.features.channels.channel_replier import extract_sender_key
+
 # Slack ids and timestamps. Strict so a value can never contain the ":" that
 # separates the parts of a sender key.
 _ID = re.compile(r"[A-Z0-9]{1,32}")
 _TS = re.compile(r"\d{1,12}\.\d{1,12}")
+
+# An unmentioned thread message that opens by addressing someone else is not for the bot.
+_ADDRESSES_SOMEONE = re.compile(r"\s*<@[A-Z0-9]+(?:\|[^>]*)?>")
 
 _ALLOWED_SUBTYPES = frozenset({"file_share", "thread_broadcast"})
 _EVENT_TYPES = frozenset({"message", "app_mention"})
@@ -34,8 +39,7 @@ class SlackMessage:
 
     @property
     def sender_key(self) -> str:
-        p = self.event_payload
-        return f"{p['slack_channel']}:{p['thread_ts']}:{p['slack_user_id']}"
+        return extract_sender_key("slack", self.event_payload)
 
 
 def decode_entities(text: str) -> str:
@@ -54,7 +58,7 @@ def interpret(event: Any, bot_user_id: str) -> SlackMessage | None:
     event_type = event.get("type")
     if event_type not in _EVENT_TYPES:
         return None
-    if event.get("bot_id") or event.get("user") == bot_user_id:
+    if event.get("bot_id") or event.get("edited") or event.get("user") == bot_user_id:
         return None
     if event.get("subtype") not in (None, *_ALLOWED_SUBTYPES):
         return None
@@ -81,6 +85,8 @@ def interpret(event: Any, bot_user_id: str) -> SlackMessage | None:
 
     if not (is_dm or explicit or in_thread):
         return None  # a channel message that is not for the bot
+    if not is_dm and not explicit and _ADDRESSES_SOMEONE.match(text):
+        return None
 
     payload = {
         "slack_channel": channel,

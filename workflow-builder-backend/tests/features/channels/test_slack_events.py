@@ -319,7 +319,7 @@ async def test_every_bare_answer_gets_the_hint(slack, fake_redis, word):
     await slack.dm(ts="5.1", text=word)
     assert fake_redis.jobs == []
     assert slack.sent[-1].text == HINT
-    assert slack.sent[-1].thread_ts == "5.1"
+    assert not hasattr(slack.sent[-1], "thread_ts")  # a top-level DM, not threaded under "YES"
 
 
 @pytest.mark.parametrize("text", ["yes please", "4", "yes!"])

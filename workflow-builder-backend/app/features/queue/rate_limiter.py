@@ -10,7 +10,29 @@ logger = get_logger(__name__)
 
 _RATE_LIMIT_PER_CHANNEL = int(os.environ.get("QUEUE_RATE_LIMIT_PER_CHANNEL", "20"))
 _RATE_LIMIT_WINDOW = int(os.environ.get("QUEUE_RATE_LIMIT_WINDOW_SECONDS", "60"))
+_RATE_LIMIT_PER_SENDER = int(os.environ.get("QUEUE_RATE_LIMIT_PER_SENDER", "8"))
 _KEY_PREFIX = "rl:channel:"
+_SENDER_PREFIX = "rl:sender:"
+_NOTICE_PREFIX = "rl:notice:"
+
+
+def limit_subject(channel_type: str, event_payload: dict) -> str:
+    """Who a message counts against: the Telegram chat or the Slack user (any thread)."""
+    field = {"telegram": "chat_id", "slack": "slack_user_id"}.get(channel_type)
+    return str(event_payload.get(field) or "") if field else ""
+
+
+async def check_sender_limit(channel_id: str, subject: str) -> bool:
+    """Like ``check_rate_limit`` but for one sender on one channel."""
+    return await _allow(
+        f"{_SENDER_PREFIX}{channel_id}:{subject}", _RATE_LIMIT_PER_SENDER, f"{channel_id} (sender)",
+    )
+
+
+async def claim_notice(channel_id: str, subject: str) -> bool:
+    """True once per sender per window: the right to tell them they are too fast."""
+    key = f"{_NOTICE_PREFIX}{channel_id}:{subject}"
+    return bool(await redis_manager.redis.set(key, "1", nx=True, ex=_RATE_LIMIT_WINDOW))
 
 
 async def check_rate_limit(channel_id: str) -> bool:
@@ -20,8 +42,11 @@ async def check_rate_limit(channel_id: str) -> bool:
     as a member scored by its timestamp.  Expired entries are pruned on every
     call so the set stays bounded.
     """
+    return await _allow(f"{_KEY_PREFIX}{channel_id}", _RATE_LIMIT_PER_CHANNEL, channel_id)
+
+
+async def _allow(key: str, limit: int, label: str = "") -> bool:
     redis = redis_manager.redis
-    key = f"{_KEY_PREFIX}{channel_id}"
     now = time.time()
     window_start = now - _RATE_LIMIT_WINDOW
 
@@ -31,10 +56,10 @@ async def check_rate_limit(channel_id: str) -> bool:
     results = await pipe.execute()
     current_count: int = results[1]
 
-    if current_count >= _RATE_LIMIT_PER_CHANNEL:
+    if current_count >= limit:
         logger.warning(
             "Rate limit exceeded for channel %s (%d/%d in %ds window)",
-            channel_id, current_count, _RATE_LIMIT_PER_CHANNEL, _RATE_LIMIT_WINDOW,
+            label or key, current_count, limit, _RATE_LIMIT_WINDOW,
         )
         return False
 

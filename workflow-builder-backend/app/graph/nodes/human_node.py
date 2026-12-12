@@ -266,8 +266,8 @@ async def create_human_node(config: dict[str, Any]) -> Callable:
         else:
             content = str(human_input)
 
-        preview = extract_text_content(content)[:100]
-        logger.info("Human node '%s' received input: %s", node_name, preview[:100])
+        # The answer is the user's text: never written to the logs.
+        logger.info("Human node '%s' received input", node_name)
 
         msg_kwargs: dict[str, Any] = {}
         if clarification:
