@@ -19,6 +19,9 @@
 #
 # Example:  COMPOSE_PROFILES=ollama,mcp docker compose up --build -d
 #
+# On a server, add docker-compose.server.yml: see "Running on a server" in
+# deploy/README.md. This file alone has public passwords and mock users.
+#
 # Per-service overrides are optional: ./<service>/.env files (see deploy/README.md).
 # Shipped defaults live in deploy/env/. Requires Docker Compose >= 2.24.
 
@@ -34,7 +37,7 @@ x-backend-env: &backend-env
   APP_ENV: ${APP_ENV:-production}
   JWT_SECRET: ${JWT_SECRET:-b4lt4k0s-d3v-jwt-s3cr3t-k3y-ch4ng3-1n-pr0d}
   ENCRYPTION_KEY: ${ENCRYPTION_KEY:-bG9jYWwtZGV2LW9ubHktZW5jcnlwdGlvbi1rZXktMDA=}
-  CHECKPOINT_DB_URI: ${CHECKPOINT_DB_URI:-postgresql://checkpoint:checkpoint@checkpoint-db:5432/checkpoints}
+  CHECKPOINT_DB_URI: ${CHECKPOINT_DB_URI:-postgresql://checkpoint:${CHECKPOINT_DB_PASSWORD:-checkpoint}@checkpoint-db:5432/checkpoints}
   MCP_INTERNAL_API_KEY: ${MCP_INTERNAL_API_KEY:-}
   SANDBOX_API_KEY: ${SANDBOX_API_KEY:-omen-dev-sandbox-key}
   REDIS_PASSWORD: ${REDIS_PASSWORD:-omen-dev-redis-password}
@@ -200,7 +203,7 @@ services:
     container_name: checkpoint-db
     environment:
       POSTGRES_USER: checkpoint
-      POSTGRES_PASSWORD: checkpoint
+      POSTGRES_PASSWORD: ${CHECKPOINT_DB_PASSWORD:-checkpoint}
       POSTGRES_DB: checkpoints
     volumes:
       - checkpoint-db-data:/var/lib/postgresql/data
@@ -337,7 +340,7 @@ services:
     container_name: documents-reader
     profiles: [ocr, all]
     ports:
-      - "8030:8030"
+      - "127.0.0.1:8030:8030"
     volumes:
       - shared-files:/app/data/shared
       - ./documents-reader/app:/app/app
@@ -516,8 +519,8 @@ services:
     container_name: neo4j
     profiles: [graph, all]
     ports:
-      - "7474:7474"
-      - "7687:7687"
+      - "127.0.0.1:7474:7474"
+      - "127.0.0.1:7687:7687"
     environment:
       - NEO4J_AUTH=${NEO4J_USER:-neo4j}/${NEO4J_PASSWORD:-changeme}
       - NEO4J_PLUGINS=["apoc"]
@@ -579,7 +582,7 @@ services:
     profiles: [tracing, all]
     environment:
       POSTGRES_USER: phoenix
-      POSTGRES_PASSWORD: phoenix
+      POSTGRES_PASSWORD: ${PHOENIX_DB_PASSWORD:-phoenix}
       POSTGRES_DB: phoenix
     volumes:
       - phoenix-db-data:/var/lib/postgresql/data
@@ -596,9 +599,9 @@ services:
     depends_on:
       - phoenix-db
     ports:
-      - "6006:6006"
+      - "127.0.0.1:6006:6006"
     environment:
-      - PHOENIX_SQL_DATABASE_URL=postgresql://phoenix:phoenix@phoenix-db:5432/phoenix
+      - PHOENIX_SQL_DATABASE_URL=postgresql://phoenix:${PHOENIX_DB_PASSWORD:-phoenix}@phoenix-db:5432/phoenix
       - PHOENIX_GRPC_PORT=4317
       - PHOENIX_PORT=6006
     deploy:
@@ -635,7 +638,7 @@ services:
     container_name: prometheus
     profiles: [monitoring, all]
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
     volumes:
       - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus-data:/prometheus
@@ -653,7 +656,7 @@ services:
     container_name: loki
     profiles: [monitoring, all]
     ports:
-      - "3100:3100"
+      - "127.0.0.1:3100:3100"
     volumes:
       - ./monitoring/loki/loki.yml:/etc/loki/local-config.yaml:ro
       - loki-data:/loki
@@ -686,7 +689,7 @@ services:
     container_name: grafana
     profiles: [monitoring, all]
     ports:
-      - "3300:3000"
+      - "127.0.0.1:3300:3000"
     environment:
       - GF_SECURITY_ADMIN_USER=${GRAFANA_ADMIN_USER:-admin}
       - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-admin}
@@ -709,7 +712,7 @@ services:
     container_name: cadvisor
     profiles: [monitoring, all]
     ports:
-      - "8081:8080"
+      - "127.0.0.1:8081:8080"
     volumes:
       - /:/rootfs:ro
       - /var/run:/var/run:ro
@@ -727,7 +730,7 @@ services:
     container_name: redis-exporter
     profiles: [monitoring, all]
     ports:
-      - "9121:9121"
+      - "127.0.0.1:9121:9121"
     environment:
       - REDIS_ADDR=redis://redis:6379
       - REDIS_PASSWORD=${REDIS_PASSWORD:-omen-dev-redis-password}

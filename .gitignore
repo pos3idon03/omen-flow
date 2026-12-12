@@ -15,6 +15,7 @@ tests
 .env
 .env.*example
 .env.production
+/deploy/server.env
 gcp-oauth.keys.json
 __pycache__
 debug-*.log
