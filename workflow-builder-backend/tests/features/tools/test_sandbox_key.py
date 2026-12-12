@@ -1,5 +1,8 @@
 """Every call to the sandbox service carries the key it asks for."""
 
+import json
+import shlex
+
 import httpx
 import pytest
 
@@ -81,3 +84,11 @@ async def test_the_key_is_not_logged(sandbox_calls, caplog):
 
     assert sandbox_calls
     assert KEY not in caplog.text
+
+
+async def test_package_names_are_quoted(sandbox_calls):
+    await CodeExecutor().setup(allowed_packages=["pandas>=2", "x; touch pwned"])
+
+    [install] = [c for c in sandbox_calls if c.url.path.endswith("/exec")]
+    words = shlex.split(json.loads(install.content)["command"])
+    assert words[-3:] == ["pandas>=2", "x; touch pwned", "2>&1"]

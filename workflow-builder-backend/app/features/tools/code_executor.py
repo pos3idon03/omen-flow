@@ -7,6 +7,7 @@ package installation and session lifecycle.
 
 from __future__ import annotations
 
+import shlex
 from dataclasses import dataclass
 from typing import Any
 
@@ -60,7 +61,7 @@ class CodeExecutor:
         if self._packages_installed:
             return
 
-        pkg_str = " ".join(packages)
+        pkg_str = " ".join(shlex.quote(p) for p in packages)
         logger.info("Installing packages in sandbox: %s", pkg_str)
 
         sid = await self._session.ensure_session()

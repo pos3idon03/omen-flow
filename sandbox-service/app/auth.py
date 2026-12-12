@@ -2,6 +2,9 @@
 
 The service holds the Docker socket, so an empty ``SANDBOX_API_KEY`` closes it
 instead of opening it. ``/health`` answers without a key, for probes.
+
+The check covers HTTP only. The service has no websocket routes; one added
+later would need its own check.
 """
 
 import hmac
