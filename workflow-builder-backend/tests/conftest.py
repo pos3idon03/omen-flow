@@ -78,6 +78,8 @@ class FakeSlackAPI:
         self.error: str | None = None
         self.bad_tokens: set[str] = set()
         self.tokens_checked: list[str] = []
+        self.bot_id: str | None = "B1"
+        self.on_auth_test = None  # called, without arguments, on each auth.test
 
     def auth_test(self, *, user_id: str, user: str, team_id: str, team: str) -> None:
         self.identity = {"user_id": user_id, "user": user, "team_id": team_id, "team": team}
@@ -99,9 +101,13 @@ class FakeSlackAPI:
         token = request.headers.get("authorization", "").removeprefix("Bearer ")
         if request.url.path.endswith("auth.test"):
             self.tokens_checked.append(token)
+            if self.on_auth_test:
+                self.on_auth_test()
             if self.error or token in self.bad_tokens:
                 return httpx.Response(200, json={"ok": False, "error": self.error or "invalid_auth"})
-            return httpx.Response(200, json={"ok": True, **(self.identity or {})})
+            return httpx.Response(
+                200, json={"ok": True, "bot_id": self.bot_id, **(self.identity or {})},
+            )
         return httpx.Response(200, json={"ok": True})
 
 

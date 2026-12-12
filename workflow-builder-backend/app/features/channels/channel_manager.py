@@ -30,6 +30,7 @@ logger = get_logger(__name__)
 TELEGRAM_BOT_API = "https://api.telegram.org"
 
 _HTTP_TIMEOUT = 30.0
+_HTTP_ERRORS = (httpx.HTTPError, httpx.InvalidURL)
 
 
 def webhook_base_url() -> str:
@@ -72,7 +73,7 @@ def is_connected(channel: dict[str, Any] | None) -> bool:
 # ---------------------------------------------------------------------------
 
 
-async def create_channel(data: dict[str, Any]) -> dict[str, Any]:
+def _new_channel_data(data: dict[str, Any]) -> dict[str, Any]:
     channel_data = {
         "id": str(uuid.uuid4()),
         "channel_type": data["channel_type"],
@@ -83,7 +84,32 @@ async def create_channel(data: dict[str, Any]) -> dict[str, Any]:
     }
     if "user_id" in data:
         channel_data["user_id"] = data["user_id"]
-    return await trigger_channel_dal.create_channel(channel_data)
+    return channel_data
+
+
+async def create_channel(data: dict[str, Any]) -> dict[str, Any]:
+    return await trigger_channel_dal.create_channel(_new_channel_data(data))
+
+
+async def create_and_activate_channel(data: dict[str, Any]) -> dict[str, Any]:
+    """Verify the credentials, register the webhook, then insert the channel active.
+
+    Nothing is stored when the service refuses the credentials, so a failed
+    first try leaves no row behind and cannot disturb a retry.
+    """
+    channel_data = _new_channel_data(data)
+    candidate, update_data = await _prepare_activation(channel_data, {})
+    channel_data.update(update_data)
+    channel_data["config"] = candidate["config"]
+    try:
+        created = await trigger_channel_dal.create_channel(channel_data)
+    except Exception:
+        await _undo_registration(None, candidate)
+        raise
+    logger.info(
+        "Channel activated: id=%s, type=%s", created["id"], channel_data["channel_type"],
+    )
+    return created
 
 
 async def update_channel(
@@ -92,15 +118,19 @@ async def update_channel(
     update_data: dict[str, Any] = {
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }
-    if "name" in data and data["name"] is not None:
-        update_data["name"] = data["name"]
     if "config" in data and data["config"] is not None:
         stored = await trigger_channel_dal.get_channel(channel_id)
         if not stored:
             raise TriggerActivationError(f"Channel {channel_id} not found")
-        update_data["config"] = merge_config(
-            stored["channel_type"], stored.get("config") or {}, data["config"],
-        )
+        if stored.get("is_active") and _has_new_secret(stored["channel_type"], data["config"]):
+            # A running bot gets a new secret only after the service accepts it.
+            await activate_channel(channel_id, config=data["config"])
+        else:
+            update_data["config"] = merge_config(
+                stored["channel_type"], stored.get("config") or {}, data["config"],
+            )
+    if "name" in data and data["name"] is not None:
+        update_data["name"] = data["name"]
     if "llm_config_id" in data:
         update_data["llm_config_id"] = data["llm_config_id"]
 
@@ -110,20 +140,24 @@ async def update_channel(
     return result
 
 
-async def delete_user_channel(user_id: str, channel_type: str) -> bool:
-    """Delete the caller's own bot of ``channel_type``, unregistering Telegram first.
+async def delete_user_channels(user_id: str, channel_type: str) -> bool:
+    """Delete every bot of ``channel_type`` the caller owns, unregistering Telegram first.
 
-    The row is found by owner and type only; a shared channel (no owner) never
+    Rows are found by owner and type only; a shared channel (no owner) never
     matches. Returns False when the user has none.
     """
     if not user_id:
         return False
-    channel = await trigger_channel_dal.get_by_user_and_type(user_id, channel_type)
-    if not channel or channel.get("user_id") != user_id:
-        return False
-    if channel.get("is_active"):
-        await deactivate_channel(channel["id"])
-    return await trigger_channel_dal.delete_user_channel(channel["id"], user_id)
+    rows = [
+        ch for ch in await trigger_channel_dal.list_by_user(user_id)
+        if ch.get("channel_type") == channel_type and ch.get("user_id") == user_id
+    ]
+    deleted = False
+    for channel in rows:
+        if channel.get("is_active"):
+            await deactivate_channel(channel["id"])
+        deleted = await trigger_channel_dal.delete_user_channel(channel["id"], user_id) or deleted
+    return deleted
 
 
 async def delete_channel(channel_id: str) -> bool:
@@ -139,6 +173,53 @@ async def get_channel(channel_id: str) -> dict[str, Any] | None:
 
 async def list_channels() -> list[dict[str, Any]]:
     return await trigger_channel_dal.list_channels()
+
+
+def _has_new_secret(channel_type: str, incoming: dict[str, Any]) -> bool:
+    return any(
+        isinstance(incoming.get(f), str) and incoming[f].strip()
+        for f in SECRET_FIELDS.get(channel_type, ())
+    )
+
+
+async def _prepare_activation(
+    channel: dict[str, Any], incoming: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Verify credentials and register the webhook; store nothing.
+
+    Returns the channel as it would be stored and the columns to write.
+    """
+    channel_type = channel["channel_type"]
+    candidate = {
+        **channel,
+        "config": merge_config(channel_type, channel.get("config") or {}, incoming),
+    }
+    if channel_type == "slack":
+        identity = await _verify_slack(candidate)
+        previous_bot = (channel.get("config") or {}).get("bot_user_id")
+        if (
+            previous_bot
+            and previous_bot != identity.bot_user_id
+            and not _has_new_secret("slack", {"signing_secret": incoming.get("signing_secret")})
+        ):
+            raise TriggerActivationError(
+                "This token belongs to a different Slack bot; "
+                "send its signing_secret in the same request"
+            )
+        candidate["config"] = merge_config(
+            "slack", candidate["config"], {}, server_values=asdict(identity),
+        )
+
+    event_key, watch_resource = await _register_watch(channel_type, candidate)
+    update_data: dict[str, Any] = {
+        "is_active": True,
+        "event_key": event_key,
+        "watch_resource": watch_resource,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    if candidate["config"] != (channel.get("config") or {}):
+        update_data["config"] = candidate["config"]
+    return candidate, update_data
 
 
 async def activate_channel(
@@ -157,36 +238,18 @@ async def activate_channel(
 
     channel_type = channel["channel_type"]
     incoming = config or {}
-    replaces_secret = any(
-        isinstance(incoming.get(f), str) and incoming[f].strip()
-        for f in SECRET_FIELDS.get(channel_type, ())
-    )
-    if channel.get("is_active") and not replaces_secret:
+    if channel.get("is_active") and not _has_new_secret(channel_type, incoming):
         return channel
 
-    candidate = {
-        **channel,
-        "config": merge_config(channel_type, channel.get("config") or {}, incoming),
-    }
-    server_values: dict[str, Any] = {}
-    if channel_type == "slack":
-        server_values = asdict(await _verify_slack(candidate))
-        candidate["config"] = merge_config(
-            "slack", candidate["config"], {}, server_values=server_values,
-        )
+    candidate, update_data = await _prepare_activation(channel, incoming)
+    try:
+        result = await trigger_channel_dal.update_channel(channel_id, update_data)
+        if not result:
+            raise TriggerActivationError(f"Channel {channel_id} not found")
+    except Exception:
+        await _undo_registration(channel, candidate)
+        raise
 
-    event_key, watch_resource = await _register_watch(channel_type, candidate)
-
-    update_data: dict[str, Any] = {
-        "is_active": True,
-        "event_key": event_key,
-        "watch_resource": watch_resource,
-        "updated_at": datetime.now(timezone.utc).isoformat(),
-    }
-    if candidate["config"] != (channel.get("config") or {}):
-        update_data["config"] = candidate["config"]
-
-    result = await trigger_channel_dal.update_channel(channel_id, update_data)
     if channel.get("is_active") and get_secret(channel, "bot_token") != get_secret(
         candidate, "bot_token",
     ):
@@ -196,6 +259,27 @@ async def activate_channel(
         "Channel activated: id=%s, type=%s", channel_id, channel_type,
     )
     return result
+
+
+async def _undo_registration(
+    before: dict[str, Any] | None, candidate: dict[str, Any],
+) -> None:
+    """Best effort: put Telegram back as it was after a failed database write.
+
+    Same bot as before: set the previous webhook again. Otherwise the new
+    bot's webhook is deleted. Slack registers nothing remotely.
+    """
+    if candidate["channel_type"] != "telegram":
+        return
+    new_token = get_secret(candidate, "bot_token")
+    previous_key = (before or {}).get("event_key") if (before or {}).get("is_active") else None
+    try:
+        if previous_key and get_secret(before, "bot_token") == new_token:
+            await _telegram_call(new_token, "setWebhook", _webhook_payload(previous_key))
+        else:
+            await _telegram_call(new_token, "deleteWebhook")
+    except Exception as exc:
+        logger.warning("Could not undo Telegram webhook: %s", type(exc).__name__)
 
 
 async def deactivate_channel(channel_id: str) -> dict[str, Any]:
@@ -269,6 +353,14 @@ async def _verify_slack(channel: dict[str, Any]) -> slack_client.SlackIdentity:
     try:
         return await slack_client.auth_test(bot_token)
     except SlackError as exc:
+        if exc.unreachable:
+            raise TriggerActivationError(
+                "Slack could not be reached; try again in a moment"
+            ) from None
+        if exc.code == "not_a_bot_token":
+            raise TriggerActivationError(
+                "That is not a bot token; use the Bot User OAuth Token (xoxb-...)"
+            ) from None
         raise TriggerActivationError(
             f"Slack rejected the bot token: {scrub(exc.code, bot_token, signing_secret)}"
         ) from None
@@ -289,6 +381,39 @@ def _register_slack(channel: dict[str, Any]) -> tuple[str, str]:
 # ---------------------------------------------------------------------------
 
 
+def _webhook_payload(webhook_secret: str) -> dict[str, str]:
+    return {
+        "url": f"{webhook_base_url()}/webhooks/telegram/{webhook_secret}",
+        "secret_token": webhook_secret,
+    }
+
+
+async def _telegram_call(
+    bot_token: str, method: str, payload: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Call the Telegram Bot API; return the reply, or raise TriggerActivationError.
+
+    Errors name the method and exception type only: httpx messages can embed
+    the URL, which holds the token.
+    """
+    try:
+        async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT) as client:
+            resp = await client.post(
+                f"{TELEGRAM_BOT_API}/bot{bot_token}/{method}", json=payload,
+            )
+            body = resp.json()
+    except (*_HTTP_ERRORS, ValueError) as exc:
+        raise TriggerActivationError(
+            f"Telegram {method} request failed: {type(exc).__name__}"
+        ) from None
+    if not isinstance(body, dict):
+        raise TriggerActivationError(f"Telegram {method} returned an unreadable reply")
+    if not body.get("ok"):
+        description = scrub(str(body.get("description", "unknown error")), bot_token)
+        raise TriggerActivationError(f"Telegram {method} failed: {description}")
+    return body
+
+
 async def _register_telegram_webhook(
     channel_id: str,
     bot_token: str,
@@ -298,26 +423,9 @@ async def _register_telegram_webhook(
             "Telegram channel requires a bot_token (get one from @BotFather)"
         )
 
-    base_url = _require_public_https_url()
-
+    _require_public_https_url()
     webhook_secret = uuid.uuid4().hex
-    webhook_url = f"{base_url}/webhooks/telegram/{webhook_secret}"
-
-    try:
-        async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT) as client:
-            resp = await client.post(
-                f"{TELEGRAM_BOT_API}/bot{bot_token}/setWebhook",
-                json={"url": webhook_url, "secret_token": webhook_secret},
-            )
-            body = resp.json()
-    except httpx.HTTPError as exc:
-        # httpx puts the request URL, and so the token, in its messages.
-        raise TriggerActivationError(
-            f"Telegram setWebhook request failed: {type(exc).__name__}"
-        ) from None
-    if not body.get("ok"):
-        description = scrub(str(body.get("description", "unknown error")), bot_token)
-        raise TriggerActivationError(f"Telegram setWebhook failed: {description}")
+    await _telegram_call(bot_token, "setWebhook", _webhook_payload(webhook_secret))
 
     logger.info("Telegram channel webhook registered: channel=%s", channel_id)
     return webhook_secret, webhook_secret
@@ -337,3 +445,8 @@ async def _delete_telegram_webhook(channel: dict[str, Any]) -> None:
         )
         if resp.is_success:
             logger.info("Telegram channel webhook removed: %s", channel["id"])
+        else:
+            logger.warning(
+                "Telegram deleteWebhook failed: channel=%s status=%s",
+                channel["id"], resp.status_code,
+            )

@@ -162,7 +162,8 @@ async def test_slack_outage_is_a_clear_400_without_secrets(client, fake_db, monk
     monkeypatch.setattr(slack_client, "_client", lambda: httpx.AsyncClient(transport=transport))
     resp = await activate_shared_slack(client, token="xoxb-SECRETBAD")
     assert resp.status_code == 400
-    assert "request_failed" in resp.json()["detail"]
+    assert "could not be reached" in resp.json()["detail"]
+    assert "rejected" not in resp.json()["detail"]
     assert "xoxb-SECRETBAD" not in resp.text
 
 
@@ -459,3 +460,347 @@ async def test_activation_logs_do_not_hold_secrets(client, fake_db, slack_api, c
     with caplog.at_level(logging.DEBUG):
         await activate_shared_slack(client, token="xoxb-LEAKCHECK", secret="sigLEAKCHECK")
     assert "LEAKCHECK" not in caplog.text
+
+
+# -- review fixes: access control on /channels ------------------------------------
+
+@pytest.fixture
+def as_role(monkeypatch):
+    from app.features.auth.context import AuthContext
+
+    def use(role: str, user_id: str = "role-user"):
+        monkeypatch.setattr(
+            AuthContext, "dev_unrestricted",
+            classmethod(lambda cls: cls(unrestricted=False, user_id=user_id, platform_role=role)),
+        )
+
+    return use
+
+
+async def test_viewer_can_read_shared_channels_but_not_setup_urls(client, fake_db, identity, as_role):
+    created = await activate_shared_slack(client)
+    cid = created.json()["id"]
+    as_role("Viewer")
+    listing = await client.get("/channels")
+    assert listing.status_code == 200 and listing.json()[0]["setup_urls"] is None
+    one = await client.get(f"/channels/{cid}")
+    assert one.status_code == 200 and one.json()["setup_urls"] is None
+    assert rows(fake_db)[0]["event_key"] not in listing.text + one.text
+
+
+async def test_viewer_cannot_change_channels(client, fake_db, identity, as_role):
+    cid = (await activate_shared_slack(client)).json()["id"]
+    before = dict(rows(fake_db)[0])
+    as_role("Viewer")
+    calls = [
+        client.post("/channels", json={"channel_type": "slack", "name": "x", "config": {}}),
+        client.put(f"/channels/{cid}", json={"config": {"signing_secret": "evil"}}),
+        client.delete(f"/channels/{cid}"),
+        client.post(f"/channels/{cid}/activate"),
+        client.post(f"/channels/{cid}/deactivate"),
+    ]
+    for call in calls:
+        assert (await call).status_code == 403
+    assert rows(fake_db) == [before]
+
+
+async def test_builder_manages_shared_channels_and_sees_setup_urls(client, fake_db, identity, as_role):
+    as_role("Builder")
+    body = (await activate_shared_slack(client)).json()
+    got = (await client.get("/channels")).json()
+    assert got[0]["setup_urls"] == body["setup_urls"]
+    assert (await client.post(f"/channels/{body['id']}/deactivate")).status_code == 200
+    assert (await client.delete(f"/channels/{body['id']}")).status_code == 204
+
+
+async def test_channels_routes_never_expose_personal_bots(client, fake_db, identity, telegram_api, as_role):
+    await connect(client, "slack", bot_token="xoxb-1", signing_secret="sig")
+    await activate_shared_slack(client)
+    own = personal(fake_db, "slack")
+    before = dict(own)
+    as_role("Builder", user_id="someone-else")
+    ids = [r["id"] for r in (await client.get("/channels")).json()]
+    assert own["id"] not in ids and len(ids) == 1
+    assert own["event_key"] not in (await client.get("/channels")).text
+    for call in (
+        client.get(f"/channels/{own['id']}"),
+        client.put(f"/channels/{own['id']}", json={"name": "x", "config": {"signing_secret": "evil"}}),
+        client.delete(f"/channels/{own['id']}"),
+        client.post(f"/channels/{own['id']}/activate"),
+        client.post(f"/channels/{own['id']}/deactivate"),
+    ):
+        assert (await call).status_code == 404
+    assert personal(fake_db, "slack") == before
+
+
+# -- review fixes: a new secret on a running shared bot is verified first ----------
+
+async def test_put_with_a_bad_slack_token_changes_nothing(client, fake_db, slack_api):
+    slack_api.auth_test(user_id="U1", user="omen", team_id="T1", team="Acme")
+    slack_api.bad_tokens = {"xoxb-bad"}
+    cid = (await activate_shared_slack(client, token="xoxb-ok")).json()["id"]
+    before = dict(rows(fake_db)[0])
+    resp = await client.put(f"/channels/{cid}", json={"name": "renamed", "config": {"bot_token": "xoxb-bad"}})
+    assert resp.status_code == 400 and "invalid_auth" in resp.json()["detail"]
+    assert "xoxb-bad" not in resp.text
+    assert rows(fake_db) == [before]
+
+
+async def test_put_with_a_good_slack_token_replaces_it(client, fake_db, identity):
+    cid = (await activate_shared_slack(client, token="xoxb-ok")).json()["id"]
+    resp = await client.put(f"/channels/{cid}", json={"name": "renamed", "config": {"bot_token": "xoxb-new"}})
+    assert resp.status_code == 200, resp.text
+    assert get_secret(rows(fake_db)[0], "bot_token") == "xoxb-new"
+    assert rows(fake_db)[0]["name"] == "renamed" and rows(fake_db)[0]["is_active"] is True
+    assert identity.tokens_checked[-1] == "xoxb-new"
+
+
+async def test_put_with_a_bad_telegram_token_keeps_the_old_bot_and_webhook(client, fake_db, telegram_api):
+    created = await client.post("/channels", json={
+        "channel_type": "telegram", "name": "t", "config": {"bot_token": "1:ok"},
+    })
+    cid = created.json()["id"]
+    await client.post(f"/channels/{cid}/activate")
+    before = dict(rows(fake_db)[0])
+    telegram_api.calls.clear()
+    resp = await client.put(f"/channels/{cid}", json={"config": {"bot_token": TG_BAD}})
+    assert resp.status_code == 400 and TG_BAD not in resp.text
+    assert rows(fake_db)[0] == before
+    assert [m for _, m, _ in telegram_api.calls] == ["setWebhook"]
+
+
+async def test_put_with_a_good_telegram_token_moves_the_webhook(client, fake_db, telegram_api):
+    cid = (await client.post("/channels", json={
+        "channel_type": "telegram", "name": "t", "config": {"bot_token": "1:ok"},
+    })).json()["id"]
+    await client.post(f"/channels/{cid}/activate")
+    old_key = rows(fake_db)[0]["event_key"]
+    resp = await client.put(f"/channels/{cid}", json={"config": {"bot_token": "2:new"}})
+    assert resp.status_code == 200, resp.text
+    row = rows(fake_db)[0]
+    assert get_secret(row, "bot_token") == "2:new" and row["event_key"] != old_key
+    assert ("1:ok", "deleteWebhook") in [(t, m) for t, m, _ in telegram_api.calls]
+
+
+async def test_put_without_a_secret_does_not_reverify(client, fake_db, identity):
+    cid = (await activate_shared_slack(client)).json()["id"]
+    checks = len(identity.tokens_checked)
+    resp = await client.put(f"/channels/{cid}", json={"name": "n", "config": {"bot_token": "  "}})
+    assert resp.status_code == 200 and len(identity.tokens_checked) == checks
+
+
+# -- review fixes: no row is inserted before the credentials are verified ---------
+
+async def test_refused_first_activation_cannot_delete_a_retry(client, fake_db, slack_api):
+    slack_api.auth_test(user_id="U1", user="omen", team_id="T1", team="Acme")
+    slack_api.bad_tokens = {"xoxb-bad"}
+
+    def retry_succeeds_meanwhile():
+        # Runs while the first request waits for Slack.
+        if not rows(fake_db):
+            fake_db.seed("trigger_channels", {
+                "id": "retry", "channel_type": "slack", "name": "S", "user_id": "dev-local-user",
+                "config": {}, "is_active": True, "event_key": "k",
+            })
+
+    slack_api.on_auth_test = retry_succeeds_meanwhile
+    resp = await connect(client, "slack", bot_token="xoxb-bad", signing_secret="sig")
+    assert resp.status_code == 400
+    assert [r["id"] for r in rows(fake_db)] == ["retry"]
+
+
+async def test_refused_first_activation_leaves_no_row(client, fake_db, slack_api, telegram_api):
+    slack_api.reject("invalid_auth")
+    assert (await connect(client, "slack", bot_token="xoxb-bad", signing_secret="s")).status_code == 400
+    assert (await connect(client, "telegram", bot_token=TG_BAD)).status_code == 400
+    assert rows(fake_db) == []
+
+
+# -- review fixes: delete removes every row of the caller --------------------------
+
+async def test_delete_removes_duplicate_rows_and_unregisters_each_active_one(client, fake_db, telegram_api):
+    for i, active in enumerate((True, False, True)):
+        fake_db.seed("trigger_channels", {
+            "id": f"dup-{i}", "channel_type": "telegram", "name": "T", "user_id": "dev-local-user",
+            "config": {"bot_token": encrypt_value(f"{i}:tok")}, "is_active": active, "event_key": f"k{i}",
+        })
+    fake_db.seed("trigger_channels", {
+        "id": "keep", "channel_type": "telegram", "name": "T", "user_id": "someone-else", "config": {},
+    })
+    assert (await client.delete("/user-triggers/telegram")).status_code == 204
+    assert [r["id"] for r in rows(fake_db)] == ["keep"]
+    assert sorted(t for t, m, _ in telegram_api.calls if m == "deleteWebhook") == ["0:tok", "2:tok"]
+
+
+# -- review fixes: malformed tokens ------------------------------------------------
+
+@pytest.mark.parametrize("service, token", [
+    ("slack", "xoxb-café"), ("slack", "xoxb-a\nb"), ("slack", "xoxb a"),
+    ("telegram", "1:a\nb"), ("telegram", "1:a b"), ("telegram", "1:é"),
+])
+async def test_malformed_tokens_are_a_400_and_leave_nothing(client, fake_db, identity, telegram_api, service, token):
+    extra = {"signing_secret": "sig"} if service == "slack" else {}
+    resp = await connect(client, service, bot_token=token, **extra)
+    assert resp.status_code == 400, resp.text
+    assert "bot_token" in resp.json()["detail"]
+    assert token not in resp.text and token.strip() not in resp.text
+    assert rows(fake_db) == []
+    assert identity.requests == [] and telegram_api.calls == []
+
+
+async def test_malformed_signing_secret_is_a_400(client, fake_db, identity):
+    resp = await connect(client, "slack", bot_token="xoxb-1", signing_secret="si g\n")
+    assert resp.status_code == 400 and "signing_secret" in resp.json()["detail"]
+    assert "si g" not in resp.text and rows(fake_db) == []
+
+
+async def test_shared_create_and_update_reject_malformed_secrets(client, fake_db):
+    r = await client.post("/channels", json={
+        "channel_type": "slack", "name": "s", "config": {"bot_token": "xoxb-é"},
+    })
+    assert r.status_code == 400 and rows(fake_db) == []
+
+
+async def test_a_stored_token_with_a_newline_does_not_crash_activation(client, fake_db, identity, telegram_api):
+    ids = {"telegram": "11111111-1111-4111-8111-111111111111", "slack": "22222222-2222-4222-8222-222222222222"}
+    for service in ("telegram", "slack"):
+        fake_db.seed("trigger_channels", {
+            "id": ids[service], "channel_type": service, "name": "x", "user_id": None,
+            "config": {
+                "bot_token": encrypt_value("1:a\nb" if service == "telegram" else "xoxb-caf\u00e9"),
+                "signing_secret": encrypt_value("sig"),
+            },
+            "is_active": False,
+        })
+        resp = await client.post(f"/channels/{ids[service]}/activate")
+        assert resp.status_code == 400, resp.text
+        assert "a\nb" not in resp.text and "caf" not in resp.text
+
+
+async def test_non_json_telegram_reply_is_a_400(client, fake_db, monkeypatch):
+    transport = httpx.MockTransport(lambda r: httpx.Response(200, text="<html>gateway</html>"))
+    stub = type("Stub", (), {
+        "AsyncClient": functools.partial(httpx.AsyncClient, transport=transport),
+        "Timeout": httpx.Timeout, "HTTPError": httpx.HTTPError,
+    })
+    monkeypatch.setattr(channel_manager, "httpx", stub)
+    resp = await connect(client, "telegram", bot_token="1:ok")
+    assert resp.status_code == 400 and "1:ok" not in resp.text
+    assert rows(fake_db) == []
+
+
+# -- review fixes: undo Telegram when the database write fails ---------------------
+
+async def test_database_failure_restores_the_previous_webhook_for_the_same_bot(client, fake_db, telegram_api, monkeypatch):
+    await connect(client, "telegram", bot_token="1:ok")
+    old_key = personal(fake_db, "telegram")["event_key"]
+    telegram_api.calls.clear()
+
+    async def broken(*a, **k):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(channel_manager.trigger_channel_dal, "update_channel", broken)
+    with pytest.raises(RuntimeError):
+        await connect(client, "telegram", bot_token="1:ok")
+    methods = [(t, m) for t, m, _ in telegram_api.calls]
+    assert methods == [("1:ok", "setWebhook"), ("1:ok", "setWebhook")]
+    assert telegram_api.calls[-1][2]["url"] == f"https://omen.example/webhooks/telegram/{old_key}"
+    assert telegram_api.calls[-1][2]["secret_token"] == old_key
+
+
+async def test_database_failure_deletes_the_new_bots_webhook_for_a_different_bot(client, fake_db, telegram_api, monkeypatch):
+    await connect(client, "telegram", bot_token="1:ok")
+    telegram_api.calls.clear()
+
+    async def broken(*a, **k):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(channel_manager.trigger_channel_dal, "update_channel", broken)
+    with pytest.raises(RuntimeError):
+        await connect(client, "telegram", bot_token="2:new")
+    assert [(t, m) for t, m, _ in telegram_api.calls] == [("2:new", "setWebhook"), ("2:new", "deleteWebhook")]
+    assert get_secret(personal(fake_db, "telegram"), "bot_token") == "1:ok"
+
+
+async def test_database_failure_on_first_activation_deletes_the_webhook(client, fake_db, telegram_api, monkeypatch):
+    async def broken(*a, **k):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(channel_manager.trigger_channel_dal, "create_channel", broken)
+    with pytest.raises(RuntimeError):
+        await connect(client, "telegram", bot_token="3:new")
+    assert [(t, m) for t, m, _ in telegram_api.calls] == [("3:new", "setWebhook"), ("3:new", "deleteWebhook")]
+
+
+# -- review fixes: Slack error wording, other bots, user tokens ---------------------
+
+@pytest.mark.parametrize("handler", [
+    lambda r: httpx.Response(429, text=""),
+    lambda r: httpx.Response(503, text="down"),
+])
+async def test_unreachable_slack_is_not_blamed_on_the_token(client, fake_db, monkeypatch, handler):
+    from app.features.channels import slack_client
+
+    transport = httpx.MockTransport(handler)
+    monkeypatch.setattr(slack_client, "_client", lambda: httpx.AsyncClient(transport=transport))
+    resp = await connect(client, "slack", bot_token="xoxb-1", signing_secret="sig")
+    assert resp.status_code == 400
+    assert "try again" in resp.json()["detail"] and "rejected" not in resp.json()["detail"]
+
+
+async def test_a_token_for_another_bot_needs_a_new_signing_secret(client, fake_db, slack_api):
+    slack_api.auth_test(user_id="U1", user="omen", team_id="T1", team="Acme")
+    await connect(client, "slack", bot_token="xoxb-1", signing_secret="sig1")
+    before = dict(personal(fake_db, "slack"))
+    slack_api.auth_test(user_id="U2", user="other", team_id="T2", team="Other")
+    refused = await connect(client, "slack", bot_token="xoxb-2")
+    assert refused.status_code == 400 and "signing_secret" in refused.json()["detail"]
+    assert personal(fake_db, "slack") == before
+    accepted = await connect(client, "slack", bot_token="xoxb-2", signing_secret="sig2")
+    assert accepted.status_code == 200, accepted.text
+    row = personal(fake_db, "slack")
+    assert (row["config"]["bot_user_id"], row["config"]["team_name"]) == ("U2", "Other")
+    assert get_secret(row, "signing_secret") == "sig2"
+    assert row["event_key"] == before["event_key"]
+
+
+async def test_the_same_bot_keeps_its_signing_secret(client, fake_db, identity):
+    await connect(client, "slack", bot_token="xoxb-1", signing_secret="sig1")
+    assert (await connect(client, "slack", bot_token="xoxb-rotated")).status_code == 200
+    assert get_secret(personal(fake_db, "slack"), "signing_secret") == "sig1"
+
+
+async def test_a_user_token_is_refused(client, fake_db, slack_api):
+    slack_api.auth_test(user_id="U1", user="al", team_id="T1", team="Acme")
+    slack_api.bot_id = None
+    resp = await connect(client, "slack", bot_token="xoxp-1", signing_secret="sig")
+    assert resp.status_code == 400 and "bot token" in resp.json()["detail"].lower()
+    assert rows(fake_db) == []
+
+
+# -- review fixes: logging ---------------------------------------------------------
+
+async def test_failed_webhook_removal_is_logged_without_token_or_url(fake_db, monkeypatch, caplog):
+    transport = httpx.MockTransport(lambda r: httpx.Response(502, text="bad gateway"))
+    stub = type("Stub", (), {
+        "AsyncClient": functools.partial(httpx.AsyncClient, transport=transport),
+        "Timeout": httpx.Timeout, "HTTPError": httpx.HTTPError,
+    })
+    monkeypatch.setattr(channel_manager, "httpx", stub)
+    channel = {"id": "c1", "config": {"bot_token": encrypt_value("9:LEAKME")}}
+    with caplog.at_level(logging.DEBUG):
+        await channel_manager._delete_telegram_webhook(channel)
+    assert "deleteWebhook failed" in caplog.text and "502" in caplog.text
+    assert "LEAKME" not in caplog.text and "api.telegram.org" not in caplog.text
+
+
+@pytest.mark.parametrize("raw, masked", [
+    ("/webhooks/%74elegram/KEYSECRET9", "/webhooks/telegram/***"),
+    ("/webhooks/%73lack/KEYSECRET9/events", "/webhooks/slack/***/events"),
+    ("/webhooks/slack/%4BEYSECRET9/events?a=1", "/webhooks/slack/***/events?a=1"),
+    ("/webhooks/telegram/%4BEYSECRET9", "/webhooks/telegram/***"),
+])
+def test_percent_encoded_webhook_paths_are_masked(raw, masked):
+    from app.utils.log_masking import mask_path
+
+    assert mask_path(raw) == masked

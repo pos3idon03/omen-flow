@@ -6,6 +6,7 @@ secret must catch transport errors and log only the exception type, or run the
 text through ``scrub``.
 """
 
+import re
 from typing import Any
 
 from app.utils.encryption import decrypt_value, encrypt_value
@@ -31,6 +32,9 @@ _ALL_FLAGS = frozenset(f"{f}_set" for f in _ALL_SECRET_FIELDS)
 SERVER_FIELDS: tuple[str, ...] = ("bot_user_id", "bot_name", "team_id", "team_name")
 
 
+_PRINTABLE_ASCII = re.compile(r"[\x21-\x7e]+")
+
+
 def _secret_fields(channel_type: str) -> tuple[str, ...]:
     return SECRET_FIELDS.get(channel_type, _ALL_SECRET_FIELDS)
 
@@ -45,7 +49,8 @@ def merge_config(
     """Return the config to persist after a create or edit.
 
     - A secret in ``incoming`` that is a non-blank string is always encrypted
-      and replaces the stored one. A missing, null or blank value keeps the
+      and replaces the stored one; after trimming it must be printable ASCII
+      without spaces, else a 400 that does not show it. A missing, null or blank value keeps the
       stored ciphertext. Any other type raises a 400 naming the field only.
     - Secret names the channel type does not use, and all ``<field>_set``
       keys, are dropped from both stored and incoming.
@@ -74,6 +79,12 @@ def merge_config(
         if not isinstance(value, str):
             raise WorkflowBuilderError(f"{field} must be a string", status_code=400)
         if value.strip():
+            if not _PRINTABLE_ASCII.fullmatch(value.strip()):
+                # Never echo the value: it is a secret.
+                raise WorkflowBuilderError(
+                    f"{field} may only contain printable ASCII characters, without spaces",
+                    status_code=400,
+                )
             merged[field] = encrypt_value(value.strip())
 
     if server_values:

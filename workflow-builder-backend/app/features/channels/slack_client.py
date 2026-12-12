@@ -20,12 +20,21 @@ SIGNATURE_MAX_AGE_SECONDS = 300
 _HTTP_TIMEOUT = 10.0
 
 
+_UNREACHABLE_CODES = frozenset({"timeout", "request_failed", "rate_limited", "invalid_response"})
+
+
 class SlackError(Exception):
     """A Slack call failed. ``code`` is Slack's error name or a local code."""
 
     def __init__(self, code: str):
         self.code = code
         super().__init__(code)
+
+    @property
+    def unreachable(self) -> bool:
+        """True when Slack could not be reached or answered badly (retry later),
+        as opposed to Slack refusing the request."""
+        return self.code in _UNREACHABLE_CODES or self.code.startswith("http_")
 
 
 @dataclass
@@ -49,7 +58,8 @@ async def _send(url: str, *, token: str | None, payload: dict) -> httpx.Response
             resp = await client.post(url, json=payload, headers=headers)
     except httpx.TimeoutException:
         raise SlackError("timeout") from None
-    except httpx.HTTPError:
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError):
+        # ValueError covers a token that cannot go in a header (non-ASCII, newline).
         raise SlackError("request_failed") from None
     if resp.status_code == 429:
         raise SlackError("rate_limited")
@@ -74,6 +84,8 @@ async def _api_call(token: str, method: str, payload: dict) -> dict:
 
 async def auth_test(bot_token: str) -> SlackIdentity:
     body = await _api_call(bot_token, "auth.test", {})
+    if not body.get("bot_id"):
+        raise SlackError("not_a_bot_token")
     fields = ("user_id", "user", "team_id", "team")
     if not all(isinstance(body.get(f), str) and body[f] for f in fields):
         raise SlackError("invalid_response")
@@ -111,6 +123,11 @@ def split_text(text: str, limit: int = MAX_TEXT_LENGTH) -> list[str]:
     return parts
 
 
+def _sendable_parts(text: str) -> list[str]:
+    """Parts of ``text`` with something to show; a blank text gives none."""
+    return [p for p in split_text(text) if p.strip()]
+
+
 async def post_message(
     bot_token: str,
     channel: str,
@@ -123,7 +140,7 @@ async def post_message(
 
     ``blocks`` are attached to the first message only.
     """
-    for index, part in enumerate(split_text(text)):
+    for index, part in enumerate(_sendable_parts(text)):
         payload: dict = {"channel": channel, "text": part}
         if thread_ts:
             payload["thread_ts"] = thread_ts
@@ -152,7 +169,7 @@ async def post_response(response_url: str, text: str) -> None:
     """Reply through a Slack ``response_url``; refuses any other host."""
     if not _is_slack_response_url(response_url):
         raise SlackError("invalid_response_url")
-    for part in split_text(text):
+    for part in _sendable_parts(text):
         await _send(response_url, token=None, payload={"text": part})
 
 
@@ -169,7 +186,7 @@ def verify_signature(
         return False
     if not isinstance(body, bytes):
         return False
-    if not (timestamp.isascii() and timestamp.isdigit()):
+    if len(timestamp) > 12 or not (timestamp.isascii() and timestamp.isdigit()):
         return False
     current = time.time() if now is None else now
     if abs(current - int(timestamp)) > SIGNATURE_MAX_AGE_SECONDS:

@@ -225,7 +225,9 @@ async def test_is_shared_follows_user_id(client, fake_db):
     cid = await make_channel(client, bot_token=TOKEN)
     assert (await client.get(f"/channels/{cid}")).json()["is_shared"] is True
     row(fake_db)["user_id"] = "u-1"
-    assert (await client.get(f"/channels/{cid}")).json()["is_shared"] is False
+    # A personal bot is not served by /channels at all.
+    assert (await client.get(f"/channels/{cid}")).status_code == 404
+    assert (await client.get("/channels")).json() == []
 
 
 async def test_user_trigger_activation_stores_the_token_encrypted(client, fake_db, monkeypatch):
@@ -399,3 +401,16 @@ def test_uvicorn_access_log_is_masked():
     MaskWebhookPathFilter().filter(rec)
     assert "secret1" not in rec.getMessage()
     assert "/webhooks/telegram/***" in rec.getMessage()
+
+
+@pytest.mark.parametrize("value", ["a b", "a\nb", "caf\u00e9", "a\tb", "x\x00y"])
+def test_merge_rejects_secrets_that_are_not_printable_ascii(value):
+    with pytest.raises(WorkflowBuilderError) as exc:
+        merge_config("telegram", {}, {"bot_token": value})
+    assert exc.value.status_code == 400
+    assert "bot_token" in exc.value.message and value not in exc.value.message
+
+
+def test_merge_trims_before_checking():
+    merged = merge_config("telegram", {}, {"bot_token": "  1:ok \n"})
+    assert decrypt_value(merged["bot_token"]) == "1:ok"

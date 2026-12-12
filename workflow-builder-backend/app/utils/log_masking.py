@@ -6,6 +6,7 @@ address of one Slack channel, so neither may reach a log line.
 """
 
 import logging
+from urllib.parse import unquote
 from typing import Any
 
 _PREFIX = "/webhooks/telegram/"
@@ -16,6 +17,8 @@ def mask_path(path: str) -> str:
     """Mask the secret in a webhook path (rest of the path and query kept)."""
     if not isinstance(path, str):
         return path
+    # Match on the decoded path so /webhooks/%74elegram/<key> is masked too.
+    path = unquote(path) if "%" in path else path
     if path.startswith(_PREFIX):
         rest = path[len(_PREFIX):]
         segment, sep, tail = rest.partition("?")

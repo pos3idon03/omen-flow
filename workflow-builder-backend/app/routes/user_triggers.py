@@ -144,19 +144,14 @@ async def _create_and_activate(
         except Exception:
             logger.warning("Could not resolve system primary LLM for trigger channel")
 
-    channel = await channel_manager.create_channel({
+    # Credentials are checked before anything is stored.
+    return await channel_manager.create_and_activate_channel({
         "channel_type": service,
         "name": f"{service.replace('_', ' ').title()} (auto)",
         "config": incoming,
         "llm_config_id": llm_config_id,
         "user_id": user_id,
     })
-    try:
-        return await channel_manager.activate_channel(channel["id"])
-    except WorkflowBuilderError:
-        # Do not keep a bot the service refused.
-        await channel_manager.delete_channel(channel["id"])
-        raise
 
 
 @router.delete("/{service}", status_code=204)
@@ -164,10 +159,10 @@ async def delete_trigger(
     service: str,
     auth: AuthContext = Depends(require_platform_user_dep),
 ):
-    """Delete the caller's own bot for a service (the Telegram webhook is removed first)."""
+    """Delete all of the caller's own bots for a service (the Telegram webhook is removed first)."""
     _require_service(service)
     user_id = _require_user_id(auth)
-    if not await channel_manager.delete_user_channel(user_id, service):
+    if not await channel_manager.delete_user_channels(user_id, service):
         raise HTTPException(status_code=404, detail=f"No trigger channel found for {service}")
 
 

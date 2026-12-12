@@ -76,6 +76,7 @@ def test_signature_defaults_to_the_current_time():
 async def test_auth_test_returns_the_identity(monkeypatch):
     seen = use_transport(monkeypatch, lambda r: httpx.Response(200, json={
         "ok": True, "user_id": "U1", "user": "omen", "team_id": "T1", "team": "Acme",
+        "bot_id": "B1",
     }))
     assert await auth_test(TOKEN) == SlackIdentity("U1", "omen", "T1", "Acme")
     assert str(seen[0].url) == "https://slack.com/api/auth.test"
@@ -95,7 +96,7 @@ async def test_ok_false_raises_with_the_slack_code(monkeypatch):
     (httpx.Response(429, headers={"Retry-After": "3"}, text=""), "rate_limited"),
     (httpx.Response(200, text="<html>nope</html>"), "invalid_response"),
     (httpx.Response(200, json=["not", "a", "dict"]), "invalid_response"),
-    (httpx.Response(200, json={"ok": True, "user_id": "U1"}), "invalid_response"),
+    (httpx.Response(200, json={"ok": True, "bot_id": "B1", "user_id": "U1"}), "invalid_response"),
 ])
 async def test_bad_replies_become_slack_errors(monkeypatch, response, code):
     use_transport(monkeypatch, lambda r: response)
@@ -216,3 +217,55 @@ async def test_post_response_does_not_follow_redirects(monkeypatch):
 
 def test_the_real_client_does_not_follow_redirects():
     assert slack_client._client().follow_redirects is False
+
+
+# -- review fixes ----------------------------------------------------------------
+
+@pytest.mark.parametrize("digits", [400, 5000, 13])
+def test_signature_rejects_huge_timestamps_without_crashing(digits):
+    assert not verify_signature("s", "9" * digits, b"b", "v0=00", now=1000)
+    assert not verify_signature("s", "1" * digits, b"b", "v0=00", now=1000.0)
+
+
+async def test_a_user_token_without_bot_id_is_rejected(monkeypatch):
+    use_transport(monkeypatch, lambda r: httpx.Response(200, json={
+        "ok": True, "user_id": "U1", "user": "al", "team_id": "T1", "team": "Acme",
+    }))
+    with pytest.raises(SlackError) as exc:
+        await auth_test(TOKEN)
+    assert exc.value.code == "not_a_bot_token"
+
+
+@pytest.mark.parametrize("code, unreachable", [
+    ("timeout", True), ("request_failed", True), ("rate_limited", True),
+    ("http_503", True), ("invalid_response", True),
+    ("invalid_auth", False), ("not_a_bot_token", False),
+])
+def test_unreachable_codes(code, unreachable):
+    assert SlackError(code).unreachable is unreachable
+
+
+async def test_malformed_token_is_a_slack_error(monkeypatch):
+    with pytest.raises(SlackError):
+        await auth_test("xoxb-\u00e9")
+    with pytest.raises(SlackError):
+        await auth_test("xoxb-a\nb")
+
+
+async def test_whitespace_parts_are_never_sent(monkeypatch):
+    import json
+
+    seen = use_transport(monkeypatch, lambda r: httpx.Response(200, json={"ok": True}))
+    await post_message(TOKEN, "C1", "   \n  ")
+    await post_message(TOKEN, "C1", "")
+    assert seen == []
+    await post_message(TOKEN, "C1", "a" * 3500 + "\n\n\n" + " " * 3500 + "b")
+    parts = [json.loads(r.content)["text"] for r in seen]
+    assert parts and all(p.strip() for p in parts)
+    assert "".join(parts).replace(" ", "").replace("\n", "") == "a" * 3500 + "b"
+
+
+async def test_blank_response_sends_nothing(monkeypatch):
+    seen = use_transport(monkeypatch, lambda r: httpx.Response(200, text="ok"))
+    await post_response("https://hooks.slack.com/actions/x", "  \n")
+    assert seen == []
