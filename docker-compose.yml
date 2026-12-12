@@ -37,6 +37,7 @@ x-backend-env: &backend-env
   CHECKPOINT_DB_URI: ${CHECKPOINT_DB_URI:-postgresql://checkpoint:checkpoint@checkpoint-db:5432/checkpoints}
   MCP_INTERNAL_API_KEY: ${MCP_INTERNAL_API_KEY:-}
   SANDBOX_API_KEY: ${SANDBOX_API_KEY:-omen-dev-sandbox-key}
+  REDIS_PASSWORD: ${REDIS_PASSWORD:-omen-dev-redis-password}
 
 services:
   # ===========================================================================
@@ -174,11 +175,20 @@ services:
   redis:
     image: redis:7-alpine
     container_name: redis
-    ports:
-      - "${REDIS_PORT:-6379}:6379"
+    expose:
+      - "6379"
+    environment:
+      # redis-cli reads this, so the health check needs no password argument.
+      REDISCLI_AUTH: ${REDIS_PASSWORD:-omen-dev-redis-password}
     volumes:
       - redis-data:/data
-    command: redis-server --appendonly yes
+    # appendonly must stay on: plans that wait for an approval depend on it.
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:-omen-dev-redis-password}"]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
     deploy:
       resources:
         limits:
@@ -611,6 +621,7 @@ services:
       - REDIS_HOST=redis
       - REDIS_PORT=6379
       - REDIS_DB=0
+      - REDIS_PASSWORD=${REDIS_PASSWORD:-omen-dev-redis-password}
     depends_on:
       - redis
     deploy:
@@ -719,6 +730,7 @@ services:
       - "9121:9121"
     environment:
       - REDIS_ADDR=redis://redis:6379
+      - REDIS_PASSWORD=${REDIS_PASSWORD:-omen-dev-redis-password}
     depends_on:
       - redis
     deploy:

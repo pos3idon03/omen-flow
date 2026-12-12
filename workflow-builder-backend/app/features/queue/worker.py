@@ -27,17 +27,9 @@ logger = get_logger(__name__)
 
 
 def _redis_settings() -> RedisSettings:
-    from app.features.queue.redis_pool import _parse_redis_url
+    from app.features.queue.redis_pool import redis_settings
 
-    url = os.getenv("REDIS_URL", "redis://redis:6379/0")
-    p = _parse_redis_url(url)
-    return RedisSettings(
-        host=p["host"],
-        port=p["port"],
-        database=p["database"],
-        password=p["password"],
-        ssl=p["ssl"],
-    )
+    return redis_settings()
 
 
 # ---------------------------------------------------------------------------

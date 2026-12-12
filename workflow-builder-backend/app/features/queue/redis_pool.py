@@ -2,6 +2,7 @@
 
 import os
 from typing import Optional
+from urllib.parse import unquote, urlparse
 
 from arq.connections import ArqRedis, create_pool
 from arq.connections import RedisSettings as ArqRedisSettings
@@ -12,18 +13,20 @@ from app.utils.logger import get_logger
 logger = get_logger(__name__)
 
 
-def _parse_redis_url(url: str) -> dict:
-    """Extract host, port, database, password, and ssl from a redis(s):// URL."""
-    from urllib.parse import urlparse
+def redis_settings() -> ArqRedisSettings:
+    """Connection settings from ``REDIS_URL`` and ``REDIS_PASSWORD``.
 
-    parsed = urlparse(url)
-    return {
-        "host": parsed.hostname or "localhost",
-        "port": parsed.port or 6379,
-        "database": int(parsed.path.lstrip("/") or 0),
-        "password": parsed.password,
-        "ssl": parsed.scheme == "rediss",
-    }
+    ``REDIS_PASSWORD`` is used as it is. A password inside the URL must be
+    percent-encoded, and wins over ``REDIS_PASSWORD``.
+    """
+    parsed = urlparse(os.getenv("REDIS_URL", "redis://redis:6379/0"))
+    return ArqRedisSettings(
+        host=parsed.hostname or "localhost",
+        port=parsed.port or 6379,
+        database=int(parsed.path.lstrip("/") or 0),
+        password=unquote(parsed.password or "") or os.getenv("REDIS_PASSWORD") or None,
+        ssl=parsed.scheme == "rediss",
+    )
 
 
 class RedisManager:
@@ -34,29 +37,20 @@ class RedisManager:
         self._arq_pool: Optional[ArqRedis] = None
 
     async def connect(self) -> None:
-        url = os.getenv("REDIS_URL", "redis://redis:6379/0")
-        params = _parse_redis_url(url)
+        settings = redis_settings()
 
         self._redis = Redis(
-            host=params["host"],
-            port=params["port"],
-            db=params["database"],
-            password=params["password"],
-            ssl=params["ssl"],
+            host=settings.host,
+            port=settings.port,
+            db=settings.database,
+            password=settings.password,
+            ssl=settings.ssl,
             decode_responses=True,
         )
         await self._redis.ping()
-        logger.info("Redis connected: %s:%s/%s (ssl=%s)", params["host"], params["port"], params["database"], params["ssl"])
+        logger.info("Redis connected: %s:%s/%s (ssl=%s)", settings.host, settings.port, settings.database, settings.ssl)
 
-        self._arq_pool = await create_pool(
-            ArqRedisSettings(
-                host=params["host"],
-                port=params["port"],
-                database=params["database"],
-                password=params["password"],
-                ssl=params["ssl"],
-            ),
-        )
+        self._arq_pool = await create_pool(settings)
         logger.info("arq pool created")
 
     async def disconnect(self) -> None:
