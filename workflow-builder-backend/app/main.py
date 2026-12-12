@@ -3,6 +3,8 @@ import asyncio
 import logging
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -14,8 +16,11 @@ from app.features.queue.redis_pool import redis_manager
 from app.features.seeder import run_dev_seed
 from app.features.tools.tool_seeder import seed_builtin_tools
 from app.routes import register_routers
+from app.utils.log_masking import MaskWebhookPathFilter, mask_path
 
 logger = logging.getLogger(__name__)
+
+logging.getLogger("uvicorn.access").addFilter(MaskWebhookPathFilter())
 
 
 @asynccontextmanager
@@ -87,7 +92,7 @@ class RequestLoggingMiddleware:
             return
 
         request = Request(scope, receive, send)
-        logger.info("Incoming request: %s %s", request.method, request.url.path)
+        logger.info("Incoming request: %s %s", request.method, mask_path(request.url.path))
 
         status_code: int | None = None
 
@@ -102,17 +107,34 @@ class RequestLoggingMiddleware:
             if status_code is not None:
                 logger.info(
                     "Response status: %s for %s %s",
-                    status_code, request.method, request.url.path,
+                    status_code, request.method, mask_path(request.url.path),
                 )
         except Exception as e:
             logger.error(
                 "Error processing request %s %s: %s",
-                request.method, request.url.path, str(e),
+                request.method, mask_path(request.url.path), str(e),
             )
             raise
 
 
 app.add_middleware(RequestLoggingMiddleware)
+
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(request: Request, exc: RequestValidationError):
+    """422 body without the rejected input (it can hold secrets).
+
+    FastAPI's default echoes ``input`` and ``ctx``. Messages of custom
+    validators embed the input, so those are replaced by a fixed text.
+    """
+    detail = []
+    for err in exc.errors():
+        err_type = str(err.get("type", ""))
+        msg = "Invalid value" if err_type in {"value_error", "assertion_error"} else str(err.get("msg", ""))
+        detail.append({"type": err_type, "loc": list(err.get("loc", ())), "msg": msg})
+    return JSONResponse(status_code=422, content={"detail": detail})
+
 
 register_routers(app)
 

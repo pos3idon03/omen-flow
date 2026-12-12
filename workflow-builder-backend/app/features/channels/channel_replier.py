@@ -9,7 +9,7 @@ from typing import Any
 
 import httpx
 
-from app.features.channels.channel_secrets import get_secret
+from app.features.channels.channel_secrets import get_secret, scrub
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -76,7 +76,10 @@ async def _send_telegram(
         )
         body = resp.json()
         if not body.get("ok"):
-            logger.error("Telegram sendMessage failed: %s", body.get("description"))
+            logger.error(
+                "Telegram sendMessage failed: %s",
+                scrub(str(body.get("description")), bot_token),
+            )
             return False
 
     logger.info("Telegram reply sent to chat_id=%s", chat_id)

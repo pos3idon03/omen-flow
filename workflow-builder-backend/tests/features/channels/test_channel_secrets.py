@@ -14,6 +14,7 @@ from app.features.channels.channel_secrets import (
     redact_config,
     scrub,
 )
+from app.utils.errors import WorkflowBuilderError
 from app.utils.encryption import decrypt_value, encrypt_value
 
 TOKEN = "123:SECRET"
@@ -58,9 +59,41 @@ def test_merge_keeps_stored_secret_when_incoming_is_missing_or_blank(incoming):
     assert merge_config("telegram", stored, incoming) == stored
 
 
-def test_merge_never_double_encrypts_a_stored_value():
+def test_merge_always_encrypts_an_incoming_secret():
+    merged = merge_config("telegram", {"bot_token": TOKEN}, {"bot_token": TOKEN})
+    assert merged["bot_token"] != TOKEN
+    assert decrypt_value(merged["bot_token"]) == TOKEN
+
+
+def test_merge_drops_secrets_the_type_does_not_use():
+    merged = merge_config(
+        "telegram", {"signing_secret": "old"}, {"signing_secret": "sig", "bot_token": TOKEN},
+    )
+    assert "signing_secret" not in merged
+    assert redact_config("telegram", {"signing_secret": "x", "bot_token": "y"}) == {
+        "bot_token_set": True,
+    }
+
+
+def test_merge_ignores_server_fields_from_clients_but_accepts_server_values():
+    stored = {"bot_name": "srv"}
+    merged = merge_config("telegram", stored, {"bot_name": "evil", "team_id": "t"})
+    assert merged == {"bot_name": "srv"}
+    merged = merge_config("telegram", stored, {}, server_values={"bot_name": "new"})
+    assert merged == {"bot_name": "new"}
+
+
+def test_null_secret_keeps_the_stored_one():
     stored = {"bot_token": encrypt_value(TOKEN)}
-    assert merge_config("telegram", stored, {"bot_token": stored["bot_token"]}) == stored
+    assert merge_config("telegram", stored, {"bot_token": None}) == stored
+
+
+@pytest.mark.parametrize("bad", [12345, {"a": "SECRETVAL"}, ["SECRETVAL"], True])
+def test_non_string_secret_is_a_400_that_does_not_echo_it(bad):
+    with pytest.raises(WorkflowBuilderError) as info:
+        merge_config("telegram", {}, {"bot_token": bad})
+    assert info.value.status_code == 400
+    assert "bot_token" in info.value.message and "SECRETVAL" not in info.value.message
 
 
 def test_merge_handles_every_slack_secret():
@@ -75,9 +108,9 @@ def test_unknown_channel_type_still_encrypts_known_secret_names():
 
 
 def test_redact_replaces_secrets_with_flags():
-    stored = merge_config("slack", {}, {"bot_token": "xoxb-1", "team_name": "T"})
+    stored = merge_config("slack", {}, {"bot_token": "xoxb-1", "label": "T"})
     assert redact_config("slack", stored) == {
-        "team_name": "T", "bot_token_set": True, "signing_secret_set": False,
+        "label": "T", "bot_token_set": True, "signing_secret_set": False,
     }
 
 
@@ -271,3 +304,98 @@ async def test_failed_attachment_download_does_not_log_the_token(monkeypatch, ca
     with caplog.at_level(logging.DEBUG):
         assert await attachment_fetcher.fetch_telegram_attachments(TOKEN, msg) == []
     assert "SECRET" not in caplog.text
+
+
+async def test_failed_attachment_status_error_does_not_log_the_token(monkeypatch, caplog):
+    url = f"https://api.telegram.org/bot{TOKEN}/getFile"
+
+    class _Client:
+        def __init__(self, *a, **k):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *e):
+            return None
+
+        async def get(self, *a, **k):
+            return httpx.Response(404, request=httpx.Request("GET", url))
+
+    class _Stub:
+        AsyncClient = _Client
+        Timeout = httpx.Timeout
+
+    monkeypatch.setattr(attachment_fetcher, "httpx", _Stub)
+    with caplog.at_level(logging.DEBUG):
+        out = await attachment_fetcher.fetch_telegram_attachments(
+            TOKEN, {"photo": [{"file_id": "f"}]},
+        )
+    assert out == []
+    assert "SECRET" not in caplog.text
+    assert "HTTPStatusError" in caplog.text
+
+
+async def test_send_failure_description_is_scrubbed(caplog, telegram_channel, monkeypatch):
+    from tests.features.channels.test_telegram import FakeTelegramAPI
+
+    api = FakeTelegramAPI()
+    api.post_body = {"ok": False, "description": "bad token 123:abc"}
+    monkeypatch.setattr(channel_replier, "httpx", api.client_factory())
+    with caplog.at_level(logging.DEBUG):
+        assert await send_channel_message(telegram_channel, "telegram", "1", "hi") is False
+    assert "123:abc" not in caplog.text
+
+
+# -- 422 bodies, event_key and path logging ---------------------------------------
+
+async def test_422_does_not_echo_the_token_on_channels(client, fake_db):
+    r = await client.post(
+        "/channels", json={"channel_type": "telegram", "config": {"bot_token": TOKEN}},
+    )
+    assert r.status_code == 422
+    assert "SECRET" not in r.text
+    assert set(r.json()["detail"][0]) == {"type", "loc", "msg"}
+
+
+async def test_422_does_not_echo_a_non_string_token_on_user_triggers(client, fake_db):
+    r = await client.post(
+        "/user-triggers/telegram/activate", json={"bot_token": {"x": "SECRETVAL"}},
+    )
+    assert r.status_code == 422
+    assert "SECRETVAL" not in r.text
+
+
+async def test_non_string_token_on_create_is_a_400(client, fake_db):
+    r = await client.post(
+        "/channels",
+        json={"channel_type": "telegram", "name": "t", "config": {"bot_token": 123}},
+    )
+    assert r.status_code == 400
+    assert "bot_token" in r.json()["detail"]
+
+
+async def test_event_key_is_not_returned(client, fake_db):
+    cid = await make_channel(client, bot_token=TOKEN)
+    row(fake_db)["event_key"] = "webhooksecret99"
+    assert "webhooksecret99" not in (await client.get("/channels")).text
+    assert "webhooksecret99" not in (await client.get(f"/channels/{cid}")).text
+
+
+async def test_webhook_path_secret_is_masked_in_logs(client, telegram_channel, fake_redis, caplog):
+    with caplog.at_level(logging.DEBUG):
+        await client.post("/webhooks/telegram/secret1", json={"update_id": 1})
+    assert "secret1" not in caplog.text
+    assert "/webhooks/telegram/***" in caplog.text
+
+
+def test_uvicorn_access_log_is_masked():
+    from app.utils.log_masking import MaskWebhookPathFilter
+
+    rec = logging.LogRecord(
+        "uvicorn.access", logging.INFO, "", 0, '%s - "%s %s HTTP/%s" %d',
+        ("1.2.3.4:5", "POST", "/webhooks/telegram/secret1", "1.1", 200), None,
+    )
+    MaskWebhookPathFilter().filter(rec)
+    assert "secret1" not in rec.getMessage()
+    assert "/webhooks/telegram/***" in rec.getMessage()

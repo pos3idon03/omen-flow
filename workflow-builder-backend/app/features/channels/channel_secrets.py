@@ -9,6 +9,7 @@ text through ``scrub``.
 from typing import Any
 
 from app.utils.encryption import decrypt_value, encrypt_value
+from app.utils.errors import WorkflowBuilderError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -18,11 +19,16 @@ SECRET_FIELDS: dict[str, tuple[str, ...]] = {
     "slack": ("bot_token", "signing_secret"),
 }
 
-# Channel types with no entry above still never store a known secret name in
-# plaintext: they are treated as having every known secret field.
+# Every secret name any channel type uses. A channel type that does not use a
+# name never stores or returns it; a type with no entry above is treated as
+# using all of them.
 _ALL_SECRET_FIELDS: tuple[str, ...] = tuple(
     dict.fromkeys(f for fields in SECRET_FIELDS.values() for f in fields)
 )
+_ALL_FLAGS = frozenset(f"{f}_set" for f in _ALL_SECRET_FIELDS)
+
+# Keys only the server writes (via merge_config's ``server_values``).
+SERVER_FIELDS: tuple[str, ...] = ("bot_user_id", "bot_name", "team_id", "team_name")
 
 
 def _secret_fields(channel_type: str) -> tuple[str, ...]:
@@ -30,42 +36,58 @@ def _secret_fields(channel_type: str) -> tuple[str, ...]:
 
 
 def merge_config(
-    channel_type: str, stored: dict[str, Any], incoming: dict[str, Any],
+    channel_type: str,
+    stored: dict[str, Any],
+    incoming: dict[str, Any],
+    *,
+    server_values: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Return the config to persist after a client create or edit.
+    """Return the config to persist after a create or edit.
 
-    - A secret in ``incoming`` that is a non-blank string is encrypted and
-      replaces the stored one. A missing, blank or non-string value keeps the
-      stored ciphertext. Stored values are never encrypted a second time.
-    - ``<field>_set`` keys from the client are ignored and never stored.
+    - A secret in ``incoming`` that is a non-blank string is always encrypted
+      and replaces the stored one. A missing, null or blank value keeps the
+      stored ciphertext. Any other type raises a 400 naming the field only.
+    - Secret names the channel type does not use, and all ``<field>_set``
+      keys, are dropped from both stored and incoming.
+    - ``SERVER_FIELDS`` from ``incoming`` are ignored; the stored ones are
+      kept. The server sets them through ``server_values``.
     - Other incoming keys replace the stored ones with the same name.
-    - Stored non-secret keys missing from ``incoming`` are kept, so values
-      written by the server (bot_user_id, team_id, ...) survive a client edit.
-      The consequence is that a client cannot delete a non-secret key by
-      omitting it.
+    - Stored non-secret keys missing from ``incoming`` are kept, so a client
+      cannot delete a non-secret key by omitting it.
     """
     fields = _secret_fields(channel_type)
-    flags = {f"{f}_set" for f in fields}
+    unused = set(_ALL_SECRET_FIELDS) - set(fields)
+    incoming = incoming or {}
 
-    merged = {k: v for k, v in (stored or {}).items() if k not in flags}
-    for key, value in (incoming or {}).items():
-        if key in flags or key in fields:
+    merged = {
+        k: v for k, v in (stored or {}).items() if k not in _ALL_FLAGS and k not in unused
+    }
+    for key, value in incoming.items():
+        if key in _ALL_FLAGS or key in _ALL_SECRET_FIELDS or key in SERVER_FIELDS:
             continue
         merged[key] = value
 
     for field in fields:
-        value = (incoming or {}).get(field)
-        if isinstance(value, str) and value.strip() and value != merged.get(field):
+        value = incoming.get(field)
+        if value is None:
+            continue
+        if not isinstance(value, str):
+            raise WorkflowBuilderError(f"{field} must be a string", status_code=400)
+        if value.strip():
             merged[field] = encrypt_value(value.strip())
+
+    if server_values:
+        merged.update(server_values)
     return merged
 
 
 def redact_config(channel_type: str, config: dict[str, Any]) -> dict[str, Any]:
     """Return ``config`` with each secret replaced by ``<field>_set: bool``."""
     fields = _secret_fields(channel_type)
-    flags = {f"{f}_set" for f in fields}
     redacted = {
-        k: v for k, v in (config or {}).items() if k not in fields and k not in flags
+        k: v
+        for k, v in (config or {}).items()
+        if k not in _ALL_SECRET_FIELDS and k not in _ALL_FLAGS
     }
     for field in fields:
         redacted[f"{field}_set"] = bool((config or {}).get(field))

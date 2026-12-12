@@ -84,11 +84,6 @@ class ChannelResponse(BaseModel):
         False,
         description="Whether the channel is currently listening for inbound messages",
     )
-    event_key: Optional[str] = Field(
-        None,
-        description="Service-specific event key for matching inbound webhooks",
-        examples=["evt_abc123"],
-    )
     created_at: str = Field(..., description="Creation timestamp (ISO 8601)")
     updated_at: Optional[str] = Field(None, description="Last-update timestamp (ISO 8601)")
 
