@@ -4,41 +4,15 @@ import asyncio
 
 import pytest
 from langchain_core.messages import AIMessage
-from langgraph.checkpoint.memory import MemorySaver
 
 from app.features.approvals.approval_manager import resolve_approval
 from app.features.evaluation.task_judge import TaskValidationResult
 from app.features.workflow import workflow_compiler, workflow_executor
-from app.graph.nodes import evaluator_node, sequential_evaluator_node
 
 from tests.features.approvals.agent_kit import agent_config, asks, call, one_agent
 from tests.features.approvals.test_stop_and_shutdown import Gate, ended, reached
 
 SEND = ("send_mail", {"to": "a@example.com"})
-
-
-@pytest.fixture
-async def flow(team, run, monkeypatch):
-    """A compiled one-agent workflow in the place of ``run``'s own graph."""
-    saver = MemorySaver()
-
-    async def give():
-        return saver
-
-    async def judge(**kwargs):
-        return TaskValidationResult(satisfied=True, reason="ok", retry_instruction="", confidence=1.0)
-
-    monkeypatch.setattr(workflow_compiler, "_create_checkpointer", give)
-    for module in (evaluator_node, sequential_evaluator_node):
-        monkeypatch.setattr(module, "validate_agent_task", judge)
-
-    async def compile(manifest=None):
-        run.compiled, _ = await workflow_compiler.compile_workflow("wf-1", manifest or one_agent())
-        return run
-
-    await compile()
-    run.compile = compile
-    return run
 
 
 async def last_words(run) -> str:

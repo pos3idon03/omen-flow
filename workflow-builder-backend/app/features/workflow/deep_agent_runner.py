@@ -16,8 +16,9 @@ exposes user-configured tools without the harness middleware.
 
 SDK capabilities wired
 ----------------------
-- **Checkpointer** -- Postgres-backed durable execution via ``checkpoint_pool``.
-- **Human-in-the-loop** -- ``interrupt_on`` for configured tool names.
+- **Human-in-the-loop** -- guarded tools ask a reviewer themselves (``review_tool``).
+  The graph has no checkpointer of its own: LangGraph then uses the one of the
+  graph around the agent node, so a pause is kept and continued with that run.
 - **Long-term memory** -- Cross-run memories seeded as ``/AGENTS.md``.
 - **Backends** -- Selectable virtual filesystem (state / store / sandbox).
 - **Skills** -- Tool instructions exposed as SDK skill files.
@@ -25,11 +26,11 @@ SDK capabilities wired
 
 from __future__ import annotations
 
-import uuid
-from typing import Any
+from typing import Any, Callable
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage
+from langgraph.errors import GraphBubbleUp
 
 from app.utils.logger import get_logger
 
@@ -293,7 +294,7 @@ async def run_deep_agent(
     node_name: str,
     deep_config: dict[str, Any],
     llm_config: dict[str, Any] | None = None,
-    thread_id: str | None = None,
+    review_tool: Callable[[Any], Any],
     workflow_id: str = "",
     org_id: str = "default",
     user_message: str = "",
@@ -313,11 +314,15 @@ async def run_deep_agent(
     cannot be used here.  They are accepted but **not merged** into the
     tool list to avoid a 400 INVALID_ARGUMENT error.
 
+    *review_tool* puts a reviewer in front of the tools that need one. Their
+    pause leaves this function as LangGraph's own exception. After the answer it
+    is called again, and the graphs go on from their checkpoints.
+
     Returns ``(new_messages, status, pending_guard)`` matching the
     contract expected by ``agent_node.py``.
     """
     user_tools = list(tool_map.values())
-    all_tools = _wrap_tools_with_compression(user_tools)
+    all_tools = [review_tool(tool) for tool in _wrap_tools_with_compression(user_tools)]
 
     if library_tools:
         logger.warning(
@@ -364,27 +369,12 @@ async def run_deep_agent(
             [],
         )
 
-    effective_thread_id = thread_id or f"deep-agent-{node_name}-{uuid.uuid4().hex[:12]}"
-    run_config = {"configurable": {"thread_id": effective_thread_id}}
     input_payload: dict[str, Any] = {"messages": messages}
     if initial_files:
         input_payload["files"] = initial_files
 
     try:
-        result = await _invoke_and_extract(
-            compiled, input_payload, node_name, run_config,
-        )
-        new_messages = result["messages"]
-        pending_guard = result.get("pending_guard", [])
-
-        if pending_guard:
-            logger.info(
-                "Agent '%s' deep agent interrupted (HITL): %d guard(s) pending",
-                node_name, len(pending_guard),
-            )
-            return new_messages or [AIMessage(
-                content="Action requires human approval. Waiting for approval.",
-            )], "guard_pending", pending_guard
+        new_messages = await _invoke_and_extract(compiled, input_payload, node_name)
 
         if not new_messages or not _extract_last_ai_text(new_messages):
             finish_reason = _get_finish_reason(new_messages)
@@ -399,13 +389,9 @@ async def run_deep_agent(
                 system_prompt=system_prompt,
                 llm_config=llm_config,
             )
-            result = await _invoke_and_extract(
-                compiled_minimal,
-                {"messages": messages},
-                node_name,
-                run_config,
+            new_messages = await _invoke_and_extract(
+                compiled_minimal, {"messages": messages}, node_name,
             )
-            new_messages = result["messages"]
 
         if not new_messages or not _extract_last_ai_text(new_messages):
             new_messages = [AIMessage(content=FALLBACK_MESSAGE)]
@@ -416,6 +402,8 @@ async def run_deep_agent(
         )
         return new_messages, "success", []
 
+    except GraphBubbleUp:
+        raise
     except Exception as exc:
         logger.error(
             "Agent '%s': deep agent execution failed: %s",
@@ -437,29 +425,22 @@ async def _invoke_and_extract(
     compiled: Any,
     input_payload: dict[str, Any],
     node_name: str,
-    run_config: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    """Stream the deep agent graph and return new messages + guard data.
+) -> list[Any]:
+    """Stream the deep agent graph and return its new messages. A pause is raised.
 
     Uses ``astream(stream_mode="values")`` so that after each internal
     node completes we get a full state snapshot.  If a later node
     (e.g. the SDK supervisor's second model call) crashes with a
     transient error, we can still recover the content produced by
     the earlier successful nodes instead of losing everything.
-
-    Returns a dict with ``messages`` (list) and optionally ``pending_guard``.
     """
     messages = input_payload.get("messages", [])
     input_count = len(messages)
     last_good_text: str | None = None
     last_good_messages: list[Any] | None = None
 
-    stream_kwargs: dict[str, Any] = {"stream_mode": "values"}
-    if run_config:
-        stream_kwargs["config"] = run_config
-
     try:
-        async for state_snapshot in compiled.astream(input_payload, **stream_kwargs):
+        async for state_snapshot in compiled.astream(input_payload, stream_mode="values"):
             if not isinstance(state_snapshot, dict):
                 continue
             snapshot_msgs = state_snapshot.get("messages")
@@ -469,32 +450,26 @@ async def _invoke_and_extract(
             if candidate:
                 last_good_text = candidate
                 last_good_messages = list(snapshot_msgs)
+    except GraphBubbleUp:
+        raise
     except Exception as exc:
-        exc_name = type(exc).__name__
-        if exc_name == "GraphInterrupt" or "GraphInterrupt" in str(type(exc)):
-            interrupt_data = _extract_interrupt_data(exc, compiled, run_config)
-            partial = []
-            if last_good_text:
-                partial = [AIMessage(content=last_good_text)]
-            return {"messages": partial, "pending_guard": interrupt_data}
-
         if last_good_text:
             logger.warning(
                 "Agent '%s': deep agent errored mid-stream but recovered "
                 "partial result (%d chars): %s",
                 node_name, len(last_good_text), str(exc)[:150],
             )
-            return {"messages": [AIMessage(content=last_good_text)]}
+            return [AIMessage(content=last_good_text)]
         raise
 
     if last_good_messages is None:
-        return {"messages": []}
+        return []
 
     new_messages = last_good_messages[input_count:]
     if not new_messages:
         if last_good_text:
-            return {"messages": [AIMessage(content=last_good_text)]}
-        return {"messages": []}
+            return [AIMessage(content=last_good_text)]
+        return []
 
     final_text = _extract_last_ai_text(new_messages)
     if not final_text:
@@ -504,39 +479,9 @@ async def _invoke_and_extract(
                 "Agent '%s': recovered text from full result (%d chars)",
                 node_name, len(final_text),
             )
-            return {"messages": [AIMessage(content=final_text)]}
+            return [AIMessage(content=final_text)]
 
-    return {"messages": new_messages}
-
-
-def _extract_interrupt_data(
-    exc: Exception,
-    compiled: Any,
-    run_config: dict[str, Any] | None,
-) -> list[dict[str, Any]]:
-    """Extract guard/interrupt payloads from a GraphInterrupt exception."""
-    interrupts = getattr(exc, "interrupts", None) or []
-    guard_data: list[dict[str, Any]] = []
-
-    for interrupt in interrupts:
-        value = getattr(interrupt, "value", interrupt) if not isinstance(interrupt, dict) else interrupt
-        if isinstance(value, dict):
-            guard_data.append(value)
-        else:
-            guard_data.append({
-                "type": "deep_agent_interrupt",
-                "prompt": str(value)[:500],
-                "tool_name": "unknown",
-            })
-
-    if not guard_data:
-        guard_data.append({
-            "type": "deep_agent_interrupt",
-            "prompt": str(exc)[:500],
-            "tool_name": "unknown",
-        })
-
-    return guard_data
+    return new_messages
 
 
 # ---------------------------------------------------------------------------
@@ -560,24 +505,11 @@ async def _build_deep_agent(
     runtime, ``run_deep_agent`` falls back to ``_build_minimal_agent``.
     """
     from deepagents import create_deep_agent
-    from app.features.workflow.checkpoint_pool import get_async_postgres_saver
 
     compatible_model = _ensure_compatible_model(llm, llm_config)
 
     kwargs: dict[str, Any] = {}
     effective_prompt = system_prompt or ""
-
-    # -- Checkpointer (durable execution) --
-    checkpointer = await get_async_postgres_saver()
-    if checkpointer:
-        kwargs["checkpointer"] = checkpointer
-
-    # -- Human-in-the-loop (tool approval) --
-    interrupt_tools = deep_config.get("interrupt_tools", [])
-    if interrupt_tools and checkpointer:
-        kwargs["interrupt_on"] = {
-            tool_name: True for tool_name in interrupt_tools
-        }
 
     # -- Backend (virtual filesystem) --
     store = None

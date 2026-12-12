@@ -521,6 +521,8 @@ async def validate_and_retry(
                     node_name=node_name,
                     deep_config=plan_config.get("deep_agent_config", {}),
                     llm_config=plan_config.get("llm_config", {}),
+                    # No pause after the judge: it is asked again when the node continues, and may decide otherwise.
+                    review_tool=plan_config["review_tool"],
                 )
             else:
                 solo_msgs = [SystemMessage(content=effective_prompt)] + retry_messages if effective_prompt else retry_messages

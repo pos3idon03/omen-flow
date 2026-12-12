@@ -218,8 +218,16 @@ async def enqueue_deep_agent_resume(
     user_answer: str,
     prior_context: str = "",
     origin: str | None = None,
+    *,
+    step_response: str | None = None,
+    completed_before: int = 0,
+    job_id: str | None = None,
 ) -> dict[str, Any]:
-    """Enqueue a deep-agent plan resume on the worker."""
+    """Enqueue a deep-agent plan resume on the worker.
+
+    With ``step_response`` the step ``resume_from_step`` has been done, with this
+    result, and is not run. ``job_id`` makes queueing idempotent.
+    """
     if await backpressure.is_overloaded():
         raise BackpressureError()
 
@@ -235,7 +243,14 @@ async def enqueue_deep_agent_resume(
         user_answer,
         prior_context,
         origin,
+        _job_id=job_id,
+        **({} if step_response is None else {
+            "step_response": step_response, "completed_before": completed_before,
+        }),
     )
+    if job is None:  # arq: this job id already exists
+        logger.warning("Deep agent resume already queued: job=%s run=%s", job_id, run_id)
+        return {"job_id": job_id, "run_id": run_id}
     logger.info(
         "Enqueued deep agent resume: job=%s run=%s conversation=%s",
         job.job_id, run_id, conversation_id,

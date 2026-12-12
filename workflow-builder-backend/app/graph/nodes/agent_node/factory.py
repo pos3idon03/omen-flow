@@ -19,6 +19,7 @@ from datetime import UTC, datetime
 from typing import Any, Callable
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langgraph.errors import GraphBubbleUp
 
 from app.features.observability import activity_manager
 from app.features.tools.tool_manager import (
@@ -80,6 +81,7 @@ from .schema_utils import (
 from .adaptive_planner import build_plan_context, maybe_plan
 from .output_validator import MAX_VALIDATION_RETRIES, validate_output
 from .reviewed_calls import AgentRun, can_wait, is_rejected, run_in_steps
+from .reviewed_tool import review_tool
 from .solo_loop import FALLBACK_MESSAGE, MAX_TOOL_ROUNDS, _MAX_CONSECUTIVE_LLM_FAILURES, run_solo
 from .templates import build_template_context
 from .tool_execution import build_guard_lookup, execute_tool_calls
@@ -417,6 +419,13 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
 
     guard_configs = build_guard_lookup(
         skill_approval_configs, tool_name_to_skill_id,
+    )
+
+    deep_review = functools.partial(
+        review_tool,
+        guard_configs=guard_configs,
+        always=(config.get("deep_agent_config") or {}).get("interrupt_tools") or [],
+        node_name=node_name,
     )
 
     async def agent_node(state: WorkflowState) -> dict[str, Any]:
@@ -840,7 +849,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                     node_name=node_name,
                     deep_config=config.get("deep_agent_config") or {},
                     llm_config=llm_config,
-                    thread_id=state.get("thread_id"),
+                    review_tool=functools.partial(deep_review, can_wait=can_wait()),
                     workflow_id=state.get("workflow_id", ""),
                     org_id="default",
                     user_message=extract_text_content(
@@ -1047,6 +1056,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                             "tool_name_to_skill_id": tool_name_to_skill_id,
                             "deep_agent_config": config.get("deep_agent_config") or {},
                             "llm_config": llm_config,
+                            "review_tool": functools.partial(deep_review, can_wait=False),
                         },
                         library_tool_names=library_tool_names,
                     )
@@ -1114,6 +1124,10 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
             )
 
             return {"result": result}
+        except GraphBubbleUp:  # a deep agent's tool asks a reviewer
+            paused = True
+            await _publish_status("idle", "waiting for a reviewer")
+            raise
         finally:
             if document_ids and not paused:  # the rest of the run still reads them
                 await cleanup_document_resources(

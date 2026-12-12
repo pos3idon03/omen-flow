@@ -61,9 +61,12 @@ def _sse_event(data: dict[str, Any]) -> str:
 # ---------------------------------------------------------------------------
 
 
-async def _compile_agent_graph(agent_callable: Any) -> Any:
-    """Build and compile the agent graph with its checkpointer."""
-    checkpointer = await get_async_postgres_saver()
+async def _compile_agent_graph(agent_callable: Any, can_wait: bool = True) -> Any:
+    """Build and compile the agent graph with its checkpointer.
+
+    Without ``can_wait`` it has none: nothing could go on after an answer, so guarded tools are refused.
+    """
+    checkpointer = await get_async_postgres_saver() if can_wait else None
 
     graph = StateGraph(WorkflowState)
     graph.add_node("agent", agent_callable)
@@ -71,7 +74,7 @@ async def _compile_agent_graph(agent_callable: Any) -> Any:
     graph.add_edge("agent", END)
 
     compiled = graph.compile(checkpointer=checkpointer)
-    if not checkpointer:
+    if can_wait and not checkpointer:
         logger.warning(
             "Agent graph compiled without checkpointer. Guarded tools are refused "
             "until CHECKPOINT_DB_URI is set, because the agent cannot wait for a reviewer."
@@ -249,6 +252,7 @@ def _build_initial_state(
     requester_user_id: str | None = None,
     memory_context: str = "",
     soul_summary: str = "",
+    waits_for: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build a WorkflowState dict including chat history plus the new user message."""
     human_msg = _build_human_message(message, attachments)
@@ -261,6 +265,7 @@ def _build_initial_state(
         "current_turn": 0,
         "next_nodes": [],
         "agent_id": agent_id,
+        "waits_for": waits_for,
         "requester_user_id": requester_user_id or "",
         "memory_context": memory_context,
         "soul_summary": soul_summary,
@@ -621,6 +626,8 @@ async def run_standalone_agent_stream(
     timeout_seconds: int | None = None,
     source_override: str | None = None,
     workflow_name_override: str | None = None,
+    waits_for: dict[str, Any] | None = None,
+    can_wait: bool = True,
 ) -> AsyncIterator[str]:
     """Run a standalone agent with persistent chat and stream the response via SSE.
 
@@ -636,6 +643,9 @@ async def run_standalone_agent_stream(
     When *source_override* / *workflow_name_override* are set, observability
     events are logged under that source and workflow name instead of the
     default ``agent_testing``.
+
+    ``waits_for`` is the plan step this run belongs to (see ``waiting_steps``).
+    Without ``can_wait`` no reviewer can be asked, and guarded tools are refused.
     """
     agent_row = await agent_dal.get_agent(agent_id)
     if not agent_row:
@@ -647,6 +657,7 @@ async def run_standalone_agent_stream(
             async with aclosing(_run_agent_stream(
                 agent_row, agent_id, message, thread_id, attachments, requester_user_id,
                 project_name_override, timeout_seconds, source_override, workflow_name_override,
+                waits_for, can_wait,
             )) as run:
                 async for event in run:
                     yield event
@@ -667,6 +678,8 @@ async def _run_agent_stream(
     timeout_seconds: int | None,
     source_override: str | None,
     workflow_name_override: str | None,
+    waits_for: dict[str, Any] | None,
+    can_wait: bool,
 ) -> AsyncIterator[str]:
     from app.features.channels.file_processor import needs_processing, process_raw_attachment
     if attachments and any(needs_processing(a) for a in attachments):
@@ -704,7 +717,7 @@ async def _run_agent_stream(
         logger.error("Failed to build standalone agent callable: %s", exc, exc_info=True)
         raise WorkflowBuilderError(f"Failed to initialise agent: {exc}", status_code=400)
 
-    compiled = await _compile_agent_graph(agent_callable)
+    compiled = await _compile_agent_graph(agent_callable, can_wait=can_wait)
     has_checkpointer = getattr(compiled, "checkpointer", None) is not None
 
     project_name = project_name_override or get_agent_testing_project_name(agent_name, agent_id)
@@ -734,6 +747,7 @@ async def _run_agent_stream(
             requester_user_id=requester_user_id,
             memory_context=memory_context,
             soul_summary=soul_summary,
+            waits_for=waits_for,
         )
     else:
         history = await _load_chat_history(agent_id, thread_id)
@@ -751,6 +765,7 @@ async def _run_agent_stream(
             requester_user_id=requester_user_id,
             memory_context=memory_context,
             soul_summary=soul_summary,
+            waits_for=waits_for,
         )
 
     await agent_chat_dal.save_message(
@@ -900,13 +915,22 @@ async def resume_agent_to_stream(
     ``interrupt_id`` only, and ``ApprovalOutOfDateError`` is raised, with nothing
     run, when that has ended or the agent is gone. An approval has no ``attachments``.
     """
+    from app.features.agents import waiting_steps
+
     async def run() -> dict[str, Any]:
         async with _hold(thread_id):
             return await _resume_agent_to_stream(
                 run_id, agent_id, thread_id, human_input, requester_user_id, approval_id, interrupt_id,
             )
 
-    return await _until_stopped(run_id, thread_id, run())
+    step = await waiting_steps.step_of(thread_id)
+    if step is None:
+        return await _until_stopped(run_id, thread_id, run())
+    if not await waiting_steps.is_wanted(step):
+        logger.warning("Answer for a plan that has ended, nothing run: plan run=%s", step["run_id"])
+        raise ApprovalOutOfDateError()
+    # The user's Stop button names the run of the plan.
+    return await _until_stopped(step["run_id"], thread_id, _until_stopped(run_id, thread_id, run()))
 
 
 async def _resume_agent_to_stream(

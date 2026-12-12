@@ -146,6 +146,13 @@ async def _supersede(approval: dict[str, Any], closed_by: str) -> bool:
     return closed is not None
 
 
+async def close_pending(workflow_id: str, thread_id: str, closed_by: str) -> None:
+    """Close what nobody needs an answer to any more. An answer already given is left alone."""
+    for row in await approval_dal.list_for_thread(workflow_id, thread_id):
+        if row["status"] == "pending":
+            await _supersede(row, closed_by)
+
+
 async def _current_pause(approval: dict[str, Any]) -> str:
     """The id of the pause this approval was made for, if the run still waits there.
 

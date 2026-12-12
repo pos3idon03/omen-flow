@@ -261,7 +261,7 @@ async def test_an_agent_chat_holds_the_thread_too(run, fake_db, store, monkeypat
     async def node(config):
         return None
 
-    async def graph(node):
+    async def graph(node, **kwargs):
         return compiled
 
     async def nothing(*a, **k):

@@ -260,6 +260,13 @@ async def reviewer_question(thread_id: str) -> ReviewerQuestion | None:
     return ReviewerQuestion(pauses, saved.checkpoint["channel_values"]) if pauses else None
 
 
+async def state_of(thread_id: str) -> dict[str, Any]:
+    """The stored state of the thread's run. Empty when there is none."""
+    checkpointer = await get_async_postgres_saver()
+    saved = await _saved(checkpointer, thread_id) if checkpointer else None
+    return saved.checkpoint["channel_values"] if saved else {}
+
+
 async def find_waiting_pause(thread_id: str, asked: dict[str, Any]) -> WaitingPause | None:
     """The pause that ``asked`` was made for (see ``shows``). None when the run no longer waits there."""
     checkpointer = await get_async_postgres_saver()

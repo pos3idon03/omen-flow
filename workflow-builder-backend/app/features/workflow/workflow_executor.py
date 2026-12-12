@@ -1921,12 +1921,19 @@ async def _dispatch_approval(
     return approval
 
 
-async def _target_exists(target_type: str, target_id: str) -> bool:
-    """Whether the workflow or agent of an approval is still there. Nobody is asked about one that is not."""
+async def _is_wanted(target_type: str, target_id: str, thread_id: str) -> bool:
+    """Whether an answer could still be used. Nobody is asked when it could not.
+
+    Not when the workflow or agent was deleted, or the plan that waits for the agent has ended.
+    """
+    from app.features.agents import waiting_steps
+
     row = await (agent_dal.get_agent(target_id) if target_type == "agent" else workflow_dal.get_workflow(target_id))
     if not row:
         logger.warning("Reviewer not asked, the target was deleted: type=%s id=%s", target_type, target_id)
-    return bool(row)
+        return False
+    step = await waiting_steps.step_of(thread_id) if target_type == "agent" else None
+    return step is None or await waiting_steps.is_wanted(step)
 
 
 # ---------------------------------------------------------------------------
@@ -2153,7 +2160,7 @@ async def _ask_again(approval: dict[str, Any]) -> None:
     if pause is None or pause.answered:
         return
     target_type = approval_resume.target_of(approval)
-    if not await _target_exists(target_type, approval["workflow_id"]):
+    if not await _is_wanted(target_type, approval["workflow_id"], approval["thread_id"]):
         return
     # The new answer counts, so the old one must not be queued again some day.
     await approval_resume.give_up(approval)
@@ -2210,7 +2217,7 @@ async def _ensure_reviewer_asked(thread_id: str) -> None:
     if shown:
         await _ask_again(shown[-1])
         return
-    if not await _target_exists(target_type, target_id):
+    if not await _is_wanted(target_type, target_id, thread_id):
         return
     request = next((m for m in reversed(state.get("messages") or []) if isinstance(m, HumanMessage)), None)
     question = _describe_pause(paused.pauses[0].id, paused.pauses[0].value)

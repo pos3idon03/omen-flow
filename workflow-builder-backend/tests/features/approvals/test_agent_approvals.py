@@ -5,13 +5,12 @@ import json
 import uuid
 
 import pytest
-from langgraph.checkpoint.memory import MemorySaver
 
 from app.features.approvals import approval_resume
 from app.features.auth.context import AuthContext
 from app.features.queue import worker
-from app.features.workflow import agent_tester, checkpoint_pool, pause_gate, workflow_executor
-from tests.features.approvals.agent_kit import agent_config, asks, call
+from app.features.workflow import agent_tester, workflow_executor
+from tests.features.approvals.agent_kit import asks, call
 from tests.features.approvals.test_stop_and_shutdown import Gate, ended, reached, shut_down
 
 SEND = ("send_mail", {"to": "a@example.com"})
@@ -21,23 +20,10 @@ USER = str(uuid.uuid4())
 
 
 @pytest.fixture
-def chat(team, fake_db, fake_redis, slack, slack_channel, client, monkeypatch):
+def chat(agents, slack, slack_channel, client, monkeypatch):
     """The agent's chat as the app uses it. ``chat.events`` are those of the last message."""
-    fake_db.seed("standalone_agents", {"id": "a-1", "name": "Mailer", "config": agent_config()})
     ctx = AuthContext(unrestricted=False, user_id=USER, platform_role="Builder")
     monkeypatch.setattr(AuthContext, "dev_unrestricted", classmethod(lambda cls: ctx))
-    saver = MemorySaver()
-
-    async def give():
-        return saver
-
-    async def nothing(*args, **kwargs):
-        return ""
-
-    for module in (checkpoint_pool, pause_gate, agent_tester):
-        monkeypatch.setattr(module, "get_async_postgres_saver", give)
-    for name in ("_retrieve_agent_memories_safe", "_retrieve_soul_context_safe"):
-        monkeypatch.setattr(agent_tester, name, nothing)
 
     async def say(text="go", path="/agents/a-1/chat/stream", **body):
         body = body or {"message": text, "thread_id": "t-1"}
@@ -46,7 +32,6 @@ def chat(team, fake_db, fake_redis, slack, slack_channel, client, monkeypatch):
         say.events = [json.loads(x[6:]) for x in response.text.splitlines() if x.startswith("data: ")]
         return [e["type"] for e in say.events]
 
-    say.saver = saver
     return say
 
 

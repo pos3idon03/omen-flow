@@ -6,13 +6,15 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 
 from app.features.approvals.approval_manager import resolve_approval
+from app.features.evaluation.task_judge import TaskValidationResult
 from app.features.queue import worker
-from app.features.workflow import checkpoint_pool, pause_gate, workflow_executor
+from app.features.workflow import agent_tester, checkpoint_pool, pause_gate, workflow_compiler, workflow_executor
+from app.graph.nodes import evaluator_node, sequential_evaluator_node
 from app.graph.nodes.agent_node.reviewed_calls import answer_call
 from app.graph.nodes.agent_node.tool_execution import build_guard_data
 from app.graph.nodes.supervisor_node.guards import request_gate_approval
 from app.graph.state import WorkflowState
-from tests.features.approvals.agent_kit import Team
+from tests.features.approvals.agent_kit import Team, agent_config, one_agent
 
 IN_SLACK = {"notification_channel": "slack", "slack_bot_id": "chan-sl-1", "slack_channel_id": "C1"}
 
@@ -183,3 +185,46 @@ def answer(rows, work):
         return (await work())[0], row
 
     return give
+
+
+@pytest.fixture
+async def flow(team, run, monkeypatch):
+    """A compiled one-agent workflow in the place of ``run``'s own graph."""
+    saver = MemorySaver()
+
+    async def give():
+        return saver
+
+    async def judge(**kwargs):
+        return TaskValidationResult(satisfied=True, reason="ok", retry_instruction="", confidence=1.0)
+
+    monkeypatch.setattr(workflow_compiler, "_create_checkpointer", give)
+    for module in (evaluator_node, sequential_evaluator_node):
+        monkeypatch.setattr(module, "validate_agent_task", judge)
+
+    async def compile(manifest=None):
+        run.compiled, _ = await workflow_compiler.compile_workflow("wf-1", manifest or one_agent())
+        return run
+
+    await compile()
+    run.compile = compile
+    return run
+
+
+@pytest.fixture
+def agents(team, fake_db, fake_redis, monkeypatch):
+    """A standalone agent, ``a-1``, in the really compiled graph of the agent chat."""
+    fake_db.seed("standalone_agents", {"id": "a-1", "name": "Mailer", "config": agent_config()})
+    saver = MemorySaver()
+
+    async def give():
+        return saver
+
+    async def nothing(*args, **kwargs):
+        return ""
+
+    for module in (checkpoint_pool, pause_gate, agent_tester):
+        monkeypatch.setattr(module, "get_async_postgres_saver", give)
+    for name in ("_retrieve_agent_memories_safe", "_retrieve_soul_context_safe"):
+        monkeypatch.setattr(agent_tester, name, nothing)
+    return saver

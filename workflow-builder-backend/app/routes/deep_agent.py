@@ -28,6 +28,7 @@ from app.features.agents.deep_agent_orchestrator import (
     stream_plan,
     stream_resume_execute,
 )
+from app.features.agents import waiting_steps
 from app.features.auth.context import AuthContext
 from app.features.auth.dependencies import get_auth_context
 from app.utils.errors import WorkflowBuilderError
@@ -247,6 +248,7 @@ async def terminate_run(
         )
 
     await request_cancellation(run_id)
+    await waiting_steps.stop_if_waiting(run_id)
     return DeepAgentTerminateResponse(
         terminated=True,
         run_id=run_id,

@@ -7,6 +7,7 @@ The orchestrator works in three phases:
    via ``run_standalone_agent_stream``.  Step outputs include both a concise
    summary and the full detailed output.  If an agent asks for clarification
    mid-execution, the plan pauses and a ``step_clarification`` event is emitted.
+   If it needs a reviewer, the plan waits for the answer (see ``waiting_steps``).
 3. **Resumption** -- after the user answers, ``stream_resume_execute`` picks up
    from the paused step and continues the remaining plan.
 
@@ -658,6 +659,7 @@ async def _run_step(
                 timeout_seconds=step_timeout,
                 source_override="deep_agent_orchestrator",
                 workflow_name_override=workflow_name,
+                can_wait=False,  # this stream ends with the request, so no answer could continue it
             ):
                 if not chunk.startswith("data: "):
                     continue
@@ -997,15 +999,23 @@ async def _run_step_to_stream(
     project_name: str,
     tracer: Any,
     llm: Any | None,
+    waits_for: dict[str, Any],
+    response: str | None = None,
     workflow_name: str = "Deep Agent",
 ) -> dict[str, Any]:
     """Execute a single plan step and publish events to a Redis Stream.
+
+    ``waits_for`` is what continues the plan when the step needs a reviewer.
+    ``response`` is the result of a step that was done after such an answer:
+    then nothing runs and the app is only told.
 
     From here on the plan counts as begun, so no retry of its job repeats it.
 
     Returns a metadata dict with ``raw_result``, ``summary``, and
     optionally ``clarification`` so the caller can update accumulated context.
+    With ``waiting`` the step is not over, with ``failed`` the plan cannot go on.
     """
+    from app.features.agents import waiting_steps
     from app.features.workflow.agent_tester import run_standalone_agent_stream
     from app.features.workflow.run_event_stream import mark_begun, publish_event
 
@@ -1015,6 +1025,9 @@ async def _run_step_to_stream(
     agent_name = step.get("agent_name", "Unknown")
     description = step.get("description", "")
     expected_input = step.get("expected_input", "")
+
+    if response is not None:
+        return await _report_step(run_id, step_num, agent_name, response or "(no output)", True, llm)
 
     await publish_event(run_id, {
         "type": "step_start",
@@ -1031,6 +1044,7 @@ async def _run_step_to_stream(
     thinking_parts: list[str] = []
     done_response: str = ""
     tools_were_called: bool = False
+    question: dict[str, Any] | None = None
 
     step_span_ctx = (
         tracer.start_as_current_span(
@@ -1058,6 +1072,7 @@ async def _run_step_to_stream(
                 timeout_seconds=step_timeout,
                 source_override="deep_agent_orchestrator",
                 workflow_name_override=workflow_name,
+                waits_for=waits_for,
             ):
                 if not chunk.startswith("data: "):
                     continue
@@ -1087,6 +1102,8 @@ async def _run_step_to_stream(
                     })
                 elif event_type == "done":
                     done_response = event.get("response", "")
+                elif event_type == "interrupt":
+                    question = event
                 elif event_type == "error":
                     await publish_event(run_id, {
                         "type": "step_error",
@@ -1112,6 +1129,10 @@ async def _run_step_to_stream(
                 "step": step_num,
                 "content": str(exc),
             })
+
+    if question:
+        failed = await waiting_steps.begin_waiting(waits_for, question)
+        return {"failed": failed} if failed else {"waiting": True}
 
     if timed_out:
         partial = "".join(step_text_parts) or "".join(thinking_parts) or ""
@@ -1143,7 +1164,16 @@ async def _run_step_to_stream(
         raw_result = done_response
     if not raw_result and thinking_parts:
         raw_result = "".join(thinking_parts)
-    raw_result = raw_result or "(no output)"
+    return await _report_step(
+        run_id, step_num, agent_name, raw_result or "(no output)", tools_were_called, llm,
+    )
+
+
+async def _report_step(
+    run_id: str, step_num: int, agent_name: str, raw_result: str, tools_were_called: bool, llm: Any | None,
+) -> dict[str, Any]:
+    """Tell the app how a step ended. Returns what ``_run_step_to_stream`` does."""
+    from app.features.workflow.run_event_stream import publish_event
 
     clarification = await _detect_step_clarification(llm, raw_result)
     if clarification:
@@ -1223,6 +1253,13 @@ async def _record_stopped_execution(
     return {"status": "terminated", "detail": "Run cancelled by user."}
 
 
+async def record_stopped_execution(
+    run_id: str, conversation_id: str, user_id: str, origin: str | None,
+) -> None:
+    """Record that the user stopped a plan while no job was at work on it."""
+    await _record_stopped_execution(run_id, conversation_id, user_id, _resolve_workflow_name(origin))
+
+
 async def record_interrupted_resume(
     run_id: str, conversation_id: str, user_id: str, origin: str | None, message: str,
 ) -> None:
@@ -1241,8 +1278,13 @@ async def execute_plan_to_stream(
     start_from_step: int = 1,
     prior_context: str = "",
     origin: str | None = None,
+    step_response: str | None = None,
+    completed_before: int = 0,
 ) -> dict[str, Any]:
     """Execute an approved plan and publish events to a Redis Stream.
+
+    With ``step_response`` the first step has been done already, with this
+    result, after ``completed_before`` others.
 
     Called by the arq worker so execution runs independently of any HTTP
     connection. The frontend subscribes to the stream for real-time updates.
@@ -1261,6 +1303,8 @@ async def execute_plan_to_stream(
         return {"status": "error", "detail": "Plan has no steps to execute."}
 
     exec_started_at = datetime.now(UTC)
+    # A reviewer's answer counts only for a plan with this status (waiting_steps.is_wanted).
+    await _update_conversation_status(conversation_id, user_id, "executing")
     await activity_manager.log_event(
         thread_id=thread_id,
         workflow_name=workflow_name,
@@ -1321,12 +1365,34 @@ async def execute_plan_to_stream(
                             project_name=project_name,
                             tracer=tracer,
                             llm=llm,
+                            waits_for={
+                                "run_id": run_id, "plan": plan, "conversation_id": conversation_id,
+                                "user_id": user_id, "original_intent": original_intent, "origin": origin,
+                                "step_number": step_num, "agent_name": agent_name, "context": accumulated_context,
+                                "completed": completed_before + len(step_summaries),
+                            },
+                            response=step_response if step_num == start_from_step else None,
                             workflow_name=workflow_name,
                         ))
                     except RunStoppedError:
                         return await _record_stopped_execution(
                             run_id, conversation_id, user_id, workflow_name,
                         )
+
+                    if meta.get("failed"):
+                        await _record_failed_execution(
+                            run_id, conversation_id, user_id, workflow_name, meta["failed"],
+                        )
+                        return {"status": "error", "detail": meta["failed"]}
+                    if meta.get("waiting"):
+                        await activity_manager.log_event(
+                            thread_id=thread_id,
+                            workflow_name=workflow_name,
+                            source="deep_agent_orchestrator",
+                            event_type="workflow_interrupted",
+                            finished_at=datetime.now(UTC),
+                        )
+                        return {"status": "waiting", "waiting_at_step": step_num}
 
                     raw_result = meta.get("raw_result", "(no output)")
                     summary = meta.get("summary", "")
@@ -1369,7 +1435,7 @@ async def execute_plan_to_stream(
         return {"status": "error", "detail": str(exc)}
 
     total_steps = len(steps)
-    executed_count = len(step_summaries)
+    executed_count = completed_before + len(step_summaries)
     completion_note = (
         f"All {total_steps} steps completed."
         if executed_count >= total_steps
@@ -1408,10 +1474,13 @@ async def resume_execute_to_stream(
     user_answer: str,
     prior_context: str = "",
     origin: str | None = None,
+    step_response: str | None = None,
+    completed_before: int = 0,
 ) -> dict[str, Any]:
-    """Resume execution on the worker after a step asked for clarification.
+    """Resume execution on the worker after a step asked for clarification, or for a reviewer.
 
-    Publishes events to a Redis Stream so the frontend can subscribe.
+    Publishes events to a Redis Stream so the frontend can subscribe. For
+    ``step_response`` see ``execute_plan_to_stream``.
     """
     enriched_context = prior_context
     if user_answer:
@@ -1426,4 +1495,6 @@ async def resume_execute_to_stream(
         start_from_step=resume_from_step,
         prior_context=enriched_context,
         origin=origin,
+        step_response=step_response,
+        completed_before=completed_before,
     )

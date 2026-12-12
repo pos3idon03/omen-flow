@@ -121,8 +121,11 @@ async def terminal_status(run_id: str) -> str | None:
     """How a run ended, in the words of a job's result. None while the app was not told.
 
     A plan that waits for the user has ended too: the answer starts a run of its own.
+    One that waits for a reviewer goes on in another job.
     """
     last = await get_run_status(run_id)
+    if last and last["last_event"].get("waits_for_reviewer"):
+        return "waiting"
     if last and last["last_event"].get("type") == "execution_paused":
         return "paused"
     if last is None or last["status"] not in TERMINAL_EVENT_TYPES:

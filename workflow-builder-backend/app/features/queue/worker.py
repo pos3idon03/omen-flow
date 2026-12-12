@@ -137,7 +137,7 @@ class _HideTriggerArguments(logging.Filter):
     """
 
     _HIDDEN = "<hidden>"
-    _JOBS = (":run_routed_trigger", ":run_user_resume")
+    _JOBS = (":run_routed_trigger", ":run_user_resume", ":run_deep_agent_resume")
 
     def filter(self, record: logging.LogRecord) -> bool:
         args, fmt = record.args, str(record.msg)
@@ -379,6 +379,19 @@ async def _answer_out_of_date(
     return {"status": "out_of_date"}
 
 
+async def after_answer(
+    agent_id: str, thread_id: str, run_id: str, approval_id: str, ended: dict[str, Any],
+) -> None:
+    """``waiting_steps.after_answer``. Raises ``Retry`` when it fails: the retry runs no agent, only this."""
+    from app.features.agents import waiting_steps
+
+    try:
+        await waiting_steps.after_answer(agent_id, thread_id, run_id, approval_id, ended)
+    except Exception as exc:
+        logger.error("Plan not told about its step, trying again: run=%s error=%s", run_id, type(exc).__name__)
+        raise Retry(defer=RESUME_RETRY_SECONDS) from None
+
+
 async def run_user_resume(
     ctx: dict,
     run_id: str,
@@ -394,7 +407,8 @@ async def run_user_resume(
     """Resume an interrupted workflow via the Redis Streams event bus.
 
     With ``target_type`` "agent" it is the standalone agent with the id
-    ``workflow_id``, which only an approval resumes here.
+    ``workflow_id``, which only an approval resumes here. A plan that waits for
+    that agent then goes on in a job of its own.
 
     ``approval_id`` and ``interrupt_id`` name the approval this answers and the
     only pause it may answer. A retry (``job_try`` > 1, after a worker
@@ -403,6 +417,27 @@ async def run_user_resume(
     not stopped it. A resume for an approval that cannot begin yet raises
     ``Retry``: the answer is not lost.
     """
+    result = await _run_user_resume(
+        ctx, run_id, workflow_id, thread_id, human_input, attachments, user_id,
+        approval_id, interrupt_id, target_type,
+    )
+    if target_type == "agent":
+        await after_answer(workflow_id, thread_id, run_id, approval_id, result)
+    return result
+
+
+async def _run_user_resume(
+    ctx: dict,
+    run_id: str,
+    workflow_id: str,
+    thread_id: str,
+    human_input: str,
+    attachments: list[dict[str, Any]] | None,
+    user_id: str | None,
+    approval_id: str | None,
+    interrupt_id: str | None,
+    target_type: str,
+) -> dict[str, Any]:
     from app.features.approvals import approval_resume
     from app.features.workflow import agent_tester, workflow_executor
     from app.features.workflow.run_event_stream import terminal_status
@@ -675,6 +710,8 @@ async def run_deep_agent_resume(
     user_answer: str,
     prior_context: str = "",
     origin: str | None = None,
+    step_response: str | None = None,
+    completed_before: int = 0,
 ) -> dict[str, Any]:
     """Resume a paused deep-agent plan via the Redis Streams event bus.
 
@@ -702,6 +739,9 @@ async def run_deep_agent_resume(
             user_answer=user_answer,
             prior_context=prior_context,
             origin=origin,
+            **({} if step_response is None else {
+                "step_response": step_response, "completed_before": completed_before,
+            }),
         ))
         logger.info("Deep agent resume complete: run=%s conversation=%s", run_id, conversation_id)
         return result
