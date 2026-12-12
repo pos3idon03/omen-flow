@@ -1,20 +1,25 @@
-"""Inbound Slack events for bot-token channels.
+"""Inbound Slack events and button clicks for bot-token channels.
 
-The route only verifies the signature, filters, claims the event and queues
-it, so it answers inside Slack's 3 seconds. Nothing Slack sent (text, tokens,
-the signing secret, the event key) is logged.
+The events route only verifies the signature, filters, claims the event and
+queues it, so it answers inside Slack's 3 seconds. A click is recorded and its
+resume queued before the answer; the Slack message is updated afterwards.
+Nothing Slack sent (text, tokens, the response URL, the signing secret, the
+event key) is logged.
 """
 
 import json
 from typing import Any
+from urllib.parse import parse_qs
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from pydantic import BaseModel
 
-from app.dal import trigger_channel_dal
+from app.dal import approval_dal, trigger_channel_dal
+from app.features.approvals import approval_manager
 from app.features.channels import event_dedup, rate_limit_notice, slack_client
 from app.features.channels.channel_secrets import get_secret
 from app.features.channels.pending_questions import has_pending_question
+from app.features.channels.slack_approval import APPROVAL_ACTIONS, decode_action_value, shorten
 from app.features.channels.slack_events import SlackMessage, interpret
 from app.features.queue import queue_manager
 from app.utils.errors import RateLimitExceededError
@@ -31,11 +36,16 @@ QUEUED_TTL_SECONDS = 3600
 BARE_ANSWER_HINT = (
     "Please reply in the thread under my question so I know which request you mean."
 )
+ANSWER_NOT_SAVED = "Your answer could not be saved. Please click again in a moment."
 
 
 class SlackEventAck(BaseModel):
     ok: bool = True
     challenge: str | None = None
+
+
+class SlackInteractionAck(BaseModel):
+    ok: bool = True
 
 
 async def _read_capped(request: Request) -> bytes:
@@ -179,3 +189,116 @@ async def slack_events(
     except Exception as exc:  # queued already: the job id still blocks a second job
         logger.warning("Slack dedup key not extended: channel=%s error=%s", channel_id, type(exc).__name__)
     return SlackEventAck()
+
+
+def _parse_interaction(body: bytes) -> dict[str, Any]:
+    """The JSON object in the form field ``payload``; 400 for anything else."""
+    try:
+        [raw] = parse_qs(body.decode("utf-8"), errors="strict", max_num_fields=10)["payload"]
+        payload = json.loads(raw)
+    except (KeyError, ValueError, RecursionError):
+        raise HTTPException(status_code=400, detail="Bad request") from None
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="Bad request")
+    return payload
+
+
+def _approval_action(payload: dict[str, Any]) -> dict[str, Any] | None:
+    """The clicked Approve or Reject button, or None for any other interaction."""
+    actions = payload.get("actions")
+    if payload.get("type") != "block_actions" or not isinstance(actions, list):
+        return None
+    for action in actions:
+        if isinstance(action, dict) and isinstance(action.get("action_id"), str):
+            if action["action_id"] in APPROVAL_ACTIONS:
+                return action
+    return None
+
+
+def _id_of(payload: dict[str, Any], field: str) -> str:
+    value = payload.get(field)
+    found = value.get("id") if isinstance(value, dict) else None
+    if not isinstance(found, str) or not found:
+        raise HTTPException(status_code=400, detail="Bad request")
+    return found
+
+
+def _was_sent_here(approval: dict[str, Any] | None, channel: dict[str, Any], slack_channel: str) -> bool:
+    """True when this approval was asked by this bot in this Slack channel."""
+    asked = (approval or {}).get("interrupt_data") or {}
+    return (
+        asked.get("slack_bot_id") == str(channel["id"])
+        and asked.get("notification_channel") == "slack"
+        and asked.get("slack_channel_id") == slack_channel
+    )
+
+
+async def _reply_to_click(
+    channel_id: str, response_url: Any, text: str, *, replace_original: bool = False,
+) -> None:
+    try:
+        await slack_client.post_response(response_url, text, replace_original=replace_original)
+    except slack_client.SlackError as exc:
+        logger.warning("Slack click not answered: channel=%s code=%s", channel_id, exc.code)
+
+
+async def _record_answer(
+    approval_id: str, decision: str, slack_user_id: str, channel_id: str,
+) -> tuple[str, bool]:
+    """Resolve the approval; returns the reply and whether it replaces the message."""
+    try:
+        row = await approval_manager.resolve_approval(
+            approval_id, decision, None, resolved_via="slack", slack_user_id=slack_user_id,
+        )
+    except approval_manager.ApprovalAlreadyResolvedError as exc:
+        # Answered in the app: the message still shows buttons, so take them away.
+        # Answered in Slack: the message already says by whom.
+        answered_in_slack = (exc.approval.get("metadata") or {}).get("resolved_via") == "slack"
+        return f"This request was already {exc.approval['status']}.", not answered_in_slack
+    except Exception as exc:
+        logger.error(
+            "Slack approval click failed: channel=%s approval=%s error=%s",
+            channel_id, approval_id, type(exc).__name__,
+        )
+        return ANSWER_NOT_SAVED, False
+    title = shorten(row.get("title") or "", 300, note="…")
+    return f"{decision.capitalize()} by <@{slack_user_id}>: {title}", True
+
+
+@router.post("/slack/{event_key}/interactivity", response_model=SlackInteractionAck)
+async def slack_interactivity(
+    event_key: str, request: Request, background_tasks: BackgroundTasks,
+) -> SlackInteractionAck:
+    """Approve and Reject buttons of one shared bot. Other interactions are ignored."""
+    channel, body = await load_verified_slack_channel(request, event_key)
+    payload = _parse_interaction(body)
+    action = _approval_action(payload)
+    if action is None:
+        return SlackInteractionAck()
+    try:
+        approval_id, decision = decode_action_value(action["action_id"], action.get("value"))
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Bad request") from None
+    slack_channel, slack_user_id = _id_of(payload, "channel"), _id_of(payload, "user")
+
+    channel_id = str(channel["id"])
+    if channel.get("user_id") is not None:
+        logger.warning("Slack approval click refused, personal bot: channel=%s", channel_id)
+        raise HTTPException(status_code=403, detail="Not allowed")
+    try:
+        approval = await approval_dal.get_approval(approval_id)
+    except Exception as exc:
+        logger.error("Slack click not handled: channel=%s error=%s", channel_id, type(exc).__name__)
+        raise HTTPException(status_code=503, detail="Temporarily unavailable") from None
+    if not _was_sent_here(approval, channel, slack_channel):
+        logger.warning(
+            "Slack approval click refused: channel=%s approval=%s", channel_id, approval_id,
+        )
+        raise HTTPException(status_code=403, detail="Not allowed")
+
+    text, replace_original = await _record_answer(approval_id, decision, slack_user_id, channel_id)
+    background_tasks.add_task(
+        _reply_to_click, channel_id, payload.get("response_url"), text,
+        replace_original=replace_original,
+    )
+    return SlackInteractionAck()

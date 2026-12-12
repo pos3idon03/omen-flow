@@ -155,17 +155,29 @@ async def test_a_question_that_cannot_be_delivered_is_logged(telegram_channel, t
 async def test_expecting_a_question_but_finding_none_replies_closed_instead_of_routing(
     slack_channel, slack_api, fake_db, routed,
 ):
-    # An approval prompt is skipped by the resume check, so neither check handles the message.
-    fake_db.seed("pending_interrupts", {
-        "id": "pi-1", "channel_id": slack_channel["id"], "workflow_id": "wf-1", "thread_id": "t-1",
-        "interrupt_prompt": "[Approval Required] ok?", "sender_key": "C1:1.0:U9", "resolved": False,
-    })
     result = await routing_agent.route_incoming_message(
         slack_channel["id"], "slack", "yes", {}, PAYLOAD, expects_pending=True,
     )
     assert result["status"] == "no_longer_open"
     assert [p["text"] for p in slack_api.posts] == [CLOSED]
     assert routed == []
+
+
+async def test_a_question_that_starts_like_an_approval_is_answered_too(slack, fake_redis, fake_db, slack_channel, monkeypatch):
+    fake_db.seed("pending_interrupts", {
+        "id": "pi-1", "channel_id": slack_channel["id"], "workflow_id": "wf-1", "thread_id": "t-1",
+        "interrupt_prompt": "[Approval Required] ok?", "sender_key": "C1:1.0:U9", "resolved": False,
+    })
+    answers = []
+
+    async def resume(workflow_id, thread_id, message):
+        answers.append((workflow_id, thread_id, message))
+        return {"response": "Done."}
+
+    monkeypatch.setattr(routing_agent.workflow_executor, "resume_workflow", resume)
+    await reply_job(slack, fake_redis, text="go ahead")
+    assert answers == [("wf-1", "t-1", "go ahead")]
+    assert [p.text for p in slack.sent] == ["Done."]
 
 
 # -- 5. NO is conditional ----------------------------------------------------------------------------------

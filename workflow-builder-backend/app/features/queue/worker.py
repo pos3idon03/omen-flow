@@ -89,7 +89,9 @@ async def _tell_sender(
 
 
 class _HideTriggerArguments(logging.Filter):
-    """arq logs a trigger job's arguments, result and error text; they hold the user's words.
+    """arq logs a job's arguments, result and error text; for these jobs they hold people's words.
+
+    Covers trigger jobs and resumes (the answer, and the reply of the resumed run).
 
     Formats in arq/worker.py (``args`` = ``(seconds, ref, ...)``):
       start     '%6.2fs → %s(%s)%s'          (t, ref, arguments, " try=N delayed=Ns")
@@ -97,16 +99,19 @@ class _HideTriggerArguments(logging.Filter):
       failed    '%6.2fs ! %s failed, %s: %s' (t, ref, exception class, exception text)
     The argument count is kept. Only the argument string, the result and the
     exception text are replaced (``try=`` and ``delayed=`` are numbers), and the
-    traceback, which repeats the exception text, is dropped.
+    traceback, which repeats the exception text, is dropped. Lines with only
+    numbers after the job name ("max retries %d exceeded", "retrying job in
+    %0.2fs") carry no content and stay as they are.
     """
 
     _HIDDEN = "<hidden>"
+    _JOBS = (":run_routed_trigger", ":run_user_resume")
 
     def filter(self, record: logging.LogRecord) -> bool:
         args, fmt = record.args, str(record.msg)
         if not (
             isinstance(args, tuple) and len(args) >= 3
-            and isinstance(args[1], str) and args[1].endswith(":run_routed_trigger")
+            and isinstance(args[1], str) and args[1].endswith(self._JOBS)
         ):
             return True
         hide = {"→": 2, "←": 2, "failed": 3}
@@ -115,7 +120,10 @@ class _HideTriggerArguments(logging.Filter):
                 record.args = tuple(self._HIDDEN if i == index else a for i, a in enumerate(args))
                 break
         else:
-            record.args = (*args[:2], *([self._HIDDEN] * (len(args) - 2)))
+            record.args = (
+                *args[:2],
+                *(a if isinstance(a, (int, float)) else self._HIDDEN for a in args[2:]),
+            )
         record.exc_info = record.exc_text = record.stack_info = None
         return True
 
@@ -283,8 +291,19 @@ async def run_user_resume(
     attachments: list[dict[str, Any]] | None = None,
     user_id: str | None = None,
 ) -> dict[str, Any]:
-    """Resume an interrupted workflow via the Redis Streams event bus."""
+    """Resume an interrupted workflow via the Redis Streams event bus.
+
+    A retry (``job_try`` > 1, after a worker shutdown) resumes nothing: the
+    first try may already have acted on the answer.
+    """
     from app.features.workflow import workflow_executor
+
+    if ctx.get("job_try", 1) > 1:
+        logger.warning("User resume retried, not run: run=%s thread=%s", run_id, thread_id)
+        await workflow_executor.record_interrupted_resume(
+            run_id, workflow_id, thread_id, RESTARTED_MESSAGE,
+        )
+        return {"status": "restarted"}
 
     try:
         result = await workflow_executor.resume_workflow_to_stream(
@@ -298,7 +317,9 @@ async def run_user_resume(
         logger.info("User resume complete: run=%s workflow=%s thread=%s", run_id, workflow_id, thread_id)
         return result
     except Exception as exc:
-        logger.error("User resume failed: run=%s thread=%s error=%s", run_id, thread_id, exc)
+        logger.error(
+            "User resume failed: run=%s thread=%s error=%s", run_id, thread_id, type(exc).__name__,
+        )
         from app.features.workflow.run_event_stream import publish_event
 
         await publish_event(run_id, {"type": "error", "message": str(exc)})
@@ -487,8 +508,23 @@ async def run_deep_agent_resume(
     prior_context: str = "",
     origin: str | None = None,
 ) -> dict[str, Any]:
-    """Resume a paused deep-agent plan via the Redis Streams event bus."""
-    from app.features.agents.deep_agent_orchestrator import resume_execute_to_stream
+    """Resume a paused deep-agent plan via the Redis Streams event bus.
+
+    Like ``run_user_resume``, a retry after a worker shutdown resumes nothing.
+    """
+    from app.features.agents.deep_agent_orchestrator import (
+        record_interrupted_resume,
+        resume_execute_to_stream,
+    )
+
+    if ctx.get("job_try", 1) > 1:
+        logger.warning(
+            "Deep agent resume retried, not run: run=%s conversation=%s", run_id, conversation_id,
+        )
+        await record_interrupted_resume(
+            run_id, conversation_id, user_id, origin, RESTARTED_MESSAGE,
+        )
+        return {"status": "restarted"}
 
     try:
         result = await resume_execute_to_stream(
@@ -505,7 +541,7 @@ async def run_deep_agent_resume(
         logger.info("Deep agent resume complete: run=%s conversation=%s", run_id, conversation_id)
         return result
     except Exception as exc:
-        logger.error("Deep agent resume failed: run=%s error=%s", run_id, exc)
+        logger.error("Deep agent resume failed: run=%s error=%s", run_id, type(exc).__name__)
         from app.features.workflow.run_event_stream import publish_event
 
         await publish_event(run_id, {"type": "error", "message": str(exc)})

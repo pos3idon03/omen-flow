@@ -61,13 +61,13 @@ async def send_channel_message(
 # ---------------------------------------------------------------------------
 
 
-def _escape_slack(text: str) -> str:
+def escape_slack(text: str) -> str:
     """Make ``text`` literal for Slack: no mentions, no links (``&`` first, then ``<``, ``>``)."""
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
 def _fit(raw: str) -> list[str]:
-    escaped = _escape_slack(raw)
+    escaped = escape_slack(raw)
     if len(escaped) <= slack_client.MAX_TEXT_LENGTH or len(raw) < 2:
         return [escaped]
     middle = len(raw) // 2

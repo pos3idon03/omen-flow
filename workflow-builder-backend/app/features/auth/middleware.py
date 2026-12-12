@@ -24,7 +24,6 @@ _PUBLIC_PREFIXES = (
     "/openapi.json",
     "/redoc",
     "/webhooks/",
-    "/slack/",
 )
 
 

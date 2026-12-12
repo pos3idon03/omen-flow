@@ -203,19 +203,19 @@ def request_gate_approval(
     Returns the human's decision string.
     """
     from langgraph.types import interrupt
-    from app.features.approvals.approval_formatter import format_gate_metadata
+    from app.features.approvals.approval_formatter import clip_for_review, format_gate_metadata
 
     channel = gate_cfg.get("notification_channel") or "approvals_page"
     channel_config: dict[str, str] = {}
     if channel == "slack":
-        for key in ("slack_channel_id", "slack_tool_id"):
+        for key in ("slack_channel_id", "slack_bot_id"):
             val = gate_cfg.get(key)
             if val:
                 channel_config[key] = val
 
     interrupt_data: dict[str, Any] = {
         "prompt": f"{node_name} is ready to finish — review the output",
-        "content": synthesis[:2000],
+        "content": clip_for_review(synthesis),
         "node": node_name,
         "type": "gate",
         "notification_channel": channel,

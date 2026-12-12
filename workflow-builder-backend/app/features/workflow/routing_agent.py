@@ -254,14 +254,6 @@ async def _try_resume_interrupt(
     if not await pending_interrupt_dal.claim_interrupt(pending["id"]):
         return {"status": "already_handled"}
 
-    prompt = pending.get("interrupt_prompt", "")
-    if prompt.startswith("[Approval Required]"):
-        logger.info(
-            "Skipping auto-resume for approval interrupt: workflow=%s, thread=%s",
-            pending["workflow_id"], pending["thread_id"],
-        )
-        return None
-
     logger.info(
         "Resuming interrupted workflow %s (thread=%s) for sender=%s",
         pending["workflow_id"], pending["thread_id"], sender_key,

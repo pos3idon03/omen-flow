@@ -1174,6 +1174,38 @@ async def _run_step_to_stream(
     return {"raw_result": raw_result, "summary": raw_result, "clarification": None}
 
 
+async def _record_failed_execution(
+    run_id: str, conversation_id: str, user_id: str, workflow_name: str, error: str,
+) -> None:
+    """Show a failed run to the app: its stream, the conversation and Live Runs."""
+    from app.features.workflow.run_event_stream import publish_event
+
+    await publish_event(run_id, {"type": "error", "content": error})
+    await _persist_message(
+        conversation_id, "system",
+        f"Execution failed: {error[:500]}",
+        "execution_done",
+        {"error": True},
+    )
+    await _update_conversation_status(conversation_id, user_id, "failed")
+    await activity_manager.log_event(
+        thread_id=f"deep-agent-exec-{conversation_id}",
+        workflow_name=workflow_name,
+        source="deep_agent_orchestrator",
+        event_type="workflow_error",
+        finished_at=datetime.now(UTC),
+    )
+
+
+async def record_interrupted_resume(
+    run_id: str, conversation_id: str, user_id: str, origin: str | None, message: str,
+) -> None:
+    """Record a resume that a worker shutdown cut off, as a failed resume is recorded."""
+    await _record_failed_execution(
+        run_id, conversation_id, user_id, _resolve_workflow_name(origin), message,
+    )
+
+
 async def execute_plan_to_stream(
     run_id: str,
     plan: dict[str, Any],
@@ -1328,21 +1360,7 @@ async def execute_plan_to_stream(
 
     except Exception as exc:
         logger.error("Deep agent execute_plan_to_stream failed: %s", exc, exc_info=True)
-        await publish_event(run_id, {"type": "error", "content": str(exc)})
-        await _persist_message(
-            conversation_id, "system",
-            f"Execution failed: {str(exc)[:500]}",
-            "execution_done",
-            {"error": True},
-        )
-        await _update_conversation_status(conversation_id, user_id, "failed")
-        await activity_manager.log_event(
-            thread_id=thread_id,
-            workflow_name=workflow_name,
-            source="deep_agent_orchestrator",
-            event_type="workflow_error",
-            finished_at=datetime.now(UTC),
-        )
+        await _record_failed_execution(run_id, conversation_id, user_id, workflow_name, str(exc))
         return {"status": "error", "detail": str(exc)}
 
     total_steps = len(steps)

@@ -54,6 +54,7 @@ def build_guard_data(
     own level where it is guaranteed to pause the graph.
     """
     from app.features.approvals.approval_formatter import (
+        clip_for_review,
         format_guard_metadata,
         format_guard_title,
         get_tool_display_name,
@@ -62,7 +63,7 @@ def build_guard_data(
     channel = guard_cfg.get("notification_channel") or "approvals_page"
     channel_config: dict[str, str] = {}
     if channel == "slack":
-        for key in ("slack_channel_id", "slack_tool_id"):
+        for key in ("slack_channel_id", "slack_bot_id"):
             val = guard_cfg.get(key)
             if val:
                 channel_config[key] = val
@@ -76,7 +77,7 @@ def build_guard_data(
         "node": node_name,
         "type": "guard",
         "tool_name": tool_name,
-        "tool_args": {k: str(v)[:2000] for k, v in tool_args.items()},
+        "tool_args": {k: clip_for_review(str(v)) for k, v in tool_args.items()},
         "notification_channel": channel,
         "agent_name": node_name,
         "tool_display_name": display_name,

@@ -13,6 +13,7 @@ from app.dtos.exchange_dto import (
     ImportWarning,
     ImportedEntityRef,
 )
+from app.features.approvals.approval_settings import validate_approval_settings
 from app.utils.errors import WorkflowBuilderError
 from app.utils.logger import get_logger
 
@@ -50,6 +51,7 @@ def validate_bundle(raw: dict[str, Any]) -> None:
 async def import_bundle(raw: dict[str, Any]) -> ImportBundleResponse:
     """Parse, remap, and persist all entities from a bundle."""
     validate_bundle(raw)
+    await _check_approval_bots(raw)
 
     warnings: list[ImportWarning] = []
     created_workflows: list[ImportedEntityRef] = []
@@ -71,6 +73,13 @@ async def import_bundle(raw: dict[str, Any]) -> ImportBundleResponse:
         agents=created_agents,
         warnings=warnings,
     )
+
+
+async def _check_approval_bots(raw: dict[str, Any]) -> None:
+    """Refuse the bundle before anything is created, so no half import is left behind."""
+    nodes = [node for wf in raw["workflows"] for node in wf.get("nodes", [])]
+    for item in [*nodes, *raw["agents"]]:
+        await validate_approval_settings(item.get("config") or {})
 
 
 async def _import_single_workflow(

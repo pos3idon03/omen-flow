@@ -28,6 +28,7 @@ from app.dtos.agent_dto import (
 )
 from app.features.agents.agent_planner_manager import stream_agent_planner
 from app.features.agents import agent_planner_history
+from app.features.approvals.approval_settings import validate_approval_settings
 from app.features.auth.context import AuthContext
 from app.features.auth.dependencies import get_auth_context
 from app.features.workflow.agent_tester import (
@@ -211,8 +212,11 @@ async def create_agent(request: CreateAgentRequest):
     if request.department_id:
         data["department_id"] = request.department_id
     try:
+        await validate_approval_settings(request.config)
         row = await agent_dal.create_agent(data)
         return _to_response(row)
+    except WorkflowBuilderError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
     except Exception as exc:
         logger.error("Failed to create standalone agent: %s", exc, exc_info=True)
         raise HTTPException(status_code=500, detail=str(exc))
@@ -244,12 +248,15 @@ async def update_agent(agent_id: str, request: UpdateAgentRequest):
     if not updates:
         raise HTTPException(status_code=400, detail="No fields to update")
     try:
+        await validate_approval_settings(updates.get("config") or {})
         row = await agent_dal.update_agent(agent_id, updates)
         if not row:
             raise HTTPException(status_code=404, detail="Agent not found")
         return _to_response(row)
     except HTTPException:
         raise
+    except WorkflowBuilderError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
     except Exception as exc:
         logger.error("Failed to update standalone agent: %s", exc, exc_info=True)
         raise HTTPException(status_code=500, detail=str(exc))

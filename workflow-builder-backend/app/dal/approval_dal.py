@@ -46,11 +46,38 @@ async def get_approval(approval_id: str) -> Optional[dict[str, Any]]:
     return result.data[0] if result.data else None
 
 
-async def update_approval(approval_id: str, data: dict[str, Any]) -> Optional[dict[str, Any]]:
+async def resolve_if_pending(
+    approval_id: str, updates: dict[str, Any],
+) -> Optional[dict[str, Any]]:
+    """Apply ``updates`` only while the approval is pending; None when it no longer is.
+
+    One conditional update, so of several answers at once exactly one gets the row.
+    """
     result = (
         db_manager.table(TABLE)
-        .update(data)
+        .update(updates)
         .eq("id", approval_id)
+        .eq("status", "pending")
+        .execute()
+    )
+    return result.data[0] if result.data else None
+
+
+async def reopen(
+    approval_id: str, decision: str, metadata: dict[str, Any],
+) -> Optional[dict[str, Any]]:
+    """Make an approval pending again after its ``decision`` could not be acted on."""
+    result = (
+        db_manager.table(TABLE)
+        .update({
+            "status": "pending",
+            "resolved_at": None,
+            "resolved_by": None,
+            "feedback": None,
+            "metadata": metadata,
+        })
+        .eq("id", approval_id)
+        .eq("status", decision)
         .execute()
     )
     return result.data[0] if result.data else None

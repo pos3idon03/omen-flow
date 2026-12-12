@@ -1,6 +1,7 @@
 """In-memory fakes for Supabase and Redis/arq used by the test fixtures."""
 
 import copy
+import json
 import re
 import time
 import uuid
@@ -217,8 +218,11 @@ class FakeQuery:
                 result.append(copy.deepcopy(existing))
         elif self._op == "update":
             result = []
+            # Postgres reads the text "now()" in a timestamp column as the current time.
+            now = datetime.now(UTC).isoformat()
+            payload = {k: now if v == "now()" else v for k, v in self._payload.items()}
             for r in self._matching():
-                r.update(copy.deepcopy(self._payload))
+                r.update(copy.deepcopy(payload))
                 result.append(copy.deepcopy(r))
         elif self._op == "delete":
             doomed = self._matching()
@@ -266,6 +270,10 @@ class FakeDB:
     def table(self, name: str) -> FakeQuery:
         return FakeQuery(self, name)
 
+    def rows(self, name: str) -> list[dict[str, Any]]:
+        """The stored rows of ``name`` (empty when nothing was written)."""
+        return self.tables.get(name, [])
+
 
 # --------------------------------------------------------------------------
 # fake Redis / arq
@@ -298,12 +306,13 @@ class FakePipeline:
 
 
 class FakeRedis:
-    """Minimal async Redis: strings with nx/ex, sorted sets, pipeline."""
+    """Minimal async Redis: strings with nx/ex, sorted sets, streams, pipeline."""
 
     def __init__(self) -> None:
         self.store: dict[str, str] = {}
         self.zsets: dict[str, dict[str, float]] = {}
         self.expiry: dict[str, float] = {}
+        self.streams: dict[str, list[tuple[str, dict[str, str]]]] = {}
 
     def _purge(self, key: str) -> None:
         deadline = self.expiry.get(key)
@@ -340,10 +349,21 @@ class FakeRedis:
 
     async def expire(self, key: str, seconds: int) -> bool:
         self._purge(key)
-        if key not in self.store and key not in self.zsets:
+        if key not in self.store and key not in self.zsets and key not in self.streams:
             return False
         self.expiry[key] = time.time() + seconds
         return True
+
+    async def exists(self, *keys: str) -> int:
+        for key in keys:
+            self._purge(key)
+        return sum(k in self.store or k in self.zsets or k in self.streams for k in keys)
+
+    async def xadd(self, key: str, fields: dict[str, str]) -> str:
+        entries = self.streams.setdefault(key, [])
+        entry_id = f"{len(entries) + 1}-0"
+        entries.append((entry_id, dict(fields)))
+        return entry_id
 
     async def zadd(self, key: str, mapping: dict[str, float]) -> int:
         self._purge(key)
@@ -394,5 +414,9 @@ class FakeRedisHandle:
     @property
     def jobs(self) -> list[SimpleNamespace]:
         return self.arq_pool.jobs
+
+    def events(self, run_id: str) -> list[dict[str, Any]]:
+        """The events published for a run, as the app reads them."""
+        return [json.loads(f["data"]) for _, f in self.redis.streams.get(f"run:{run_id}", [])]
 
 

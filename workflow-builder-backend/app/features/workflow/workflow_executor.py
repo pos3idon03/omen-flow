@@ -11,6 +11,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.errors import GraphRecursionError
 from langgraph.types import Command
 
+from app.dal import workflow_dal
 from app.features.observability import activity_manager
 from app.features.tracing.tracing_integration import flush_traces
 from app.features.tracing.tracing_projects import get_workflow_project_name, project_scope
@@ -338,19 +339,15 @@ async def execute_workflow(
     }
     if interrupt:
         result.update(interrupt)
-        nc = interrupt.get("notification_channel", "approvals_page")
-        if nc == "approvals_page":
-            await _dispatch_approvals_page(
-                interrupt,
-                thread_id,
-                workflow_id,
-                requested_by=requester_user_id,
-                workflow_name=manifest.get("name", ""),
-                user_message=message,
-                user_attachments=attachments,
-            )
-        elif nc == "slack":
-            await _dispatch_external_approval(interrupt, thread_id, workflow_id)
+        await _dispatch_approval(
+            interrupt,
+            thread_id,
+            workflow_id,
+            requested_by=requester_user_id,
+            workflow_name=manifest.get("name", ""),
+            user_message=message,
+            user_attachments=attachments,
+        )
         await activity_manager.log_event(
             workflow_id=workflow_id,
             workflow_name=manifest.get("name", ""),
@@ -1027,18 +1024,15 @@ async def execute_from_trigger(
     if interrupt:
         result.update(interrupt)
         result["workflow_name"] = manifest.get("name", "")
-        nc = interrupt.get("notification_channel", "approvals_page")
-        if nc == "approvals_page":
-            await _dispatch_approvals_page(
-                interrupt,
-                thread_id,
-                workflow_id,
-                workflow_name=manifest.get("name", ""),
-                user_message=message,
-                user_attachments=attachments,
-            )
-        elif nc == "slack":
-            await _dispatch_external_approval(interrupt, thread_id, workflow_id)
+        await _dispatch_approval(
+            interrupt,
+            thread_id,
+            workflow_id,
+            requested_by=requester_user_id,
+            workflow_name=manifest.get("name", ""),
+            user_message=message,
+            user_attachments=attachments,
+        )
         await activity_manager.log_event(
             workflow_id=workflow_id,
             workflow_name=manifest.get("name", ""),
@@ -1115,19 +1109,15 @@ async def resume_workflow(
     if interrupt:
         result.update(interrupt)
         result["workflow_name"] = manifest.get("name", "")
-        nc = interrupt.get("notification_channel", "approvals_page")
-        if nc == "approvals_page":
-            await _dispatch_approvals_page(
-                interrupt,
-                thread_id,
-                workflow_id,
-                requested_by=requester_user_id,
-                workflow_name=manifest.get("name", ""),
-                user_message=human_input,
-                user_attachments=attachments,
-            )
-        elif nc == "slack":
-            await _dispatch_external_approval(interrupt, thread_id, workflow_id)
+        await _dispatch_approval(
+            interrupt,
+            thread_id,
+            workflow_id,
+            requested_by=requester_user_id,
+            workflow_name=manifest.get("name", ""),
+            user_message=human_input,
+            user_attachments=attachments,
+        )
         await activity_manager.log_event(
             workflow_id=workflow_id,
             workflow_name=manifest.get("name", ""),
@@ -1313,18 +1303,14 @@ async def _stream_graph(
 
         interrupt = await _check_interrupt(compiled, config)
         if interrupt:
-            nc = interrupt.get("notification_channel", "approvals_page")
-            if nc == "approvals_page":
-                await _dispatch_approvals_page(
-                    interrupt,
-                    thread_id,
-                    workflow_id,
-                    requested_by=requester_user_id,
-                    workflow_name=wf_meta_name,
-                    user_message=user_message,
-                )
-            elif nc == "slack":
-                await _dispatch_external_approval(interrupt, thread_id, workflow_id)
+            await _dispatch_approval(
+                interrupt,
+                thread_id,
+                workflow_id,
+                requested_by=requester_user_id,
+                workflow_name=wf_meta_name,
+                user_message=user_message,
+            )
             await activity_manager.log_event(
                 workflow_id=wf_meta_id,
                 workflow_name=wf_meta_name,
@@ -1620,7 +1606,7 @@ async def _check_interrupt(compiled: Any, config: dict[str, Any]) -> dict[str, A
                     if nc:
                         result["notification_channel"] = nc
                     _CHANNEL_KEYS = (
-                        "slack_channel_id", "slack_tool_id",
+                        "slack_channel_id", "slack_bot_id",
                         "operational_role_id",
                     )
                     for key in _CHANNEL_KEYS:
@@ -1654,45 +1640,47 @@ async def _check_interrupt(compiled: Any, config: dict[str, Any]) -> dict[str, A
         return None
 
 
-async def _dispatch_approvals_page(
+async def _dispatch_approval(
     interrupt: dict[str, Any],
     thread_id: str,
     workflow_id: str,
     *,
-    requested_by: str | None = None,
-    workflow_name: str = "",
-    user_message: str = "",
+    requested_by: str | None,
+    workflow_name: str,
+    user_message: str,
     user_attachments: list[dict[str, Any]] | None = None,
 ) -> None:
-    """Create an approval record so it appears on the Approvals page in chat-frontend."""
+    """Record a pause that needs an approval, then ask in Slack if the node says so.
+
+    The approval always waits in the app, so a Slack message that cannot be
+    sent loses nothing. Questions for the sender ("chat") are not approvals.
+    """
     from app.features.approvals import approval_manager
     from app.features.approvals.approval_formatter import (
         format_guard_description,
     )
 
+    channel = interrupt.get("notification_channel", "approvals_page")
+    if channel not in ("approvals_page", "slack"):
+        return
+
+    node_name = interrupt.get("interrupt_node", "")
+    prompt = interrupt.get("interrupt_prompt", "")
     if not requested_by:
         logger.warning(
-            "Creating approvals_page item without requester: workflow=%s thread=%s node=%s",
-            workflow_id, thread_id, interrupt.get("interrupt_node", ""),
+            "Creating approval without requester: workflow=%s thread=%s node=%s",
+            workflow_id, thread_id, node_name,
         )
 
-    interrupt_type = interrupt.get("interrupt_type", "input")
-    node_name = interrupt.get("interrupt_node", "")
-
-    title = f"{workflow_name} requires approval" if workflow_name else "Approval Required"
-
-    if interrupt_type == "guard" and interrupt.get("tool_name"):
-        description = format_guard_description(
-            interrupt["tool_name"],
-            interrupt.get("tool_args") or {},
-        )
-    elif interrupt_type == "gate":
-        description = interrupt.get("interrupt_content", "")
-    else:
-        description = interrupt.get("interrupt_content", "")
+    # What the reviewer decides on. Slack shows every argument; the app has its own preview.
+    slack_content = interrupt.get("interrupt_content")
+    description = slack_content or prompt
+    if interrupt.get("interrupt_type") == "guard" and interrupt.get("tool_name"):
+        tool_args = interrupt.get("tool_args") or {}
+        description = format_guard_description(interrupt["tool_name"], tool_args)
+        slack_content = "\n".join(f"{k}: {v}" for k, v in tool_args.items())
 
     metadata = interrupt.get("approval_metadata") or {}
-
     if user_message or user_attachments:
         metadata["original_input"] = {
             "query": user_message,
@@ -1700,12 +1688,12 @@ async def _dispatch_approvals_page(
         }
 
     try:
-        await approval_manager.create_approval(
+        approval = await approval_manager.create_approval(
             workflow_id=workflow_id,
             workflow_name=workflow_name or node_name,
             thread_id=thread_id,
             node_name=node_name,
-            title=title,
+            title=f"{workflow_name} requires approval" if workflow_name else "Approval Required",
             description=description,
             operational_role_id=interrupt.get("operational_role_id"),
             requested_by=requested_by,
@@ -1713,33 +1701,28 @@ async def _dispatch_approvals_page(
             metadata=metadata,
         )
     except Exception as exc:
-        logger.error("Failed to create approvals_page approval record: %s", exc)
+        logger.error(
+            "Approval not created: workflow=%s thread=%s error=%s",
+            workflow_id, thread_id, type(exc).__name__,
+        )
+        return
 
-
-async def _dispatch_external_approval(
-    interrupt: dict[str, Any],
-    thread_id: str,
-    workflow_id: str,
-) -> None:
-    """Send an approval prompt to Slack."""
-    prompt = interrupt.get("interrupt_prompt", "")
-    content = interrupt.get("interrupt_content")
+    if channel != "slack" or approval.get("reused"):
+        return
+    from app.features.channels.slack_approval import send_approval_message
 
     try:
-        from app.features.channels.slack_approval import (
-            send_approval_message as slack_send,
-        )
-
-        await slack_send(
-            slack_tool_id=interrupt.get("slack_tool_id", ""),
-            slack_channel_id=interrupt.get("slack_channel_id", ""),
+        await send_approval_message(
+            approval_id=approval["id"],
+            slack_bot_id=interrupt.get("slack_bot_id") or "",
+            slack_channel_id=interrupt.get("slack_channel_id") or "",
             prompt=prompt,
-            content=content,
-            thread_id=thread_id,
-            workflow_id=workflow_id,
+            content=slack_content,
         )
     except Exception as exc:
-        logger.error("Failed to send Slack approval message: %s", exc)
+        logger.error(
+            "Slack approval not sent: approval=%s error=%s", approval["id"], type(exc).__name__,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -1852,6 +1835,28 @@ async def resume_workflow_to_stream(
     )
 
 
+async def record_interrupted_resume(
+    run_id: str, workflow_id: str, thread_id: str, message: str,
+) -> None:
+    """Record a resume that a worker shutdown cut off, as a failed resume is recorded."""
+    from app.features.workflow.run_event_stream import publish_event
+
+    workflow_name = ""
+    try:
+        workflow_name = (await workflow_dal.get_workflow(workflow_id) or {}).get("name", "")
+    except Exception as exc:
+        logger.warning("Workflow name not read: workflow=%s error=%s", workflow_id, type(exc).__name__)
+    await activity_manager.log_event(
+        workflow_id=workflow_id,
+        workflow_name=workflow_name,
+        thread_id=thread_id,
+        source="workflow",
+        event_type="workflow_error",
+        finished_at=datetime.now(UTC),
+    )
+    await publish_event(run_id, {"type": "error", "message": message})
+
+
 async def _run_graph_to_stream(
     run_id: str,
     compiled: Any,
@@ -1948,18 +1953,14 @@ async def _run_graph_to_stream(
         interrupt = await _check_interrupt(compiled, config)
         if interrupt:
             _queue_wf_name = str(config.get("metadata", {}).get("workflow_name", ""))
-            nc = interrupt.get("notification_channel", "approvals_page")
-            if nc == "approvals_page":
-                await _dispatch_approvals_page(
-                    interrupt,
-                    thread_id,
-                    workflow_id,
-                    requested_by=requester_user_id,
-                    workflow_name=_queue_wf_name,
-                    user_message=user_message,
-                )
-            elif nc == "slack":
-                await _dispatch_external_approval(interrupt, thread_id, workflow_id)
+            await _dispatch_approval(
+                interrupt,
+                thread_id,
+                workflow_id,
+                requested_by=requester_user_id,
+                workflow_name=_queue_wf_name,
+                user_message=user_message,
+            )
             await activity_manager.log_event(
                 workflow_id=str(config.get("metadata", {}).get("workflow_id", workflow_id)),
                 workflow_name=_queue_wf_name,

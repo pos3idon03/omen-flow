@@ -15,7 +15,7 @@ _INSTANCE_SPECIFIC_CONFIG_KEYS = {
     "rag_store_id",
     "template_ids",
     "slack_channel_id",
-    "slack_tool_id",
+    "slack_bot_id",
     "operational_role_id",
 }
 
@@ -78,6 +78,7 @@ def sanitize_agent_for_export(
     _clear_instance_config_keys(config, agent_name, warnings)
     _sanitize_skills(config, agent_name, warnings)
     _sanitize_nested_approval_configs(config, agent_name, warnings)
+    _sanitize_nested_gate_config(config, agent_name, warnings)
     agent["config"] = config
 
     return agent, warnings
@@ -168,7 +169,7 @@ def _sanitize_nested_approval_configs(
     for skill_id, acfg in approval_cfgs.items():
         if not isinstance(acfg, dict):
             continue
-        for key in ("slack_channel_id", "slack_tool_id", "operational_role_id"):
+        for key in ("slack_channel_id", "slack_bot_id", "operational_role_id"):
             if acfg.get(key):
                 acfg[key] = None
                 warnings.append(ImportWarning(
@@ -188,7 +189,7 @@ def _sanitize_nested_gate_config(
     gate = config.get("gate_config")
     if not isinstance(gate, dict):
         return
-    for key in ("slack_channel_id", "slack_tool_id", "operational_role_id"):
+    for key in ("slack_channel_id", "slack_bot_id", "operational_role_id"):
         if gate.get(key):
             gate[key] = None
             warnings.append(ImportWarning(

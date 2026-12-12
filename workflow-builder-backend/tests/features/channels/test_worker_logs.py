@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 from arq.jobs import serialize_job
-from arq.worker import Worker, func
+from arq.worker import Retry, Worker, func
 
 from app.features.queue import worker as queue_worker
 from app.features.workflow import routing_agent
@@ -56,12 +56,12 @@ class FakePool:
         return command
 
 
-async def run_through_arq(function, *, job_try: int, args: tuple) -> None:
+async def run_through_arq(function, *, job_try: int, args: tuple, name: str = "run_routed_trigger") -> None:
     now_ms = int(time.time() * 1000)
-    job = serialize_job("run_routed_trigger", args, {"expects_pending": True}, job_try, now_ms)
+    job = serialize_job(name, args, {"expects_pending": True}, job_try, now_ms)
     pool = FakePool(job, job_try)
     worker = Worker(
-        [func(function, name="run_routed_trigger")], redis_pool=pool, handle_signals=False,
+        [func(function, name=name)], redis_pool=pool, handle_signals=False,
         max_tries=2, burst=True,
     )
     await worker.run_job("job-1", now_ms)
@@ -113,6 +113,36 @@ async def test_the_start_line_keeps_the_arguments_count_and_try_note(caplog):
     assert len(start.args) == 4
     assert "try=2" in start.getMessage()
     assert WORDS not in start.getMessage()
+
+
+async def test_the_max_retries_line_stays_readable(caplog, capsys):
+    async def never(ctx, *args, **kwargs):
+        raise AssertionError("must not run")
+
+    caplog.set_level(logging.DEBUG)
+    await run_through_arq(never, job_try=3, args=ARGS)
+    line = next(r for r in caplog.records if "max retries" in str(r.msg))
+    assert line.getMessage().endswith("job-1:run_routed_trigger max retries 2 exceeded")
+    assert "Logging error" not in capsys.readouterr().err
+    assert WORDS not in caplog.text
+
+
+async def test_the_retry_line_keeps_its_number(caplog):
+    async def retry(ctx, *args, **kwargs):
+        raise Retry(defer=2)
+
+    caplog.set_level(logging.DEBUG)
+    await run_through_arq(retry, job_try=1, args=ARGS)
+    assert "retrying job in 2.00s" in caplog.text
+
+
+async def test_a_resume_hides_the_answer_and_the_result(caplog):
+    async def resume(ctx, *args, **kwargs):
+        return {"status": "completed", "response": WORDS}
+
+    caplog.set_level(logging.DEBUG)
+    await run_through_arq(resume, job_try=1, args=("run-1", "wf-1", "t-1", WORDS), name="run_user_resume")
+    assert "run_user_resume" in caplog.text and WORDS not in caplog.text
 
 
 async def test_other_jobs_keep_their_log_lines(caplog):

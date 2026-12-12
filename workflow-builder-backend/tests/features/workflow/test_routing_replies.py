@@ -111,7 +111,7 @@ async def test_a_trigger_human_node_in_a_slack_run_never_uses_the_channel_row_id
     }
     await node(state)
     assert seen["notification_channel"] == "chat"
-    assert "slack_channel_id" not in seen and "slack_tool_id" not in seen
+    assert "slack_channel_id" not in seen and "slack_bot_id" not in seen
 
 
 # -- agent prompt -----------------------------------------------------------------------------------

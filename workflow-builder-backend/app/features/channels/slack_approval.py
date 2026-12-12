@@ -1,172 +1,137 @@
-"""Slack approval: send Block Kit approval messages and handle response updates."""
+"""Approval messages with Approve and Reject buttons, sent by a shared Slack bot."""
 
-import json
-from typing import Any, Optional
+import uuid
+from typing import Any
 
-import httpx
-
+from app.features.channels import channel_manager, slack_client
+from app.features.channels.channel_replier import escape_slack
+from app.features.channels.channel_secrets import get_secret
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-SLACK_POST_MESSAGE_URL = "https://slack.com/api/chat.postMessage"
-_HTTP_TIMEOUT = 15.0
+# Button action id -> the decision its value must carry.
+APPROVAL_ACTIONS = {"workflow_approve": "approved", "workflow_reject": "rejected"}
 _VALUE_SEPARATOR = "|"
 
-
-def _encode_action_value(
-    thread_id: str, workflow_id: str, action: str,
-) -> str:
-    return _VALUE_SEPARATOR.join([thread_id, workflow_id, action])
-
-
-def decode_action_value(value: str) -> tuple[str, str, str]:
-    """Parse ``thread_id|workflow_id|action`` from a Slack button value."""
-    parts = value.split(_VALUE_SEPARATOR, maxsplit=2)
-    if len(parts) != 3:
-        raise ValueError(f"Invalid action value format: {value}")
-    return parts[0], parts[1], parts[2]
+MAX_SECTION_LENGTH = 3000  # Slack refuses the whole message above this
+SHORTENED_NOTE = "\n… (shortened; the full text is in the app)"
+_DEFAULT_PROMPT = "A workflow needs your approval."
+_FENCE = "```"
 
 
-def _build_blocks(
-    prompt: str,
-    content: Optional[str],
-    thread_id: str,
-    workflow_id: str,
-) -> list[dict[str, Any]]:
+def _encode_action_value(approval_id: str, decision: str) -> str:
+    return f"{approval_id}{_VALUE_SEPARATOR}{decision}"
+
+
+def decode_action_value(action_id: str, value: Any) -> tuple[str, str]:
+    """``(approval_id, decision)`` from a clicked button; ValueError when malformed."""
+    parts = value.split(_VALUE_SEPARATOR) if isinstance(value, str) else []
+    if len(parts) != 2 or parts[1] != APPROVAL_ACTIONS.get(action_id):
+        raise ValueError("malformed action value")
+    return str(uuid.UUID(parts[0])), parts[1]
+
+
+def _escape_within(raw: str, limit: int) -> tuple[str, bool]:
+    """``raw`` escaped for Slack in at most ``limit`` characters, and whether it was cut.
+
+    Cut before escaping, so the end never falls inside an entity such as ``&amp;``.
+    """
+    end = 0
+    for char in raw:
+        limit -= len(escape_slack(char))
+        if limit < 0:
+            return escape_slack(raw[:end]), True
+        end += 1
+    return escape_slack(raw), False
+
+
+def shorten(raw: str, limit: int, note: str = SHORTENED_NOTE) -> str:
+    """Escape ``raw`` in at most ``limit`` characters, ending with ``note`` when cut."""
+    text, was_cut = _escape_within(raw, limit - len(note))
+    return text + note if was_cut else text
+
+
+def _section(text: str) -> dict[str, Any]:
+    # verbatim: Slack must not turn bare names such as @here into mentions.
+    return {"type": "section", "text": {"type": "mrkdwn", "text": text, "verbatim": True}}
+
+
+def _content_section(content: str) -> dict[str, Any]:
+    intro = f"*Content for review:*\n{_FENCE}\n"
+    outro = f"\n{_FENCE}"
+    # A fence inside the text would end the code block early.
+    unfenced = content.replace(_FENCE, "`​`​`")
+    text, was_cut = _escape_within(
+        unfenced, MAX_SECTION_LENGTH - len(intro + outro + SHORTENED_NOTE),
+    )
+    return _section(intro + text + outro + (SHORTENED_NOTE if was_cut else ""))
+
+
+def _button(label: str, style: str, action_id: str, approval_id: str) -> dict[str, Any]:
+    return {
+        "type": "button",
+        "text": {"type": "plain_text", "text": label},
+        "style": style,
+        "action_id": action_id,
+        "value": _encode_action_value(approval_id, APPROVAL_ACTIONS[action_id]),
+    }
+
+
+def _build_blocks(prompt: str, content: str | None, approval_id: str) -> list[dict[str, Any]]:
+    """``prompt`` is already escaped and shortened; ``content`` is raw."""
     blocks: list[dict[str, Any]] = [
-        {
-            "type": "header",
-            "text": {"type": "plain_text", "text": "Workflow Approval Required"},
-        },
-        {
-            "type": "section",
-            "text": {"type": "mrkdwn", "text": prompt},
-        },
+        {"type": "header", "text": {"type": "plain_text", "text": "Workflow Approval Required"}},
+        _section(prompt),
     ]
-
-    if content:
-        blocks.append({
-            "type": "section",
-            "text": {
-                "type": "mrkdwn",
-                "text": f"*Content for review:*\n```{content[:2900]}```",
-            },
-        })
-
+    if content and content.strip():
+        blocks.append(_content_section(content))
     blocks.append({"type": "divider"})
     blocks.append({
         "type": "actions",
         "elements": [
-            {
-                "type": "button",
-                "text": {"type": "plain_text", "text": "Approve"},
-                "style": "primary",
-                "action_id": "workflow_approve",
-                "value": _encode_action_value(thread_id, workflow_id, "approved"),
-            },
-            {
-                "type": "button",
-                "text": {"type": "plain_text", "text": "Reject"},
-                "style": "danger",
-                "action_id": "workflow_reject",
-                "value": _encode_action_value(thread_id, workflow_id, "rejected"),
-            },
+            _button("Approve", "primary", "workflow_approve", approval_id),
+            _button("Reject", "danger", "workflow_reject", approval_id),
         ],
     })
-
     return blocks
 
 
-async def _get_slack_token() -> str:
-    """Return the Slack bot token for approval messages.
-
-    No token source is wired up yet, so an empty string is returned and
-    sending takes the "skipped, logged" path.
-    """
-    return ""
-
-
 async def send_approval_message(
-    slack_tool_id: str,
+    *,
+    approval_id: str,
+    slack_bot_id: str,
     slack_channel_id: str,
     prompt: str,
-    content: Optional[str],
-    thread_id: str,
-    workflow_id: str,
+    content: str | None,
 ) -> bool:
-    """Post an approval message with interactive buttons to a Slack channel.
-
-    Returns True on success.
-    """
-    if not slack_channel_id:
+    """Ask for an approval in a Slack channel. False (logged) when it was not sent."""
+    if not slack_bot_id or not slack_channel_id:
         logger.warning(
-            "Slack approval skipped: missing slack_channel_id",
+            "Slack approval not sent, no bot or channel chosen: approval=%s", approval_id,
         )
         return False
 
-    token = await _get_slack_token()
+    bot = await channel_manager.get_shared_slack_bot(slack_bot_id)
+    token = get_secret(bot, "bot_token") if bot else ""
     if not token:
-        logger.warning("Slack approval skipped: no Slack bot token available")
+        logger.warning(
+            "Slack approval not sent, the bot is missing, inactive or not shared: "
+            "approval=%s bot=%s",
+            approval_id, slack_bot_id,
+        )
         return False
 
-    blocks = _build_blocks(prompt, content, thread_id, workflow_id)
-    fallback_text = prompt or "Workflow approval required"
-
-    async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT) as client:
-        resp = await client.post(
-            SLACK_POST_MESSAGE_URL,
-            headers={"Authorization": f"Bearer {token}"},
-            json={
-                "channel": slack_channel_id,
-                "text": fallback_text,
-                "blocks": blocks,
-            },
+    text = shorten(prompt if prompt.strip() else _DEFAULT_PROMPT, MAX_SECTION_LENGTH)
+    try:
+        await slack_client.post_message(
+            token, slack_channel_id, text, blocks=_build_blocks(text, content, approval_id),
         )
-        body = resp.json()
-        if not body.get("ok"):
-            logger.error("Slack chat.postMessage failed: %s", body.get("error"))
-            return False
-
-    logger.info(
-        "Slack approval message sent: channel=%s, thread=%s",
-        slack_channel_id, thread_id,
-    )
-    return True
-
-
-async def update_approval_message(
-    response_url: str,
-    action: str,
-    user_name: str,
-) -> bool:
-    """Replace the interactive message with a decision summary via response_url."""
-    status_emoji = ":white_check_mark:" if action == "approved" else ":x:"
-    status_text = "Approved" if action == "approved" else "Rejected"
-
-    blocks = [
-        {
-            "type": "section",
-            "text": {
-                "type": "mrkdwn",
-                "text": f"{status_emoji} *{status_text}* by {user_name}",
-            },
-        },
-    ]
-
-    async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT) as client:
-        resp = await client.post(
-            response_url,
-            json={
-                "replace_original": "true",
-                "blocks": blocks,
-                "text": f"{status_text} by {user_name}",
-            },
+    except slack_client.SlackError as exc:
+        logger.error(
+            "Slack approval not sent: approval=%s bot=%s code=%s",
+            approval_id, slack_bot_id, exc.code,
         )
-        if resp.status_code != 200:
-            logger.error(
-                "Failed to update Slack message via response_url: %s", resp.text,
-            )
-            return False
-
+        return False
+    logger.info("Slack approval sent: approval=%s bot=%s", approval_id, slack_bot_id)
     return True

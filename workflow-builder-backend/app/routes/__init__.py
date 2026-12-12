@@ -13,7 +13,6 @@ from app.routes.llm_vendors import router as llm_vendors_router
 from app.routes.tools import router as tool_router
 from app.routes.tool_instructions import router as tool_instructions_router
 from app.routes.tool_playground import router as tool_playground_router
-from app.routes.slack_interactivity import router as slack_interactivity_router
 from app.routes.slack_webhooks import router as slack_webhooks_router
 from app.routes.webhooks import router as webhooks_router
 from app.routes.channels import router as channels_router
@@ -71,11 +70,6 @@ def register_routers(app: FastAPI) -> None:
         prefix="/tools",
         tags=["Tool Playground"],
         dependencies=_p,
-    )
-    app.include_router(
-        slack_interactivity_router,
-        prefix="/slack",
-        tags=["Slack Interactivity"],
     )
     app.include_router(
         webhooks_router,

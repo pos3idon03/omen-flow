@@ -50,6 +50,7 @@ async def resolve_approval(approval_id: str, body: ResolveApprovalRequest, reque
             decision=body.decision,
             user_id=ctx.user_id,
             feedback=body.feedback,
+            resolved_via="app",
         )
         return _to_response(row)
     except WorkflowBuilderError as e:

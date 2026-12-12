@@ -17,6 +17,7 @@ from app.dtos.node_dto import (
     NodeListResponse,
     TestNodeRequest,
 )
+from app.features.approvals.approval_settings import validate_approval_settings
 from app.features.workflow import workflow_manager
 from app.features.workflow.node_tester import run_agent_node_test_stream
 from app.features.workflow.workflow_executor import invalidate_compiled_cache
@@ -36,6 +37,7 @@ router = APIRouter()
 async def create_node(workflow_id: str, request: CreateNodeRequest):
     """Create a node in the workflow graph."""
     try:
+        await validate_approval_settings(request.config)
         result = await workflow_manager.add_node(
             workflow_id=workflow_id,
             node_type=request.node_type,
@@ -90,6 +92,7 @@ async def update_node(workflow_id: str, node_id: str, request: UpdateNodeRequest
     """Update a node's name, description, or configuration."""
     try:
         updates = request.model_dump(exclude_none=True)
+        await validate_approval_settings(updates.get("config") or {})
         node = await workflow_manager.update_node(node_id, updates)
         invalidate_compiled_cache(workflow_id)
         return _to_response(node, workflow_id)

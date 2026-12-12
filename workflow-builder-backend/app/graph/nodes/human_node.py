@@ -36,7 +36,7 @@ _FORMAT_SYSTEM_PROMPT = (
 )
 
 _CHANNEL_FIELDS: dict[str, list[str]] = {
-    "slack": ["slack_channel_id", "slack_tool_id"],
+    "slack": ["slack_channel_id", "slack_bot_id", "operational_role_id"],
     "approvals_page": ["operational_role_id"],
 }
 

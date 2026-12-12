@@ -23,7 +23,7 @@ class ApprovalConfig(BaseModel):
     enabled: bool = False
     notification_channel: Optional[str] = None
     slack_channel_id: Optional[str] = None
-    slack_tool_id: Optional[str] = None
+    slack_bot_id: Optional[str] = None
     operational_role_id: Optional[str] = None
 
 
@@ -106,7 +106,7 @@ class HumanNode(BaseNode):
     llm_config: Optional[LLMConfig] = None
     notification_channel: Optional[str] = None
     slack_channel_id: Optional[str] = None
-    slack_tool_id: Optional[str] = None
+    slack_bot_id: Optional[str] = None
     operational_role_id: Optional[str] = None
 
 

@@ -96,6 +96,13 @@ class FakeSlackAPI:
             json.loads(r.content) for r in self.requests if r.url.path.endswith("chat.postMessage")
         ]
 
+    @property
+    def responses(self) -> list[dict]:
+        """What was posted to a ``response_url``."""
+        import json
+
+        return [json.loads(r.content) for r in self.requests if r.url.host == "hooks.slack.com"]
+
     def handle(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
         token = request.headers.get("authorization", "").removeprefix("Bearer ")
@@ -125,6 +132,7 @@ def slack_api(monkeypatch: pytest.MonkeyPatch) -> FakeSlackAPI:
 
 
 SLACK_SIGNING_SECRET = "slack-signing-secret"
+SLACK_RESPONSE_URL = "https://hooks.slack.com/actions/T1/123/responsekey9"
 
 
 @pytest.fixture
@@ -192,6 +200,51 @@ class SlackSender:
             type="message", event_id=f"Ev-{ts}", channel=channel, ts=ts, user=user,
             text=text, channel_type="im", **fields,
         )
+
+    async def interact(self, bot: dict, body: bytes, headers: dict | None = None) -> httpx.Response:
+        return await self._client.post(
+            f"/webhooks/slack/{bot['event_key']}/interactivity",
+            content=body,
+            headers={
+                "Content-Type": "application/x-www-form-urlencoded",
+                **(sign_slack(body) if headers is None else headers),
+            },
+        )
+
+    async def click(
+        self, bot: dict, value: str, *, action_id: str | None = None, channel: str = "C1",
+        user: str = "U9", response_url: str = SLACK_RESPONSE_URL,
+    ) -> httpx.Response:
+        """A correctly signed button click, in the shape Slack sends (block_actions)."""
+        import json
+        from urllib.parse import urlencode
+
+        if action_id is None:
+            action_id = "workflow_reject" if value.endswith("|rejected") else "workflow_approve"
+        payload = {
+            "type": "block_actions",
+            "user": {"id": user, "username": "jtorrance", "name": "jtorrance", "team_id": "T1"},
+            "api_app_id": "A1",
+            "token": "legacy-token",
+            "container": {
+                "type": "message", "message_ts": "1548261231.000200",
+                "channel_id": channel, "is_ephemeral": False,
+            },
+            "trigger_id": "12321423423.333649436676.d8c1bb",
+            "team": {"id": "T1", "domain": "example"},
+            "enterprise": None,
+            "is_enterprise_install": False,
+            "channel": {"id": channel, "name": "reviews"},
+            "message": {"type": "message", "bot_id": "B1", "text": "Approve?", "ts": "1548261231.000200"},
+            "state": {"values": {}},
+            "response_url": response_url,
+            "actions": [{
+                "action_id": action_id, "block_id": "b1", "type": "button", "value": value,
+                "text": {"type": "plain_text", "text": "Approve", "emoji": True},
+                "action_ts": "1548426417.840180",
+            }],
+        }
+        return await self.interact(bot, urlencode({"payload": json.dumps(payload)}).encode())
 
     @property
     def sent(self) -> list:

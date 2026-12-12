@@ -16,6 +16,24 @@ class ApprovalNotFoundError(WorkflowBuilderError):
         super().__init__(f"Approval '{approval_id}' not found", status_code=404)
 
 
+class ApprovalAlreadyResolvedError(WorkflowBuilderError):
+    """Someone answered first. ``approval`` is the row as it stands."""
+
+    def __init__(self, approval: dict[str, Any]):
+        self.approval = approval
+        super().__init__(
+            f"Approval '{approval['id']}' is already {approval['status']}", status_code=409,
+        )
+
+
+class ApprovalNotQueuedError(WorkflowBuilderError):
+    def __init__(self) -> None:
+        super().__init__(
+            "Your answer could not be passed on to the workflow. Please try again.",
+            status_code=503,
+        )
+
+
 async def create_approval(
     *,
     workflow_id: str,
@@ -29,7 +47,11 @@ async def create_approval(
     interrupt_data: dict[str, Any],
     metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Create a new pending approval record when a workflow hits an approval interrupt."""
+    """Create a new pending approval record when a workflow hits an approval interrupt.
+
+    A row still pending for the same workflow, thread and node is returned
+    instead, with ``reused`` set.
+    """
     existing = await approval_dal.get_pending_approval_for_context(
         workflow_id=workflow_id,
         thread_id=thread_id,
@@ -40,7 +62,7 @@ async def create_approval(
             "Reusing pending approval: id=%s workflow=%s thread=%s node=%s",
             existing["id"], workflow_id, thread_id, node_name,
         )
-        return existing
+        return {**existing, "reused": True}
 
     data: dict[str, Any] = {
         "id": str(uuid.uuid4()),
@@ -73,35 +95,71 @@ async def resolve_approval(
     decision: str,
     user_id: str | None,
     feedback: str | None = None,
+    resolved_via: str | None = None,
+    slack_user_id: str | None = None,
 ) -> dict[str, Any]:
-    """Mark an approval as approved or rejected and resume the workflow."""
+    """Mark an approval as approved or rejected and queue the workflow's resume.
+
+    The first answer wins, wherever it is given: later ones get
+    ``ApprovalAlreadyResolvedError`` and queue nothing. ``resolved_via`` and the
+    Slack user who clicked are kept in the approval's metadata. If the resume
+    cannot be queued, the approval is opened again and
+    ``ApprovalNotQueuedError`` is raised.
+    """
     row = await approval_dal.get_approval(approval_id)
     if not row:
         raise ApprovalNotFoundError(approval_id)
-
     if row["status"] != "pending":
-        raise WorkflowBuilderError(
-            f"Approval '{approval_id}' is already {row['status']}", status_code=409,
-        )
+        raise ApprovalAlreadyResolvedError(row)
 
-    now = datetime.now(timezone.utc).isoformat()
+    metadata = row.get("metadata") or {}
     updates: dict[str, Any] = {
         "status": decision,
-        "resolved_at": now,
+        "resolved_at": datetime.now(timezone.utc).isoformat(),
+        "metadata": {
+            **metadata,
+            **({"resolved_via": resolved_via} if resolved_via else {}),
+            **({"slack_user_id": slack_user_id} if slack_user_id else {}),
+        },
     }
     if user_id:
         updates["resolved_by"] = user_id
     if feedback:
         updates["feedback"] = feedback
 
-    updated = await approval_dal.update_approval(approval_id, updates)
+    updated = await approval_dal.resolve_if_pending(approval_id, updates)
     if not updated:
-        raise ApprovalNotFoundError(approval_id)
+        current = await approval_dal.get_approval(approval_id)
+        if not current:
+            raise ApprovalNotFoundError(approval_id)
+        raise ApprovalAlreadyResolvedError(current)
 
-    run_id = await _enqueue_workflow_resume(updated, decision, feedback)
+    try:
+        run_id = await _enqueue_workflow_resume(updated, decision, feedback)
+    except Exception as exc:
+        logger.error(
+            "Resume not queued after approval: approval=%s error=%s",
+            approval_id, type(exc).__name__,
+        )
+        await _reopen(approval_id, decision, metadata)
+        raise ApprovalNotQueuedError() from None
     if run_id:
         updated["run_id"] = run_id
     return updated
+
+
+async def _reopen(approval_id: str, decision: str, metadata: dict[str, Any]) -> None:
+    """Let the approval be answered again. A failure is logged, never raised."""
+    try:
+        reopened = await approval_dal.reopen(approval_id, decision, metadata)
+    except Exception as exc:
+        logger.error(
+            "Approval not reopened, its workflow stays paused: approval=%s error=%s",
+            approval_id, type(exc).__name__,
+        )
+        return
+    if not reopened:
+        logger.error("Approval not reopened, the row has changed: approval=%s", approval_id)
 
 
 async def get_approvals_for_user(user_id: str | None) -> dict[str, list[dict[str, Any]]]:
@@ -175,7 +233,8 @@ async def _enqueue_workflow_resume(
     """Enqueue the workflow resume so events are published to a Redis Stream.
 
     Returns the ``run_id`` that the frontend can subscribe to for real-time
-    updates, or ``None`` if the enqueue could not be performed.
+    updates, or ``None`` when the approval names no workflow run. Raises when
+    the queue does not accept the job.
     """
     from app.features.queue.queue_manager import enqueue_user_resume
 
@@ -192,23 +251,20 @@ async def _enqueue_workflow_resume(
     else:
         human_input = "rejected"
 
-    run_id = uuid.uuid4().hex
-    try:
-        await enqueue_user_resume(
-            run_id=run_id,
-            workflow_id=workflow_id,
-            thread_id=thread_id,
-            human_input=human_input,
-            user_id=str(approval.get("requested_by", "")) or None,
-        )
-        logger.info(
-            "Workflow resume enqueued after approval: approval=%s decision=%s thread=%s run_id=%s",
-            approval["id"], decision, thread_id, run_id,
-        )
-        return run_id
-    except Exception as exc:
-        logger.error(
-            "Failed to enqueue workflow resume after approval %s: %s",
-            approval["id"], exc,
-        )
-        return None
+    # Both ids come from the approval: if the queue stored the job but its reply
+    # was lost, answering again finds that job instead of adding a second one.
+    run_id = str(approval["id"]).replace("-", "")
+    requested_by = approval.get("requested_by")
+    await enqueue_user_resume(
+        run_id=run_id,
+        workflow_id=workflow_id,
+        thread_id=thread_id,
+        human_input=human_input,
+        user_id=str(requested_by) if requested_by else None,
+        job_id=f"approval_resume:{approval['id']}",
+    )
+    logger.info(
+        "Workflow resume enqueued after approval: approval=%s decision=%s thread=%s run_id=%s",
+        approval["id"], decision, thread_id, run_id,
+    )
+    return run_id

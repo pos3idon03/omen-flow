@@ -93,8 +93,13 @@ async def enqueue_user_resume(
     human_input: str,
     attachments: list[dict[str, Any]] | None = None,
     user_id: str | None = None,
+    *,
+    job_id: str | None = None,
 ) -> dict[str, Any]:
-    """Enqueue a user-initiated workflow resume."""
+    """Enqueue a user-initiated workflow resume.
+
+    ``job_id`` makes queueing idempotent: an id that already exists counts as queued.
+    """
     if await backpressure.is_overloaded():
         raise BackpressureError()
 
@@ -107,7 +112,11 @@ async def enqueue_user_resume(
         human_input,
         attachments,
         user_id,
+        _job_id=job_id,
     )
+    if job is None:  # arq: this job id already exists
+        logger.warning("User resume already queued: job=%s thread=%s", job_id, thread_id)
+        return {"job_id": job_id, "run_id": run_id}
     logger.info("Enqueued user resume: job=%s run=%s thread=%s", job.job_id, run_id, thread_id)
     return {"job_id": job.job_id, "run_id": run_id}
 

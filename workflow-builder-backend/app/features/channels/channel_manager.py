@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 import httpx
+from postgrest.exceptions import APIError
 
 from app.dal import trigger_channel_dal
 from app.features.channels import slack_client
@@ -31,6 +32,7 @@ logger = get_logger(__name__)
 TELEGRAM_BOT_API = "https://api.telegram.org"
 
 _HTTP_TIMEOUT = 30.0
+_INVALID_UUID = "22P02"  # Postgres: invalid text representation
 _HTTP_ERRORS = (httpx.HTTPError, httpx.InvalidURL)
 
 
@@ -183,6 +185,29 @@ async def delete_channel(channel_id: str) -> bool:
 
 async def get_channel(channel_id: str) -> dict[str, Any] | None:
     return await trigger_channel_dal.get_channel(channel_id)
+
+
+async def get_shared_slack_bot(
+    bot_id: str, *, require_active: bool = True,
+) -> dict[str, Any] | None:
+    """The shared Slack bot ``bot_id``, or None when it may not handle approvals.
+
+    Shared bots have no owner. A bot a user added for themselves never counts.
+    """
+    try:
+        channel = await trigger_channel_dal.get_channel(bot_id)
+    except APIError as exc:
+        if exc.code == _INVALID_UUID:  # ids come from saved settings and can be anything
+            return None
+        raise
+    if (
+        not channel
+        or channel.get("channel_type") != "slack"
+        or channel.get("user_id") is not None
+        or (require_active and not channel.get("is_active"))
+    ):
+        return None
+    return channel
 
 
 async def list_channels() -> list[dict[str, Any]]:

@@ -173,12 +173,21 @@ def _is_slack_response_url(url: str) -> bool:
         return False
 
 
-async def post_response(response_url: str, text: str) -> None:
-    """Reply through a Slack ``response_url``; refuses any other host."""
+async def post_response(
+    response_url: str, text: str, *, replace_original: bool = False,
+) -> None:
+    """Reply through a Slack ``response_url``; refuses any other host.
+
+    Only the person who clicked sees the reply, unless ``replace_original``
+    puts the text in place of the message (and its buttons) for everyone.
+    """
     if not _is_slack_response_url(response_url):
         raise SlackError("invalid_response_url")
-    for part in _sendable_parts(text):
-        await _send(response_url, token=None, payload={"text": part})
+    for index, part in enumerate(_sendable_parts(text)):
+        payload = {"text": part}
+        if replace_original and index == 0:
+            payload["replace_original"] = "true"
+        await _send(response_url, token=None, payload=payload)
 
 
 def verify_signature(

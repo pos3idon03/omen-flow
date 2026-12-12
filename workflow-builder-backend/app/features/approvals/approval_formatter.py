@@ -13,6 +13,11 @@ def get_tool_display_name(tool_name: str) -> str:
     return label.title() if label else tool_name
 
 
+def clip_for_review(text: str, limit: int = 2000) -> str:
+    """At most ``limit`` characters of ``text``; a reviewer is told when some were cut."""
+    return text if len(text) <= limit else f"{text[:limit]}\n… (shortened)"
+
+
 def extract_content_preview(tool_name: str, tool_args: dict[str, Any]) -> dict[str, Any]:
     """Build a typed content preview dict from tool arguments."""
     return _generic_preview(tool_args)
