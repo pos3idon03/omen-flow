@@ -11,7 +11,6 @@ FRONTENDS=(workflow-builder-frontend chat-frontend)
 
 IMAGE_SERVICES=(
     redis arq-ui neo4j
-    nango-db nango-server
     checkpoint-db phoenix-db phoenix
     prometheus loki promtail grafana cadvisor redis-exporter
 )

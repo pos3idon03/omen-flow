@@ -12,8 +12,6 @@
 #     mcp         MCP tool servers, Gotenberg, SearXNG
 #     ocr         documents-reader (PaddleOCR, ~8 GB RAM)
 #     graph       Neo4j for graph RAG
-#     skyvern     Skyvern browser automation (+ its Postgres and MCP proxy)
-#     browser-use browser-use MCP
 #     sandbox     code-execution sandbox (needs the sandbox-base image)
 #     tracing     Phoenix tracing (+ its Postgres)
 #     monitoring  Prometheus, Loki, Promtail, Grafana, cAdvisor, exporters, arq-ui
@@ -143,8 +141,6 @@ services:
       args:
         VITE_API_URL: /api
         VITE_AUTH_URL: /auth
-        VITE_NANGO_PUBLIC_URL: ${VITE_NANGO_PUBLIC_URL:-http://localhost:3003}
-        VITE_NANGO_CONNECT_URL: ${VITE_NANGO_CONNECT_URL:-http://localhost:3009}
     container_name: workflow-builder-frontend
     # On Windows, use http://127.0.0.1:3000 if localhost fails (IPv6 loopback vs Docker publish).
     ports:
@@ -162,8 +158,6 @@ services:
       args:
         VITE_API_URL: /api
         VITE_AUTH_URL: /auth
-        VITE_NANGO_PUBLIC_URL: ${VITE_NANGO_PUBLIC_URL:-http://localhost:3003}
-        VITE_NANGO_CONNECT_URL: ${VITE_NANGO_CONNECT_URL:-http://localhost:3009}
     container_name: chat-frontend
     # On Windows, use http://127.0.0.1:3001 if localhost fails (IPv6 loopback vs Docker publish).
     ports:
@@ -374,64 +368,6 @@ services:
           memory: 512m
     restart: unless-stopped
 
-  mcp-firecrawl:
-    build:
-      context: ./firecrawl-mcp
-    container_name: mcp-firecrawl
-    profiles: [mcp, all]
-    expose:
-      - "3000"
-    environment:
-      - CLOUD_SERVICE=true
-      - HOST=0.0.0.0
-      - PORT=3000
-      - MCP_INTERNAL_API_KEY=${MCP_INTERNAL_API_KEY:-}
-    networks:
-      - default
-      - mcp-internal
-    deploy:
-      resources:
-        limits:
-          memory: 512m
-    restart: unless-stopped
-
-  mcp-playwright:
-    build:
-      context: ./playwright-mcp
-    container_name: mcp-playwright
-    profiles: [mcp, all]
-    expose:
-      - "8021"
-      - "6080"
-    environment:
-      MCP_INTERNAL_API_KEY: ${MCP_INTERNAL_API_KEY:-}
-    networks:
-      - default
-      - mcp-internal
-    deploy:
-      resources:
-        limits:
-          memory: 1g
-    restart: unless-stopped
-
-  mcp-mydata:
-    build:
-      context: ./mydata-gov-mcp
-    container_name: mcp-mydata
-    profiles: [mcp, all]
-    expose:
-      - "8022"
-    environment:
-      MCP_INTERNAL_API_KEY: ${MCP_INTERNAL_API_KEY:-}
-    networks:
-      - default
-      - mcp-internal
-    deploy:
-      resources:
-        limits:
-          memory: 512m
-    restart: unless-stopped
-
   mcp-excel:
     build:
       context: ./excel-mcp
@@ -544,26 +480,6 @@ services:
           memory: 512m
     restart: unless-stopped
 
-  mcp-yahoo-finance:
-    build:
-      context: ./yahoo-finance-mcp
-    container_name: mcp-yahoo-finance
-    profiles: [mcp, all]
-    expose:
-      - "8029"
-    environment:
-      MCP_INTERNAL_API_KEY: ${MCP_INTERNAL_API_KEY:-}
-      YFINANCE_CACHE_TTL_SECONDS: ${YFINANCE_CACHE_TTL_SECONDS:-300}
-      YFINANCE_THROTTLE_SECONDS: ${YFINANCE_THROTTLE_SECONDS:-0.5}
-    networks:
-      - default
-      - mcp-internal
-    deploy:
-      resources:
-        limits:
-          memory: 512m
-    restart: unless-stopped
-
   searxng:
     image: searxng/searxng:latest
     container_name: searxng
@@ -576,134 +492,6 @@ services:
       resources:
         limits:
           memory: 256m
-    restart: unless-stopped
-
-  # ===========================================================================
-  # Profile: skyvern — on-premise browser automation via AI (API + MCP proxy)
-  # ===========================================================================
-
-  skyvern-postgres:
-    image: postgres:14-alpine
-    container_name: skyvern-postgres
-    profiles: [skyvern, all]
-    environment:
-      POSTGRES_USER: skyvern
-      POSTGRES_PASSWORD: skyvern
-      POSTGRES_DB: skyvern
-      PGDATA: /var/lib/postgresql/data/pgdata
-    volumes:
-      - skyvern-db-data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U skyvern"]
-      interval: 5s
-      timeout: 5s
-      retries: 5
-    deploy:
-      resources:
-        limits:
-          memory: 256m
-    restart: unless-stopped
-
-  skyvern:
-    image: public.ecr.aws/skyvern/skyvern:latest
-    container_name: skyvern
-    profiles: [skyvern, all]
-    entrypoint: ["/bin/bash", "/opt/skyvern/entrypoint-mcp.sh"]
-    # Skyvern needs its own LLM credentials: copy mcp-skyvern/skyvern.env.template
-    # to mcp-skyvern/skyvern.env and fill it in before enabling this profile.
-    env_file:
-      - path: ./mcp-skyvern/skyvern.env
-        required: false
-    expose:
-      - "8000"
-      - "8001"
-    ports:
-      - "6080:6080"
-      - "5900:5900"
-    volumes:
-      - ./mcp-skyvern/entrypoint-mcp.sh:/opt/skyvern/entrypoint-mcp.sh:ro
-      - ./mcp-skyvern/start_mcp_server.py:/opt/skyvern/start_mcp_server.py:ro
-      - ./mcp-skyvern/cookie_autodismiss.js:/opt/skyvern/cookie_autodismiss.js:ro
-      - skyvern-artifacts:/data/artifacts
-      - skyvern-videos:/data/videos
-    environment:
-      - DATABASE_STRING=postgresql+psycopg://skyvern:skyvern@skyvern-postgres:5432/skyvern
-      - BROWSER_TYPE=chromium-headful
-      - ENABLE_CODE_BLOCK=true
-      - SKYVERN_TELEMETRY=false
-    depends_on:
-      skyvern-postgres:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD", "test", "-f", "/app/.streamlit/secrets.toml"]
-      interval: 5s
-      timeout: 5s
-      retries: 5
-    deploy:
-      resources:
-        limits:
-          memory: 4g
-    restart: unless-stopped
-
-  mcp-skyvern:
-    build:
-      context: ./mcp-skyvern
-    container_name: mcp-skyvern
-    profiles: [skyvern, all]
-    expose:
-      - "8028"
-    environment:
-      MCP_INTERNAL_API_KEY: ${MCP_INTERNAL_API_KEY:-}
-      SKYVERN_API_URL: http://skyvern:8001
-    depends_on:
-      skyvern:
-        condition: service_healthy
-    networks:
-      - default
-      - mcp-internal
-    deploy:
-      resources:
-        limits:
-          memory: 256m
-    restart: unless-stopped
-
-  # ===========================================================================
-  # Profile: browser-use — AI-powered browser automation via natural language
-  # ===========================================================================
-
-  browser-use:
-    build:
-      context: ./browser-use-mcp
-    container_name: browser-use
-    profiles: [browser-use, all]
-    # Needs LLM credentials (e.g. VERTEXAI_* or a provider key) in browser-use-mcp/.env.
-    env_file:
-      - path: ./browser-use-mcp/.env
-        required: false
-    expose:
-      - "8031"
-      - "8001"
-    ports:
-      - "${BROWSER_USE_NOVNC_PORT:-6081}:6080"
-    environment:
-      MCP_INTERNAL_API_KEY: ${MCP_INTERNAL_API_KEY:-}
-      BROWSER_USE_MAX_STEPS: ${BROWSER_USE_MAX_STEPS:-50}
-      BROWSER_USE_HEADLESS: ${BROWSER_USE_HEADLESS:-true}
-      BROWSER_USE_VNC_PASSWORD: ${BROWSER_USE_VNC_PASSWORD:-}
-      BROWSER_USE_API_KEY: ${BROWSER_USE_API_KEY:-}
-      BROWSER_SESSION_IDLE_TIMEOUT: ${BROWSER_SESSION_IDLE_TIMEOUT:-600}
-      BROWSER_SESSION_MAX_COUNT: ${BROWSER_SESSION_MAX_COUNT:-5}
-      VERTEXAI_PROJECT: ${VERTEXAI_PROJECT:-}
-      VERTEXAI_LOCATION: ${VERTEXAI_LOCATION:-us-central1}
-    volumes:
-      - shared-files:/workdir
-    networks:
-      - default
-      - mcp-internal
-    deploy:
-      resources:
-        limits:
-          memory: 4g
     restart: unless-stopped
 
   # ===========================================================================
@@ -949,6 +737,3 @@ volumes:
   loki-data:
   grafana-data:
   paddlex-models:
-  skyvern-db-data:
-  skyvern-artifacts:
-  skyvern-videos:
