@@ -8,7 +8,8 @@ from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.tools import StructuredTool
 
-TOOLS = {"send_mail": "mail", "delete_record": "crm", "crm_list_records": "crm", "create_note": "notes"}
+TOOLS = {"send_mail": "mail", "delete_record": "crm", "searxng_search": "web", "create_note": "notes"}
+SOURCES = {"web": "searxng_search"}  # skill -> its built-in source; the others are custom
 IN_SLACK = {
     "enabled": True, "notification_channel": "slack", "slack_bot_id": "chan-sl-1", "slack_channel_id": "C1",
 }
@@ -81,7 +82,12 @@ class Team:
             return self.model
 
         async def load(*args: Any, **kwargs: Any) -> tuple:
-            return self.tools, [], [], {t.name: TOOLS[t.name] for t in self.tools}, self.failed
+            skills = {t.name: TOOLS[t.name] for t in self.tools}
+            metadata = [
+                {"tool_id": skill, "name": name, "source_tool": SOURCES.get(skill, ""), "tool_names": [name]}
+                for name, skill in skills.items()
+            ]
+            return self.tools, [], metadata, skills, self.failed
 
         async def none(*args: Any, **kwargs: Any) -> None:
             return None
@@ -103,11 +109,11 @@ class Team:
 
 
 def agent_config(mode: str = "solo", guard: dict[str, Any] = IN_SLACK, **more: Any) -> dict[str, Any]:
-    """An agent whose mail and CRM tools are guarded, and whose note tool is not."""
+    """An agent whose mail, CRM and web tools are guarded, and whose note tool is not. The web tool only reads."""
     return {
         "execution_mode": mode, "prompt": {"role": "Mailer", "task": "Send the mail"},
-        "skills": [{"id": s, "name": s} for s in ("mail", "crm", "notes")],
-        "skill_approval_configs": {"mail": guard, "crm": guard}, "strategy": "none", **more,
+        "skills": [{"id": s, "name": s} for s in ("mail", "crm", "web", "notes")],
+        "skill_approval_configs": {"mail": guard, "crm": guard, "web": guard}, "strategy": "none", **more,
     }
 
 

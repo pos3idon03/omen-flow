@@ -85,6 +85,30 @@ async def test_an_answer_that_can_reach_no_call_is_out_of_date(deep, team, rows,
     assert (await say("again"))["response"] and len(rows()) == 1, "the conversation goes on"
 
 
+@pytest.mark.parametrize("decision", ["approved", "rejected"])
+async def test_nothing_runs_when_the_stored_question_cannot_be_found(deep, team, rows, answer, monkeypatch, decision):
+    """The library keeps its checkpointer under another name, and the guard is gone as well."""
+    team.says(asks(call("send_mail", "c1", **MAIL)), "End.")
+    await say()
+    await deep.use(skill_approval_configs={})
+    monkeypatch.setattr(pause_gate, "_CHECKPOINTER", "gone")
+    result, _ = await answer(decision)
+    assert result["status"] == "error" and team.ran == []
+
+
+async def test_an_agent_after_the_one_that_was_answered_has_no_question(deep, team, answer):
+    first = one_agent(agent_config("deep_agent"))
+    node = first["nodes"][2]
+    first["nodes"].append({**node, "id": "n2", "name": "Second"})
+    first["edges"][1:] = [
+        {"id": "e2", "source_id": "n1", "target_id": "n2"}, {"id": "e3", "source_id": "n2", "target_id": "e"},
+    ]
+    await deep.compile(first)
+    team.says(asks(call("send_mail", "c1", **MAIL)), "Sent.", "Second here.")
+    await say()
+    assert (await answer())[0]["status"] == "completed" and team.ran == [SEND] and team.model.script == []
+
+
 async def test_a_tool_that_could_not_be_loaded_keeps_the_question(deep, team, rows, answer):
     team.says(asks(call("send_mail", "c1", **MAIL)))
     await say()
@@ -195,15 +219,6 @@ async def test_the_skill_of_a_name_is_the_one_whose_tool_is_kept(monkeypatch, fa
     monkeypatch.setattr(tool_manager, "_load_tool_from_config", tools_of)
     tools, _, _, names, _ = await llm_setup.load_tools_and_instructions([{"id": "first"}, {"id": "second"}])
     assert [t.description for t in tools] == ["first"] and names == {"send_message": "first"}
-
-
-@pytest.mark.parametrize("name,asks_first", [
-    ("get_or_create_contact", True), ("find_and_delete_rows", True), ("show_and_send", True), ("do_magic", True),
-    ("getAndDeleteRow", True), ("list.remove", True), ("get_and_purge", True),
-    ("crm_list_records", False), ("getRecords", False), ("search-contacts", False), ("gdrive_google_drive_read_file", False),
-])
-def test_only_names_that_clearly_read_are_not_asked(name, asks_first):
-    assert tool_execution.needs_review(name, {name: IN_APP}) is asks_first
 
 
 async def test_the_deep_agents_own_list_may_hold_skills(deep, team, rows, answer):
@@ -320,7 +335,7 @@ async def test_a_pause_in_the_second_attempt_gives_no_third_one(never_satisfied,
 
 async def test_the_rounds_before_a_pause_in_the_second_attempt_count(never_satisfied, team, rows, answer):
     await never_satisfied.compile(one_agent(agent_config(max_tool_rounds=3)))
-    look = [asks(call("crm_list_records", f"l{n}")) for n in range(2)]
+    look = [asks(call("searxng_search", f"l{n}")) for n in range(2)]
     team.says(*look, "I will not.", *(asks(call("send_mail", f"c{n}", **MAIL)) for n in range(6)))
     await say()
     while rows("pending"):

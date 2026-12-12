@@ -13,7 +13,12 @@ from arq import Retry, func
 from arq.connections import RedisSettings
 from arq.constants import expires_extra_ms
 
-from app.utils.errors import ApprovalOutOfDateError, RunLockUnavailableError, ThreadBusyError
+from app.utils.errors import (
+    AgentNotLoadedError,
+    ApprovalOutOfDateError,
+    RunLockUnavailableError,
+    ThreadBusyError,
+)
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -483,7 +488,9 @@ async def _run_user_resume(
         ):
             raise _resume_later(approval_id, exc) from None
         if approval_id:
-            await workflow_executor.ask_reviewer_again(approval_id)
+            await workflow_executor.ask_reviewer_again(
+                approval_id, agent_not_loaded=isinstance(exc, AgentNotLoadedError),
+            )
         if ended := await _ended_before(exc, run_id):
             return ended
         logger.error(

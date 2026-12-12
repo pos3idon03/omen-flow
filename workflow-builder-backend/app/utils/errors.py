@@ -33,6 +33,13 @@ class ApprovedToolGoneError(ApprovalOutOfDateError):
         )
 
 
+class AgentNotLoadedError(WorkflowBuilderError):
+    """The agent of an approval could not be read or built, so the answer reached nobody."""
+
+    def __init__(self) -> None:
+        super().__init__("The agent could not be loaded, so nothing has run yet.", status_code=503)
+
+
 class QuestionUnknownError(WorkflowBuilderError):
     """Nobody can tell whether a run waits for an answer, so it must not be taken for finished."""
 

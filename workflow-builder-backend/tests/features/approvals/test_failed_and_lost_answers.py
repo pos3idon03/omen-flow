@@ -290,6 +290,8 @@ async def test_the_library_is_checked_at_startup(monkeypatch):
         ("STRICT_RESUME", {"__another_name": True}),
         ("read_task_statuses", lambda writes: {}),
         ("_interrupt_id", lambda ns, n: "x"),
+        ("_CHECKPOINTER", "gone"),
+        ("_GIVEN", "gone"),
     ):
         with monkeypatch.context() as m:
             m.setattr(pause_gate, name, value)

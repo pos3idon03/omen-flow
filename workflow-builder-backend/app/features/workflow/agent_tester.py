@@ -41,8 +41,14 @@ from app.features.workflow.workflow_executor import (
 from app.features.workflow.memory_retriever import retrieve_relevant_memories
 from app.features.workflow.soul_rag import retrieve_soul_context
 from app.graph.nodes.agent_node import create_agent_node
+from app.graph.nodes.agent_node.reviewed_calls import is_approval
 from app.graph.state import WorkflowState
-from app.utils.errors import ApprovalOutOfDateError, QuestionUnknownError, WorkflowBuilderError
+from app.utils.errors import (
+    AgentNotLoadedError,
+    ApprovalOutOfDateError,
+    QuestionUnknownError,
+    WorkflowBuilderError,
+)
 from app.utils.image_upload import extract_and_upload_images
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
@@ -50,6 +56,10 @@ from app.utils.safe_filename import sanitize_filename
 from app.utils.url_validator import is_safe_url
 
 logger = get_logger(__name__)
+
+REJECTED_WITHOUT_AGENT = (
+    "The action was rejected, so it was not run. The agent could not be loaded, so it did not go on."
+)
 
 
 def _sse_event(data: dict[str, Any]) -> str:
@@ -487,17 +497,7 @@ async def _agent_events(
     final_text = final_text or "No response generated"
     await held.release()
     yield {"type": "done", "response": final_text}
-
-    try:
-        await agent_chat_dal.save_message(
-            agent_id=agent_id,
-            thread_id=thread_id,
-            role="assistant",
-            content=final_text,
-            tool_calls=tool_names,
-        )
-    except Exception as exc:
-        logger.warning("Failed to persist assistant message for agent '%s': %s", agent_id, exc)
+    await _save_reply(agent_id, thread_id, final_text, tool_names)
 
     try:
         await _log_agent_test_activity(
@@ -511,6 +511,20 @@ async def _agent_events(
         )
     except Exception as exc:
         logger.warning("Failed to log agent test activity: %s", exc)
+
+
+async def _save_reply(agent_id: str, thread_id: str, text: str, tool_names: list[str]) -> None:
+    """Add what the agent said to its chat's history. A failure is only logged."""
+    try:
+        await agent_chat_dal.save_message(
+            agent_id=agent_id,
+            thread_id=thread_id,
+            role="assistant",
+            content=text,
+            tool_calls=tool_names,
+        )
+    except Exception as exc:
+        logger.warning("Failed to persist assistant message for agent '%s': %s", agent_id, exc)
 
 
 def _question_events(question: dict[str, Any], agent_id: str, thread_id: str) -> list[dict[str, Any]]:
@@ -926,12 +940,30 @@ async def resume_agent_to_stream(
     step = await waiting_steps.step_of(thread_id)
     if step is None:
         return await _until_stopped(run_id, thread_id, run())
-    if not await waiting_steps.is_wanted(step, agent_id, thread_id):
+    if not await waiting_steps.is_wanted(step):
         logger.warning("Answer for a plan that has ended, nothing run: plan run=%s", step["run_id"])
         await waiting_steps.say_it_is_closed(step, thread_id)
         raise ApprovalOutOfDateError(waiting_steps.PLAN_ENDED)
     # The user's Stop button names the run of the plan.
     return await _until_stopped(step["run_id"], thread_id, _until_stopped(run_id, thread_id, run()))
+
+
+async def _reject_without_agent(
+    run_id: str, agent_id: str, thread_id: str, approval_id: str, interrupt_id: str,
+) -> dict[str, Any]:
+    """End the question of a rejected action. That needs no agent, only its comment on it is missing."""
+    from app.features.approvals import approval_resume
+
+    pause = await pause_gate.find_waiting_pause(thread_id, {"interrupt_id": interrupt_id})
+    if pause is None or pause.answered:
+        raise ApprovalOutOfDateError()
+    await approval_resume.mark_started(approval_id)
+    await pause_gate.end_questions(thread_id)
+    await thread_lock.current(thread_id).release()
+    await publish_event(run_id, {"type": "thread_id", "thread_id": thread_id})
+    await publish_event(run_id, {"type": "done", "response": REJECTED_WITHOUT_AGENT})
+    await _save_reply(agent_id, thread_id, REJECTED_WITHOUT_AGENT, [])
+    return {"status": "completed", "thread_id": thread_id, "response": REJECTED_WITHOUT_AGENT}
 
 
 async def _resume_agent_to_stream(
@@ -945,13 +977,22 @@ async def _resume_agent_to_stream(
 ) -> dict[str, Any]:
     from app.features.approvals import approval_resume
 
-    agent_row = await agent_dal.get_agent(agent_id)
-    if not agent_row:
-        logger.warning("Agent of an approval was deleted: agent=%s approval=%s", agent_id, approval_id)
-        raise ApprovalOutOfDateError()
-    agent_name = agent_row.get("name", "standalone_agent")
-    config = {**(agent_row.get("config") or {}), "node_name": agent_name}
-    compiled = await _compile_agent_graph(await create_agent_node(config))
+    try:
+        agent_row = await agent_dal.get_agent(agent_id)
+        if not agent_row:
+            logger.warning("Agent of an approval was deleted: agent=%s approval=%s", agent_id, approval_id)
+            raise ApprovalOutOfDateError()
+        agent_name = agent_row.get("name", "standalone_agent")
+        config = {**(agent_row.get("config") or {}), "node_name": agent_name}
+        compiled = await _compile_agent_graph(await create_agent_node(config))
+    except ApprovalOutOfDateError:
+        raise
+    except Exception as exc:
+        logger.error("Agent of an approval not loaded: agent=%s error=%s", agent_id, type(exc).__name__)
+        if is_approval(human_input):
+            raise AgentNotLoadedError() from exc
+        return await _reject_without_agent(run_id, agent_id, thread_id, approval_id, interrupt_id)
+
     run_config = _build_agent_run_config(thread_id, config.get("max_iterations", 10))
     answer = await pause_gate.approval_answer(compiled, run_config, interrupt_id, human_input)
     await approval_resume.mark_started(approval_id)

@@ -15,7 +15,7 @@ pause, and its run would silently replace it.
 """
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypedDict
 
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.config import get_config
@@ -47,6 +47,7 @@ _STEP_TRIGGER = "branch:to:"  # + step name: the channel that starts a step
 _SENT_STEPS = "__pregel_tasks"  # steps started with Send
 _CHECKPOINTER = "__pregel_checkpointer"  # in the "configurable" of a step that can pause
 _GIVEN = "__pregel_resume_map"  # there too: the answers this run was started with, by pause
+_ANSWERED_STEP = "answered_step"  # our own, there too: the step of the outermost graph that this run answers
 
 REVIEWER_CHANNELS = frozenset({"approvals_page", "slack"})
 
@@ -61,6 +62,7 @@ class WaitingPause:
     id: str
     value: Any
     answered: bool  # the answer is stored, but the step did not finish
+    step: str = ""  # the id of the step of the outermost graph that asked
 
 
 @dataclass(frozen=True)
@@ -150,9 +152,9 @@ async def _pauses_in(checkpointer: Any, saved: Any) -> dict[str, WaitingPause]:
         return {}
     return {
         pause.id: WaitingPause(
-            pause.id, pause.value, await _has_answer(checkpointer, saved, pause.id),
+            pause.id, pause.value, await _has_answer(checkpointer, saved, pause.id), step,
         )
-        for status in read_task_statuses(saved.pending_writes or []).values()
+        for step, status in read_task_statuses(saved.pending_writes or []).items()
         for pause in status.pending_interrupts
     }
 
@@ -192,6 +194,12 @@ async def ensure_question(thread_id: str) -> None:
         raise NoQuestionError()
 
 
+def _resume(config: dict[str, Any], pause: WaitingPause, value: Any) -> Command:
+    """The command that answers this pause. ``config`` tells its step so (see ``questions_of_this_step``)."""
+    config["configurable"][_ANSWERED_STEP] = pause.step
+    return Command(resume={pause.id: value})
+
+
 async def typed_answer(compiled: Any, config: dict[str, Any], value: Any) -> Continuation | None:
     """How the run goes on when a person sends ``value``. None: as a new request.
 
@@ -216,7 +224,7 @@ async def typed_answer(compiled: Any, config: dict[str, Any], value: Any) -> Con
     pause = shown[0]
     if _needs_reviewer(pause):
         raise ReviewerRequiredError()
-    return Continuation(Command(resume={pause.id: value}))
+    return Continuation(_resume(config, pause, value))
 
 
 async def typed_resume(compiled: Any, config: dict[str, Any], value: Any) -> Continuation:
@@ -239,7 +247,7 @@ async def approval_answer(
     pauses = await waiting_pauses(compiled.checkpointer, config["configurable"]["thread_id"])
     if interrupt_id not in pauses or pauses[interrupt_id].answered:
         raise ApprovalOutOfDateError()
-    return Continuation(Command(resume={interrupt_id: value}))
+    return Continuation(_resume(config, pauses[interrupt_id], value))
 
 
 # What an approval showed, as _check_interrupt names it and as the node gave it.
@@ -287,16 +295,41 @@ async def find_waiting_pause(thread_id: str, asked: dict[str, Any]) -> WaitingPa
     return next((pause for pause in pauses.values() if shows(asked, pause)), None)
 
 
-async def end_questions(thread_id: str) -> None:
-    """Let the thread wait for nothing any more. What has been said stays. Only for the holder of the thread."""
+async def _write_state(thread_id: str, schema: Any, values: dict[str, Any] | None, as_node: str) -> None:
     checkpointer = await get_async_postgres_saver()
     if checkpointer is None:
         return
-    builder = StateGraph(WorkflowState)
+    builder = StateGraph(schema)
     builder.add_node("nothing", lambda state: {})
     builder.add_edge(START, "nothing")
     graph = builder.compile(checkpointer=checkpointer)
-    await graph.aupdate_state({"configurable": {"thread_id": thread_id}}, None, as_node=END)
+    await graph.aupdate_state({"configurable": {"thread_id": thread_id}}, values, as_node=as_node)
+
+
+async def end_questions(thread_id: str) -> None:
+    """Let the thread wait for nothing any more. What has been said stays. Only for the holder of the thread."""
+    await _write_state(thread_id, WorkflowState, None, END)
+
+
+class _PlanRun(TypedDict):
+    open_step: int | None
+
+
+def _plan_thread(run_id: str) -> str:
+    return f"plan-run-{run_id}"
+
+
+async def set_open_step(run_id: str, step: int | None) -> None:
+    """Remember for good which step of a plan's run may ask. None: no step, or none any more.
+
+    It is kept where the questions are: whoever can read a question can read this.
+    """
+    await _write_state(_plan_thread(run_id), _PlanRun, {"open_step": step}, "nothing")
+
+
+async def open_step(run_id: str) -> int | None:
+    """See ``set_open_step``. None for a run that nothing is known about."""
+    return (await state_of(_plan_thread(run_id))).get("open_step")
 
 
 # ---------------------------------------------------------------------------
@@ -316,19 +349,26 @@ async def questions_of_this_step() -> list[tuple[dict[str, Any], Any]]:
     """What the running step of the outermost graph had asked when it paused, with the answers given now.
 
     An answer is None when this run brought none for that question. The list is
-    empty when the step did not pause before.
+    empty when the step did not pause before. Raises ``RuntimeError`` when the
+    run answers this step but its question is not found: the answer may be a no.
     """
-    if not can_pause():
+    try:
+        conf = get_config()["configurable"]
+    except RuntimeError:  # not in a graph
         return []
-    conf = get_config()["configurable"]
-    step_id = conf["checkpoint_ns"].split("|")[0].rpartition(":")[2]
-    saved = await _saved(conf[_CHECKPOINTER], conf["thread_id"])
-    status = read_task_statuses(saved.pending_writes or []).get(step_id) if saved else None
-    given = conf.get(_GIVEN) or {}
-    return [
-        (pause.value, given.get(pause.id))
-        for pause in (status.pending_interrupts if status else ()) if isinstance(pause.value, dict)
-    ]
+    step = conf.get("checkpoint_ns", "").split("|")[0].rpartition(":")[2]
+    questions: list[tuple[dict[str, Any], Any]] = []
+    if can_pause():
+        saved = await _saved(conf[_CHECKPOINTER], conf["thread_id"])
+        status = read_task_statuses(saved.pending_writes or []).get(step) if saved else None
+        given = conf.get(_GIVEN) or {}
+        questions = [
+            (pause.value, given.get(pause.id))
+            for pause in (status.pending_interrupts if status else ()) if isinstance(pause.value, dict)
+        ]
+    if not questions and step and conf.get(_ANSWERED_STEP) == step:
+        raise RuntimeError("The question that was answered could not be found, so nothing was done.")
+    return questions
 
 
 # ---------------------------------------------------------------------------
@@ -336,11 +376,41 @@ async def questions_of_this_step() -> list[tuple[dict[str, Any], Any]]:
 # ---------------------------------------------------------------------------
 
 
+async def _check_questions_of_a_step() -> None:
+    found: list[Any] = []
+
+    async def ask(state: dict[str, Any]) -> dict[str, Any]:
+        interrupt({"ask": "this"})
+        return {}
+
+    inner = StateGraph(dict)
+    inner.add_node("ask", ask)
+    inner.add_edge(START, "ask")
+    inner_graph = inner.compile()
+
+    async def work(state: dict[str, Any]) -> dict[str, Any]:
+        found.append(await questions_of_this_step())
+        await inner_graph.ainvoke({"a": 1})
+        return {}
+
+    outer = StateGraph(dict)
+    outer.add_node("work", work)
+    outer.add_edge(START, "work")
+    graph = outer.compile(checkpointer=MemorySaver())
+    config = {"configurable": {"thread_id": "check", **STRICT_RESUME}}
+    await graph.ainvoke({"a": 1}, config)
+    [pause] = await waiting_pauses(graph.checkpointer, "check")
+    await graph.ainvoke((await approval_answer(graph, config, pause, "no")).query, config)
+    if found != [[], [({"ask": "this"}, "no")]]:
+        raise ValueError("a step does not find its question")
+
+
 async def check_library() -> None:
     """Refuse to start when LangGraph does not store pauses and answers as read above.
 
     Pauses a small graph twice, in memory, and lets its step fail after the
-    second answer. Raises ``RuntimeError``.
+    second answer. Then a step that asks inside a graph of its own must find its
+    question, with the answer. Raises ``RuntimeError``.
     """
     async def ask_twice(state: dict[str, Any]) -> dict[str, Any]:
         interrupt("one")
@@ -376,6 +446,7 @@ async def check_library() -> None:
         except ValueError:
             pass
         await waiting("two", True)
+        await _check_questions_of_a_step()
     except Exception as exc:
         raise RuntimeError(
             "The installed LangGraph does not fit app/features/workflow/pause_gate.py, so approvals "

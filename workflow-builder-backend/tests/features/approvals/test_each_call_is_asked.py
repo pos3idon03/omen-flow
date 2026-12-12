@@ -154,10 +154,10 @@ async def test_the_other_modes_ask_for_each_call(flow, team, rows, answer, monke
 
 
 async def test_unguarded_and_reading_tools_run_without_a_question(flow, team, rows):
-    team.says(asks(call("create_note", "c1", text="hi"), call("crm_list_records", "c2")), "Noted.")
+    team.says(asks(call("create_note", "c1", text="hi"), call("searxng_search", "c2")), "Noted.")
     result = await say()
     assert not result.get("interrupted") and await last_words(flow) == "Noted." and rows() == []
-    assert team.ran == [("create_note", {"text": "hi"}), ("crm_list_records", {})]
+    assert team.ran == [("create_note", {"text": "hi"}), ("searxng_search", {})]
 
 
 async def test_a_run_that_cannot_wait_refuses_guarded_tools(flow, team, rows, monkeypatch):

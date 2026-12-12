@@ -7,10 +7,9 @@ from arq import Retry
 from langgraph.pregel import Pregel
 
 from app.features.agents import deep_agent_orchestrator, waiting_steps
-from app.features.approvals import approval_resume
+from app.features.approvals import approval_manager, approval_resume
 from app.features.queue import worker
-from app.features.workflow import agent_tester
-from app.features.workflow.run_event_stream import publish_event
+from app.features.workflow import agent_tester, pause_gate, workflow_executor
 from tests.features.approvals.agent_kit import asks, call
 from tests.features.approvals.test_stop_and_shutdown import Gate, ended, reached, shut_down
 
@@ -182,13 +181,110 @@ async def test_a_question_of_a_deleted_conversation_is_closed_everywhere(plan, t
     assert plan.events()[-1]["type"] == "error" and "ended" in plan.events()[-1]["content"]
 
 
-async def test_a_plan_that_went_on_without_the_step_does_not_want_its_answer(plan, team, rows, client, work):
+WENT_ON = "This request is out of date: the plan went on without this step, so nothing was approved."
+
+
+@pytest.fixture
+def late(plan, team, monkeypatch):
+    """The second step's question is stored, but its time is over: the plan goes on with the third step."""
+    real = agent_tester._stream_graph_events
+
+    async def too_late(*args, **kwargs):
+        asked = False
+        async for chunk in real(*args, **kwargs):
+            asked = asked or "guard_pending" in chunk
+            if not asked:
+                yield chunk
+        if asked:
+            yield 'data: {"type": "terminated", "message": "time is over"}\n\n'
+
+    monkeypatch.setattr(agent_tester, "_stream_graph_events", too_late)
+    three_steps(team, asks(call("create_note", "c2", text="hi")), "Noted.")
+    return plan
+
+
+async def test_a_question_that_came_too_late_is_closed_before_the_next_step(late, team, rows, client, work):
+    during = []
+
+    async def look():
+        response = await client.post(f"/approvals/{rows()[0]['id']}/resolve", json={"decision": "approved"})
+        during.append((rows()[0]["status"], response.status_code, response.json()["detail"]))
+
+    team.during["create_note"] = look
+    assert (await late())["status"] == "completed"
+    assert during == [("superseded", 409, WENT_ON)] and await work() == [] and team.ran == [NOTE]
+
+
+@pytest.mark.parametrize("hours", [0, 2, 100])
+@pytest.mark.parametrize("how", ["completed", "failed", "stopped"])
+@pytest.mark.parametrize("by", ["app", "worker"])
+async def test_an_answer_after_the_plan_has_ended_does_nothing(
+    plan, team, rows, client, work, fake_db, fake_redis, monkeypatch, request, how, hours, by,
+):
+    """Also when its approvals could not be closed, and when its stream is long gone."""
+    async def down(*args):
+        raise ConnectionError("down")
+
+    monkeypatch.setattr(approval_manager, "close_for_plan", down)
+    if how == "completed":
+        await request.getfixturevalue("late")()
+    else:
+        three_steps(team)
+        await plan()
+        if how == "stopped":
+            await client.post("/deep-agent/runs/r1/terminate")
+        else:
+            await deep_agent_orchestrator.record_interrupted_resume("r1", "conv-1", "u", None, "cut off")
+    ran, seen = list(team.ran), len(team.model.seen)
+    if by == "worker":  # it was answered just before the end
+        monkeypatch.setattr(approval_manager, "_ensure_plan_waits", _nothing)
+    fake_redis.redis.pass_time(hours)
+    events = plan.events()
+    response = await client.post(f"/approvals/{rows()[0]['id']}/resolve", json={"decision": "approved"})
+    assert response.status_code == (409 if by == "app" else 200)
+    assert [r["status"] for r in await work()] == ([] if by == "app" else ["out_of_date"])
+    assert [r["status"] for r in rows()] == ["superseded"] and rows()[0]["metadata"]["closed_reason"] == ENDED
+    assert team.ran == ran and len(team.model.seen) == seen and await plan.go_on() == []
+    assert plan.events() == ([] if hours else events), "nothing is added to a stream that has ended"
+
+
+async def _nothing(*args):
+    return None
+
+
+@pytest.mark.parametrize("hours", [0, 2])
+async def test_a_question_without_an_approval_is_not_asked_after_the_plan_failed(
+    plan, agents, team, rows, fake_redis, monkeypatch, hours,
+):
+    three_steps(team)
+    with monkeypatch.context() as patch:
+        async def down(**kwargs):
+            raise ConnectionError("down")
+
+        patch.setattr(approval_manager, "create_approval", down)
+        assert (await plan())["status"] == "error" and rows() == []
+    fake_redis.redis.pass_time(hours)
+    waiting = [t for t in list(agents.storage) if await pause_gate.reviewer_question(t)]
+    assert len(waiting) == 1
+    await workflow_executor.repair_question(waiting[0])
+    assert rows() == []
+
+
+async def test_a_lost_stream_alone_decides_nothing(plan, team, answer, fake_redis):
     three_steps(team)
     await plan()
-    await publish_event("r1", {"type": "step_start", "step": 3})
-    response = await client.post(f"/approvals/{rows()[0]['id']}/resolve", json={"decision": "approved"})
-    assert response.status_code == 409 and await work() == [] and team.ran == []
-    assert plan.types()[-1] == "step_start", "the plan is still at work"
+    fake_redis.redis.streams.clear()
+    await answer()
+    assert (await plan.go_on())[0]["status"] == "completed" and team.ran == [SEND, NOTE]
+
+
+async def test_a_step_does_not_begin_when_nobody_could_remember_it(plan, team, monkeypatch):
+    async def down(*args):
+        raise ConnectionError("down")
+
+    monkeypatch.setattr(pause_gate, "set_open_step", down)
+    three_steps(team)
+    assert (await plan())["status"] == "error" and team.model.seen == [] and plan.status() == "failed"
 
 
 async def test_a_time_out_while_the_question_is_stored_does_not_go_on(plan, team, rows, answer, monkeypatch):

@@ -65,15 +65,15 @@ async def test_guard_applies_to_custom_mcp_and_builtin_write_tools(loaded):
             )
 
 
-async def test_guard_lets_reads_and_unguarded_skills_through(loaded):
+async def test_guard_lets_unguarded_skills_through_but_no_custom_read(loaded):
     tool_map, name_to_skill = await loaded()
     guards = build_guard_lookup({"skill-mcp": {"enabled": True}}, name_to_skill)
 
-    read = await execute_tool_calls(
-        [{"name": "crm_list_records", "args": {"text": "hi"}, "id": "c1"}],
-        tool_map, "Agent", guard_configs=guards,
-    )
-    assert "ran crm_list_records" in read[0].content
+    with pytest.raises(GuardApprovalRequired):
+        await execute_tool_calls(
+            [{"name": "crm_list_records", "args": {"text": "hi"}, "id": "c1"}],
+            tool_map, "Agent", guard_configs=guards,
+        )
 
     unguarded = await execute_tool_calls(
         [{"name": "word_create_document", "args": {"text": "hi"}, "id": "c2"}],

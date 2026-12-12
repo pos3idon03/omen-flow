@@ -22,6 +22,7 @@ from app.features.workflow.soul_rag import retrieve_soul_context
 from app.features.workflow.workflow_compiler import compile_workflow
 from app.graph.nodes.agent_node.documents import cleanup_document_resources
 from app.utils.errors import (
+    AgentNotLoadedError,
     ApprovalOutOfDateError,
     ApprovedToolGoneError,
     ConversationRefusedError,
@@ -1852,7 +1853,8 @@ async def _dispatch_approval(
 
     The approval always waits in the app, so a Slack message that cannot be
     sent loses nothing. Questions for the sender ("chat") are not approvals.
-    With ``may_be_partly_done`` in ``interrupt`` both begin with a warning.
+    With ``may_be_partly_done`` or ``agent_not_loaded`` in ``interrupt`` both
+    begin with a text that says so.
     """
     from app.features.agents import waiting_steps
     from app.features.approvals import approval_manager
@@ -1889,9 +1891,14 @@ async def _dispatch_approval(
         description = format_guard_description(interrupt["tool_name"], tool_args)
         slack_content = format_arguments(interrupt.get("slack_tool_args") or mask_secrets(tool_args))
 
+    note = ""
     if interrupt.get("may_be_partly_done"):
-        prompt = f"{PARTLY_DONE_WARNING}\n\n{prompt}"
-        description = f"{PARTLY_DONE_WARNING}\n\n{description}"
+        note = PARTLY_DONE_WARNING
+    elif interrupt.get("agent_not_loaded"):
+        note = AgentNotLoadedError().message
+    if note:
+        prompt = f"{note}\n\n{prompt}"
+        description = f"{note}\n\n{description}"
 
     metadata = {**(interrupt.get("approval_metadata") or {}), "target_type": target_type}
     if user_message or user_attachments:
@@ -1951,7 +1958,7 @@ async def _is_wanted(target_type: str, target_id: str, thread_id: str) -> bool:
         logger.warning("Reviewer not asked, the target was deleted: type=%s id=%s", target_type, target_id)
         return False
     step = await waiting_steps.step_of(thread_id) if target_type == "agent" else None
-    return step is None or await waiting_steps.is_wanted(step, target_id, thread_id)
+    return step is None or await waiting_steps.is_wanted(step)
 
 
 # ---------------------------------------------------------------------------
@@ -2154,9 +2161,10 @@ async def _resume_workflow_to_stream(
         raise
 
 
-async def ask_reviewer_again(approval_id: str) -> None:
+async def ask_reviewer_again(approval_id: str, *, agent_not_loaded: bool = False) -> None:
     """Make a new approval when an answered one stopped without reaching the run.
 
+    With ``agent_not_loaded`` the new one says that this was the reason.
     Only a reviewer can continue such a run. Not when the graph has kept the
     first answer: a second could not change it, and anyone may repeat the step.
     """
@@ -2164,14 +2172,14 @@ async def ask_reviewer_again(approval_id: str) -> None:
         approval = await approval_dal.get_approval(approval_id)
         if approval:
             async with thread_lock.hold(approval["thread_id"]):
-                await _ask_again(approval)
+                await _ask_again(approval, agent_not_loaded)
     except ThreadBusyError:
         logger.info("Reviewer not asked again, the thread has a new run: approval=%s", approval_id)
     except Exception as exc:
         logger.error("Reviewer not asked again: approval=%s error=%s", approval_id, type(exc).__name__)
 
 
-async def _ask_again(approval: dict[str, Any]) -> None:
+async def _ask_again(approval: dict[str, Any], agent_not_loaded: bool = False) -> None:
     from app.features.approvals import approval_resume
 
     pause = await pause_gate.find_waiting_pause(approval["thread_id"], approval["interrupt_data"])
@@ -2184,7 +2192,10 @@ async def _ask_again(approval: dict[str, Any]) -> None:
     await approval_resume.give_up(approval)
     metadata = approval.get("metadata") or {}
     original = metadata.get("original_input") or {}
-    asked = {**approval["interrupt_data"], "interrupt_id": pause.id}  # old ones have no id
+    asked = {
+        **approval["interrupt_data"], "interrupt_id": pause.id,  # old ones have no id
+        "agent_not_loaded": agent_not_loaded,
+    }
     if approval["status"] == "approved" and "resume_started_at" in metadata:
         asked["may_be_partly_done"] = True
     await _dispatch_approval(

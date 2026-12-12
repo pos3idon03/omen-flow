@@ -18,7 +18,7 @@ from langgraph.errors import GraphInterrupt
 from langgraph.types import interrupt
 
 from .reviewed_calls import answer_call, ask_key, call_key, is_approval, is_rejected, not_run, refuse
-from .tool_execution import build_guard_data, needs_review
+from .tool_execution import build_guard_data
 
 _REJECTED_BEFORE = "rejected_before"  # in a question: how many calls of this run were rejected before it
 _WHO_IS_ASKED = ("notification_channel", "slack_channel_id", "slack_bot_id", "operational_role_id")
@@ -110,7 +110,7 @@ def review_tool(
     """
     name = getattr(tool, "name", "")
     asked = reviews.settings_of(name)
-    if not (needs_review(name, guard_configs) or name in always or asked is not None):
+    if not (name in guard_configs or name in always or asked is not None):
         return tool
     return ReviewedTool(
         name=name, description=tool.description, args_schema=tool.args_schema or tool.get_input_schema(),

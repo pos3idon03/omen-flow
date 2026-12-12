@@ -3,11 +3,16 @@
 A step is a run of a standalone agent on a thread of its own. When that agent
 asks a reviewer, the plan's job ends and the approval is an ordinary one for the
 agent. The agent's state says which plan waits for it (``waits_for``), so nothing
-else has to remember it. Its approvals name the run and the step too (``marks``),
-and are closed when that run ends. After the answer the worker lets the agent finish, and a
+else has to remember it. After the answer the worker lets the agent finish, and a
 new job goes on with the plan, on the stream of the same run.
+
+An answer counts only for the step that the run has open, which is stored before
+the step begins (``pause_gate.set_open_step``) and cleared when it is over without
+a question, and when the run ends (``close_questions``). The approvals name the run
+too (``marks``), so they are closed at the same time.
 """
 
+from functools import partial
 from typing import Any
 
 from app.dal import approval_dal, deep_agent_conversation_dal
@@ -26,7 +31,6 @@ from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-_PLAN_IS_OVER = frozenset({"plan_ended", "plan_stopped"})  # ``closed_by`` of an approval
 WAITING_TEXT = "This step is waiting for a reviewer's approval. It will continue once they answer."
 NOT_IN_A_PLAN = (
     "This step asked a question that can only be answered in the agent's own chat, so the plan was "
@@ -38,6 +42,7 @@ NOT_KNOWN = (
     "Please start it again."
 )
 PLAN_ENDED = "This request is out of date: the plan that asked for it has ended, so nothing was approved."
+WENT_ON = "This request is out of date: the plan went on without this step, so nothing was approved."
 CLOSED_TEXT = "This plan has ended, so the action that waited for a reviewer was not run."
 FAILED_TEXT = "This step failed after the reviewer's answer, so the plan was stopped."
 
@@ -53,26 +58,19 @@ async def marks(thread_id: str) -> dict[str, Any]:
     return {"plan_run_id": step["run_id"], "plan_step": step["step_number"]} if step else {}
 
 
-async def is_wanted(step: dict[str, Any], agent_id: str, thread_id: str) -> bool:
+async def is_wanted(step: dict[str, Any]) -> bool:
     """Whether the run of this plan still waits at this step: it was not stopped, did not end and did not go on.
 
-    Other plans of the same conversation do not matter. The approvals remember
-    for good that the run has ended, its stream only for an hour.
+    Other plans of the same conversation do not matter. The run's stream can
+    only say no: it is gone an hour after the end.
     """
-    for row in await approval_dal.list_for_thread(agent_id, thread_id):
-        stored = row.get("metadata") or {}
-        if stored.get("plan_run_id") == step["run_id"] and stored.get("closed_by") in _PLAN_IS_OVER:
-            return False
+    if await pause_gate.open_step(step["run_id"]) != step["step_number"]:
+        return False
     if await is_cancellation_requested(step["run_id"]):
         return False
     if not await deep_agent_conversation_dal.get_conversation(step["conversation_id"], step["user_id"]):
         return False
-    last = await _last_event(step)
-    if waits := last.get("waits_for_reviewer"):
-        return waits["thread_id"] == thread_id
-    if last.get("type") in TERMINAL_EVENT_TYPES or last.get("type") == "execution_paused":
-        return False
-    return last.get("step", step["step_number"]) == step["step_number"]
+    return (await _last_event(step)).get("type") not in TERMINAL_EVENT_TYPES
 
 
 async def _last_event(step: dict[str, Any]) -> dict[str, Any]:
@@ -81,27 +79,33 @@ async def _last_event(step: dict[str, Any]) -> dict[str, Any]:
 
 async def close_if_unwanted(approval: dict[str, Any]) -> bool:
     """Whether the plan still waits for this approval. If not, its run is told that it is closed."""
-    agent_id, thread_id = approval["workflow_id"], approval["thread_id"]
-    step = await step_of(thread_id)
-    if step is None or await is_wanted(step, agent_id, thread_id):
+    step = await step_of(approval["thread_id"])
+    if step is None or await is_wanted(step):
         return True
-    await say_it_is_closed(step, thread_id)
+    await say_it_is_closed(step, approval["thread_id"])
     return False
 
 
 async def say_it_is_closed(step: dict[str, Any], thread_id: str) -> None:
     """End the stream of a run that the app still shows as waiting here. One that ended or went on is left alone."""
     last = await _last_event(step)
-    if not last or (last.get("waits_for_reviewer") or {}).get("thread_id") == thread_id:
+    if (last.get("waits_for_reviewer") or {}).get("thread_id") == thread_id:
         await publish_event(step["run_id"], {"type": "error", "content": CLOSED_TEXT})
 
 
-async def close_questions(run_id: str, closed_by: str = "plan_ended") -> None:
-    """Close what a run that has just ended asked its reviewers. A failure is only logged."""
-    try:
-        await approval_manager.close_for_plan(run_id, closed_by, PLAN_ENDED)
-    except Exception as exc:
-        logger.error("Questions of a plan not closed: run=%s error=%s", run_id, type(exc).__name__)
+async def close_questions(run_id: str, closed_by: str = "plan_ended", reason: str = PLAN_ENDED) -> None:
+    """Let no question of this run count any more: it has ended, or its step is over.
+
+    Either half is enough to refuse an answer. A failure is only logged.
+    """
+    for close in (
+        partial(pause_gate.set_open_step, run_id, None),
+        partial(approval_manager.close_for_plan, run_id, closed_by, reason),
+    ):
+        try:
+            await close()
+        except Exception as exc:
+            logger.error("Questions of a plan not closed: run=%s error=%s", run_id, type(exc).__name__)
 
 
 async def begin_waiting(step: dict[str, Any], question: dict[str, Any]) -> str | None:
@@ -139,7 +143,7 @@ async def after_answer(
     step = await step_of(thread_id)
     if step is None:
         return
-    if not await is_wanted(step, agent_id, thread_id):
+    if not await is_wanted(step):
         await say_it_is_closed(step, thread_id)
         return
     if ended.get("status") == "already_finished":  # a restart came between the agent's end and this

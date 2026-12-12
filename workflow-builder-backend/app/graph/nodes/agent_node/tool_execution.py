@@ -12,7 +12,7 @@ from app.features.governance.audit_logger import record_policy_decision, record_
 from app.features.governance.governance_service import evaluate_action as _governance_eval
 from app.features.observability import activity_manager
 from app.utils.logger import get_logger
-from app.utils.tool_classifier import only_reads
+from app.utils.tool_classifier import READ_ONLY_TOOLS
 
 from .reviewed_calls import arguments_digest, refuse
 from .schema_utils import GuardApprovalRequired, get_required_params
@@ -29,14 +29,23 @@ def build_guard_lookup(
 ) -> dict[str, dict[str, Any]]:
     """Build a tool-name -> approval config lookup for guard mode.
 
-    Maps each tool name that belongs to a guarded skill to the approval
-    config so that ``execute_tool_calls`` can check per-call. A name that
-    several skills provide (``tool_metadata`` says which) is guarded when one of
-    them is; the settings of the skill whose tool is used come first.
+    Each call of a name in it needs a reviewer: every tool of a guarded skill,
+    except ``READ_ONLY_TOOLS`` from their own built-in source. ``tool_metadata``
+    says where a name comes from. Without it, or when any other skill provides
+    the same name, it needs a reviewer. Of several skills with the same name
+    one guard is enough; the settings of the skill whose tool is used come first.
     """
     if not skill_approval_configs:
         return {}
 
+    sources: dict[str, set[str]] = {}
+    for skill in tool_metadata or []:
+        for name in skill.get("tool_names") or []:
+            sources.setdefault(name, set()).add(skill.get("source_tool") or "")
+    only_read = {
+        name for name, found in sources.items()
+        if all(name in READ_ONLY_TOOLS.get(source, ()) for source in found)
+    }
     provided = [
         *tool_name_to_skill_id.items(),
         *((name, skill["tool_id"]) for skill in tool_metadata or [] for name in skill.get("tool_names") or []),
@@ -44,14 +53,9 @@ def build_guard_lookup(
     lookup: dict[str, dict[str, Any]] = {}
     for tool_name, skill_id in provided:
         cfg = skill_approval_configs.get(skill_id)
-        if cfg and isinstance(cfg, dict) and cfg.get("enabled"):
+        if cfg and isinstance(cfg, dict) and cfg.get("enabled") and tool_name not in only_read:
             lookup.setdefault(tool_name, cfg)
     return lookup
-
-
-def needs_review(tool_name: str, guard_configs: dict[str, dict[str, Any]]) -> bool:
-    """Whether each call of this tool needs a reviewer: its skill is guarded and its name does not just read."""
-    return bool(guard_configs.get(tool_name)) and not only_reads(tool_name)
 
 
 def build_guard_data(
@@ -356,7 +360,7 @@ async def execute_tool_calls(
     ``can_wait`` False nobody can be asked, so guarded calls are refused.
     """
     guard_configs = guard_configs or {}
-    guarded = [needs_review(call.get("name", ""), guard_configs) for call in tool_calls]
+    guarded = [call.get("name", "") in guard_configs for call in tool_calls]
     if any(guarded):
         # One after the other means that what follows a guarded call waits for it too.
         first = len(tool_calls) if parallel_tool_calls or not can_wait else guarded.index(True)

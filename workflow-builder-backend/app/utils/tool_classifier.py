@@ -1,7 +1,7 @@
-"""Classify tool calls as read or write based on name patterns.
+"""Classify tool calls as read or write based on name patterns, to judge what a run has done.
 
-``is_write_tool`` judges what a run has done. Whether a guarded tool needs a
-reviewer is decided by ``only_reads``, which is stricter.
+A name is only a guess, so it never decides whether a guarded tool needs a
+reviewer. ``READ_ONLY_TOOLS`` does.
 
 Tool names from MCP servers or library tools often carry a service
 prefix (e.g. ``gdrive_google_drive_read_file``, ``slack_send_message``).
@@ -9,8 +9,6 @@ The classifier strips common separators and checks every segment so
 that ``gdrive_google_drive_read_file`` is correctly recognised as a
 read operation even though its raw prefix is ``gdrive_``.
 """
-
-import re
 
 _READ_KEYWORDS = (
     "get", "search", "list", "read", "fetch", "query",
@@ -30,20 +28,20 @@ _WRITE_KEYWORDS = (
     "trash", "star", "label",
 )
 
-# More words for something that changes, where a wrong guess would skip a reviewer.
-_ALSO_WRITE_KEYWORDS = (
-    "append", "ban", "change", "clear", "destroy", "disable", "drop", "edit",
-    "enable", "erase", "grant", "import", "install", "kill", "merge", "overwrite",
-    "pay", "purge", "refund", "rename", "replace", "reset", "save", "start",
-    "stop", "sync", "uninstall", "upsert", "wipe",
-)
-_WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")
-
-
-def only_reads(tool_name: str) -> bool:
-    """Whether the name says that the tool reads, and no part of it says that it changes something."""
-    words = {word.lower() for word in _WORD.findall(tool_name)}
-    return bool(words & set(_READ_KEYWORDS)) and not words & {*_WRITE_KEYWORDS, *_ALSO_WRITE_KEYWORDS}
+# The project's own tools that only read, by the built-in source (``source_tool``)
+# that provides them. Exact names, chosen by reading each tool: leave one out when
+# in doubt, then it asks. The file services' tools here open a file and report on it.
+READ_ONLY_TOOLS: dict[str, frozenset[str]] = {
+    "searxng_search": frozenset({"searxng_search"}),
+    "searxng_academic_search": frozenset({"searxng_academic_search"}),
+    "searxng_news_search": frozenset({"searxng_news_search"}),
+    "searxng_image_search": frozenset({"searxng_image_search"}),
+    "searxng_discussion_search": frozenset({"searxng_discussion_search"}),
+    "sandbox_toolkit": frozenset({"sandbox_read_file"}),
+    "excel_toolkit": frozenset({"excel_validate_workbook_integrity", "excel_summarize_structure_for_agent"}),
+    "word_toolkit": frozenset({"word_validate_document_accessibility", "word_summarize_structure_for_agent"}),
+    "powerpoint_toolkit": frozenset({"powerpoint_inspect_presentation", "powerpoint_validate_presentation_integrity"}),
+}
 
 
 def _action_segment(tool_name: str) -> str | None:

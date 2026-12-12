@@ -153,6 +153,61 @@ async def test_an_agent_with_unreadable_settings_keeps_the_question(chat, team, 
     assert team.ran == [SEND]
 
 
+NOT_LOADED = "The agent could not be loaded, so nothing has run yet."
+
+
+@pytest.mark.parametrize("feedback", [None, "Wrong address"])
+async def test_a_rejection_needs_no_agent(chat, team, rows, answer, monkeypatch, fake_redis, history, feedback):
+    asks_then(team)
+    await chat()
+    with monkeypatch.context() as patch:
+        async def broken(config):
+            raise ValueError("unreadable settings")
+
+        patch.setattr(agent_tester, "create_agent_node", broken)
+        result, row = await answer("rejected", feedback)
+    assert result["status"] == "completed" and [r["status"] for r in rows()] == ["rejected"] and team.ran == []
+    last = fake_redis.events(row["id"].replace("-", ""))[-1]
+    assert last["type"] == "done" and "not run" in last["response"] and history()[-1] == ("assistant", last["response"])
+    team.model.script[:] = ["Hello."]
+    assert (await chat("hello"))[-1] == "done" and len(rows()) == 1 and team.ran == []
+
+
+async def test_an_approval_asked_again_says_that_nothing_ran(chat, team, rows, answer, monkeypatch, slack):
+    asks_then(team, asks(call("send_mail", "c2", to="b@example.com")))
+    await chat()
+    with monkeypatch.context() as patch:
+        async def broken(config):
+            raise ValueError("unreadable settings")
+
+        patch.setattr(agent_tester, "create_agent_node", broken)
+        for _ in range(2):
+            await answer()
+            assert rows("pending")[0]["description"].count(NOT_LOADED) == 1
+            assert rows("pending")[0]["description"].startswith(NOT_LOADED) and NOT_LOADED in str(slack.sent[-1].blocks)
+    await answer()
+    assert team.ran == [SEND] and NOT_LOADED not in rows("pending")[0]["description"], "another action"
+
+
+async def test_an_action_that_had_begun_keeps_its_warning(chat, team, rows, work, client, answer, monkeypatch):
+    gate = team.during["send_mail"] = Gate()
+    asks_then(team)
+    await chat()
+    await client.post(f"/approvals/{rows()[0]['id']}/resolve", json={"decision": "approved"})
+    task = asyncio.create_task(work())
+    await reached(gate)
+    await shut_down(task)
+    await work(job_try=2, again=True)
+
+    async def broken(config):
+        raise ValueError("unreadable settings")
+
+    monkeypatch.setattr(agent_tester, "create_agent_node", broken)
+    await answer()
+    [again] = rows("pending")
+    assert again["description"].startswith(WARNING) and NOT_LOADED not in again["description"]
+
+
 async def test_an_unreachable_database_keeps_the_question(chat, team, rows, work, answer, monkeypatch):
     asks_then(team)
     await chat()

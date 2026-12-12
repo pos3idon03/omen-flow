@@ -1016,6 +1016,7 @@ async def _run_step_to_stream(
     With ``waiting`` the step is not over, with ``failed`` the plan cannot go on.
     """
     from app.features.agents import waiting_steps
+    from app.features.workflow import pause_gate
     from app.features.workflow.agent_tester import run_standalone_agent_stream
     from app.features.workflow.run_event_stream import mark_begun, publish_event
 
@@ -1029,6 +1030,7 @@ async def _run_step_to_stream(
     if response is not None:
         return await _report_step(run_id, step_num, agent_name, response or "(no output)", True, llm)
 
+    await pause_gate.set_open_step(run_id, step_num)
     await publish_event(run_id, {
         "type": "step_start",
         "step": step_num,
@@ -1046,6 +1048,7 @@ async def _run_step_to_stream(
     tools_were_called: bool = False
     question: dict[str, Any] | None = None
     may_wait = False
+    went_wrong = False
 
     step_span_ctx = (
         tracer.start_as_current_span(
@@ -1106,7 +1109,7 @@ async def _run_step_to_stream(
                 elif event_type == "interrupt":
                     question = event
                 elif event_type == "error":
-                    may_wait = bool(event.get("may_wait"))
+                    went_wrong, may_wait = True, bool(event.get("may_wait"))
                     await publish_event(run_id, {
                         "type": "step_error",
                         "step": step_num,
@@ -1126,6 +1129,7 @@ async def _run_step_to_stream(
                 "Deep agent step %d (%s) failed: %s",
                 step_num, agent_name, exc, exc_info=True,
             )
+            went_wrong = True
             await publish_event(run_id, {
                 "type": "step_error",
                 "step": step_num,
@@ -1137,6 +1141,9 @@ async def _run_step_to_stream(
         return {"failed": failed} if failed else {"waiting": True}
     if may_wait:
         return {"failed": waiting_steps.NOT_KNOWN}
+    if timed_out or went_wrong:
+        # The plan goes on. The agent may have asked all the same, just before it was cut off.
+        await waiting_steps.close_questions(run_id, "plan_went_on", waiting_steps.WENT_ON)
 
     if timed_out:
         partial = "".join(step_text_parts) or "".join(thinking_parts) or ""
@@ -1299,6 +1306,7 @@ async def execute_plan_to_stream(
 
     Returns a result dict with status and summary.
     """
+    from app.features.agents import waiting_steps
     from app.features.workflow.run_event_stream import publish_event, run_until_stopped
 
     workflow_name = _resolve_workflow_name(origin)
@@ -1421,6 +1429,7 @@ async def execute_plan_to_stream(
                         remaining_steps = [
                             s for s in steps if s.get("step_number", 0) > step_num
                         ]
+                        await waiting_steps.close_questions(run_id)  # the answer starts a run of its own
                         await publish_event(run_id, {
                             "type": "execution_paused",
                             "paused_at_step": step_num,
@@ -1448,6 +1457,7 @@ async def execute_plan_to_stream(
         if executed_count >= total_steps
         else f"Completed {executed_count} of {total_steps} steps."
     )
+    await waiting_steps.close_questions(run_id)
     await publish_event(run_id, {
         "type": "done",
         "summary": completion_note,

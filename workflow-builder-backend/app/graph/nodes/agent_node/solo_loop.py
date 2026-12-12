@@ -945,7 +945,12 @@ async def run_solo(
         ):
             filename = _extract_created_filename(new_messages)
             download_tool_name = _find_available_download_tool(tool_map)
-            if download_tool_name and filename and download_tool_name in tool_map:
+            if download_tool_name in guard_configs:
+                logger.info(
+                    "Agent '%s' did not call '%s', which needs an approval, so no link was made",
+                    node_name, download_tool_name,
+                )
+            elif download_tool_name and filename and download_tool_name in tool_map:
                 logger.info(
                     "Agent '%s' auto-injecting '%s' for file '%s' "
                     "(LLM failed to call it)",
