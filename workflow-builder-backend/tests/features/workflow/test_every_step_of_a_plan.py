@@ -10,6 +10,7 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 from app.features.evaluation.task_judge import TaskValidationResult
 from app.graph.nodes import router_node
 from app.graph.nodes.agent_node import validation
+from app.graph.nodes.node_utils import steps_at_work
 from app.graph.state import get_completed_steps
 from tests.features.approvals.agent_kit import ScriptedModel, agent_config, asks, call
 from tests.features.approvals.conftest import answer, flow, rows, run, team, work  # noqa: F401
@@ -160,6 +161,16 @@ async def test_a_rejected_step_is_planned_again_and_the_open_ones_still_run(plan
     assert sorted(await plan.done()) == ["c1", "c2", "one", "three", "two better"]
 
 
+async def test_a_step_next_to_a_rejected_one_keeps_its_result(plan, judged):  # noqa: F811
+    plan.workers.instead = {"c1": ["bad"]}
+    await plan.go(
+        [mail(1, "m1"), phone(2, "c1"), mail(3, "m2"), paint(4, "p1", [1, 2])],
+        [phone(2, "c1 better"), mail(3, "m2"), paint(4, "p1", [1, 2])],
+    )
+    assert plan.tasks.index("p1") > plan.tasks.index("m2") and "(mailer)]\ndid m1\n" in plan.told("p1")
+    assert "did c1 better\n" in plan.told("p1") and len(plan.tasks) == 5
+
+
 async def test_a_run_goes_on_after_an_approval_in_the_middle(plan, team, answer):  # noqa: F811
     plan.workers.instead = {"two": [asks(call("send_mail", "c1", to="a@example.com")), "Sent."]}
     plans = [mail(1, "one"), mail(2, "two"), mail(3, "three"), phone(4, "c1"), phone(5, "c2"), phone(6, "c3", [2])]
@@ -189,6 +200,15 @@ async def test_a_run_saved_when_steps_of_one_agent_ran_as_one(plan, answer, monk
     await answer()
     assert sorted(plan.tasks[:2]) == ["c1", "three"] and plan.tasks[2] == "one" and sorted(plan.tasks[3:]) == ["c2", "two"]
     assert await plan.done() == ["one", "two", "three", "c1", "c2"]
+
+
+def test_a_step_that_is_done_is_not_at_work():
+    """State saved before had the steps of all rounds in this list."""
+    state = {
+        "plan": [mail(1, "m1"), phone(2, "c1", [1])], "active_steps": {"v": 1, "items": [0, 1]},
+        "completed_steps": {"v": 1, "items": [0]},
+    }
+    assert steps_at_work(state) == {"caller": 1}
 
 
 async def test_a_result_saved_before_it_was_kept_with_its_step_is_still_passed_on(plan):
