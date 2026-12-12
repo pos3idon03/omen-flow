@@ -22,6 +22,7 @@ from app.features.workflow.agent_text import (
     NO_RESPONSE,
     NOTHING_TO_SHOW,
     REQUEST,
+    WRITTEN,
     last_request,
     plain,
     reply_in,
@@ -1072,6 +1073,9 @@ def _build_trigger_query(
     state_config = manifest.get("state_config", {})
     human_msg = _build_human_message(message, attachments)
     human_msg.additional_kwargs[REQUEST] = True
+    if "text" in event_payload:  # what the person wrote: ``message`` has a line of the app around it
+        text = event_payload["text"] or ""
+        human_msg.additional_kwargs.update({WRITTEN: text} | written(text, attachments))
     soul_context = soul_context or {}
 
     trigger_context: dict[str, Any] = {**event_payload}
