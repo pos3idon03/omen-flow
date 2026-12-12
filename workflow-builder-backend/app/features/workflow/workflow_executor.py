@@ -873,6 +873,10 @@ _TRIGGER_MESSAGE_TEMPLATES: dict[str, str] = {
         "New Telegram message received in chat {chat_id} from {from_user}. "
         "Message: {text}"
     ),
+    "slack": (
+        "New Slack message received in {slack_channel} from user {slack_user_id}. "
+        "Message: {text}"
+    ),
 }
 
 

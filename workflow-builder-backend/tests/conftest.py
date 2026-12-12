@@ -122,3 +122,84 @@ def slack_api(monkeypatch: pytest.MonkeyPatch) -> FakeSlackAPI:
         lambda: httpx.AsyncClient(transport=transport, follow_redirects=False),
     )
     return api
+
+
+SLACK_SIGNING_SECRET = "slack-signing-secret"
+
+
+@pytest.fixture
+def slack_channel(fake_db: FakeDB) -> dict:
+    """An active shared Slack bot ``UBOT`` (secrets stored encrypted), event key ``slackkey1``."""
+    row = {
+        "id": "chan-sl-1",
+        "channel_type": "slack",
+        "name": "Slack",
+        "config": {
+            "bot_token": encrypt_value("xoxb-test-token"),
+            "signing_secret": encrypt_value(SLACK_SIGNING_SECRET),
+            "bot_user_id": "UBOT",
+            "team_id": "T1",
+        },
+        "is_active": True,
+        "event_key": "slackkey1",
+        "user_id": None,
+        "llm_config_id": "llm-1",
+    }
+    fake_db.seed("trigger_channels", row)
+    return row
+
+
+def sign_slack(body: bytes, *, secret: str = SLACK_SIGNING_SECRET, timestamp: int | None = None) -> dict:
+    """Headers Slack would send for ``body``."""
+    import hashlib
+    import hmac
+    import time
+
+    ts = str(int(time.time()) if timestamp is None else timestamp)
+    digest = hmac.new(secret.encode(), b"v0:" + ts.encode() + b":" + body, hashlib.sha256).hexdigest()
+    return {"X-Slack-Request-Timestamp": ts, "X-Slack-Signature": f"v0={digest}"}
+
+
+class SlackSender:
+    """Posts correctly signed Slack events to the app and reads what the bot sent back."""
+
+    def __init__(self, client: httpx.AsyncClient, channel: dict, api: FakeSlackAPI) -> None:
+        self._client = client
+        self.channel = channel
+        self.api = api
+
+    async def raw(self, payload: dict) -> httpx.Response:
+        import json
+
+        body = json.dumps(payload).encode()
+        return await self._client.post(
+            f"/webhooks/slack/{self.channel['event_key']}/events",
+            content=body,
+            headers={"Content-Type": "application/json", **sign_slack(body)},
+        )
+
+    async def event(
+        self, *, type: str = "message", event_id: str = "Ev1", channel: str = "C1",
+        ts: str = "1.1", user: str = "U9", text: str = "", **fields,
+    ) -> httpx.Response:
+        event = {"type": type, "channel": channel, "ts": ts, "user": user, "text": text, **fields}
+        return await self.raw({"type": "event_callback", "event_id": event_id, "event": event})
+
+    async def dm(
+        self, *, ts: str, user: str = "U9", text: str, channel: str = "D1", **fields,
+    ) -> httpx.Response:
+        return await self.event(
+            type="message", event_id=f"Ev-{ts}", channel=channel, ts=ts, user=user,
+            text=text, channel_type="im", **fields,
+        )
+
+    @property
+    def sent(self) -> list:
+        from types import SimpleNamespace
+
+        return [SimpleNamespace(**p) for p in self.api.posts]
+
+
+@pytest.fixture
+def slack(client, slack_channel, slack_api, fake_redis) -> SlackSender:
+    return SlackSender(client, slack_channel, slack_api)

@@ -1,0 +1,21 @@
+"""Collapse duplicate deliveries of one inbound event.
+
+Uses the shared Redis connection with ``SET NX`` and an expiry. Redis errors
+are not caught here: the caller decides (the Slack route answers 503 so that
+Slack retries).
+"""
+
+from app.features.queue.redis_pool import redis_manager
+
+_PREFIX = "event_dedup:"
+
+
+async def claim(key: str, ttl_seconds: int = 3600) -> bool:
+    """True when this call is the first for ``key`` within ``ttl_seconds``."""
+    stored = await redis_manager.redis.set(_PREFIX + key, "1", nx=True, ex=ttl_seconds)
+    return bool(stored)
+
+
+async def release(key: str) -> None:
+    """Forget ``key`` so a retry of the event is accepted again."""
+    await redis_manager.redis.delete(_PREFIX + key)

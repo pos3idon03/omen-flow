@@ -432,7 +432,7 @@ def test_slack_event_key_is_masked_in_paths():
     assert mask_path("/channels/slack/x") == "/channels/slack/x"
 
 
-async def test_slack_event_key_is_masked_in_request_logs(client, caplog):
+async def test_slack_event_key_is_masked_in_request_logs(client, fake_db, caplog):
     with caplog.at_level(logging.DEBUG):
         await client.post("/webhooks/slack/KEYSECRET9/events", json={})
     assert "KEYSECRET9" not in caplog.text
@@ -883,7 +883,7 @@ def test_mask_path_keeps_known_slack_routes_and_safe_queries():
     assert mask_path("/webhooks/slack/K/interactivity") == "/webhooks/slack/***/interactivity"
 
 
-async def test_a_forged_path_cannot_write_a_fake_log_line(client, caplog):
+async def test_a_forged_path_cannot_write_a_fake_log_line(client, fake_db, caplog):
     with caplog.at_level(logging.DEBUG):
         await client.get("/x%0AINFO:%20forged")
         await client.post("/webhooks/slack/KEYSECRET9%0AINFO:%20forged/events", json={})

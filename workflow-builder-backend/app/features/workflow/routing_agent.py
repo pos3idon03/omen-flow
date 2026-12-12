@@ -31,6 +31,12 @@ from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
+NO_WORKFLOW_MESSAGE = "I couldn't find a workflow for that. Try describing it another way."
+NO_MODEL_MESSAGE = (
+    "This bot isn't ready to run workflows yet. "
+    "Ask whoever set it up to choose a model for it."
+)
+
 
 async def route_incoming_message(
     channel_id: str,
@@ -68,6 +74,9 @@ async def route_incoming_message(
                 await _maybe_log_hitl(
                     channel_id, channel_type, message, sender_info, hitl,
                 )
+            await _tell_no_route(
+                channel, channel_type, sender_key, event_payload, hitl,
+            )
             return hitl
 
     att = attachments or []
@@ -86,6 +95,10 @@ async def route_incoming_message(
         await _create_log(
             channel_id, channel_type, message, sender_info, [], [],
         )
+        if sender_key:
+            await channel_replier.send_channel_message(
+                channel, channel_type, sender_key, NO_MODEL_MESSAGE, event_payload,
+            )
         return {"status": "no_match", "matched": [], "detail": "channel_llm_not_configured"}
 
     if not sender_key:
@@ -109,7 +122,22 @@ async def route_incoming_message(
     await _maybe_log_hitl(
         channel_id, channel_type, message, sender_info, proposal,
     )
+    await _tell_no_route(channel, channel_type, sender_key, event_payload, proposal)
     return proposal
+
+
+async def _tell_no_route(
+    channel: dict[str, Any],
+    channel_type: str,
+    sender_key: str,
+    event_payload: dict[str, Any],
+    result: dict[str, Any],
+) -> None:
+    """Say so when no workflow matched, instead of staying silent."""
+    if result.get("status") in {"no_match", "no_workflows"}:
+        await channel_replier.send_channel_message(
+            channel, channel_type, sender_key, NO_WORKFLOW_MESSAGE, event_payload,
+        )
 
 
 async def _route_without_sender_hitl(

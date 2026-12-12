@@ -40,13 +40,6 @@ _CHANNEL_FIELDS: dict[str, list[str]] = {
     "approvals_page": ["operational_role_id"],
 }
 
-_TRIGGER_CONTEXT_MAP: dict[str, dict[str, str]] = {
-    "slack": {
-        "slack_tool_id": "_channel_tool_id",
-        "slack_channel_id": "_channel_id",
-    },
-}
-
 
 def _resolve_static_channel(
     notification_channel: str,
@@ -59,28 +52,6 @@ def _resolve_static_channel(
         if val:
             channel_config[key] = val
     return notification_channel, channel_config
-
-
-def _resolve_trigger_channel(
-    trigger_context: dict[str, Any],
-) -> tuple[str, dict[str, str]]:
-    """Resolve channel and config dynamically from ``trigger_context``.
-
-    Returns ``("chat", {})`` when the trigger context lacks channel
-    metadata (e.g. workflow started from the chat UI).
-    """
-    service = trigger_context.get("_channel_type", "")
-    field_map = _TRIGGER_CONTEXT_MAP.get(service)
-    if not field_map:
-        return "chat", {}
-
-    channel_config: dict[str, str] = {}
-    for config_key, ctx_key in field_map.items():
-        val = trigger_context.get(ctx_key, "")
-        if val:
-            channel_config[config_key] = str(val)
-
-    return service, channel_config
 
 
 def _extract_clarification_question(state: WorkflowState) -> str | None:
@@ -203,11 +174,9 @@ async def create_human_node(config: dict[str, Any]) -> Callable:
     Otherwise, the node extracts recent agent outputs as context so the
     user sees the actual content to review (e.g., a proposal to approve).
 
-    If ``notification_channel`` is ``"trigger"``, the node resolves the
-    actual channel dynamically from ``state["trigger_context"]`` at
-    interrupt time, routing the notification back to the originating
-    channel (Telegram, Slack).  Falls back to ``"chat"`` when no
-    trigger context is available (e.g. chat-initiated workflows).
+    If ``notification_channel`` is ``"trigger"``, the interrupt is stored as
+    a pending interrupt and the prompt is sent back to the sender on the
+    channel that started the run (Telegram, Slack), in the same thread.
     """
     node_name = config.get("node_name", "human")
     graph_name = config.get("graph_name", node_name)
@@ -242,8 +211,10 @@ async def create_human_node(config: dict[str, Any]) -> Callable:
         obs_context = activity_manager.build_state_context(state)
 
         if configured_channel == "trigger":
-            trigger_ctx = state.get("trigger_context") or {}
-            effective_channel, channel_config = _resolve_trigger_channel(trigger_ctx)
+            # The prompt goes back to the sender through the channel replier,
+            # which needs no channel fields: the pending interrupt holds the
+            # sender key and the thread.
+            effective_channel, channel_config = "chat", {}
         else:
             effective_channel = static_notification_channel  # type: ignore[assignment]
             channel_config = static_channel_config or {}
