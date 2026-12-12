@@ -235,6 +235,7 @@ async def approval_answer(
 _SHOWN = {
     "interrupt_prompt": "prompt", "interrupt_node": "node", "interrupt_content": "content",
     "tool_name": "tool_name", "tool_args": "tool_args",
+    "tool_call_id": "tool_call_id", "args_digest": "args_digest",
 }
 
 

@@ -1,6 +1,6 @@
 """Version history endpoints for prompts and tool instructions."""
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
 from app.dtos.version_dto import (
     DiffResponse,
@@ -9,6 +9,7 @@ from app.dtos.version_dto import (
     VersionListResponse,
     VersionSummaryResponse,
 )
+from app.features.auth.dependencies import require_builder_dep
 from app.features.versioning import version_service
 from app.features.versioning.version_service import ENTITY_PROMPT, ENTITY_TOOL
 from app.utils.logger import get_logger
@@ -125,6 +126,7 @@ async def get_prompt_version_diff(prompt_id: str, sha: str):
 @prompt_version_router.post(
     "/{prompt_id}/versions/{sha}/revert",
     response_model=VersionDetailResponse,
+    dependencies=[Depends(require_builder_dep)],
 )
 async def revert_prompt_version(
     prompt_id: str,
@@ -169,6 +171,7 @@ async def get_tool_version_diff(tool_id: str, sha: str):
 @tool_version_router.post(
     "/{tool_id}/versions/{sha}/revert",
     response_model=VersionDetailResponse,
+    dependencies=[Depends(require_builder_dep)],
 )
 async def revert_tool_version(
     tool_id: str,

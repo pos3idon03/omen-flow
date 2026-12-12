@@ -19,15 +19,17 @@ _FILE_TYPE_MIME: dict[str, str] = {
 
 
 class GuardApprovalRequired(Exception):
-    """Raised when a tool needs human approval via the guard mechanism.
+    """Raised when a turn has tool calls that a reviewer must see first.
 
-    Carries the full guard context so the caller (agent node) can surface it
-    through the state for the supervisor to handle.
+    ``waiting`` holds what is left of the turn, in order (see ``reviewed_calls``),
+    and ``results`` what its other calls returned: they have already run.
     """
 
-    def __init__(self, guard_data: dict[str, Any]) -> None:
-        self.guard_data = guard_data
-        super().__init__(guard_data.get("prompt", ""))
+    def __init__(self, waiting: list[dict[str, Any]], results: list[Any]) -> None:
+        self.waiting = waiting
+        self.results = results
+        self.tool_name = next(i["ask"]["tool_name"] for i in waiting if i.get("ask"))
+        super().__init__(f"'{self.tool_name}' needs approval")
 
 
 def get_required_params(schema: Any) -> dict[str, dict[str, str]]:

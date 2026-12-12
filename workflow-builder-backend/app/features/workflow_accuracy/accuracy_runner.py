@@ -74,9 +74,6 @@ def _build_scenario_input(
         "channel_type": "simulator",
         "soul_summary": "",
         "next_nodes": [],
-        "pending_guard_approval": [],
-        "approved_guard_tools": [],
-        "handled_guard_ids": [],
         "requester_user_id": "",
     }
 

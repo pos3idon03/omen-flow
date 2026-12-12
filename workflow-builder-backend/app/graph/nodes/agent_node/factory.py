@@ -79,6 +79,7 @@ from .schema_utils import (
 )
 from .adaptive_planner import build_plan_context, maybe_plan
 from .output_validator import MAX_VALIDATION_RETRIES, validate_output
+from .reviewed_calls import AgentRun, can_wait, is_rejected, run_in_steps
 from .solo_loop import FALLBACK_MESSAGE, MAX_TOOL_ROUNDS, _MAX_CONSECUTIVE_LLM_FAILURES, run_solo
 from .templates import build_template_context
 from .tool_execution import build_guard_lookup, execute_tool_calls
@@ -86,6 +87,18 @@ from .triggers import build_trigger_reply_instructions, has_explicit_recipients
 from .validation import build_agent_feedback, validate_and_retry
 
 logger = get_logger(__name__)
+
+# A pause ends the plan or the team that was at work. The agent itself finishes it.
+_GO_ON = {
+    "plan_execute": (
+        "Go on from here: finish the current step, carry out the remaining steps of the plan above, "
+        "then give the complete final answer to the original request."
+    ),
+    "crew": (
+        "Go on from here: finish the current task, do what the team still has to do for the original "
+        "request, then give the complete final answer to it."
+    ),
+}
 
 
 async def create_agent_node(config: dict[str, Any]) -> Callable:
@@ -407,6 +420,22 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
     )
 
     async def agent_node(state: WorkflowState) -> dict[str, Any]:
+        async def run_call(call: dict[str, Any]) -> Any:
+            [message] = await execute_tool_calls(
+                [call], tool_map, node_name,
+                activity_context=activity_manager.build_state_context(state) | {
+                    "node_name": node_name,
+                    "workflow_name": workflow_name,
+                },
+                tool_timeout=tool_timeout,
+                max_tool_result_chars=max_tool_result_chars,
+            )
+            return message
+
+        return await run_in_steps(functools.partial(work, state), run_call, node_name)
+
+    async def work(state: WorkflowState, transcript: list[Any]) -> AgentRun:
+        """Let the agent go on after ``transcript``, until it is done or needs a reviewer."""
         started_at = datetime.now(UTC)
         my_count = state.get("invocations", {}).get(graph_name, 0)
 
@@ -536,13 +565,11 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
             logger.warning("Agent '%s' reached max iterations (%d)", node_name, max_iterations)
             response = AIMessage(content=f"Agent '{node_name}' reached its maximum iteration limit ({max_iterations}).")
             response.additional_kwargs["agent"] = node_name
-            return {
+            return {"result": {
                 "messages": [response],
                 "actions": [f"{node_name}:failure:max_iterations_reached"],
                 "invocations": {graph_name: my_count + 1},
-            }
-
-        approved_tools = set(state.get("approved_guard_tools", []))
+            }}
 
         run_tool_map = dict(tool_map)
         run_llm_with_tools = llm_with_tools
@@ -565,11 +592,11 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
             )
             response = AIMessage(content=msg)
             response.additional_kwargs["agent"] = node_name
-            return {
-                "messages": [response],
+            return {"result": {
+                "messages": [*transcript, response],
                 "actions": [f"{node_name}:failure:tools_failed_to_load"],
                 "invocations": {graph_name: my_count + 1},
-            }
+            }}
 
         run_guard_configs = dict(guard_configs)
 
@@ -709,6 +736,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
             fallback_llm_factories=fallback_fns,
         ) if fallback_fns else invoker.invoke_with_retry
 
+        paused = False
         try:
             if rag_runtime:
                 messages = await prepend_rag_context(messages, rag_runtime, node_name)
@@ -727,14 +755,13 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                 node_name_arg: str,
                 *,
                 guard_configs: dict[str, dict[str, Any]] | None = None,
-                approved_tools: set[str] | None = None,
             ) -> list:
                 return await execute_tool_calls(
                     tool_calls,
                     tool_map_arg,
                     node_name_arg,
                     guard_configs=guard_configs,
-                    approved_tools=approved_tools,
+                    can_wait=can_wait(),
                     activity_context=activity_manager.build_state_context(state) | {
                         "node_name": node_name,
                         "workflow_name": workflow_name,
@@ -744,7 +771,13 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                     parallel_tool_calls=parallel_tool_calls,
                 )
 
-            if execution_mode == "plan_execute":
+            mode = execution_mode
+            if transcript:
+                mode = "solo"
+                if execution_mode in _GO_ON:
+                    transcript = [*transcript, HumanMessage(content=_GO_ON[execution_mode])]
+
+            if mode == "plan_execute":
                 new_messages, status, pending_guard = await run_plan_execute(
                     messages=messages,
                     system_prompt=effective_prompt or "",
@@ -755,7 +788,6 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                     node_name=node_name,
                     max_plan_steps=max_plan_steps,
                     guard_configs=run_guard_configs,
-                    approved_tools=approved_tools,
                     execute_tool_calls_fn=_execute_tool_calls_with_context,
                     normalize_content_fn=normalizer.normalize_ai_message,
                     has_tool_calls_fn=_has_tool_calls,
@@ -764,7 +796,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                     tool_name_to_skill_id=tool_name_to_skill_id,
                     tool_metadata=tool_metadata,
                 )
-            elif execution_mode == "crew":
+            elif mode == "crew":
                 new_messages, status, pending_guard = await run_crew(
                     messages=messages,
                     system_prompt=effective_prompt or "",
@@ -776,14 +808,13 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                     node_name=node_name,
                     crew_config=crew_config,
                     guard_configs=run_guard_configs,
-                    approved_tools=approved_tools,
                     execute_tool_calls_fn=_execute_tool_calls_with_context,
                     normalize_content_fn=normalizer.normalize_ai_message,
                     has_tool_calls_fn=_has_tool_calls,
                     invoke_fn=invoke_fn_with_fallback,
                     GuardApprovalRequired=GuardApprovalRequired,
                 )
-            elif execution_mode == "debate":
+            elif mode == "debate":
                 new_messages, status, pending_guard = await run_debate(
                     messages=messages,
                     system_prompt=effective_prompt or "",
@@ -791,7 +822,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                     node_name=node_name,
                     debate_config=debate_config,
                 )
-            elif execution_mode == "code_exec":
+            elif mode == "code_exec":
                 new_messages, status, pending_guard = await run_code_exec(
                     messages=messages,
                     system_prompt=effective_prompt or "",
@@ -799,7 +830,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                     node_name=node_name,
                     code_exec_config=code_exec_config,
                 )
-            elif execution_mode == "deep_agent":
+            elif mode == "deep_agent":
                 new_messages, status, pending_guard = await run_deep_agent(
                     messages=messages,
                     system_prompt=effective_prompt or "",
@@ -823,7 +854,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                     messages[-1].content if messages else "",
                 )
                 _plan_steps: list[str] | None = None
-                if run_tool_map and not _is_image_model:
+                if run_tool_map and not _is_image_model and not transcript:
                     try:
                         _plan_steps = await maybe_plan(
                             user_message=_user_msg_text,
@@ -853,7 +884,6 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                     tool_map=run_tool_map,
                     node_name=node_name,
                     guard_configs=run_guard_configs,
-                    approved_tools=approved_tools,
                     publish_status=_publish_status,
                     execute_tool_calls_fn=_execute_tool_calls_with_context,
                     invoker=invoker,
@@ -865,6 +895,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                     tool_name_to_skill_id=tool_name_to_skill_id,
                     tool_metadata=tool_metadata,
                     injected_sources=set(relevant_sources),
+                    transcript=transcript,
                 )
 
                 # Output validation: retry if the output is incomplete
@@ -873,6 +904,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                     and not pending_guard
                     and run_tool_map
                     and not _is_image_model
+                    and not any(is_rejected(m) for m in new_messages)
                 ):
                     _last_ai = next(
                         (m for m in reversed(new_messages) if isinstance(m, AIMessage)),
@@ -918,7 +950,6 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                                     run_tool_map,
                                     node_name,
                                     guard_configs=run_guard_configs,
-                                    approved_tools=approved_tools,
                                 )
                                 new_messages.extend(tool_results)
                                 post_tool = await invoker.invoke_with_retry(
@@ -933,12 +964,21 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                                 _agent_output = extract_text_content(post_tool.content)
                             else:
                                 _agent_output = extract_text_content(retry_resp.content)
+                        except GuardApprovalRequired as ga:
+                            new_messages.extend(ga.results)
+                            pending_guard = ga.waiting
+                            break
                         except Exception as _val_exc:
                             logger.warning(
                                 "Agent '%s' validation retry failed: %s",
                                 node_name, _val_exc,
                             )
                             break
+
+            if pending_guard:
+                paused = True
+                await _publish_status("idle", "waiting for a reviewer")
+                return {"transcript": new_messages, "waiting": pending_guard}
 
             final_msg = new_messages[-1]
             if isinstance(final_msg, AIMessage):
@@ -949,13 +989,6 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                 configured_vendor_name,
                 configured_model_name,
                 fallback_vendor_name=vendor,
-            )
-            final_text = (
-                final_msg.content if isinstance(getattr(final_msg, "content", None), str)
-                else str(getattr(final_msg, "content", ""))
-            ) if hasattr(final_msg, "content") else ""
-            final_status = "success" if status.startswith("success") else (
-                "pending" if pending_guard else ("error" if status.startswith("failure") else "completed")
             )
             await _log_agent_event(
                 state,
@@ -980,9 +1013,9 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                 task_validation_enabled
                 and status == "success"
                 and validation_task
-                and not pending_guard
+                and not any(is_rejected(m) for m in new_messages)
             ):
-                task_satisfied, task_judge_reason, new_messages, status, _judge_status = (
+                task_satisfied, task_judge_reason, new_messages, status, _judge_status, pending_guard = (
                     await validate_and_retry(
                         scoped_instruction=validation_task,
                         new_messages=new_messages,
@@ -996,7 +1029,6 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                         llm_with_tools=run_llm_with_tools,
                         llm_followup=run_llm_followup,
                         guard_configs=run_guard_configs,
-                        approved_tools=approved_tools,
                         max_retries=max_task_retries,
                         max_tool_rounds=run_max_tool_rounds,
                         max_llm_retries=max_llm_retries,
@@ -1019,6 +1051,9 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                         library_tool_names=library_tool_names,
                     )
                 )
+                if pending_guard:
+                    paused = True
+                    return {"transcript": new_messages, "waiting": pending_guard}
 
             for msg in new_messages:
                 if isinstance(msg, AIMessage) and not (msg.additional_kwargs or {}).get("agent"):
@@ -1029,7 +1064,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
             )
             try:
                 feedback = await build_agent_feedback(
-                    new_messages, status, pending_guard,
+                    new_messages, status,
                     summary_max_len=summary_max_len,
                     task_satisfied=task_satisfied,
                     task_judge_reason=task_judge_reason,
@@ -1059,9 +1094,6 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                 "agent_feedback": {graph_name: feedback.model_dump()},
                 "generated_files": generated_files,
             }
-            if pending_guard:
-                result["pending_guard_approval"] = pending_guard
-                await _log_agent_event(state, "guard_requested")
 
             finished_at = datetime.now(UTC)
             elapsed = (finished_at - started_at).total_seconds()
@@ -1081,9 +1113,9 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                 finished_at=finished_at,
             )
 
-            return result
+            return {"result": result}
         finally:
-            if document_ids:
+            if document_ids and not paused:  # the rest of the run still reads them
                 await cleanup_document_resources(
                     document_ids, state.get("thread_id", ""),
                 )

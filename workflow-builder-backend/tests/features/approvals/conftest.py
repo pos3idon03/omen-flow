@@ -3,12 +3,13 @@
 import pytest
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
-from langgraph.types import Command
+from langgraph.types import Command, interrupt
 
 from app.features.queue import worker
 from app.features.workflow import checkpoint_pool, pause_gate, workflow_executor
+from app.graph.nodes.agent_node.reviewed_calls import answer_call
 from app.graph.nodes.agent_node.tool_execution import build_guard_data
-from app.graph.nodes.supervisor_node.guards import handle_pending_guard, request_gate_approval
+from app.graph.nodes.supervisor_node.guards import request_gate_approval
 from app.graph.state import WorkflowState
 
 IN_SLACK = {"notification_channel": "slack", "slack_bot_id": "chan-sl-1", "slack_channel_id": "C1"}
@@ -31,19 +32,29 @@ class Run:
         self.compiled = self._compile()
         self.thread_id = "t-1"
 
+    async def _nothing(self, call):
+        return None
+
     def _compile(self, nested: bool = False):
         async def agent(state):
             self.texts.append(state["messages"][-1].content)
             if "agent" in self.before:
                 await self.before["agent"]()
-            step = sum(a.startswith("agent:") for a in state["actions"])
+            step = sum(a.startswith("boss:") for a in state["actions"])
             if step >= len(self.plan) or self.plan[step] == "gate":
                 return {"actions": ["agent:done"]}
             tool, args = self.plan[step]
-            return {
-                "actions": [f"agent:{tool}"],
-                "pending_guard_approval": [build_guard_data(tool, args, "mailer", IN_SLACK)],
-            }
+            return {"actions": [f"agent:{tool}"]}
+
+        async def ask(state):
+            """How the agent's call was answered. None when it made none."""
+            step = sum(a.startswith("boss:") for a in state["actions"])
+            if step >= len(self.plan) or self.plan[step] == "gate":
+                return None
+            tool, args = self.plan[step]
+            call = {"name": tool, "args": args, "id": f"c{step}"}
+            guard = build_guard_data(tool, args, "mailer", IN_SLACK, call["id"])
+            return (await answer_call(call, guard, interrupt(guard), self._nothing))[1], tool
 
         async def supervisor(state):
             if "boss" in self.before:
@@ -51,7 +62,7 @@ class Run:
             if self.fail_early:
                 self.fail_early = False
                 raise RuntimeError("purple elephant")
-            result = handle_pending_guard(state, "boss", "boss", 0)
+            result = await ask(state)
             if result is None and "gate" in self.plan:
                 self.ran.append(f"gate:{request_gate_approval('The summary', 'boss', IN_SLACK)}")
                 return {"actions": ["end"]}
@@ -62,8 +73,8 @@ class Run:
             if self.fail_once:
                 self.fail_once = False
                 raise RuntimeError("purple elephant")
-            self.ran.extend(a.split(":", 1)[1] for a in result["actions"])
-            return {k: result[k] for k in ("actions", "handled_guard_ids") if k in result}
+            self.ran.append(":".join(result))
+            return {"actions": [f"boss:{self.ran[-1]}"]}
 
         builder = StateGraph(WorkflowState)
         builder.add_node("agent", agent)

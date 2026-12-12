@@ -130,7 +130,6 @@ async def run_crew(
     node_name: str,
     crew_config: dict[str, Any],
     guard_configs: dict[str, dict[str, Any]] | None = None,
-    approved_tools: set[str] | None = None,
     execute_tool_calls_fn: Any = None,
     normalize_content_fn: Any = None,
     has_tool_calls_fn: Any = None,
@@ -143,7 +142,6 @@ async def run_crew(
     build the final state update dict.
     """
     guard_configs = guard_configs or {}
-    approved_tools = approved_tools or set()
 
     members = crew_config.get("members", [])
     delegation = crew_config.get("delegation", "deny")
@@ -238,7 +236,6 @@ async def run_crew(
             tool_map=member_tool_map,
             node_name=node_name,
             guard_configs=guard_configs,
-            approved_tools=approved_tools,
             execute_tool_calls_fn=execute_tool_calls_fn,
             normalize_content_fn=normalize_content_fn,
             has_tool_calls_fn=has_tool_calls_fn,
@@ -291,7 +288,6 @@ async def _run_member_step(
     tool_map: dict[str, Any],
     node_name: str,
     guard_configs: dict[str, dict[str, Any]],
-    approved_tools: set[str],
     execute_tool_calls_fn: Any,
     normalize_content_fn: Any,
     has_tool_calls_fn: Any,
@@ -365,14 +361,13 @@ async def _run_member_step(
             tool_results = await execute_tool_calls_fn(
                 response.tool_calls, tool_map, node_name,
                 guard_configs=guard_configs,
-                approved_tools=approved_tools,
             )
 
             recovery_action = await recovery.process_tool_results(tool_results)
             new_messages.extend(tool_results)
 
             if recovery_action.type == "escalate":
-                pending_guard = [recovery_action.escalation_data]
+                pending_guard = [{"ask": recovery_action.escalation_data}]
                 new_messages.extend(recovery_action.extra_messages)
                 status = f"tool_failure_escalation:{recovery_action.failed_tool}"
                 return new_messages, status, pending_guard
@@ -414,13 +409,8 @@ async def _run_member_step(
 
     except Exception as e:
         if GuardApprovalRequired and isinstance(e, GuardApprovalRequired):
-            pending_guard = [e.guard_data]
-            blocked_tool = e.guard_data.get("tool_name", "unknown")
-            response = AIMessage(
-                content=f"Action '{blocked_tool}' requires human approval. Waiting for approval.",
-            )
-            new_messages.append(response)
-            return new_messages, f"guard_pending:{blocked_tool}", pending_guard
+            new_messages.extend(e.results)
+            return new_messages, f"guard_pending:{e.tool_name}", e.waiting
 
         logger.error(
             "Agent '%s' member '%s' failed: %s",

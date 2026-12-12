@@ -10,7 +10,7 @@ from app.features.auth.dependencies import require_admin_dep, require_builder_de
 from app.features.workflow import workflow_executor
 from app.routes import (
     agent_access, agents, edges, exchange, nodes, operational_roles, prompts, tool_instructions, tool_playground, tools,
-    workflows,
+    versions, workflows,
 )
 
 ID = str(uuid.uuid4())
@@ -33,6 +33,7 @@ LIBRARY = [
     ("POST", f"/tools/{ID}/instructions/mcp-tools/invoke"), ("POST", f"/tools/{ID}/instructions/prettify"),
     ("POST", f"/tools/{ID}/playground"),
     ("POST", "/prompts"), ("PUT", f"/prompts/{ID}"), ("DELETE", f"/prompts/{ID}"),
+    ("POST", f"/prompts/{ID}/versions/abc/revert"), ("POST", f"/tools/{ID}/versions/abc/revert"),
     ("PUT", f"/agent-access/user/{ID}"), ("POST", "/agent-access"), ("DELETE", f"/agent-access/{ID}"),
 ]
 BODY = {"name": "x", "user_id": ID, "username": "u"}
@@ -81,6 +82,12 @@ def library(stored, monkeypatch):
     monkeypatch.setattr(tool_playground, "run_playground", record(
         "playground", {"thinking": "", "steps": [], "final_answer": "a", "success": True},
     ))
+
+    async def none(*args, **kwargs):
+        return []
+
+    monkeypatch.setattr(versions.version_service, "revert", record("revert", {"name": "old"}))
+    monkeypatch.setattr(versions.version_service, "get_history", none)
     return stored
 
 
@@ -145,12 +152,15 @@ def test_no_route_of_these_files_is_forgotten():
         "planner_stream", "create_planner_conversation", "update_planner_conversation", "delete_planner_conversation",
         "save_planner_message", "chat_stream", "resume_chat_stream", "delete_chat_thread",
     }
-    for module in (
-        workflows, nodes, edges, agents, exchange, operational_roles,
-        agent_access, tools, tool_instructions, tool_playground, prompts,
+    for router in (
+        *(m.router for m in (
+            workflows, nodes, edges, agents, exchange, operational_roles,
+            agent_access, tools, tool_instructions, tool_playground, prompts,
+        )),
+        versions.prompt_version_router, versions.tool_version_router,
     ):
-        needed = require_admin_dep if module is operational_roles else require_builder_dep
-        for route in module.router.routes:
+        needed = require_admin_dep if router is operational_roles.router else require_builder_dep
+        for route in router.routes:
             if isinstance(route, APIRoute) and route.methods & {"POST", "PUT", "PATCH", "DELETE"}:
                 checks = [d.call for d in route.dependant.dependencies]
                 assert needed in checks or route.endpoint.__name__ in free, route.path

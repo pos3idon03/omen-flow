@@ -14,6 +14,7 @@ from app.features.observability import activity_manager
 from app.utils.logger import get_logger
 from app.utils.tool_classifier import is_write_tool
 
+from .reviewed_calls import arguments_digest, refuse
 from .schema_utils import GuardApprovalRequired, get_required_params
 
 logger = get_logger(__name__)
@@ -41,18 +42,22 @@ def build_guard_lookup(
     return lookup
 
 
+def needs_review(tool_name: str, guard_configs: dict[str, dict[str, Any]]) -> bool:
+    """Whether each call of this tool needs a reviewer: it changes something and its skill is guarded."""
+    return bool(guard_configs.get(tool_name)) and is_write_tool(tool_name)
+
+
 def build_guard_data(
     tool_name: str,
     tool_args: dict[str, Any],
     node_name: str,
     guard_cfg: dict[str, Any],
+    call_id: str = "",
 ) -> dict[str, Any]:
-    """Build the guard-approval payload for a write tool action.
+    """What a reviewer is asked about one tool call, and which call that is.
 
-    Instead of calling ``interrupt()`` directly (which gets swallowed in a
-    supervisor fan-out), the data is returned so the agent node can surface
-    it through the state.  The supervisor then calls ``interrupt()`` at its
-    own level where it is guaranteed to pause the graph.
+    ``tool_call_id`` and ``args_digest`` are compared again before the tool runs
+    (see ``reviewed_calls``): the arguments shown may be shortened or masked.
     """
     from app.features.approvals.approval_formatter import (
         clip_for_review,
@@ -70,15 +75,14 @@ def build_guard_data(
             if val:
                 channel_config[key] = val
 
-    import uuid
-
     display_name = get_tool_display_name(tool_name)
     guard_data: dict[str, Any] = {
-        "guard_id": str(uuid.uuid4()),
         "prompt": format_guard_title(node_name, tool_name),
         "node": node_name,
         "type": "guard",
         "tool_name": tool_name,
+        "tool_call_id": call_id,
+        "args_digest": arguments_digest(tool_args),
         "tool_args": {k: clip_for_review(str(v)) for k, v in tool_args.items()},
         # Masked before it is turned into text and cut, while names can still be told apart.
         "slack_tool_args": {
@@ -330,7 +334,7 @@ async def execute_tool_calls(
     node_name: str,
     *,
     guard_configs: dict[str, dict[str, Any]] | None = None,
-    approved_tools: set[str] | None = None,
+    can_wait: bool = True,
     activity_context: dict[str, Any] | None = None,
     tool_timeout: int | None = None,
     max_tool_result_chars: int | None = None,
@@ -339,32 +343,47 @@ async def execute_tool_calls(
 ) -> list[ToolMessage]:
     """Invoke requested tools and return ``ToolMessage`` results.
 
-    Guard checks run sequentially first — any guarded write tool raises
-    ``GuardApprovalRequired`` before any execution begins.  Non-guarded
-    tools then execute in parallel (default) or sequentially when
-    ``parallel_tool_calls`` is ``False``.
+    Tools execute in parallel (default) or sequentially when
+    ``parallel_tool_calls`` is ``False``. Guarded write tools do not: when there
+    are any, the others run and ``GuardApprovalRequired`` is raised. With
+    ``can_wait`` False nobody can be asked, so guarded calls are refused.
     """
     guard_configs = guard_configs or {}
-    approved_tools = approved_tools or set()
-
-    for call in tool_calls:
-        tool_name = call.get("name", "")
-        tool_args = call.get("args", {})
-        guard_cfg = guard_configs.get(tool_name)
-        if guard_cfg and is_write_tool(tool_name) and tool_name not in approved_tools:
-            gdata = build_guard_data(tool_name, tool_args, node_name, guard_cfg)
-            if activity_context:
-                await activity_manager.log_event(
-                    workflow_id=activity_context.get("workflow_id"),
-                    workflow_name=activity_context.get("workflow_name", ""),
-                    thread_id=activity_context.get("thread_id", ""),
-                    source="tool",
-                    event_type="guard_requested",
-                    actor_name=node_name,
-                    node_name=activity_context.get("node_name", node_name),
-                    node_type="agent",
+    guarded = [needs_review(call.get("name", ""), guard_configs) for call in tool_calls]
+    if any(guarded):
+        # One after the other means that what follows a guarded call waits for it too.
+        first = len(tool_calls) if parallel_tool_calls or not can_wait else guarded.index(True)
+        ready = [c for i, c in enumerate(tool_calls) if not guarded[i] and i < first]
+        results = await execute_tool_calls(
+            ready, tool_map, node_name,
+            activity_context=activity_context, tool_timeout=tool_timeout,
+            max_tool_result_chars=max_tool_result_chars, parallel_tool_calls=parallel_tool_calls,
+            governed_identity=governed_identity,
+        )
+        if not can_wait:
+            return [*results, *(refuse(c) for c, g in zip(tool_calls, guarded) if g)]
+        waiting: list[dict[str, Any]] = []
+        for i, call in enumerate(tool_calls):
+            if guarded[i]:
+                ask = build_guard_data(
+                    call["name"], call.get("args") or {}, node_name, guard_configs[call["name"]],
+                    call.get("id") or "",
                 )
-            raise GuardApprovalRequired(gdata)
+                waiting.append({"ask": ask, "call": call})
+                if activity_context:
+                    await activity_manager.log_event(
+                        workflow_id=activity_context.get("workflow_id"),
+                        workflow_name=activity_context.get("workflow_name", ""),
+                        thread_id=activity_context.get("thread_id", ""),
+                        source="tool",
+                        event_type="guard_requested",
+                        actor_name=node_name,
+                        node_name=activity_context.get("node_name", node_name),
+                        node_type="agent",
+                    )
+            elif i >= first:
+                waiting.append({"ask": None, "call": call})
+        raise GuardApprovalRequired(waiting, results)
 
     tool_kwargs: dict[str, Any] = {}
     if tool_timeout is not None:

@@ -167,7 +167,6 @@ def _is_image_generation_output(text: str) -> bool:
 async def build_agent_feedback(
     new_messages: list[Any],
     status: str,
-    pending_guard: list[dict[str, Any]],
     *,
     summary_max_len: int = _SUMMARY_MAX_LEN,
     task_satisfied: bool = True,
@@ -199,9 +198,7 @@ async def build_agent_feedback(
 
     summary = truncate_preserving_links(sanitize_internal_urls(final_content), limit=summary_max_len) if final_content else ""
 
-    if status.startswith("guard_pending"):
-        fb_status = "guard_pending"
-    elif status.startswith("failure"):
+    if status.startswith("failure"):
         fb_status = "failure"
     elif status == "success:partial":
         fb_status = "partial"
@@ -261,7 +258,6 @@ async def validate_and_retry(
     llm_with_tools: Any,
     llm_followup: Any,
     guard_configs: dict[str, dict[str, Any]],
-    approved_tools: set[str],
     max_retries: int,
     max_tool_rounds: int,
     max_llm_retries: int,
@@ -274,11 +270,13 @@ async def validate_and_retry(
     fallback_llm_factories: list[Any] | None = None,
     plan_config: dict[str, Any],
     library_tool_names: list[str] | None = None,
-) -> tuple[bool, str, list[Any], str, str]:
+) -> tuple[bool, str, list[Any], str, str, list[dict[str, Any]]]:
     """Run the task-validation judge and optionally re-execute the agent.
 
-    Returns ``(task_satisfied, judge_reason, messages, status, judge_status)``
-    where *judge_status* is ``"evaluated"``, ``"skipped"``, or ``"error"``.
+    Returns ``(task_satisfied, judge_reason, messages, status, judge_status, waiting)``
+    where *judge_status* is ``"evaluated"``, ``"skipped"``, or ``"error"``. With
+    ``waiting`` the retry stopped at calls that a reviewer must see first, and
+    *messages* is the conversation to go on from.
     """
     ctx = activity_manager.build_state_context(state)
     thread_id = ctx.get("thread_id", "")
@@ -313,7 +311,7 @@ async def validate_and_retry(
                 node_name,
             )
             await log_event(state, "task_validation_skipped_image")
-            return True, "image_generation_output", current_messages, current_status, "skipped"
+            return True, "image_generation_output", current_messages, current_status, "skipped", []
 
         from app.features.evaluation.eval_utils import detect_successful_task_completion
         tool_completion = detect_successful_task_completion(current_messages)
@@ -324,7 +322,7 @@ async def validate_and_retry(
                 node_name, tool_completion,
             )
             await log_event(state, "task_validation_skipped_tool_confirmed")
-            return True, tool_completion, current_messages, current_status, "evaluated"
+            return True, tool_completion, current_messages, current_status, "evaluated", []
 
         if not tools_available and len(agent_output) > 500:
             logger.info(
@@ -333,7 +331,7 @@ async def validate_and_retry(
                 node_name, len(agent_output),
             )
             await log_event(state, "task_validation_skipped_no_tools")
-            return True, "no_tools_substantive_output", current_messages, current_status, "skipped"
+            return True, "no_tools_substantive_output", current_messages, current_status, "skipped", []
 
         tools_used: list[str] = []
         for msg in current_messages:
@@ -391,7 +389,7 @@ async def validate_and_retry(
 
         if result.satisfied:
             await log_event(state, "task_validation_passed")
-            return True, result.reason, current_messages, current_status, _judge_status
+            return True, result.reason, current_messages, current_status, _judge_status, []
 
         if attempt >= max_retries:
             await log_event(state, "task_validation_exhausted")
@@ -399,7 +397,7 @@ async def validate_and_retry(
                 "Agent '%s' task validation exhausted after %d retries: %s",
                 node_name, max_retries, result.reason[:200],
             )
-            return False, result.reason, current_messages, "failure:task_unsatisfied", "evaluated"
+            return False, result.reason, current_messages, "failure:task_unsatisfied", "evaluated", []
 
         succeeded_writes = _has_successful_write_tool_calls(current_messages)
         if succeeded_writes:
@@ -412,7 +410,7 @@ async def validate_and_retry(
             await log_event(state, "task_validation_skipped_write_tools")
             return True, (
                 f"write_tools_already_executed:{','.join(succeeded_writes)}"
-            ), current_messages, current_status, "skipped"
+            ), current_messages, current_status, "skipped", []
 
         await log_event(state, "task_validation_failed")
         logger.info(
@@ -463,7 +461,7 @@ async def validate_and_retry(
 
         try:
             if execution_mode == "plan_execute":
-                current_messages, current_status, _ = await run_plan_execute(
+                current_messages, current_status, waiting = await run_plan_execute(
                     messages=retry_messages,
                     system_prompt=effective_prompt,
                     llm=llm,
@@ -473,7 +471,6 @@ async def validate_and_retry(
                     node_name=node_name,
                     max_plan_steps=plan_config.get("max_plan_steps", 10),
                     guard_configs=guard_configs,
-                    approved_tools=approved_tools,
                     execute_tool_calls_fn=execute_tool_calls_fn,
                     normalize_content_fn=normalizer.normalize_ai_message,
                     has_tool_calls_fn=_has_tool_calls,
@@ -482,7 +479,7 @@ async def validate_and_retry(
                     tool_name_to_skill_id=plan_config.get("tool_name_to_skill_id"),
                 )
             elif execution_mode == "crew":
-                current_messages, current_status, _ = await run_crew(
+                current_messages, current_status, waiting = await run_crew(
                     messages=retry_messages,
                     system_prompt=effective_prompt,
                     llm=llm,
@@ -493,7 +490,6 @@ async def validate_and_retry(
                     node_name=node_name,
                     crew_config=plan_config.get("crew_config", {}),
                     guard_configs=guard_configs,
-                    approved_tools=approved_tools,
                     execute_tool_calls_fn=execute_tool_calls_fn,
                     normalize_content_fn=normalizer.normalize_ai_message,
                     has_tool_calls_fn=_has_tool_calls,
@@ -501,7 +497,7 @@ async def validate_and_retry(
                     GuardApprovalRequired=GuardApprovalRequired,
                 )
             elif execution_mode == "debate":
-                current_messages, current_status, _ = await run_debate(
+                current_messages, current_status, waiting = await run_debate(
                     messages=retry_messages,
                     system_prompt=effective_prompt,
                     llm=llm,
@@ -509,7 +505,7 @@ async def validate_and_retry(
                     debate_config=plan_config.get("debate_config", {}),
                 )
             elif execution_mode == "code_exec":
-                current_messages, current_status, _ = await run_code_exec(
+                current_messages, current_status, waiting = await run_code_exec(
                     messages=retry_messages,
                     system_prompt=effective_prompt,
                     llm=llm,
@@ -517,7 +513,7 @@ async def validate_and_retry(
                     code_exec_config=plan_config.get("code_exec_config", {}),
                 )
             elif execution_mode == "deep_agent":
-                current_messages, current_status, _ = await run_deep_agent(
+                current_messages, current_status, waiting = await run_deep_agent(
                     messages=retry_messages,
                     system_prompt=effective_prompt,
                     llm=llm,
@@ -528,14 +524,13 @@ async def validate_and_retry(
                 )
             else:
                 solo_msgs = [SystemMessage(content=effective_prompt)] + retry_messages if effective_prompt else retry_messages
-                current_messages, current_status, _ = await run_solo(
+                current_messages, current_status, waiting = await run_solo(
                     messages=solo_msgs,
                     llm_with_tools=llm_with_tools,
                     llm_followup=llm_followup,
                     tool_map=tool_map,
                     node_name=node_name,
                     guard_configs=guard_configs,
-                    approved_tools=approved_tools,
                     publish_status=publish_status,
                     execute_tool_calls_fn=execute_tool_calls_fn,
                     invoker=invoker,
@@ -545,14 +540,18 @@ async def validate_and_retry(
                     fallback_llm_factories=fallback_llm_factories,
                 )
 
+            if waiting:
+                await log_event(state, "task_validation_waits")
+                return False, "", [retry_messages[-1], *current_messages], current_status, "skipped", waiting
+
             if current_status.startswith("failure"):
                 await log_event(state, "task_validation_exhausted")
-                return False, f"retry failed: {current_status}", current_messages, current_status, "evaluated"
+                return False, f"retry failed: {current_status}", current_messages, current_status, "evaluated", []
 
         except Exception as exc:
             logger.error(
                 "Agent '%s' retry execution failed: %s", node_name, exc, exc_info=True,
             )
-            return False, f"retry error: {exc}", current_messages, f"failure:retry_error:{str(exc)[:100]}", "error"
+            return False, f"retry error: {exc}", current_messages, f"failure:retry_error:{str(exc)[:100]}", "error", []
 
-    return True, "", current_messages, current_status, "evaluated"
+    return True, "", current_messages, current_status, "evaluated", []

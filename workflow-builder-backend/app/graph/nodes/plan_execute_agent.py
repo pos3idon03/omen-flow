@@ -92,7 +92,6 @@ async def run_plan_execute(
     node_name: str,
     max_plan_steps: int = DEFAULT_MAX_PLAN_STEPS,
     guard_configs: dict[str, dict[str, Any]] | None = None,
-    approved_tools: set[str] | None = None,
     execute_tool_calls_fn: Any = None,
     normalize_content_fn: Any = None,
     has_tool_calls_fn: Any = None,
@@ -107,7 +106,6 @@ async def run_plan_execute(
     build the final state update dict.
     """
     guard_configs = guard_configs or {}
-    approved_tools = approved_tools or set()
 
     plan_messages, plan_steps = await _generate_plan(
         messages=messages,
@@ -147,7 +145,6 @@ async def run_plan_execute(
             tool_map=tool_map,
             node_name=node_name,
             guard_configs=guard_configs,
-            approved_tools=approved_tools,
             execute_tool_calls_fn=execute_tool_calls_fn,
             normalize_content_fn=normalize_content_fn,
             has_tool_calls_fn=has_tool_calls_fn,
@@ -196,7 +193,7 @@ async def run_plan_execute(
             break
 
     if pending_guard:
-        status = f"guard_pending:{pending_guard[0].get('tool_name', 'unknown')}"
+        status = "guard_pending"
     elif failed_count and not succeeded_count:
         status = f"failure:all {failed_count} steps failed"
     elif failed_count:
@@ -266,7 +263,6 @@ async def _execute_step(
     tool_map: dict[str, Any],
     node_name: str,
     guard_configs: dict[str, dict[str, Any]],
-    approved_tools: set[str],
     execute_tool_calls_fn: Any,
     normalize_content_fn: Any,
     has_tool_calls_fn: Any,
@@ -379,14 +375,13 @@ async def _execute_step(
             tool_results = await execute_tool_calls_fn(
                 response.tool_calls, tool_map, node_name,
                 guard_configs=guard_configs,
-                approved_tools=approved_tools,
             )
 
             recovery_action = await recovery.process_tool_results(tool_results)
             new_messages.extend(tool_results)
 
             if recovery_action.type == "escalate":
-                pending_guard = [recovery_action.escalation_data]
+                pending_guard = [{"ask": recovery_action.escalation_data}]
                 new_messages.extend(recovery_action.extra_messages)
                 status = f"tool_failure_escalation:{recovery_action.failed_tool}"
                 return new_messages, status, pending_guard
@@ -428,13 +423,8 @@ async def _execute_step(
 
     except Exception as e:
         if GuardApprovalRequired and isinstance(e, GuardApprovalRequired):
-            pending_guard = [e.guard_data]
-            blocked_tool = e.guard_data.get("tool_name", "unknown")
-            response = AIMessage(
-                content=f"Action '{blocked_tool}' requires human approval. Waiting for approval.",
-            )
-            new_messages.append(response)
-            return new_messages, f"guard_pending:{blocked_tool}", pending_guard
+            new_messages.extend(e.results)
+            return new_messages, f"guard_pending:{e.tool_name}", e.waiting
 
         logger.error(
             "Agent '%s' step %d failed: %s", node_name, step_index, e,

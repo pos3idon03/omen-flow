@@ -27,7 +27,6 @@ from app.utils.llm_compat import detect_vendor, get_normalizer, get_invoke_strat
 from app.utils.llm_compat.transient_errors import is_transient_llm_error
 from app.utils.logger import get_logger
 
-from .guards import handle_pending_guard, request_gate_approval
 from .planning import backfill_missing_replan_steps, build_routing_schema, normalize_plan_steps, plan_step_to_dict
 from .prompt import build_system_prompt
 from .state_inspection import build_iteration_status
@@ -87,7 +86,6 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
     max_iterations = config.get("max_iterations", 10)
     node_name = config.get("node_name", "supervisor")
     graph_name = config.get("graph_name", node_name)
-    gate_config: dict[str, Any] | None = config.get("gate_config")
     strategy: str | None = config.get("strategy")
     node_id: str = config.get("_node_id", "")
     workflow_name: str = config.get("_workflow_name", "")
@@ -174,11 +172,6 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
             )
             my_count = 0
 
-        guard_result = handle_pending_guard(state, node_name, graph_name, my_count)
-        if guard_result is not None:
-            await _log_supervisor_event(state, "supervisor_routed")
-            return guard_result
-
         if my_count >= max_iterations:
             logger.warning(
                 "Supervisor '%s' reached max iterations (%d) – marking plan complete",
@@ -205,7 +198,6 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
 
         is_replan = state.get("evaluation_status") == "fail"
         replan_context = state.get("replan_context", "")
-        guard_feedback = state.get("guard_rejection_feedback", "")
         existing_plan = state.get("plan") or []
         current_step_index = state.get("step_index", 0)
         completed_step_indices = get_completed_steps(state)
@@ -234,7 +226,7 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
         await _log_supervisor_event(state, "node_started")
         await _log_supervisor_event(state, "llm_request")
 
-        if is_replan and (replan_context or guard_feedback):
+        if is_replan and replan_context:
             done_steps = [
                 plan_step_to_dict(existing_plan[i])
                 for i in sorted(completed_step_indices)
@@ -260,12 +252,6 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
                 f"[REPLAN REQUIRED] The evaluator rejected step(s)."
                 f"\n{replan_context}\n"
             )
-            if guard_feedback:
-                replan_msg += (
-                    f"[REVIEWER FEEDBACK] A human reviewer rejected the proposed action "
-                    f"and provided the following feedback that MUST be incorporated "
-                    f"into the revised plan:\n{guard_feedback}\n\n"
-                )
             completed_step_nums_str = (
                 ", ".join(str(n) for n in sorted(completed_step_numbers))
                 if completed_step_numbers else "(none)"
@@ -479,7 +465,6 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
                 "active_steps": make_active_steps(new_plan_version, []),
                 "evaluation_status": "",
                 "replan_context": "",
-                "guard_rejection_feedback": "",
                 "next_nodes": [],
                 "actions": [f"{node_name}:planned:{len(full_plan)}_steps(replan_forced)"],
                 "invocations": {graph_name: my_count + 1},
@@ -556,7 +541,6 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
                 "active_steps": make_active_steps(new_plan_version, []),
                 "evaluation_status": "",
                 "replan_context": "",
-                "guard_rejection_feedback": "",
                 "next_nodes": [],
                 "actions": [f"{node_name}:planned:{len(full_plan)}_steps"],
                 "invocations": {graph_name: my_count + 1},

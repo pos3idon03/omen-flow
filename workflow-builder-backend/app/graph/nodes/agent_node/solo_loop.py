@@ -376,7 +376,6 @@ async def run_solo(
     tool_map: dict[str, Any],
     node_name: str,
     guard_configs: dict[str, dict[str, Any]],
-    approved_tools: set[str],
     publish_status: Any = None,
     execute_tool_calls_fn: Any = None,
     invoker: Any = None,
@@ -389,6 +388,7 @@ async def run_solo(
     tool_name_to_skill_id: dict[str, str] | None = None,
     tool_metadata: list[dict[str, str]] | None = None,
     injected_sources: set[str] | None = None,
+    transcript: list[Any] | None = None,
 ) -> tuple[list[Any], str, list[dict[str, Any]]]:
     """Standard ReAct loop: call LLM, execute tools, repeat.
 
@@ -406,6 +406,10 @@ async def run_solo(
     When *fallback_llm_factories* is provided, any LLM failure that
     exhausts retries on the primary model will automatically try secondary
     and tertiary system LLMs before giving up.
+
+    With ``transcript`` the agent goes on after a pause: that is what it and its
+    tools have said so far. It is part of the returned messages, and its tool
+    rounds count, so rejected calls cannot be repeated beyond ``max_tool_rounds``.
     """
     if invoker is None:
         from app.utils.llm_compat.gemini import GeminiInvokeStrategy
@@ -419,10 +423,13 @@ async def run_solo(
 
     _available_tool_names = list(tool_map.keys()) if tool_map else None
 
-    new_messages: list[Any] = []
+    transcript = transcript or []
+    new_messages: list[Any] = list(transcript)
+    so_far = messages + transcript
+    first_llm = llm_followup if transcript else llm_with_tools
     status = "success"
     pending_guard: list[dict[str, Any]] = []
-    rounds = 0
+    rounds = sum(isinstance(m, AIMessage) and _has_tool_calls(m) for m in transcript)
     t_solo_start = time.monotonic()
 
     recovery = ToolRecoveryMiddleware(
@@ -435,7 +442,7 @@ async def run_solo(
     try:
         t0 = time.monotonic()
         response = await invoker.invoke_with_retry(
-            llm_with_tools, messages, node_name=node_name,
+            first_llm, so_far, node_name=node_name,
             fallback_llm_factories=fallback_llm_factories,
             available_tool_names=_available_tool_names,
         )
@@ -454,7 +461,7 @@ async def run_solo(
                     node_name, _img_retry + 1, _MAX_IMAGE_GEN_RETRIES,
                 )
                 nudge = HumanMessage(content=_IMAGE_GEN_NUDGE)
-                full_nudge = messages + [response, nudge]
+                full_nudge = so_far + [response, nudge]
                 t_img = time.monotonic()
                 response = await invoker.invoke_with_retry(
                     llm_with_tools, full_nudge, node_name=node_name,
@@ -500,7 +507,7 @@ async def run_solo(
                         "act on it now."
                     ),
                 )
-                full_nudge = messages + [response, nudge]
+                full_nudge = so_far + [response, nudge]
                 t_retry = time.monotonic()
                 response = await invoker.invoke_with_retry(
                     llm_with_tools, full_nudge, node_name=node_name,
@@ -522,7 +529,7 @@ async def run_solo(
                         node_name, _MAX_INITIAL_EMPTY_RETRIES,
                     )
 
-        if tool_map and _mentions_tool_without_calling(response, tool_map):
+        if tool_map and not transcript and _mentions_tool_without_calling(response, tool_map):
             logger.info(
                 "Agent '%s' mentioned tools in text without calling them — "
                 "nudging to invoke tools directly",
@@ -538,7 +545,7 @@ async def run_solo(
                     "handle any necessary human review automatically."
                 ),
             )
-            full_nudge = messages + [response, nudge]
+            full_nudge = so_far + [response, nudge]
             t_nudge = time.monotonic()
             response = await invoker.invoke_with_retry(
                 llm_with_tools, full_nudge, node_name=node_name,
@@ -552,7 +559,7 @@ async def run_solo(
             response = normalizer.normalize_ai_message(response)
             response = await extract_and_upload_images(response)
 
-        if tool_map and _declares_tool_intent_without_calling(response, tool_map):
+        if tool_map and not transcript and _declares_tool_intent_without_calling(response, tool_map):
             logger.info(
                 "Agent '%s' declared tool intent without calling — "
                 "forcing immediate execution",
@@ -566,7 +573,7 @@ async def run_solo(
                     "tool(s) NOW without any preamble or explanation."
                 ),
             )
-            full_nudge = messages + [response, nudge]
+            full_nudge = so_far + [response, nudge]
             t_nudge = time.monotonic()
             response = await invoker.invoke_with_retry(
                 llm_with_tools, full_nudge, node_name=node_name,
@@ -596,7 +603,6 @@ async def run_solo(
             tool_results = await (execute_tool_calls_fn or execute_tool_calls)(
                 response.tool_calls, tool_map, node_name,
                 guard_configs=guard_configs,
-                approved_tools=approved_tools,
             )
             tools_elapsed = time.monotonic() - t_tools
 
@@ -604,7 +610,7 @@ async def run_solo(
             new_messages.extend(tool_results)
 
             if recovery_action.type == "escalate":
-                pending_guard = [recovery_action.escalation_data]
+                pending_guard = [{"ask": recovery_action.escalation_data}]
                 new_messages.extend(recovery_action.extra_messages)
                 status = f"tool_failure_escalation:{recovery_action.failed_tool}"
                 return new_messages, status, pending_guard
@@ -817,7 +823,6 @@ async def run_solo(
                     tool_results = await (execute_tool_calls_fn or execute_tool_calls)(
                         response.tool_calls, tool_map, node_name,
                         guard_configs=guard_configs,
-                        approved_tools=approved_tools,
                     )
                     new_messages.extend(tool_results)
                     full_history = messages + new_messages
@@ -834,13 +839,9 @@ async def run_solo(
                         node_name, time.monotonic() - t_tools,
                     )
             except GuardApprovalRequired as ga:
-                pending_guard = [ga.guard_data]
-                blocked_tool = ga.guard_data.get("tool_name", "unknown")
-                response = AIMessage(
-                    content=f"Action '{blocked_tool}' requires human approval.",
-                )
-                new_messages.append(response)
-                status = f"guard_pending:{blocked_tool}"
+                pending_guard = ga.waiting
+                new_messages.extend(ga.results)
+                status = f"guard_pending:{ga.tool_name}"
                 break
             except Exception as intent_exc:
                 logger.warning(
@@ -913,7 +914,6 @@ async def run_solo(
                     tool_results = await (execute_tool_calls_fn or execute_tool_calls)(
                         response.tool_calls, tool_map, node_name,
                         guard_configs=guard_configs,
-                        approved_tools=approved_tools,
                     )
                     new_messages.extend(tool_results)
                     full_history = messages + new_messages
@@ -930,13 +930,9 @@ async def run_solo(
                         node_name, time.monotonic() - t_tools,
                     )
             except GuardApprovalRequired as ga:
-                pending_guard = [ga.guard_data]
-                blocked_tool = ga.guard_data.get("tool_name", "unknown")
-                response = AIMessage(
-                    content=f"Action '{blocked_tool}' requires human approval.",
-                )
-                new_messages.append(response)
-                status = f"guard_pending:{blocked_tool}"
+                pending_guard = ga.waiting
+                new_messages.extend(ga.results)
+                status = f"guard_pending:{ga.tool_name}"
             except Exception as dl_exc:
                 logger.warning(
                     "Agent '%s' download-link nudge failed: %s",
@@ -992,19 +988,15 @@ async def run_solo(
                 status = "failure:fabricated_url"
 
     except GuardApprovalRequired as ga:
-        pending_guard = [ga.guard_data]
-        blocked_tool = ga.guard_data.get("tool_name", "unknown")
-        response = AIMessage(
-            content=f"Action '{blocked_tool}' requires human approval. Waiting for approval.",
-        )
-        new_messages.append(response)
-        status = f"guard_pending:{blocked_tool}"
+        pending_guard = ga.waiting
+        new_messages.extend(ga.results)
+        status = f"guard_pending:{ga.tool_name}"
 
     except Exception as e:
         logger.error("Agent '%s' failed: %s", node_name, e, exc_info=True)
         reason = str(e)[:200]
         response = AIMessage(content=f"{FALLBACK_MESSAGE} Reason: {reason}")
-        new_messages = [response]
+        new_messages = [*transcript, response]
         status = f"failure:{reason}"
 
     if status == "success" and new_messages:

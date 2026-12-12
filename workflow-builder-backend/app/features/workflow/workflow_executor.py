@@ -767,9 +767,6 @@ def _build_initial_query(
         "soul_summary": soul_context.get("soul_summary", ""),
         "memory_context": memory_context,
         "next_nodes": [],
-        "pending_guard_approval": [],
-        "approved_guard_tools": [],
-        "handled_guard_ids": [],
         "requester_user_id": requester_user_id or "",
         "plan": [],
         "step_index": 0,
@@ -1013,9 +1010,6 @@ def _build_trigger_query(
         "memory_context": memory_context,
         "next_nodes": [],
         "trigger_context": trigger_context,
-        "pending_guard_approval": [],
-        "approved_guard_tools": [],
-        "handled_guard_ids": [],
         "requester_user_id": requester_user_id or "",
         "plan": [],
         "step_index": 0,
@@ -1728,9 +1722,13 @@ async def _auto_resume_from_checkpoint(
     return node_outputs, steps
 
 
+PARTLY_DONE_WARNING = (
+    "This action was interrupted and may already be partly done. Please check before approving."
+)
+
 _PAUSE_KEYS = (
     "slack_channel_id", "slack_bot_id", "operational_role_id",
-    "tool_name", "tool_args", "slack_tool_args", "error_category",
+    "tool_name", "tool_args", "slack_tool_args", "tool_call_id", "args_digest", "error_category",
     "agent_name", "tool_display_name", "approval_metadata",
 )
 
@@ -1829,6 +1827,7 @@ async def _dispatch_approval(
 
     The approval always waits in the app, so a Slack message that cannot be
     sent loses nothing. Questions for the sender ("chat") are not approvals.
+    With ``may_be_partly_done`` in ``interrupt`` both begin with a warning.
     """
     from app.features.approvals import approval_manager
     from app.features.approvals.approval_formatter import (
@@ -1863,6 +1862,10 @@ async def _dispatch_approval(
         tool_args = interrupt.get("tool_args") or {}
         description = format_guard_description(interrupt["tool_name"], tool_args)
         slack_content = format_arguments(interrupt.get("slack_tool_args") or mask_secrets(tool_args))
+
+    if interrupt.get("may_be_partly_done"):
+        prompt = f"{PARTLY_DONE_WARNING}\n\n{prompt}"
+        description = f"{PARTLY_DONE_WARNING}\n\n{description}"
 
     metadata = dict(interrupt.get("approval_metadata") or {})
     if user_message or user_attachments:
@@ -2126,9 +2129,13 @@ async def _ask_again(approval: dict[str, Any]) -> None:
         return
     # The new answer counts, so the old one must not be queued again some day.
     await approval_resume.give_up(approval)
-    original = (approval.get("metadata") or {}).get("original_input") or {}
+    metadata = approval.get("metadata") or {}
+    original = metadata.get("original_input") or {}
+    asked = {**approval["interrupt_data"], "interrupt_id": pause.id}  # old ones have no id
+    if approval["status"] == "approved" and "resume_started_at" in metadata:
+        asked["may_be_partly_done"] = True
     await _dispatch_approval(
-        {**approval["interrupt_data"], "interrupt_id": pause.id},  # old ones have no id
+        asked,
         approval["thread_id"], approval["workflow_id"],
         requested_by=approval.get("requested_by"),
         workflow_name=approval.get("workflow_name") or "",
