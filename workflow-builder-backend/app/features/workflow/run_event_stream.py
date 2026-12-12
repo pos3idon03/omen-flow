@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 import uuid
 from datetime import UTC, datetime
 from typing import Any, AsyncIterator, Coroutine
@@ -29,6 +30,8 @@ OWNER_PREFIX = "thread_owner:"
 QUEUED_PREFIX = "run_queued:"
 QUEUE_PREFIX = "thread_queue:"
 PLANS_PREFIX = "plan_runs:"
+PLAN_ASKED_PREFIX = "plan_asked:"
+PLANS_BEGUN_PREFIX = "plans_begun:"
 RUN_TTL_SECONDS = 3600
 # Longer than a job can live: an answer is queued up to a day after it was given
 # (approval_resume.REQUEUE_UNTIL), arq starts a job up to a day after it was
@@ -245,6 +248,33 @@ async def add_plan_run(thread_id: str, run_id: str) -> None:
 async def plan_runs(thread_id: str) -> set[str]:
     """The runs of ``add_plan_run``, also those that have ended."""
     return await redis_manager.redis.smembers(f"{PLANS_PREFIX}{thread_id}")
+
+
+async def mark_plan_asked(run_id: str) -> None:
+    """Store when the user asked for this run of a plan, once. It may wait in the queue for long."""
+    await redis_manager.redis.set(f"{PLAN_ASKED_PREFIX}{run_id}", str(time.time()), nx=True, ex=PLANS_TTL_SECONDS)
+
+
+async def _plan_asked_at(run_id: str) -> float:
+    return float(await redis_manager.redis.get(f"{PLAN_ASKED_PREFIX}{run_id}") or 0)  # 0: from long ago
+
+
+async def mark_plan_begun(thread_id: str, run_id: str) -> None:
+    """Remember that this run of a plan has begun, in the order in which the conversation's plans were asked for."""
+    key = f"{PLANS_BEGUN_PREFIX}{thread_id}"
+    await mark_plan_asked(run_id)
+    await redis_manager.redis.zadd(key, {run_id: await _plan_asked_at(run_id)})
+    await redis_manager.redis.expire(key, PLANS_TTL_SECONDS)
+
+
+async def has_newer_plan(thread_id: str, run_id: str) -> bool:
+    """Whether a plan that was asked for after this run has begun in its conversation. False when Redis cannot say it."""
+    try:
+        asked_at = await _plan_asked_at(run_id)
+        return await redis_manager.redis.zcount(f"{PLANS_BEGUN_PREFIX}{thread_id}", f"({asked_at}", "+inf") > 0
+    except Exception as exc:
+        logger.warning("Newer plans not looked for: run=%s error=%s", run_id, type(exc).__name__)
+        return False
 
 
 async def owner_of(thread_id: str) -> str | None:

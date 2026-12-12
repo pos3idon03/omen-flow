@@ -469,6 +469,13 @@ class FakeRedis:
         self._purge(key)
         return len(self.zsets.get(key, {}))
 
+    async def zcount(self, key: str, low: str, high: str) -> int:
+        """Only for "(low" (more than ``low``) and "+inf"."""
+        self._purge(key)
+        if not low.startswith("(") or high != "+inf":
+            raise AssertionError("FakeRedis does not know this range")
+        return sum(score > float(low[1:]) for score in self.zsets.get(key, {}).values())
+
     async def zremrangebyscore(self, key: str, low: Any, high: Any) -> int:
         self._purge(key)
         zset = self.zsets.get(key, {})

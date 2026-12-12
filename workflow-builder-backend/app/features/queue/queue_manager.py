@@ -12,7 +12,7 @@ from arq.constants import (
 from app.features.queue import backpressure, rate_limiter
 from app.features.queue.redis_pool import redis_manager
 from app.features.workflow import pause_gate, thread_lock
-from app.features.workflow.run_event_stream import mark_queued, owner_of
+from app.features.workflow.run_event_stream import mark_plan_asked, mark_queued, owner_of
 from app.utils.errors import BackpressureError, RateLimitExceededError
 from app.utils.logger import get_logger
 
@@ -199,6 +199,7 @@ async def enqueue_deep_agent_execute(
     if await backpressure.is_overloaded():
         raise BackpressureError()
 
+    await mark_plan_asked(run_id)
     await mark_queued(run_id, waiting_steps.plan_thread(conversation_id))
     pool = redis_manager.arq_pool
     job = await pool.enqueue_job(
@@ -248,6 +249,7 @@ async def enqueue_deep_agent_resume(
     if await backpressure.is_overloaded():
         raise BackpressureError()
 
+    await mark_plan_asked(run_id)
     await mark_queued(run_id, waiting_steps.plan_thread(conversation_id), asker)
     pool = redis_manager.arq_pool
     try:

@@ -95,6 +95,17 @@ class QuestionStoppedError(ConversationRefusedError):
         )
 
 
+class QuestionNotReadError(ConversationRefusedError):
+    """The store of the questions is down, so nobody knows whether the answered one was stopped."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "I could not check the question you answered, so your answer was not used. "
+            "Please try again in a moment.",
+            status_code=503,
+        )
+
+
 class ThreadBusyError(ConversationRefusedError):
     """The thread already has a run."""
 

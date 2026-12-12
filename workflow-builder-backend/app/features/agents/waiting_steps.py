@@ -31,6 +31,7 @@ from app.features.agents import deep_agent_orchestrator
 from app.features.approvals import approval_manager, approval_resume
 from app.features.queue import queue_manager
 from app.features.workflow import pause_gate
+from app.features.workflow.checkpoint_pool import is_store_down
 from app.features.workflow.run_event_stream import (
     TERMINAL_EVENT_TYPES,
     adopt_thread,
@@ -42,7 +43,7 @@ from app.features.workflow.run_event_stream import (
     queued_for,
     was_stopped,
 )
-from app.utils.errors import ApprovalOutOfDateError, QuestionStoppedError
+from app.utils.errors import ApprovalOutOfDateError, QuestionNotReadError, QuestionStoppedError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -257,18 +258,25 @@ async def begin_pause(
     """Remember that this run waits for the user, before the app is told.
 
     A failure is only logged: the plan can go on without this, but ``stop_if_paused`` cannot stop it.
+    The answer is checked by the record of the pause, so that comes first: a stop then never
+    claims to have ended a pause that an answer would still find open.
     """
     try:
+        await pause_gate.set_pause_run(_pause_id(plan, conversation_id, step_number), run_id)
         await pause_gate.set_plan_run(
             run_id, paused={"conversation_id": conversation_id, "user_id": user_id, "origin": origin},
         )
-        await pause_gate.set_pause_run(_pause_id(plan, conversation_id, step_number), run_id)
     except Exception as exc:
         logger.error("Pause of a plan not stored: run=%s error=%s", run_id, type(exc).__name__)
 
 
 async def asker_of(plan: dict[str, Any], conversation_id: str, step_number: int) -> str | None:
-    """The run that asked the user this, or the last one that took the answer. ``QuestionStoppedError`` when it was stopped."""
+    """The run that asked the user this, or the last one that took the answer. ``QuestionStoppedError`` when it was stopped.
+
+    ``QuestionNotReadError`` when the store is down, so that a stopped one could not be told apart.
+    """
+    if await is_store_down():
+        raise QuestionNotReadError()
     run_id = await pause_gate.pause_run(_pause_id(plan, conversation_id, step_number))
     if run_id and (await pause_gate.plan_run(run_id)).get("stopped"):
         raise QuestionStoppedError()

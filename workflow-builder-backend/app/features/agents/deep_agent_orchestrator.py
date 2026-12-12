@@ -39,7 +39,7 @@ from app.features.settings.settings_manager import get_system_llm_config
 from app.features.workflow.llm_provider import init_chat_llm_from_db
 from app.features.workflow.prompt_builder import build_date_context
 from app.features.observability import activity_manager
-from app.utils.errors import ConversationRefusedError, RunStoppedError
+from app.utils.errors import ConversationRefusedError, QuestionNotReadError, RunStoppedError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -811,8 +811,11 @@ async def stream_execute(
     origin : str | None
         Caller context for observability naming.
     """
+    from app.features.agents import waiting_steps
     from app.features.workflow.agent_tester import run_standalone_agent_stream
+    from app.features.workflow.run_event_stream import mark_plan_begun
 
+    run_id = uuid.uuid4().hex  # nobody is told it, so nobody can stop it
     workflow_name = _resolve_workflow_name(origin)
     thread_id = f"deep-agent-exec-{conversation_id}"
 
@@ -848,6 +851,7 @@ async def stream_execute(
     )
 
     try:
+        await mark_plan_begun(thread_id, run_id)
         with project_scope(project_name):
             exec_span_ctx = (
                 tracer.start_as_current_span(
@@ -903,6 +907,10 @@ async def stream_execute(
                         remaining_steps = [
                             s for s in steps if s.get("step_number", 0) > step_num
                         ]
+                        # Another run that paused here may have been stopped: the answer is not for that one.
+                        await waiting_steps.begin_pause(
+                            run_id, plan, conversation_id, user_id, origin, step_num,
+                        )
                         yield _sse_event({
                             "type": "execution_paused",
                             "paused_at_step": step_num,
@@ -976,7 +984,14 @@ async def stream_resume_execute(
     try:
         await waiting_steps.take_pause(uuid.uuid4().hex, plan, conversation_id, resume_from_step)
     except ConversationRefusedError as exc:
-        yield _sse_event({"type": "error", "content": exc.message})
+        refused = exc.message
+    except Exception as exc:
+        logger.error("Question of a plan not checked: conversation=%s error=%s", conversation_id, type(exc).__name__)
+        refused = QuestionNotReadError().message
+    else:
+        refused = ""
+    if refused:
+        yield _sse_event({"type": "error", "content": refused})
         yield _sse_event({"type": "done", "summary": ""})
         return
 
@@ -1278,19 +1293,25 @@ async def _record_stopped_execution(
 ) -> dict[str, Any]:
     """Show a run that the user stopped to the app, as ``_record_failed_execution`` does. ``note`` is for the user.
 
-    The route and the job may both do this. The user is told once.
+    The route and the job may both do this. The user is told once. When the
+    conversation has a newer plan, it and Live Runs show that one and stay as they
+    are; only a ``note`` is still added.
     """
     from app.features.workflow import stop
+    from app.features.workflow.run_event_stream import has_newer_plan
 
-    if not await _is_stop_told(run_id):
+    thread_id = f"deep-agent-exec-{conversation_id}"
+    newer = await has_newer_plan(thread_id, run_id)
+    told = await _is_stop_told(run_id)
+    if not told:
         await end_run(run_id, None)
+    if not told and (note or not newer):
         await _persist_message(
             conversation_id, "system", f"Run was cancelled by user. {note}".rstrip(), "execution_done",
         )
-    await _update_conversation_status(conversation_id, user_id, "failed")
-    await stop.record_stop(
-        f"deep-agent-exec-{conversation_id}", workflow_name=workflow_name, source="deep_agent_orchestrator",
-    )
+    if not newer:
+        await _update_conversation_status(conversation_id, user_id, "failed")
+        await stop.record_stop(thread_id, workflow_name=workflow_name, source="deep_agent_orchestrator")
     return dict(_STOPPED)
 
 
@@ -1360,6 +1381,7 @@ async def execute_plan_to_stream(
     from app.features.agents import waiting_steps
     from app.features.workflow.run_event_stream import (
         add_plan_run,
+        mark_plan_begun,
         publish_event,
         run_until_stopped,
         was_stopped,
@@ -1381,6 +1403,7 @@ async def execute_plan_to_stream(
 
     exec_started_at = datetime.now(UTC)
     await add_plan_run(thread_id, run_id)
+    await mark_plan_begun(thread_id, run_id)
     await _update_conversation_status(conversation_id, user_id, "executing")
     await activity_manager.log_event(
         thread_id=thread_id,

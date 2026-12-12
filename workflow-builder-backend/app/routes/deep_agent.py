@@ -36,6 +36,8 @@ from app.utils.logger import get_logger
 logger = get_logger(__name__)
 router = APIRouter()
 
+NOT_QUEUED = "This cannot be started right now. Please try again in a moment."
+
 
 # ---------------------------------------------------------------------------
 # Plan / Execute streaming
@@ -146,7 +148,7 @@ async def start_run(
         )
     except Exception as exc:
         logger.error("Failed to enqueue deep agent run: %s", exc, exc_info=True)
-        raise HTTPException(status_code=503, detail=f"Queue unavailable: {exc}")
+        raise HTTPException(status_code=503, detail=NOT_QUEUED)
 
     return StartDeepAgentRunResponse(run_id=run_id, status="queued")
 
@@ -177,7 +179,7 @@ async def resume_run(
         raise HTTPException(status_code=exc.status_code, detail=exc.message)
     except Exception as exc:
         logger.error("Failed to enqueue deep agent resume: %s", exc, exc_info=True)
-        raise HTTPException(status_code=503, detail=f"Queue unavailable: {exc}")
+        raise HTTPException(status_code=503, detail=NOT_QUEUED)
 
     return StartDeepAgentRunResponse(run_id=run_id, status="queued")
 
