@@ -280,17 +280,21 @@ async def execute_workflow(
     thread_id: str | None = None,
     attachments: list[dict[str, Any]] | None = None,
     requester_user_id: str | None = None,
+    run_id: str | None = None,
 ) -> dict[str, Any]:
     """Execute a compiled workflow and return the full response.
 
     If the given ``thread_id`` waits for an answer from the chat, the message
     is that answer. A run that stopped without a question is not continued: the
     message starts a new request, with the conversation so far as its context.
+
+    A job gives its ``run_id``. On it is stored that the graph began, and how the
+    run ended or that it asked: all that a retry of the job needs to know.
     """
     thread_id = thread_id or new_thread_id()
     async with _typed_turn(thread_id):
         return await _execute_workflow(
-            workflow_id, message, thread_id, attachments, requester_user_id,
+            workflow_id, message, thread_id, attachments, requester_user_id, run_id,
         )
 
 
@@ -300,7 +304,10 @@ async def _execute_workflow(
     thread_id: str,
     attachments: list[dict[str, Any]] | None,
     requester_user_id: str | None,
+    run_id: str | None,
 ) -> dict[str, Any]:
+    from app.features.workflow.run_event_stream import mark_begun, publish_event
+
     attachments = await _ensure_attachments_processed(attachments, workflow_id)
     compiled, manifest = await _get_or_compile(workflow_id)
     config = _build_run_config(thread_id, manifest, workflow_id)
@@ -356,7 +363,41 @@ async def _execute_workflow(
     all_node_outputs: list[dict[str, Any]] = []
     total_steps = 0
     interrupt = None
+    held = thread_lock.current(thread_id)
+
+    async def record_end(asked: bool) -> None:
+        await activity_manager.log_event(
+            workflow_id=workflow_id,
+            workflow_name=manifest.get("name", ""),
+            thread_id=thread_id,
+            source="workflow",
+            event_type="workflow_interrupted" if asked else "workflow_completed",
+            started_at=started_at,
+            finished_at=datetime.now(UTC),
+        )
+        if run_id:
+            await publish_event(run_id, {"type": "interrupt" if asked else "done", "thread_id": thread_id})
+
+    async def end() -> None:
+        if interrupt:
+            await _dispatch_approval(
+                interrupt,
+                thread_id,
+                workflow_id,
+                requested_by=requester_user_id,
+                workflow_name=manifest.get("name", ""),
+                user_message=message,
+                user_attachments=attachments,
+            )
+        await record_end(bool(interrupt))
+
+    async def end_cut_off() -> None:
+        if await _question_left(compiled, config, thread_id):
+            await record_end(True)
+
     try:
+        if run_id:
+            await mark_begun(run_id, thread_id)
         node_outputs, steps, interrupt = await _run_graph(compiled, query, config)
         all_node_outputs.extend(node_outputs)
         total_steps += steps
@@ -395,6 +436,12 @@ async def _execute_workflow(
             finished_at=datetime.now(UTC),
         )
         raise
+    except asyncio.CancelledError:
+        if run_id:
+            await held.finish(end_cut_off)
+        raise
+    else:
+        await held.finish(end)
     finally:
         await _cleanup_workflow_documents(attachments, thread_id)
         await _cleanup_ephemeral_stores(compiled, config)
@@ -410,34 +457,7 @@ async def _execute_workflow(
     }
     if interrupt:
         result.update(interrupt)
-        await thread_lock.current(thread_id).finish(lambda: _dispatch_approval(
-            interrupt,
-            thread_id,
-            workflow_id,
-            requested_by=requester_user_id,
-            workflow_name=manifest.get("name", ""),
-            user_message=message,
-            user_attachments=attachments,
-        ))
-        await activity_manager.log_event(
-            workflow_id=workflow_id,
-            workflow_name=manifest.get("name", ""),
-            thread_id=thread_id,
-            source="workflow",
-            event_type="workflow_interrupted",
-            started_at=started_at,
-            finished_at=datetime.now(UTC),
-        )
     else:
-        await activity_manager.log_event(
-            workflow_id=workflow_id,
-            workflow_name=manifest.get("name", ""),
-            thread_id=thread_id,
-            source="workflow",
-            event_type="workflow_completed",
-            started_at=started_at,
-            finished_at=datetime.now(UTC),
-        )
         await _dispatch_memory_extraction(
             workflow_id, thread_id, node_outputs,
             user_message=message, tool_map=tool_map,

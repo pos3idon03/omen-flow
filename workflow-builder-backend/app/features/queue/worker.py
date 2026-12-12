@@ -237,17 +237,36 @@ async def run_scheduled_workflow(
     prompt: str = "Scheduled run",
     created_by: str = "",
 ) -> dict[str, Any]:
-    """Execute a workflow as a scheduled run."""
+    """Execute a workflow as a scheduled run.
+
+    Retries are as in ``run_user_workflow``. The id of the job, which each try
+    has, is the run's id and names its conversation.
+    """
     from app.features.workflow import workflow_executor
+    from app.features.workflow.run_event_stream import begun_thread
+
+    run_id, job_try = ctx["job_id"], ctx.get("job_try", 1)
+    thread_id = f"thread_{run_id[:12]}"
+    if job_try > RUN_TRIES or (job_try > 1 and await begun_thread(run_id)):
+        logger.warning("Scheduled run retried, not run: workflow=%s schedule=%s", workflow_id, schedule_id)
+        return {"status": await _record_cut_off(run_id, workflow_id, thread_id)}
 
     try:
-        result = await workflow_executor.execute_workflow(
+        result = await _within(_RUN_LIMIT, workflow_executor.execute_workflow(
             workflow_id,
             prompt or "Scheduled run",
+            thread_id=thread_id,
             requester_user_id=created_by or None,
-        )
+            run_id=run_id,
+        ))
         logger.info("Scheduled run complete: workflow=%s schedule=%s", workflow_id, schedule_id)
         return result
+    except RunTooLongError as exc:
+        if ended := await _ended_before(exc, run_id):
+            return ended
+        logger.error("Scheduled run took too long: workflow=%s schedule=%s", workflow_id, schedule_id)
+        await workflow_executor.record_interrupted_resume(run_id, workflow_id, thread_id, str(exc))
+        return {"status": "error", "detail": str(exc)}
     except Exception as exc:
         logger.error(
             "Scheduled run failed: workflow=%s schedule=%s error=%s",
@@ -806,7 +825,7 @@ _ALL_TRIES = RUN_TRIES + 10
 class WorkerSettings:
     functions = [
         func(run_routed_trigger, timeout=_WORKFLOW_TIMEOUT),
-        func(run_scheduled_workflow, timeout=_WORKFLOW_TIMEOUT),
+        func(run_scheduled_workflow, timeout=_WORKFLOW_TIMEOUT, max_tries=_ALL_TRIES),
         func(run_user_workflow, timeout=_WORKFLOW_TIMEOUT, max_tries=_ALL_TRIES),
         # A resume for an approval also uses its tries to wait (_resume_later).
         func(
