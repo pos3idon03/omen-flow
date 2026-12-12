@@ -1,6 +1,8 @@
 """SearxNG search tools."""
 
 import os
+from collections.abc import Callable
+from functools import wraps
 from typing import Any
 
 from app.utils.logger import get_logger
@@ -8,6 +10,25 @@ from app.utils.logger import get_logger
 logger = get_logger(__name__)
 
 SEARXNG_URL = os.environ.get("SEARXNG_URL", "http://searxng:8080")
+
+
+def _refuse_redirects(search: Callable[[str], str]) -> Callable[[str], str]:
+    """``search``, but not for a query with "!!".
+
+    SearXNG answers that with a redirect to another site, and the wrapper's
+    request follows it, so the query would be sent there.
+    """
+
+    @wraps(search)
+    def checked(query: str) -> str:
+        if "!!" in query:
+            return (
+                'Error: the search was not run, because "!!" in a query sends it to another site. '
+                'Search again without "!!".'
+            )
+        return search(query)
+
+    return checked
 
 
 def _format_searxng_results(results: list[dict[str, Any]]) -> str:
@@ -55,7 +76,7 @@ async def load_searxng_search(_cfg: dict[str, Any]) -> Any | None:
                 "Returns results with titles, snippets, and source URLs. "
                 "Input should be a search query string."
             ),
-            func=_search_with_sources,
+            func=_refuse_redirects(_search_with_sources),
         )
         logger.info("Loaded SearxNG search tool (host=%s)", SEARXNG_URL)
         return tool
@@ -109,7 +130,7 @@ async def load_searxng_academic_search(_cfg: dict[str, Any]) -> Any | None:
                 "Sources include Google Scholar, arXiv, PubMed, Semantic Scholar, and Crossref. "
                 "Input should be an academic or research query string."
             ),
-            func=_academic_search,
+            func=_refuse_redirects(_academic_search),
         )
         logger.info("Loaded SearxNG academic search tool (host=%s)", SEARXNG_URL)
         return tool
@@ -140,7 +161,7 @@ async def load_searxng_news_search(_cfg: dict[str, Any]) -> Any | None:
                 "Sources include Google News, Bing News, and DuckDuckGo. "
                 "Input should be a news-related query string."
             ),
-            func=_news_search,
+            func=_refuse_redirects(_news_search),
         )
         logger.info("Loaded SearxNG news search tool (host=%s)", SEARXNG_URL)
         return tool
@@ -171,7 +192,7 @@ async def load_searxng_image_search(_cfg: dict[str, Any]) -> Any | None:
                 "and DuckDuckGo Images. Returns image URLs, titles, and source pages. "
                 "Input should be a descriptive image search query string."
             ),
-            func=_image_search,
+            func=_refuse_redirects(_image_search),
         )
         logger.info("Loaded SearxNG image search tool (host=%s)", SEARXNG_URL)
         return tool
@@ -202,7 +223,7 @@ async def load_searxng_discussion_search(_cfg: dict[str, Any]) -> Any | None:
                 "Sources include Reddit and StackOverflow. "
                 "Input should be a question or topic for community discussion."
             ),
-            func=_discussion_search,
+            func=_refuse_redirects(_discussion_search),
         )
         logger.info("Loaded SearxNG discussion search tool (host=%s)", SEARXNG_URL)
         return tool

@@ -62,7 +62,9 @@ async def is_wanted(step: dict[str, Any]) -> bool:
     """Whether the run of this plan still waits at this step: it was not stopped, did not end and did not go on.
 
     Other plans of the same conversation do not matter. The run's stream can
-    only say no: it is gone an hour after the end.
+    only say no. It stays for as long as the plan waits and is gone an hour after
+    the end, so without one the plan has ended, also when nothing else could be
+    stored about that.
     """
     if await pause_gate.open_step(step["run_id"]) != step["step_number"]:
         return False
@@ -70,7 +72,8 @@ async def is_wanted(step: dict[str, Any]) -> bool:
         return False
     if not await deep_agent_conversation_dal.get_conversation(step["conversation_id"], step["user_id"]):
         return False
-    return (await _last_event(step)).get("type") not in TERMINAL_EVENT_TYPES
+    last = await _last_event(step)
+    return bool(last) and last.get("type") not in TERMINAL_EVENT_TYPES
 
 
 async def _last_event(step: dict[str, Any]) -> dict[str, Any]:

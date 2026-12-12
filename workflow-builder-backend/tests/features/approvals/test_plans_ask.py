@@ -270,12 +270,63 @@ async def test_a_question_without_an_approval_is_not_asked_after_the_plan_failed
     assert rows() == []
 
 
-async def test_a_lost_stream_alone_decides_nothing(plan, team, answer, fake_redis):
+@pytest.mark.parametrize("hours", [2, 100])
+async def test_a_plan_that_still_waits_after_hours_goes_on(plan, team, answer, fake_redis, hours):
     three_steps(team)
     await plan()
-    fake_redis.redis.streams.clear()
+    fake_redis.redis.pass_time(hours)
+    assert plan.types()[-1] == WAITING, "the stream of a waiting plan does not expire"
     await answer()
     assert (await plan.go_on())[0]["status"] == "completed" and team.ran == [SEND, NOTE]
+
+
+async def test_a_question_asked_again_still_counts_after_hours(plan, team, rows, client, work, answer, fake_redis):
+    gate = team.during["send_mail"] = Gate()
+    three_steps(team)
+    await plan()
+    await client.post(f"/approvals/{rows()[0]['id']}/resolve", json={"decision": "approved"})
+    task = asyncio.create_task(work())
+    await reached(gate)
+    await shut_down(task)
+    await work(job_try=2, again=True)
+    fake_redis.redis.pass_time(2)
+    assert plan.types()[-1] == WAITING and len(rows("pending")) == 1
+    team.during.clear()
+    await answer()
+    assert (await plan.go_on())[0]["status"] == "completed"
+
+
+@pytest.mark.parametrize("hours", [0, 2, 100])
+@pytest.mark.parametrize("how", ["completed", "failed", "stopped"])
+async def test_a_plan_that_ended_while_the_database_was_down_wants_no_answer(
+    plan, team, rows, client, work, fake_redis, monkeypatch, request, how, hours,
+):
+    """Neither the open step nor the approvals could be closed: only the run's stream knows."""
+    real = pause_gate.set_open_step
+
+    async def down(*args):
+        raise ConnectionError("down")
+
+    async def only_opens(run_id, step):
+        await (down() if step is None else real(run_id, step))
+
+    if how == "completed":  # its last step came too late
+        late = request.getfixturevalue("late")
+        monkeypatch.setitem(PLAN, "steps", PLAN["steps"][:2])
+    else:
+        three_steps(team)
+    monkeypatch.setattr(approval_manager, "close_for_plan", down)
+    monkeypatch.setattr(pause_gate, "set_open_step", only_opens)
+    await (late if how == "completed" else plan)()
+    if how == "stopped":
+        await client.post("/deep-agent/runs/r1/terminate")
+    elif how == "failed":
+        await deep_agent_orchestrator.record_interrupted_resume("r1", "conv-1", "u", None, "cut off")
+    assert await pause_gate.open_step("r1") == 2 and len(rows("pending")) == 1
+    fake_redis.redis.pass_time(hours)
+    response = await client.post(f"/approvals/{rows()[0]['id']}/resolve", json={"decision": "approved"})
+    assert response.status_code == 409 and response.json()["detail"] == ENDED
+    assert await work() == [] and team.ran == [] and rows("pending") == []
 
 
 async def test_a_step_does_not_begin_when_nobody_could_remember_it(plan, team, monkeypatch):

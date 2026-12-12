@@ -29,15 +29,16 @@ _WRITE_KEYWORDS = (
 )
 
 # The project's own tools that only read, by the built-in source (``source_tool``)
-# that provides them. Exact names, chosen by reading each tool: leave one out when
-# in doubt, then it asks. The file services' tools here open a file and report on it.
+# that provides them. Exact names, chosen by reading each tool down to the service
+# that does the work: leave one out when in doubt, then it asks. The file services'
+# tools here open a file and report on it. No sandbox tool is here: the sandbox
+# builds a shell command from the path that it is told to read.
 READ_ONLY_TOOLS: dict[str, frozenset[str]] = {
     "searxng_search": frozenset({"searxng_search"}),
     "searxng_academic_search": frozenset({"searxng_academic_search"}),
     "searxng_news_search": frozenset({"searxng_news_search"}),
     "searxng_image_search": frozenset({"searxng_image_search"}),
     "searxng_discussion_search": frozenset({"searxng_discussion_search"}),
-    "sandbox_toolkit": frozenset({"sandbox_read_file"}),
     "excel_toolkit": frozenset({"excel_validate_workbook_integrity", "excel_summarize_structure_for_agent"}),
     "word_toolkit": frozenset({"word_validate_document_accessibility", "word_summarize_structure_for_agent"}),
     "powerpoint_toolkit": frozenset({"powerpoint_inspect_presentation", "powerpoint_validate_presentation_integrity"}),

@@ -54,10 +54,7 @@ async def test_the_listed_names_are_those_of_real_tools():
         name for source, names in READ_ONLY_TOOLS.items() if "searxng" in source for name in names
     }
     sandbox = {tool.name for tool in sandbox_tool.create_sandbox_tools()[0]}
-    assert READ_ONLY_TOOLS["sandbox_toolkit"] < sandbox
-    assert guarded(("sandbox_toolkit", sorted(sandbox))) == {
-        "sandbox_run_command", "sandbox_write_file", "sandbox_export_file",
-    }
+    assert len(sandbox) == 4 and guarded(("sandbox_toolkit", sorted(sandbox))) == sandbox
     downloads = {tool.name for tool in file_download_tool.create_file_download_tools()}
     assert len(downloads) == 4 and guarded(("file_download_toolkit", sorted(downloads))) == downloads
 
