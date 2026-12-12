@@ -26,6 +26,7 @@ from app.graph.state import (
     make_active_steps,
     make_completed_steps,
 )
+from app.utils.image_upload import MARKDOWN_IMAGE_RE
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
 
@@ -33,9 +34,6 @@ logger = get_logger(__name__)
 
 _EVALUATOR_AGENT_TAG = "_evaluator"
 
-_GENERATED_IMAGE_MD_RE = re.compile(
-    r"!\[(?:Generated Image|[^\]]{0,500})\]\(https?://[^\s\)]+\)",
-)
 _GENERATED_IMAGE_URL_LINE_RE = re.compile(
     r"Generated Image URL:\s*https?://[^\s]+",
 )
@@ -82,9 +80,9 @@ def _is_image_generation_output(text: str) -> bool:
     """
     if not text:
         return False
-    if not _GENERATED_IMAGE_MD_RE.search(text):
+    if not MARKDOWN_IMAGE_RE.search(text):
         return False
-    stripped = _GENERATED_IMAGE_MD_RE.sub("", text)
+    stripped = MARKDOWN_IMAGE_RE.sub("", text)
     stripped = _GENERATED_IMAGE_URL_LINE_RE.sub("", stripped)
     stripped = _GEMINI_ARTIFACT_RE.sub("", stripped).strip()
     return len(stripped) < 20

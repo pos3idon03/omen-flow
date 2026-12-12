@@ -25,7 +25,7 @@ from app.features.tracing.tracing_projects import (
 )
 from app.features.observability import activity_manager
 from app.features.workflow import pause_gate, run_origin, thread_lock
-from app.features.workflow.agent_text import NO_RESPONSE, reply_in
+from app.features.workflow.agent_text import NO_RESPONSE, reply_in, written
 from app.features.workflow.checkpoint_pool import get_async_postgres_saver
 from app.features.workflow.run_event_stream import (
     KEEPALIVE_EVENT_TYPE,
@@ -241,11 +241,11 @@ def _build_human_message(
     combined_text = "\n".join(text_parts)
 
     if not image_blocks:
-        return HumanMessage(content=combined_text)
+        return HumanMessage(content=combined_text, additional_kwargs=written(message, attachments))
 
     content: list[dict[str, Any]] = [{"type": "text", "text": combined_text}]
     content.extend(image_blocks)
-    return HumanMessage(content=content)
+    return HumanMessage(content=content, additional_kwargs=written(message, attachments))
 
 
 async def _load_chat_history(

@@ -433,6 +433,8 @@ class GeminiNormalizer(MessageNormalizer):
         Gemini requires strictly alternating user/model roles.  AI messages
         that carry tool calls are never merged so that the tool-call /
         tool-result pairing remains intact.
+
+        The messages given are the stored ones, so they stay as they are.
         """
         if not messages:
             return messages
@@ -446,7 +448,7 @@ class GeminiNormalizer(MessageNormalizer):
             prev = merged[-1]
 
             if isinstance(msg, HumanMessage) and isinstance(prev, HumanMessage):
-                prev.content = f"{prev.content}\n\n{msg.content}"
+                merged[-1] = prev.model_copy(update={"content": f"{prev.content}\n\n{msg.content}"})
                 continue
 
             if (
@@ -457,7 +459,7 @@ class GeminiNormalizer(MessageNormalizer):
             ):
                 prev_text = extract_text_content(prev.content)
                 msg_text = extract_text_content(msg.content)
-                prev.content = f"{prev_text}\n\n{msg_text}"
+                merged[-1] = prev.model_copy(update={"content": f"{prev_text}\n\n{msg_text}"})
                 continue
 
             merged.append(msg)

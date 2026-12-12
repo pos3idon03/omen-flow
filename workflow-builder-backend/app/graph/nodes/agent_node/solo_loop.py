@@ -7,7 +7,7 @@ from typing import Any
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
 from app.features.workflow.agent_text import FAILED, note
-from app.utils.image_upload import extract_and_upload_images
+from app.utils.image_upload import MARKDOWN_IMAGE_RE, extract_and_upload_images
 from app.utils.llm_content import extract_text_content
 from app.utils.llm_compat.gemini import (
     MalformedFunctionCallError,
@@ -37,20 +37,16 @@ _TOOL_INTENT_PHRASES = re.compile(
     r"(?:I\s+will\s+(?:now\s+)?(?:use|call|invoke|run|execute)|"
     r"let\s+me\s+(?:now\s+)?(?:use|call|invoke|run|execute)|"
     r"(?:next|now)\s+I\s+(?:will\s+|need\s+to\s+)(?:use|call|invoke|run|execute)|"
-    r"I(?:'ll|\s+will)\s+.{0,500}?\btool\b)",
+    r"I(?:'ll|\s+will)\s.{0,500}?\btool\b)",
     re.IGNORECASE,
 )
 
 _FABRICATED_FILE_LINK_RE = re.compile(
-    r"\]\(https://generativelanguage\.googleapis\.com/[^\)]+\)",
+    r"\]\(https://generativelanguage\.googleapis\.com/[^)]",
 )
 
 _FABRICATED_SUPABASE_PUBLIC_RE = re.compile(
     r"https?://[a-z0-9]+\.supabase\.co/storage/v1/object/public/",
-)
-
-_UPLOADED_IMAGE_MD_RE = re.compile(
-    r"!\[[^\]]{0,500}\]\(https?://[^\s\)]+/storage/v1/object/sign/[^\s\)]+\)",
 )
 
 _IMAGE_GEN_NUDGE = (
@@ -104,7 +100,7 @@ def _has_real_uploaded_image(response: AIMessage) -> bool:
     strings do NOT satisfy this check.
     """
     content = extract_text_content(response.content)
-    return bool(_UPLOADED_IMAGE_MD_RE.search(content))
+    return any("/storage/v1/object/sign/" in m.group(1) for m in MARKDOWN_IMAGE_RE.finditer(content))
 
 
 def _has_fabricated_supabase_url(response: AIMessage) -> bool:

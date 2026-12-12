@@ -1,7 +1,8 @@
 """What the supervisor leaves to the writer, a run that reached its step limit, and texts made to keep the worker busy."""
 
+import asyncio
 import signal
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from types import SimpleNamespace
 
 import pytest
@@ -9,20 +10,24 @@ from langchain_core.messages import AIMessage, HumanMessage
 
 from app.features.evaluation.task_judge import TaskValidationResult
 from app.features.observability import activity_manager
-from app.features.channels import slack_events
 from app.features.scheduler import scheduler_loop
-from app.features.workflow import agent_text, workflow_executor
+from app.features.workflow import agent_tester, agent_text, node_tester, workflow_executor
 from app.features.workflow.run_event_stream import request_cancellation
-from app.graph.nodes import code_exec_agent, document_ingestion_node, evaluator_node, final_response_node, rag_node
-from app.graph.nodes.agent_node import rag, solo_loop, validation
+from app.graph.nodes import (
+    code_exec_agent, document_ingestion_node, evaluator_node, final_response_node, human_node, rag_node,
+)
+from app.graph.nodes.agent_node import rag, validation
 from app.graph.nodes.supervisor_node import synthesis
 from app.graph.nodes.transformer_node import create_transformer_node
+from app.utils.llm_compat.gemini import GeminiNormalizer
 from tests.features.approvals.agent_kit import agent_config
 from tests.features.approvals.conftest import agents, answer, flow, rows, run, team, work  # noqa: F401
-from tests.features.approvals.test_follow_up_requests import boss  # noqa: F401
+from tests.features.approvals.test_follow_up_requests import boss, say  # noqa: F401
 from tests.features.approvals.test_scheduled_runs import scheduled  # noqa: F401
 from tests.features.workflow.test_every_request_is_answered import AT_LIMIT, NOT_PLANNED, SAYS, limited, supervised  # noqa: F401
-from tests.features.workflow.test_only_replies_reach_a_channel import embeds, from_slack, note, reply  # noqa: F401
+from tests.features.workflow.test_only_replies_reach_a_channel import (  # noqa: F401
+    CREW, ENOUGH, ann, broken_writer, decides, embeds, from_slack, note, reply,
+)
 from tests.features.workflow.test_own_conversation import WF, app, begin, chain, type_in_slack  # noqa: F401
 from tests.features.workflow.test_run_origin import (  # noqa: F401
     ASKER, REVIEWER, approve, origins, said, steps, try_again,
@@ -159,26 +164,9 @@ def test_a_long_message_is_read_at_once(part):
             assert agent_text.last_request(messages)
 
 
-@pytest.mark.parametrize("work", [
-    lambda n: document_ingestion_node._collect_shared_file_refs("[PDF content -" + " " * n, []),
-    lambda n: document_ingestion_node._collect_shared_file_refs("[PDF content - a" * (n // 16), []),
-    lambda n: document_ingestion_node._collect_shared_file_refs("shared_filename:" + " " * n + "\n\n", []),
-    lambda n: document_ingestion_node._collect_shared_file_refs("shared_filename: x" * (n // 18) + "\nx", []),
-    lambda n: slack_events.interpret({
-        "type": "message", "channel_type": "im", "channel": "D1", "ts": "1.1", "user": "U2", "text": "<@U1|" * (n // 5),
-    }, "U1"),
-    lambda n: synthesis.strip_failed_attempt_messages([
-        reply("one"), AIMessage(content="[Evaluation]" * (n // 12), additional_kwargs={"agent": "_evaluator"}),
-    ]),
-    lambda n: code_exec_agent._extract_code_blocks("```py" + "\n" * n),
-    lambda n: solo_loop._TOOL_INTENT_PHRASES.search("I'll " * (n // 5)),
-    lambda n: solo_loop._FABRICATED_FILE_LINK_RE.search("[a](" * (n // 4)),
-    lambda n: solo_loop._UPLOADED_IMAGE_MD_RE.search("![" * (n // 2)),
-    lambda n: validation._GENERATED_IMAGE_MD_RE.sub("", "![" * (n // 2)),
-])
-def test_so_are_the_other_texts_of_people_and_models(work):  # noqa: F811
+def test_so_is_an_evaluation():
     with quick():
-        work(LONG)
+        _kept("[Evaluation]" * (LONG // 12))
 
 
 async def test_the_hint_of_a_note_is_read_at_once():
@@ -386,3 +374,144 @@ async def test_a_replanning_answer_that_cannot_be_used(
     [text] = await from_slack()
     assert (text == told[0]) if told == [NOT_PLANNED] else text != NOT_PLANNED
     assert len(asked) == 3 and len(team.model.seen) == ran
+
+
+async def test_a_cancel_after_the_end_adds_no_second_one(begin, rows, work, ends, limited, fake_redis, monkeypatch):  # noqa: F811
+    """The limit is on record, "done" is not sent yet, and the task of the run is cancelled by a Stop."""
+    limited(2)
+    await begin(("ask", REVIEWER), *SAYS)
+    await approve(rows)
+    real = activity_manager.log_event
+
+    async def log(**fields):
+        await real(**fields)
+        if fields["event_type"] == "workflow_error":
+            await request_cancellation(fake_redis.jobs[-1].args[0])
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(activity_manager, "log_event", log)
+    with suppress(asyncio.CancelledError):
+        await work()
+    assert ends()[-1] == ("workflow_error", LIMIT) and "workflow_terminated" not in [kind for kind, _ in ends()]
+
+
+# -- 6: what belongs to this request -------------------------------------------------------------------------------------------
+
+async def test_the_writer_gets_nothing_when_only_an_earlier_request_was_answered(
+    boss, flow, team, decides, given,  # noqa: F811
+):
+    """The plan of the second request runs, and its agent says nothing."""
+    await flow.compile(supervised(agent_config("crew", crew_config=CREW)))
+    boss.plans = [["one"], ["two"]]
+    decides(ann(), ENOUGH, ENOUGH)
+    team.says("The draft", "The final text")
+    assert (await say("first"))["response"] not in ("", agent_text.NO_RESPONSE)
+    given.clear()
+    assert (await say("second"))["response"] == agent_text.NO_RESPONSE and given == []
+
+
+async def test_a_broken_writer_repeats_no_earlier_answer(boss, flow, team, broken_writer):  # noqa: F811
+    await flow.compile(supervised(agent_config()))  # now with this writer
+    boss.plans = [["one", "two"], ["three", "four"]]
+    team.says("red", "blue")
+    assert (await say("first"))["response"] == "red\n\n---\n\nblue"
+    team.says("green", "black")
+    assert (await say("second"))["response"] == "green\n\n---\n\nblack"
+
+
+def asked(text: str, files=None, **more) -> HumanMessage:
+    [message] = workflow_executor._build_initial_query(
+        text, {}, files, thread_id="t-1", workflow_id="wf-1", workflow_name="Mailer", **more,
+    )["messages"]
+    return message
+
+
+PDF = {"file_type": "pdf", "original_name": "a.pdf", "extracted_text": "purple elephant " * 1000}
+IMAGE = {"file_type": "image", "original_name": "a.png", "image_url": "https://a.co/a.png", "extracted_text": "purple elephant"}
+
+
+@pytest.mark.parametrize("later", [
+    HumanMessage(content="the blue one"),  # an answer to a question of this request
+    agent_text.retrieved("Handbook", "x", "y"),
+    asked("Continue", [PDF], request="Sum them up"),  # more files of it
+])
+def test_what_was_said_before_such_a_message_still_counts(later):
+    assert final_response_node._agent_outputs([asked("old"), reply("0"), asked("new"), reply("1"), later]) == ["1"]
+
+
+def test_every_text_counts_when_no_request_is_marked():
+    """A conversation stored before the mark existed."""
+    assert final_response_node._agent_outputs([HumanMessage(content="old"), reply("0"), note("x")]) == ["0"]
+
+
+@pytest.mark.parametrize("files", [[PDF], [IMAGE], [PDF, IMAGE], None])
+async def test_a_search_is_for_what_the_person_wrote(flow, found, monkeypatch, files):  # noqa: F811
+    searched = []
+
+    async def search(store_id, query, **kwargs):
+        searched.append(query)
+        return found
+
+    monkeypatch.setattr(rag_node, "hybrid_search", search)
+    node = await rag_node.create_rag_node({"rag_store_id": "s1"})
+    messages = [asked("When do you open?", files)]
+    await node({"messages": messages})
+    assert searched == ["When do you open?"] == [rag.extract_rag_query(messages)]
+    assert not files or "purple elephant" in str(messages[0].content), "the agents still get the files"
+
+
+async def test_also_when_the_person_answers_with_a_file(flow, monkeypatch):  # noqa: F811
+    monkeypatch.setattr("langgraph.types.interrupt", lambda data: workflow_executor._build_resume_value("The blue one", [PDF]))
+    node = await human_node.create_human_node({})
+    [message] = (await node({"messages": []}))["messages"]
+    assert "purple elephant" in message.content and agent_text.last_request([message]) == "The blue one"
+
+
+def test_more_files_are_still_for_the_first_request():
+    assert agent_text.last_request([asked("Sum up"), asked("Continue", [PDF], request="Sum up")]) == "Sum up"
+
+
+def test_a_file_without_a_text_is_no_request_of_its_own():
+    """A voice message is: it is what the person said."""
+    assert agent_text.last_request([asked("Sum up"), asked("", [PDF])]) == "Sum up"
+    voice = {"file_type": "voice", "original_name": "a.ogg", "extracted_text": "Call me"}
+    assert agent_text.last_request([asked("Sum up"), asked("", [voice, PDF])]) == "Call me"
+
+
+@pytest.mark.parametrize("module", [workflow_executor, agent_tester, node_tester])
+def test_every_way_to_send_a_file_says_what_the_person_wrote(module):
+    assert agent_text.last_request([module._build_human_message("When?", [PDF])]) == "When?"
+
+
+def test_a_message_from_a_channel_begins_a_request():
+    [message] = workflow_executor._build_trigger_query(
+        "new", {}, {}, thread_id="t-1", workflow_id="wf-1", workflow_name="Mailer",
+    )["messages"]
+    assert final_response_node._agent_outputs([asked("old"), reply("0"), message]) == []
+
+
+@pytest.mark.parametrize("stream", [False, True])
+async def test_many_files_are_one_request(boss, flow, team, decides, monkeypatch, stream):  # noqa: F811
+    """The files go to the agents in two runs. The second one says nothing, so the answer is what the first one said."""
+    monkeypatch.setattr(workflow_executor, "resolve_batch_size_from_manifest", lambda manifest: 1)
+    read, real = [], final_response_node._agent_outputs
+    monkeypatch.setattr(final_response_node, "_agent_outputs", lambda messages: read.append(real(messages)) or read[-1])
+    await flow.compile(supervised(agent_config("crew", crew_config=CREW)))
+    boss.plans = [["one"], ["two"]]
+    decides(ann(), ENOUGH, ENOUGH)
+    team.says("The draft", "The final text")
+    if stream:
+        async for _ in workflow_executor.execute_workflow_stream("wf-1", "go", thread_id="t-1", attachments=[PDF, PDF]):
+            pass
+    else:
+        await workflow_executor.execute_workflow("wf-1", "go", thread_id="t-1", attachments=[PDF, PDF])
+    assert len(read) == 2 and read[0] and read[1] == read[0]
+
+
+def test_what_is_put_together_for_a_model_changes_no_stored_message():
+    """Else a note becomes a part of what an agent said, and retrieved content a part of the request."""
+    messages = [asked("When?"), agent_text.retrieved("Handbook", "x", "When?"), reply("At nine"), note("[Plan]"), note("[Plan] 2")]
+    before = [m.content for m in messages]
+    merged = GeminiNormalizer().merge_consecutive_messages(messages)
+    assert [m.content for m in messages] == before
+    assert [m.content for m in merged] == ["\n\n".join(before[:2]), "\n\n".join(before[2:])]

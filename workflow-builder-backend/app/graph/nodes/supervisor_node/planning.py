@@ -1,5 +1,6 @@
 """Structured planning schema and plan-step normalisation."""
 
+from difflib import SequenceMatcher
 from enum import Enum
 from typing import Any, List, Literal
 
@@ -157,114 +158,106 @@ def plan_step_to_dict(step: Any) -> dict[str, Any]:
     }
 
 
-def backfill_missing_replan_steps(
-    new_steps: list[dict[str, Any]],
-    original_plan: list[dict[str, Any]],
-    completed_indices: set[int],
-    node_name: str = "supervisor",
-) -> list[dict[str, Any]]:
-    """Re-inject remaining original-plan steps the LLM omitted during replan.
-
-    When the evaluator rejects a step and the supervisor replans, the LLM
-    often only retries the failed step but forgets to include downstream
-    steps (e.g. image creation, email sending).  This function detects
-    missing steps by comparing agent names in the new plan against the
-    remaining (non-completed) steps from the original plan, then appends
-    any that are absent.
-
-    Dependency references in backfilled steps are adjusted so they point
-    at the correct step numbers in the merged plan.
-    """
-    if not original_plan or not new_steps:
-        return new_steps
-
-    remaining_original = [
-        (i, step) for i, step in enumerate(original_plan)
-        if i not in completed_indices
-    ]
-    if not remaining_original:
-        return new_steps
-
-    new_agent_names = {
-        normalize_node_name(s.get("agent_name", ""))
-        for s in new_steps
-    }
-
-    missing: list[dict[str, Any]] = []
-    for orig_idx, orig_step in remaining_original:
-        orig_agent = normalize_node_name(orig_step.get("agent_name", ""))
-        if orig_agent not in new_agent_names:
-            backfill_step = dict(orig_step)
-            missing.append(backfill_step)
-
-    if not missing:
-        return new_steps
-
-    logger.info(
-        "Supervisor '%s': replan backfill — LLM omitted %d step(s): %s. "
-        "Re-injecting from original plan.",
-        node_name,
-        len(missing),
-        ", ".join(s.get("agent_name", "?") for s in missing),
-    )
-
-    merged = list(new_steps) + missing
-
-    existing_agents_to_step: dict[str, int] = {}
-    for i, s in enumerate(merged):
-        agent = normalize_node_name(s.get("agent_name", ""))
-        existing_agents_to_step[agent] = i + 1
-
-    for step in merged[len(new_steps):]:
-        old_deps = step.get("depends_on") or []
-        if old_deps:
-            new_deps = []
-            for dep_num in old_deps:
-                dep_idx = dep_num - 1
-                if dep_idx < len(original_plan):
-                    dep_agent = normalize_node_name(
-                        original_plan[dep_idx].get("agent_name", "")
-                    )
-                    mapped = existing_agents_to_step.get(dep_agent)
-                    if mapped is not None:
-                        new_deps.append(mapped)
-            step["depends_on"] = new_deps if new_deps else []
-        if not step.get("depends_on"):
-            last_new_step = len(new_steps)
-            step["depends_on"] = [last_new_step]
-
-    return merged
-
-
 def normalize_plan_steps(
     raw_steps: list,
     name_lookup: dict[str, str],
 ) -> list[dict[str, Any]]:
-    """Convert LLM plan steps to normalised dicts with resolved agent names.
+    """Convert LLM plan steps to normalised dicts with resolved agent names, numbered from 1.
 
     Validates ``depends_on`` references: a step may only depend on steps
     with a lower step_number (no forward / circular references).  Invalid
     references are silently dropped.
     """
-    result: list[dict[str, Any]] = []
-    for i, step in enumerate(raw_steps):
-        d = plan_step_to_dict(step)
-        raw_name = d.get("agent_name", "")
-        safe = normalize_node_name(raw_name)
-        resolved = name_lookup.get(safe, safe)
-        d["agent_name"] = resolved
-        d["step_number"] = i + 1
-        if isinstance(d.get("data"), str):
-            d["data"] = parse_json_field(d["data"], {})
+    return _placed(_read_steps(raw_steps, name_lookup), {})
 
-        raw_deps = d.get("depends_on")
-        if raw_deps and isinstance(raw_deps, list):
-            d["depends_on"] = [
-                dep for dep in raw_deps
-                if isinstance(dep, int) and 1 <= dep <= i
-            ]
-        else:
-            d["depends_on"] = []
 
-        result.append(d)
-    return result
+def revised_plan(
+    raw_steps: list,
+    plan: list[dict[str, Any]],
+    completed: set[int],
+    name_lookup: dict[str, str],
+    node_name: str = "supervisor",
+) -> tuple[list[dict[str, Any]], int]:
+    """The plan after a rejection, and how many of its steps are completed: those come first, as they were.
+
+    ``raw_steps`` is what the LLM gave: only the steps that are left, with the numbers
+    they had or numbered from 1, or the whole plan once more. Steps that are done are
+    not repeated. Open steps of agents it left out are put back at the end; without
+    ``raw_steps`` these are all open steps.
+    """
+    places = {i + 1: n for n, i in enumerate(sorted(i for i in completed if i < len(plan)), 1)}
+    old = [{**plan_step_to_dict(s), "step_number": n} for n, s in enumerate(plan, 1)]
+    done = _placed([s for s in old if s["step_number"] in places], {})
+    left = [s for s in old if s["step_number"] not in places]
+
+    given = _read_steps(raw_steps, name_lookup)
+    new = [s for s in given if not _is_repeated(s, old, places)]
+    if len(new) < len(given):
+        logger.info("Supervisor '%s': %d step(s) of the new plan are done already", node_name, len(given) - len(new))
+    new = _placed(new, places)
+
+    agents = {normalize_node_name(s["agent_name"]): s["step_number"] for s in new}  # the last step of each
+    missing = [s for s in left if normalize_node_name(s["agent_name"]) not in agents]
+    if missing:
+        logger.info("Supervisor '%s': %d open step(s) were left out, put back into the plan", node_name, len(missing))
+    replaced = {
+        s["step_number"]: agents[normalize_node_name(s["agent_name"])] for s in left if s not in missing
+    }
+    missing = _placed(missing, {**places, **replaced}, first=len(done) + len(new) + 1)
+    if new:
+        for step in missing:
+            step["depends_on"] = step["depends_on"] or [new[-1]["step_number"]]
+    return done + new + missing, len(done)
+
+
+def _read_steps(raw_steps: list, name_lookup: dict[str, str]) -> list[dict[str, Any]]:
+    """The steps of the LLM, with the numbers it gave them. Their places, when these cannot be its numbers."""
+    steps = [dict(plan_step_to_dict(step)) for step in raw_steps]
+    numbers = [s.get("step_number") for s in steps]
+    if len(set(numbers)) < len(numbers) or any(not isinstance(n, int) or n < 1 for n in numbers):
+        numbers = range(1, len(steps) + 1)
+    for number, step in zip(numbers, steps):
+        safe = normalize_node_name(step.get("agent_name", ""))
+        step.update(step_number=number, agent_name=name_lookup.get(safe, safe))
+        if isinstance(step.get("data"), str):
+            step["data"] = parse_json_field(step["data"], {})
+    return steps
+
+
+def _placed(
+    steps: list[dict[str, Any]], known: dict[int, int], first: int | None = None,
+) -> list[dict[str, Any]]:
+    """The steps with the numbers of their places, from ``first`` on, also where they wait for each other.
+
+    ``known`` has the places of the steps before them. A step waits for no step that comes later.
+    """
+    places, placed = dict(known), []
+    for place, step in enumerate(steps, first or len(known) + 1):
+        waits_for = step.get("depends_on")
+        waits_for = waits_for if isinstance(waits_for, list) else []
+        placed.append({
+            **step, "step_number": place,
+            "depends_on": [places[n] for n in waits_for if isinstance(n, int) and n in places],
+        })
+        places[step["step_number"]] = place
+    return placed
+
+
+def _is_repeated(step: dict[str, Any], plan: list[dict[str, Any]], completed: dict[int, int]) -> bool:
+    """Whether this new step is the completed one with its number.
+
+    Not when it has another agent, or a task that is more like an open step of that
+    agent: then the LLM has numbered the steps that are left from 1.
+    """
+    if step["step_number"] not in completed:
+        return False
+
+    def likeness(other: dict[str, Any]) -> float:
+        return SequenceMatcher(None, str(step.get("task"))[:500], str(other.get("task"))[:500]).ratio()
+
+    agent = normalize_node_name(step["agent_name"])
+    before = plan[step["step_number"] - 1]
+    return normalize_node_name(before["agent_name"]) == agent and not any(
+        likeness(s) > likeness(before) for s in plan
+        if s["step_number"] not in completed and normalize_node_name(s["agent_name"]) == agent
+    )

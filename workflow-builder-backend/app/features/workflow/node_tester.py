@@ -13,7 +13,7 @@ from app.dal import node_dal
 from app.utils.llm_compat import detect_vendor
 from app.features.tracing.tracing_projects import get_testing_project_name, project_scope
 from app.features.observability import activity_manager
-from app.features.workflow.agent_text import NO_RESPONSE
+from app.features.workflow.agent_text import NO_RESPONSE, written
 from app.graph.nodes.agent_node import create_agent_node
 from app.graph.state import WorkflowState
 from app.utils.errors import NodeNotFoundError, WorkflowBuilderError, text_for_people
@@ -157,11 +157,11 @@ def _build_human_message(
     combined_text = "\n".join(text_parts)
 
     if not image_blocks:
-        return HumanMessage(content=combined_text)
+        return HumanMessage(content=combined_text, additional_kwargs=written(message, attachments))
 
     content: list[dict[str, Any]] = [{"type": "text", "text": combined_text}]
     content.extend(image_blocks)
-    return HumanMessage(content=content)
+    return HumanMessage(content=content, additional_kwargs=written(message, attachments))
 
 
 def _build_initial_state(

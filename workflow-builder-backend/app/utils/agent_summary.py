@@ -20,7 +20,8 @@ from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-MARKDOWN_LINK_RE = re.compile(r"\[([^\]]*)\]\((https?://[^\)]+)\)")
+# A part of a link never holds the "[" of the next one, so a text full of beginnings is read at once.
+MARKDOWN_LINK_RE = re.compile(r"\[([^\[\]]*)\]\((https?://[^\[)]+)\)")
 BARE_URL_RE = re.compile(r"https?://\S+")
 SUMMARY_TRUNCATE_LEN = 1500
 

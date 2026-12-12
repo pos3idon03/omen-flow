@@ -1,17 +1,25 @@
 """Every request starts a plan of its own. One that goes on after an answer keeps the steps it has done."""
 
 import pytest
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, HumanMessage
 
 from app.features.evaluation.task_judge import TaskValidationResult
 from app.features.workflow import workflow_executor
 from app.graph.nodes import evaluator_node, final_response_node
 from app.graph.nodes.supervisor_node import factory
+from app.graph.nodes.supervisor_node.planning import revised_plan
 from tests.features.approvals.agent_kit import agent_config, asks, call
 
 
+def step(number, task, after=(), agent="mailer"):
+    return {"step_number": number, "agent_name": agent, "task": task, "depends_on": list(after)}
+
+
 class Boss:
-    """The supervisor's model: each entry of ``plans`` is a list of tasks, or a question to the user."""
+    """The supervisor's model: each entry of ``plans`` is a list of tasks, or a question to the user.
+
+    A task alone is a step with the next number, after the step before it. Otherwise it is a step as the model gives it.
+    """
 
     def __init__(self) -> None:
         self.plans: list = []
@@ -24,7 +32,7 @@ class Boss:
         said = self.plans.pop(0)
         question, tasks = (said, []) if isinstance(said, str) else ("", said)
         steps = [
-            {"step_number": n, "agent_name": "mailer", "task": task, "depends_on": [n - 1] if n > 1 else []}
+            task if isinstance(task, dict) else step(n, task, [n - 1] if n > 1 else [])
             for n, task in enumerate(tasks, 1)
         ]
         decision = self.schema.model_validate({"analysis": "", "plan": steps, "clarification_question": question})
@@ -104,11 +112,9 @@ async def test_a_run_goes_on_after_an_approval_without_repeating_a_step(boss, te
     assert team.model.script == [] and len(team.model.seen) == asked + 2 and boss.plans == []
 
 
-async def test_a_rejected_step_is_repeated_alone(boss, team, monkeypatch):
-    """The plan that the supervisor makes after a rejection keeps what is done, also in a follow-up request."""
-    boss.plans = [["one", "two"], ["three", "four"], ["three", "four again"]]
-    team.says("1", "2")
-    await say("first")
+@pytest.fixture
+def judged(monkeypatch):
+    """What the judge of the supervisor has seen. It rejects whatever holds "bad"."""
     judged = []
 
     async def judge(agent_output, **kwargs):
@@ -119,6 +125,108 @@ async def test_a_rejected_step_is_repeated_alone(boss, team, monkeypatch):
 
     monkeypatch.setattr(evaluator_node, "validate_agent_task", judge)
     monkeypatch.setattr(evaluator_node, "_is_skipped_judge_reason", lambda reason: True)  # ask this judge
+    return judged
+
+
+async def test_a_rejected_step_is_repeated_alone(boss, team, judged):
+    """The plan that the supervisor makes after a rejection keeps what is done, also in a follow-up request."""
+    boss.plans = [["one", "two"], ["three", "four"], ["three", "four again"]]
+    team.says("1", "2")
+    await say("first")
     team.says("3", "bad", "4")
     await say("second")
     assert team.model.script == [] and boss.plans == [] and "bad" in judged
+
+
+@pytest.fixture
+def tasks(team):
+    """The tasks the agent was given, in order."""
+    known = ("write one", "send two", "send it better", "call three")
+
+    def task(seen: list) -> str:
+        texts = [m.content for m in reversed(seen) if isinstance(m, HumanMessage)]
+        return next(k for text in texts for k in known if k in text)
+
+    return lambda: [task(seen) for seen in team.model.seen]
+
+
+PLAN = ["write one", "send two", "call three"]
+
+
+@pytest.mark.parametrize("revised", [
+    ["write one", "send it better", "call three"],  # the whole plan
+    [step(2, "send it better", [1]), step(3, "call three", [2])],  # what is left, with its numbers
+    [step(1, "send it better"), step(2, "call three", [1])],  # what is left, numbered from 1
+    [step(2, "send it better", [1])],  # one step, and the next one forgotten
+    [step(1, "send it better")],
+    [step(5, "send it better"), step(6, "call three", [5])],
+], ids=["whole", "its numbers", "from 1", "one", "one from 1", "other numbers"])
+async def test_a_rejected_step_is_never_lost(boss, team, judged, tasks, revised):
+    """Whatever numbers the model gives: what is done is not done again, and the rest is."""
+    boss.plans = [PLAN, revised]
+    team.says("1", "bad", "2", *(["3"] if len(revised) > 1 else []))
+    result = await say("go")
+    assert tasks()[:3] == ["write one", "send two", "send it better"]
+    assert tasks()[3:] == (["call three"] if len(revised) > 1 else [])
+    assert team.model.script == [] and result["response"] == "Summary."
+
+
+async def test_an_answer_with_only_the_completed_step_loses_nothing(boss, team, judged, tasks):
+    boss.plans = [PLAN, ["write one"]]
+    team.says("1", "bad", "2", "3")
+    await say("go")
+    assert tasks() == ["write one", "send two", "send two", "call three"] and team.model.script == []
+
+
+@pytest.mark.parametrize("revised", [
+    [step(2, "send it better", [1]), step(3, "call three", [2])], [step(1, "send it better"), step(2, "call three", [1])],
+])
+async def test_a_revised_plan_goes_on_after_an_approval(boss, team, judged, tasks, answer, revised):
+    boss.plans = [PLAN, revised]
+    team.says("1", "bad", asks(call("send_mail", "c1", to="a@example.com")))
+    assert (await say("go"))["interrupted"]
+    team.says("Sent.", "3")
+    result, _ = await answer()
+    assert result["status"] == "completed" and team.ran == [("send_mail", {"to": "a@example.com"})]
+    assert tasks() == ["write one", "send two", "send it better", "send it better", "call three"]
+
+
+def revise(steps, plan, done):
+    """The numbers, tasks and prerequisites of the revised plan."""
+    revised, completed = revised_plan(steps, plan, done, {"mailer": "mailer", "caller": "caller"})
+    assert completed == len(done) and [s["step_number"] for s in revised] == list(range(1, len(revised) + 1))
+    return [(s["task"], s["depends_on"]) for s in revised]
+
+
+def test_the_steps_of_a_revised_plan_wait_for_the_right_ones():
+    """Completed steps come first, so the numbers the others wait for change too."""
+    plan = [step(1, "a"), step(2, "b", [1]), step(3, "c", agent="caller"), step(4, "d", [2, 3], "caller")]
+    for steps, rest in (
+        ([step(2, "b better", [1]), step(4, "d", [2, 3], "caller")], [("b better", [1]), ("d", [3, 2])]),
+        ([step(2, "b better", [1])], [("b better", [1]), ("d", [3, 2])]),
+        ([], [("b", [1]), ("d", [3, 2])]),
+        ([*plan[:1], step(2, "b better", [1]), *plan[2:]], [("b better", [1]), ("d", [3, 2])]),
+        ([step(1, "b better"), step(2, "d", [1], "caller")], [("b better", []), ("d", [3])]),
+    ):
+        assert revise(steps, plan, {0, 2}) == [("a", []), ("c", []), *rest]
+    assert plan[3] == step(4, "d", [2, 3], "caller"), "the plan on record was changed"
+
+
+def test_steps_of_one_agent_that_were_left_out_do_not_wait_for_themselves():
+    plan = [step(1, "a"), step(2, "b", [1]), step(3, "c", [2])]
+    assert revise([], plan, {0}) == [("a", []), ("b", [1]), ("c", [2])]
+
+
+async def test_a_question_instead_of_a_revised_plan_goes_on_with_the_rest(boss, team, judged, tasks):
+    boss.plans = [PLAN, "Which one?"]
+    team.says("1", "bad", "2", "3")
+    await say("go")
+    assert tasks() == ["write one", "send two", "send two", "call three"] and team.model.script == []
+
+
+def test_numbers_that_say_nothing_are_not_trusted():
+    plan = [step(1, "a"), step(2, "b", [1]), step(3, "c", agent="caller")]
+    assert revise([step(1, "a", agent="caller")], plan, {0}) == [("a", []), ("a", []), ("b", [1])]  # another agent's step
+    assert revise([step(2, "b better", [1])], plan, {0}) == [("a", []), ("b better", [1]), ("c", [2])]  # after the new ones
+    twice = [step(1, "a"), step(1, "b"), step(2, "c", [2], "caller")]
+    assert revise(twice, plan, set()) == [("a", []), ("b", []), ("c", [2])]

@@ -10,7 +10,7 @@ from typing import Any, Callable
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
-from app.features.workflow.agent_text import CLOSING, NO_RESPONSE, is_note, note, said_by_agent
+from app.features.workflow.agent_text import CLOSING, NO_RESPONSE, is_note, note, said_by_agent, since_request
 from app.features.workflow.prompt_builder import build_date_context
 from app.graph.nodes.node_utils import filter_agent_messages
 from app.graph.state import WorkflowState
@@ -219,9 +219,9 @@ def _supervisor_planned(state: WorkflowState) -> bool:
 
 
 def _agent_outputs(messages: list) -> list[str]:
-    """What the agents have said, without the nodes of the app and the questions to the user."""
+    """What the agents have said to this request, without the nodes of the app and the questions to the user."""
     outputs = []
-    for message in messages:
+    for message in since_request(messages):
         text = said_by_agent(message)
         agent = message.additional_kwargs.get("agent", "")
         if text and agent and not agent.startswith("_") and message.additional_kwargs.get("node_type") != "clarification":

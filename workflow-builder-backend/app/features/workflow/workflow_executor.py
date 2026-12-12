@@ -21,9 +21,11 @@ from app.features.workflow.agent_text import (
     AT_LIMIT,
     NO_RESPONSE,
     NOTHING_TO_SHOW,
+    REQUEST,
     last_request,
     plain,
     reply_in,
+    written,
 )
 from app.features.workflow.attachment_batcher import batch_attachments, resolve_batch_size_from_manifest
 from app.features.workflow.memory_retriever import retrieve_relevant_memories
@@ -458,6 +460,7 @@ async def _execute_workflow(
                 workflow_id=workflow_id,
                 workflow_name=manifest.get("name", ""),
                 requester_user_id=requester_user_id,
+                request=message,
             )
             node_outputs, steps, interrupt = await _run_graph(
                 compiled, continuation_query, config,
@@ -619,6 +622,7 @@ async def _execute_workflow_stream(
             workflow_id=workflow_id,
             workflow_name=manifest.get("name", ""),
             requester_user_id=requester_user_id,
+            request=message,
         )
         async with aclosing(_stream_graph(
             compiled,
@@ -824,9 +828,12 @@ def _build_initial_query(
     workflow_name: str,
     requester_user_id: str | None = None,
     memory_context: str = "",
+    request: str | None = None,
 ) -> dict[str, Any]:
+    """The state a run begins with. ``request`` is what the person asked when this goes on with more of the files."""
     state_config = manifest.get("state_config", {})
     human_msg = _build_human_message(message, attachments)
+    human_msg.additional_kwargs.update({REQUEST: True} if request is None else written(request, attachments))
     soul_context = soul_context or {}
     return {
         "messages": [human_msg],
@@ -997,11 +1004,11 @@ def _build_human_message(
     combined_text = "\n".join(text_parts)
 
     if not image_blocks:
-        return HumanMessage(content=combined_text)
+        return HumanMessage(content=combined_text, additional_kwargs=written(message, attachments))
 
     content: list[dict[str, Any]] = [{"type": "text", "text": combined_text}]
     content.extend(image_blocks)
-    return HumanMessage(content=content)
+    return HumanMessage(content=content, additional_kwargs=written(message, attachments))
 
 
 def _build_resume_value(
@@ -1017,7 +1024,7 @@ def _build_resume_value(
         return human_input
 
     msg = _build_human_message(human_input, attachments)
-    return {"input": human_input, "content": msg.content}
+    return {"input": human_input, "content": msg.content, **written(human_input, attachments)}
 
 
 # ---------------------------------------------------------------------------
@@ -1064,6 +1071,7 @@ def _build_trigger_query(
 ) -> dict[str, Any]:
     state_config = manifest.get("state_config", {})
     human_msg = _build_human_message(message, attachments)
+    human_msg.additional_kwargs[REQUEST] = True
     soul_context = soul_context or {}
 
     trigger_context: dict[str, Any] = {**event_payload}

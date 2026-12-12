@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -72,21 +71,18 @@ def parse_liaison_response(
         return LiaisonRouteResult.empty()
 
     # Strip optional ```json fences
-    fence = re.search(r"```(?:json)?\s*([\s\S]*?)```", text, re.IGNORECASE)
-    if fence:
-        text = fence.group(1).strip()
+    _, _, fenced = text.partition("```")
+    fenced, closed, _ = fenced.partition("```")
+    if closed:
+        text = (fenced[4:] if fenced[:4].lower() == "json" else fenced).strip()
 
     try:
         obj = json.loads(text)
-    except json.JSONDecodeError:
-        brace = re.search(r"\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}", text, re.DOTALL)
-        if not brace:
+    except (json.JSONDecodeError, RecursionError):
+        try:  # there may be a sentence around it
+            obj, _ = json.JSONDecoder().raw_decode(text[text.find("{"):])
+        except (json.JSONDecodeError, RecursionError):
             logger.warning("Liaison: could not parse JSON from LLM output")
-            return LiaisonRouteResult.empty()
-        try:
-            obj = json.loads(brace.group())
-        except json.JSONDecodeError:
-            logger.warning("Liaison: JSON decode failed after brace extract")
             return LiaisonRouteResult.empty()
 
     if not isinstance(obj, dict):

@@ -16,6 +16,7 @@ from app.graph.nodes.plan_execute_agent import run_plan_execute
 from app.features.workflow.deep_agent_runner import run_deep_agent
 from app.models.agent_feedback import AgentFeedback, _HANDOFF_MAX_LEN, _SUMMARY_MAX_LEN
 from app.utils.agent_summary import sanitize_internal_urls, truncate_preserving_links
+from app.utils.image_upload import MARKDOWN_IMAGE_RE
 from app.utils.llm_compat.shared import has_tool_calls as _has_tool_calls
 from app.utils.logger import get_logger
 from app.utils.tool_classifier import is_write_tool
@@ -100,10 +101,6 @@ def extract_native_tools_used(messages: list[Any]) -> list[str]:
     return native_tools
 
 
-_GENERATED_IMAGE_MD_RE = re.compile(
-    r"!\[[^\]]{0,500}\]\(https?://[^\s\)]+\)",
-)
-
 _GENERATED_IMAGE_URL_LINE_RE = re.compile(
     r"Generated Image URL:\s*https?://[^\s]+",
 )
@@ -167,9 +164,9 @@ def _is_image_generation_output(text: str) -> bool:
     """
     if not text:
         return False
-    if not _GENERATED_IMAGE_MD_RE.search(text):
+    if not MARKDOWN_IMAGE_RE.search(text):
         return False
-    stripped = _GENERATED_IMAGE_MD_RE.sub("", text)
+    stripped = MARKDOWN_IMAGE_RE.sub("", text)
     stripped = _GENERATED_IMAGE_URL_LINE_RE.sub("", stripped)
     stripped = _GEMINI_ARTIFACT_RE.sub("", stripped).strip()
     return len(stripped) < 20

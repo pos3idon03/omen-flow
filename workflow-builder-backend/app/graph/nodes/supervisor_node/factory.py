@@ -31,10 +31,10 @@ from app.utils.logger import get_logger
 from .planning import (
     NO_STEPS,
     UnusablePlanError,
-    backfill_missing_replan_steps,
     build_routing_schema,
     normalize_plan_steps,
     plan_step_to_dict,
+    revised_plan,
 )
 from .prompt import build_system_prompt
 from .state_inspection import build_iteration_status
@@ -442,22 +442,8 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
                 "retrying the failed step(s). Question was: '%s'",
                 node_name, decision.clarification_question[:200],
             )
-            failed_steps = [
-                plan_step_to_dict(existing_plan[i])
-                for i in range(len(existing_plan))
-                if i not in completed_step_indices
-            ] if existing_plan else []
-            for i, s in enumerate(failed_steps):
-                s["step_number"] = len(list(completed_step_indices)) + i + 1
-            full_plan = [
-                existing_plan[i]
-                for i in sorted(completed_step_indices)
-                if i < len(existing_plan)
-            ] + failed_steps
-            for i, s in enumerate(full_plan):
-                s["step_number"] = i + 1
-            new_completed = list(range(len(full_plan) - len(failed_steps)))
-            new_step_index = len(new_completed)
+            full_plan, new_step_index = revised_plan([], existing_plan or [], completed_step_indices, name_lookup, node_name)
+            new_completed = list(range(new_step_index))
             plan_summary = "\n".join(
                 f"  {s.get('step_number', i+1)}. {s.get('agent_name', '?')}: "
                 f"{s.get('task', '?')}"
@@ -478,53 +464,22 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
                 "messages": [note(f"[Plan — retry]\n{plan_summary}", agent=node_name)],
             }
         elif decision is not None and decision.plan:
-            plan_steps = normalize_plan_steps(decision.plan, name_lookup)
-
             if is_replan:
-                completed = [
-                    existing_plan[i]
-                    for i in sorted(completed_step_indices)
-                    if i < len(existing_plan)
-                ]
-                completed_step_nums = {
-                    s.get("step_number", 0) for s in completed
-                }
-                original_count = len(plan_steps)
-                plan_steps = [
-                    s for s in plan_steps
-                    if s.get("step_number", 0) not in completed_step_nums
-                ]
-                if len(plan_steps) < original_count:
-                    logger.info(
-                        "Supervisor '%s': stripped %d already-completed "
-                        "step(s) from replan (step numbers: %s)",
-                        node_name,
-                        original_count - len(plan_steps),
-                        ", ".join(str(n) for n in sorted(completed_step_nums)),
-                    )
-                plan_steps = backfill_missing_replan_steps(
-                    plan_steps,
-                    existing_plan,
-                    completed_step_indices,
-                    node_name=node_name,
+                full_plan, new_step_index = revised_plan(
+                    decision.plan, existing_plan or [], completed_step_indices, name_lookup, node_name,
                 )
-                full_plan = completed + plan_steps
-                for i, s in enumerate(full_plan):
-                    s["step_number"] = i + 1
-                new_completed = list(range(len(completed)))
-                new_step_index = len(completed)
+                new_completed = list(range(new_step_index))
                 logger.info(
-                    "Supervisor '%s': replanned — kept %d completed steps, "
-                    "added %d new steps, resuming at step %d",
-                    node_name, len(completed), len(plan_steps), new_step_index,
+                    "Supervisor '%s': replanned — kept %d completed steps, %d to do",
+                    node_name, new_step_index, len(full_plan) - new_step_index,
                 )
             else:
-                full_plan = plan_steps
+                full_plan = normalize_plan_steps(decision.plan, name_lookup)
                 new_step_index = 0
                 new_completed = []
                 logger.info(
                     "Supervisor '%s': created plan with %d steps",
-                    node_name, len(plan_steps),
+                    node_name, len(full_plan),
                 )
 
             plan_summary = "\n".join(

@@ -25,12 +25,10 @@ from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-_MD_LINK_RE = re.compile(r"\[([^\]]*)\]\((https?://[^\s\)]+)\)")
+# A part of a link never holds the "[" of the next one, so a text full of beginnings is read at once.
+_MD_LINK_RE = re.compile(r"\[([^\[\]]*)\]\((https?://[^\s\[)]+)\)")
 _SIGNED_URL_MARKER = "/storage/v1/object/sign/"
-_BARE_SIGNED_URL_RE = re.compile(
-    r"(?<!\()"  # not preceded by '(' (already handled as md link)
-    r"(https?://[^\s\)]+/storage/v1/object/sign/[^\s\)]+)"
-)
+_BARE_URL_RE = re.compile(r"(?<!\()https?://[^\s\)]+")  # after '(' it is one of a markdown link
 _PLACEHOLDER_RE = re.compile(r"\{\{DOWNLOAD:([^}]+)\}\}")
 
 
@@ -130,9 +128,9 @@ def build_url_placeholder_mapping(messages: list) -> dict[str, str]:
             if _is_signed_storage_url(url) and url not in url_to_placeholder:
                 fname = _filename_from_url(url) or "file"
                 url_to_placeholder[url] = _build_placeholder(fname, used_placeholders)
-        for match in _BARE_SIGNED_URL_RE.finditer(text):
-            url = match.group(1)
-            if url not in url_to_placeholder:
+        for match in _BARE_URL_RE.finditer(text):
+            url = match.group(0)
+            if _is_signed_storage_url(url) and url not in url_to_placeholder:
                 fname = _filename_from_url(url) or "file"
                 url_to_placeholder[url] = _build_placeholder(fname, used_placeholders)
 

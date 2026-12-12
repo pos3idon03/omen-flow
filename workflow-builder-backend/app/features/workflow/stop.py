@@ -386,9 +386,6 @@ async def _end_questions(thread_id: str, note: str) -> None:
 
 
 async def _record_and_tell(thread_id: str, run_id: str | None, note: str = "") -> str | None:
-    last = await _last_record(thread_id)
-    if activity_manager.reason_of(last) == activity_manager.STEP_LIMIT:
-        return "workflow_completed"  # over too, and its end is on record
     before = await record_stop(thread_id)
     if before != "workflow_completed":  # it ended just before
         last = await get_run_status(run_id) if run_id else None
@@ -403,13 +400,16 @@ async def _last_record(thread_id: str) -> dict[str, Any]:
     return records[0] if records else {}
 
 
-async def record_stop(thread_id: str, **fields: Any) -> str | None:
+async def record_stop(thread_id: str, *, dismiss: bool = False, **fields: Any) -> str | None:
     """Record the stop in the activity log, once. Returns what the last record was before.
 
-    Nothing is recorded for a run that is over. ``fields`` is what the caller
-    knows about the run; otherwise its last record says it.
+    Nothing is recorded for a run that is over. One at its step limit is over too and counts
+    as completed, unless the operator takes it off Live Runs (``dismiss``). ``fields`` is what
+    the caller knows about the run; otherwise its last record says it.
     """
     last = await _last_record(thread_id)
+    if not dismiss and activity_manager.reason_of(last) == activity_manager.STEP_LIMIT:
+        return "workflow_completed"
     if last.get("event_type") not in _FINAL:
         await activity_manager.log_event(**{
             "workflow_id": last.get("workflow_id"), "workflow_name": last.get("workflow_name") or "",

@@ -9,7 +9,6 @@ On pass: advances to the next node in the chain.
 On fail: retries the same agent up to a configurable max, then proceeds.
 """
 
-import re
 from typing import Any, Callable
 
 from langchain_core.messages import AIMessage, ToolMessage
@@ -17,16 +16,13 @@ from langchain_core.messages import AIMessage, ToolMessage
 from app.features.evaluation.task_judge import validate_agent_task
 from app.graph.nodes.node_utils import normalize_node_name
 from app.graph.state import WorkflowState
+from app.utils.image_upload import MARKDOWN_IMAGE_RE
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
 _SEQ_EVALUATOR_TAG = "_seq_evaluator"
-
-_IMAGE_MD_RE = re.compile(
-    r"!\[(?:Generated Image|[^\]]*)\]\(https?://[^\s\)]+\)",
-)
 
 DEFAULT_MAX_RETRIES = 2
 
@@ -226,9 +222,9 @@ def _extract_original_query(messages: list) -> str:
 
 
 def _is_image_output(text: str) -> bool:
-    if not text or not _IMAGE_MD_RE.search(text):
+    if not text or not MARKDOWN_IMAGE_RE.search(text):
         return False
-    stripped = _IMAGE_MD_RE.sub("", text).strip()
+    stripped = MARKDOWN_IMAGE_RE.sub("", text).strip()
     return len(stripped) < 20
 
 

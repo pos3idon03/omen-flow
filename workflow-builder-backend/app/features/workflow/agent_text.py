@@ -26,6 +26,8 @@ NOTHING_TO_SHOW = "There is no text to show."
 AT_LIMIT = "Your request could not be finished: it reached its step limit."
 _LIMIT = "limit"  # on the note of a node that may not work any more
 _RETRIEVED = "retrieved"  # on the message with retrieved content: the lengths of the lines before and after it
+WRITTEN = "written"  # on a message with attachments: what the person wrote, as its text also holds that of the files
+REQUEST = "request"  # on the message that begins a request
 _HEAD, _HEAD_END, _TAIL = "[Knowledge Graph Context from '", "']\n\n", "\n\n[Original Query: "
 _FOUND = "Retrieved context from knowledge graph '"  # how the note after it begins
 _EVALUATORS = frozenset({"_evaluator", "_seq_evaluator"})  # the "agent" of theirs
@@ -103,10 +105,28 @@ def retrieved_text(messages: list[Any], index: int) -> str | None:
     return content[begin + len(_HEAD_END):end]
 
 
+def written(text: str, attachments: list[dict[str, Any]] | None) -> dict[str, str]:
+    """The mark for a message with attachments. Without a text of its own, a voice message is what the person said."""
+    if not attachments:
+        return {}
+    spoken = [a.get("extracted_text") or "" for a in attachments if a.get("file_type") == "voice"]
+    return {WRITTEN: text if text.strip() else "\n".join(spoken)}
+
+
 def last_request(messages: list[Any]) -> str:
-    """What the user wrote last, without retrieved content. Empty when there is nothing."""
+    """What the user wrote last, without retrieved content and attached files. Empty when there is nothing."""
     for index in range(len(messages) - 1, -1, -1):
-        if isinstance(messages[index], HumanMessage) and retrieved_text(messages, index) is None:
-            if text := extract_text_content(messages[index].content).strip():
+        message = messages[index]
+        if isinstance(message, HumanMessage) and retrieved_text(messages, index) is None:
+            text = message.additional_kwargs.get(WRITTEN)
+            if text := (extract_text_content(message.content) if text is None else text).strip():
                 return text
     return ""
+
+
+def since_request(messages: list[Any]) -> list[Any]:
+    """The messages from the last request on. All of them when none is marked: older conversations have no mark."""
+    for index in range(len(messages) - 1, -1, -1):
+        if isinstance(messages[index], HumanMessage) and messages[index].additional_kwargs.get(REQUEST):
+            return messages[index:]
+    return messages

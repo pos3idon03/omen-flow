@@ -42,9 +42,9 @@ _DATA_URI_RE = re.compile(
 
 _HTTP_URL_RE = re.compile(r"^https?://", re.IGNORECASE)
 
-_MARKDOWN_IMAGE_RE = re.compile(
-    r"!\[(?P<alt>[^\]]*)\]\((?P<url>https?://[^\s\)]+)\)",
-)
+# The one pattern for images in a text, group 1 is the address. Without parentheses in it, and with
+# a limit for the text before it, a long text made of beginnings of images is read at once.
+MARKDOWN_IMAGE_RE = re.compile(r"!\[[^\]]{0,500}\]\((https?://[^\s()]+)\)")
 
 _KNOWN_EPHEMERAL_HOSTS = frozenset({
     "oaidalleapiprodscus.blob.core.windows.net",
@@ -136,8 +136,8 @@ async def _rehost_content_image_urls(msg: AIMessage) -> AIMessage:
 
     replacements: list[tuple[str, str]] = []
 
-    for match in _MARKDOWN_IMAGE_RE.finditer(content):
-        url = match.group("url")
+    for match in MARKDOWN_IMAGE_RE.finditer(content):
+        url = match.group(1)
         if not _is_ephemeral_url(url):
             continue
         signed_url = await _resolve_and_upload(url, label="content")
@@ -286,7 +286,7 @@ _HALLUCINATED_URL_RE = re.compile(
 )
 
 _HALLUCINATED_MD_LINK_RE = re.compile(
-    r"\[(?P<alt>[^\]]*)\]\((?P<url>https://generativelanguage\.googleapis\.com/[^\s\)]+)\)",
+    r"\[(?P<alt>[^\[\]]*)\]\((?P<url>https://generativelanguage\.googleapis\.com/[^\s\[)]+)\)",
 )
 
 _FILE_EXT_MIME: dict[str, str] = {

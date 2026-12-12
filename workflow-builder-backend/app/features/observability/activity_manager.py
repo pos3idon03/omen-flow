@@ -1042,7 +1042,7 @@ async def force_stop_run(thread_id: str) -> ForceStopResponse:
 
     outcome = await workflow_executor.stop_thread(thread_id)
     if outcome is not stop.Outcome.FAILED:
-        await stop.record_stop(thread_id)
+        await stop.record_stop(thread_id, dismiss=True)
     stopped = outcome not in (stop.Outcome.FAILED, stop.Outcome.UNKNOWN)
     logger.info("Force-stopped live run: thread_id=%s, outcome=%s", thread_id, outcome.name)
     return ForceStopResponse(
