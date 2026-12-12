@@ -107,3 +107,15 @@ async def get_by_user_and_type(
         .execute()
     )
     return result.data[0] if result.data else None
+
+
+async def delete_user_channel(channel_id: str, user_id: str) -> bool:
+    """Delete a channel only if it belongs to ``user_id``."""
+    result = (
+        db_manager.table(TABLE)
+        .delete()
+        .eq("id", channel_id)
+        .eq("user_id", user_id)
+        .execute()
+    )
+    return len(result.data) > 0

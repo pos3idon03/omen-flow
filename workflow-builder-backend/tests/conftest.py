@@ -62,3 +62,57 @@ def telegram_channel(fake_db: FakeDB) -> dict:
     }
     fake_db.seed("trigger_channels", row)
     return row
+
+
+class FakeSlackAPI:
+    """Answers Slack Web API calls made through ``slack_client`` and records them.
+
+    ``auth_test(...)`` makes every token valid with that identity;
+    ``reject(code)`` makes ``auth.test`` fail. ``bad_tokens`` are refused with
+    ``invalid_auth`` whatever the identity.
+    """
+
+    def __init__(self) -> None:
+        self.requests: list[httpx.Request] = []
+        self.identity: dict | None = None
+        self.error: str | None = None
+        self.bad_tokens: set[str] = set()
+        self.tokens_checked: list[str] = []
+
+    def auth_test(self, *, user_id: str, user: str, team_id: str, team: str) -> None:
+        self.identity = {"user_id": user_id, "user": user, "team_id": team_id, "team": team}
+        self.error = None
+
+    def reject(self, code: str) -> None:
+        self.error = code
+
+    @property
+    def posts(self) -> list[dict]:
+        import json
+
+        return [
+            json.loads(r.content) for r in self.requests if r.url.path.endswith("chat.postMessage")
+        ]
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        token = request.headers.get("authorization", "").removeprefix("Bearer ")
+        if request.url.path.endswith("auth.test"):
+            self.tokens_checked.append(token)
+            if self.error or token in self.bad_tokens:
+                return httpx.Response(200, json={"ok": False, "error": self.error or "invalid_auth"})
+            return httpx.Response(200, json={"ok": True, **(self.identity or {})})
+        return httpx.Response(200, json={"ok": True})
+
+
+@pytest.fixture
+def slack_api(monkeypatch: pytest.MonkeyPatch) -> FakeSlackAPI:
+    from app.features.channels import slack_client
+
+    api = FakeSlackAPI()
+    transport = httpx.MockTransport(api.handle)
+    monkeypatch.setattr(
+        slack_client, "_client",
+        lambda: httpx.AsyncClient(transport=transport, follow_redirects=False),
+    )
+    return api

@@ -208,7 +208,7 @@ async def test_deactivating_telegram_channel_deletes_webhook(
     assert fake_db.tables["trigger_channels"][0]["is_active"] is False
 
 
-@pytest.mark.parametrize("channel_type", ["slack", "gmail", "whatsapp", "email"])
+@pytest.mark.parametrize("channel_type", ["gmail", "whatsapp", "email"])
 async def test_activating_other_channel_types_is_a_clear_400(
     client, fake_db, telegram_api, channel_type,
 ):
@@ -229,9 +229,9 @@ async def test_user_trigger_rejects_removed_services(client, fake_db):
         assert resp.status_code == 400
 
 
-async def test_user_trigger_status_lists_telegram_only(client, fake_db):
+async def test_user_trigger_status_lists_telegram_and_slack(client, fake_db):
     resp = await client.get("/user-triggers/status")
-    assert [t["service"] for t in resp.json()["triggers"]] == ["telegram"]
+    assert [t["service"] for t in resp.json()["triggers"]] == ["telegram", "slack"]
 
 
 def test_trigger_services():

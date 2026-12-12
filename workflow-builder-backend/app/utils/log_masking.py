@@ -1,22 +1,31 @@
-"""Keep the Telegram webhook secret out of request logs.
+"""Keep webhook secrets out of request logs.
 
 The last segment of ``/webhooks/telegram/<secret>`` is the only check on
-inbound Telegram updates, so it must not reach a log line.
+inbound Telegram updates, and the key in ``/webhooks/slack/<key>/...`` is the
+address of one Slack channel, so neither may reach a log line.
 """
 
 import logging
 from typing import Any
 
 _PREFIX = "/webhooks/telegram/"
+_SLACK_PREFIX = "/webhooks/slack/"
 
 
 def mask_path(path: str) -> str:
-    """Mask the last segment of a Telegram webhook path (query string kept)."""
-    if not isinstance(path, str) or not path.startswith(_PREFIX):
+    """Mask the secret in a webhook path (rest of the path and query kept)."""
+    if not isinstance(path, str):
         return path
-    rest = path[len(_PREFIX):]
-    segment, sep, tail = rest.partition("?")
-    return f"{_PREFIX}***{sep}{tail}"
+    if path.startswith(_PREFIX):
+        rest = path[len(_PREFIX):]
+        segment, sep, tail = rest.partition("?")
+        return f"{_PREFIX}***{sep}{tail}"
+    if path.startswith(_SLACK_PREFIX):
+        rest = path[len(_SLACK_PREFIX):]
+        route, query_sep, query = rest.partition("?")
+        _key, slash, remainder = route.partition("/")
+        return f"{_SLACK_PREFIX}***{slash}{remainder}{query_sep}{query}"
+    return path
 
 
 class MaskWebhookPathFilter(logging.Filter):

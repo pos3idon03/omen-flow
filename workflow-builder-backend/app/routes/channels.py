@@ -97,6 +97,7 @@ async def activate_channel(channel_id: str):
             id=channel["id"],
             is_active=True,
             message=f"{channel['channel_type']} channel activated",
+            setup_urls=channel_manager.setup_urls(channel),
         )
     except WorkflowBuilderError as e:
         raise HTTPException(status_code=e.status_code, detail=e.message)
@@ -128,6 +129,7 @@ def _to_response(ch: dict) -> ChannelResponse:
         name=ch["name"],
         config=redact_config(ch["channel_type"], ch.get("config") or {}),
         is_shared=ch.get("user_id") is None,
+        setup_urls=channel_manager.setup_urls(ch),
         llm_config_id=ch.get("llm_config_id"),
         is_active=ch.get("is_active", False),
         created_at=str(ch.get("created_at", "")),

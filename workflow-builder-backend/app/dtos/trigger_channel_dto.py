@@ -51,6 +51,13 @@ class UpdateChannelRequest(BaseModel):
     )
 
 
+class SetupUrls(BaseModel):
+    """The two URLs the owner pastes into the Slack app settings."""
+
+    events: str = Field(..., description="Request URL for Event Subscriptions")
+    interactivity: str = Field(..., description="Request URL for Interactivity")
+
+
 class ChannelResponse(BaseModel):
     """Full trigger channel record returned by read endpoints."""
 
@@ -84,6 +91,10 @@ class ChannelResponse(BaseModel):
         False,
         description="Whether the channel is currently listening for inbound messages",
     )
+    setup_urls: Optional[SetupUrls] = Field(
+        None,
+        description="Slack channels only: the URLs to paste into the Slack app",
+    )
     created_at: str = Field(..., description="Creation timestamp (ISO 8601)")
     updated_at: Optional[str] = Field(None, description="Last-update timestamp (ISO 8601)")
 
@@ -97,6 +108,10 @@ class ChannelActivateResponse(BaseModel):
         "",
         description="Human-readable result summary",
         examples=["Channel activated — listening for inbound emails"],
+    )
+    setup_urls: Optional[SetupUrls] = Field(
+        None,
+        description="Slack channels, on activation: the URLs to paste into the Slack app",
     )
 
 

@@ -1,26 +1,70 @@
-"""ChannelManager: activate, deactivate, and manage global trigger channels.
+"""ChannelManager: activate, deactivate, and manage trigger channels.
 
-Telegram uses bot_token-based authentication.
+Telegram and Slack both connect with a bot token (Slack also with a signing
+secret).
 """
 
 import os
+import secrets
 import uuid
+from dataclasses import asdict
 from datetime import datetime, timezone
 from typing import Any
 
 import httpx
 
 from app.dal import trigger_channel_dal
-from app.features.channels.channel_secrets import get_secret, merge_config, scrub
+from app.features.channels import slack_client
+from app.features.channels.channel_secrets import (
+    SECRET_FIELDS,
+    get_secret,
+    merge_config,
+    scrub,
+)
+from app.features.channels.slack_client import SlackError
 from app.utils.errors import TriggerActivationError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-WEBHOOK_BASE_URL = os.environ.get("WEBHOOK_BASE_URL", "http://localhost:8000")
 TELEGRAM_BOT_API = "https://api.telegram.org"
 
 _HTTP_TIMEOUT = 30.0
+
+
+def webhook_base_url() -> str:
+    """The public address of this server, read when needed, without a trailing slash."""
+    return os.environ.get("WEBHOOK_BASE_URL", "http://localhost:8000").strip().rstrip("/")
+
+
+def _require_public_https_url() -> str:
+    base = webhook_base_url()
+    if not base.startswith("https://"):
+        raise TriggerActivationError(
+            "Telegram and Slack need an HTTPS webhook URL. "
+            "Set WEBHOOK_BASE_URL to a public HTTPS address."
+        )
+    return base
+
+
+def setup_urls(channel: dict[str, Any]) -> dict[str, str] | None:
+    """The URLs the owner pastes into the Slack app, or None (not Slack, no key yet)."""
+    key = channel.get("event_key")
+    if channel.get("channel_type") != "slack" or not key:
+        return None
+    base = webhook_base_url()
+    return {
+        "events": f"{base}/webhooks/slack/{key}/events",
+        "interactivity": f"{base}/webhooks/slack/{key}/interactivity",
+    }
+
+
+def is_connected(channel: dict[str, Any] | None) -> bool:
+    """True when every secret the channel type needs is stored and readable."""
+    if not channel:
+        return False
+    fields = SECRET_FIELDS.get(channel["channel_type"], ())
+    return bool(fields) and all(get_secret(channel, f) for f in fields)
 
 
 # ---------------------------------------------------------------------------
@@ -66,6 +110,22 @@ async def update_channel(
     return result
 
 
+async def delete_user_channel(user_id: str, channel_type: str) -> bool:
+    """Delete the caller's own bot of ``channel_type``, unregistering Telegram first.
+
+    The row is found by owner and type only; a shared channel (no owner) never
+    matches. Returns False when the user has none.
+    """
+    if not user_id:
+        return False
+    channel = await trigger_channel_dal.get_by_user_and_type(user_id, channel_type)
+    if not channel or channel.get("user_id") != user_id:
+        return False
+    if channel.get("is_active"):
+        await deactivate_channel(channel["id"])
+    return await trigger_channel_dal.delete_user_channel(channel["id"], user_id)
+
+
 async def delete_channel(channel_id: str) -> bool:
     channel = await trigger_channel_dal.get_channel(channel_id)
     if channel and channel.get("is_active"):
@@ -81,18 +141,41 @@ async def list_channels() -> list[dict[str, Any]]:
     return await trigger_channel_dal.list_channels()
 
 
-async def activate_channel(channel_id: str) -> dict[str, Any]:
-    """Register the external webhook/watch and mark channel as active."""
+async def activate_channel(
+    channel_id: str, *, config: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Register the external webhook and mark the channel active.
+
+    ``config`` may carry a new ``bot_token`` (and ``signing_secret``). It is
+    stored only after the service has accepted it, so a bad token never
+    replaces a working connection. Without a new secret, an already active
+    channel is returned as it is.
+    """
     channel = await trigger_channel_dal.get_channel(channel_id)
     if not channel:
         raise TriggerActivationError(f"Channel {channel_id} not found")
 
-    if channel.get("is_active"):
+    channel_type = channel["channel_type"]
+    incoming = config or {}
+    replaces_secret = any(
+        isinstance(incoming.get(f), str) and incoming[f].strip()
+        for f in SECRET_FIELDS.get(channel_type, ())
+    )
+    if channel.get("is_active") and not replaces_secret:
         return channel
 
-    channel_type = channel["channel_type"]
+    candidate = {
+        **channel,
+        "config": merge_config(channel_type, channel.get("config") or {}, incoming),
+    }
+    server_values: dict[str, Any] = {}
+    if channel_type == "slack":
+        server_values = asdict(await _verify_slack(candidate))
+        candidate["config"] = merge_config(
+            "slack", candidate["config"], {}, server_values=server_values,
+        )
 
-    event_key, watch_resource = await _register_watch(channel_type, channel)
+    event_key, watch_resource = await _register_watch(channel_type, candidate)
 
     update_data: dict[str, Any] = {
         "is_active": True,
@@ -100,8 +183,15 @@ async def activate_channel(channel_id: str) -> dict[str, Any]:
         "watch_resource": watch_resource,
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }
+    if candidate["config"] != (channel.get("config") or {}):
+        update_data["config"] = candidate["config"]
 
     result = await trigger_channel_dal.update_channel(channel_id, update_data)
+    if channel.get("is_active") and get_secret(channel, "bot_token") != get_secret(
+        candidate, "bot_token",
+    ):
+        # A different bot replaced the old one: stop it calling this server.
+        await _unregister_watch(channel_type, channel)
     logger.info(
         "Channel activated: id=%s, type=%s", channel_id, channel_type,
     )
@@ -138,8 +228,11 @@ async def _register_watch(
         return await _register_telegram_webhook(
             channel["id"], get_secret(channel, "bot_token"),
         )
+    if channel_type == "slack":
+        return _register_slack(channel)
     raise TriggerActivationError(
-        f"channel type '{channel_type}' cannot be activated; only telegram is supported"
+        f"channel type '{channel_type}' cannot be activated; "
+        "only telegram and slack are supported"
     )
 
 
@@ -158,6 +251,40 @@ async def _unregister_watch(
 
 
 # ---------------------------------------------------------------------------
+# Slack
+# ---------------------------------------------------------------------------
+
+
+async def _verify_slack(channel: dict[str, Any]) -> slack_client.SlackIdentity:
+    """Check the stored Slack secrets and ask Slack who the bot is."""
+    bot_token = get_secret(channel, "bot_token")
+    if not bot_token:
+        raise TriggerActivationError("Slack channel requires a bot_token (xoxb-...)")
+    signing_secret = get_secret(channel, "signing_secret")
+    if not signing_secret:
+        raise TriggerActivationError(
+            "Slack channel requires a signing_secret (Basic Information in the Slack app)"
+        )
+    _require_public_https_url()
+    try:
+        return await slack_client.auth_test(bot_token)
+    except SlackError as exc:
+        raise TriggerActivationError(
+            f"Slack rejected the bot token: {scrub(exc.code, bot_token, signing_secret)}"
+        ) from None
+
+
+def _register_slack(channel: dict[str, Any]) -> tuple[str, str]:
+    """Slack pushes to URLs the owner pastes in; nothing is registered here.
+
+    The key in those URLs is created once and kept through deactivation, so
+    the URLs already pasted into Slack stay valid.
+    """
+    event_key = channel.get("event_key") or secrets.token_urlsafe(32)
+    return event_key, event_key
+
+
+# ---------------------------------------------------------------------------
 # Telegram
 # ---------------------------------------------------------------------------
 
@@ -171,14 +298,10 @@ async def _register_telegram_webhook(
             "Telegram channel requires a bot_token (get one from @BotFather)"
         )
 
-    if not WEBHOOK_BASE_URL.startswith("https://"):
-        raise TriggerActivationError(
-            "Telegram requires an HTTPS webhook URL. "
-            "Set WEBHOOK_BASE_URL to a public HTTPS address."
-        )
+    base_url = _require_public_https_url()
 
     webhook_secret = uuid.uuid4().hex
-    webhook_url = f"{WEBHOOK_BASE_URL}/webhooks/telegram/{webhook_secret}"
+    webhook_url = f"{base_url}/webhooks/telegram/{webhook_secret}"
 
     try:
         async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT) as client:
