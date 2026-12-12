@@ -53,6 +53,7 @@ from app.utils.errors import (
     RunStoppedError,
     ThreadBusyError,
     WorkflowExecutionError,
+    code_of,
     text_for_people,
 )
 from app.utils.llm_content import extract_text_content
@@ -310,7 +311,7 @@ async def _refusals_as_events(events: AsyncIterator[str]) -> AsyncIterator[str]:
             async for event in events:
                 yield event
     except (ConversationRefusedError, ApprovalOutOfDateError) as exc:
-        yield _sse_event({"type": "error", "message": exc.message})
+        yield _sse_event({"type": "error", "message": exc.message, **code_of(exc)})
 
 
 def _with_note(response: str, note: str) -> str:

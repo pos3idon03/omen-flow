@@ -96,7 +96,7 @@ async def test_a_queued_answer_that_comes_too_late_reaches_nothing(run, work, sl
     assert result == {"status": "out_of_date"} and run.ran == ["guard_rejected:send_mail"]
     assert rows()[0]["status"] == "superseded"
     run_id = fake_redis.jobs[0].args[0]
-    assert fake_redis.events(run_id)[-1] == {"type": "error", "message": OUT_OF_DATE}
+    assert fake_redis.events(run_id)[-1] == {"type": "error", "message": OUT_OF_DATE, "code": "no_question_waiting"}
     assert slack.sent[-1].channel == "C1" and OUT_OF_DATE in slack.sent[-1].text
 
 

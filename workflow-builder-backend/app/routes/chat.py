@@ -33,6 +33,7 @@ from app.features.workflow import chat_router
 from app.features.workflow import chat_history
 from app.features.workflow import chat_title_generator
 from app.features.workflow.workflows_liaison_internal.types import RoutingContextInput
+from app.routes.refusal import Refusal
 from app.utils.errors import WorkflowBuilderError
 from app.utils.logger import get_logger
 
@@ -183,7 +184,7 @@ async def route_chat_message(
         )
         return ExecuteWorkflowResponse(**result)
     except WorkflowBuilderError as e:
-        raise HTTPException(status_code=e.status_code, detail=e.message)
+        raise Refusal(e)
 
 
 @router.post("/route/stream")

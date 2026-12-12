@@ -14,9 +14,9 @@ from app.dal import approval_dal, operational_role_dal
 from app.features.approvals import approval_resume
 from app.features.auth.context import AuthContext
 from app.features.queue.queue_manager import QueueReplyLostError
-from app.features.workflow import pause_gate
-from app.features.workflow.run_event_stream import is_thread_stopped
-from app.utils.errors import OUT_OF_DATE_MESSAGE, ApprovalOutOfDateError, WorkflowBuilderError
+from app.features.workflow import pause_gate, thread_lock
+from app.features.workflow.run_event_stream import is_thread_stopped, publish_event, terminal_status
+from app.utils.errors import NO_QUESTION_WAITING, OUT_OF_DATE_MESSAGE, ApprovalOutOfDateError, WorkflowBuilderError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -24,6 +24,13 @@ logger = get_logger(__name__)
 # Slack waits three seconds for a click to be acknowledged. The worker checks
 # the pause again, so an answer is never passed on unchecked.
 PAUSE_CHECK_SECONDS = 1.5
+
+# Why an approval was closed (``closed_by``), and whether the run that asked has ended with it. With the
+# other reasons it goes on: ``answered_elsewhere`` (on the run of the other answer) and ``plan_went_on``.
+_RUN_HAS_ENDED = {"plan_stopped", "plan_ended"}
+_RUN_MAY_HAVE_ENDED = {"out_of_date", "new_pause"}  # see ``_is_run_over``
+_STOPPED_MESSAGE = "This run was stopped."
+_GRAPH_RUN = "graph_run_id"  # in the metadata: the "run_id" in the state of the run that asked
 
 
 class ApprovalNotFoundError(WorkflowBuilderError):
@@ -38,6 +45,8 @@ class ApprovalNotAllowedError(WorkflowBuilderError):
 
 class ApprovalAlreadyResolvedError(WorkflowBuilderError):
     """Someone answered first. ``approval`` is the row as it stands."""
+
+    code = NO_QUESTION_WAITING
 
     def __init__(self, approval: dict[str, Any]):
         self.approval = approval
@@ -121,7 +130,7 @@ async def create_approval(
         "description": description,
         "status": "pending",
         "interrupt_data": interrupt_data,
-        "metadata": metadata or {},
+        "metadata": {**(metadata or {}), **await _graph_run(thread_id)},
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
     if operational_role_id:
@@ -140,14 +149,62 @@ async def create_approval(
 async def _supersede(approval: dict[str, Any], closed_by: str, reason: str = "") -> bool:
     """Close a pending approval without an answer. False when it was answered just before.
 
-    Whoever answers it later is told ``reason``.
+    Whoever answers it later is told ``reason``, and so is the screen that waits for it.
     """
     closed = await approval_dal.resolve_if_pending(approval["id"], {
         "status": "superseded",
         "resolved_at": datetime.now(timezone.utc).isoformat(),
         "metadata": _closed(approval, closed_by, reason),
     })
-    return closed is not None
+    if closed is None:
+        return False
+    await _tell_waiting_screen(closed, closed_by, reason)
+    return True
+
+
+async def _tell_waiting_screen(approval: dict[str, Any], closed_by: str, reason: str) -> None:
+    """End the stream on which the app waits for the answer, unless the run goes on. A failure is only logged.
+
+    Only for the one who closed a pending approval: that happens once, and nobody else writes to
+    this stream before an answer.
+    """
+    run_id = approval_resume.run_id_of(approval)
+    try:
+        async with asyncio.timeout(PAUSE_CHECK_SECONDS):
+            over = closed_by in _RUN_HAS_ENDED or (
+                closed_by in _RUN_MAY_HAVE_ENDED and await _is_run_over(approval)
+            )
+            if over and not await terminal_status(run_id):
+                default = _STOPPED_MESSAGE if closed_by == "plan_stopped" else OUT_OF_DATE_MESSAGE
+                await publish_event(run_id, {
+                    "type": "terminated", "thread_id": approval["thread_id"], "message": reason or default,
+                })
+    except Exception as exc:
+        logger.error("App not told of a closed approval: approval=%s error=%s", approval["id"], type(exc).__name__)
+
+
+async def _graph_run(thread_id: str) -> dict[str, str]:
+    """Which run the thread has now, for the metadata of its approval. Empty when that cannot be read."""
+    try:
+        run_id = (await pause_gate.state_of(thread_id)).get("run_id")
+    except Exception as exc:
+        logger.warning("Run of an approval not read: thread=%s error=%s", thread_id, type(exc).__name__)
+        return {}
+    return {_GRAPH_RUN: run_id} if run_id else {}
+
+
+async def _is_run_over(approval: dict[str, Any]) -> bool:
+    """Whether the run that asked has certainly ended. Raises, or says no, when nobody can tell.
+
+    A newer request has taken its thread, or nobody works there and nothing waits.
+    """
+    thread_id = approval["thread_id"]
+    run_now = (await pause_gate.state_of(thread_id)).get("run_id")
+    if not run_now:
+        return False
+    if (approval.get("metadata") or {}).get(_GRAPH_RUN, run_now) != run_now:
+        return True
+    return not await thread_lock.holder_of(thread_id) and not await pause_gate.waits(thread_id)
 
 
 def _closed(approval: dict[str, Any], closed_by: str, reason: str) -> dict[str, Any]:
@@ -232,18 +289,21 @@ async def _ensure_plan_waits(approval: dict[str, Any]) -> None:
     """
     from app.features.agents import waiting_steps
 
-    if not (approval.get("metadata") or {}).get("plan_run_id"):
+    plan_run_id = (approval.get("metadata") or {}).get("plan_run_id")
+    if not plan_run_id:
         return
     try:
         wanted = await asyncio.wait_for(waiting_steps.close_if_unwanted(approval), PAUSE_CHECK_SECONDS)
+        went_on = not wanted and await asyncio.wait_for(waiting_steps.goes_on(plan_run_id), PAUSE_CHECK_SECONDS)
     except Exception as exc:
         logger.warning(
             "Plan not checked before the answer: approval=%s error=%s", approval["id"], type(exc).__name__,
         )
         return
     if not wanted:
-        await _supersede(approval, "plan_ended", waiting_steps.PLAN_ENDED)
-        raise ApprovalOutOfDateError(waiting_steps.PLAN_ENDED)
+        reason = waiting_steps.WENT_ON if went_on else waiting_steps.PLAN_ENDED
+        await _supersede(approval, "plan_went_on" if went_on else "plan_ended", reason)
+        raise ApprovalOutOfDateError(reason)
 
 
 async def _close_others(approval: dict[str, Any], pause: str) -> None:

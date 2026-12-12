@@ -15,6 +15,7 @@ from arq.connections import RedisSettings
 from arq.constants import expires_extra_ms
 
 from app.utils.errors import (
+    NO_QUESTION_WAITING,
     AgentNotLoadedError,
     ApprovalOutOfDateError,
     ConversationRefusedError,
@@ -22,6 +23,7 @@ from app.utils.errors import (
     RunStoppedError,
     ThreadBusyError,
     WorkflowBuilderError,
+    code_of,
     text_for_people,
 )
 from app.utils.logger import get_logger
@@ -410,7 +412,7 @@ async def run_user_workflow(
         logger.error("User workflow failed: run=%s workflow=%s error=%s", run_id, workflow_id, type(exc).__name__)
         from app.features.workflow.run_event_stream import publish_event
 
-        await publish_event(run_id, {"type": "error", "message": text_for_people(exc)})
+        await publish_event(run_id, {"type": "error", "message": text_for_people(exc), **code_of(exc)})
         return {"status": "error", "detail": text_for_people(exc)}
 
 
@@ -475,7 +477,7 @@ async def _answer_out_of_date(
             logger.info("Approval was already passed on: approval=%s", approval_id)
             return {"status": "already_resumed"}
     logger.warning("Answer out of date, nothing resumed: run=%s approval=%s", run_id, approval_id)
-    await publish_event(run_id, {"type": "error", "message": message})
+    await publish_event(run_id, {"type": "error", "message": message, "code": NO_QUESTION_WAITING})
     if approval and (approval.get("metadata") or {}).get("resolved_via") == "slack":
         await send_out_of_date_notice(approval, message)
     return {"status": "out_of_date"}
@@ -608,7 +610,7 @@ async def _run_user_resume(
         )
         from app.features.workflow.run_event_stream import publish_event
 
-        await publish_event(run_id, {"type": "error", "message": text_for_people(exc)})
+        await publish_event(run_id, {"type": "error", "message": text_for_people(exc), **code_of(exc)})
         refused = {"refused": True} if isinstance(exc, ConversationRefusedError) else {}  # nothing has changed
         return {"status": "error", "detail": text_for_people(exc), **refused}
 
@@ -948,7 +950,7 @@ async def run_deep_agent_resume(
         logger.error("Deep agent resume failed: run=%s error=%s", run_id, type(exc).__name__)
         from app.features.workflow.run_event_stream import publish_event
 
-        await publish_event(run_id, {"type": "error", "message": text_for_people(exc)})
+        await publish_event(run_id, {"type": "error", "message": text_for_people(exc), **code_of(exc)})
         return {"status": "error", "detail": text_for_people(exc)}
 
 

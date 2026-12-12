@@ -100,7 +100,7 @@ async def test_resume_routes_refuse_a_stopped_run(run, fake_db, fake_redis, clie
     for path in ("/threads/t-1/resume/stream", "/chat/threads/t-1/resume/stream"):
         r = await client.post(path, json=body)
         assert [json.loads(x[6:]) for x in r.text.splitlines() if x.startswith("data: ")] == [
-            {"type": "error", "message": NO_QUESTION},
+            {"type": "error", "message": NO_QUESTION, "code": "no_question_waiting"},
         ]
     assert await run.snapshot() == before and run.ran == [] and fake_redis.jobs == []
 

@@ -148,7 +148,8 @@ async def test_an_answer_given_just_before_the_end_does_nothing(plan, team, rows
     await deep_agent_orchestrator.record_interrupted_resume("r1", "conv-1", "u", None, "cut off")
     types = plan.types()
     assert (await work())[0]["status"] == "out_of_date" and team.ran == [] and plan.types() == types
-    assert fake_redis.events(rows()[0]["id"].replace("-", ""))[-1] == {"type": "error", "message": ENDED}
+    last = fake_redis.events(rows()[0]["id"].replace("-", ""))[-1]
+    assert last == {"type": "error", "message": ENDED, "code": "no_question_waiting"}
     assert rows()[0]["status"] == "superseded"
 
 

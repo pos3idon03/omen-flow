@@ -16,6 +16,7 @@ from app.features.queue.redis_pool import redis_manager
 from app.features.seeder import run_dev_seed
 from app.features.tools.tool_seeder import seed_builtin_tools
 from app.routes import register_routers
+from app.routes.refusal import Refusal, refusal_handler
 from app.utils.config import get_cors_origins
 from app.utils.log_masking import MaskWebhookPathFilter, mask_path
 
@@ -149,6 +150,8 @@ async def validation_error_handler(request: Request, exc: RequestValidationError
         detail.append({"type": err_type, "loc": list(err.get("loc", ())), "msg": msg})
     return JSONResponse(status_code=422, content={"detail": detail})
 
+
+app.add_exception_handler(Refusal, refusal_handler)
 
 register_routers(app)
 

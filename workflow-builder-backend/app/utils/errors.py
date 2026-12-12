@@ -3,11 +3,15 @@
 
 UNEXPECTED_MESSAGE = "Something went wrong. Please try again."
 
+# The question is gone: it was answered, stopped or replaced, or there was none. The screens compare this.
+NO_QUESTION_WAITING = "no_question_waiting"
+
 
 class WorkflowBuilderError(Exception):
     """Base exception for all workflow builder errors."""
 
     for_people = True  # False when the text holds that of another exception
+    code = ""  # for the screens, which must not compare sentences
 
     def __init__(self, message: str, status_code: int = 500):
         self.message = message
@@ -24,11 +28,19 @@ def text_for_people(exc: BaseException) -> str:
     return exc.message if isinstance(exc, WorkflowBuilderError) and exc.for_people else UNEXPECTED_MESSAGE
 
 
+def code_of(exc: BaseException) -> dict[str, str]:
+    """The ``code`` of ``exc`` as a field, to add to the response or the event that has its text. Empty without one."""
+    code = exc.code if isinstance(exc, WorkflowBuilderError) else ""
+    return {"code": code} if code else {}
+
+
 OUT_OF_DATE_MESSAGE = "This request is out of date, so nothing was approved."
 
 
 class ApprovalOutOfDateError(WorkflowBuilderError):
     """The answered pause is no longer the one the workflow waits at. ``reason`` is for the reviewer."""
+
+    code = NO_QUESTION_WAITING
 
     def __init__(self, reason: str = OUT_OF_DATE_MESSAGE) -> None:
         super().__init__(reason, status_code=409)
@@ -81,6 +93,8 @@ class ReviewerRequiredError(ConversationRefusedError):
 class QuestionClosedError(ConversationRefusedError):
     """The thread waited for a reviewer whom nobody can ask any more. Its question has been ended."""
 
+    code = NO_QUESTION_WAITING
+
     def __init__(self) -> None:
         super().__init__(
             "An action here was waiting for an approval that can no longer be given. It was not run. "
@@ -92,6 +106,8 @@ class QuestionClosedError(ConversationRefusedError):
 class NoQuestionError(ConversationRefusedError):
     """Someone answered, but the run does not wait for an answer."""
 
+    code = NO_QUESTION_WAITING
+
     def __init__(self) -> None:
         super().__init__(
             "There is no question waiting for an answer. Send a new message to continue.",
@@ -101,6 +117,8 @@ class NoQuestionError(ConversationRefusedError):
 
 class QuestionStoppedError(ConversationRefusedError):
     """Someone answered a run that the user stopped meanwhile. The answer was not used."""
+
+    code = NO_QUESTION_WAITING
 
     def __init__(self) -> None:
         super().__init__(

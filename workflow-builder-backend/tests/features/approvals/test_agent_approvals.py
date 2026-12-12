@@ -131,7 +131,7 @@ async def test_an_agent_that_is_gone_is_never_asked_about_again(
     await slack.click(slack_channel, f"{row['id']}|approved")
     assert (await work())[0]["status"] == "out_of_date"
     assert [r["status"] for r in rows()] == ["superseded"] and team.ran == []
-    assert fake_redis.events(row["id"].replace("-", ""))[-1] == {"type": "error", "message": OUT_OF_DATE}
+    assert fake_redis.events(row["id"].replace("-", ""))[-1] == {"type": "error", "message": OUT_OF_DATE, "code": "no_question_waiting"}
     assert OUT_OF_DATE in slack.sent[-1].text
     await workflow_executor.ask_reviewer_again(row["id"])
     assert len(rows()) == 1

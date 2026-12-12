@@ -1,6 +1,6 @@
 """Approval management endpoints."""
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 
 from app.features.approvals import approval_manager
 from app.features.auth.dependencies import get_auth_context
@@ -11,6 +11,7 @@ from app.dtos.approval_dto import (
     CategorisedApprovalsResponse,
     ResolveApprovalRequest,
 )
+from app.routes.refusal import Refusal
 from app.utils.errors import WorkflowBuilderError
 from app.utils.logger import get_logger
 
@@ -50,7 +51,7 @@ async def resolve_approval(approval_id: str, body: ResolveApprovalRequest, reque
         )
         return _to_response(row)
     except WorkflowBuilderError as e:
-        raise HTTPException(status_code=e.status_code, detail=e.message)
+        raise Refusal(e)
 
 
 def _to_response(row: dict) -> ApprovalResponse:

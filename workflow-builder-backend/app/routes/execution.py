@@ -22,6 +22,7 @@ from app.dtos.execution_dto import (
 )
 from app.features.workflow import workflow_executor
 from app.features.workflow.workflow_compiler import compile_workflow
+from app.routes.refusal import Refusal
 from app.utils.errors import ConversationRefusedError, WorkflowBuilderError
 from app.utils.logger import get_logger
 
@@ -70,7 +71,7 @@ async def execute_workflow(
         )
         return ExecuteWorkflowResponse(**result)
     except WorkflowBuilderError as e:
-        raise HTTPException(status_code=e.status_code, detail=e.message)
+        raise Refusal(e)
 
 
 @router.post("/workflows/{workflow_id}/execute/stream")
@@ -126,7 +127,7 @@ async def resume_workflow(
         )
         return ExecuteWorkflowResponse(**result)
     except WorkflowBuilderError as e:
-        raise HTTPException(status_code=e.status_code, detail=e.message)
+        raise Refusal(e)
 
 
 @router.post("/threads/{thread_id}/resume/stream")
@@ -222,7 +223,7 @@ async def start_run(
             user_id=ctx.user_id,
         )
     except ConversationRefusedError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+        raise Refusal(exc)
     except Exception as exc:
         raise HTTPException(status_code=503, detail=f"Queue unavailable: {exc}")
 
@@ -253,7 +254,7 @@ async def resume_run(
             user_id=ctx.user_id,
         )
     except ConversationRefusedError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+        raise Refusal(exc)
     except Exception as exc:
         raise HTTPException(status_code=503, detail=f"Queue unavailable: {exc}")
 

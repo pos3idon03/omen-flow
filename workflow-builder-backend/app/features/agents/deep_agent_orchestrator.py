@@ -39,7 +39,7 @@ from app.features.settings.settings_manager import get_system_llm_config
 from app.features.workflow.llm_provider import init_chat_llm_from_db
 from app.features.workflow.prompt_builder import build_date_context
 from app.features.observability import activity_manager
-from app.utils.errors import ConversationRefusedError, QuestionNotReadError, RunStoppedError, text_for_people
+from app.utils.errors import ConversationRefusedError, QuestionNotReadError, RunStoppedError, code_of, text_for_people
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -988,14 +988,14 @@ async def stream_resume_execute(
     try:
         await waiting_steps.take_pause(uuid.uuid4().hex, plan, conversation_id, resume_from_step)
     except ConversationRefusedError as exc:
-        refused = exc.message
+        refused, code = exc.message, code_of(exc)
     except Exception as exc:
         logger.error("Question of a plan not checked: conversation=%s error=%s", conversation_id, type(exc).__name__)
-        refused = QuestionNotReadError().message
+        refused, code = QuestionNotReadError().message, {}
     else:
         refused = ""
     if refused:
-        yield _sse_event({"type": "error", "content": refused})
+        yield _sse_event({"type": "error", "content": refused, **code})
         yield _sse_event({"type": "done", "summary": ""})
         return
 

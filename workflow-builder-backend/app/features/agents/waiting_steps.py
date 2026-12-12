@@ -120,6 +120,12 @@ async def ended_long_ago(run_id: str) -> bool:
     return await get_run_status(run_id) is None and await pause_gate.open_step(run_id) is None
 
 
+async def goes_on(run_id: str) -> bool:
+    """Whether this run of a plan is still at work or waits: its stream has no end, and it was not stopped."""
+    last = await get_run_status(run_id)
+    return bool(last) and last["status"] == "running" and not await is_cancellation_requested(run_id)
+
+
 async def close_if_unwanted(approval: dict[str, Any]) -> bool:
     """Whether the plan still waits for this approval. If not, its run is told that it is closed."""
     step = await step_of(approval["thread_id"])
