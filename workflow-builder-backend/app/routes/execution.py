@@ -305,12 +305,13 @@ async def terminate_run(
     run_id: str,
     _: AuthContext = Depends(get_auth_context),
 ):
-    """Request cancellation of a queued/running workflow run."""
-    from app.features.workflow.run_event_stream import request_cancellation, get_run_status as _get_status
+    """Stop a queued or running run, or one that waits for an answer, which then counts no more."""
+    from app.features.workflow import stop
+    from app.features.workflow.run_event_stream import get_run_status as _get_status
 
     status = await _get_status(run_id)
-    if status and status.get("status") in ("done", "interrupted", "terminated", "error"):
+    if status and status.get("status") in ("done", "terminated", "error"):
         return TerminateResponse(terminated=False, thread_id="", message="Run already finished")
 
-    await request_cancellation(run_id)
+    await stop.stop_run(run_id)
     return TerminateResponse(terminated=True, thread_id="", message="Cancellation requested")

@@ -172,17 +172,16 @@ async def test_stop_while_a_human_step_writes_its_question(run, fake_db, monkeyp
     assert [a["status"] for a in fake_db.rows("approvals")] == ["pending"]
 
 
-async def test_stop_in_the_worker_just_as_the_run_asks_keeps_the_question(run, fake_db, fake_redis):
-    """The run is over at that moment: without its approval nobody could ever answer."""
+async def test_stop_in_the_worker_just_as_the_run_asks_ends_the_question(run, fake_db, fake_redis):
     run.plan = [SEND]
 
     async def stop():
         await request_cancellation("r1")
 
     run.before["boss"] = stop
-    assert (await type_job("go"))["status"] in ("interrupted", "terminated")
-    waiting = bool((await run.state()).interrupts)
-    assert waiting == bool(fake_db.rows("approvals"))
+    assert (await type_job("go"))["status"] == "terminated"
+    assert not (await run.state()).interrupts
+    assert "pending" not in [a["status"] for a in fake_db.rows("approvals")]
 
 
 async def test_a_stream_that_recovers_still_asks_the_reviewer(run, fake_db):

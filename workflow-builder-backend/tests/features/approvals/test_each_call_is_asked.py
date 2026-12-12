@@ -10,7 +10,7 @@ from app.features.evaluation.task_judge import TaskValidationResult
 from app.features.workflow import workflow_compiler, workflow_executor
 
 from tests.features.approvals.agent_kit import agent_config, asks, call, one_agent
-from tests.features.approvals.test_stop_and_shutdown import Gate, ended, reached
+from tests.features.approvals.test_stop_and_shutdown import Gate, ended, reached, shut_down
 
 SEND = ("send_mail", {"to": "a@example.com"})
 
@@ -113,11 +113,9 @@ async def test_stop_after_an_approval_grants_nothing_to_the_next_request(flow, t
     await reached(team.during["send_mail"])
     assert (await client.post(f"/runs/{row['id'].replace('-', '')}/terminate")).status_code == 200
     await ended(task)
-    [again] = rows("pending")
-    warning = "This action was interrupted and may already be partly done. Please check before approving."
-    assert again["description"].startswith(warning)
+    assert rows("pending") == []
     team.during.clear()
-    await answer("rejected")
+    await say("another")
     assert len(rows("pending")) == 1 and len(team.ran) == 1, "the next call is asked too"
 
 
@@ -312,8 +310,7 @@ async def test_the_warning_is_in_slack_and_stays(flow, team, rows, answer, work,
         await resolve_approval(row["id"], "approved", None, None)
         task = asyncio.create_task(work())
         await reached(team.during["send_mail"])
-        await client.post(f"/runs/{row['id'].replace('-', '')}/terminate")
-        await ended(task)
+        await shut_down(task)
         team.during["send_mail"] = Gate()
     assert [r["description"].count(WARNING) for r in rows()] == [0, 1, 1]
     texts = [m.text for m in slack.sent]

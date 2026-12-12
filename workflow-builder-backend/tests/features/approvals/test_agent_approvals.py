@@ -11,7 +11,7 @@ from app.features.auth.context import AuthContext
 from app.features.queue import worker
 from app.features.workflow import agent_tester, workflow_executor
 from tests.features.approvals.agent_kit import asks, call
-from tests.features.approvals.test_stop_and_shutdown import Gate, ended, reached, shut_down
+from tests.features.approvals.test_stop_and_shutdown import Gate, reached, shut_down
 
 SEND = ("send_mail", {"to": "a@example.com"})
 WAITING = "This is waiting for a reviewer's approval. It will continue once they answer."
@@ -244,22 +244,16 @@ async def test_a_lost_job_is_queued_again_for_the_agent(chat, team, rows, work, 
 WARNING = "This action was interrupted and may already be partly done. Please check before approving."
 
 
-@pytest.mark.parametrize("how", ["stop", "shutdown"])
-async def test_a_cut_off_action_is_asked_again_with_a_warning(chat, team, rows, work, client, answer, fake_redis, how):
+async def test_a_cut_off_action_is_asked_again_with_a_warning(chat, team, rows, work, client, answer):
     gate = team.during["send_mail"] = Gate()
     asks_then(team)
     await chat()
-    run_id = (await client.post(f"/approvals/{rows()[0]['id']}/resolve", json={"decision": "approved"})).json()["run_id"]
+    await client.post(f"/approvals/{rows()[0]['id']}/resolve", json={"decision": "approved"})
     task = asyncio.create_task(work())
     await reached(gate)
     assert (await chat("yes")) == ["error"], "the thread is held while the action runs"
-    if how == "stop":
-        await client.post(f"/runs/{run_id}/terminate")
-        await ended(task)
-        assert fake_redis.events(run_id)[-1]["type"] in ("terminated", "interrupt")
-    else:
-        await shut_down(task)
-        assert (await work(job_try=2, again=True))[0]["status"] in ("restarted", "already_finished")
+    await shut_down(task)
+    assert (await work(job_try=2, again=True))[0]["status"] in ("restarted", "already_finished")
     [again] = rows("pending")
     assert again["description"].startswith(WARNING) and again["metadata"]["target_type"] == "agent"
     team.during.clear()

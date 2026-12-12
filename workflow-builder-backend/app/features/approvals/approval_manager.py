@@ -15,6 +15,7 @@ from app.features.approvals import approval_resume
 from app.features.auth.context import AuthContext
 from app.features.queue.queue_manager import QueueReplyLostError
 from app.features.workflow import pause_gate
+from app.features.workflow.run_event_stream import is_thread_stopped
 from app.utils.errors import OUT_OF_DATE_MESSAGE, ApprovalOutOfDateError, WorkflowBuilderError
 from app.utils.logger import get_logger
 
@@ -160,9 +161,9 @@ async def close_for_plan(plan_run_id: str, closed_by: str, reason: str) -> None:
     await _close_open(await approval_dal.list_for_plan(plan_run_id), closed_by, reason)
 
 
-async def close_for_thread(target_id: str, thread_id: str, closed_by: str) -> None:
-    """``close_for_plan`` for a run of the workflow or agent ``target_id`` that was stopped on this thread."""
-    await _close_open(await approval_dal.list_for_thread(target_id, thread_id), closed_by)
+async def close_for_thread(thread_id: str, closed_by: str) -> None:
+    """``close_for_plan`` for the run on this thread, which was stopped."""
+    await _close_open(await approval_dal.list_on_thread(thread_id), closed_by)
 
 
 async def _close_open(rows: list[dict[str, Any]], closed_by: str, reason: str = "") -> None:
@@ -204,6 +205,24 @@ async def _current_pause(approval: dict[str, Any]) -> str:
         await _supersede(approval, "out_of_date")
         raise ApprovalOutOfDateError()
     return pause.id
+
+
+async def _ensure_not_stopped(approval: dict[str, Any]) -> None:
+    """Refuse an answer to a run that the user stopped, also when ending its question failed until now."""
+    from app.features.workflow import stop
+
+    try:
+        stopped = await asyncio.wait_for(is_thread_stopped(approval["thread_id"]), PAUSE_CHECK_SECONDS)
+    except Exception as exc:
+        logger.warning("Stop not checked: approval=%s error=%s", approval["id"], type(exc).__name__)
+        raise ApprovalNotQueuedError() from None
+    if not stopped:
+        return
+    try:
+        await asyncio.wait_for(stop.finish_stop(approval["thread_id"]), PAUSE_CHECK_SECONDS)
+    except Exception as exc:
+        logger.warning("Stopped run not ended: approval=%s error=%s", approval["id"], type(exc).__name__)
+    raise ApprovalOutOfDateError()
 
 
 async def _ensure_plan_waits(approval: dict[str, Any]) -> None:
@@ -314,6 +333,7 @@ async def resolve_approval(
     if row["status"] != "pending":
         raise await _refused(row)
     pause = await _current_pause(row)
+    await _ensure_not_stopped(row)
     await _ensure_plan_waits(row)
     await _close_others(row, pause)
 

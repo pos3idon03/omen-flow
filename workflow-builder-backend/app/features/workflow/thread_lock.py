@@ -21,6 +21,7 @@ from redis.asyncio.lock import Lock
 from redis.exceptions import LockError
 
 from app.features.queue.redis_pool import redis_manager
+from app.features.workflow.run_event_stream import own_thread
 from app.utils.errors import RunLockLostError, RunLockUnavailableError, ThreadBusyError
 from app.utils.logger import get_logger
 
@@ -52,6 +53,9 @@ class Hold:
         self.lost = False
         self.run: Any = None  # the graph's event iterator
         self.step: asyncio.Task | None = None  # the task that waits for its next event
+        self.run_id = uuid.uuid4().hex  # of the run that holds it; one that a job gave is set by the holder
+        self.at_end: Settle | None = None  # done before the release, however the run ended
+        self._owned = False
         self._settle = settle
         self._run_closing = asyncio.Lock()
         self._ending: asyncio.Task | None = None  # what ``finish`` does after the run
@@ -91,12 +95,24 @@ class Hold:
             if self.run is not None:
                 await self.run.aclose()
 
+    async def own(self) -> str | None:
+        """Store that the questions of the thread are this run's from here on. Returns whose they were."""
+        before = await _answered(own_thread(self.thread_id, self.run_id))
+        self._owned = True
+        return before
+
     async def steps(self, run: Any) -> AsyncIterator[Any]:
         """The events of a graph ``run``, which ends with this iterator."""
         if self.released:
             raise RuntimeError("the thread was released, so no graph may run on it")
         self.run, self._ending = run, None
         try:
+            if not self._owned:
+                try:
+                    await self.own()
+                except Exception as exc:
+                    logger.error("Run refused, not stored: thread=%s error=%s", self.thread_id, type(exc).__name__)
+                    raise RunLockUnavailableError() from None
             while True:
                 if self.lost:
                     raise RunLockLostError()
@@ -154,6 +170,9 @@ class Hold:
             if self._settle and not finished and not self.lost:
                 async with asyncio.timeout(SETTLE_SECONDS):
                     await self._settle()
+            if self.at_end and not self.lost:
+                async with asyncio.timeout(SETTLE_SECONDS):
+                    await self.at_end()
         except Exception as exc:
             logger.warning("Run not closed: thread=%s error=%s", self.thread_id, type(exc).__name__)
         self.renewing.cancel()

@@ -26,7 +26,13 @@ from app.features.tracing.tracing_projects import (
 from app.features.observability import activity_manager
 from app.features.workflow import pause_gate, thread_lock
 from app.features.workflow.checkpoint_pool import get_async_postgres_saver
-from app.features.workflow.run_event_stream import KEEPALIVE_EVENT_TYPE, publish_event, set_run_ttl
+from app.features.workflow.run_event_stream import (
+    KEEPALIVE_EVENT_TYPE,
+    mark_begun,
+    publish_event,
+    set_run_ttl,
+    was_stopped,
+)
 from app.features.workflow.workflow_executor import (
     _ask,
     _hold,
@@ -47,6 +53,7 @@ from app.utils.errors import (
     AgentNotLoadedError,
     ApprovalOutOfDateError,
     QuestionUnknownError,
+    RunStoppedError,
     WorkflowBuilderError,
 )
 from app.utils.image_upload import extract_and_upload_images
@@ -928,7 +935,7 @@ async def resume_agent_to_stream(
     from app.features.agents import waiting_steps
 
     async def run() -> dict[str, Any]:
-        async with _hold(thread_id):
+        async with _hold(thread_id, run_id):
             return await _resume_agent_to_stream(
                 run_id, agent_id, thread_id, human_input, requester_user_id, approval_id, interrupt_id,
             )
@@ -991,7 +998,8 @@ async def _resume_agent_to_stream(
 
     run_config = _build_agent_run_config(thread_id, config.get("max_iterations", 10))
     answer = await pause_gate.approval_answer(compiled, run_config, interrupt_id, human_input)
-    await approval_resume.mark_started(approval_id)
+    await mark_begun(run_id, thread_id)
+    await approval_resume.begin(approval_id, thread_id)
     held = thread_lock.current(thread_id)
     last: dict[str, Any] = {}
     try:
@@ -1002,15 +1010,19 @@ async def _resume_agent_to_stream(
         )) as events:
             await publish_event(run_id, {"type": "thread_id", "thread_id": thread_id})
             async for event in events:
+                if event["type"] in ("guard_pending", "interrupt") and await was_stopped(run_id):
+                    raise RunStoppedError()  # the question has been ended with the release
                 if event["type"] != KEEPALIVE_EVENT_TYPE:
                     last = event
                     await publish_event(run_id, event)
     except asyncio.CancelledError:
         question = await held.finish(lambda: _question_left(compiled, run_config, thread_id))
-        if question and last.get("type") not in ("interrupt", "done"):
+        if question and last.get("type") not in ("interrupt", "done") and not await was_stopped(run_id):
             await held.release()
             for event in _question_events(question, agent_id, thread_id):
                 await publish_event(run_id, event)
+        raise
+    except RunStoppedError:
         raise
     except (UnknownInterruptError, ApprovalOutOfDateError) as exc:
         await approval_resume.unmark_started(approval_id)

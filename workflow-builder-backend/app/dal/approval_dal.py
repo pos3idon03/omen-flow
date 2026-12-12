@@ -29,6 +29,11 @@ async def list_for_thread(workflow_id: str, thread_id: str) -> list[dict[str, An
     return result.data
 
 
+async def list_on_thread(thread_id: str) -> list[dict[str, Any]]:
+    """Every approval of one thread, for whatever runs on it."""
+    return db_manager.table(TABLE).select("*").eq("thread_id", thread_id).execute().data
+
+
 async def list_for_plan(plan_run_id: str) -> list[dict[str, Any]]:
     """Every approval that a run of a plan asked for (see ``waiting_steps.marks``)."""
     result = (

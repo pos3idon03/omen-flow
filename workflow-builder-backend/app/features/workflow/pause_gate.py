@@ -25,12 +25,14 @@ from langgraph.pregel._task_status import read_task_statuses
 from langgraph.types import Command, _interrupt_id, interrupt
 
 from app.features.workflow.checkpoint_pool import get_async_postgres_saver
+from app.features.workflow.run_event_stream import was_thread_stopped
 from app.graph.state import WorkflowState
 from app.utils.errors import (
     ApprovalOutOfDateError,
     NoQuestionError,
     QuestionClosedError,
     ReviewerRequiredError,
+    ThreadBusyError,
 )
 from app.utils.logger import get_logger
 
@@ -171,6 +173,24 @@ async def _pauses_of(thread_id: str | None) -> list[WaitingPause] | None:
     return list((await waiting_pauses(checkpointer, thread_id)).values())
 
 
+async def waits(thread_id: str) -> bool:
+    """Whether the thread has a question, for anyone, or an answered one whose step did not finish."""
+    return bool(await _pauses_of(thread_id))
+
+
+async def _ensure_not_stopped(thread_id: str | None) -> list[WaitingPause] | None:
+    """The pauses of the thread, after those that a stopped run left were ended. No text may answer them."""
+    from app.features.workflow import stop
+
+    pauses = await _pauses_of(thread_id)
+    if pauses and await was_thread_stopped(thread_id):
+        await stop.finish_stop(thread_id)
+        pauses = await _pauses_of(thread_id)
+        if pauses:
+            raise ThreadBusyError()
+    return pauses
+
+
 async def ensure_typed_allowed(thread_id: str | None) -> None:
     """Refuse early, before files are processed or a job is queued.
 
@@ -180,7 +200,7 @@ async def ensure_typed_allowed(thread_id: str | None) -> None:
     """
     from app.features.workflow import workflow_executor
 
-    pauses = await _pauses_of(thread_id)
+    pauses = await _ensure_not_stopped(thread_id)
     if pauses and any(_needs_reviewer(pause) for pause in pauses):
         if await workflow_executor.repair_question(thread_id):
             raise QuestionClosedError()
@@ -190,7 +210,7 @@ async def ensure_typed_allowed(thread_id: str | None) -> None:
 
 async def ensure_question(thread_id: str) -> None:
     """Refuse an answer early when nothing was asked."""
-    if await _pauses_of(thread_id) == []:
+    if await _ensure_not_stopped(thread_id) == []:
         raise NoQuestionError()
 
 

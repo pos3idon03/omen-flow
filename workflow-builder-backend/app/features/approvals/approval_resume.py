@@ -12,7 +12,8 @@ from typing import Any
 
 from app.dal import approval_dal
 from app.features.queue import queue_manager
-from app.features.workflow.run_event_stream import is_cancellation_requested
+from app.features.workflow import thread_lock
+from app.features.workflow.run_event_stream import is_cancellation_requested, own_thread
 from app.utils.errors import (
     OUT_OF_DATE_MESSAGE,
     ApprovalOutOfDateError,
@@ -238,6 +239,26 @@ async def mark_started(approval_id: str) -> None:
         raise ApprovalOutOfDateError()
 
 
+async def begin(approval_id: str, thread_id: str) -> None:
+    """``mark_started``, and take the question over from the run that asked it.
+
+    Nothing may begin when this raises: ``ApprovalOutOfDateError`` when the user
+    stopped that run. A stop from here on finds the run of the answer.
+    """
+    await mark_started(approval_id)
+    try:
+        asked_by = await thread_lock.current(thread_id).own()
+        stopped = bool(asked_by) and await is_cancellation_requested(asked_by)
+    except Exception as exc:
+        await unmark_started(approval_id)
+        logger.warning("Stop not checked, nothing run: approval=%s error=%s", approval_id, type(exc).__name__)
+        raise ProgressUnknownError() from exc
+    if stopped:
+        await own_thread(thread_id, asked_by)  # it stays the one that is stopped
+        await unmark_started(approval_id)
+        raise ApprovalOutOfDateError()
+
+
 async def unmark_started(approval_id: str) -> None:
     """The graph refused the answer, so nothing started after all. A failure is only logged."""
     try:
@@ -267,7 +288,7 @@ async def may_still_start(approval_id: str) -> bool:
 
 
 async def ensure_not_closed(approval_id: str) -> None:
-    """Refuse an answer whose approval was closed while its job waited, as by a stop. Raises when it cannot be read.
+    """Refuse an answer whose approval was closed while its job waited. Raises when it cannot be read.
 
     Before the thread is taken: that would ask the reviewer again.
     """

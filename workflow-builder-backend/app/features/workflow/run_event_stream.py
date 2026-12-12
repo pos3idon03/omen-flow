@@ -25,6 +25,7 @@ STREAM_PREFIX = "run:"
 CANCEL_PREFIX = "run_cancel:"
 BEGUN_PREFIX = "run_begun:"
 SCHEDULED_PREFIX = "scheduled_run:"
+OWNER_PREFIX = "thread_owner:"
 RUN_TTL_SECONDS = 3600
 # Longer than a job can live: an answer is queued up to a day after it was given
 # (approval_resume.REQUEUE_UNTIL), arq starts a job up to a day after it was
@@ -171,6 +172,27 @@ async def begun_at(run_id: str) -> datetime | None:
     return datetime.fromisoformat(time) if time else None
 
 
+async def own_thread(thread_id: str, run_id: str) -> str | None:
+    """Store that the graph of this run begins on the thread. Returns the run that did so before.
+
+    What the thread asks from here on is asked by this run. Only for the holder of the thread.
+    """
+    before = await owner_of(thread_id)
+    await redis_manager.redis.set(f"{OWNER_PREFIX}{thread_id}", run_id, ex=BEGUN_TTL_SECONDS)
+    return before
+
+
+async def owner_of(thread_id: str) -> str | None:
+    """The last run whose graph began on this thread."""
+    return await redis_manager.redis.get(f"{OWNER_PREFIX}{thread_id}")
+
+
+async def is_thread_stopped(thread_id: str) -> bool:
+    """Whether the user stopped the last run of this thread: nothing that it asked may be answered."""
+    owner = await owner_of(thread_id)
+    return bool(owner) and await is_cancellation_requested(owner)
+
+
 async def secret_of_job(job_id: str) -> uuid.UUID:
     """A random value that is the same for every try of this job. It must not be logged.
 
@@ -210,6 +232,16 @@ async def was_stopped(run_id: str) -> bool:
             return await is_cancellation_requested(run_id)
     except Exception as exc:
         logger.warning("Stop not checked: run=%s error=%s", run_id, type(exc).__name__)
+        return False
+
+
+async def was_thread_stopped(thread_id: str) -> bool:
+    """``is_thread_stopped``, or False when Redis cannot say it."""
+    try:
+        async with asyncio.timeout(STOP_ANSWER_SECONDS):
+            return await is_thread_stopped(thread_id)
+    except Exception as exc:
+        logger.warning("Stop not checked: thread=%s error=%s", thread_id, type(exc).__name__)
         return False
 
 

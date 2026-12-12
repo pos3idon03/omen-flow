@@ -148,19 +148,19 @@ async def test_stop_before_the_job_began_runs_nothing(run, events):
     assert run.texts == [] and events() == ["terminated"]
 
 
-async def test_a_question_that_was_asked_stays_after_stop(run, rows, events, monkeypatch):
+async def test_a_question_that_was_asked_ends_with_stop(run, rows, events, monkeypatch):
     run.plan, gate = [SEND], slow(monkeypatch, approval_manager, "create_approval")
     task = asyncio.create_task(job())
     await reached(gate)
     await request_cancellation("r1")
     await asyncio.sleep(0.7)
     gate.go.set()
-    assert (await ended(task))["status"] == "interrupted"
-    assert [r["status"] for r in rows()] == ["pending"]
-    assert events()[-1] == "interrupt" and "terminated" not in events()
+    assert (await ended(task))["status"] == "terminated"
+    assert [r["status"] for r in rows()] == ["superseded"]
+    assert events()[-1] == "terminated" and "interrupt" not in events()
 
 
-async def test_stop_before_an_approved_answer_is_taken_asks_again(run, rows, work, slack, slack_channel, monkeypatch):
+async def test_stop_before_an_approved_answer_is_taken_ends_the_question(run, rows, work, slack, slack_channel, monkeypatch):
     await run.start(SEND)
     await slack.click(slack_channel, f"{rows()[0]['id']}|approved")
     gate = slow(monkeypatch, approval_resume, "mark_started")
@@ -168,11 +168,8 @@ async def test_stop_before_an_approved_answer_is_taken_asks_again(run, rows, wor
     await reached(gate)
     await request_cancellation(approval_resume.run_id_of(rows()[0]))
     await ended(task)
-    assert [r["status"] for r in rows()] == ["approved", "pending"] and run.ran == []
-    assert await approval_resume.requeue_lost_resumes() == 0
-    await slack.click(slack_channel, f"{rows()[1]['id']}|rejected")
-    await work()
-    assert run.ran == ["guard_rejected:send_mail"]
+    assert [r["status"] for r in rows()] == ["superseded"] and run.ran == []
+    assert await approval_resume.requeue_lost_resumes() == 0 and not (await run.state()).interrupts
 
 
 # -- Stop for a plan of agents ---------------------------------------------------------------------------------------------
@@ -362,20 +359,15 @@ async def test_a_shutdown_without_a_database_is_still_a_shutdown(run, rows, work
     assert [r["status"] for r in rows()] == ["approved", "pending"] and run.ran == []
 
 
-@pytest.mark.parametrize("way", ["shutdown", "stop"])
-async def test_an_approved_action_that_was_cut_off_is_asked_for_again(run, rows, work, slack, slack_channel, events, way):
+async def test_an_approved_action_that_was_cut_off_is_asked_for_again(run, rows, work, slack, slack_channel, events):
     """LangGraph stores the answer with the step's result, so this step has neither. Nothing repeats by itself."""
     await run.start(SEND)
     await slack.click(slack_channel, f"{rows()[0]['id']}|approved")
     run.before["act"] = Gate()
     task, run_id = asyncio.create_task(work()), approval_resume.run_id_of(rows()[0])
     await reached(run.before["act"])
-    if way == "stop":
-        await request_cancellation(run_id)
-        assert (await ended(task))[0]["status"] == "interrupted"
-    else:
-        await shut_down(task)
-        assert await work(job_try=2, again=True) == [{"status": "already_finished"}]
+    await shut_down(task)
+    assert await work(job_try=2, again=True) == [{"status": "already_finished"}]
     assert [r["status"] for r in rows()] == ["approved", "pending"] and run.ran == []
     assert events(run_id)[-1] == "interrupt"  # the app shows that it waits for the reviewer again
     run.before.clear()
@@ -584,7 +576,7 @@ async def test_only_one_approval_of_a_question_can_be_answered(run, rows, work, 
 
 @pytest.mark.parametrize("cut", ["before", "after"])
 async def test_a_stopped_answer_is_not_used_by_a_retry(run, rows, work, slack, slack_channel, fake_redis, monkeypatch, cut):
-    """The worker shuts down just before, or just after, the reviewer is asked again."""
+    """The worker shuts down just before, or just after, the end of the job."""
     await run.start(SEND)
     await slack.click(slack_channel, f"{rows()[0]['id']}|approved")
     gate = slow(monkeypatch, approval_resume, "mark_started")
@@ -598,7 +590,7 @@ async def test_a_stopped_answer_is_not_used_by_a_retry(run, rows, work, slack, s
     else:
         await ended(task)
     await retry(fake_redis.jobs[0])
-    assert [r["status"] for r in rows()] == ["approved", "pending"] and run.ran == []
+    assert [r["status"] for r in rows()] == ["superseded"] and run.ran == []
 
 
 async def test_a_replaced_answer_is_not_used_by_a_retry(run, rows, work, slack, slack_channel, fake_redis, monkeypatch):
@@ -795,7 +787,7 @@ async def test_a_stopped_job_that_starts_hours_later_runs_nothing(
     if kind == "plan":
         assert fake_db.rows("logger_activity")[-1]["event_type"] == "workflow_terminated"
     if kind == "approval":
-        assert [r["status"] for r in rows()] == ["approved", "pending"]
+        assert [r["status"] for r in rows()] == ["superseded"]
         assert "resume_started_at" not in rows()[0]["metadata"]
 
 

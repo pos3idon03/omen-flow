@@ -1018,12 +1018,12 @@ async def get_live_runs() -> LiveRunsResponse:
 
 
 async def force_stop_run(thread_id: str) -> ForceStopResponse:
-    """Force-stop a live workflow run by terminating it in-memory and logging a terminal event.
+    """Force-stop a live workflow run, also one that waits for an answer, and log a terminal event.
 
     This handles the case where a workflow appears stuck (interrupted/error) but
     no active asyncio task exists any more.
     """
-    from app.features.workflow import workflow_executor
+    from app.features.workflow import stop, workflow_executor
 
     in_memory_cancelled = False
     try:
@@ -1032,12 +1032,7 @@ async def force_stop_run(thread_id: str) -> ForceStopResponse:
     except Exception as exc:
         logger.warning("In-memory termination failed for thread %s: %s", thread_id, exc)
 
-    await log_event(
-        thread_id=thread_id,
-        source="workflow",
-        event_type="workflow_terminated",
-        finished_at=datetime.now(UTC),
-    )
+    await stop.record_stop(thread_id)
     logger.info("Force-stopped live run: thread_id=%s, in_memory_cancelled=%s", thread_id, in_memory_cancelled)
     return ForceStopResponse(
         stopped=True,

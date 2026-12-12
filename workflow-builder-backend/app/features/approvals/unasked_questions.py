@@ -19,6 +19,7 @@ import psycopg
 
 from app.dal import approval_dal, logger_activity_dal
 from app.features.workflow import checkpoint_pool, pause_gate, thread_lock
+from app.features.workflow.run_event_stream import was_thread_stopped
 from app.utils.errors import ThreadBusyError
 from app.utils.logger import get_logger
 
@@ -97,7 +98,9 @@ async def _look_at(walk: _Walk, thread_id: str, time: str) -> None:
     paused = await pause_gate.reviewer_question(thread_id)
     if paused is None:
         walk.settle(thread_id, time)
-    elif await workflow_executor.is_nobody_asked(thread_id, paused) and not await _is_stopped(thread_id):
+    elif await was_thread_stopped(thread_id) or (
+        await workflow_executor.is_nobody_asked(thread_id, paused) and not await _is_stopped(thread_id)
+    ):
         await workflow_executor.repair_question(thread_id)
 
 

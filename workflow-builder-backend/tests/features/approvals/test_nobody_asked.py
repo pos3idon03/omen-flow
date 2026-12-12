@@ -10,7 +10,7 @@ from app.features.approvals import approval_manager, approval_resume
 from app.features.observability import activity_manager
 from app.features.queue import worker
 from app.features.scheduler import scheduler_loop
-from app.features.workflow import pause_gate, thread_lock, workflow_executor
+from app.features.workflow import pause_gate, stop, thread_lock, workflow_executor
 from app.features.workflow.run_event_stream import request_cancellation
 from tests.features.approvals.agent_kit import asks, call
 from tests.features.approvals.test_plans_ask import plan, three_steps  # noqa: F401
@@ -249,6 +249,7 @@ async def test_the_sweep_gives_a_stopped_answer_up(run, rows, work, fake_redis, 
     with monkeypatch.context() as patch:
         patch.setattr(approval_resume, "give_up_unstarted", nothing)
         patch.setattr(workflow_executor, "ask_reviewer_again", nothing)
+        patch.setattr(stop, "stop_run", nothing)
         await ended(await stop_the_answer(run, rows, work, monkeypatch))
     make_old(rows, fake_redis)
     if not queued:
@@ -256,7 +257,7 @@ async def test_the_sweep_gives_a_stopped_answer_up(run, rows, work, fake_redis, 
     assert await approval_resume.requeue_lost_resumes() == 0
     assert fake_redis.jobs == [] and "resume_given_up_at" in rows()[0]["metadata"]
     await scheduler_loop.repair_cycle()
-    assert statuses(rows) == ["approved", "pending"] and run.ran == []
+    assert statuses(rows) == ["approved"] and run.ran == [] and not (await run.state()).interrupts
 
 
 async def test_an_answer_that_had_begun_is_not_given_up(run, rows, work, fake_redis, monkeypatch):

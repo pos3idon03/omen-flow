@@ -83,6 +83,9 @@ TOO_LONG_MESSAGE = (
 )
 
 
+RECORD_RETRY_SECONDS = 30
+
+
 class RunTooLongError(Exception):
     """A run reached our own time limit. The text is for the user."""
 
@@ -312,32 +315,44 @@ async def _record_failed_start(run_id: str, workflow_id: str, thread_id: str) ->
 
 
 async def _record_cut_off(
-    ctx: dict, run_id: str, workflow_id: str, thread_id: str, target_type: str = "workflow", stopped: bool = False,
+    ctx: dict, run_id: str, workflow_id: str, thread_id: str, target_type: str = "workflow",
 ) -> str:
     """Tell the user that a worker shutdown cut the run off, unless it had told its end before.
 
     After a crash arq tries again only hours later. What has happened on the
-    thread since is not overwritten. With ``stopped`` the user has stopped the
-    run meanwhile, so what it asked for is closed.
+    thread since is not overwritten. When the user has stopped the run
+    meanwhile, what it waits for is ended. Raises ``Retry`` when it cannot be
+    found out what happened.
     """
-    from app.features.approvals import approval_manager
-    from app.features.workflow import workflow_executor
-    from app.features.workflow.run_event_stream import begun_at, terminal_status
+    from app.features.workflow import stop, workflow_executor
+    from app.features.workflow.run_event_stream import begun_at, terminal_status, was_stopped
 
     if await terminal_status(run_id):
         return "already_finished"
-    end = await workflow_executor.end_of_cut_off_run(
-        thread_id, await begun_at(run_id) or ctx.get("enqueue_time"), stopped,
-    )
+    stopped = await was_stopped(run_id)
+    try:
+        end = await workflow_executor.end_of_cut_off_run(
+            thread_id, await begun_at(run_id) or ctx.get("enqueue_time"), stopped,
+        )
+    except workflow_executor.RecordsUnreadableError:
+        raise _record_later(ctx) from None
     if end == "workflow_terminated":
-        try:
-            await approval_manager.close_for_thread(workflow_id, thread_id, "plan_stopped")
-        except Exception as exc:
-            logger.error("Approvals of a stopped run not closed: run=%s error=%s", run_id, type(exc).__name__)
-    await workflow_executor.record_interrupted_resume(
-        run_id, workflow_id, thread_id, RESTARTED_MESSAGE, target_type, event_type=end,
-    )
-    return "terminated" if end == "workflow_terminated" else "restarted"
+        outcome = await stop.stop_run(run_id)
+        if outcome is stop.Outcome.NOT_YET:
+            raise _record_later(ctx)
+        if outcome is not stop.Outcome.NOT_BEGUN:
+            end = None  # recorded, or the thread is another run's now
+    if not await terminal_status(run_id):
+        await workflow_executor.record_interrupted_resume(
+            run_id, workflow_id, thread_id, RESTARTED_MESSAGE, target_type, event_type=end, stopped=stopped,
+        )
+    return "terminated" if stopped else "restarted"
+
+
+def _record_later(ctx: dict) -> Retry:
+    """Longer each time, so that the tries left last for more than an hour."""
+    logger.warning("End of a cut off run not recorded yet: job=%s", ctx.get("job_id"))
+    return Retry(defer=RECORD_RETRY_SECONDS * ctx.get("job_try", 1))
 
 
 async def run_user_workflow(
@@ -356,16 +371,14 @@ async def run_user_workflow(
     ``RUN_TRIES``, it tells the user, who can ask again.
     """
     from app.features.workflow import workflow_executor
-    from app.features.workflow.run_event_stream import begun_thread, terminal_status, was_stopped
+    from app.features.workflow.run_event_stream import begun_thread, terminal_status
 
     job_try = ctx.get("job_try", 1)
     if job_try > 1:
         begun = await begun_thread(run_id)
         if begun or job_try > RUN_TRIES or await terminal_status(run_id):
             logger.warning("User workflow retried, not run: run=%s thread=%s", run_id, begun)
-            return {"status": await _record_cut_off(
-                ctx, run_id, workflow_id, begun or thread_id or "", stopped=await was_stopped(run_id),
-            )}
+            return {"status": await _record_cut_off(ctx, run_id, workflow_id, begun or thread_id or "")}
 
     try:
         result = await _within(_RUN_LIMIT, workflow_executor.execute_workflow_to_stream(
@@ -516,13 +529,15 @@ async def _run_user_resume(
 ) -> dict[str, Any]:
     from app.features.approvals import approval_resume
     from app.features.workflow import agent_tester, workflow_executor
-    from app.features.workflow.run_event_stream import terminal_status
+    from app.features.workflow.run_event_stream import terminal_status, was_stopped
 
     resume = (
         partial(agent_tester.resume_agent_to_stream, agent_id=workflow_id) if target_type == "agent"
         else partial(workflow_executor.resume_workflow_to_stream, workflow_id=workflow_id)
     )
     try:
+        if approval_id and not await was_stopped(run_id):  # a stopped run says so itself, below
+            await approval_resume.ensure_not_closed(approval_id)
         run_again = ctx.get("job_try", 1) == 1 or bool(
             approval_id
             and await approval_resume.may_still_start(approval_id)
@@ -530,6 +545,8 @@ async def _run_user_resume(
         )
     except approval_resume.ProgressUnknownError as exc:
         raise _resume_later(approval_id, exc) from None
+    except ApprovalOutOfDateError as exc:
+        return await _answer_out_of_date(run_id, approval_id, exc.message)
     if not run_again:
         logger.warning("User resume retried, not run: run=%s thread=%s", run_id, thread_id)
         status = await _record_cut_off(ctx, run_id, workflow_id, thread_id, target_type)
@@ -539,8 +556,6 @@ async def _run_user_resume(
         return {"status": status}
 
     try:
-        if approval_id:
-            await approval_resume.ensure_not_closed(approval_id)
         result = await _within(_RUN_LIMIT, resume(
             run_id=run_id,
             thread_id=thread_id,
@@ -731,9 +746,25 @@ async def _plan_status(run_id: str, answered_step: int | None) -> str | None:
     return None if status == "waiting" else status
 
 
+def _plan_job_id(run_id: str, answered_step: int | None) -> str:
+    """Under which a job of a plan stores that it began: the run's first one, or the one after this answer."""
+    return run_id if answered_step is None else f"{run_id}:step-{answered_step}"
+
+
+async def _later_job_began(run_id: str, plan: dict[str, Any], answered_step: int | None) -> bool:
+    """Whether a job that goes on with the same run after a later step has begun. It tells the end."""
+    from app.features.workflow.run_event_stream import begun_thread
+
+    for step in plan.get("steps", []):
+        number = step.get("step_number", 0)
+        if (answered_step is None or number > answered_step) and await begun_thread(_plan_job_id(run_id, number)):
+            return True
+    return False
+
+
 async def _record_plan_cut_off(
-    run_id: str, conversation_id: str, user_id: str, origin: str | None,
-    answered_step: int | None = None, begun_id: str | None = None,
+    ctx: dict, run_id: str, plan: dict[str, Any], conversation_id: str, user_id: str, origin: str | None,
+    answered_step: int | None = None,
 ) -> dict[str, Any]:
     """``_record_cut_off`` for a plan, which a newer job may have taken on, or ended, since.
 
@@ -743,11 +774,15 @@ async def _record_plan_cut_off(
     from app.features.workflow import workflow_executor
     from app.features.workflow.run_event_stream import begun_at, was_stopped
 
-    if await _plan_status(run_id, answered_step):
+    if await _plan_status(run_id, answered_step) or await _later_job_began(run_id, plan, answered_step):
         return {"status": "already_finished"}
     stopped = await was_stopped(run_id)
-    since = await begun_at(begun_id or run_id)
-    if since and await workflow_executor.went_on(f"deep-agent-exec-{conversation_id}", since):
+    since = await begun_at(_plan_job_id(run_id, answered_step))
+    try:
+        went_on = bool(since) and await workflow_executor.went_on(f"deep-agent-exec-{conversation_id}", since)
+    except workflow_executor.RecordsUnreadableError:
+        raise _record_later(ctx) from None
+    if went_on:
         if await waiting_steps.ended_long_ago(run_id):
             return {"status": "already_finished"}
         await deep_agent_orchestrator.end_run(run_id, None if stopped else RESTARTED_MESSAGE)
@@ -785,7 +820,7 @@ async def run_deep_agent_execute(
         job_try > 1 and (await begun_thread(run_id) or await get_run_status(run_id))
     ):
         logger.warning("Deep agent execute retried, not run: run=%s conversation=%s", run_id, conversation_id)
-        return await _record_plan_cut_off(run_id, conversation_id, user_id, origin)
+        return await _record_plan_cut_off(ctx, run_id, plan, conversation_id, user_id, origin)
 
     try:
         result = await _within(_DEEP_AGENT_LIMIT, execute_plan_to_stream(
@@ -839,7 +874,7 @@ async def run_deep_agent_resume(
     from app.features.workflow.run_event_stream import begun_thread
 
     answered_step = None if step_response is None else resume_from_step
-    begun_id = run_id if answered_step is None else f"{run_id}:step-{answered_step}"
+    begun_id = _plan_job_id(run_id, answered_step)
     job_try = ctx.get("job_try", 1)
     if job_try > RUN_TRIES or (
         job_try > 1 and (await begun_thread(begun_id) or await _plan_status(run_id, answered_step))
@@ -847,7 +882,7 @@ async def run_deep_agent_resume(
         logger.warning(
             "Deep agent resume retried, not run: run=%s conversation=%s", run_id, conversation_id,
         )
-        return await _record_plan_cut_off(run_id, conversation_id, user_id, origin, answered_step, begun_id)
+        return await _record_plan_cut_off(ctx, run_id, plan, conversation_id, user_id, origin, answered_step)
 
     try:
         result = await _within(_DEEP_AGENT_LIMIT, resume_execute_to_stream(

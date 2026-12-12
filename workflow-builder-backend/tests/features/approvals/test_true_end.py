@@ -89,7 +89,7 @@ async def test_a_stopped_run_stays_stopped(run, scheduled, rows, fake_db, fake_r
 
 async def test_an_error_after_the_stop_does_not_undo_it(run, rows, monkeypatch):
     await not_asked(run, monkeypatch)
-    await activity_manager.force_stop_run("t-1")
+    await activity_manager.log_event(thread_id="t-1", event_type="workflow_terminated")  # the question is left
     await activity_manager.log_event(thread_id="t-1", event_type="workflow_error")
     await scheduler_loop.repair_cycle()
     assert rows() == []

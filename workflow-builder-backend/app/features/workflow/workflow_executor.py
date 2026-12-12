@@ -236,12 +236,17 @@ def new_thread_id() -> str:
 
 
 @asynccontextmanager
-async def _hold(thread_id: str) -> AsyncIterator[thread_lock.Hold]:
+async def _hold(thread_id: str, run_id: str | None = None) -> AsyncIterator[thread_lock.Hold]:
     """The thread for one run. A question of a run that is cut off gets its approval first.
 
-    A question that the agent itself can no longer use an answer to is ended.
+    A question that the agent itself can no longer use an answer to is ended, and
+    so is every question of a run that the user stopped.
     """
+    from app.features.workflow import stop
+
     async with thread_lock.hold(thread_id, settle=lambda: _ensure_reviewer_asked(thread_id)) as held:
+        held.run_id = run_id or held.run_id
+        held.at_end = lambda: stop.end_if_stopped(thread_id)
         try:
             yield held
         except ApprovedToolGoneError:
@@ -250,13 +255,13 @@ async def _hold(thread_id: str) -> AsyncIterator[thread_lock.Hold]:
 
 
 @asynccontextmanager
-async def _typed_turn(thread_id: str) -> AsyncIterator[thread_lock.Hold]:
+async def _typed_turn(thread_id: str, run_id: str | None = None) -> AsyncIterator[thread_lock.Hold]:
     """One message from a person: allowed on this thread, and the only one at work there.
 
     Raises a ``ConversationRefusedError`` before anything has changed.
     """
     await pause_gate.ensure_typed_allowed(thread_id)
-    async with _hold(thread_id) as held:
+    async with _hold(thread_id, run_id) as held:
         yield held
 
 
@@ -292,7 +297,7 @@ async def execute_workflow(
     run ended or that it asked: all that a retry of the job needs to know.
     """
     thread_id = thread_id or new_thread_id()
-    async with _typed_turn(thread_id):
+    async with _typed_turn(thread_id, run_id):
         return await _execute_workflow(
             workflow_id, message, thread_id, attachments, requester_user_id, run_id,
         )
@@ -595,23 +600,29 @@ async def _execute_workflow_stream(
 
 
 async def terminate_workflow(thread_id: str) -> dict[str, Any]:
-    """Cancel an in-progress workflow run for the given thread."""
-    task = _active_run_tasks.pop(thread_id, None)
-    if task is None:
-        return {"terminated": False, "thread_id": thread_id, "message": "No active run"}
-    if task.done():
-        return {"terminated": False, "thread_id": thread_id, "message": "Already finished"}
-    task.cancel()
+    """Stop the run on the given thread, at work or waiting for an answer, which then counts no more."""
+    from app.features.workflow import stop
+
+    waits, owner = False, None
     try:
-        await task
-    except asyncio.CancelledError:
-        pass
-    await activity_manager.log_event(
-        thread_id=thread_id,
-        source="workflow",
-        event_type="workflow_terminated",
-        finished_at=datetime.now(UTC),
-    )
+        owner = await stop.flag_thread(thread_id)  # first, so a run that is cancelled ends its question
+        waits = await pause_gate.waits(thread_id)
+    except Exception as exc:
+        logger.error("Thread not flagged as stopped: thread=%s error=%s", thread_id, type(exc).__name__)
+    task = _active_run_tasks.pop(thread_id, None)
+    if task and not task.done():
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        await stop.record_stop(thread_id)
+    elif not owner:
+        return {"terminated": False, "thread_id": thread_id, "message": "No active run"}
+    elif (outcome := await stop.stop_thread(thread_id)) is stop.Outcome.NOT_YET:
+        return {"terminated": True, "thread_id": thread_id, "message": "Cancellation requested"}
+    elif outcome is stop.Outcome.NOT_ITS_THREAD or not waits:
+        return {"terminated": False, "thread_id": thread_id, "message": "Already finished"}
     logger.info("Workflow terminated: thread_id=%s", thread_id)
     return {"terminated": True, "thread_id": thread_id, "message": "Terminated"}
 
@@ -2010,7 +2021,7 @@ async def execute_workflow_to_stream(
     thread_id = thread_id or new_thread_id()
 
     async def run() -> dict[str, Any]:
-        async with _typed_turn(thread_id):
+        async with _typed_turn(thread_id, run_id):
             return await _execute_workflow_to_stream(
                 run_id, workflow_id, message, thread_id, attachments, requester_user_id,
             )
@@ -2021,7 +2032,8 @@ async def execute_workflow_to_stream(
 async def _until_stopped(
     run_id: str, thread_id: str, run: Coroutine[Any, Any, dict[str, Any]],
 ) -> dict[str, Any]:
-    """The result of ``run``, which the user can stop."""
+    """The result of ``run``, which the user can stop. What it waits for is ended then."""
+    from app.features.workflow import stop
     from app.features.workflow.run_event_stream import (
         publish_event,
         run_until_stopped,
@@ -2032,7 +2044,7 @@ async def _until_stopped(
     try:
         return await run_until_stopped(run_id, run)
     except RunStoppedError:
-        # A question that was already asked stays, and the app was told about it.
+        await stop.stop_run(run_id)
         status = await terminal_status(run_id)
         if status is None:
             status = "terminated"
@@ -2120,7 +2132,7 @@ async def resume_workflow_to_stream(
     ``ApprovalOutOfDateError`` is raised, and nothing runs, when that has ended.
     Without it the answer was typed, and counts as in ``resume_workflow``.
     """
-    turn = _hold(thread_id) if approval_id else _typed_turn(thread_id)
+    turn = _hold(thread_id, run_id) if approval_id else _typed_turn(thread_id, run_id)
 
     async def run() -> dict[str, Any]:
         async with turn:
@@ -2162,7 +2174,7 @@ async def _resume_workflow_to_stream(
         answer = await pause_gate.typed_resume(compiled, config, resume_value)
     await mark_begun(run_id, thread_id, started_at)  # only for its time: an approval knows if it was used
     if approval_id:
-        await approval_resume.mark_started(approval_id)
+        await approval_resume.begin(approval_id, thread_id)
 
     await publish_event(run_id, {"type": "thread_id", "thread_id": thread_id})
 
@@ -2210,9 +2222,12 @@ async def ask_reviewer_again(approval_id: str, *, agent_not_loaded: bool = False
 
 async def _ask_again(approval: dict[str, Any], agent_not_loaded: bool = False) -> None:
     from app.features.approvals import approval_resume
+    from app.features.workflow import stop
 
     pause = await pause_gate.find_waiting_pause(approval["thread_id"], approval["interrupt_data"])
-    if pause is None or pause.answered:
+    if pause is None or pause.answered or await stop.end_if_stopped(
+        approval["thread_id"], approval_resume.run_id_of(approval),
+    ):
         return
     target_type = approval_resume.target_of(approval)
     if not await _is_wanted(target_type, approval["workflow_id"], approval["thread_id"]):
@@ -2289,12 +2304,14 @@ async def _ensure_reviewer_asked(thread_id: str) -> bool:
 
     Only for the holder of the thread: a run at work may be about to store the
     approval, or to use the answer. Nothing happens while an approval is open.
-    Returns True when nobody can be asked, so the question was ended.
+    Returns True when nobody can be asked, so the question was ended. That of a
+    run that the user stopped is ended too.
     """
     from app.features.approvals import approval_resume
+    from app.features.workflow import stop
 
     paused = await pause_gate.reviewer_question(thread_id)
-    if paused is None:
+    if paused is None or await stop.end_if_stopped(thread_id):
         return False
     state = paused.state
     target_type, target_id = _who_asks(state)
@@ -2330,11 +2347,15 @@ _ENDS = {"workflow_completed", "workflow_terminated"}
 _OPEN_ENDS = {"workflow_error", "workflow_interrupted"}
 
 
+class RecordsUnreadableError(Exception):
+    """The activity log cannot say what happened on a thread. Nothing was changed: try again."""
+
+
 async def _recorded_since(thread_id: str, since: datetime) -> set[str]:
     """What the thread has on record since the run that began then: other runs, and ends, also its own.
 
     Compared by ``started_at``, which the app writes: the records of one run share it.
-    Empty when they cannot be read.
+    ``RecordsUnreadableError`` when they cannot be read, which says nothing about what happened.
     """
     try:
         events = await logger_activity_dal.list_activities(
@@ -2342,7 +2363,7 @@ async def _recorded_since(thread_id: str, since: datetime) -> set[str]:
         )
     except Exception as exc:
         logger.error("Records of a thread not read: thread=%s error=%s", thread_id, type(exc).__name__)
-        return set()
+        raise RecordsUnreadableError() from exc
     found = set()
     for event in events:
         at = datetime.fromisoformat(event.get("started_at") or event["created_at"])
@@ -2378,11 +2399,12 @@ async def end_of_cut_off_run(thread_id: str, since: datetime | None, stopped: bo
 
 async def record_interrupted_resume(
     run_id: str, workflow_id: str, thread_id: str, message: str, target_type: str = "workflow",
-    event_type: str | None = "workflow_error",
+    event_type: str | None = "workflow_error", stopped: bool = False,
 ) -> None:
     """Record a run or resume that was cut off, as a failed one is recorded.
 
     ``event_type`` is what the activity log gets; with None only the run's stream is told.
+    With ``stopped`` the stream says that the user stopped it, not ``message``.
     """
     from app.features.workflow.run_event_stream import publish_event
 
@@ -2402,7 +2424,7 @@ async def record_interrupted_resume(
             event_type=event_type,
             finished_at=datetime.now(UTC),
         )
-    if event_type == "workflow_terminated":
+    if stopped:
         await publish_event(run_id, {"type": "terminated", "thread_id": thread_id})
     else:
         await publish_event(run_id, {"type": "error", "message": message})
@@ -2428,6 +2450,7 @@ async def _run_graph_to_stream(
     cancelled run tells the app only about a question it had already asked: the
     caller knows whether the user stopped it or the worker will try it again.
     """
+    from app.features.workflow import stop
     from app.features.workflow.run_event_stream import (
         publish_event,
         set_run_ttl,
@@ -2443,6 +2466,8 @@ async def _run_graph_to_stream(
     wf_meta_name = str(config.get("metadata", {}).get("workflow_name", ""))
 
     async def tell_question(interrupt: dict[str, Any]) -> dict[str, Any]:
+        if await was_stopped(run_id):
+            raise RunStoppedError()
         await activity_manager.log_event(
             workflow_id=wf_meta_id,
             workflow_name=wf_meta_name,
@@ -2453,6 +2478,8 @@ async def _run_graph_to_stream(
             finished_at=datetime.now(UTC),
         )
         await held.release()
+        if await was_stopped(run_id):  # then the question has been ended with the release
+            raise RunStoppedError()
         await publish_event(run_id, {
             "type": "interrupt",
             "thread_id": thread_id,
@@ -2572,18 +2599,26 @@ async def _run_graph_to_stream(
 
     except asyncio.CancelledError:
         question = await held.finish(lambda: _question_left(compiled, config, thread_id))
-        if question:
+        stopped = await was_stopped(run_id)
+        if question and not stopped:
             await tell_question(question)
+        elif stopped:
+            await stop.record_stop(
+                thread_id, workflow_id=wf_meta_id, workflow_name=wf_meta_name, started_at=started_at,
+            )
         else:
             await activity_manager.log_event(
                 workflow_id=wf_meta_id,
                 workflow_name=wf_meta_name,
                 thread_id=thread_id,
                 source="workflow",
-                event_type="workflow_terminated" if await was_stopped(run_id) else "workflow_error",
+                event_type="workflow_error",
                 started_at=started_at,
                 finished_at=datetime.now(UTC),
             )
+        raise
+
+    except RunStoppedError:  # it had asked: the release ends the question and records the stop
         raise
 
     except UnknownInterruptError:
