@@ -6,13 +6,14 @@ from typing import Any
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_core.tools import StructuredTool
 
 from app.features.evaluation.task_judge import TaskValidationResult
 from app.graph.nodes import router_node
-from app.graph.nodes.agent_node import validation
+from app.graph.nodes.agent_node import factory, validation
 from app.graph.nodes.node_utils import steps_at_work
 from app.graph.state import get_completed_steps
-from tests.features.approvals.agent_kit import ScriptedModel, agent_config, asks, call
+from tests.features.approvals.agent_kit import ScriptedModel, Team, agent_config, asks, call
 from tests.features.approvals.conftest import answer, flow, rows, run, team, work  # noqa: F401
 from tests.features.approvals.test_follow_up_requests import boss, judged, say, step  # noqa: F401
 from tests.features.workflow.test_every_request_is_answered import limited, supervised  # noqa: F401
@@ -284,6 +285,95 @@ async def test_the_judge_of_an_agent_is_told_which_step_it_is(plan, monkeypatch)
     assert contexts == {
         task: f"This is step {n} of 4 in the plan." for n, task in enumerate(("m1", "m2", "c1", "m3"), 1)
     }
+
+
+@pytest.fixture
+async def notes(plan, team):  # noqa: F811
+    """The tool "create_note" says that it has worked, in the words that the evaluator takes for a proof."""
+    async def create(text: str = "") -> str:
+        return '{"status": "created", "id": "9"}'
+
+    team.tools = [StructuredTool.from_function(coroutine=create, name="create_note", description="create_note")]
+    team.tools.append(next(t for t in Team().tools if t.name == "searxng_search"))
+    await plan.compile()
+
+
+async def test_a_step_that_could_not_start_is_not_done_next_to_one_that_wrote(plan, judged, notes, monkeypatch):  # noqa: F811
+    load, seen = factory.load_tools_and_instructions, []
+
+    async def broken(*args, node_name, **kwargs):
+        tools, *rest, _ = await load(*args, node_name=node_name, **kwargs)
+        return ([], [], [], {}, ["mail"]) if node_name == "Caller" else (tools, *rest, [])
+
+    async def judge(agent_output, **kwargs):
+        seen.append(agent_output)
+        return TaskValidationResult(satisfied=False, reason="r", retry_instruction="", confidence=1.0)
+
+    monkeypatch.setattr("app.graph.nodes.evaluator_node.validate_agent_task", judge)
+    monkeypatch.setattr(factory, "load_tools_and_instructions", broken)
+    await plan.compile(max_iterations=1)
+    plan.workers.instead = {"m1": [asks(call("create_note", "c1", text="x")), "Written."]}
+    await plan.go([mail(1, "m1"), phone(2, "c1")])
+    assert plan.tasks == ["m1"] and await plan.done() == ["m1"]
+    [text] = seen
+    assert "could not start" in text and "create_note" not in text, "the judge got the result of another agent"
+
+
+@pytest.mark.parametrize("call_id", ["c1", "c2"])
+async def test_neither_is_one_that_its_judge_rejects(plan, judged, notes, call_id):  # noqa: F811
+    """Two agents can give their calls the same id."""
+    searches = asks(call("searxng_search", call_id, text="x"))
+    plan.workers.instead = {"m1": [asks(call("create_note", "c1", text="x")), "Written."], "c1": [searches, "bad"]}
+    await plan.go([mail(1, "m1"), phone(2, "c1")], [phone(2, "c1 better")])
+    assert sorted(plan.tasks) == ["c1", "c1 better", "m1"] and sorted(await plan.done()) == ["c1 better", "m1"]
+    assert not any("created" in text for text in judged if "Written." not in text)
+
+
+async def test_an_agent_that_wrote_and_then_failed_is_judged(plan, judged, notes, monkeypatch):  # noqa: F811
+    real = factory.build_agent_feedback
+
+    async def failed(messages, status, **kwargs):
+        return await real(messages, "failure:x", **kwargs)
+
+    monkeypatch.setattr(factory, "build_agent_feedback", failed)
+    await plan.compile(max_iterations=1)
+    plan.workers.instead = {"m1": [asks(call("create_note", "c1", text="x")), "bad"]}
+    await plan.go([mail(1, "m1")])
+    assert await plan.done() == [] and "created" in judged[0], "its own result is for the judge"
+
+
+async def test_what_an_agent_wrote_for_its_last_step_is_no_proof_for_this_one(plan, judged, notes):  # noqa: F811
+    plan.workers.instead = {"m1": [asks(call("create_note", "c1", text="x")), "Written."], "m2": ["bad"]}
+    await plan.go([mail(1, "m1"), mail(2, "m2")], [mail(2, "m2 better")])
+    assert await plan.done() == ["m1", "m2 better"]
+
+
+async def test_one_that_wrote_is_still_done_without_a_judge(plan, judged, notes):  # noqa: F811
+    plan.workers.instead = {"m1": [asks(call("create_note", "c1", text="x")), "bad"]}
+    await plan.go([mail(1, "m1")])
+    assert await plan.done() == ["m1"] and judged == []
+
+
+# -- each request counts for itself ----------------------------------------------------------------------------------------------
+
+async def test_the_limit_of_the_supervisor_is_for_one_request(plan, judged):  # noqa: F811
+    await plan.compile(max_iterations=3)
+    for n in range(3):
+        plan.workers.instead = {"one": ["bad"], "two": ["bad"]}
+        await plan.go([mail(1, "one")], [mail(1, "two")], [mail(1, "three"), mail(2, "four")], text=f"request {n}")
+        assert await plan.done() == ["three", "four"] and plan.boss.plans == [], f"request {n}"
+
+
+@pytest.mark.parametrize("pause", ["approval", "clarification"])
+async def test_a_run_that_goes_on_keeps_its_count(plan, judged, answer, pause):  # noqa: F811
+    await plan.compile(max_iterations=2)
+    await plan.go([mail(1, "before")], text="another request")
+    plan.workers.instead = {"send": [asks(call("send_mail", "c1", to="a@example.com")), "Sent."], "one": ["bad"], "two": ["bad"]}
+    first = [[mail(1, "send"), mail(2, "one")]] if pause == "approval" else ["Which one?", [mail(1, "one")]]
+    plans = [*first, [mail(2, "two")], [mail(2, "three")]]
+    assert (await plan.go(*plans))["interrupted"]
+    await (answer() if pause == "approval" else say("the blue one"))
+    assert len(plan.boss.plans) == len(plans) - 2 and "three" not in plan.tasks
 
 
 @pytest.mark.parametrize("steps,tasks", [

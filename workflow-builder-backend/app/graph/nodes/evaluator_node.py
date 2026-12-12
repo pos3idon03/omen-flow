@@ -184,9 +184,12 @@ async def create_evaluator_node(config: dict[str, Any]) -> Callable:
                 passed_reasons.append("Image-generation output; text evaluation bypassed.")
                 continue
 
-            tool_completion = detect_successful_task_completion(
-                messages, evaluator_tags=frozenset({_EVALUATOR_AGENT_TAG}),
-            )
+            own_results = _own_tool_results(messages, expected_agent)
+            tool_completion = None
+            if agent_fb.get("status") != "failure":
+                tool_completion = detect_successful_task_completion(
+                    own_results, evaluator_tags=frozenset({_EVALUATOR_AGENT_TAG}),
+                )
             if tool_completion:
                 logger.info(
                     "Evaluator: step %d auto-passing — %s",
@@ -198,7 +201,7 @@ async def create_evaluator_node(config: dict[str, Any]) -> Callable:
                 )
                 continue
 
-            tool_results = _extract_recent_tool_results(messages)
+            tool_results = _extract_recent_tool_results(own_results)
             if tool_results:
                 agent_output = (
                     f"{agent_output}\n\n"
@@ -409,6 +412,21 @@ def _extract_last_agent_output(messages: list, agent_name: str) -> str:
                 return extract_text_content(msg.content)
 
     return ""
+
+
+def _own_tool_results(messages: list, agent_name: str) -> list:
+    """The tool results of this agent, and the evaluator's messages between them.
+
+    A result belongs to the agent that spoke last before it. The id of a call does
+    not tell: agents that work at the same time can use the same one.
+    """
+    target, author, own = normalize_node_name(agent_name), "", []
+    for msg in messages:
+        if isinstance(msg, AIMessage):
+            author = (msg.additional_kwargs or {}).get("agent", "")
+        if author == _EVALUATOR_AGENT_TAG or (isinstance(msg, ToolMessage) and normalize_node_name(author) == target):
+            own.append(msg)
+    return own
 
 
 def _feedback_by_normalized_name(

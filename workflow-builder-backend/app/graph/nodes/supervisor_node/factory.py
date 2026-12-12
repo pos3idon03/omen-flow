@@ -16,6 +16,7 @@ from app.graph.nodes.node_utils import (
     build_base_llm,
     normalize_node_name,
     resolve_fallback_llm_rows,
+    task_of,
 )
 from app.graph.state import (
     WorkflowState,
@@ -173,10 +174,12 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
         """End the run here. Only the steps that are done stay in the plan, so that nobody comes back to the supervisor."""
         done = get_completed_steps(state)
         plan = [step for i, step in enumerate(state.get("plan") or []) if i in done]
+        left = [step for i, step in enumerate(state.get("plan") or []) if i not in done]
         pv = get_plan_version(state) + 1
         return {
             "next_nodes": [],
             "plan": plan,
+            "not_carried_out": [task_of(step) for step in left],
             "step_index": len(plan),
             "completed_steps": make_completed_steps(pv, list(range(len(plan)))),
             "active_steps": make_active_steps(pv, []),
@@ -189,15 +192,7 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
         }
 
     async def supervisor_node(state: WorkflowState) -> dict[str, Any]:
-        my_count = state.get("invocations", {}).get(graph_name, 0)
-
-        if state.get("current_turn", 0) == 0 and my_count > 0:
-            logger.info(
-                "Supervisor '%s': new conversation turn detected — resetting "
-                "invocation count from %d to 0",
-                node_name, my_count,
-            )
-            my_count = 0
+        my_count = state.get("invocations", {}).get(graph_name, 0)  # of this request
 
         if my_count >= max_iterations:
             logger.warning(
@@ -280,8 +275,7 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
                 f"above — not just the failed step. You MUST include every step that has "
                 f"not been completed yet, including downstream steps like image creation, "
                 f"email sending, or any other step that depends on the retried step. "
-                f"If you omit downstream steps, they will be permanently skipped and the "
-                f"workflow will be incomplete.\n"
+                f"Do not merge steps; a step you leave out is put back.\n"
                 f"Do NOT re-create steps whose step numbers are already completed "
                 f"({completed_step_nums_str}). "
                 f"Note: the same agent may appear in multiple steps — only skip the "

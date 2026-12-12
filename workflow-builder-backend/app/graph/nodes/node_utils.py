@@ -5,7 +5,7 @@ agent_node, router_node, and final_response_node.
 """
 
 import json
-from typing import Any
+from typing import Any, Iterable
 
 from langchain_core.messages import AIMessage, HumanMessage
 
@@ -42,6 +42,24 @@ def steps_at_work(state: WorkflowState) -> dict[str, int]:
         normalize_node_name(plan[i].get("agent_name", "")): i
         for i in sorted(get_active_steps(state)) if i not in done and i < len(plan)
     }
+
+
+def task_of(step: dict[str, Any]) -> str:
+    return step.get("task") or step.get("agent_name", "")
+
+
+def open_tasks(state: WorkflowState, waiting: Iterable[str]) -> list[str]:
+    """The tasks of the plan that are not carried out when the graph is cut off before the nodes in ``waiting``.
+
+    A step that has run and only waits for its check is none, unless its agent reports
+    a failure: who is told that it did not run asks for it again.
+    """
+    plan, done, feedback = state.get("plan") or [], get_completed_steps(state), state.get("agent_feedback") or {}
+    ran = {
+        i for agent, i in steps_at_work(state).items()
+        if agent not in waiting and (feedback.get(agent) or {}).get("status") != "failure"
+    }
+    return [task_of(step) for i, step in enumerate(plan) if i not in done | ran]
 
 
 def handoff_of(feedback: Any) -> str:

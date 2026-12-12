@@ -10,6 +10,7 @@ from typing import Any, AsyncIterator, Coroutine
 
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.errors import GraphRecursionError, UnknownInterruptError
+from langgraph.types import Overwrite
 
 from app.dal import agent_dal, approval_dal, logger_activity_dal, workflow_dal
 from app.features.observability import activity_manager
@@ -24,6 +25,7 @@ from app.features.workflow.agent_text import (
     REQUEST,
     WRITTEN,
     last_request,
+    not_carried_out,
     plain,
     reply_in,
     written,
@@ -39,6 +41,7 @@ from app.features.workflow.run_event_stream import (
 from app.features.workflow.soul_rag import retrieve_soul_context
 from app.features.workflow.workflow_compiler import compile_workflow
 from app.graph.nodes.agent_node.documents import cleanup_document_resources
+from app.graph.nodes.node_utils import open_tasks
 from app.utils.errors import (
     AgentNotLoadedError,
     ApprovalOutOfDateError,
@@ -836,11 +839,11 @@ def _build_initial_query(
     human_msg = _build_human_message(message, attachments)
     human_msg.additional_kwargs.update({REQUEST: True} if request is None else written(request, attachments))
     soul_context = soul_context or {}
-    return {
+    query = {
         "messages": [human_msg],
         "query_parts": {},
         "max_iterations": state_config.get("max_iterations", 20),
-        "invocations": {},
+        "invocations": Overwrite({}),  # each request counts for itself
         "actions": [],
         "current_turn": 0,
         "thread_id": thread_id,
@@ -858,8 +861,12 @@ def _build_initial_query(
         "step_index": 0,
         "evaluation_status": "",
         "replan_context": "",
-        "agent_feedback": {},
+        "not_carried_out": [],
+        "agent_feedback": Overwrite({}),
     }
+    if request is not None:
+        del query["agent_feedback"]  # what the agents have found in the first files belongs to this request
+    return query
 
 
 def _build_human_message(
@@ -1086,7 +1093,7 @@ def _build_trigger_query(
         "messages": [human_msg],
         "query_parts": {},
         "max_iterations": state_config.get("max_iterations", 20),
-        "invocations": {},
+        "invocations": Overwrite({}),  # each request counts for itself
         "actions": [],
         "current_turn": 0,
         "thread_id": thread_id,
@@ -1106,7 +1113,8 @@ def _build_trigger_query(
         "step_index": 0,
         "evaluation_status": "",
         "replan_context": "",
-        "agent_feedback": {},
+        "not_carried_out": [],
+        "agent_feedback": Overwrite({}),
     }
 
 
@@ -1512,6 +1520,7 @@ async def _stream_graph(
                 **interrupt,
             })
         else:
+            node_outputs.extend(await _left_open(compiled, config, node_outputs))
             final_response = _extract_final_response(node_outputs)
             path_taken = [n["node"] for n in node_outputs if n.get("node")]
             await activity_manager.log_event(
@@ -1772,6 +1781,21 @@ _CUT_OFF = {
 }
 
 
+async def _left_open(compiled: Any, config: dict[str, Any], node_outputs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The last output of a run that is over with open steps in its plan: which. Nothing when there are none."""
+    if not _has_checkpointer(compiled):
+        return []
+    try:
+        state = await compiled.aget_state(config)
+    except Exception as exc:
+        logger.error("Open steps not read: error=%s", type(exc).__name__)
+        return []
+    tasks = list(state.values.get("not_carried_out") or [])
+    if _CUT_OFF in node_outputs:
+        tasks += open_tasks(state.values, state.next)
+    return [{"not_carried_out": tasks}] if tasks else []
+
+
 def _end_of(node_outputs: list[dict[str, Any]]) -> dict[str, str]:
     """What to record for a run that ended and asks nothing: one that was cut off has not finished."""
     if _CUT_OFF in node_outputs:
@@ -1844,6 +1868,8 @@ async def _run_graph(
             raise WorkflowExecutionError(text_for_people(e))
 
     interrupt = await _check_interrupt(compiled, config)
+    if not interrupt:
+        node_outputs.extend(await _left_open(compiled, config, node_outputs))
     return node_outputs, steps, interrupt
 
 
@@ -2677,6 +2703,7 @@ async def _run_graph_to_stream(
         if interrupt:
             return await tell_question(interrupt)
         else:
+            node_outputs.extend(await _left_open(compiled, config, node_outputs))
             final_response = _extract_final_response(node_outputs)
             path_taken = [n["node"] for n in node_outputs if n.get("node")]
             await activity_manager.log_event(
@@ -2763,13 +2790,16 @@ async def _run_graph_to_stream(
 
 
 def extract_agent_response(node_outputs: list[dict[str, Any]]) -> str:
-    """The last response of an agent, without the app's notes: what a channel may get. Empty when there is none."""
+    """The last response of an agent, without the app's notes: what a channel may get. Empty when there is none.
+
+    Like ``_extract_final_response`` it ends with the open steps of the plan.
+    """
     for output in reversed(node_outputs):
         if output.get("node", "").startswith(("_seq_eval_", "_eval_")):
             continue
         if response := plain(output.get("agent_response", output.get("response", ""))):
-            return response
-    return ""
+            return _with_note(response, _open_steps_in(node_outputs))
+    return _open_steps_in(node_outputs)
 
 
 def _extract_final_response(node_outputs: list[dict[str, Any]]) -> str:
@@ -2778,8 +2808,12 @@ def _extract_final_response(node_outputs: list[dict[str, Any]]) -> str:
             text = extract_text_content(output["response"])
             text = text.strip().strip("\u200b").strip()
             if text:
-                return text
-    return NO_RESPONSE
+                return _with_note(text, _open_steps_in(node_outputs))
+    return _with_note(NO_RESPONSE, _open_steps_in(node_outputs))
+
+
+def _open_steps_in(node_outputs: list[dict[str, Any]]) -> str:
+    return not_carried_out([task for output in node_outputs for task in output.get("not_carried_out", ())])
 
 
 def _sse_event(data: dict[str, Any]) -> str:

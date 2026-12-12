@@ -183,6 +183,7 @@ class WorkflowState(TypedDict):
     generated_files: Annotated[List[dict[str, Any]], operator.add]
 
     plan: NotRequired[List[dict[str, Any]]]
+    not_carried_out: NotRequired[List[str]]  # the open tasks of a plan that the supervisor has given up
     step_index: NotRequired[int]
     completed_steps: NotRequired[Annotated[VersionedIntList, _versioned_int_list_reducer]]
     active_steps: NotRequired[VersionedIntList]  # those of the last round alone, see steps_at_work

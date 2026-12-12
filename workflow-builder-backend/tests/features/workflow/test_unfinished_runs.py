@@ -372,7 +372,7 @@ async def test_a_replanning_answer_that_cannot_be_used(
     boss.plans = [["one"], *answers]
     team.says("bad", "good")
     [text] = await from_slack()
-    assert (text == told[0]) if told == [NOT_PLANNED] else text != NOT_PLANNED
+    assert (text == f"{NOT_PLANNED}\n\nNot carried out: one") if told == [NOT_PLANNED] else NOT_PLANNED not in text
     assert len(asked) == 3 and len(team.model.seen) == ran
 
 

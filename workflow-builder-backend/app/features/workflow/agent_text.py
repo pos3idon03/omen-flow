@@ -24,6 +24,7 @@ CLOSING = "closing"  # the "node_type" of a text that ends the run: nobody sums 
 NO_RESPONSE = "No response generated"
 NOTHING_TO_SHOW = "There is no text to show."
 AT_LIMIT = "Your request could not be finished: it reached its step limit."
+_TASK_LENGTH = 150  # of each open step in the reply
 _LIMIT = "limit"  # on the note of a node that may not work any more
 _RETRIEVED = "retrieved"  # on the message with retrieved content: the lengths of the lines before and after it
 WRITTEN = "written"  # on a message that holds more than what the person wrote (files, a channel's line around it): that alone
@@ -73,6 +74,13 @@ def reply_in(messages: list[Any]) -> str:
         return text
     at_limit = any(isinstance(m, AIMessage) and m.additional_kwargs.get(_LIMIT) for m in messages)
     return AT_LIMIT if at_limit else ""
+
+
+def not_carried_out(tasks: list[str]) -> str:
+    """The line that tells a person which steps are still open: plain text, as whoever sends it escapes the whole reply."""
+    texts = [" ".join(task.split()) for task in tasks]
+    texts = [t if len(t) <= _TASK_LENGTH else f"{t[:_TASK_LENGTH - 3]}..." for t in texts]
+    return f"Not carried out: {'; '.join(texts)}" if texts else ""
 
 
 # Retrieved content goes to the agents as a message of the user, with a line of the app before and after it.

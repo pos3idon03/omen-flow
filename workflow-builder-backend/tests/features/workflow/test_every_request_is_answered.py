@@ -172,7 +172,7 @@ async def test_a_supervisor_that_cannot_plan_ends_the_run(
     if before:
         assert told == before
         await type_in_slack("the blue one")
-    assert await said() == [*before, NOT_PLANNED]
+    assert await said() == [*before, NOT_PLANNED + ("\n\nNot carried out: one" if when == "replanning" else "")]
     assert len(asked) == (when != "first") + calls
 
 
