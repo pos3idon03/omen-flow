@@ -40,29 +40,6 @@ async def enqueue_workflow_trigger(
     return {"job_id": job.job_id, "channel_id": channel_id}
 
 
-async def enqueue_legacy_trigger(
-    workflow_id: str,
-    service: str,
-    event_payload: dict[str, Any],
-    *,
-    attachments: list[dict[str, Any]] | None = None,
-) -> dict[str, Any]:
-    """Enqueue a legacy per-workflow trigger job."""
-    if await backpressure.is_overloaded():
-        raise BackpressureError()
-
-    pool = redis_manager.arq_pool
-    job = await pool.enqueue_job(
-        "run_legacy_trigger",
-        workflow_id,
-        service,
-        event_payload,
-        attachments,
-    )
-    logger.info("Enqueued legacy trigger: job=%s workflow=%s service=%s", job.job_id, workflow_id, service)
-    return {"job_id": job.job_id, "workflow_id": workflow_id}
-
-
 async def enqueue_user_workflow(
     run_id: str,
     workflow_id: str,

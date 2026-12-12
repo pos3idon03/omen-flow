@@ -57,7 +57,7 @@ def format_generated_files_as_data(
     pairs suitable for injection as ``agent_data``.
 
     Produces keys like ``attachment_1_storage_path``, ``attachment_1_filename``
-    so a downstream agent (e.g. Gmail sender) receives concrete Supabase
+    so a downstream agent (e.g. a file sender) receives concrete Supabase
     paths.  Used by both plan-router dependency injection and sequential
     chain forwarding.
     """

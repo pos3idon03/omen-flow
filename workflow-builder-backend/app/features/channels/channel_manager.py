@@ -75,10 +75,7 @@ async def list_channels() -> list[dict[str, Any]]:
     return await trigger_channel_dal.list_channels()
 
 
-async def activate_channel(
-    channel_id: str,
-    user_id: str | None = None,
-) -> dict[str, Any]:
+async def activate_channel(channel_id: str) -> dict[str, Any]:
     """Register the external webhook/watch and mark channel as active."""
     channel = await trigger_channel_dal.get_channel(channel_id)
     if not channel:
@@ -90,10 +87,8 @@ async def activate_channel(
     channel_type = channel["channel_type"]
     config = channel.get("config", {})
 
-    effective_user_id = user_id or channel.get("user_id")
-
     event_key, watch_resource, expiration = await _register_watch(
-        channel_type, channel_id, config, user_id=effective_user_id,
+        channel_type, channel_id, config,
     )
 
     update_data: dict[str, Any] = {
@@ -138,9 +133,8 @@ async def renew_expiring_channel_watches() -> int:
         try:
             channel_type = channel["channel_type"]
             config = channel.get("config", {})
-            user_id = channel.get("user_id")
             event_key, watch_resource, expiration = await _register_watch(
-                channel_type, channel["id"], config, user_id=user_id,
+                channel_type, channel["id"], config,
             )
             await trigger_channel_dal.update_channel(channel["id"], {
                 "event_key": event_key,
@@ -163,12 +157,12 @@ async def _register_watch(
     channel_type: str,
     channel_id: str,
     config: dict[str, Any],
-    user_id: str | None = None,
 ) -> tuple[str, str, datetime | None]:
     if channel_type == "telegram":
         return await _register_telegram_webhook(channel_id, config)
-    else:
-        raise TriggerActivationError(f"Unsupported channel type: {channel_type}")
+    raise TriggerActivationError(
+        f"channel type '{channel_type}' cannot be activated; only telegram is supported"
+    )
 
 
 async def _unregister_watch(

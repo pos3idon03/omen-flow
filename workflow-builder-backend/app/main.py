@@ -22,12 +22,12 @@ WATCH_RENEWAL_INTERVAL_SECONDS = 6 * 60 * 60  # 6 hours
 
 
 async def _watch_renewal_loop() -> None:
-    """Periodically renew expiring trigger watches."""
-    from app.features.channels.trigger_manager import renew_expiring_watches
+    """Periodically renew expiring channel watches."""
+    from app.features.channels.channel_manager import renew_expiring_channel_watches
     while True:
         await asyncio.sleep(WATCH_RENEWAL_INTERVAL_SECONDS)
         try:
-            renewed = await renew_expiring_watches()
+            renewed = await renew_expiring_channel_watches()
             if renewed:
                 logger.info("Watch renewal cycle: %d renewed", renewed)
         except Exception as exc:

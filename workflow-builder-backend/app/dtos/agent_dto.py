@@ -22,7 +22,7 @@ class CreateAgentRequest(BaseModel):
     description: str = Field(
         "",
         description="Short summary of what the agent does",
-        examples=["Drafts and summarises emails using Gmail tools"],
+        examples=["Researches a topic on the web and summarises the findings"],
     )
     config: dict[str, Any] = Field(
         default_factory=dict,

@@ -126,18 +126,6 @@ class MockTool(BaseTool):
         return self._run(*args, **kwargs)
 
 
-def create_mock_tools_for_source(source_tool: str) -> list[MockTool]:
-    """Create a single umbrella mock tool standing in for a whole source_tool."""
-    return [
-        MockTool(
-            name=source_tool,
-            description=f"[DRY RUN] {source_tool}",
-            source_tool=source_tool,
-            original_name=source_tool,
-        )
-    ]
-
-
 def create_mock_tool(original_tool: Any, source_tool: str) -> MockTool:
     """Create a mock version of an existing tool, preserving its name and description."""
     name = getattr(original_tool, "name", "unknown_tool")

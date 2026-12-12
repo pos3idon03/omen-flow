@@ -80,9 +80,7 @@ async def activate_trigger(
                     )
                 except Exception:
                     logger.warning("Could not backfill LLM config for channel %s", existing["id"])
-            result = await channel_manager.activate_channel(
-                existing["id"], user_id=user_id,
-            )
+            result = await channel_manager.activate_channel(existing["id"])
             return ActivateUserTriggerResponse(
                 channel_id=result["id"],
                 service=service,
@@ -116,9 +114,7 @@ async def activate_trigger(
         }
 
         channel = await channel_manager.create_channel(channel_data)
-        result = await channel_manager.activate_channel(
-            channel["id"], user_id=user_id,
-        )
+        result = await channel_manager.activate_channel(channel["id"])
 
         return ActivateUserTriggerResponse(
             channel_id=result["id"],

@@ -62,11 +62,8 @@ class ToolType(str, Enum):
 
 class TriggerService(str, Enum):
     CHAT = "chat"
-    GMAIL = "gmail"
-    OUTLOOK = "outlook"
     TELEGRAM = "telegram"
-    WHATSAPP = "whatsapp"
-    GOOGLE_CALENDAR = "google_calendar"
+    SLACK = "slack"
 
 
 class ApprovalMode(str, Enum):

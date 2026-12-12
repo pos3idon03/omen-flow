@@ -84,30 +84,6 @@ async def run_routed_trigger(
         return {"status": "error", "detail": str(exc)}
 
 
-async def run_legacy_trigger(
-    ctx: dict,
-    workflow_id: str,
-    service: str,
-    event_payload: dict[str, Any],
-    attachments: list[dict[str, Any]] | None = None,
-    user_id: str | None = None,
-) -> dict[str, Any]:
-    """Execute a trigger via the legacy per-workflow path."""
-    from app.features.workflow import workflow_executor
-
-    try:
-        result = await workflow_executor.execute_from_trigger(
-            workflow_id, service, event_payload,
-            attachments=attachments,
-            requester_user_id=user_id,
-        )
-        logger.info("Legacy trigger complete: workflow=%s service=%s", workflow_id, service)
-        return result
-    except Exception as exc:
-        logger.error("Legacy trigger failed: workflow=%s service=%s error=%s", workflow_id, service, exc)
-        return {"status": "error", "detail": str(exc)}
-
-
 async def run_scheduled_workflow(
     ctx: dict,
     workflow_id: str,
@@ -447,7 +423,6 @@ _DEEP_AGENT_TIMEOUT = int(os.environ.get("DEEP_AGENT_JOB_TIMEOUT", "1800"))  # 3
 class WorkerSettings:
     functions = [
         func(run_routed_trigger, timeout=_WORKFLOW_TIMEOUT),
-        func(run_legacy_trigger, timeout=_WORKFLOW_TIMEOUT),
         func(run_scheduled_workflow, timeout=_WORKFLOW_TIMEOUT),
         func(run_user_workflow, timeout=_WORKFLOW_TIMEOUT),
         func(run_user_resume, timeout=_WORKFLOW_TIMEOUT),

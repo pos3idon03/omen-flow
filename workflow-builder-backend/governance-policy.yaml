@@ -22,10 +22,10 @@ rules:
 
   # --- Write-heavy SaaS tools need explicit grant ---
   # Uncomment and customise as you tighten policies:
-  # - tools: ["gmail_send_email", "outlook_send_email"]
+  # - tools: ["custom_send_message"]
   #   action: deny
-  #   requires_capabilities: ["tool:email_send"]
-  #   reason: "Email sending requires explicit grant"
+  #   requires_capabilities: ["tool:message_send"]
+  #   reason: "Sending messages requires explicit grant"
 
   # --- Example: restrict all tools for a specific agent ---
   # - agents: ["workflow_id::node_id::untrusted_agent"]

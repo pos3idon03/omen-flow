@@ -206,7 +206,7 @@ async def create_human_node(config: dict[str, Any]) -> Callable:
     If ``notification_channel`` is ``"trigger"``, the node resolves the
     actual channel dynamically from ``state["trigger_context"]`` at
     interrupt time, routing the notification back to the originating
-    channel (Telegram, Gmail, etc.).  Falls back to ``"chat"`` when no
+    channel (Telegram, Slack).  Falls back to ``"chat"`` when no
     trigger context is available (e.g. chat-initiated workflows).
     """
     node_name = config.get("node_name", "human")

@@ -82,7 +82,7 @@ from .output_validator import MAX_VALIDATION_RETRIES, validate_output
 from .solo_loop import FALLBACK_MESSAGE, MAX_TOOL_ROUNDS, _MAX_CONSECUTIVE_LLM_FAILURES, run_solo
 from .templates import build_template_context
 from .tool_execution import build_guard_lookup, execute_tool_calls
-from .triggers import build_trigger_reply_instructions, detect_comm_tool_types, has_explicit_recipients
+from .triggers import build_trigger_reply_instructions, has_explicit_recipients
 from .validation import build_agent_feedback, validate_and_retry
 
 logger = get_logger(__name__)
@@ -395,8 +395,6 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
             if config_directives:
                 system_prompt = f"{system_prompt.rstrip()}\n\n{config_directives}" if system_prompt else config_directives
 
-    comm_tool_types = detect_comm_tool_types(set(tool_map.keys()))
-
     library_tool_names = get_library_tool_names(library_tools)
     bound_tool_names = set(tool_map.keys()) | {
         getattr(t, "name", "")
@@ -520,10 +518,8 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                 )
 
         trigger_ctx = state.get("trigger_context")
-        if trigger_ctx and comm_tool_types:
-            sender_instr = build_trigger_reply_instructions(
-                trigger_ctx, comm_tool_types,
-            )
+        if trigger_ctx:
+            sender_instr = build_trigger_reply_instructions(trigger_ctx)
             if sender_instr:
                 effective_prompt = (
                     f"{effective_prompt}\n\n{sender_instr}"

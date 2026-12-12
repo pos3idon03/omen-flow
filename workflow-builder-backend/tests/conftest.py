@@ -45,3 +45,19 @@ async def client():
             yield c
     finally:
         app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def telegram_channel(fake_db: FakeDB) -> dict:
+    """An active shared Telegram channel whose webhook secret is ``secret1``."""
+    row = {
+        "id": "chan-tg-1",
+        "channel_type": "telegram",
+        "name": "Telegram",
+        "config": {"bot_token": "123:abc"},
+        "is_active": True,
+        "event_key": "secret1",
+        "user_id": None,
+    }
+    fake_db.seed("trigger_channels", row)
+    return row

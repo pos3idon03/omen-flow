@@ -10,7 +10,7 @@ class UserTriggerStatusItem(BaseModel):
 
     service: str = Field(
         ...,
-        description="Trigger service name: gmail, outlook, telegram, whatsapp, google_calendar",
+        description="Trigger service name, e.g. telegram",
     )
     is_active: bool = Field(
         False,

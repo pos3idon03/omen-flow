@@ -1,4 +1,4 @@
-"""TriggerChannel model: globally configured bots and email accounts."""
+"""TriggerChannel model: globally configured bots."""
 
 import uuid
 from datetime import datetime

@@ -65,15 +65,8 @@ async def _execute_selected(
     channel_meta: dict[str, str] = {
         "_channel_id": str(channel.get("id", "")),
         "_channel_type": channel_type,
-        "_channel_tool_id": str(
-            (channel.get("config") or {}).get("tool_id", "")
-        ),
     }
-    trigger_user_id = (
-        event_payload.get("user_id")
-        or channel.get("user_id")
-        or None
-    )
+    trigger_user_id = channel.get("user_id")
     logger.info(
         "Trigger execution: channel=%s user_id=%s channel_user_id=%s",
         channel_id, trigger_user_id, channel.get("user_id"),

@@ -869,22 +869,6 @@ def _build_resume_value(
 # ---------------------------------------------------------------------------
 
 _TRIGGER_MESSAGE_TEMPLATES: dict[str, str] = {
-    "gmail": (
-        "New Gmail notification received. History ID: {historyId}. "
-        "Use your Gmail tools to read the latest unread email and "
-        "output its full content."
-    ),
-    "gmail_enriched": (
-        "New email received from {from_sender}.\n"
-        "Subject: {subject}\n"
-        "Content: {snippet}\n\n"
-        "Process the request described in this email and produce a complete response."
-    ),
-    "outlook": (
-        "New Outlook notification received. Resource: {resource}. "
-        "Use your Outlook tools to read the latest unread email and "
-        "output its full content."
-    ),
     "telegram": (
         "New Telegram message received in chat {chat_id} from {from_user}. "
         "Message: {text}"
@@ -894,17 +878,6 @@ _TRIGGER_MESSAGE_TEMPLATES: dict[str, str] = {
 
 def _build_trigger_message(service: str, payload: dict[str, Any]) -> str:
     """Construct a human-readable initial message from the trigger event payload."""
-    if service == "gmail" and payload.get("subject"):
-        template = _TRIGGER_MESSAGE_TEMPLATES["gmail_enriched"]
-        try:
-            return template.format_map({
-                "from_sender": payload.get("from", "unknown"),
-                "subject": payload.get("subject", "(no subject)"),
-                "snippet": payload.get("snippet", ""),
-            })
-        except KeyError:
-            pass
-
     template = _TRIGGER_MESSAGE_TEMPLATES.get(service)
     if template is None:
         return f"New {service} event received: {json.dumps(payload)}"
@@ -979,12 +952,12 @@ async def execute_from_trigger(
     """Execute a workflow triggered by an external event.
 
     ``channel_meta`` supplies trigger channel metadata (``_channel_id``,
-    ``_channel_type``, ``_channel_tool_id``) so that human nodes with
+    ``_channel_type``) so that human nodes with
     ``notification_channel="trigger"`` can route interrupts back to the
     originating channel.
 
-    ``requester_user_id`` optionally identifies the user whose OAuth
-    connections should be loaded for tools that require per-user tokens.
+    ``requester_user_id`` optionally identifies the user the run acts for
+    (approvals and memory).
     """
     compiled, manifest = await _get_or_compile(workflow_id)
     thread_id = f"trigger_{uuid.uuid4().hex[:12]}"

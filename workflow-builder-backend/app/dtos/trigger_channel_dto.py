@@ -11,8 +11,8 @@ class CreateChannelRequest(BaseModel):
 
     channel_type: str = Field(
         ...,
-        description="Channel protocol/service type: 'email', 'telegram', 'slack', 'webhook', etc.",
-        examples=["email", "telegram"],
+        description="Channel protocol/service type: 'telegram' or 'slack'",
+        examples=["telegram"],
     )
     name: str = Field(
         ...,
@@ -59,7 +59,7 @@ class ChannelResponse(BaseModel):
     channel_type: str = Field(
         ...,
         description="Channel protocol/service type",
-        examples=["email"],
+        examples=["telegram"],
     )
     name: str = Field(..., description="Channel display name")
     config: dict[str, Any] = Field(
