@@ -22,6 +22,12 @@ class FakeContainer:
     def __init__(self, workspace: Path) -> None:
         self._workspace = workspace
 
+    def stop(self, timeout):
+        pass
+
+    def remove(self, force):
+        pass
+
     def exec_run(self, cmd, workdir, user, demux):
         real = [part.replace("/workspace", str(self._workspace)) for part in cmd]
         done = subprocess.run(real, cwd=self._workspace, capture_output=True, timeout=10)
@@ -35,6 +41,9 @@ class FakeDocker:
         self.containers = SimpleNamespace(
             get=lambda _id: self._container, run=self._run,
         )
+
+    def close(self):
+        pass
 
     def _run(self, **kwargs):
         self.started.append(kwargs)

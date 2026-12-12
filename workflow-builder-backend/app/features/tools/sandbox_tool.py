@@ -25,6 +25,7 @@ logger = get_logger(__name__)
 SANDBOX_SERVICE_URL = os.environ.get(
     "SANDBOX_SERVICE_URL", "http://sandbox-service:8005"
 )
+SANDBOX_API_KEY = os.environ.get("SANDBOX_API_KEY", "").strip()
 
 MAX_EXPORT_SIZE = 50 * 1024 * 1024  # 50 MB
 
@@ -70,6 +71,13 @@ def _sanitize_export_filename(filename: str) -> str:
     return sanitize_for_mcp(filename)
 
 
+def sandbox_client(timeout: float) -> httpx.AsyncClient:
+    """HTTP client for the sandbox service, which refuses calls without the key."""
+    return httpx.AsyncClient(
+        timeout=timeout, headers={"x-sandbox-api-key": SANDBOX_API_KEY},
+    )
+
+
 class SandboxSession:
     """Manages a lazily-created sandbox session that persists across tool calls.
 
@@ -93,7 +101,7 @@ class SandboxSession:
         async with self._lock:
             if self._session_id:
                 return self._session_id
-            async with httpx.AsyncClient(timeout=30) as client:
+            async with sandbox_client(timeout=30) as client:
                 resp = await client.post(f"{SANDBOX_SERVICE_URL}/sessions")
                 resp.raise_for_status()
                 self._session_id = resp.json()["session_id"]
@@ -106,7 +114,7 @@ class SandboxSession:
         sid = self._session_id
         self._session_id = None
         try:
-            async with httpx.AsyncClient(timeout=15) as client:
+            async with sandbox_client(timeout=15) as client:
                 await client.delete(f"{SANDBOX_SERVICE_URL}/sessions/{sid}")
             logger.info("Destroyed sandbox session: %s", sid)
         except Exception as exc:
@@ -127,7 +135,7 @@ def create_sandbox_tools(
         try:
             sid = await sandbox.ensure_session()
             payload: dict[str, Any] = {"command": command, "timeout": min(timeout, 120)}
-            async with httpx.AsyncClient(timeout=timeout + 10) as client:
+            async with sandbox_client(timeout=timeout + 10) as client:
                 resp = await client.post(
                     f"{SANDBOX_SERVICE_URL}/sessions/{sid}/exec",
                     json=payload,
@@ -159,7 +167,7 @@ def create_sandbox_tools(
         try:
             sid = await sandbox.ensure_session()
             payload = {"path": path, "content": content}
-            async with httpx.AsyncClient(timeout=30) as client:
+            async with sandbox_client(timeout=30) as client:
                 resp = await client.post(
                     f"{SANDBOX_SERVICE_URL}/sessions/{sid}/files/write",
                     json=payload,
@@ -178,7 +186,7 @@ def create_sandbox_tools(
         """Read a file from /workspace in the sandbox container."""
         try:
             sid = await sandbox.ensure_session()
-            async with httpx.AsyncClient(timeout=30) as client:
+            async with sandbox_client(timeout=30) as client:
                 resp = await client.get(
                     f"{SANDBOX_SERVICE_URL}/sessions/{sid}/files/read",
                     params={"path": path},
@@ -200,7 +208,7 @@ def create_sandbox_tools(
         try:
             sid = await sandbox.ensure_session()
 
-            async with httpx.AsyncClient(timeout=60) as client:
+            async with sandbox_client(timeout=60) as client:
                 resp = await client.get(
                     f"{SANDBOX_SERVICE_URL}/sessions/{sid}/files/read-binary",
                     params={"path": path},

@@ -36,6 +36,7 @@ x-backend-env: &backend-env
   ENCRYPTION_KEY: ${ENCRYPTION_KEY:-bG9jYWwtZGV2LW9ubHktZW5jcnlwdGlvbi1rZXktMDA=}
   CHECKPOINT_DB_URI: ${CHECKPOINT_DB_URI:-postgresql://checkpoint:checkpoint@checkpoint-db:5432/checkpoints}
   MCP_INTERNAL_API_KEY: ${MCP_INTERNAL_API_KEY:-}
+  SANDBOX_API_KEY: ${SANDBOX_API_KEY:-omen-dev-sandbox-key}
 
 services:
   # ===========================================================================
@@ -98,6 +99,7 @@ services:
     networks:
       - default
       - mcp-internal
+      - sandbox-internal
     deploy:
       resources:
         limits:
@@ -128,6 +130,7 @@ services:
     networks:
       - default
       - mcp-internal
+      - sandbox-internal
     deploy:
       resources:
         limits:
@@ -526,8 +529,8 @@ services:
     build: ./sandbox-service
     container_name: sandbox-service
     profiles: [sandbox, all]
-    ports:
-      - "8005:8005"
+    expose:
+      - "8005"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./sandbox-service/seccomp-sandbox.json:/app/seccomp-sandbox.json:ro
@@ -543,6 +546,12 @@ services:
       - SECCOMP_PROFILE_PATH=/app/seccomp-sandbox.json
       # Set SANDBOX_RUNTIME=runsc to use gVisor when available
       - SANDBOX_RUNTIME=
+      # Must match the backend's and worker's. Without it every call is refused.
+      - SANDBOX_API_KEY=${SANDBOX_API_KEY:-omen-dev-sandbox-key}
+    # Only the backend and worker share this network. The containers the service
+    # starts stay on SANDBOX_NETWORK and cannot reach it.
+    networks:
+      - sandbox-internal
     deploy:
       resources:
         limits:
@@ -722,6 +731,9 @@ networks:
   default:
     driver: bridge
   mcp-internal:
+    driver: bridge
+    internal: true
+  sandbox-internal:
     driver: bridge
     internal: true
 

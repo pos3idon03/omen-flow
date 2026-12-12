@@ -1,13 +1,17 @@
 """Sandbox service entrypoint."""
 
 import asyncio
+import logging
 from contextlib import asynccontextmanager
 
 import uvicorn
 from fastapi import FastAPI
 
+from app import auth
 from app.routes.sessions import router as sessions_router
 from app.services.container_manager import container_manager
+
+logger = logging.getLogger(__name__)
 
 
 async def _cleanup_loop() -> None:
@@ -24,6 +28,8 @@ async def _cleanup_loop() -> None:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    if not auth.SANDBOX_API_KEY:
+        logger.error("SANDBOX_API_KEY is not set: every request except /health is refused")
     task = asyncio.create_task(_cleanup_loop())
     yield
     task.cancel()
@@ -37,6 +43,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+app.add_middleware(auth.SandboxKeyMiddleware)
 app.include_router(sessions_router)
 
 

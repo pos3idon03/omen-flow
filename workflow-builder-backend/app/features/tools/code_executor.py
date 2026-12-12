@@ -10,10 +10,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from app.features.tools.sandbox_tool import SandboxSession, SANDBOX_SERVICE_URL
+from app.features.tools.sandbox_tool import SANDBOX_SERVICE_URL, SandboxSession, sandbox_client
 from app.utils.logger import get_logger
-
-import httpx
 
 logger = get_logger(__name__)
 
@@ -68,7 +66,7 @@ class CodeExecutor:
         sid = await self._session.ensure_session()
         command = f"pip install --quiet --disable-pip-version-check {pkg_str} 2>&1"
 
-        async with httpx.AsyncClient(timeout=120) as client:
+        async with sandbox_client(timeout=120) as client:
             resp = await client.post(
                 f"{SANDBOX_SERVICE_URL}/sessions/{sid}/exec",
                 json={"command": command, "timeout": 120},
@@ -98,7 +96,7 @@ class CodeExecutor:
 
         sid = await self._session.ensure_session()
 
-        async with httpx.AsyncClient(timeout=timeout + 30) as client:
+        async with sandbox_client(timeout=timeout + 30) as client:
             write_resp = await client.post(
                 f"{SANDBOX_SERVICE_URL}/sessions/{sid}/files/write",
                 json={"path": filename, "content": code},
