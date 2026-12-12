@@ -39,7 +39,7 @@ from app.features.settings.settings_manager import get_system_llm_config
 from app.features.workflow.llm_provider import init_chat_llm_from_db
 from app.features.workflow.prompt_builder import build_date_context
 from app.features.observability import activity_manager
-from app.utils.errors import ConversationRefusedError, QuestionNotReadError, RunStoppedError
+from app.utils.errors import ConversationRefusedError, QuestionNotReadError, RunStoppedError, text_for_people
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -573,8 +573,8 @@ async def stream_plan(
         )
 
     except Exception as exc:
-        logger.error("Deep agent plan generation failed: %s", exc, exc_info=True)
-        yield _sse_event({"type": "error", "content": str(exc)})
+        logger.error("Deep agent plan generation failed: %s", type(exc).__name__)
+        yield _sse_event({"type": "error", "content": text_for_people(exc)})
         await activity_manager.log_event(
             thread_id=thread_id,
             workflow_name=workflow_name,
@@ -1160,13 +1160,13 @@ async def _run_step_to_stream(
         except Exception as exc:
             logger.error(
                 "Deep agent step %d (%s) failed: %s",
-                step_num, agent_name, exc, exc_info=True,
+                step_num, agent_name, type(exc).__name__,
             )
             went_wrong = True
             await publish_event(run_id, {
                 "type": "step_error",
                 "step": step_num,
-                "content": str(exc),
+                "content": STEP_FAILED_MESSAGE,
             })
 
     if question:
@@ -1541,9 +1541,10 @@ async def execute_plan_to_stream(
                         return {"status": "paused", "paused_at_step": step_num}
 
     except Exception as exc:
-        logger.error("Deep agent execute_plan_to_stream failed: %s", exc, exc_info=True)
-        await _record_failed_execution(run_id, conversation_id, user_id, workflow_name, str(exc))
-        return {"status": "error", "detail": str(exc)}
+        logger.error("Deep agent execute_plan_to_stream failed: %s", type(exc).__name__)
+        reason = text_for_people(exc)
+        await _record_failed_execution(run_id, conversation_id, user_id, workflow_name, reason)
+        return {"status": "error", "detail": reason}
 
     total_steps = len(steps)
     executed_count = completed_before + len(step_summaries)

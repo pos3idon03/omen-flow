@@ -209,7 +209,7 @@ def test_an_approved_resume_may_wait_as_long_as_a_run_can_last():
     assert job.max_tries * worker.RESUME_RETRY_SECONDS > job.timeout_s
 
 
-async def test_a_bot_question_stays_open_while_the_run_works(run, fake_db, store, slack_channel, monkeypatch):
+async def test_a_bot_question_stays_open_while_the_run_works(run, fake_db, store, slack_channel, sender_question, monkeypatch):
     from app.features.workflow import routing_agent
 
     sent = []
@@ -219,9 +219,7 @@ async def test_a_bot_question_stays_open_while_the_run_works(run, fake_db, store
         return True
 
     monkeypatch.setattr(routing_agent.channel_replier, "send_channel_message", send)
-    fake_db.seed("pending_interrupts", {
-        "channel_id": "chan-sl-1", "sender_key": "k", "workflow_id": "wf-1", "thread_id": "t-1", "resolved": False,
-    })
+    sender_question(sender_key="k")
     other_process(store)
     result = await routing_agent._try_resume_interrupt(slack_channel, "chan-sl-1", "slack", "k", "yes", {}, {})
     assert sent == [BUSY] and result["status"] == "refused"

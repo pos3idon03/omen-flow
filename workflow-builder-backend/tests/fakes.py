@@ -84,6 +84,24 @@ def _check_uuids(table: str, values: dict[str, Any]) -> None:
                 }) from None
 
 
+# Columns that are NOT NULL, and whether they have a default for a row that leaves them out.
+_NOT_NULL = {
+    "pending_interrupts": {
+        "channel_type": False, "workflow_id": False, "thread_id": False, "sender_key": False,
+        "interrupt_prompt": True, "interrupt_node": True, "event_payload": True, "resolved": True, "created_at": True,
+    },
+}
+
+
+def _check_not_null(table: str, values: dict[str, Any], *, whole_row: bool) -> None:
+    for column, has_default in _NOT_NULL.get(table, {}).items():
+        if values.get(column, "") is None or (whole_row and not has_default and column not in values):
+            raise APIError({
+                "message": f'null value in column "{column}" of relation "{table}" violates not-null constraint',
+                "code": "23502", "hint": None, "details": None,
+            })
+
+
 def _is_match(actual: Any, value: Any) -> bool:
     if value in ("null", None):
         return actual is None
@@ -235,6 +253,7 @@ class FakeQuery:
 
         for item in self._payload if isinstance(self._payload, list) else [self._payload]:
             _check_uuids(self._table, item or {})
+            _check_not_null(self._table, item or {}, whole_row=self._op in ("insert", "upsert"))
 
         if self._op == "insert":
             items = self._payload if isinstance(self._payload, list) else [self._payload]

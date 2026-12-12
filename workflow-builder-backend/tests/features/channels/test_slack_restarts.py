@@ -10,7 +10,7 @@ import pytest
 from app.dal import pending_interrupt_dal, pending_route_selection_dal
 from app.features.channels import channel_replier, event_dedup, slack_client
 from app.features.queue import rate_limiter, worker
-from app.features.workflow import channel_liaison_flow, interrupt_notify, routing_agent
+from app.features.workflow import channel_liaison_flow, interrupt_notify, pause_gate, routing_agent
 from app.graph.nodes import human_node
 from tests.features.channels.test_slack_events import pending_confirm, pending_row, routed, work  # noqa: F401
 
@@ -181,13 +181,8 @@ async def test_a_question_closed_before_the_job_runs_routes_nothing(slack, fake_
 # -- 4. atomic claims -----------------------------------------------------------------------------------------
 
 @pytest.fixture
-def interrupt_row(fake_db, slack_channel) -> dict:
-    row = {
-        "id": "pi-1", "channel_id": slack_channel["id"], "channel_type": "slack", "workflow_id": "wf-1",
-        "thread_id": "t-1", "interrupt_prompt": "Which one?", "sender_key": "C1:1.0:U9", "resolved": False,
-    }
-    fake_db.seed("pending_interrupts", row)
-    return row
+def interrupt_row(sender_question, slack_channel) -> dict:
+    return sender_question(sender_key="C1:1.0:U9")
 
 
 async def test_a_second_reply_during_a_resume_does_not_resume_again(
@@ -423,7 +418,7 @@ async def test_a_human_node_asks_with_its_content_and_the_answer_resumes_the_run
 
     result = {
         "interrupted": True, "interrupt_prompt": asked["prompt"], "interrupt_content": asked["content"],
-        "interrupt_node": asked["node"], "thread_id": "t-9", "notification_channel": asked["notification_channel"],
+        "interrupt_node": asked["node"], "interrupt_id": "p-1", "thread_id": "t-9", "notification_channel": asked["notification_channel"],
     }
     payload = {**PAYLOAD, "thread_ts": "90.1", "ts": "90.1"}
     await interrupt_notify.store_and_notify_trigger_interrupt(
@@ -437,11 +432,15 @@ async def test_a_human_node_asks_with_its_content_and_the_answer_resumes_the_run
 
     resumed = []
 
+    async def open_pauses(thread_id):
+        return [pause_gate.WaitingPause("p-1", {"notification_channel": "chat"}, answered=False)]
+
     async def resume(workflow_id, thread_id, text, *a, **k):
         resumed.append((workflow_id, thread_id, text))
         return {"response": "Sent it"}
 
     monkeypatch.setattr(routing_agent.workflow_executor, "resume_workflow", resume)
+    monkeypatch.setattr(pause_gate, "open_pauses", open_pauses)
     await slack.event(type="message", channel="C1", ts="90.2", thread_ts="90.1", text="looks good")
     job = fake_redis.jobs[0]
     assert job.kwargs["expects_pending"] is True

@@ -16,7 +16,7 @@ from app.features.observability import activity_manager
 from app.features.tracing.tracing_integration import flush_traces
 from app.features.tracing.tracing_projects import get_workflow_project_name, project_scope
 from app.features.workflow import pause_gate, run_origin, thread_lock
-from app.features.workflow.agent_text import is_note, plain
+from app.features.workflow.agent_text import last_agent_text, plain
 from app.features.workflow.attachment_batcher import batch_attachments, resolve_batch_size_from_manifest
 from app.features.workflow.memory_retriever import retrieve_relevant_memories
 from app.features.workflow.run_event_stream import (
@@ -39,6 +39,7 @@ from app.utils.errors import (
     RunStoppedError,
     ThreadBusyError,
     WorkflowExecutionError,
+    text_for_people,
 )
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
@@ -274,33 +275,18 @@ async def _hold(thread_id: str, run_id: str | None = None) -> AsyncIterator[thre
 
 
 @asynccontextmanager
-async def _typed_turn(
-    thread_id: str, run_id: str | None = None, *, from_channel: bool = False,
-) -> AsyncIterator[thread_lock.Hold]:
+async def _typed_turn(thread_id: str, run_id: str | None = None) -> AsyncIterator[thread_lock.Hold]:
     """One message from a person: allowed on this thread, and the only one at work there.
 
     Raises a ``ConversationRefusedError`` before anything has changed. An answer
     whose question was stopped while it was queued is refused, not taken for a new request.
-    ``from_channel``: the channel flow passes it on, and answers it itself.
     """
     await pause_gate.ensure_typed_allowed(thread_id)
     async with _hold(thread_id, run_id) as held:
-        if not from_channel:
-            held.at_end = _then_end_app_turn(thread_id, held.at_end)
         _, asker = await queued_on(run_id) if run_id else (None, None)
         if asker and await is_cancellation_requested(asker):
             raise QuestionStoppedError()
         yield held
-
-
-def _then_end_app_turn(thread_id: str, at_end: thread_lock.Settle) -> thread_lock.Settle:
-    async def end() -> None:
-        try:
-            await at_end()
-        finally:
-            await run_origin.end_app_turn(thread_id)
-
-    return end
 
 
 async def _refusals_as_events(events: AsyncIterator[str]) -> AsyncIterator[str]:
@@ -362,6 +348,7 @@ async def _execute_workflow(
     answer = await pause_gate.typed_answer(compiled, config, _build_resume_value(message, attachments))
     if answer is not None:
         logger.info("Auto-resuming interrupted thread %s", thread_id)
+        await run_origin.hand_over_to_app(thread_id)
         query, batches = answer.query, []  # the answer holds every file
         await activity_manager.log_event(
             workflow_id=workflow_id,
@@ -553,6 +540,7 @@ async def _execute_workflow_stream(
     answer = await pause_gate.typed_answer(compiled, config, _build_resume_value(message, attachments))
     if answer is not None:
         logger.info("Auto-resuming interrupted thread %s (stream)", thread_id)
+        await run_origin.hand_over_to_app(thread_id)
         query, batches = answer.query, []  # the answer holds every file
         start_event = "workflow_resumed"
     else:
@@ -1242,9 +1230,9 @@ async def resume_workflow(
 
     The channel flow says that the answer is ``from_channel``. ``agent_response`` is as in ``execute_from_trigger``.
     """
-    async with _typed_turn(thread_id, from_channel=from_channel):
+    async with _typed_turn(thread_id):
         return await _resume_workflow(
-            workflow_id, thread_id, human_input, attachments, requester_user_id,
+            workflow_id, thread_id, human_input, attachments, requester_user_id, from_channel,
         )
 
 
@@ -1254,6 +1242,7 @@ async def _resume_workflow(
     human_input: str,
     attachments: list[dict[str, Any]] | None,
     requester_user_id: str | None,
+    from_channel: bool,
 ) -> dict[str, Any]:
     compiled, manifest = await _get_or_compile(workflow_id)
     config = _build_run_config(thread_id, manifest, workflow_id)
@@ -1261,6 +1250,8 @@ async def _resume_workflow(
 
     resume_value = _build_resume_value(human_input, attachments)
     answer = await pause_gate.typed_resume(compiled, config, resume_value)
+    if not from_channel:
+        await run_origin.hand_over_to_app(thread_id)
     await activity_manager.log_event(
         workflow_id=workflow_id,
         workflow_name=manifest.get("name", ""),
@@ -1370,6 +1361,7 @@ async def _resume_workflow_stream(
 
     resume_value = _build_resume_value(human_input, attachments)
     answer = await pause_gate.typed_resume(compiled, config, resume_value)
+    await run_origin.hand_over_to_app(thread_id)
     await activity_manager.log_event(
         workflow_id=workflow_id,
         workflow_name=manifest.get("name", ""),
@@ -1656,7 +1648,7 @@ async def _stream_graph(
             except Exception as resume_exc:
                 logger.error(
                     "Auto-resume streaming also failed for thread %s: %s (original: %s)",
-                    thread_id, resume_exc, exc,
+                    thread_id, type(resume_exc).__name__, type(exc).__name__,
                 )
                 await activity_manager.log_event(
                     workflow_id=wf_meta_id,
@@ -1669,9 +1661,9 @@ async def _stream_graph(
                 )
                 if last:
                     await held.release()
-                yield _sse_event({"type": "done", "response": f"Workflow error: {exc}"})
+                yield _sse_event({"type": "done", "response": f"Workflow error: {text_for_people(exc)}"})
         else:
-            logger.error("Unhandled error in _stream_graph: %s", exc, exc_info=True)
+            logger.error("Unhandled error in _stream_graph: %s", type(exc).__name__)
             await activity_manager.log_event(
                 workflow_id=wf_meta_id,
                 workflow_name=wf_meta_name,
@@ -1683,7 +1675,7 @@ async def _stream_graph(
             )
             if last:
                 await held.release()
-            yield _sse_event({"type": "done", "response": f"Workflow error: {exc}"})
+            yield _sse_event({"type": "done", "response": f"Workflow error: {text_for_people(exc)}"})
     finally:
         if _active_run_tasks.get(thread_id) is task:  # or the next run has begun
             del _active_run_tasks[thread_id]
@@ -1719,14 +1711,19 @@ async def _stream_graph(
                 )
 
 
+def _for_channel(messages: list[Any], response: Any) -> dict[str, str]:
+    """The "agent_response" of a node whose last message is not an agent's, as ``extract_agent_response`` reads it."""
+    said = last_agent_text(messages, with_questions=True)
+    return {} if said == plain(response) else {"agent_response": said}
+
+
 def _node_output(node_name: str, node_data: Any) -> dict[str, Any]:
     output: dict[str, Any] = {"node": node_name}
     if isinstance(node_data, dict):
         for msg in reversed(node_data.get("messages") or []):
             if isinstance(msg, AIMessage) and getattr(msg, "content", None):
                 output["response"] = msg.content
-                if is_note(msg):
-                    output["note"] = True
+                output.update(_for_channel(node_data["messages"], msg.content))
                 break
         if node_files := node_data.get("generated_files"):
             output["generated_files"] = node_files
@@ -1796,10 +1793,10 @@ async def _run_graph(
                     "Auto-resume also failed: %s (original error: %s)",
                     type(resume_exc).__name__, type(e).__name__,
                 )
-                raise WorkflowExecutionError(str(e)) from resume_exc
+                raise WorkflowExecutionError(text_for_people(e)) from resume_exc
         else:
             logger.error("Graph execution error: %s", type(e).__name__)
-            raise WorkflowExecutionError(str(e))
+            raise WorkflowExecutionError(text_for_people(e))
 
     interrupt = await _check_interrupt(compiled, config)
     return node_outputs, steps, interrupt
@@ -2144,6 +2141,7 @@ async def _execute_workflow_to_stream(
     answer = await pause_gate.typed_answer(compiled, config, _build_resume_value(message, attachments))
     if answer is not None:
         logger.info("Auto-resuming interrupted thread %s (stream-to-redis)", thread_id)
+        await run_origin.hand_over_to_app(thread_id)
         query = answer.query
         start_event = "workflow_resumed"
     else:
@@ -2241,6 +2239,7 @@ async def _resume_workflow_to_stream(
         answer = await pause_gate.approval_answer(compiled, config, interrupt_id, resume_value)
     else:
         answer = await pause_gate.typed_resume(compiled, config, resume_value)
+        await run_origin.hand_over_to_app(thread_id)
     await mark_begun(run_id, thread_id, started_at)  # only for its time: an approval knows if it was used
     if approval_id:
         await approval_resume.begin(approval_id, thread_id)
@@ -2564,7 +2563,7 @@ async def _run_graph_to_stream(
                 )) as chunks:
                     async for chunk in chunks:
                         for node_name, node_data in chunk.items():
-                            ai_content, note_mark = None, {}
+                            ai_content, for_channel = None, {}
                             if isinstance(node_data, dict) and "messages" in node_data:
                                 msgs = node_data["messages"]
 
@@ -2576,7 +2575,7 @@ async def _run_graph_to_stream(
                                             raw_content = extract_text_content(msgs[i].content)
                                             raw_content = raw_content.strip().strip("\u200b").strip() or None
                                             ai_content = raw_content
-                                            note_mark = {"note": True} if is_note(msgs[i]) else {}
+                                            for_channel = _for_channel(msgs, raw_content or "")
                                         break
 
                                 for i, msg in enumerate(msgs):
@@ -2602,7 +2601,7 @@ async def _run_graph_to_stream(
                             )
                             all_generated_files.extend(node_files)
                             node_outputs.append({
-                                "node": node_name, **({"response": ai_content, **note_mark} if ai_content else {}),
+                                "node": node_name, **({"response": ai_content} if ai_content else {}), **for_channel,
                             })
                             await activity_manager.log_event(
                                 workflow_id=wf_meta_id,
@@ -2699,7 +2698,7 @@ async def _run_graph_to_stream(
         raise
 
     except Exception as exc:
-        logger.error("Unhandled error in _run_graph_to_stream: %s", exc, exc_info=True)
+        logger.error("Unhandled error in _run_graph_to_stream: %s", type(exc).__name__)
         await activity_manager.log_event(
             workflow_id=wf_meta_id,
             workflow_name=wf_meta_name,
@@ -2710,17 +2709,17 @@ async def _run_graph_to_stream(
             finished_at=datetime.now(UTC),
         )
         await held.release()
-        await publish_event(run_id, {"type": "error", "message": str(exc)})
+        await publish_event(run_id, {"type": "error", "message": text_for_people(exc)})
         await set_run_ttl(run_id)
-        return {"status": "error", "thread_id": thread_id, "error": str(exc)}
+        return {"status": "error", "thread_id": thread_id, "error": text_for_people(exc)}
 
 
 def extract_agent_response(node_outputs: list[dict[str, Any]]) -> str:
     """The last response of an agent, without the app's notes: what a channel may get. Empty when there is none."""
     for output in reversed(node_outputs):
-        if output.get("note") or output.get("node", "").startswith(("_seq_eval_", "_eval_")):
+        if output.get("node", "").startswith(("_seq_eval_", "_eval_")):
             continue
-        if response := plain(output.get("response", "")):
+        if response := plain(output.get("agent_response", output.get("response", ""))):
             return response
     return ""
 

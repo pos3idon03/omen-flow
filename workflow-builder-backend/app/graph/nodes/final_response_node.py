@@ -10,6 +10,7 @@ from typing import Any, Callable
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
+from app.features.workflow.agent_text import is_note
 from app.features.workflow.prompt_builder import build_date_context
 from app.graph.nodes.node_utils import filter_agent_messages
 from app.graph.state import WorkflowState
@@ -114,7 +115,7 @@ async def create_final_response_node(config: dict[str, Any]) -> Callable:
             )
             text = _fallback_aggregate(state)
         except Exception as exc:
-            logger.warning("FinalResponse synthesis LLM call failed: %s", exc)
+            logger.warning("FinalResponse synthesis LLM call failed: %s", type(exc).__name__)
             text = _fallback_aggregate(state)
 
         if placeholder_to_url:
@@ -212,7 +213,7 @@ def _fallback_aggregate(state: WorkflowState) -> str:
     messages = list(state.get("messages", []))
     agent_outputs: list[str] = []
     for msg in messages:
-        if not isinstance(msg, AIMessage):
+        if not isinstance(msg, AIMessage) or is_note(msg):
             continue
         agent_tag = (msg.additional_kwargs or {}).get("agent", "")
         if not agent_tag or agent_tag.startswith("_"):

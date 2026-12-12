@@ -5,6 +5,7 @@ from typing import Any, Callable
 
 from langchain_core.messages import AIMessage
 
+from app.features.workflow.agent_text import is_note
 from app.graph.state import WorkflowState
 from app.utils.logger import get_logger
 
@@ -39,6 +40,8 @@ async def create_transformer_node(config: dict[str, Any]) -> Callable:
 
 def _get_last_content(messages: list) -> str:
     for msg in reversed(messages):
+        if isinstance(msg, AIMessage) and is_note(msg):
+            continue
         content = getattr(msg, "content", None)
         if content and isinstance(content, str) and content.strip():
             return content

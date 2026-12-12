@@ -49,12 +49,8 @@ async def resolve_interrupt(interrupt_id: str) -> Optional[dict[str, Any]]:
     return result.data[0] if result.data else None
 
 
-async def resolve_for_thread(thread_id: str, keep: list[str]) -> None:
-    """Resolve the open interrupts of a thread, except those with an id in ``keep``."""
-    query = db_manager.table(TABLE).update({"resolved": True}).eq("thread_id", thread_id).eq("resolved", False)
-    if keep:
-        query = query.not_.in_("id", keep)
-    query.execute()
+async def resolve_for_thread(thread_id: str) -> None:
+    db_manager.table(TABLE).update({"resolved": True}).eq("thread_id", thread_id).eq("resolved", False).execute()
 
 
 async def reopen_interrupt(interrupt_id: str) -> None:

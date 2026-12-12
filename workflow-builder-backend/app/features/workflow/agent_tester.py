@@ -57,6 +57,7 @@ from app.utils.errors import (
     QuestionUnknownError,
     RunStoppedError,
     WorkflowBuilderError,
+    text_for_people,
 )
 from app.utils.image_upload import extract_and_upload_images
 from app.utils.llm_content import extract_text_content
@@ -580,9 +581,9 @@ async def _stream_graph_events(
     except (ApprovalOutOfDateError, ConversationRefusedError):
         raise
     except Exception as exc:
-        logger.error("Standalone agent execution failed: %s", exc, exc_info=True)
+        logger.error("Standalone agent execution failed: %s", type(exc).__name__)
         unknown = {"may_wait": True} if isinstance(exc, QuestionUnknownError) else {}
-        yield _sse_event({"type": "error", "message": str(exc), **unknown})
+        yield _sse_event({"type": "error", "message": text_for_people(exc), **unknown})
 
 
 # ---------------------------------------------------------------------------
@@ -760,8 +761,8 @@ async def _run_agent_stream(
     try:
         agent_callable = await create_agent_node(config)
     except Exception as exc:
-        logger.error("Failed to build standalone agent callable: %s", exc, exc_info=True)
-        raise WorkflowBuilderError(f"Failed to initialise agent: {exc}", status_code=400)
+        logger.error("Failed to build standalone agent callable: %s", type(exc).__name__)
+        raise WorkflowBuilderError(f"The agent could not be started. {text_for_people(exc)}", status_code=400)
 
     compiled = await _compile_agent_graph(agent_callable, can_wait=can_wait)
     has_checkpointer = getattr(compiled, "checkpointer", None) is not None
@@ -776,6 +777,8 @@ async def _run_agent_stream(
     answer = await pause_gate.typed_answer(compiled, run_config, message)
     if answer is None:
         await run_origin.begin_app_request(thread_id)
+    else:
+        await run_origin.hand_over_to_app(thread_id)
     if answer is not None:
         query: Any = answer.query
         if answer.note:
@@ -885,8 +888,8 @@ async def _resume_agent_stream(
     try:
         agent_callable = await create_agent_node(config)
     except Exception as exc:
-        logger.error("Failed to build agent callable for resume: %s", exc, exc_info=True)
-        raise WorkflowBuilderError(f"Failed to initialise agent: {exc}", status_code=400)
+        logger.error("Failed to build agent callable for resume: %s", type(exc).__name__)
+        raise WorkflowBuilderError(f"The agent could not be started. {text_for_people(exc)}", status_code=400)
 
     compiled = await _compile_agent_graph(agent_callable)
     if not getattr(compiled, "checkpointer", None):
@@ -906,6 +909,7 @@ async def _resume_agent_stream(
         human_input = "rejected"
 
     answer = await pause_gate.typed_resume(compiled, run_config, human_input)
+    await run_origin.hand_over_to_app(thread_id)
     if answer.note:
         yield _sse_event({"type": "chunk", "content": answer.note})
 
@@ -1037,11 +1041,11 @@ async def _resume_agent_to_stream(
         await approval_resume.unmark_started(approval_id)
         raise exc if isinstance(exc, ApprovalOutOfDateError) else ApprovalOutOfDateError() from None
     except Exception as exc:
-        logger.error("Agent resume failed: agent=%s thread=%s", agent_id, thread_id, exc_info=True)
+        logger.error("Agent resume failed: agent=%s thread=%s error=%s", agent_id, thread_id, type(exc).__name__)
         await held.release()
-        await publish_event(run_id, {"type": "error", "message": str(exc)})
+        await publish_event(run_id, {"type": "error", "message": text_for_people(exc)})
         await set_run_ttl(run_id)
-        return {"status": "error", "thread_id": thread_id, "error": str(exc)}
+        return {"status": "error", "thread_id": thread_id, "error": text_for_people(exc)}
     if last["type"] == "done":
         return {"status": "completed", "thread_id": thread_id, "response": last["response"]}
     return {**last, "status": "interrupted"}

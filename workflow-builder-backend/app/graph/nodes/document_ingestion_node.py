@@ -11,7 +11,7 @@ import re
 import uuid
 from typing import Any, Callable
 
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import HumanMessage
 
 from app.dal import rag_dal, vector_dal
 from app.features.rag.document_processor import (
@@ -22,6 +22,7 @@ from app.features.rag.document_processor import (
 )
 from app.features.rag.embedding_manager import embed_and_store_chunks
 from app.features.rag.model_resolver import resolve_rag_embedding_model
+from app.features.workflow.agent_text import note
 from app.graph.state import WorkflowState
 from app.utils.logger import get_logger
 from app.utils.safe_filename import sanitize_for_mcp
@@ -77,11 +78,7 @@ async def create_document_ingestion_node(config: dict[str, Any]) -> Callable:
                 "DocumentIngestion '%s': no attachments found in messages",
                 node_name,
             )
-            response = AIMessage(
-                content="No documents found to ingest.",
-            )
-            response.additional_kwargs["agent"] = node_name
-            return {"messages": [response]}
+            return {"messages": [note("No documents found to ingest.", agent=node_name)]}
 
         store, reused = await _get_or_create_thread_store(
             thread_id=thread_id,
@@ -189,11 +186,8 @@ async def create_document_ingestion_node(config: dict[str, Any]) -> Callable:
             f"Downstream agents can query this store using the "
             f"query_workflow_documents tool."
         )
-        response = AIMessage(content=summary)
-        response.additional_kwargs["agent"] = node_name
-
         return {
-            "messages": [response],
+            "messages": [note(summary, agent=node_name)],
             "agent_data": {
                 DOC_INGESTION_STATE_KEY: {
                     "store_id": store_id,

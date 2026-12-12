@@ -6,6 +6,7 @@ from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
+from app.features.workflow.agent_text import FAILED, note
 from app.utils.image_upload import extract_and_upload_images
 from app.utils.llm_content import extract_text_content
 from app.utils.llm_compat.gemini import (
@@ -23,7 +24,6 @@ from .tool_recovery_middleware import ToolRecoveryMiddleware
 
 logger = get_logger(__name__)
 
-FALLBACK_MESSAGE = "Agent could not produce a response."
 MAX_TOOL_ROUNDS = 30
 _MAX_CONSECUTIVE_LLM_FAILURES = 3
 
@@ -728,7 +728,7 @@ async def run_solo(
                     consecutive_llm_failures,
                     max_llm_retries,
                     rounds,
-                    llm_exc,
+                    type(llm_exc).__name__,
                 )
                 if consecutive_llm_failures >= max_llm_retries:
                     raise
@@ -766,11 +766,11 @@ async def run_solo(
                 f"tool round limit reached after {rounds} rounds, "
                 f"{len(tool_names_used)} tools executed so far"
             )
+            new_messages.append(note(f"[NEXT: {hint}]"))
             new_messages.append(AIMessage(
                 content=(
                     f"I was working on your request but reached the tool execution "
-                    f"limit ({max_tool_rounds} rounds). The result may be incomplete. "
-                    f"[NEXT: {hint}]"
+                    f"limit ({max_tool_rounds} rounds). The result may be incomplete."
                 ),
             ))
 
@@ -998,11 +998,9 @@ async def run_solo(
         status = f"guard_pending:{ga.tool_name}"
 
     except Exception as e:
-        logger.error("Agent '%s' failed: %s", node_name, e, exc_info=True)
-        reason = str(e)[:200]
-        response = AIMessage(content=f"{FALLBACK_MESSAGE} Reason: {reason}")
-        new_messages = [*transcript, response]
-        status = f"failure:{reason}"
+        logger.error("Agent '%s' failed: %s", node_name, type(e).__name__)
+        new_messages = [*transcript, AIMessage(content=FAILED)]
+        status = f"failure:{type(e).__name__}"
 
     if status == "success" and new_messages:
         final = next(

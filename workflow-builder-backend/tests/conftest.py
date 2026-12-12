@@ -157,6 +157,26 @@ def slack_channel(fake_db: FakeDB) -> dict:
     return row
 
 
+@pytest.fixture
+def sender_question(fake_db: FakeDB, monkeypatch):
+    """Store a question for a sender. The run of thread ``t-1``, for tests that fake it, still waits with it."""
+    from app.features.workflow import interrupt_notify, pause_gate
+
+    async def open_pauses(thread_id: str) -> list:
+        return [pause_gate.WaitingPause("p-1", {"notification_channel": "chat"}, answered=False)]
+
+    def seed(**fields) -> dict:
+        monkeypatch.setattr(pause_gate, "open_pauses", open_pauses)
+        row = {
+            "id": interrupt_notify.question_id("t-1", "p-1"), "channel_id": "chan-sl-1", "channel_type": "slack",
+            "workflow_id": "wf-1", "thread_id": "t-1", "interrupt_prompt": "Which?", "resolved": False, **fields,
+        }
+        fake_db.seed("pending_interrupts", row)
+        return row
+
+    return seed
+
+
 def sign_slack(body: bytes, *, secret: str = SLACK_SIGNING_SECRET, timestamp: int | None = None) -> dict:
     """Headers Slack would send for ``body``."""
     import hashlib

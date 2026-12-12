@@ -5,6 +5,7 @@ from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
+from app.features.workflow.agent_text import is_note
 from app.graph.nodes.node_utils import filter_agent_messages, fallback_last_ai_content
 from app.graph.state import WorkflowState
 from app.utils.agent_summary import format_agent_feedback_block
@@ -124,7 +125,8 @@ def try_single_agent_passthrough(
     """Return the sole agent's output when exactly one agent contributed.
 
     Avoids a redundant synthesis LLM call for single-agent workflows.
-    Returns ``None`` when zero or multiple agents contributed **or** when
+    Returns ``None`` when zero or multiple agents contributed, when the only
+    message is a note of the app, **or** when
     the single agent's output exceeds ``_PASSTHROUGH_MAX_LEN``, signalling
     that synthesis is needed to condense the response.
     """
@@ -136,7 +138,7 @@ def try_single_agent_passthrough(
         for msg in filtered
         if isinstance(msg, AIMessage) and msg.additional_kwargs.get("agent")
     ]
-    if len(agent_msgs) != 1:
+    if len(agent_msgs) != 1 or is_note(agent_msgs[0]):
         return None
     text = extract_text_content(agent_msgs[0].content)
     if len(text) > _PASSTHROUGH_MAX_LEN:

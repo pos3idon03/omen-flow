@@ -30,6 +30,7 @@ from app.features.workflow.workflows_liaison_internal import (
 from app.features.channels import channel_replier
 from app.utils.errors import (
     ConversationRefusedError,
+    QuestionNotReadError,
     ReviewerRequiredError,
     RunLockUnavailableError,
     RunStoppedError,
@@ -240,6 +241,21 @@ async def _maybe_log_hitl(
 # ---------------------------------------------------------------------------
 
 
+async def _open_question(channel_id: str, sender_key: str) -> dict[str, Any] | None:
+    """The oldest question of the sender that its run still waits with.
+
+    Any other one is closed here: it was answered or ended in another way, and
+    the thread may wait for somebody else by now.
+    """
+    while pending := await pending_interrupt_dal.get_pending_for_sender(channel_id, sender_key):
+        if await run_origin.still_asked(pending):
+            return pending
+        logger.info("Question is not open any more, closed: thread=%s", pending["thread_id"])
+        if not await pending_interrupt_dal.claim_interrupt(pending["id"]):
+            break  # another message of the sender is being worked on
+    return None
+
+
 async def _try_resume_interrupt(
     channel: dict[str, Any],
     channel_id: str,
@@ -253,7 +269,15 @@ async def _try_resume_interrupt(
 
     Returns None when there is no pending interrupt (caller continues to normal routing).
     """
-    pending = await pending_interrupt_dal.get_pending_for_sender(channel_id, sender_key)
+    try:
+        pending = await _open_question(channel_id, sender_key)
+    except Exception as exc:
+        # It stays open: the sender can answer again.
+        logger.error("Question of the sender not checked: channel=%s error=%s", channel_id, type(exc).__name__)
+        await channel_replier.send_channel_message(
+            channel, channel_type, sender_key, QuestionNotReadError().message, event_payload,
+        )
+        return {"status": "refused"}
     if not pending:
         return None
 

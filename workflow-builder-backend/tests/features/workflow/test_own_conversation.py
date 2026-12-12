@@ -8,6 +8,7 @@ from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
+from postgrest.exceptions import APIError
 
 from app.dal import pending_interrupt_dal, run_origin_dal
 from app.features.observability import activity_manager
@@ -36,6 +37,8 @@ from tests.features.workflow.test_run_origin import (  # noqa: F401
 WF = "00000000-0000-0000-0000-0000000000f1"
 DONE = "Your request was approved and is done."
 GOES_ON = "One step was not approved. The run continues."
+IN_APP = "This conversation was continued in the app."
+NOT_READ = "I could not check the question you answered, so your answer was not used. Please try again in a moment."
 NEW_REQUEST = ["queue", "execute", "execute/stream"]
 TYPED_ANSWER = [*NEW_REQUEST, "queued resume", "resume", "resume/stream"]
 
@@ -66,13 +69,13 @@ def app(client, fake_redis, fake_db):
 
 
 def chain(run, *parts) -> None:  # noqa: F811
-    """A real graph of ``(node, message)`` that says it, and ``(node, channel)`` that asks there, in this order."""
+    """A real graph of ``(node, message or messages)`` that says them, and ``(node, channel)`` that asks there, in this order."""
     builder, before = StateGraph(WorkflowState), START
 
     def step(what):
         async def work(state):
-            if isinstance(what, AIMessage):
-                return {"messages": [what]}
+            if isinstance(what, (AIMessage, list)):
+                return {"messages": what if isinstance(what, list) else [what]}
             interrupt({"type": "input", "prompt": "May I?", "node": "ask", "notification_channel": what})
             return {"actions": ["asked"]}
 
@@ -112,11 +115,11 @@ async def test_the_result_of_another_persons_request_stays_in_the_app(
 ):
     thread = await start(ASKER)  # 1: a run of Slack asks its sender
     await app(typed, thread, "the app answers")  # 2: someone answers in the app, and the run ends
-    assert await said() == ["Question 0?"] and origins() == []
+    assert await said() == ["Question 0?", IN_APP] and origins() == []
     steps.plan, steps.reply = [ASKER, REVIEWER], "Private to the app"
     await app(request_way, thread, "another request")  # 3: the next request of that person needs an approval
     await answer()  # 4
-    assert await said() == ["Question 0?"] and origins() == []
+    assert await said() == ["Question 0?", IN_APP] and origins() == []
 
 
 @pytest.mark.parametrize("broken", ["take_origin", "get_origin and take_origin"])
@@ -127,12 +130,12 @@ async def test_an_origin_that_could_not_be_cleared_matches_no_other_run(
     with monkeypatch.context() as patch:
         for name in broken.split(" and "):
             patch.setattr(run_origin_dal, name, down)
-        await app("queue", thread, "the app answers")
+        await type_in_slack("blue")
         steps.plan, steps.reply = [ASKER, REVIEWER], "Private to the app"
         await app("queue", thread, "another request")
     assert len(origins()) == 1
     await answer()
-    assert await said() == ["Question 0?"] and origins() == []
+    assert await said() == ["Question 0?", "Memo ready"] and origins() == []
 
 
 async def test_stopping_another_persons_run_is_not_told_either(
@@ -141,11 +144,11 @@ async def test_stopping_another_persons_run_is_not_told_either(
     thread = await start(ASKER)
     with monkeypatch.context() as patch:
         patch.setattr(run_origin_dal, "take_origin", down)
-        await app("queue", thread, "the app answers")
+        await type_in_slack("blue")
         steps.plan = [ASKER, REVIEWER]
         await app("queue", thread, "another request")
     await client.post(f"/threads/{thread}/terminate")
-    assert await said() == ["Question 0?"]
+    assert await said() == ["Question 0?", "Memo ready"]
 
 
 async def nothing_stored(thread_id: str) -> dict:
@@ -162,15 +165,90 @@ async def test_nothing_is_sent_when_the_run_of_the_thread_cannot_be_read(
     assert await said() == []
 
 
-async def test_an_answer_in_the_app_that_leads_to_an_approval_still_returns_the_result(
-    start, app, answer, said, origins,  # noqa: F811
+@pytest.mark.parametrize("way", TYPED_ANSWER)
+async def test_an_answer_in_the_app_hands_the_run_over_to_it(
+    start, steps, app, rows, said, origins, fake_db, fake_redis, way,  # noqa: F811
 ):
-    """It is the same run: the sender's own request."""
+    """Told at once, and once; what comes after it stays in the app, also an approval's result."""
+    seen = []
+
+    async def look():
+        seen.append((await said(), origins(), [r["resolved"] for r in fake_db.rows("pending_interrupts")]))
+
+    thread = await start(ASKER, ASKER, REVIEWER, REVIEWER)
+    steps.acts = look
+    await app(way, thread, "the app answers")
+    steps.acts = None
+    assert seen == [(["Question 0?", IN_APP], [], [True])]
+    await app(way, thread, "and again")
+    for decision in ("rejected", "approved"):
+        await approve(rows, decision)
+        result = await try_again(fake_redis, job_try=1)
+    assert result["status"] == "completed"
+    assert await said() == ["Question 0?", IN_APP] and origins() == []
+
+
+async def test_nor_is_a_stop_told_after_that(start, app, said, client):  # noqa: F811
     thread = await start(ASKER, REVIEWER)
     await app("queue", thread, "the app answers")
-    assert len(origins()) == 1
+    await client.post(f"/threads/{thread}/terminate")
+    assert await said() == ["Question 0?", IN_APP]
+
+
+async def test_an_approval_in_the_app_hands_nothing_over(start, answer, said, origins):  # noqa: F811
+    await start(REVIEWER, ASKER)
     await answer()
-    assert await said() == ["Question 0?", "Memo ready"] and origins() == []
+    assert await said() == ["Question 1?"] and len(origins()) == 1
+    await type_in_slack("blue")
+    assert await said() == ["Question 1?", "Memo ready"]
+
+
+async def test_a_new_request_in_the_app_is_not_announced(start, steps, app, answer, said):  # noqa: F811
+    thread = await start(REVIEWER)
+    await answer()
+    await app("queue", thread, "another request")
+    assert await said() == ["Memo ready"]
+
+
+async def test_an_answer_that_cannot_be_handed_over_is_not_used(
+    start, steps, said, origins, fake_redis, monkeypatch,  # noqa: F811
+):
+    thread = await start(ASKER, REVIEWER)
+    with monkeypatch.context() as patch:
+        patch.setattr(run_origin_dal, "take_origin", down)
+        result = await worker.run_user_resume({"job_try": 1}, "r9", "wf-1", thread, "the app answers")
+    assert result["status"] == "error" and result["detail"] == NOT_READ
+    assert steps.answers == [] and await said() == ["Question 0?"] and len(origins()) == 1
+    await type_in_slack("blue")
+    assert steps.answers == ["blue"]
+
+
+async def test_the_sender_is_not_told_when_the_run_is_not_known(start, app, said, origins, monkeypatch):  # noqa: F811
+    thread = await start(ASKER)
+    monkeypatch.setattr(pause_gate, "state_of", down)
+    await app("queue", thread, "the app answers")
+    assert await said() == ["Question 0?"] and origins() == []
+
+
+async def test_an_answer_to_an_agent_on_the_thread_hands_it_over_too(agents, team, said, fake_db, monkeypatch):  # noqa: F811
+    """The chat of an agent takes typed answers as a workflow does."""
+    fake_db.seed("run_origins", {"thread_id": "trigger_1", "event_payload": {}})
+    told = []
+
+    async def note_it(thread_id):
+        told.append(thread_id)
+
+    async def answered(*args):
+        return pause_gate.Continuation(None, "again")
+
+    monkeypatch.setattr(run_origin, "hand_over_to_app", note_it)
+    monkeypatch.setattr(pause_gate, "typed_answer", answered)
+    for stream in (
+        agent_tester.run_standalone_agent_stream("a-1", "go", thread_id="trigger_1"),
+        agent_tester.resume_standalone_agent_stream("a-1", "trigger_1", "approved"),
+    ):
+        _ = [e async for e in stream]
+    assert told == ["trigger_1"] * 2
 
 
 async def test_a_question_answered_in_the_app_is_not_open_in_slack(start, steps, app, said, fake_db):  # noqa: F811
@@ -260,7 +338,7 @@ async def test_a_question_that_someone_is_answering_is_not_asked(start, said, fa
 
     async def repeat():
         await run_origin.deliver_resumed_result(
-            thread_id=thread, human_input="approved", result={"status": "already_finished"}, from_approval=True,
+            thread_id=thread, human_input="approved", result={"status": "already_finished"},
         )
 
     async with thread_lock.hold(thread, run_id="r9"):
@@ -319,7 +397,95 @@ async def test_typed_text_is_never_a_decision(start, steps, said, client, fake_r
     thread = await start(*plan)
     steps.fails = fails
     await worker.run_user_resume({"job_try": 1}, "r9", "wf-1", thread, text)
-    assert await said() == ["Question 0?"]
+    assert await said() == ["Question 0?", IN_APP]
+
+
+# -- a question that is not open any more --------------------------------------------------------------------------------
+
+@pytest.fixture
+def routed_anew(monkeypatch):
+    """The messages that were taken for a new request."""
+    texts = []
+
+    async def propose(**fields):
+        texts.append(fields["message"])
+        return {"status": "proposed"}
+
+    monkeypatch.setattr(routing_agent, "propose_route_and_persist", propose)
+    return texts
+
+
+async def reply_in_slack(text: str, expects_pending: bool = False) -> dict:
+    return await routing_agent.route_incoming_message(
+        "chan-sl-1", "slack", text, {}, PAYLOAD, expects_pending=expects_pending,
+    )
+
+
+async def test_a_reply_never_answers_the_question_of_another_run(
+    start, steps, app, said, fake_db, slack_channel, routed_anew,  # noqa: F811
+):
+    thread = await start(ASKER)
+    slack_channel["llm_config_id"] = "llm-1"
+    fake_db.rows("trigger_channels")[0]["llm_config_id"] = "llm-1"
+    await app("queue", thread, "the app answers")
+    steps.plan = [ASKER, ASKER]
+    await app("queue", thread, "another request")  # it waits with a question of its own
+    [left] = fake_db.rows("pending_interrupts")
+    left["resolved"] = False  # it could not be closed
+    assert (await reply_in_slack("for nobody"))["status"] == "proposed"
+    assert routed_anew == ["for nobody"] and steps.answers == ["the app answers"] and left["resolved"]
+    left["resolved"] = False
+    assert (await reply_in_slack("for nobody", expects_pending=True))["status"] == "no_longer_open"
+    assert routed_anew == ["for nobody"] and (await said())[-1] == routing_agent.QUESTION_CLOSED_MESSAGE
+
+
+async def test_a_question_from_before_this_version_is_dropped_and_the_next_one_answered(
+    start, steps, said, fake_db,  # noqa: F811
+):
+    await start(ASKER)
+    [row] = fake_db.rows("pending_interrupts")
+    old = {**row, "id": "00000000-0000-0000-0000-0000000000aa", "created_at": "2020-01-01T00:00:00+00:00"}
+    fake_db.seed("pending_interrupts", old)
+    await reply_in_slack("blue")
+    assert steps.answers == ["blue"] and all(r["resolved"] for r in fake_db.rows("pending_interrupts"))
+
+
+async def test_a_reply_waits_for_the_store_of_the_questions(start, steps, said, fake_db, monkeypatch):  # noqa: F811
+    await start(ASKER)
+    with monkeypatch.context() as patch:
+        patch.setattr(pause_gate, "open_pauses", down)
+        assert (await reply_in_slack("blue"))["status"] == "refused"
+    assert steps.answers == [] and await said() == ["Question 0?", NOT_READ]
+    assert [r["resolved"] for r in fake_db.rows("pending_interrupts")] == [False]
+    await reply_in_slack("blue")
+    assert steps.answers == ["blue"]
+
+
+@pytest.mark.parametrize("prompt", [None, ""])
+async def test_a_question_without_a_text_is_asked_with_a_fixed_one(run, slack_channel, said, fake_db, prompt):  # noqa: F811
+    async def ask(state):
+        got = interrupt({"type": "input", "prompt": prompt, "node": None, "notification_channel": ASKER})
+        return {"messages": [AIMessage(content=f"You said {got}")]}
+
+    builder = StateGraph(WorkflowState)
+    builder.add_node("ask", ask)
+    builder.add_edge(START, "ask")
+    run.compiled = builder.compile(checkpointer=MemorySaver())
+    await channel_liaison_flow._execute_selected(slack_channel, "chan-sl-1", "slack", SENDER, "wf-1", PAYLOAD, None)
+    question = "Please provide additional information."
+    assert await said() == [question]
+    assert [r["interrupt_prompt"] for r in fake_db.rows("pending_interrupts")] == [question]
+    await reply_in_slack("blue")
+    assert await said() == [question, "You said blue"]
+
+
+def test_the_fake_refuses_what_the_table_of_questions_refuses(fake_db):
+    row = dict.fromkeys(("channel_type", "workflow_id", "thread_id", "sender_key"), "x")
+    for bad in ({**row, "interrupt_prompt": None}, {"channel_type": "x"}):
+        with pytest.raises(APIError) as refused:
+            fake_db.table("pending_interrupts").upsert(bad, on_conflict="id").execute()
+        assert refused.value.code == "23502"
+    fake_db.table("pending_interrupts").insert(row).execute()
 
 
 # -- 5: a first run that is cut off ---------------------------------------------------------------------------------------

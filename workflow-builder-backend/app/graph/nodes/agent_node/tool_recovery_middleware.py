@@ -18,8 +18,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages import HumanMessage, ToolMessage
 
+from app.features.workflow.agent_text import note
 from app.features.workflow.memory_retriever import fetch_recovery_memories
 from app.utils.logger import get_logger
 
@@ -148,11 +149,9 @@ class ToolRecoveryMiddleware:
             self.node_name, failed_tool, self.recovery_attempts,
         )
 
-        escalation_response = AIMessage(
-            content=(
-                f"Tool '{failed_tool}' has failed repeatedly with a permanent error. "
-                f"Recovery attempts exhausted. Waiting for human guidance."
-            ),
+        escalation_response = note(
+            f"Tool '{failed_tool}' has failed repeatedly with a permanent error. "
+            f"Recovery attempts exhausted. Waiting for human guidance.",
         )
 
         return RecoveryAction(

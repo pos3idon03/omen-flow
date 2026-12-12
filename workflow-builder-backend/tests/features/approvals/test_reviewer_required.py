@@ -111,8 +111,8 @@ async def test_a_job_queued_just_before_the_pause_is_refused(unchanged, fake_red
 
 
 @pytest.mark.parametrize("channel_type", ["slack", "telegram"])
-async def test_a_bot_thread_gets_the_same_sentence(run, fake_db, slack, slack_channel, monkeypatch, channel_type):
-    """A question stored for the sender, while the run has moved on to a reviewer."""
+async def test_a_bot_thread_answers_no_question_of_a_reviewer(run, fake_db, slack, slack_channel, monkeypatch, channel_type):
+    """A question stored for the sender, while the run has moved on to a reviewer: the text is a new request."""
     await run.start(SEND, DELETE)
     before, approvals, sent = await run.snapshot(), json.dumps(fake_db.rows("approvals")), []
 
@@ -125,7 +125,7 @@ async def test_a_bot_thread_gets_the_same_sentence(run, fake_db, slack, slack_ch
         "channel_id": "chan-sl-1", "sender_key": "k", "workflow_id": "wf-1", "thread_id": "t-1", "resolved": False,
     })
     result = await routing_agent._try_resume_interrupt(slack_channel, "chan-sl-1", channel_type, "k", "yes", {}, {})
-    assert result["status"] == "waiting_for_reviewer" and sent == [WAITING]
+    assert result is None and sent == [] and fake_db.rows("pending_interrupts")[0]["resolved"] is True
     assert await run.snapshot() == before and run.ran == []
     assert json.dumps(fake_db.rows("approvals")) == approvals
 

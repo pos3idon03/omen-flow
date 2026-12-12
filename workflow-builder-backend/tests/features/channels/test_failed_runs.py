@@ -64,12 +64,9 @@ async def test_a_confirmed_row_without_a_workflow_id_tells_the_sender(slack, fak
 
 
 async def test_a_resume_that_works_but_cannot_store_the_next_question_tells_the_sender(
-    slack, fake_redis, fake_db, slack_channel, monkeypatch,
+    slack, fake_redis, slack_channel, sender_question, monkeypatch,
 ):
-    fake_db.seed("pending_interrupts", {
-        "id": "pi-1", "channel_id": slack_channel["id"], "workflow_id": "wf-1", "thread_id": "t-1",
-        "interrupt_prompt": "Which?", "sender_key": "C1:1.0:U9", "resolved": False,
-    })
+    sender_question(sender_key="C1:1.0:U9")
 
     async def resume(*a, **k):
         return {"interrupted": True, "interrupt_prompt": "Next?", "thread_id": "t-1"}
@@ -84,11 +81,8 @@ async def test_a_resume_that_works_but_cannot_store_the_next_question_tells_the_
     assert [p.text for p in slack.sent] == [GENERIC]
 
 
-async def test_a_failed_resume_sends_only_the_specific_message(slack, fake_redis, fake_db, slack_channel, monkeypatch):
-    fake_db.seed("pending_interrupts", {
-        "id": "pi-1", "channel_id": slack_channel["id"], "workflow_id": "wf-1", "thread_id": "t-1",
-        "interrupt_prompt": "Which?", "sender_key": "C1:1.0:U9", "resolved": False,
-    })
+async def test_a_failed_resume_sends_only_the_specific_message(slack, fake_redis, slack_channel, sender_question, monkeypatch):
+    sender_question(sender_key="C1:1.0:U9")
 
     async def boom(*a, **k):
         raise RuntimeError("x")
@@ -170,11 +164,8 @@ async def test_expecting_a_question_but_finding_none_replies_closed_instead_of_r
     assert routed == []
 
 
-async def test_a_question_that_starts_like_an_approval_is_answered_too(slack, fake_redis, fake_db, slack_channel, monkeypatch):
-    fake_db.seed("pending_interrupts", {
-        "id": "pi-1", "channel_id": slack_channel["id"], "workflow_id": "wf-1", "thread_id": "t-1",
-        "interrupt_prompt": "[Approval Required] ok?", "sender_key": "C1:1.0:U9", "resolved": False,
-    })
+async def test_a_question_that_starts_like_an_approval_is_answered_too(slack, fake_redis, slack_channel, sender_question, monkeypatch):
+    sender_question(sender_key="C1:1.0:U9", interrupt_prompt="[Approval Required] ok?")
     answers = []
 
     async def resume(workflow_id, thread_id, message, requester_user_id=None, from_channel=False):

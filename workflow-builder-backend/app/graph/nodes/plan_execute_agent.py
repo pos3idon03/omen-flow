@@ -22,6 +22,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
+from app.features.workflow.agent_text import FAILED, note
 from app.graph.nodes.agent_node.tool_recovery_middleware import ToolRecoveryMiddleware
 from app.utils.image_upload import extract_and_upload_images
 from app.utils.llm_compat.shared import extract_last_ai_text
@@ -241,14 +242,12 @@ async def _generate_plan(
             f"  {i}. {s}" for i, s in enumerate(steps, 1)
         )
         logger.info("Agent generated plan with %d steps", len(steps))
-        new_messages.append(AIMessage(content=plan_text))
+        new_messages.append(note(plan_text))
         return new_messages, steps
 
     except Exception as e:
-        logger.error("Planning phase failed: %s", e, exc_info=True)
-        new_messages.append(
-            AIMessage(content=f"Planning failed: {str(e)[:200]}")
-        )
+        logger.error("Planning phase failed: %s", type(e).__name__)
+        new_messages.append(AIMessage(content=FAILED))
         return new_messages, []
 
 
@@ -405,7 +404,7 @@ async def _execute_step(
                     "Agent '%s' step %d LLM follow-up failed (%d/%d): %s",
                     node_name, step_index,
                     consecutive_llm_failures, _MAX_CONSECUTIVE_LLM_FAILURES,
-                    llm_exc,
+                    type(llm_exc).__name__,
                 )
                 if consecutive_llm_failures >= _MAX_CONSECUTIVE_LLM_FAILURES:
                     raise
@@ -427,14 +426,10 @@ async def _execute_step(
             return new_messages, f"guard_pending:{e.tool_name}", e.waiting
 
         logger.error(
-            "Agent '%s' step %d failed: %s", node_name, step_index, e,
-            exc_info=True,
+            "Agent '%s' step %d failed: %s", node_name, step_index, type(e).__name__,
         )
-        reason = str(e)[:200]
-        new_messages.append(
-            AIMessage(content=f"Step {step_index} failed: {reason}")
-        )
-        return new_messages, f"failure:{reason}", []
+        new_messages.append(AIMessage(content=FAILED))
+        return new_messages, f"failure:{type(e).__name__}", []
 
     return new_messages, status, []
 
@@ -469,10 +464,7 @@ async def _synthesize(
         response = await llm.ainvoke(synth_context)
         return [synthesis_instruction, response]
     except Exception as e:
-        logger.error("Synthesis phase failed: %s", e, exc_info=True)
-        return [
-            synthesis_instruction,
-            AIMessage(content=f"Synthesis failed: {str(e)[:200]}"),
-        ]
+        logger.error("Synthesis phase failed: %s", type(e).__name__)
+        return [synthesis_instruction, AIMessage(content=FAILED)]
 
 

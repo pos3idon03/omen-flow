@@ -1,13 +1,27 @@
 """Custom exception classes for the workflow builder."""
 
 
+UNEXPECTED_MESSAGE = "Something went wrong. Please try again."
+
+
 class WorkflowBuilderError(Exception):
     """Base exception for all workflow builder errors."""
+
+    for_people = True  # False when the text holds that of another exception
 
     def __init__(self, message: str, status_code: int = 500):
         self.message = message
         self.status_code = status_code
         super().__init__(self.message)
+
+
+def text_for_people(exc: BaseException) -> str:
+    """What the person who asked may read about ``exc``.
+
+    Only our own errors were written for that. The text of any other one can hold
+    a part of a prompt, an address or a key.
+    """
+    return exc.message if isinstance(exc, WorkflowBuilderError) and exc.for_people else UNEXPECTED_MESSAGE
 
 
 OUT_OF_DATE_MESSAGE = "This request is out of date, so nothing was approved."
@@ -192,11 +206,15 @@ class InvalidEdgeError(WorkflowBuilderError):
 
 
 class LLMConnectionError(WorkflowBuilderError):
+    for_people = False
+
     def __init__(self, detail: str):
         super().__init__(f"LLM connection failed: {detail}", status_code=502)
 
 
 class DatabaseConnectionError(WorkflowBuilderError):
+    for_people = False
+
     def __init__(self, detail: str):
         super().__init__(f"Database connection failed: {detail}", status_code=503)
 

@@ -8,7 +8,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from pydantic import BaseModel
 
 from app.features.observability import activity_manager
-from app.features.workflow.agent_text import NOTE
+from app.features.workflow.agent_text import NOT_PLANNED, note
 from app.features.workflow.llm_provider import build_llm_from_config_row
 from app.features.workflow.prompt_builder import build_date_context
 from app.features.workflow.soul_context import append_memory_context, append_relevant_company_context
@@ -188,10 +188,9 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
                 "active_steps": make_active_steps(pv, []),
                 "evaluation_status": "",
                 "replan_context": "",
-                "messages": [AIMessage(
-                    content="[Supervisor] Max iterations reached — completing workflow.",
-                    additional_kwargs={"agent": node_name, "node_type": NOTE},
-                )],
+                "messages": [
+                    note("[Supervisor] Max iterations reached — completing workflow.", agent=node_name),
+                ],
                 "actions": [f"{node_name}:routed:FINISH(max_iterations)"],
                 "invocations": {graph_name: my_count + 1},
                 "current_turn": my_count + 1,
@@ -284,7 +283,6 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
         decision: BaseModel | None = None
         decision_raw_msg: AIMessage | None = None
         _routing_failed = False
-        _routing_error: Exception | None = None
 
         _transient_failures = 0
         _parse_failures = 0
@@ -323,9 +321,8 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
 
                         logger.error(
                             "Supervisor '%s' planning transient error persisted after %d attempts: %s",
-                            node_name, _transient_failures, e,
+                            node_name, _transient_failures, type(e).__name__,
                         )
-                        _routing_error = e
                         _routing_failed = True
                         usage = await activity_manager.extract_usage_details(
                             e if hasattr(e, "usage_metadata") or hasattr(e, "response_metadata") else None,
@@ -353,17 +350,16 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
                     wait = delay + jitter
                     logger.warning(
                         "Supervisor '%s' planning transient error (attempt %d/%d), retrying in %.1fs: %s",
-                        node_name, _transient_failures, _ROUTING_MAX_RETRIES, wait, e,
+                        node_name, _transient_failures, _ROUTING_MAX_RETRIES, wait, type(e).__name__,
                     )
                     await asyncio.sleep(wait)
                     continue
 
-                _routing_error = e
                 _parse_failures += 1
                 if _parse_failures < 2:
                     logger.warning(
                         "Supervisor '%s' planning failed (attempt %d), retrying: %s",
-                        node_name, _parse_failures, e,
+                        node_name, _parse_failures, type(e).__name__,
                     )
                     continue
 
@@ -379,7 +375,7 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
                             _parse_failures = 0
                             logger.info(
                                 "Supervisor '%s': falling back to %s LLM for planning after non-transient error: %s",
-                                node_name, _tier, e,
+                                node_name, _tier, type(e).__name__,
                             )
                             continue
                         except Exception as fb_exc:
@@ -390,7 +386,7 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
 
                 logger.error(
                     "Supervisor '%s' planning failed after retry: %s",
-                    node_name, e,
+                    node_name, type(e).__name__,
                 )
                 _routing_failed = True
                 usage = await activity_manager.extract_usage_details(
@@ -410,19 +406,13 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
                     completion_tokens_cost=usage["completion_tokens_cost"],
                     total_cost=usage["total_cost"],
                 )
+                break
 
         if _routing_failed:
-            error_reason = str(_routing_error)[:200]
             await _log_supervisor_event(state, "supervisor_routed")
             return {
                 "next_nodes": [],
-                "messages": [AIMessage(
-                    content=(
-                        f"The orchestrator encountered an internal error and could not "
-                        f"create a plan. Reason: {error_reason}"
-                    ),
-                    additional_kwargs={"agent": node_name},
-                )],
+                "messages": [AIMessage(content=NOT_PLANNED, additional_kwargs={"agent": node_name})],
                 "actions": [f"{node_name}:failure:planning_error"],
                 "invocations": {graph_name: my_count + 1},
                 "current_turn": my_count + 1,
@@ -470,10 +460,7 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
                 "actions": [f"{node_name}:planned:{len(full_plan)}_steps(replan_forced)"],
                 "invocations": {graph_name: my_count + 1},
                 "current_turn": my_count + 1,
-                "messages": [AIMessage(
-                    content=f"[Plan — retry]\n{plan_summary}",
-                    additional_kwargs={"agent": node_name, "node_type": NOTE},
-                )],
+                "messages": [note(f"[Plan — retry]\n{plan_summary}", agent=node_name)],
             }
         elif decision is not None and decision.plan:
             plan_steps = normalize_plan_steps(decision.plan, name_lookup)
@@ -546,10 +533,7 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
                 "actions": [f"{node_name}:planned:{len(full_plan)}_steps"],
                 "invocations": {graph_name: my_count + 1},
                 "current_turn": my_count + 1,
-                "messages": [AIMessage(
-                    content=f"[Plan]\n{plan_summary}",
-                    additional_kwargs={"agent": node_name, "node_type": NOTE},
-                )],
+                "messages": [note(f"[Plan]\n{plan_summary}", agent=node_name)],
             }
 
             if decision.clarification_question:

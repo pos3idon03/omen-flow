@@ -31,6 +31,7 @@ from typing import Any
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from app.features.tools.code_executor import CodeExecutor, CodeExecResult
+from app.features.workflow.agent_text import FAILED
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -115,9 +116,8 @@ async def run_code_exec(
     try:
         await executor.setup(allowed_packages=allowed_packages or None)
     except Exception as exc:
-        logger.error("Agent '%s': sandbox setup failed: %s", node_name, exc, exc_info=True)
-        err = AIMessage(content=f"Code execution environment setup failed: {str(exc)[:300]}")
-        return [err], "failure:sandbox_setup", []
+        logger.error("Agent '%s': sandbox setup failed: %s", node_name, type(exc).__name__)
+        return [AIMessage(content=FAILED)], "failure:sandbox_setup", []
 
     all_new_messages: list[Any] = []
     exec_count = 0
@@ -144,12 +144,9 @@ async def run_code_exec(
             except Exception as exc:
                 logger.error(
                     "Agent '%s': LLM call failed in code_exec iteration %d: %s",
-                    node_name, iteration + 1, exc, exc_info=True,
+                    node_name, iteration + 1, type(exc).__name__,
                 )
-                err_msg = AIMessage(
-                    content=f"LLM call failed during code execution: {str(exc)[:200]}",
-                )
-                all_new_messages.append(err_msg)
+                all_new_messages.append(AIMessage(content=FAILED))
                 return all_new_messages, f"failure:llm_error", []
 
             ai_msg = AIMessage(content=content)
@@ -180,11 +177,11 @@ async def run_code_exec(
             except Exception as exc:
                 logger.error(
                     "Agent '%s': sandbox execution failed: %s",
-                    node_name, exc, exc_info=True,
+                    node_name, type(exc).__name__,
                 )
                 feedback_text = (
                     f"[Code Execution #{exec_count}]\n\n"
-                    f"Execution error: {str(exc)[:300]}\n\n"
+                    f"The code could not be run ({type(exc).__name__}).\n\n"
                     f"You may try a different approach or provide your final answer in plain text."
                 )
                 feedback = HumanMessage(content=feedback_text)
@@ -226,8 +223,5 @@ async def _synthesize_results(
         response = await llm.ainvoke(synth_context)
         return [instruction, response]
     except Exception as exc:
-        logger.error("Code exec synthesis failed: %s", exc, exc_info=True)
-        return [
-            instruction,
-            AIMessage(content=f"Code execution synthesis failed: {str(exc)[:200]}"),
-        ]
+        logger.error("Code exec synthesis failed: %s", type(exc).__name__)
+        return [instruction, AIMessage(content=FAILED)]

@@ -5,7 +5,8 @@ Once the run waits for an approval, the answer is given elsewhere and a job goes
 on with the run, so the conversation is stored here under the run's thread, from
 before the run starts until it is over.
 
-Other people can use the thread in the app. A request of theirs clears the origin.
+Other people can use the thread in the app. A request of theirs clears the origin,
+and an answer they type hands the conversation over to the app, which its sender is told.
 An origin also names the run it was stored for, and the state of a thread names the
 run it has now, so one that could not be cleared never gets the words of another run.
 
@@ -25,7 +26,7 @@ from app.features.queue.redis_pool import redis_manager
 from app.features.workflow import pause_gate, thread_lock
 from app.features.workflow.agent_text import last_agent_text
 from app.features.workflow.interrupt_notify import question_id, store_and_notify_trigger_interrupt
-from app.utils.errors import QuestionUnknownError
+from app.utils.errors import QuestionNotReadError, QuestionUnknownError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -35,6 +36,7 @@ STEP_REJECTED_MESSAGE = "One step was not approved. The run continues."
 DONE_MESSAGE = "Your request was approved and is done."
 FAILED_MESSAGE = "Your request was approved, but the workflow failed. Please try again."
 STOPPED_MESSAGE = "This run was stopped."
+HANDED_OVER_MESSAGE = "This conversation was continued in the app."
 NO_RESPONSE = "No response generated"
 
 THREAD_PREFIX = "trigger_"  # of the threads that a channel starts: no other one has an origin
@@ -131,30 +133,36 @@ async def begin_app_request(thread_id: str) -> None:
     """A request from the app begins on this thread: what it says is not for a channel."""
     if thread_id.startswith(THREAD_PREFIX):
         await clear_origin(thread_id)
-        await _close_questions(thread_id, [])
+        await _close_questions(thread_id)
 
 
-async def end_app_turn(thread_id: str) -> None:
-    """Something typed in the app was worked on. The origin stays only for a run that still waits.
+async def hand_over_to_app(thread_id: str) -> None:
+    """An answer typed in the app is about to be used: what the run says from now on stays there.
 
-    A question that was answered there is not open in the channel any more.
+    The sender is told so, once. Raises ``QuestionNotReadError``, with nothing
+    changed, when the origin cannot be cleared: it would fit the rest of this run.
     """
     if not thread_id.startswith(THREAD_PREFIX):
         return
     try:
-        waiting = await pause_gate.open_pauses(thread_id)
+        origin = await run_origin_dal.take_origin(thread_id)
     except Exception as exc:
-        logger.warning("Run not checked, origin cleared: thread=%s error=%s", thread_id, type(exc).__name__)
-        await clear_origin(thread_id)
+        logger.error("Answer not used, origin not cleared: thread=%s error=%s", thread_id, type(exc).__name__)
+        raise QuestionNotReadError() from None
+    await _close_questions(thread_id)
+    if origin is None:
         return
-    if not waiting:
-        await clear_origin(thread_id)
-    await _close_questions(thread_id, [question_id(thread_id, pause.id) for pause in waiting])
-
-
-async def _close_questions(thread_id: str, keep: list[str]) -> None:
     try:
-        await pending_interrupt_dal.resolve_for_thread(thread_id, keep)
+        if await _state_of_its_run(origin) is not None:
+            _send_later(origin, HANDED_OVER_MESSAGE)
+    except Exception as exc:
+        logger.warning("Sender not told that the app goes on: thread=%s error=%s", thread_id, type(exc).__name__)
+
+
+async def _close_questions(thread_id: str) -> None:
+    """One that stays open does no harm: ``still_asked`` finds no pause for it."""
+    try:
+        await pending_interrupt_dal.resolve_for_thread(thread_id)
     except Exception as exc:
         logger.error("Old questions not closed: thread=%s error=%s", thread_id, type(exc).__name__)
 
@@ -162,6 +170,12 @@ async def _close_questions(thread_id: str, keep: list[str]) -> None:
 # ---------------------------------------------------------------------------
 # For the channel flow
 # ---------------------------------------------------------------------------
+
+
+async def still_asked(question: dict[str, Any]) -> bool:
+    """Whether the run still waits with the question that this record was made for. Raises when nobody can tell."""
+    thread_id = question["thread_id"]
+    return question["id"] in {question_id(thread_id, pause.id) for pause in await pause_gate.open_pauses(thread_id)}
 
 
 async def begin_channel_answer(thread_id: str) -> bool:
@@ -243,22 +257,14 @@ async def run_of_job_goes_on(job_id: str) -> bool:
 # ---------------------------------------------------------------------------
 
 
-async def deliver_resumed_result(
-    *, thread_id: str, human_input: str, result: dict[str, Any], from_approval: bool,
-) -> None:
+async def deliver_resumed_result(*, thread_id: str, human_input: str, result: dict[str, Any]) -> None:
     """Tell the conversation that started this thread what became of it after a reviewer's ``human_input``.
 
-    Without ``from_approval`` the text was typed in the app. What the run says to
-    that stays there, whatever the text is, and the origin of a run that is over is cleared.
     Never raises. Only for a run that has let the thread go.
     """
     if not thread_id.startswith(THREAD_PREFIX):
         return
     try:
-        if not from_approval:
-            if not await _goes_on(thread_id):
-                await clear_origin(thread_id)
-            return
         origin, status = await run_origin_dal.get_origin(thread_id), result.get("status")
         if origin is None:
             if status in ("completed", "interrupted", "restarted") or _is_failure(result):
@@ -285,9 +291,14 @@ async def tell_stopped(thread_id: str, note: str = "") -> None:
     if origin is None or await _state_of_its_run(origin) is None:
         return
     if origin := await run_origin_dal.take_origin(thread_id):
-        task = asyncio.create_task(_send(origin, [f"{STOPPED_MESSAGE} {note}".strip()]))
-        _sending.add(task)
-        task.add_done_callback(_sending.discard)
+        _send_later(origin, f"{STOPPED_MESSAGE} {note}".strip())
+
+
+def _send_later(origin: dict[str, Any], text: str) -> None:
+    """Returns before it is sent. Only for an origin that was taken."""
+    task = asyncio.create_task(_send(origin, [text]))
+    _sending.add(task)
+    task.add_done_callback(_sending.discard)
 
 
 async def _tell_pause(origin: dict[str, Any], *, rejected: bool) -> None:

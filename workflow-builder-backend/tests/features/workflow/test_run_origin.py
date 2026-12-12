@@ -344,7 +344,7 @@ async def test_two_jobs_at_once_send_one_result(start, said, origins, monkeypatc
 
     monkeypatch.setattr(run_origin_dal, "get_origin", slowly)
     await asyncio.gather(*(run_origin.deliver_resumed_result(
-        thread_id=thread, human_input="approved", from_approval=True,
+        thread_id=thread, human_input="approved",
         result={"status": "completed", "response": "Memo ready"},
     ) for _ in range(2)))
     assert await said() == ["Memo ready"] and origins() == []
@@ -556,13 +556,13 @@ async def test_text_typed_in_the_app_while_the_run_works_sends_nothing(start, st
     assert await said() == ["Memo ready"] and origins() == []
 
 
-async def test_text_that_answers_nothing_is_no_outcome(start, answer, said, origins, monkeypatch):  # noqa: F811
+async def test_text_that_answers_nothing_changes_nothing(start, answer, said, origins, monkeypatch):  # noqa: F811
     thread = await start(REVIEWER)
     with monkeypatch.context() as patch:
         patch.setattr(run_origin_dal, "get_origin", down)  # the result is lost
         await answer()
     out = await worker.run_user_resume({"job_try": 1}, "r9", "wf-1", thread, "hello")
-    assert out["status"] == "error" and await said() == [] and origins() == []
+    assert out["status"] == "error" and await said() == [] and len(origins()) == 1
 
 
 # -- sending is only an extra -------------------------------------------------------------------------------------------

@@ -8,6 +8,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, Tool
 
 from app.features.evaluation.task_judge import validate_agent_task
 from app.features.observability import activity_manager
+from app.features.workflow.agent_text import is_note, plain
 from app.graph.nodes.code_exec_agent import run_code_exec
 from app.graph.nodes.crew_agent import run_crew
 from app.graph.nodes.debate_agent import run_debate
@@ -198,7 +199,7 @@ async def build_agent_feedback(
 
     final_content = ""
     for msg in reversed(new_messages):
-        if isinstance(msg, AIMessage) and getattr(msg, "content", None):
+        if isinstance(msg, AIMessage) and getattr(msg, "content", None) and not is_note(msg):
             raw = msg.content
             text = raw if isinstance(raw, str) else str(raw)
             text = text.strip().strip("\u200b").strip()
@@ -224,10 +225,11 @@ async def build_agent_feedback(
 
     continuation_needed = fb_status == "partial"
     next_step_hint = ""
-    if continuation_needed and final_content:
-        m = re.search(r"\[NEXT:\s*(.+?)\]\s*$", final_content)
-        if m:
-            next_step_hint = m.group(1).strip()[:200]
+    if continuation_needed:
+        notes = [plain(m.content) for m in new_messages if isinstance(m, AIMessage) and is_note(m)]
+        hints = [m for n in notes if (m := re.search(r"\[NEXT:\s*(.+?)\]\s*$", n))]
+        if hints:
+            next_step_hint = hints[-1].group(1).strip()[:200]
         elif summary:
             next_step_hint = summary[-100:]
 
@@ -564,8 +566,9 @@ async def validate_and_retry(
 
         except Exception as exc:
             logger.error(
-                "Agent '%s' retry execution failed: %s", node_name, exc, exc_info=True,
+                "Agent '%s' retry execution failed: %s", node_name, type(exc).__name__,
             )
-            return False, f"retry error: {exc}", current_messages, f"failure:retry_error:{str(exc)[:100]}", "error", []
+            reason = type(exc).__name__
+            return False, f"retry error: {reason}", current_messages, f"failure:retry_error:{reason}", "error", []
 
     return True, "", current_messages, current_status, "evaluated", []

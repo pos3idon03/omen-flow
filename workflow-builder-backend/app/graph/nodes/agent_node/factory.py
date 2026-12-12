@@ -27,6 +27,7 @@ from app.features.tools.tool_manager import (
     LIBRARY_TOOL_KEYS,
     partition_tools,
 )
+from app.features.workflow.agent_text import note
 from app.features.workflow.prompt_builder import (
     build_date_context,
     construct_prompt_with_strategy,
@@ -48,7 +49,7 @@ from app.graph.state import WorkflowState
 from app.models.agent_feedback import AgentFeedback, _SUMMARY_MAX_LEN
 from app.utils.agent_status_bus import AgentStatusBus, AgentStatusEvent
 from app.utils.config import get_env_bool, get_env_int
-from app.utils.errors import ApprovedToolGoneError
+from app.utils.errors import ApprovedToolGoneError, WorkflowBuilderError
 from app.utils.llm_compat import (
     detect_vendor,
     forced_tool_bind_choice,
@@ -84,7 +85,7 @@ from .adaptive_planner import build_plan_context, maybe_plan
 from .output_validator import MAX_VALIDATION_RETRIES, validate_output
 from .reviewed_calls import AgentRun, is_rejected, run_in_steps
 from .reviewed_tool import Reviews, review_tool
-from .solo_loop import FALLBACK_MESSAGE, MAX_TOOL_ROUNDS, _MAX_CONSECUTIVE_LLM_FAILURES, run_solo
+from .solo_loop import MAX_TOOL_ROUNDS, _MAX_CONSECUTIVE_LLM_FAILURES, run_solo
 from .templates import build_template_context
 from .tool_execution import build_guard_lookup, execute_tool_calls
 from .triggers import build_trigger_reply_instructions, has_explicit_recipients
@@ -591,8 +592,9 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
 
         if my_count >= max_iterations:
             logger.warning("Agent '%s' reached max iterations (%d)", node_name, max_iterations)
-            response = AIMessage(content=f"Agent '{node_name}' reached its maximum iteration limit ({max_iterations}).")
-            response.additional_kwargs["agent"] = node_name
+            response = note(
+                f"Agent '{node_name}' reached its maximum iteration limit ({max_iterations}).", agent=node_name,
+            )
             return {"result": {
                 "messages": [response],
                 "actions": [f"{node_name}:failure:max_iterations_reached"],
@@ -753,7 +755,9 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
         if asked:
             missing = {ask.get("tool_name") for ask, _ in asked} - run_tool_map.keys()
             if missing and failed_tool_sources and execution_mode == "deep_agent":
-                raise RuntimeError(f"The tools of agent '{node_name}' could not be loaded. Please try again.")
+                raise WorkflowBuilderError(
+                    f"The tools of agent '{node_name}' could not be loaded. Please try again.", status_code=503,
+                )
             if missing or execution_mode != "deep_agent":
                 logger.warning("Agent '%s' cannot use the answer it waited for, nothing run", node_name)
                 raise ApprovedToolGoneError()

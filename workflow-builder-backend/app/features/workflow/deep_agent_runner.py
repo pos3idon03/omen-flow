@@ -32,6 +32,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage
 from langgraph.errors import GraphBubbleUp
 
+from app.features.workflow.agent_text import FAILED
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -361,11 +362,11 @@ async def run_deep_agent(
     except Exception as exc:
         logger.error(
             "Agent '%s': failed to build deep agent: %s",
-            node_name, exc, exc_info=True,
+            node_name, type(exc).__name__,
         )
         return (
-            [AIMessage(content=f"{FALLBACK_MESSAGE} Build error: {str(exc)[:200]}")],
-            f"failure:build_error:{str(exc)[:100]}",
+            [AIMessage(content=FAILED)],
+            f"failure:build_error:{type(exc).__name__}",
             [],
         )
 
@@ -407,12 +408,11 @@ async def run_deep_agent(
     except Exception as exc:
         logger.error(
             "Agent '%s': deep agent execution failed: %s",
-            node_name, exc, exc_info=True,
+            node_name, type(exc).__name__,
         )
-        reason = str(exc)[:200]
         return (
-            [AIMessage(content=f"{FALLBACK_MESSAGE} Reason: {reason}")],
-            f"failure:{reason}",
+            [AIMessage(content=FAILED)],
+            f"failure:{type(exc).__name__}",
             [],
         )
 
@@ -457,7 +457,7 @@ async def _invoke_and_extract(
             logger.warning(
                 "Agent '%s': deep agent errored mid-stream but recovered "
                 "partial result (%d chars): %s",
-                node_name, len(last_good_text), str(exc)[:150],
+                node_name, len(last_good_text), type(exc).__name__,
             )
             return [AIMessage(content=last_good_text)]
         raise

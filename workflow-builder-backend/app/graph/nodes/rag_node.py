@@ -8,11 +8,12 @@ a new HumanMessage for downstream agent nodes to consume.
 
 from typing import Any, Callable
 
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import HumanMessage
 
 from app.dal import rag_dal
 from app.features.rag.model_resolver import resolve_rag_embedding_model, resolve_rag_llm_model
 from app.features.rag.rag_query import hybrid_search
+from app.features.workflow.agent_text import note
 from app.graph.state import WorkflowState
 from app.utils.logger import get_logger
 
@@ -56,19 +57,13 @@ async def create_rag_node(config: dict[str, Any]) -> Callable:
         query = _extract_latest_query(messages)
         if not query:
             logger.warning("RAG node '%s': no query found in messages", node_name)
-            response = AIMessage(
-                content="No query found to search the knowledge graph.",
-            )
-            response.additional_kwargs["agent"] = node_name
-            return {"messages": [response]}
+            return {"messages": [note("No query found to search the knowledge graph.", agent=node_name)]}
 
         if not rag_store_id:
             logger.warning("RAG node '%s': no rag_store_id configured", node_name)
-            response = AIMessage(
-                content="RAG node is not configured with a knowledge graph store.",
-            )
-            response.additional_kwargs["agent"] = node_name
-            return {"messages": [response]}
+            return {"messages": [
+                note("RAG node is not configured with a knowledge graph store.", agent=node_name),
+            ]}
 
         logger.info(
             "RAG node '%s' querying store '%s' (db=%s) for: %s",
@@ -108,22 +103,19 @@ async def create_rag_node(config: dict[str, Any]) -> Callable:
                 ),
             )
             meta = result.get("metadata", {})
-            response = AIMessage(
-                content=f"Retrieved context from knowledge graph '{store_name}' "
+            response = note(
+                f"Retrieved context from knowledge graph '{store_name}' "
                 f"({len(result.get('graph_context', []))} graph triples, "
                 f"{len(result.get('vector_context', []))} vector chunks, "
                 f"{len(result.get('keyword_context', []))} keyword matches, "
                 f"reranked={meta.get('reranked', False)}).",
+                agent=node_name,
             )
-            response.additional_kwargs["agent"] = node_name
             return {"messages": [context_message, response]}
 
-        response = AIMessage(
-            content=f"No relevant context found in knowledge graph '{store_name}' "
-            f"for the query.",
-        )
-        response.additional_kwargs["agent"] = node_name
-        return {"messages": [response]}
+        return {"messages": [
+            note(f"No relevant context found in knowledge graph '{store_name}' for the query.", agent=node_name),
+        ]}
 
     return rag_node
 

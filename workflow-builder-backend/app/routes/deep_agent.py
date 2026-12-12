@@ -30,7 +30,7 @@ from app.features.agents.deep_agent_orchestrator import (
 )
 from app.features.auth.context import AuthContext
 from app.features.auth.dependencies import get_auth_context
-from app.utils.errors import ConversationRefusedError
+from app.utils.errors import ConversationRefusedError, text_for_people
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -67,8 +67,8 @@ async def plan_stream(
             headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
         )
     except Exception as exc:
-        logger.error("Deep agent plan stream error: %s", exc, exc_info=True)
-        raise HTTPException(status_code=500, detail=str(exc))
+        logger.error("Deep agent plan stream error: %s", type(exc).__name__)
+        raise HTTPException(status_code=500, detail=text_for_people(exc))
 
 
 @router.post("/execute/stream")
@@ -91,8 +91,8 @@ async def execute_stream(
             headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
         )
     except Exception as exc:
-        logger.error("Deep agent execute stream error: %s", exc, exc_info=True)
-        raise HTTPException(status_code=500, detail=str(exc))
+        logger.error("Deep agent execute stream error: %s", type(exc).__name__)
+        raise HTTPException(status_code=500, detail=text_for_people(exc))
 
 
 @router.post("/execute/resume/stream")
@@ -118,8 +118,8 @@ async def resume_execute_stream(
             headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
         )
     except Exception as exc:
-        logger.error("Deep agent resume stream error: %s", exc, exc_info=True)
-        raise HTTPException(status_code=500, detail=str(exc))
+        logger.error("Deep agent resume stream error: %s", type(exc).__name__)
+        raise HTTPException(status_code=500, detail=text_for_people(exc))
 
 
 # ---------------------------------------------------------------------------
@@ -277,8 +277,8 @@ async def create_conversation(
         conv = await dal.create_conversation(data)
         return _to_conv_response(conv)
     except Exception as exc:
-        logger.error("Failed to create deep-agent conversation: %s", exc, exc_info=True)
-        raise HTTPException(status_code=500, detail=str(exc))
+        logger.error("Failed to create deep-agent conversation: %s", type(exc).__name__)
+        raise HTTPException(status_code=500, detail=text_for_people(exc))
 
 
 @router.get("/conversations", response_model=DeepAgentConversationListResponse)

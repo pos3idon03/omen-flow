@@ -21,6 +21,8 @@ from app.utils.errors import (
     RunLockUnavailableError,
     RunStoppedError,
     ThreadBusyError,
+    WorkflowBuilderError,
+    text_for_people,
 )
 from app.utils.logger import get_logger
 
@@ -80,7 +82,7 @@ TOO_LONG_MESSAGE = (
 RECORD_RETRY_SECONDS = 30
 
 
-class RunTooLongError(Exception):
+class RunTooLongError(WorkflowBuilderError):
     """A run reached our own time limit. The text is for the user."""
 
 
@@ -305,7 +307,7 @@ async def run_scheduled_workflow(
             workflow_id, schedule_id, type(exc).__name__,
         )
         await _record_failed_start(run_id, workflow_id, thread_id)
-        return {"status": "error", "detail": str(exc)}
+        return {"status": "error", "detail": text_for_people(exc)}
 
 
 async def _record_failed_start(run_id: str, workflow_id: str, thread_id: str) -> None:
@@ -405,11 +407,11 @@ async def run_user_workflow(
     except Exception as exc:
         if ended := await _ended_before(exc, run_id):
             return ended
-        logger.error("User workflow failed: run=%s workflow=%s error=%s", run_id, workflow_id, exc)
+        logger.error("User workflow failed: run=%s workflow=%s error=%s", run_id, workflow_id, type(exc).__name__)
         from app.features.workflow.run_event_stream import publish_event
 
-        await publish_event(run_id, {"type": "error", "message": str(exc)})
-        return {"status": "error", "detail": str(exc)}
+        await publish_event(run_id, {"type": "error", "message": text_for_people(exc)})
+        return {"status": "error", "detail": text_for_people(exc)}
 
 
 async def run_evaluation(
@@ -527,10 +529,8 @@ async def run_user_resume(
     )
     if target_type == "agent":
         await after_answer(workflow_id, thread_id, run_id, approval_id, result)
-    else:
-        await run_origin.deliver_resumed_result(
-            thread_id=thread_id, human_input=human_input, result=result, from_approval=bool(approval_id),
-        )
+    elif approval_id:  # what a typed answer leads to stays in the app
+        await run_origin.deliver_resumed_result(thread_id=thread_id, human_input=human_input, result=result)
     return result
 
 
@@ -608,9 +608,9 @@ async def _run_user_resume(
         )
         from app.features.workflow.run_event_stream import publish_event
 
-        await publish_event(run_id, {"type": "error", "message": str(exc)})
+        await publish_event(run_id, {"type": "error", "message": text_for_people(exc)})
         refused = {"refused": True} if isinstance(exc, ConversationRefusedError) else {}  # nothing has changed
-        return {"status": "error", "detail": str(exc), **refused}
+        return {"status": "error", "detail": text_for_people(exc), **refused}
 
 
 async def run_rag_extraction(ctx: dict, store_id: str) -> dict[str, Any]:
@@ -877,11 +877,11 @@ async def run_deep_agent_execute(
         await record_interrupted_resume(run_id, conversation_id, user_id, origin, str(exc))
         return {"status": "error", "detail": str(exc)}
     except Exception as exc:
-        logger.error("Deep agent execute failed: run=%s error=%s", run_id, exc)
+        logger.error("Deep agent execute failed: run=%s error=%s", run_id, type(exc).__name__)
         from app.features.workflow.run_event_stream import publish_event
 
-        await publish_event(run_id, {"type": "error", "message": str(exc)})
-        return {"status": "error", "detail": str(exc)}
+        await publish_event(run_id, {"type": "error", "message": text_for_people(exc)})
+        return {"status": "error", "detail": text_for_people(exc)}
 
 
 async def run_deep_agent_resume(
@@ -948,8 +948,8 @@ async def run_deep_agent_resume(
         logger.error("Deep agent resume failed: run=%s error=%s", run_id, type(exc).__name__)
         from app.features.workflow.run_event_stream import publish_event
 
-        await publish_event(run_id, {"type": "error", "message": str(exc)})
-        return {"status": "error", "detail": str(exc)}
+        await publish_event(run_id, {"type": "error", "message": text_for_people(exc)})
+        return {"status": "error", "detail": text_for_people(exc)}
 
 
 _WORKFLOW_TIMEOUT = int(os.environ.get("WORKFLOW_JOB_TIMEOUT", "14400"))  # 4 hours default

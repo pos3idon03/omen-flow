@@ -15,7 +15,7 @@ from app.features.tracing.tracing_projects import get_testing_project_name, proj
 from app.features.observability import activity_manager
 from app.graph.nodes.agent_node import create_agent_node
 from app.graph.state import WorkflowState
-from app.utils.errors import NodeNotFoundError, WorkflowBuilderError
+from app.utils.errors import NodeNotFoundError, WorkflowBuilderError, text_for_people
 from app.utils.image_upload import extract_and_upload_images
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
@@ -232,9 +232,9 @@ async def run_agent_node_test_stream(
     try:
         agent_callable = await create_agent_node(config)
     except Exception as exc:
-        logger.error("Failed to build agent callable for test: %s", exc, exc_info=True)
+        logger.error("Failed to build agent callable for test: %s", type(exc).__name__)
         raise WorkflowBuilderError(
-            f"Failed to initialise agent: {exc}", status_code=400,
+            f"The agent could not be started. {text_for_people(exc)}", status_code=400,
         )
 
     graph = StateGraph(WorkflowState)
@@ -325,8 +325,8 @@ async def run_agent_node_test_stream(
         yield _sse_event({"type": "terminated", "message": "Client disconnected"})
         return
     except Exception as exc:
-        logger.error("Agent test execution failed: %s", exc, exc_info=True)
-        yield _sse_event({"type": "error", "message": str(exc)})
+        logger.error("Agent test execution failed: %s", type(exc).__name__)
+        yield _sse_event({"type": "error", "message": text_for_people(exc)})
 
 
 async def _log_node_test_activity(

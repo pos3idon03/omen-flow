@@ -17,7 +17,6 @@ pause, and its run would silently replace it.
 from dataclasses import dataclass
 from typing import Any, TypedDict
 
-from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.config import get_config
 from langgraph.errors import UnknownInterruptError
@@ -25,7 +24,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.pregel._task_status import read_task_statuses
 from langgraph.types import Command, _interrupt_id, interrupt
 
-from app.features.workflow import thread_lock
+from app.features.workflow import agent_text, thread_lock
 from app.features.workflow.checkpoint_pool import get_async_postgres_saver, is_store_down
 from app.features.workflow.run_event_stream import was_thread_stopped
 from app.graph.state import WorkflowState
@@ -358,7 +357,7 @@ async def end_questions(thread_id: str, note: str = "") -> None:
     """
     await _write_state(thread_id, WorkflowState, None, END)
     if note:
-        await _write_state(thread_id, WorkflowState, {"messages": [AIMessage(content=note)]}, "nothing")
+        await _write_state(thread_id, WorkflowState, {"messages": [agent_text.note(note)]}, "nothing")
 
 
 class _PlanRun(TypedDict):

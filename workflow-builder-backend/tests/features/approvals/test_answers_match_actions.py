@@ -192,7 +192,7 @@ async def test_the_list_works_without_signing_in(run, client, rows):
     assert r.status_code == 200 and r.json()["total"] == 1
 
 
-async def test_a_run_resumed_by_a_personal_bot_belongs_to_its_owner(monkeypatch, fake_db, slack_channel, fake_redis, slack):
+async def test_a_run_resumed_by_a_personal_bot_belongs_to_its_owner(monkeypatch, sender_question, slack_channel, fake_redis, slack):
     owner, seen = str(uuid.uuid4()), []
 
     async def resume(*a, **k):
@@ -200,10 +200,7 @@ async def test_a_run_resumed_by_a_personal_bot_belongs_to_its_owner(monkeypatch,
         return {"response": "ok"}
 
     monkeypatch.setattr(workflow_executor, "resume_workflow", resume)
-    fake_db.seed("pending_interrupts", {
-        "channel_id": "chan-sl-1", "sender_key": "C7:1.0:U9", "workflow_id": "wf-1", "thread_id": "t-1",
-        "interrupt_prompt": "Which?", "resolved": False,
-    })
+    sender_question(sender_key="C7:1.0:U9")
     payload = {"slack_channel": "C7", "thread_ts": "1.0", "ts": "1.0", "slack_user_id": "U9", "is_dm": False}
     result = await routing_agent._try_resume_interrupt(
         {**slack_channel, "user_id": owner}, "chan-sl-1", "slack", "C7:1.0:U9", "yes", {}, payload,
