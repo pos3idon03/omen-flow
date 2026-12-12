@@ -1204,8 +1204,8 @@ async def _record_stopped_execution(
     """Show a run that the user stopped to the app, as ``_record_failed_execution`` does."""
     from app.features.workflow.run_event_stream import clear_cancellation, publish_event
 
-    await clear_cancellation(run_id)
     await publish_event(run_id, {"type": "terminated", "message": "Run cancelled by user."})
+    await clear_cancellation(run_id)  # last: until the app is told, a retry must stop too
     await _persist_message(
         conversation_id, "system", "Run was cancelled by user.", "execution_done",
     )

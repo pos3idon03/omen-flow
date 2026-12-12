@@ -200,14 +200,14 @@ async def unmark_started(approval_id: str) -> None:
         )
 
 
-async def never_started(approval_id: str) -> bool:
-    """Whether the approval says that nothing ran for it. Raises when it cannot be read."""
+async def may_still_start(approval_id: str) -> bool:
+    """Whether nothing ran for this answer and no other took its place. Raises when it cannot be read."""
     try:
         approval = await approval_dal.get_approval(approval_id)
     except Exception as exc:
         logger.warning("Approval not read: approval=%s error=%s", approval_id, type(exc).__name__)
         raise ProgressUnknownError() from exc
-    return bool(approval) and "resume_started_at" not in (approval.get("metadata") or {})
+    return bool(approval) and is_open(approval)
 
 
 async def mark_out_of_date(approval_id: str) -> dict[str, Any] | None:

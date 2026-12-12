@@ -534,3 +534,218 @@ async def test_the_agent_stream_passes_a_cancel_on(plan):
     task = asyncio.create_task(collect(agent_tester.run_standalone_agent_stream("a-1", "go", "t-1")))
     await reached(gate)
     await shut_down(task)
+
+
+# -- one answer for one question ---------------------------------------------------------------------------------------------
+
+def retry(job):
+    return worker.run_user_resume({"job_try": 2}, *job.args, **job.kwargs)
+
+
+@pytest.mark.parametrize("decision", ["approved", "rejected"])
+async def test_a_question_answered_during_the_restart_is_not_asked_again(run, rows, work, slack, slack_channel, slack_api, fake_redis, decision):
+    await run.start(SEND)
+    await slack.click(slack_channel, f"{rows()[0]['id']}|approved")
+    run.before["act"] = Gate()
+    task = asyncio.create_task(work())
+    await reached(run.before["act"])
+    await shut_down(task)
+    run.before.clear()
+    await slack.click(slack_channel, f"{rows()[1]['id']}|{decision}")
+    first, second = fake_redis.jobs
+    assert await retry(first) == {"status": "already_finished"}
+    assert [r["status"] for r in rows()] == ["approved", decision] and len(slack_api.posts) == 2
+    assert fake_redis.jobs == [first, second] and run.ran == []
+    await work()
+    assert run.ran == [f"guard_{decision}:send_mail"]
+    assert [r["status"] for r in rows()] == ["approved", decision] and len(slack_api.posts) == 2
+
+
+@pytest.mark.parametrize("first", ["pending", "rejected"])
+async def test_only_one_approval_of_a_question_can_be_answered(run, rows, work, fake_db, slack, slack_channel, fake_redis, first):
+    """Two rows for one question, as earlier versions could leave them."""
+    await run.start(SEND)
+    second = "5c1f6a7e-0d52-4a3b-8a57-3d7f3a1f2b10"
+    fake_db.seed("approvals", {**rows()[0], "id": second})
+    if first == "rejected":
+        await approval_dal.resolve_if_pending(rows()[0]["id"], {"status": "rejected"})
+    await slack.click(slack_channel, f"{second}|approved")
+    if first == "rejected":
+        assert [r["status"] for r in rows()] == ["rejected", "superseded"] and fake_redis.jobs == []
+        return
+    await slack.click(slack_channel, f"{rows()[0]['id']}|rejected")
+    assert [r["status"] for r in rows()] == ["superseded", "approved"] and len(fake_redis.jobs) == 1
+    await work()
+    assert run.ran == ["guard_approved:send_mail"]
+
+
+@pytest.mark.parametrize("cut", ["before", "after"])
+async def test_a_stopped_answer_is_not_used_by_a_retry(run, rows, work, slack, slack_channel, fake_redis, monkeypatch, cut):
+    """The worker shuts down just before, or just after, the reviewer is asked again."""
+    await run.start(SEND)
+    await slack.click(slack_channel, f"{rows()[0]['id']}|approved")
+    gate = slow(monkeypatch, approval_resume, "mark_started")
+    task = asyncio.create_task(work())
+    await reached(gate)
+    asking = slow(monkeypatch, workflow_executor, "ask_reviewer_again") if cut == "before" else None
+    await request_cancellation(approval_resume.run_id_of(rows()[0]))
+    if asking:
+        await reached(asking)
+        await shut_down(task)
+    else:
+        await ended(task)
+    await retry(fake_redis.jobs[0])
+    assert [r["status"] for r in rows()] == ["approved", "pending"] and run.ran == []
+
+
+async def test_a_replaced_answer_is_not_used_by_a_retry(run, rows, work, slack, slack_channel, fake_redis, monkeypatch):
+    """The run could not be prepared, and the worker shuts down after the reviewer was asked again."""
+    await run.start(SEND)
+    await slack.click(slack_channel, f"{rows()[0]['id']}|approved")
+
+    async def broken(workflow_id):
+        raise RuntimeError("purple elephant")
+
+    with monkeypatch.context() as m:
+        m.setattr(workflow_executor, "_get_or_compile", broken)
+        telling = slow(m, run_event_stream, "publish_event")
+        task = asyncio.create_task(work())
+        await reached(telling)
+        await shut_down(task)
+    await retry(fake_redis.jobs[0])
+    assert [r["status"] for r in rows()] == ["approved", "pending"] and run.ran == []
+
+
+# -- Stop, then a shutdown -----------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("cut", ["before", "after"])
+async def test_a_stopped_run_does_not_start_on_the_retry(run, events, monkeypatch, cut):
+    """The shutdown comes just before, or just after, the app is told that the run was stopped."""
+    gate, real = Gate(), run_event_stream.publish_event
+
+    async def publish(run_id, event):
+        ends = event["type"] == "terminated" and not gate.reached.is_set()
+        if ends and cut == "before":
+            await gate()
+        await real(run_id, event)
+        if ends and cut == "after":
+            await gate()
+
+    monkeypatch.setattr(run_event_stream, "publish_event", publish)
+    preparing = slow(monkeypatch, workflow_executor, "retrieve_soul_context")
+    task = asyncio.create_task(job())
+    await reached(preparing)
+    await request_cancellation("r1")
+    await reached(gate)
+    await shut_down(task)
+    assert (await job(job_try=2))["status"] == ("terminated" if cut == "before" else "already_finished")
+    assert run.texts == [] and events().count("terminated") == 1 and events()[-1] == "terminated"
+
+
+async def test_a_stopped_plan_does_not_start_on_the_retry(plan, events, monkeypatch):
+    args = ("r2", PLAN, "conv-1", "u", "intent")
+    plan[0].go.set()
+    await request_cancellation("r2")
+    gate = slow(monkeypatch, run_event_stream, "publish_event")
+    task = asyncio.create_task(worker.run_deep_agent_execute({"job_try": 1}, *args))
+    await reached(gate)
+    await shut_down(task)
+    assert (await worker.run_deep_agent_execute({"job_try": 2}, *args))["status"] == "terminated"
+    assert plan[1] == [] and events("r2") == ["terminated"]
+
+
+# -- several shutdowns -----------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("name", ["run_user_workflow", "run_deep_agent_execute"])
+async def test_a_run_that_never_gets_to_begin_still_ends(plan, run, fake_redis, monkeypatch, name):
+    """Every try is cut off while it is being prepared, as often as arq repeats the job."""
+    began = asyncio.Event()
+
+    async def prepare(*args, **kwargs):
+        began.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(workflow_executor, "retrieve_soul_context", prepare)
+    monkeypatch.setattr(deep_agent_orchestrator, "_get_llm_with_fallback", prepare)
+    args = ("r2", "wf-1", "go") if name == "run_user_workflow" else ("r2", PLAN, "conv-1", "u", "intent")
+    [settings] = [f for f in worker.WorkerSettings.functions if getattr(f, "name", "") == name]
+    most = settings.max_tries or worker.WorkerSettings.max_tries
+    for number in range(1, most + 1):
+        began.clear()
+        task = asyncio.create_task(getattr(worker, name)({"job_try": number}, *args))
+        started = asyncio.create_task(began.wait())
+        await asyncio.wait({task, started}, timeout=2, return_when=asyncio.FIRST_COMPLETED)
+        started.cancel()
+        if task.done():
+            break
+        await shut_down(task)
+    assert fake_redis.events("r2") and fake_redis.events("r2")[-1]["type"] == "error"
+    assert worker.RESTARTED_MESSAGE in fake_redis.events("r2")[-1].values()
+    assert task.result() == {"status": "restarted"} and run.texts == plan[1] == []
+    assert 2 < number < most, "a shutdown during the last try would leave no end"
+
+
+# -- a question that is already there --------------------------------------------------------------------------------------------
+
+@pytest.fixture
+def paused_plan(plan, monkeypatch):
+    """A plan whose first step asks the user something. Returns the gate just after the app was told."""
+    plan[0].go.set()
+    gate, real = Gate(), activity_manager.log_event
+
+    async def asks(*args):
+        return {"message": "Which one?", "questions": ["Which one?"]}
+
+    async def log(**fields):
+        if fields["event_type"] == "workflow_interrupted":
+            await gate()
+        return await real(**fields)
+
+    monkeypatch.setattr(deep_agent_orchestrator, "_detect_step_clarification", asks)
+    monkeypatch.setattr(activity_manager, "log_event", log)
+    return gate
+
+
+def plan_job(resumed: bool, job_try: int = 1):
+    args = ("r2", PLAN, "conv-1", "u", "intent")
+    if resumed:
+        return worker.run_deep_agent_resume({"job_try": job_try}, *args, 1, "yes")
+    return worker.run_deep_agent_execute({"job_try": job_try}, *args)
+
+
+@pytest.mark.parametrize("resumed", [False, True])
+async def test_a_plan_that_waits_for_the_user_is_not_failed_by_a_retry(paused_plan, fake_db, events, resumed):
+    task = asyncio.create_task(plan_job(resumed))
+    await reached(paused_plan)
+    await shut_down(task)
+    assert await plan_job(resumed, job_try=2) == {"status": "already_finished"}
+    assert events("r2")[-1] == "execution_paused"
+    assert fake_db.rows("deep_agent_conversations")[0]["status"] == "executing"
+
+
+@pytest.mark.parametrize("resumed", [False, True])
+async def test_a_plan_that_waits_for_the_user_did_not_take_too_long(paused_plan, fake_db, events, monkeypatch, resumed):
+    monkeypatch.setattr(worker, "_DEEP_AGENT_LIMIT", 0.1)
+    assert await ended(asyncio.create_task(plan_job(resumed))) == {"status": "paused"}
+    assert paused_plan.reached.is_set() and events("r2")[-1] == "execution_paused"
+    assert fake_db.rows("deep_agent_conversations")[0]["status"] == "executing"
+
+
+@pytest.mark.parametrize("resumed", [False, True])
+async def test_a_run_that_has_asked_did_not_take_too_long(run, rows, work, slack, slack_channel, events, monkeypatch, resumed):
+    run_id, start = "r1", job
+    run.plan = [SEND]
+    if resumed:
+        await run.start(SEND, ("delete_record", {"id": "7"}))
+        await slack.click(slack_channel, f"{rows()[0]['id']}|approved")
+        run_id, start = approval_resume.run_id_of(rows()[0]), work
+    monkeypatch.setattr(worker, "_RUN_LIMIT", 0.1)
+    gate = slow(monkeypatch, approval_manager, "create_approval")
+    task = asyncio.create_task(start())
+    await reached(gate)
+    await asyncio.sleep(0.2)
+    gate.go.set()
+    result = await ended(task)
+    assert result == ([{"status": "interrupted"}] if resumed else {"status": "interrupted"})
+    assert events(run_id)[-1] == "interrupt" and "error" not in events(run_id)
+    assert [r["status"] for r in rows()] == (["approved", "pending"] if resumed else ["pending"])

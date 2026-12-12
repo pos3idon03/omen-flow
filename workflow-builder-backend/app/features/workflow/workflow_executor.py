@@ -1952,13 +1952,13 @@ async def _until_stopped(
     try:
         return await run_until_stopped(run_id, run)
     except RunStoppedError:
-        await clear_cancellation(run_id)
         # A question that was already asked stays, and the app was told about it.
         status = await terminal_status(run_id)
         if status is None:
             status = "terminated"
             await publish_event(run_id, {"type": "terminated", "thread_id": thread_id})
             await set_run_ttl(run_id)
+        await clear_cancellation(run_id)  # last: until the app is told, a retry must stop too
         return {"status": status, "thread_id": thread_id}
 
 

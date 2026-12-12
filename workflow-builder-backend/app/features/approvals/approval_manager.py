@@ -84,20 +84,25 @@ async def create_approval(
 ) -> dict[str, Any]:
     """Create a new pending approval record when a workflow hits an approval interrupt.
 
-    ``interrupt_data`` names the pause. Its own pending row is returned instead,
-    with ``reused`` set; the run's other pending rows are closed, because the
-    run no longer waits for them.
+    ``interrupt_data`` names the pause. Its own open row is returned instead,
+    with ``reused`` set: an answered one first, whose answer is still on its way
+    to the run. The run's other pending rows are closed, because the run no
+    longer waits for them. The caller holds the thread.
     """
-    pending = [
-        row for row in await approval_dal.list_for_thread(workflow_id, thread_id)
-        if row["status"] == "pending"
+    rows = await approval_dal.list_for_thread(workflow_id, thread_id)
+    still_open = [
+        row for row in rows
+        if _pause_of(row) == interrupt_data["interrupt_id"] and approval_resume.is_open(row)
     ]
-    existing = next((r for r in pending if _pause_of(r) == interrupt_data["interrupt_id"]), None)
-    for row in pending:
-        if row is not existing:
+    existing = min(still_open, key=lambda row: row["status"] == "pending", default=None)
+    for row in rows:
+        if row["status"] == "pending" and row is not existing:
             await _supersede(row, "new_pause")
     if existing:
-        logger.info("Reusing pending approval: id=%s thread=%s", existing["id"], thread_id)
+        logger.info(
+            "Reusing open approval: id=%s status=%s thread=%s",
+            existing["id"], existing["status"], thread_id,
+        )
         return {**existing, "reused": True}
 
     requester = _as_uuid(requested_by) if requested_by else None
@@ -169,6 +174,20 @@ async def _current_pause(approval: dict[str, Any]) -> str:
     return pause.id
 
 
+async def _close_others(approval: dict[str, Any], pause: str) -> None:
+    """Leave this approval as the only one of its pause that can be answered.
+
+    Closes it and raises ``ApprovalOutOfDateError`` when another one has been
+    answered and that answer is still on its way to the run.
+    """
+    for row in await approval_dal.list_for_thread(approval["workflow_id"], approval["thread_id"]):
+        if row["id"] == approval["id"] or _pause_of(row) != pause or not approval_resume.is_open(row):
+            continue
+        if row["status"] != "pending" or not await _supersede(row, "answered_elsewhere"):
+            await _supersede(approval, "answered_elsewhere")
+            raise ApprovalOutOfDateError()
+
+
 async def resolve_in_app(
     approval_id: str, decision: str, ctx: AuthContext, feedback: str | None = None,
 ) -> dict[str, Any]:
@@ -210,10 +229,11 @@ async def resolve_approval(
     Callers check first who may answer. The first answer wins, wherever it is
     given: later ones get ``ApprovalAlreadyResolvedError`` and queue nothing.
     ``ApprovalOutOfDateError`` means that the run no longer waits for this
-    approval. ``resolved_via`` and the Slack user who clicked are kept in the
-    metadata. If the resume was certainly not queued, the approval is opened
-    again and ``ApprovalNotQueuedError`` is raised. If that is uncertain the
-    decision stands, and the scheduler queues the same job again.
+    approval, or that another approval of the same pause was answered.
+    ``resolved_via`` and the Slack user who clicked are kept in the metadata.
+    If the resume was certainly not queued, the approval is opened again and
+    ``ApprovalNotQueuedError`` is raised. If that is uncertain the decision
+    stands, and the scheduler queues the same job again.
     """
     row = await approval_dal.get_approval(approval_id)
     if not row:
@@ -221,6 +241,7 @@ async def resolve_approval(
     if row["status"] != "pending":
         raise _not_pending(row)
     pause = await _current_pause(row)
+    await _close_others(row, pause)
 
     metadata = row.get("metadata") or {}
     updates: dict[str, Any] = {

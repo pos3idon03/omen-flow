@@ -94,6 +94,14 @@ async def _within(seconds: float, run: Coroutine[Any, Any, dict[str, Any]]) -> d
         raise
 
 
+async def _ended_before(exc: Exception, run_id: str) -> dict[str, Any] | None:
+    """The result of a run that had told its end, or its question, when our time limit came."""
+    from app.features.workflow.run_event_stream import terminal_status
+
+    status = await terminal_status(run_id) if isinstance(exc, RunTooLongError) else None
+    return {"status": status} if status else None
+
+
 async def _tell_sender(
     channel_id: str, channel_type: str, event_payload: dict[str, Any], text: str,
 ) -> None:
@@ -266,15 +274,18 @@ async def run_user_workflow(
     """Execute a user-initiated workflow via the Redis Streams event bus.
 
     A retry (``job_try`` > 1, after a worker shutdown) runs only when the graph
-    had not begun. Otherwise it would repeat steps that are done: it tells the
-    user, who can ask again.
+    had not begun and the user had not stopped the run. Otherwise, and after
+    ``RUN_TRIES``, it tells the user, who can ask again.
     """
     from app.features.workflow import workflow_executor
-    from app.features.workflow.run_event_stream import begun_thread
+    from app.features.workflow.run_event_stream import begun_thread, terminal_status
 
-    if ctx.get("job_try", 1) > 1 and (begun := await begun_thread(run_id)):
-        logger.warning("User workflow retried, not run: run=%s thread=%s", run_id, begun)
-        return {"status": await _record_cut_off(run_id, workflow_id, begun)}
+    job_try = ctx.get("job_try", 1)
+    if job_try > 1:
+        begun = await begun_thread(run_id)
+        if begun or job_try > RUN_TRIES or await terminal_status(run_id):
+            logger.warning("User workflow retried, not run: run=%s thread=%s", run_id, begun)
+            return {"status": await _record_cut_off(run_id, workflow_id, begun or thread_id or "")}
 
     try:
         result = await _within(_RUN_LIMIT, workflow_executor.execute_workflow_to_stream(
@@ -288,6 +299,8 @@ async def run_user_workflow(
         logger.info("User workflow complete: run=%s workflow=%s", run_id, workflow_id)
         return result
     except Exception as exc:
+        if ended := await _ended_before(exc, run_id):
+            return ended
         logger.error("User workflow failed: run=%s workflow=%s error=%s", run_id, workflow_id, exc)
         from app.features.workflow.run_event_stream import publish_event
 
@@ -326,6 +339,12 @@ async def run_evaluation(
         logger.error("Evaluation failed: eval_id=%s error=%s", eval_id, exc)
         return {"status": "error", "detail": str(exc)}
 
+
+# After a shutdown a run that had not begun starts again, up to this many tries in
+# all. arq allows more (_ALL_TRIES): those only tell the user, so that a shutdown
+# during one of them does not leave the run without an end.
+RUN_TRIES = 10
+_ALL_TRIES = RUN_TRIES + 10
 
 # An approved resume waits for the thread or the database by trying again. It may
 # do so for as long as another run can last.
@@ -378,15 +397,19 @@ async def run_user_resume(
     ``approval_id`` and ``interrupt_id`` name the approval this answers and the
     only pause it may answer. A retry (``job_try`` > 1, after a worker
     shutdown) resumes nothing, because the first try may already have acted on
-    the answer, unless the approval shows that it never began. A resume for an
-    approval that cannot begin yet raises ``Retry``: the answer is not lost.
+    the answer, unless the approval shows that it never began and the user had
+    not stopped it. A resume for an approval that cannot begin yet raises
+    ``Retry``: the answer is not lost.
     """
     from app.features.approvals import approval_resume
     from app.features.workflow import workflow_executor
+    from app.features.workflow.run_event_stream import terminal_status
 
     try:
         run_again = ctx.get("job_try", 1) == 1 or bool(
-            approval_id and await approval_resume.never_started(approval_id)
+            approval_id
+            and await approval_resume.may_still_start(approval_id)
+            and not await terminal_status(run_id)
         )
     except approval_resume.ProgressUnknownError as exc:
         raise _resume_later(approval_id, exc) from None
@@ -421,6 +444,8 @@ async def run_user_resume(
             raise _resume_later(approval_id, exc) from None
         if approval_id:
             await workflow_executor.ask_reviewer_again(approval_id)
+        if ended := await _ended_before(exc, run_id):
+            return ended
         logger.error(
             "User resume failed: run=%s thread=%s error=%s", run_id, thread_id, type(exc).__name__,
         )
@@ -569,6 +594,19 @@ async def run_tool_memory_consolidation(
         return {"status": "error", "detail": str(exc)}
 
 
+async def _record_plan_cut_off(
+    run_id: str, conversation_id: str, user_id: str, origin: str | None,
+) -> dict[str, Any]:
+    """``_record_cut_off`` for a plan."""
+    from app.features.agents.deep_agent_orchestrator import record_interrupted_resume
+    from app.features.workflow.run_event_stream import terminal_status
+
+    if await terminal_status(run_id):
+        return {"status": "already_finished"}
+    await record_interrupted_resume(run_id, conversation_id, user_id, origin, RESTARTED_MESSAGE)
+    return {"status": "restarted"}
+
+
 async def run_deep_agent_execute(
     ctx: dict,
     run_id: str,
@@ -581,22 +619,18 @@ async def run_deep_agent_execute(
     """Execute a deep-agent plan via the Redis Streams event bus.
 
     Like ``run_user_workflow``, a retry after a worker shutdown runs only when
-    no step had begun.
+    no step had begun, and not after ``RUN_TRIES``.
     """
     from app.features.agents.deep_agent_orchestrator import (
         execute_plan_to_stream,
         record_interrupted_resume,
     )
-    from app.features.workflow.run_event_stream import get_run_status, terminal_status
+    from app.features.workflow.run_event_stream import get_run_status
 
-    if ctx.get("job_try", 1) > 1 and await get_run_status(run_id):  # a step tells when it begins
+    job_try = ctx.get("job_try", 1)
+    if job_try > RUN_TRIES or (job_try > 1 and await get_run_status(run_id)):  # a step tells when it begins
         logger.warning("Deep agent execute retried, not run: run=%s conversation=%s", run_id, conversation_id)
-        if await terminal_status(run_id):
-            return {"status": "already_finished"}
-        await record_interrupted_resume(
-            run_id, conversation_id, user_id, origin, RESTARTED_MESSAGE,
-        )
-        return {"status": "restarted"}
+        return await _record_plan_cut_off(run_id, conversation_id, user_id, origin)
 
     try:
         result = await _within(_DEEP_AGENT_LIMIT, execute_plan_to_stream(
@@ -610,6 +644,8 @@ async def run_deep_agent_execute(
         logger.info("Deep agent execute complete: run=%s conversation=%s", run_id, conversation_id)
         return result
     except RunTooLongError as exc:
+        if ended := await _ended_before(exc, run_id):
+            return ended
         logger.error("Deep agent execute took too long: run=%s", run_id)
         await record_interrupted_resume(run_id, conversation_id, user_id, origin, str(exc))
         return {"status": "error", "detail": str(exc)}
@@ -646,10 +682,7 @@ async def run_deep_agent_resume(
         logger.warning(
             "Deep agent resume retried, not run: run=%s conversation=%s", run_id, conversation_id,
         )
-        await record_interrupted_resume(
-            run_id, conversation_id, user_id, origin, RESTARTED_MESSAGE,
-        )
-        return {"status": "restarted"}
+        return await _record_plan_cut_off(run_id, conversation_id, user_id, origin)
 
     try:
         result = await _within(_DEEP_AGENT_LIMIT, resume_execute_to_stream(
@@ -666,6 +699,8 @@ async def run_deep_agent_resume(
         logger.info("Deep agent resume complete: run=%s conversation=%s", run_id, conversation_id)
         return result
     except RunTooLongError as exc:
+        if ended := await _ended_before(exc, run_id):
+            return ended
         logger.error("Deep agent resume took too long: run=%s", run_id)
         await record_interrupted_resume(run_id, conversation_id, user_id, origin, str(exc))
         return {"status": "error", "detail": str(exc)}
@@ -700,8 +735,8 @@ class WorkerSettings:
     functions = [
         func(run_routed_trigger, timeout=_WORKFLOW_TIMEOUT),
         func(run_scheduled_workflow, timeout=_WORKFLOW_TIMEOUT),
-        func(run_user_workflow, timeout=_WORKFLOW_TIMEOUT),
-        # Only a resume for an approval uses more than two tries, to wait (_resume_later).
+        func(run_user_workflow, timeout=_WORKFLOW_TIMEOUT, max_tries=_ALL_TRIES),
+        # A resume for an approval also uses its tries to wait (_resume_later).
         func(
             run_user_resume, timeout=_WORKFLOW_TIMEOUT,
             max_tries=_WORKFLOW_TIMEOUT // RESUME_RETRY_SECONDS + 20,
@@ -712,7 +747,7 @@ class WorkerSettings:
         run_playground_memory_extraction,
         run_memory_consolidation,
         run_tool_memory_consolidation,
-        func(run_deep_agent_execute, timeout=_DEEP_AGENT_TIMEOUT),
+        func(run_deep_agent_execute, timeout=_DEEP_AGENT_TIMEOUT, max_tries=_ALL_TRIES),
         func(run_deep_agent_resume, timeout=_DEEP_AGENT_TIMEOUT),
     ]
     on_startup = startup
