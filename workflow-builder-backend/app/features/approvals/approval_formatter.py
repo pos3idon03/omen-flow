@@ -6,42 +6,15 @@ so the frontend can render clean approval cards instead of raw prompt dumps.
 
 from typing import Any
 
-# ---------------------------------------------------------------------------
-# Tool display-name registry
-# ---------------------------------------------------------------------------
-# Maps internal tool names to human-readable labels.  Tools not listed here
-# fall back to an auto-generated label derived from the tool name itself.
-
-_TOOL_DISPLAY_NAMES: dict[str, str] = {
-    # Email
-    "send_email": "Send Email",
-    "gmail_send_email": "Send Gmail",
-}
-
-# ---------------------------------------------------------------------------
-# Content-type extractors
-# ---------------------------------------------------------------------------
-# Each extractor receives (tool_name, tool_args) and returns a content_preview
-# dict with a "type" key and type-specific fields.
-
-_EMAIL_TOOLS = frozenset({
-    "send_email",
-    "gmail_send_email",
-})
-
 
 def get_tool_display_name(tool_name: str) -> str:
-    """Return a human-readable label for a tool, with auto-generation fallback."""
-    if tool_name in _TOOL_DISPLAY_NAMES:
-        return _TOOL_DISPLAY_NAMES[tool_name]
+    """Return a human-readable label generated from the tool name."""
     label = tool_name.replace("_", " ").strip()
     return label.title() if label else tool_name
 
 
 def extract_content_preview(tool_name: str, tool_args: dict[str, Any]) -> dict[str, Any]:
     """Build a typed content preview dict from tool arguments."""
-    if tool_name in _EMAIL_TOOLS:
-        return _email_preview(tool_args)
     return _generic_preview(tool_args)
 
 
@@ -54,13 +27,6 @@ def format_guard_title(agent_name: str, tool_name: str) -> str:
 def format_guard_description(tool_name: str, tool_args: dict[str, Any]) -> str:
     """Build a short description summarising the action for the approval card."""
     preview = extract_content_preview(tool_name, tool_args)
-    preview_type = preview.get("type", "generic")
-
-    if preview_type == "email":
-        to = preview.get("to", "")
-        subject = preview.get("subject", "")
-        return f"To: {to}\nSubject: {subject}"
-
     pairs = [f"**{k}**: {v}" for k, v in preview.get("args", {}).items()]
     return "\n".join(pairs)[:2000] if pairs else ""
 
@@ -108,15 +74,6 @@ def format_gate_metadata(node_name: str) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 # Private helpers
 # ---------------------------------------------------------------------------
-
-def _email_preview(args: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "type": "email",
-        "to": str(args.get("to", args.get("recipient", ""))),
-        "subject": str(args.get("subject", "")),
-        "body": str(args.get("body", args.get("content", "")))[:2000],
-    }
-
 
 _MEDIA_URL_KEYWORDS = frozenset({"url", "image", "video", "photo", "media", "thumbnail", "src"})
 _MEDIA_EXTENSIONS = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg",

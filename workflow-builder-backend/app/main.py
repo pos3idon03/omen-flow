@@ -54,16 +54,8 @@ async def lifespan(app: FastAPI):
     from app.features.shared_files.cleanup import shared_files_cleanup_loop
     cleanup_task = asyncio.create_task(shared_files_cleanup_loop())
 
-    from app.features.integrations.nango_token_refresher import nango_token_refresh_loop
-    nango_refresh_task = asyncio.create_task(nango_token_refresh_loop())
-
     yield
 
-    nango_refresh_task.cancel()
-    try:
-        await nango_refresh_task
-    except asyncio.CancelledError:
-        pass
     cleanup_task.cancel()
     try:
         await cleanup_task

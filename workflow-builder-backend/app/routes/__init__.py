@@ -33,8 +33,6 @@ from app.routes.operational_roles import router as operational_roles_router
 from app.routes.agent_access import router as agent_access_router
 from app.routes.approvals import router as approvals_router
 from app.routes.evaluations import router as evaluations_router
-from app.routes.nango_oauth import router as nango_oauth_router
-from app.routes.user_oauth import router as user_oauth_router
 from app.routes.workflow_accuracy import router as workflow_accuracy_router
 from app.routes.memories import router as memories_router
 from app.routes.memories import tool_memory_router
@@ -190,17 +188,6 @@ def register_routers(app: FastAPI) -> None:
         prefix="/evaluations",
         tags=["Evaluations"],
         dependencies=_p,
-    )
-    app.include_router(
-        nango_oauth_router,
-        prefix="/tools/nango/auth",
-        tags=["Nango OAuth"],
-        dependencies=_p,
-    )
-    app.include_router(
-        user_oauth_router,
-        prefix="/user-oauth",
-        tags=["User OAuth"],
     )
     app.include_router(
         workflow_accuracy_router,

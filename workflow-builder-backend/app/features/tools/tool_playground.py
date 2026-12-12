@@ -19,10 +19,8 @@ from app.features.observability import activity_manager
 from app.features.settings.settings_manager import NON_CHAT_TYPES, get_fallback_llm_configs, get_system_llm_config
 from app.features.tools.tool_instructions import _get_tool_config
 from app.features.tools.tool_manager import (
-    OAUTH_SOURCE_TOOLS,
     _load_tool_from_config,
     flatten_tools,
-    load_user_oauth_tools,
     partition_tools,
 )
 from app.features.workflow.llm_provider import (
@@ -376,14 +374,11 @@ async def run_playground(
     tool_id: str,
     prompt: str,
     *,
-    user_id: str | None = None,
     attachments: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Execute a playground session: CoT planning + tool execution.
 
-    Supports all tool types: MCP, Langchain, Library (Gemini-native), and
-    Nango OAuth tools.  For Nango tools the *user_id* is required so that
-    per-user OAuth credentials can be resolved.
+    Supports all tool types: MCP, Langchain and Library (Gemini-native).
 
     When *attachments* is provided the user message is built with the same
     multimodal logic used by agent testing (images inline, PDFs via
@@ -407,10 +402,6 @@ async def run_playground(
 
     try:
         raw = await _load_tool_from_config(cfg)
-        if raw is None and cfg.get("source_tool") in OAUTH_SOURCE_TOOLS and user_id:
-            oauth_result = await load_user_oauth_tools(user_id, [cfg])
-            if oauth_result.tools:
-                raw = list(oauth_result.tools.values())
         all_tools = flatten_tools([raw] if raw is not None else [])
     except Exception as exc:
         logger.error("Failed to load tools for %s: %s", tool_id, exc)

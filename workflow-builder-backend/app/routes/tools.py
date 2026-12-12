@@ -93,7 +93,7 @@ async def test_tool(
     """Test connectivity for a tool integration."""
     try:
         api_key = request.api_key if request else None
-        result = await test_tool_connection(tool_id, api_key, user_id=ctx.user_id)
+        result = await test_tool_connection(tool_id, api_key)
         return TestToolResponse(**result)
     except WorkflowBuilderError as e:
         raise HTTPException(status_code=e.status_code, detail=e.message)

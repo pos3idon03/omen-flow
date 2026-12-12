@@ -115,88 +115,11 @@ async def _fetch_gmail_email_content(
     channel: dict[str, Any],
     history_id: str,
 ) -> dict[str, Any]:
-    """Fetch the latest email subject and snippet from Gmail using the channel credentials.
+    """Gmail credentials are no longer available, so no content is fetched.
 
-    Uses a tracked historyId (falling back to the channel's watch_resource)
-    so the Gmail history API returns events since the last processed point,
-    not since the notification's own historyId which is typically too recent.
-
-    Returns a dict with 'subject', 'snippet', 'from', and also the
-    authenticated ``gmail_service`` object and ``gmail_message_id`` so that
-    the caller can fetch attachments without re-authenticating.
-    Falls back gracefully to empty dict on any error.
+    Removed together with the Gmail trigger.
     """
-    try:
-        tool_id = channel.get("config", {}).get("tool_id")
-        if not tool_id:
-            return {}
-
-        tool = await tool_dal.get_tool(tool_id)
-        if not tool or not tool.get("api_key"):
-            return {}
-
-        from googleapiclient.discovery import build as build_google_service
-
-        from app.utils.oauth_token_manager import get_valid_google_credentials
-
-        creds = await get_valid_google_credentials(
-            tool_id, tool["api_key"], scopes=["https://mail.google.com/"],
-        )
-        service = build_google_service("gmail", "v1", credentials=creds)
-
-        channel_id = channel.get("id", "")
-        query_history_id = _channel_last_history_id.get(channel_id)
-        if not query_history_id:
-            query_history_id = channel.get("watch_resource", "") or str(history_id)
-
-        history_resp = service.users().history().list(
-            userId="me",
-            startHistoryId=query_history_id,
-            historyTypes=["messageAdded"],
-            labelId="INBOX",
-        ).execute()
-
-        message_ids: list[str] = []
-        for record in history_resp.get("history", []):
-            for added in record.get("messagesAdded", []):
-                msg = added.get("message", {})
-                if "INBOX" in msg.get("labelIds", []):
-                    message_ids.append(msg["id"])
-
-        if not message_ids:
-            msgs = service.users().messages().list(
-                userId="me", labelIds=["INBOX", "UNREAD"], maxResults=1,
-            ).execute()
-            for m in msgs.get("messages", []):
-                message_ids.append(m["id"])
-
-        _channel_last_history_id[channel_id] = str(history_id)
-
-        if not message_ids:
-            return {}
-
-        msg_detail = service.users().messages().get(
-            userId="me", id=message_ids[0], format="metadata",
-            metadataHeaders=["Subject", "From", "Message-ID"],
-        ).execute()
-
-        headers = {
-            h["name"].lower(): h["value"]
-            for h in msg_detail.get("payload", {}).get("headers", [])
-        }
-        return {
-            "subject": headers.get("subject", ""),
-            "snippet": msg_detail.get("snippet", ""),
-            "from": headers.get("from", ""),
-            "message_id": headers.get("message-id", ""),
-            "thread_id": msg_detail.get("threadId", ""),
-            "gmail_message_id": msg_detail.get("id", ""),
-            "gmail_service": service,
-        }
-
-    except Exception as exc:
-        logger.warning("Failed to fetch Gmail email content for routing: %s", exc)
-        return {}
+    return {}
 
 
 async def handle_gmail_webhook(payload: dict[str, Any]) -> dict[str, Any]:

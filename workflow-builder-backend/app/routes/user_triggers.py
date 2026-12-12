@@ -6,7 +6,7 @@ Connected Accounts settings page.
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from app.dal import nango_connection_dal, trigger_channel_dal
+from app.dal import trigger_channel_dal
 from app.dtos.user_trigger_dto import (
     ActivateUserTriggerRequest,
     ActivateUserTriggerResponse,
@@ -18,17 +18,13 @@ from app.features.auth.context import AuthContext
 from app.features.auth.dependencies import require_platform_user_dep
 from app.features.channels import channel_manager
 from app.features.settings.settings_manager import get_system_llm_config
-from app.features.channels.nango_trigger_auth import (
-    TRIGGER_SERVICE_TO_NANGO,
-    get_nango_api_key,
-)
 from app.utils.errors import WorkflowBuilderError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 router = APIRouter()
 
-TRIGGER_ELIGIBLE_SERVICES = ["gmail", "outlook", "telegram", "whatsapp", "google_calendar"]
+TRIGGER_ELIGIBLE_SERVICES = ["telegram"]
 
 
 @router.get("/status", response_model=UserTriggerStatusResponse)
@@ -39,24 +35,14 @@ async def get_trigger_status(auth: AuthContext = Depends(require_platform_user_d
     user_channels = await trigger_channel_dal.list_by_user(user_id)
     channel_by_type = {ch["channel_type"]: ch for ch in user_channels}
 
-    nango_connections = await nango_connection_dal.get_user_connections(user_id)
-    connected_tools = {row["source_tool"] for row in nango_connections}
-
     items: list[UserTriggerStatusItem] = []
     for service in TRIGGER_ELIGIBLE_SERVICES:
         channel = channel_by_type.get(service)
-        nango_info = TRIGGER_SERVICE_TO_NANGO.get(service)
-        is_connected = False
-        if nango_info:
-            is_connected = nango_info["source_tool"] in connected_tools
-        elif service == "telegram":
-            is_connected = True
-
         items.append(UserTriggerStatusItem(
             service=service,
             is_active=bool(channel and channel.get("is_active")),
             channel_id=channel["id"] if channel else None,
-            connected=is_connected,
+            connected=True,
         ))
 
     return UserTriggerStatusResponse(triggers=items)
@@ -68,7 +54,7 @@ async def activate_trigger(
     body: ActivateUserTriggerRequest | None = None,
     auth: AuthContext = Depends(require_platform_user_dep),
 ):
-    """Activate a trigger channel for a service using the user's Nango connection."""
+    """Activate a trigger channel for a service using the bot token from the request."""
     if service not in TRIGGER_ELIGIBLE_SERVICES:
         raise HTTPException(status_code=400, detail=f"Invalid trigger service: {service}")
 
@@ -105,14 +91,11 @@ async def activate_trigger(
 
         config: dict = {}
         if service == "telegram":
-            try:
-                bot_token = await get_nango_api_key(user_id, "telegram")
-            except Exception:
-                bot_token = body.bot_token if body else None
+            bot_token = body.bot_token if body else None
             if not bot_token:
                 raise HTTPException(
                     status_code=400,
-                    detail="Telegram trigger requires a connected Telegram account with a bot token",
+                    detail="Telegram trigger requires a bot token",
                 )
             config["bot_token"] = bot_token
 

@@ -128,6 +128,7 @@ If none are relevant, respond with: []
 _MIN_TOOLKITS_FOR_LLM = 3
 _MAX_KEYWORD_MATCHES_FOR_LLM_FALLBACK = 1
 
+
 async def score_tool_relevance_llm(
     task_text: str,
     tool_metadata: list[dict[str, Any]],
@@ -192,6 +193,7 @@ async def score_tool_relevance_llm(
     except (json.JSONDecodeError, Exception) as exc:
         logger.warning("LLM tool relevance scorer failed: %s", exc)
         return set()
+
 
 async def score_tool_relevance_with_fallback(
     sop_text: str,

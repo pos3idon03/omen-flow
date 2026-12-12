@@ -58,7 +58,6 @@ class ToolType(str, Enum):
     MCP = "mcp"
     LANGCHAIN = "langchain"
     LIBRARY = "library"
-    NANGO = "nango"
 
 
 class TriggerService(str, Enum):

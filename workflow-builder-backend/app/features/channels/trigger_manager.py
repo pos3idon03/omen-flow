@@ -1,7 +1,6 @@
 """TriggerManager: register, activate, deactivate, and renew external event watches.
 
-Uses Nango-managed OAuth tokens for Gmail, Outlook, WhatsApp, and Google
-Calendar.  Telegram continues to use bot_token-based authentication.
+Telegram uses bot_token-based authentication.
 """
 
 import os
@@ -12,19 +11,12 @@ from typing import Any
 import httpx
 
 from app.dal import trigger_dal, node_dal
-from app.features.channels.nango_trigger_auth import (
-    get_nango_access_token,
-    is_nango_backed,
-)
 from app.utils.errors import TriggerActivationError, TriggerNotFoundError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
 WEBHOOK_BASE_URL = os.environ.get("WEBHOOK_BASE_URL", "http://localhost:8000")
-GOOGLE_PUBSUB_TOPIC = os.environ.get("GOOGLE_PUBSUB_TOPIC", "")
-GOOGLE_PUBSUB_PROJECT_ID = os.environ.get("GOOGLE_PUBSUB_PROJECT_ID", "")
-WHATSAPP_VERIFY_TOKEN = os.environ.get("WHATSAPP_VERIFY_TOKEN", "")
 TELEGRAM_BOT_API = "https://api.telegram.org"
 
 _HTTP_TIMEOUT = 30.0
@@ -44,8 +36,6 @@ async def activate_trigger(
 
     When ``trigger_node_id`` is given, only that trigger is activated.
     Otherwise the first trigger node found is used.
-    ``user_id`` is required for Nango-backed services so we can resolve
-    the OAuth connection.
     """
     trigger_node = await _resolve_trigger_node(workflow_id, trigger_node_id)
     cfg = trigger_node.get("config", {})
@@ -237,16 +227,8 @@ async def _register_watch(
 
     Returns (event_key, watch_resource, expiration).
     """
-    if service == "gmail":
-        return await _register_gmail_watch(workflow_id, tool_id, user_id=user_id)
-    elif service == "outlook":
-        return await _register_outlook_subscription(workflow_id, tool_id, user_id=user_id)
-    elif service == "telegram":
+    if service == "telegram":
         return await _register_telegram_webhook(workflow_id, tool_id, config or {})
-    elif service == "whatsapp":
-        return await _register_whatsapp_webhook(user_id=user_id)
-    elif service == "google_calendar":
-        return await _register_google_calendar_watch(user_id=user_id)
     else:
         raise TriggerActivationError(f"Unsupported trigger service: {service}")
 
@@ -254,135 +236,10 @@ async def _register_watch(
 async def _unregister_watch(service: str, trigger: dict[str, Any]) -> None:
     """Best-effort removal of the external watch."""
     try:
-        if service == "gmail":
-            await _stop_gmail_watch(trigger)
-        elif service == "outlook":
-            await _delete_outlook_subscription(trigger)
-        elif service == "telegram":
+        if service == "telegram":
             await _delete_telegram_webhook(trigger)
-        elif service in ("whatsapp", "google_calendar", "chat"):
-            pass
     except Exception as exc:
         logger.warning("Failed to unregister %s watch: %s", service, exc)
-
-
-# ---------------------------------------------------------------------------
-# Gmail: Google Pub/Sub watch via Nango OAuth
-# ---------------------------------------------------------------------------
-
-
-async def _register_gmail_watch(
-    workflow_id: str,
-    tool_id: str | None,
-    user_id: str | None = None,
-) -> tuple[str, str, datetime | None]:
-    if not GOOGLE_PUBSUB_TOPIC:
-        raise TriggerActivationError("GOOGLE_PUBSUB_TOPIC not configured")
-
-    access_token = await _resolve_access_token("gmail", tool_id, user_id)
-
-    from google.oauth2.credentials import Credentials as GoogleCredentials
-    from googleapiclient.discovery import build as build_google_service
-
-    creds = GoogleCredentials(token=access_token)
-    service = build_google_service("gmail", "v1", credentials=creds)
-    body = {
-        "topicName": f"projects/{GOOGLE_PUBSUB_PROJECT_ID}/topics/{GOOGLE_PUBSUB_TOPIC}",
-        "labelIds": ["INBOX"],
-    }
-    resp = service.users().watch(userId="me", body=body).execute()
-
-    email_address = _extract_gmail_email(service)
-    history_id = str(resp.get("historyId", ""))
-    expiration_ms = resp.get("expiration", 0)
-    expiration = datetime.fromtimestamp(int(expiration_ms) / 1000, tz=timezone.utc) if expiration_ms else None
-
-    logger.info("Gmail watch registered: email=%s, historyId=%s", email_address, history_id)
-    return email_address, history_id, expiration
-
-
-def _extract_gmail_email(service: Any) -> str:
-    profile = service.users().getProfile(userId="me").execute()
-    return profile.get("emailAddress", "")
-
-
-async def _stop_gmail_watch(trigger: dict[str, Any]) -> None:
-    access_token = await _resolve_access_token_from_trigger(trigger)
-    if not access_token:
-        logger.warning("Cannot stop Gmail watch: no credentials available")
-        return
-
-    from google.oauth2.credentials import Credentials as GoogleCredentials
-    from googleapiclient.discovery import build as build_google_service
-
-    creds = GoogleCredentials(token=access_token)
-    service = build_google_service("gmail", "v1", credentials=creds)
-    service.users().stop(userId="me").execute()
-    logger.info("Gmail watch stopped for trigger %s", trigger["id"])
-
-
-# ---------------------------------------------------------------------------
-# Outlook: Microsoft Graph subscriptions via Nango OAuth
-# ---------------------------------------------------------------------------
-
-
-async def _register_outlook_subscription(
-    workflow_id: str,
-    tool_id: str | None,
-    user_id: str | None = None,
-) -> tuple[str, str, datetime | None]:
-    access_token = await _resolve_access_token("outlook", tool_id, user_id)
-    notification_url = f"{WEBHOOK_BASE_URL}/webhooks/outlook"
-    expiration = datetime.now(timezone.utc) + timedelta(days=2)
-
-    body = {
-        "changeType": "created",
-        "notificationUrl": notification_url,
-        "resource": "me/mailFolders('Inbox')/messages",
-        "expirationDateTime": expiration.isoformat(),
-        "clientState": workflow_id,
-    }
-
-    async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT) as client:
-        resp = await client.post(
-            "https://graph.microsoft.com/v1.0/subscriptions",
-            headers={"Authorization": f"Bearer {access_token}", "Content-Type": "application/json"},
-            json=body,
-        )
-        resp.raise_for_status()
-        data = resp.json()
-
-    subscription_id = data.get("id", "")
-    email = await _get_outlook_email(access_token)
-    logger.info("Outlook subscription created: id=%s, email=%s", subscription_id, email)
-    return email, subscription_id, expiration
-
-
-async def _get_outlook_email(access_token: str) -> str:
-    async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT) as client:
-        resp = await client.get(
-            "https://graph.microsoft.com/v1.0/me",
-            headers={"Authorization": f"Bearer {access_token}"},
-        )
-        if resp.is_success:
-            return resp.json().get("mail", resp.json().get("userPrincipalName", ""))
-    return ""
-
-
-async def _delete_outlook_subscription(trigger: dict[str, Any]) -> None:
-    sub_id = trigger.get("watch_resource", "")
-    if not sub_id:
-        return
-    access_token = await _resolve_access_token_from_trigger(trigger)
-    if not access_token:
-        return
-    async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT) as client:
-        resp = await client.delete(
-            f"https://graph.microsoft.com/v1.0/subscriptions/{sub_id}",
-            headers={"Authorization": f"Bearer {access_token}"},
-        )
-        if resp.is_success:
-            logger.info("Outlook subscription deleted: %s", sub_id)
 
 
 # ---------------------------------------------------------------------------
@@ -439,140 +296,3 @@ async def _delete_telegram_webhook(trigger: dict[str, Any]) -> None:
         )
         if resp.is_success:
             logger.info("Telegram webhook removed for trigger %s", trigger["id"])
-
-
-# ---------------------------------------------------------------------------
-# WhatsApp Business: Cloud API webhook
-# ---------------------------------------------------------------------------
-
-
-async def _register_whatsapp_webhook(
-    user_id: str | None = None,
-) -> tuple[str, str, datetime | None]:
-    """Register WhatsApp webhook subscription.
-
-    WhatsApp webhooks are configured at the Meta App Dashboard level,
-    not via API.  This method verifies the Nango connection exists and
-    returns the phone number as the event_key for routing.
-    """
-    if not user_id:
-        raise TriggerActivationError("WhatsApp trigger requires a user_id for Nango credentials")
-
-    from app.features.channels.nango_trigger_auth import get_nango_proxy_client
-    client = await get_nango_proxy_client(user_id, "whatsapp")
-
-    try:
-        resp = await client.get("v21.0/me/phone_numbers")
-        phone_numbers = resp.get("data", [])
-        if not phone_numbers:
-            raise TriggerActivationError(
-                "No phone numbers found for this WhatsApp Business account"
-            )
-        phone_number = phone_numbers[0].get("display_phone_number", "")
-        phone_id = phone_numbers[0].get("id", "")
-    except TriggerActivationError:
-        raise
-    except Exception as exc:
-        raise TriggerActivationError(f"Failed to verify WhatsApp connection: {exc}")
-
-    webhook_secret = uuid.uuid4().hex
-    logger.info("WhatsApp trigger registered: phone=%s", phone_number)
-    return phone_number, webhook_secret, None
-
-
-# ---------------------------------------------------------------------------
-# Google Calendar: push notifications
-# ---------------------------------------------------------------------------
-
-
-async def _register_google_calendar_watch(
-    user_id: str | None = None,
-) -> tuple[str, str, datetime | None]:
-    """Register a Google Calendar push notification channel."""
-    if not user_id:
-        raise TriggerActivationError("Google Calendar trigger requires a user_id for Nango credentials")
-
-    if not WEBHOOK_BASE_URL.startswith("https://"):
-        raise TriggerActivationError(
-            "Google Calendar push notifications require an HTTPS webhook URL. "
-            "Set WEBHOOK_BASE_URL to a public HTTPS address."
-        )
-
-    access_token = await get_nango_access_token(user_id, "google_calendar")
-
-    from google.oauth2.credentials import Credentials as GoogleCredentials
-    from googleapiclient.discovery import build as build_google_service
-
-    creds = GoogleCredentials(token=access_token)
-    service = build_google_service("calendar", "v3", credentials=creds)
-
-    channel_id = str(uuid.uuid4())
-    webhook_url = f"{WEBHOOK_BASE_URL}/webhooks/google-calendar"
-    expiration_ms = int((datetime.now(timezone.utc) + timedelta(days=7)).timestamp() * 1000)
-
-    body = {
-        "id": channel_id,
-        "type": "web_hook",
-        "address": webhook_url,
-        "expiration": expiration_ms,
-    }
-
-    resp = service.events().watch(calendarId="primary", body=body).execute()
-
-    resource_id = resp.get("resourceId", "")
-    exp_ms = resp.get("expiration", 0)
-    expiration = datetime.fromtimestamp(int(exp_ms) / 1000, tz=timezone.utc) if exp_ms else None
-
-    resource_id = resp.get("resourceId", "")
-
-    logger.info("Google Calendar watch registered: channel=%s, resource=%s", channel_id, resource_id)
-    return channel_id, resource_id, expiration
-
-
-# ---------------------------------------------------------------------------
-# Token resolution helpers
-# ---------------------------------------------------------------------------
-
-
-async def _resolve_access_token(
-    service: str,
-    tool_id: str | None,
-    user_id: str | None,
-) -> str:
-    """Get an OAuth access token, preferring Nango when user_id is available."""
-    if user_id and is_nango_backed(service):
-        return await get_nango_access_token(user_id, service)
-
-    if not tool_id:
-        raise TriggerActivationError(
-            f"{service} trigger requires either a Nango connection (user_id) "
-            "or a tool_id with OAuth credentials"
-        )
-
-    from app.dal import tool_dal
-    import json
-
-    tool = await tool_dal.get_tool(tool_id)
-    if not tool or not tool.get("api_key"):
-        raise TriggerActivationError(f"{service} tool has no OAuth token")
-
-    if service == "gmail":
-        from app.utils.oauth_token_manager import get_valid_google_credentials
-        creds = await get_valid_google_credentials(
-            tool_id, tool["api_key"], scopes=["https://mail.google.com/"],
-        )
-        return creds.token
-
-    token_data = json.loads(tool["api_key"])
-    return token_data.get("access_token", "")
-
-
-async def _resolve_access_token_from_trigger(trigger: dict[str, Any]) -> str | None:
-    """Try to get an access token from a trigger record for unregister operations."""
-    service = trigger.get("trigger_service", "")
-    tool_id = trigger.get("tool_id")
-
-    try:
-        return await _resolve_access_token(service, tool_id, user_id=None)
-    except Exception:
-        return None

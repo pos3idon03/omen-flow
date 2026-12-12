@@ -25,8 +25,6 @@ from app.features.tools.tool_manager import (
     get_library_tool_names,
     LIBRARY_TOOL_KEYS,
     partition_tools,
-    OAUTH_SOURCE_TOOLS,
-    load_user_oauth_tools,
 )
 from app.features.workflow.prompt_builder import (
     build_date_context,
@@ -88,68 +86,6 @@ from .triggers import build_trigger_reply_instructions, detect_comm_tool_types, 
 from .validation import build_agent_feedback, validate_and_retry
 
 logger = get_logger(__name__)
-
-
-def _build_source_to_skill_id(
-    oauth_tool_configs: list[dict[str, Any]],
-) -> dict[str, str]:
-    """Map ``source_tool`` to ``skill_id`` from OAuth tool metadata."""
-    mapping: dict[str, str] = {}
-    for meta in oauth_tool_configs:
-        src = meta.get("source_tool", "")
-        sid = meta.get("tool_id", "")
-        if src and sid:
-            mapping[src] = sid
-    return mapping
-
-
-def _update_guard_configs_for_oauth(
-    guard_configs: dict[str, dict[str, Any]],
-    tool_name_to_source: dict[str, str],
-    oauth_tool_configs: list[dict[str, Any]],
-    skill_approval_configs: dict[str, dict[str, Any]],
-) -> None:
-    """Extend *guard_configs* in-place with dynamically loaded OAuth tools.
-
-    OAuth toolkit placeholders return ``None`` at factory init, so their
-    tool names never appear in ``tool_name_to_skill_id``.  When user-specific
-    OAuth tools are loaded at runtime this function maps each new tool name
-    back through ``source_tool`` -> ``skill_id`` -> approval config.
-    """
-    if not tool_name_to_source or not skill_approval_configs:
-        return
-
-    source_to_skill_id = _build_source_to_skill_id(oauth_tool_configs)
-
-    for tool_name, source in tool_name_to_source.items():
-        skill_id = source_to_skill_id.get(source, "")
-        if not skill_id:
-            continue
-        cfg = skill_approval_configs.get(skill_id)
-        if cfg and isinstance(cfg, dict) and cfg.get("enabled"):
-            guard_configs[tool_name] = cfg
-
-
-def _update_skill_id_mapping_for_oauth(
-    tool_name_to_skill_id: dict[str, str],
-    tool_name_to_source: dict[str, str],
-    oauth_tool_configs: list[dict[str, Any]],
-) -> None:
-    """Extend *tool_name_to_skill_id* in-place for dynamically loaded OAuth tools.
-
-    Ensures that recovery-memory lookups (which resolve
-    ``tool_name_to_skill_id[failed_tool]``) work for OAuth tools that
-    were not present at factory init.
-    """
-    if not tool_name_to_source:
-        return
-
-    source_to_skill_id = _build_source_to_skill_id(oauth_tool_configs)
-
-    for tool_name, source in tool_name_to_source.items():
-        skill_id = source_to_skill_id.get(source, "")
-        if skill_id and tool_name not in tool_name_to_skill_id:
-            tool_name_to_skill_id[tool_name] = skill_id
 
 
 async def create_agent_node(config: dict[str, Any]) -> Callable:
@@ -268,28 +204,12 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
 
     all_tools, _tool_instructions, tool_metadata, tool_name_to_skill_id, failed_tool_sources = (
         await load_tools_and_instructions(
-            skills_config, tool_configs,
+            skills_config,
             workflow_id=status_workflow_id, node_name=node_name,
         )
     )
 
-    oauth_tool_configs = [
-        m for m in tool_metadata
-        if m.get("source_tool") in OAUTH_SOURCE_TOOLS
-    ]
-
     if config.get("_simulator_dry_run", False):
-        from app.features.simulator.mock_tool_provider import create_mock_tools_for_source
-        loaded_tool_names = {getattr(t, "name", "") for t in all_tools}
-        expanded_sources: set[str] = set()
-        for meta in tool_metadata:
-            source = meta.get("source_tool", "")
-            if source in OAUTH_SOURCE_TOOLS and source not in expanded_sources:
-                expanded_sources.add(source)
-                for mock in create_mock_tools_for_source(source):
-                    if mock.name not in loaded_tool_names:
-                        all_tools.append(mock)
-                        loaded_tool_names.add(mock.name)
         failed_tool_sources = []
 
     regular_tools, library_tools = partition_tools(all_tools)
@@ -656,62 +576,6 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
             }
 
         run_guard_configs = dict(guard_configs)
-
-        requester_user_id = state.get("requester_user_id", "")
-        logger.info(
-            "Agent '%s': requester_user_id=%s, oauth_tool_configs=%d",
-            node_name, requester_user_id or "(empty)",
-            len(oauth_tool_configs),
-        )
-        if requester_user_id and oauth_tool_configs:
-            try:
-                user_result = await load_user_oauth_tools(
-                    requester_user_id, oauth_tool_configs,
-                )
-                if user_result.missing:
-                    missing_labels = ", ".join(
-                        s.replace("_toolkit", "").replace("_", " ").title()
-                        for s in user_result.missing
-                    )
-                    msg = (
-                        f"This workflow requires access to: {missing_labels}. "
-                        "Please connect your accounts in Settings > Connected Accounts, "
-                        "then try again."
-                    )
-                    response = AIMessage(content=msg)
-                    response.additional_kwargs["agent"] = node_name
-                    return {
-                        "messages": [response],
-                        "actions": [f"{node_name}:failure:missing_user_oauth"],
-                        "invocations": {graph_name: my_count + 1},
-                    }
-                if user_result.tools:
-                    for tname, t in user_result.tools.items():
-                        run_tool_map[tname] = t
-                    all_run_tools = list(run_tool_map.values())
-                    run_llm_with_tools, run_llm_followup, _, _ = _build_tool_bindings(
-                        all_run_tools, library_tools,
-                    )
-                    _update_guard_configs_for_oauth(
-                        run_guard_configs,
-                        user_result.tool_name_to_source,
-                        oauth_tool_configs,
-                        skill_approval_configs,
-                    )
-                    _update_skill_id_mapping_for_oauth(
-                        tool_name_to_skill_id,
-                        user_result.tool_name_to_source,
-                        oauth_tool_configs,
-                    )
-                    logger.info(
-                        "Agent '%s': swapped %d OAuth tools for user %s",
-                        node_name, len(user_result.tools), requester_user_id,
-                    )
-            except Exception as exc:
-                logger.error(
-                    "Agent '%s': user OAuth tool load failed for user %s: %s",
-                    node_name, requester_user_id, exc,
-                )
 
         run_max_tool_rounds = max_tool_rounds
 

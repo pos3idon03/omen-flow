@@ -22,7 +22,7 @@ class UserTriggerStatusItem(BaseModel):
     )
     connected: bool = Field(
         False,
-        description="Whether the user has a Nango OAuth connection for this service",
+        description="Whether this service is ready to activate",
     )
 
 

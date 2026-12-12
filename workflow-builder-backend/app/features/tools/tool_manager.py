@@ -15,40 +15,6 @@ LIBRARY_TOOL_KEYS = frozenset({
     "google_search", "google_maps", "url_context", "code_execution",
 })
 
-OAUTH_SOURCE_TOOLS = frozenset({
-    "nango_slack_toolkit",
-    "nango_gmail_toolkit",
-    "nango_google_calendar_toolkit",
-    "nango_github_toolkit",
-    "nango_outlook_toolkit",
-    "nango_linkedin_toolkit",
-    "nango_google_drive_toolkit",
-    "nango_google_sheets_toolkit",
-    "nango_google_docs_toolkit",
-    "nango_google_slides_toolkit",
-    "nango_asana_toolkit",
-    "nango_telegram_toolkit",
-    "nango_salesforce_toolkit",
-    "nango_instagram_toolkit",
-    "nango_zendesk_toolkit",
-    "nango_facebook_toolkit",
-    "nango_notion_toolkit",
-    "nango_confluence_toolkit",
-    "nango_whatsapp_toolkit",
-    "nango_gitlab_toolkit",
-    "nango_twitter_toolkit",
-    "nango_personio_recruiting_toolkit",
-    "nango_sap_s4hana_toolkit",
-    "nango_mailchimp_toolkit",
-    "nango_linkedin_org_toolkit",
-    "nango_atlassian_toolkit",
-    "nango_linear_toolkit",
-    "nango_figma_toolkit",
-    "nango_paypal_toolkit",
-    "nango_square_toolkit",
-    "canva_toolkit",
-})
-
 
 def _register_builtin_loaders() -> None:
     """Lazily populate the registry so imports happen only once."""
@@ -92,15 +58,11 @@ async def get_tools_for_node(
 
 async def get_tools_and_instructions_for_node(
     tool_refs: list[Any],
-    tool_configs: dict[str, Any] | None = None,
     *,
     workflow_id: str = "",
     node_name: str = "",
 ) -> tuple[list[Any], list[str], list[dict[str, str]], dict[str, str], list[str]]:
     """Load tools and collect their instruction texts.
-
-    *tool_configs* (``tool_id -> per-tool config``) is accepted for call-site
-    compatibility; none of the remaining tools take per-tool instructions.
 
     *workflow_id* and *node_name* only label the warning logged when a
     referenced tool no longer exists.
@@ -123,12 +85,11 @@ async def get_tools_and_instructions_for_node(
     for cfg in configs:
         skill_id = str(cfg.get("id", ""))
         source = cfg.get("source_tool", "")
-        is_oauth_placeholder = source in OAUTH_SOURCE_TOOLS
         tool = await _load_tool_from_config(cfg)
         if tool:
             tools.append(tool)
             _record_tool_name_mapping(tool, skill_id, tool_name_to_skill_id)
-        elif not is_oauth_placeholder and source:
+        elif source:
             failed_sources.append(source)
 
         instr = cfg.get("instructions", "").strip()
@@ -180,6 +141,7 @@ def _record_tool_name_mapping(
         name = getattr(tool, "name", "")
         if name:
             mapping[name] = skill_id
+
 
 async def _resolve_tool_refs(
     refs: list[Any],
@@ -298,78 +260,3 @@ def flatten_tools(nested: list[Any]) -> list[Any]:
                 seen_names.add(name)
             flat.append(tool)
     return flat
-
-
-# ---------------------------------------------------------------------------
-# Per-user OAuth tool loading
-# ---------------------------------------------------------------------------
-
-
-class UserOAuthResult:
-    """Result of loading user-specific OAuth tools."""
-
-    __slots__ = ("tools", "missing", "tool_name_to_source")
-
-    def __init__(
-        self,
-        tools: dict[str, Any],
-        missing: list[str],
-        tool_name_to_source: dict[str, str] | None = None,
-    ) -> None:
-        self.tools = tools
-        self.tool_name_to_source = tool_name_to_source or {}
-        self.missing = missing
-
-
-# Every per-user loader fetched tokens through Nango and is gone; the OAuth
-# routes and this registry are removed with the rest of the OAuth flow.
-_USER_OAUTH_LOADERS: dict[str, Any] = {}
-
-async def load_user_oauth_tools(
-    user_id: str,
-    oauth_tool_configs: list[dict[str, Any]],
-) -> UserOAuthResult:
-    """Load OAuth tools using the given user's stored credentials.
-
-    Returns a ``UserOAuthResult`` with:
-    * ``tools`` — mapping of LangChain tool name -> tool for replacement
-    * ``missing`` — list of ``source_tool`` names the user has not connected
-    * ``tool_name_to_source`` — mapping of tool name -> ``source_tool`` so
-      callers can rebuild guard configs for dynamically loaded tools
-    """
-    all_tools: dict[str, Any] = {}
-    missing: list[str] = []
-    tool_name_to_source: dict[str, str] = {}
-
-    for cfg in oauth_tool_configs:
-        source = cfg.get("source_tool", "")
-        loader = _USER_OAUTH_LOADERS.get(source)
-        if not loader:
-            continue
-        try:
-            loaded = await loader(user_id, cfg)
-            if loaded is None:
-                missing.append(source)
-            elif isinstance(loaded, list):
-                for t in loaded:
-                    name = getattr(t, "name", None)
-                    if name:
-                        all_tools[name] = t
-                        tool_name_to_source[name] = source
-            else:
-                name = getattr(loaded, "name", None)
-                if name:
-                    all_tools[name] = loaded
-                    tool_name_to_source[name] = source
-        except Exception as exc:
-            logger.error(
-                "Failed to load user OAuth tool source_tool=%s user=%s: %s",
-                source, user_id, exc,
-            )
-            missing.append(source)
-
-    return UserOAuthResult(
-        tools=all_tools,
-        missing=missing,
-        tool_name_to_source=tool_name_to_source,
-    )

@@ -78,17 +78,13 @@ def _build_blocks(
     return blocks
 
 
-async def _get_slack_token() -> str | None:
-    """Retrieve a Slack OAuth token from the first available Nango connection."""
-    from app.dal import nango_connection_dal
-    from app.utils.nango_client import NangoProxyClient
+async def _get_slack_token() -> str:
+    """Return the Slack bot token for approval messages.
 
-    row = await nango_connection_dal.get_any_connection("nango_slack_toolkit")
-    if not row:
-        return None
-
-    client = NangoProxyClient("slack-mcp", connection_id=row["connection_id"])
-    return await client.get_access_token()
+    No token source is wired up yet, so an empty string is returned and
+    sending takes the "skipped, logged" path.
+    """
+    return ""
 
 
 async def send_approval_message(
@@ -111,7 +107,7 @@ async def send_approval_message(
 
     token = await _get_slack_token()
     if not token:
-        logger.warning("No Nango Slack connection available for approval messages")
+        logger.warning("Slack approval skipped: no Slack bot token available")
         return False
 
     blocks = _build_blocks(prompt, content, thread_id, workflow_id)

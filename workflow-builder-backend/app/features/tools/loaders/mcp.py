@@ -170,7 +170,7 @@ async def load_mcp_tool(cfg: dict[str, Any]) -> Any | None:
 
 def namespace_tool_list(tools: list[Any], prefix: str) -> None:
     """Prefix every tool's ``.name`` so tools from different sources
-    don't collide (e.g. O365 and Telegram both exposing ``send_message``).
+    don't collide (e.g. two servers both exposing ``send_message``).
 
     Also enables ``handle_tool_error`` so that ``ToolException`` raised
     by MCP adapters (e.g. DNS failures, scrape errors) is converted to

@@ -15,13 +15,9 @@ logger = get_logger(__name__)
 async def test_tool_connection(
     tool_id: str,
     api_key_override: str | None = None,
-    *,
-    user_id: str | None = None,
 ) -> dict[str, Any]:
     """Run a live connectivity test for a tool and return the result.
 
-    *user_id* is accepted for the route's call signature; no remaining tester
-    depends on the caller.
     """
     tool = await tool_dal.get_tool(tool_id)
     if not tool:

@@ -10,7 +10,6 @@ from langchain_core.messages import ToolMessage
 from app.features.governance.audit_logger import record_policy_decision, record_tool_invocation
 from app.features.governance.governance_service import evaluate_action as _governance_eval
 from app.features.observability import activity_manager
-from app.utils.email_formatter import prepare_email_tool_args
 from app.utils.logger import get_logger
 from app.utils.tool_classifier import is_write_tool
 
@@ -223,7 +222,6 @@ async def execute_single_tool(
     t0 = time.monotonic()
     try:
         logger.info("Agent '%s' executing tool '%s'", node_name, tool_name)
-        tool_args = prepare_email_tool_args(tool_name, tool_args)
         if activity_context:
             await activity_manager.log_event(
                 workflow_id=activity_context.get("workflow_id"),

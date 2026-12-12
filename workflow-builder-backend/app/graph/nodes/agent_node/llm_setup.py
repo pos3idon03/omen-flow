@@ -181,7 +181,6 @@ async def resolve_fallback_rows(
 
 async def load_tools_and_instructions(
     skills_config: list[dict[str, Any]],
-    tool_configs: dict[str, Any] | None = None,
     *,
     workflow_id: str = "",
     node_name: str = "",
@@ -190,7 +189,7 @@ async def load_tools_and_instructions(
         return [], [], [], {}, []
     raw_tools, instructions, tool_metadata, tool_name_to_skill_id, failed_sources = (
         await get_tools_and_instructions_for_node(
-            skills_config, tool_configs or {},
+            skills_config,
             workflow_id=workflow_id,
             node_name=node_name,
         )

@@ -34,7 +34,6 @@ async def playground_endpoint(
         )
         result = await run_playground(
             tool_id, request.prompt,
-            user_id=ctx.user_id,
             attachments=attachments,
         )
         return PlaygroundResponse(

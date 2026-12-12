@@ -267,7 +267,6 @@ _CREDENTIAL_PATTERNS = [
     r"sk-[a-zA-Z0-9]{20,}",
     r"ghp_[a-zA-Z0-9]{36}",
     r"xox[baprs]-[a-zA-Z0-9\-]{10,}",
-    r"(?i)nango[_-]?(?:secret|key|token)\s*[:=]\s*['\"]?[a-zA-Z0-9_\-]{10,}",
 ]
 
 
