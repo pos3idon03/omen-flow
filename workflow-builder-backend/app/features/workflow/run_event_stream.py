@@ -23,7 +23,10 @@ STREAM_PREFIX = "run:"
 CANCEL_PREFIX = "run_cancel:"
 BEGUN_PREFIX = "run_begun:"
 RUN_TTL_SECONDS = 3600
-BEGUN_TTL_SECONDS = 2 * 24 * 3600  # longer than arq keeps a job
+# Longer than a job can live: an answer is queued up to a day after it was given
+# (approval_resume.REQUEUE_UNTIL), arq starts a job up to a day after it was
+# queued, and the longest one then runs for 4 hours.
+BEGUN_TTL_SECONDS = 3 * 24 * 3600
 STOP_CHECK_SECONDS = 0.5
 STOP_ANSWER_SECONDS = 5
 TERMINAL_EVENT_TYPES = frozenset({"done", "interrupted", "interrupt", "terminated", "error"})
@@ -144,21 +147,18 @@ async def set_run_ttl(run_id: str, seconds: int = RUN_TTL_SECONDS) -> None:
 
 
 async def request_cancellation(run_id: str) -> None:
-    """Signal the worker to cancel a run."""
+    """Signal the worker to cancel a run.
+
+    The flag is never removed, it expires: until then no job can start the run.
+    """
     redis = redis_manager.redis
-    await redis.set(_cancel_key(run_id), "1", ex=RUN_TTL_SECONDS)
+    await redis.set(_cancel_key(run_id), "1", ex=BEGUN_TTL_SECONDS)
 
 
 async def is_cancellation_requested(run_id: str) -> bool:
     """Check if cancellation has been requested for a run."""
     redis = redis_manager.redis
     return await redis.exists(_cancel_key(run_id)) > 0
-
-
-async def clear_cancellation(run_id: str) -> None:
-    """Clean up the cancel flag after processing."""
-    redis = redis_manager.redis
-    await redis.delete(_cancel_key(run_id))
 
 
 async def _stop_requested(run_id: str) -> bool:
@@ -173,9 +173,18 @@ async def _stop_requested(run_id: str) -> bool:
 async def run_until_stopped(run_id: str, work: Coroutine[Any, Any, Any]) -> Any:
     """The result of ``work``, which is cancelled as soon as the user asks for it.
 
-    Then ``RunStoppedError`` is raised, after ``work`` has ended. A cancellation
-    from elsewhere, such as a worker shutdown, is passed on to ``work`` and raised.
+    Then ``RunStoppedError`` is raised, after ``work`` has ended; ``work`` does
+    not even begin when that was asked before. A cancellation from elsewhere,
+    such as a worker shutdown, is passed on to ``work`` and raised.
     """
+    begins = False
+    try:
+        begins = not await _stop_requested(run_id)
+    finally:
+        if not begins:
+            work.close()
+    if not begins:
+        raise RunStoppedError()
     task = asyncio.create_task(work)
     stopped = False
     try:

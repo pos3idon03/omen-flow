@@ -185,7 +185,27 @@ async def _close_others(approval: dict[str, Any], pause: str) -> None:
             continue
         if row["status"] != "pending" or not await _supersede(row, "answered_elsewhere"):
             await _supersede(approval, "answered_elsewhere")
+            await _ask_if_nobody_is(approval, pause)
             raise ApprovalOutOfDateError()
+
+
+async def _refused(approval: dict[str, Any]) -> WorkflowBuilderError:
+    """``_not_pending``, after making sure that a reviewer is still asked.
+
+    Two answers at once to two approvals of one pause can close each other.
+    """
+    if (approval.get("metadata") or {}).get("closed_by") == "answered_elsewhere":
+        await _ask_if_nobody_is(approval, _pause_of(approval))
+    return _not_pending(approval)
+
+
+async def _ask_if_nobody_is(approval: dict[str, Any], pause: str | None) -> None:
+    """Ask the reviewer again when no approval of the pause is open any more."""
+    from app.features.workflow import workflow_executor
+
+    rows = await approval_dal.list_for_thread(approval["workflow_id"], approval["thread_id"])
+    if not any(_pause_of(row) == pause and approval_resume.is_open(row) for row in rows):
+        await workflow_executor.repair_question(approval["thread_id"])
 
 
 async def resolve_in_app(
@@ -239,7 +259,7 @@ async def resolve_approval(
     if not row:
         raise ApprovalNotFoundError(approval_id)
     if row["status"] != "pending":
-        raise _not_pending(row)
+        raise await _refused(row)
     pause = await _current_pause(row)
     await _close_others(row, pause)
 
@@ -264,7 +284,7 @@ async def resolve_approval(
         current = await approval_dal.get_approval(approval_id)
         if not current:
             raise ApprovalNotFoundError(approval_id)
-        raise _not_pending(current)
+        raise await _refused(current)
 
     try:
         await approval_resume.queue_resume(updated)

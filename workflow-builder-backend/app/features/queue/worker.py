@@ -10,6 +10,7 @@ from typing import Any, Coroutine
 
 from arq import Retry, func
 from arq.connections import RedisSettings
+from arq.constants import expires_extra_ms
 
 from app.utils.errors import ApprovalOutOfDateError, RunLockUnavailableError, ThreadBusyError
 from app.utils.logger import get_logger
@@ -340,12 +341,6 @@ async def run_evaluation(
         return {"status": "error", "detail": str(exc)}
 
 
-# After a shutdown a run that had not begun starts again, up to this many tries in
-# all. arq allows more (_ALL_TRIES): those only tell the user, so that a shutdown
-# during one of them does not leave the run without an end.
-RUN_TRIES = 10
-_ALL_TRIES = RUN_TRIES + 10
-
 # An approved resume waits for the thread or the database by trying again. It may
 # do so for as long as another run can last.
 RESUME_RETRY_SECONDS = 15
@@ -625,10 +620,12 @@ async def run_deep_agent_execute(
         execute_plan_to_stream,
         record_interrupted_resume,
     )
-    from app.features.workflow.run_event_stream import get_run_status
+    from app.features.workflow.run_event_stream import begun_thread, get_run_status
 
     job_try = ctx.get("job_try", 1)
-    if job_try > RUN_TRIES or (job_try > 1 and await get_run_status(run_id)):  # a step tells when it begins
+    if job_try > RUN_TRIES or (
+        job_try > 1 and (await begun_thread(run_id) or await get_run_status(run_id))
+    ):
         logger.warning("Deep agent execute retried, not run: run=%s conversation=%s", run_id, conversation_id)
         return await _record_plan_cut_off(run_id, conversation_id, user_id, origin)
 
@@ -725,6 +722,24 @@ _RUN_LIMIT = trigger_run_limit(_WORKFLOW_TIMEOUT)
 _RAG_TIMEOUT = int(os.environ.get("RAG_JOB_TIMEOUT", "14400"))  # 4 hours default
 _DEEP_AGENT_TIMEOUT = int(os.environ.get("DEEP_AGENT_JOB_TIMEOUT", "1800"))  # 30 min
 _DEEP_AGENT_LIMIT = trigger_run_limit(_DEEP_AGENT_TIMEOUT)
+
+
+def run_tries(longest_timeout: int) -> int:
+    """How often a run that had not begun may start, so that the try after it still happens.
+
+    arq drops a job a day after it was queued. After a crash it starts the job
+    again only when the in-progress key is gone, which takes the longest timeout
+    of all jobs and 10 s. With 4 hours, 5 tries put the one that records the end
+    at 5 * 14410 s = 20 h; 6 would put it just past 24 h. An hour is kept for
+    waiting in the queue, and 5 is also enough for shorter timeouts.
+    """
+    return min(5, max(1, (expires_extra_ms // 1000 - 3600) // (longest_timeout + 10)))
+
+
+# The tries after RUN_TRIES only tell the user. arq allows several of them, so that a
+# shutdown during one does not leave the run without an end.
+RUN_TRIES = run_tries(max(_WORKFLOW_TIMEOUT, _RAG_TIMEOUT, _DEEP_AGENT_TIMEOUT))
+_ALL_TRIES = RUN_TRIES + 10
 
 
 # ---------------------------------------------------------------------------

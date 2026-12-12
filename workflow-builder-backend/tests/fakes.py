@@ -357,7 +357,13 @@ class FakeRedis:
         if deadline is not None and deadline <= time.time():
             self.store.pop(key, None)
             self.zsets.pop(key, None)
+            self.streams.pop(key, None)
             self.expiry.pop(key, None)
+
+    def pass_time(self, hours: float) -> None:
+        """As if ``hours`` had gone by since every key was written."""
+        for key in self.expiry:
+            self.expiry[key] -= hours * 3600
 
     async def ping(self) -> bool:
         return True
@@ -402,12 +408,14 @@ class FakeRedis:
         return sum(k in self.store or k in self.zsets or k in self.streams for k in keys)
 
     async def xadd(self, key: str, fields: dict[str, str]) -> str:
+        self._purge(key)
         entries = self.streams.setdefault(key, [])
         entry_id = f"{len(entries) + 1}-0"
         entries.append((entry_id, dict(fields)))
         return entry_id
 
     async def xrevrange(self, key: str, count: int | None = None) -> list[tuple[str, dict[str, str]]]:
+        self._purge(key)
         return self.streams.get(key, [])[::-1][:count]
 
     async def zadd(self, key: str, mapping: dict[str, float]) -> int:

@@ -1942,7 +1942,6 @@ async def _until_stopped(
 ) -> dict[str, Any]:
     """The result of ``run``, which the user can stop."""
     from app.features.workflow.run_event_stream import (
-        clear_cancellation,
         publish_event,
         run_until_stopped,
         set_run_ttl,
@@ -1958,7 +1957,6 @@ async def _until_stopped(
             status = "terminated"
             await publish_event(run_id, {"type": "terminated", "thread_id": thread_id})
             await set_run_ttl(run_id)
-        await clear_cancellation(run_id)  # last: until the app is told, a retry must stop too
         return {"status": status, "thread_id": thread_id}
 
 

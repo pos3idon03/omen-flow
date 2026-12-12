@@ -991,6 +991,7 @@ async def _run_step_to_stream(
     run_id: str,
     step: dict[str, Any],
     *,
+    thread_id: str,
     accumulated_context: str,
     user_id: str,
     project_name: str,
@@ -1000,12 +1001,15 @@ async def _run_step_to_stream(
 ) -> dict[str, Any]:
     """Execute a single plan step and publish events to a Redis Stream.
 
+    From here on the plan counts as begun, so no retry of its job repeats it.
+
     Returns a metadata dict with ``raw_result``, ``summary``, and
     optionally ``clarification`` so the caller can update accumulated context.
     """
     from app.features.workflow.agent_tester import run_standalone_agent_stream
-    from app.features.workflow.run_event_stream import publish_event
+    from app.features.workflow.run_event_stream import mark_begun, publish_event
 
+    await mark_begun(run_id, thread_id)
     step_num = step.get("step_number", 0)
     agent_id = step.get("agent_id", "")
     agent_name = step.get("agent_name", "Unknown")
@@ -1202,10 +1206,9 @@ async def _record_stopped_execution(
     run_id: str, conversation_id: str, user_id: str, workflow_name: str,
 ) -> dict[str, Any]:
     """Show a run that the user stopped to the app, as ``_record_failed_execution`` does."""
-    from app.features.workflow.run_event_stream import clear_cancellation, publish_event
+    from app.features.workflow.run_event_stream import publish_event
 
     await publish_event(run_id, {"type": "terminated", "message": "Run cancelled by user."})
-    await clear_cancellation(run_id)  # last: until the app is told, a retry must stop too
     await _persist_message(
         conversation_id, "system", "Run was cancelled by user.", "execution_done",
     )
@@ -1312,6 +1315,7 @@ async def execute_plan_to_stream(
                         meta = await run_until_stopped(run_id, _run_step_to_stream(
                             run_id,
                             step,
+                            thread_id=thread_id,
                             accumulated_context=accumulated_context,
                             user_id=user_id,
                             project_name=project_name,

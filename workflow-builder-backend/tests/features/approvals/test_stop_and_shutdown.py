@@ -3,8 +3,10 @@
 import asyncio
 import gc
 import json
+import time
 
 import pytest
+from arq.constants import expires_extra_ms
 from langgraph.graph import END, START, StateGraph
 
 from app.dal import approval_dal
@@ -15,7 +17,7 @@ from app.features.queue import worker
 from app.features.workflow import agent_tester, run_event_stream, thread_lock, workflow_executor
 from app.features.workflow.run_event_stream import request_cancellation
 from app.graph.state import WorkflowState
-from app.utils.errors import ReviewerRequiredError
+from app.utils.errors import ApprovalOutOfDateError, ReviewerRequiredError
 from tests.features.approvals.test_stopped_runs import SEND, Gate, collect, reached, type_execute, type_job, type_stream
 
 KEY = "thread_run:t-1"
@@ -749,3 +751,145 @@ async def test_a_run_that_has_asked_did_not_take_too_long(run, rows, work, slack
     assert result == ([{"status": "interrupted"}] if resumed else {"status": "interrupted"})
     assert events(run_id)[-1] == "interrupt" and "error" not in events(run_id)
     assert [r["status"] for r in rows()] == (["approved", "pending"] if resumed else ["pending"])
+
+
+# -- a job that starts much later ------------------------------------------------------------------------------------------------
+
+def longest_job() -> int:
+    return max(getattr(f, "timeout_s", None) or worker.WorkerSettings.job_timeout for f in worker.WorkerSettings.functions)
+
+
+async def test_a_stop_request_outlives_every_job_it_can_be_for(fake_redis):
+    """The sweep queues an answer for up to REQUEUE_UNTIL, arq starts a job for a day, and then it runs."""
+    await request_cancellation("r1")
+    left = fake_redis.redis.expiry["run_cancel:r1"] - time.time()
+    assert left > approval_resume.REQUEUE_UNTIL.total_seconds() + expires_extra_ms / 1000 + longest_job()
+
+
+@pytest.mark.parametrize("kind", ["run", "plan", "approval"])
+async def test_a_stopped_job_that_starts_hours_later_runs_nothing(
+    run, plan, rows, work, client, slack, slack_channel, fake_db, fake_redis, events, monkeypatch, kind,
+):
+    """The worker was down. Redis answers slowly, so whatever starts before the flag is read shows."""
+    real, run_id, start = run_event_stream.is_cancellation_requested, "r1", job
+    if kind == "plan":
+        run_id, start = "r2", lambda: plan_job(resumed=False)
+    if kind == "approval":
+        await run.start(SEND)
+        await slack.click(slack_channel, f"{rows()[0]['id']}|approved")
+        run.texts.clear()
+        run_id, start = approval_resume.run_id_of(rows()[0]), work
+
+    async def slowly(run_id):
+        await asyncio.sleep(0.05)
+        return await real(run_id)
+
+    monkeypatch.setattr(run_event_stream, "is_cancellation_requested", slowly)
+    route = "/deep-agent/runs/r2/terminate" if kind == "plan" else f"/runs/{run_id}/terminate"
+    assert (await client.post(route)).json()["terminated"]
+    fake_redis.redis.pass_time(hours=23)
+    result = await ended(asyncio.create_task(start()))
+    assert (result[0] if kind == "approval" else result)["status"] == "terminated"
+    assert events(run_id) == ["terminated"] and run.texts == run.ran == plan[1] == []
+    if kind == "plan":
+        assert fake_db.rows("logger_activity")[-1]["event_type"] == "workflow_terminated"
+    if kind == "approval":
+        assert [r["status"] for r in rows()] == ["approved", "pending"]
+        assert "resume_started_at" not in rows()[0]["metadata"]
+
+
+async def test_a_shutdown_while_the_stop_flag_is_read_starts_nothing(run, recwarn, monkeypatch):
+    gate = slow(monkeypatch, run_event_stream, "is_cancellation_requested")
+    task = asyncio.create_task(job())
+    await reached(gate)
+    await shut_down(task)
+    gc.collect()
+    assert run.texts == [] and not [w for w in recwarn if "never awaited" in str(w.message)]
+
+
+async def test_a_stopped_run_stays_stopped_when_its_events_have_expired(run, events, fake_redis, monkeypatch):
+    """The worker shut down after the app was told, and came back hours later."""
+    await request_cancellation("r1")
+    told = slow(monkeypatch, run_event_stream, "set_run_ttl")
+    task = asyncio.create_task(job())
+    await reached(told)
+    await shut_down(task)
+    fake_redis.redis.pass_time(hours=23)
+    assert events() and (await job(job_try=2))["status"] == "terminated"
+    assert run.texts == [] and events() == ["terminated"]
+
+
+async def test_a_plan_is_not_repeated_when_its_events_have_expired(plan, fake_db, fake_redis, events):
+    task = asyncio.create_task(plan_job(resumed=False))
+    await reached(plan[0])
+    await shut_down(task)
+    plan[0].go.set()
+    fake_redis.redis.pass_time(hours=23)
+    fake_redis.redis.streams.clear()
+    assert await plan_job(resumed=False, job_try=2) == {"status": "restarted"}
+    assert len(plan[1]) == 1 and events("r2") == ["error"]
+    assert fake_db.rows("deep_agent_conversations")[0]["status"] == "failed"
+
+
+def test_the_try_that_records_the_end_comes_before_arq_drops_the_job():
+    """After a crash arq starts a job again once its in-progress key is gone: the longest timeout and 10 s."""
+    between = longest_job() + 10
+    assert worker.RUN_TRIES * between < expires_extra_ms / 1000 - 3600  # an hour for waiting in the queue
+    assert worker.RUN_TRIES >= 3
+
+
+@pytest.mark.parametrize("longest,tries", [(600, 5), (14400, 5), (28800, 2), (90000, 1)])
+def test_longer_jobs_get_fewer_tries(longest, tries):
+    assert worker.run_tries(longest) == tries
+
+
+# -- nobody is left without a question ---------------------------------------------------------------------------------------------
+
+async def test_two_answers_at_once_that_close_each_other_ask_again(run, rows, work, fake_db, slack_api, fake_redis, monkeypatch):
+    await run.start(SEND)
+    second = "5c1f6a7e-0d52-4a3b-8a57-3d7f3a1f2b10"
+    fake_db.seed("approvals", {**rows()[0], "id": second})
+    meet = asyncio.Barrier(2)
+
+    def together(where, name):
+        """The first two callers of ``where.name`` go on only when both have done it."""
+        real, calls = getattr(where, name), []
+
+        async def wait(*args):
+            calls.append(args)
+            meeting, result = len(calls) <= 2, await real(*args)
+            if meeting:
+                async with asyncio.timeout(1):
+                    await meet.wait()
+            return result
+
+        monkeypatch.setattr(where, name, wait)
+
+    together(approval_manager, "_current_pause")
+    together(approval_dal, "resolve_if_pending")
+    first, posts = rows()[0]["id"], len(slack_api.posts)
+    answers = await asyncio.gather(
+        approval_manager.resolve_approval(first, "rejected", None),
+        approval_manager.resolve_approval(second, "approved", None), return_exceptions=True,
+    )
+    assert [type(a) for a in answers] == [ApprovalOutOfDateError] * 2 and fake_redis.jobs == []
+    assert [r["status"] for r in rows()] == ["superseded", "superseded", "pending"]
+    assert len(slack_api.posts) == posts + 1
+    await approval_manager.resolve_approval(rows()[2]["id"], "rejected", None)
+    await work()
+    assert run.ran == ["guard_rejected:send_mail"]
+
+
+async def test_a_late_answer_asks_nobody_while_another_is_on_its_way(run, rows, fake_db, monkeypatch):
+    await run.start(SEND)
+    second, repaired = "5c1f6a7e-0d52-4a3b-8a57-3d7f3a1f2b10", []
+    fake_db.seed("approvals", {**rows()[0], "id": second})
+
+    async def repair(thread_id):
+        repaired.append(thread_id)
+
+    monkeypatch.setattr(workflow_executor, "repair_question", repair)
+    await approval_manager.resolve_approval(rows()[0]["id"], "rejected", None)
+    with pytest.raises(ApprovalOutOfDateError):
+        await approval_manager.resolve_approval(second, "approved", None)
+    assert repaired == [] and [r["status"] for r in rows()] == ["rejected", "superseded"]
