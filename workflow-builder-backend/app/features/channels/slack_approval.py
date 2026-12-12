@@ -6,7 +6,6 @@ from typing import Any
 from app.features.channels import channel_manager, slack_client
 from app.features.channels.channel_replier import escape_slack
 from app.features.channels.channel_secrets import get_secret
-from app.utils.errors import OUT_OF_DATE_MESSAGE
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -143,8 +142,8 @@ async def send_approval_message(
     return True
 
 
-async def send_out_of_date_notice(approval: dict[str, Any]) -> None:
-    """Correct an "Approved by" message whose answer came too late to count."""
+async def send_out_of_date_notice(approval: dict[str, Any], reason: str) -> None:
+    """Correct an "Approved by" message whose answer came too late to count, with the ``reason``."""
     asked = approval.get("interrupt_data") or {}
     bot = await channel_manager.get_shared_slack_bot(asked.get("slack_bot_id") or "")
     token = get_secret(bot, "bot_token") if bot else ""
@@ -154,7 +153,7 @@ async def send_out_of_date_notice(approval: dict[str, Any]) -> None:
     title = shorten(approval.get("title") or "", 300, note="…")
     try:
         await slack_client.post_message(
-            token, asked.get("slack_channel_id") or "", f"{OUT_OF_DATE_MESSAGE} ({title})",
+            token, asked.get("slack_channel_id") or "", f"{reason} ({title})",
         )
     except slack_client.SlackError as exc:
         logger.error("Out-of-date notice not sent: approval=%s code=%s", approval["id"], exc.code)

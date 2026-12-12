@@ -12,7 +12,7 @@ from app.features.governance.audit_logger import record_policy_decision, record_
 from app.features.governance.governance_service import evaluate_action as _governance_eval
 from app.features.observability import activity_manager
 from app.utils.logger import get_logger
-from app.utils.tool_classifier import is_write_tool
+from app.utils.tool_classifier import only_reads
 
 from .reviewed_calls import arguments_digest, refuse
 from .schema_utils import GuardApprovalRequired, get_required_params
@@ -25,26 +25,33 @@ _PERMANENT_TOOL_FAILURE_THRESHOLD = 3
 def build_guard_lookup(
     skill_approval_configs: dict[str, dict[str, Any]],
     tool_name_to_skill_id: dict[str, str],
+    tool_metadata: list[dict[str, Any]] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Build a tool-name -> approval config lookup for guard mode.
 
     Maps each tool name that belongs to a guarded skill to the approval
-    config so that ``execute_tool_calls`` can check per-call.
+    config so that ``execute_tool_calls`` can check per-call. A name that
+    several skills provide (``tool_metadata`` says which) is guarded when one of
+    them is; the settings of the skill whose tool is used come first.
     """
     if not skill_approval_configs:
         return {}
 
+    provided = [
+        *tool_name_to_skill_id.items(),
+        *((name, skill["tool_id"]) for skill in tool_metadata or [] for name in skill.get("tool_names") or []),
+    ]
     lookup: dict[str, dict[str, Any]] = {}
-    for tool_name, skill_id in tool_name_to_skill_id.items():
+    for tool_name, skill_id in provided:
         cfg = skill_approval_configs.get(skill_id)
         if cfg and isinstance(cfg, dict) and cfg.get("enabled"):
-            lookup[tool_name] = cfg
+            lookup.setdefault(tool_name, cfg)
     return lookup
 
 
 def needs_review(tool_name: str, guard_configs: dict[str, dict[str, Any]]) -> bool:
-    """Whether each call of this tool needs a reviewer: it changes something and its skill is guarded."""
-    return bool(guard_configs.get(tool_name)) and is_write_tool(tool_name)
+    """Whether each call of this tool needs a reviewer: its skill is guarded and its name does not just read."""
+    return bool(guard_configs.get(tool_name)) and not only_reads(tool_name)
 
 
 def build_guard_data(
@@ -344,7 +351,7 @@ async def execute_tool_calls(
     """Invoke requested tools and return ``ToolMessage`` results.
 
     Tools execute in parallel (default) or sequentially when
-    ``parallel_tool_calls`` is ``False``. Guarded write tools do not: when there
+    ``parallel_tool_calls`` is ``False``. Tools that need a reviewer do not: when there
     are any, the others run and ``GuardApprovalRequired`` is raised. With
     ``can_wait`` False nobody can be asked, so guarded calls are refused.
     """

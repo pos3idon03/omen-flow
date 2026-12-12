@@ -42,7 +42,7 @@ from app.features.workflow.memory_retriever import retrieve_relevant_memories
 from app.features.workflow.soul_rag import retrieve_soul_context
 from app.graph.nodes.agent_node import create_agent_node
 from app.graph.state import WorkflowState
-from app.utils.errors import ApprovalOutOfDateError, WorkflowBuilderError
+from app.utils.errors import ApprovalOutOfDateError, QuestionUnknownError, WorkflowBuilderError
 from app.utils.image_upload import extract_and_upload_images
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
@@ -521,22 +521,39 @@ def _question_events(question: dict[str, Any], agent_id: str, thread_id: str) ->
 
 
 async def _stream_graph_events(
-    compiled: Any, query: Any, run_config: dict[str, Any], project_name: str, *, agent_id: str, **options: Any,
+    compiled: Any, query: Any, run_config: dict[str, Any], project_name: str, *, agent_id: str,
+    timeout_seconds: int | None = None, **options: Any,
 ) -> AsyncIterator[str]:
-    """``_agent_events`` as SSE text for the chat, where an error is an event too."""
+    """``_agent_events`` as SSE text for the chat, where an error is an event too.
+
+    Ends with ``terminated`` after ``timeout_seconds``, but never in place of a
+    question: its approval is stored by then. An error has ``may_wait`` when
+    nobody knows whether the agent asks something.
+    """
+    clock = asyncio.get_running_loop().time
+    deadline = clock() + timeout_seconds if timeout_seconds else None
     try:
         async with aclosing(_agent_events(
             compiled, query, run_config, project_name, agent_id=agent_id, **options,
         )) as events:
             async for event in events:
                 yield ": keepalive\n\n" if event["type"] == KEEPALIVE_EVENT_TYPE else _sse_event(event)
+                if deadline and clock() >= deadline and "interrupted" not in event:
+                    logger.warning("Agent timed out after %ds: agent=%s", timeout_seconds, agent_id)
+                    yield _sse_event({
+                        "type": "terminated", "message": f"Execution timed out after {timeout_seconds}s",
+                    })
+                    return
     except asyncio.CancelledError:
         logger.info("Agent stream cancelled: agent_id=%s", agent_id)
         yield _sse_event({"type": "terminated", "message": "Client disconnected"})
         raise  # or a plan would go on with its next step
+    except ApprovalOutOfDateError:
+        raise
     except Exception as exc:
         logger.error("Standalone agent execution failed: %s", exc, exc_info=True)
-        yield _sse_event({"type": "error", "message": str(exc)})
+        unknown = {"may_wait": True} if isinstance(exc, QuestionUnknownError) else {}
+        yield _sse_event({"type": "error", "message": str(exc), **unknown})
 
 
 # ---------------------------------------------------------------------------
@@ -789,26 +806,9 @@ async def _run_agent_stream(
         user_message=message,
         source_override=source_override,
         workflow_name_override=workflow_name_override,
+        timeout_seconds=timeout_seconds,
     )
-
-    if timeout_seconds is not None and timeout_seconds > 0:
-        deadline = asyncio.get_event_loop().time() + timeout_seconds
-        try:
-            async for chunk in stream:
-                yield chunk
-                remaining = deadline - asyncio.get_event_loop().time()
-                if remaining <= 0:
-                    raise asyncio.TimeoutError()
-        except asyncio.TimeoutError:
-            logger.warning(
-                "run_standalone_agent_stream timed out after %ds: agent=%s",
-                timeout_seconds, agent_id,
-            )
-            yield _sse_event({
-                "type": "terminated",
-                "message": f"Execution timed out after {timeout_seconds}s",
-            })
-    else:
+    async with aclosing(stream):
         async for chunk in stream:
             yield chunk
 
@@ -926,9 +926,10 @@ async def resume_agent_to_stream(
     step = await waiting_steps.step_of(thread_id)
     if step is None:
         return await _until_stopped(run_id, thread_id, run())
-    if not await waiting_steps.is_wanted(step):
+    if not await waiting_steps.is_wanted(step, agent_id, thread_id):
         logger.warning("Answer for a plan that has ended, nothing run: plan run=%s", step["run_id"])
-        raise ApprovalOutOfDateError()
+        await waiting_steps.say_it_is_closed(step, thread_id)
+        raise ApprovalOutOfDateError(waiting_steps.PLAN_ENDED)
     # The user's Stop button names the run of the plan.
     return await _until_stopped(step["run_id"], thread_id, _until_stopped(run_id, thread_id, run()))
 
@@ -950,14 +951,7 @@ async def _resume_agent_to_stream(
         raise ApprovalOutOfDateError()
     agent_name = agent_row.get("name", "standalone_agent")
     config = {**(agent_row.get("config") or {}), "node_name": agent_name}
-    try:
-        compiled = await _compile_agent_graph(await create_agent_node(config))
-    except Exception as exc:
-        if not approval_resume.is_gone(exc):
-            raise
-        logger.error("Agent of an approval not loaded: agent=%s error=%s", agent_id, type(exc).__name__)
-        raise ApprovalOutOfDateError() from None
-
+    compiled = await _compile_agent_graph(await create_agent_node(config))
     run_config = _build_agent_run_config(thread_id, config.get("max_iterations", 10))
     answer = await pause_gate.approval_answer(compiled, run_config, interrupt_id, human_input)
     await approval_resume.mark_started(approval_id)
@@ -981,9 +975,9 @@ async def _resume_agent_to_stream(
             for event in _question_events(question, agent_id, thread_id):
                 await publish_event(run_id, event)
         raise
-    except UnknownInterruptError:
+    except (UnknownInterruptError, ApprovalOutOfDateError) as exc:
         await approval_resume.unmark_started(approval_id)
-        raise ApprovalOutOfDateError() from None
+        raise exc if isinstance(exc, ApprovalOutOfDateError) else ApprovalOutOfDateError() from None
     except Exception as exc:
         logger.error("Agent resume failed: agent=%s thread=%s", agent_id, thread_id, exc_info=True)
         await held.release()

@@ -226,28 +226,33 @@ async def enqueue_deep_agent_resume(
     """Enqueue a deep-agent plan resume on the worker.
 
     With ``step_response`` the step ``resume_from_step`` has been done, with this
-    result, and is not run. ``job_id`` makes queueing idempotent.
+    result, and is not run. ``job_id`` makes queueing idempotent. Raises
+    ``QueueReplyLostError`` when the job may have been stored; after any other
+    error it was certainly not.
     """
     if await backpressure.is_overloaded():
         raise BackpressureError()
 
     pool = redis_manager.arq_pool
-    job = await pool.enqueue_job(
-        "run_deep_agent_resume",
-        run_id,
-        plan,
-        conversation_id,
-        user_id,
-        original_intent,
-        resume_from_step,
-        user_answer,
-        prior_context,
-        origin,
-        _job_id=job_id,
-        **({} if step_response is None else {
-            "step_response": step_response, "completed_before": completed_before,
-        }),
-    )
+    try:
+        job = await pool.enqueue_job(
+            "run_deep_agent_resume",
+            run_id,
+            plan,
+            conversation_id,
+            user_id,
+            original_intent,
+            resume_from_step,
+            user_answer,
+            prior_context,
+            origin,
+            _job_id=job_id,
+            **({} if step_response is None else {
+                "step_response": step_response, "completed_before": completed_before,
+            }),
+        )
+    except Exception as exc:
+        raise QueueReplyLostError(type(exc).__name__) from exc
     if job is None:  # arq: this job id already exists
         logger.warning("Deep agent resume already queued: job=%s run=%s", job_id, run_id)
         return {"job_id": job_id, "run_id": run_id}

@@ -1,7 +1,7 @@
 """Classify tool calls as read or write based on name patterns.
 
-Used by the agent guard to auto-approve read/retrieve operations
-while requiring human approval for mutating (write/post) actions.
+``is_write_tool`` judges what a run has done. Whether a guarded tool needs a
+reviewer is decided by ``only_reads``, which is stricter.
 
 Tool names from MCP servers or library tools often carry a service
 prefix (e.g. ``gdrive_google_drive_read_file``, ``slack_send_message``).
@@ -9,6 +9,8 @@ The classifier strips common separators and checks every segment so
 that ``gdrive_google_drive_read_file`` is correctly recognised as a
 read operation even though its raw prefix is ``gdrive_``.
 """
+
+import re
 
 _READ_KEYWORDS = (
     "get", "search", "list", "read", "fetch", "query",
@@ -27,6 +29,21 @@ _WRITE_KEYWORDS = (
     "invite", "revoke", "cancel", "close", "reopen",
     "trash", "star", "label",
 )
+
+# More words for something that changes, where a wrong guess would skip a reviewer.
+_ALSO_WRITE_KEYWORDS = (
+    "append", "ban", "change", "clear", "destroy", "disable", "drop", "edit",
+    "enable", "erase", "grant", "import", "install", "kill", "merge", "overwrite",
+    "pay", "purge", "refund", "rename", "replace", "reset", "save", "start",
+    "stop", "sync", "uninstall", "upsert", "wipe",
+)
+_WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")
+
+
+def only_reads(tool_name: str) -> bool:
+    """Whether the name says that the tool reads, and no part of it says that it changes something."""
+    words = {word.lower() for word in _WORD.findall(tool_name)}
+    return bool(words & set(_READ_KEYWORDS)) and not words & {*_WRITE_KEYWORDS, *_ALSO_WRITE_KEYWORDS}
 
 
 def _action_segment(tool_name: str) -> str | None:

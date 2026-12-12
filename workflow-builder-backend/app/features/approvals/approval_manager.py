@@ -15,7 +15,7 @@ from app.features.approvals import approval_resume
 from app.features.auth.context import AuthContext
 from app.features.queue.queue_manager import QueueReplyLostError
 from app.features.workflow import pause_gate
-from app.utils.errors import ApprovalOutOfDateError, WorkflowBuilderError
+from app.utils.errors import OUT_OF_DATE_MESSAGE, ApprovalOutOfDateError, WorkflowBuilderError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -65,7 +65,7 @@ def _pause_of(approval: dict[str, Any]) -> str | None:
 
 def _not_pending(approval: dict[str, Any]) -> WorkflowBuilderError:
     if approval["status"] == "superseded":
-        return ApprovalOutOfDateError()
+        return ApprovalOutOfDateError((approval.get("metadata") or {}).get("closed_reason") or OUT_OF_DATE_MESSAGE)
     return ApprovalAlreadyResolvedError(approval)
 
 
@@ -136,21 +136,32 @@ async def create_approval(
     return row
 
 
-async def _supersede(approval: dict[str, Any], closed_by: str) -> bool:
-    """Close a pending approval without an answer. False when it was answered just before."""
+async def _supersede(approval: dict[str, Any], closed_by: str, reason: str = "") -> bool:
+    """Close a pending approval without an answer. False when it was answered just before.
+
+    Whoever answers it later is told ``reason``.
+    """
     closed = await approval_dal.resolve_if_pending(approval["id"], {
         "status": "superseded",
         "resolved_at": datetime.now(timezone.utc).isoformat(),
-        "metadata": {**(approval.get("metadata") or {}), "closed_by": closed_by},
+        "metadata": {
+            **(approval.get("metadata") or {}), "closed_by": closed_by, **({"closed_reason": reason} if reason else {}),
+        },
     })
     return closed is not None
 
 
-async def close_pending(workflow_id: str, thread_id: str, closed_by: str) -> None:
-    """Close what nobody needs an answer to any more. An answer already given is left alone."""
-    for row in await approval_dal.list_for_thread(workflow_id, thread_id):
-        if row["status"] == "pending":
-            await _supersede(row, closed_by)
+async def close_for_plan(plan_run_id: str, closed_by: str, reason: str) -> None:
+    """Close what a plan that has ended asked for, also an answer that has not reached its agent yet."""
+    for row in await approval_dal.list_for_plan(plan_run_id):
+        if row["status"] == "pending" and await _supersede(row, closed_by, reason):
+            continue
+        current = await approval_dal.get_approval(row["id"])
+        if current and approval_resume.is_open(current):
+            await approval_dal.change_status(
+                current["id"], current["status"], "superseded",
+                {**(current.get("metadata") or {}), "closed_by": closed_by, "closed_reason": reason},
+            )
 
 
 async def _current_pause(approval: dict[str, Any]) -> str:
@@ -180,6 +191,27 @@ async def _current_pause(approval: dict[str, Any]) -> str:
         await _supersede(approval, "out_of_date")
         raise ApprovalOutOfDateError()
     return pause.id
+
+
+async def _ensure_plan_waits(approval: dict[str, Any]) -> None:
+    """Refuse an answer that the plan behind the approval no longer waits for.
+
+    When that cannot be found out in time the worker decides, as for the pause.
+    """
+    from app.features.agents import waiting_steps
+
+    if not (approval.get("metadata") or {}).get("plan_run_id"):
+        return
+    try:
+        wanted = await asyncio.wait_for(waiting_steps.close_if_unwanted(approval), PAUSE_CHECK_SECONDS)
+    except Exception as exc:
+        logger.warning(
+            "Plan not checked before the answer: approval=%s error=%s", approval["id"], type(exc).__name__,
+        )
+        return
+    if not wanted:
+        await _supersede(approval, "plan_ended", waiting_steps.PLAN_ENDED)
+        raise ApprovalOutOfDateError(waiting_steps.PLAN_ENDED)
 
 
 async def _close_others(approval: dict[str, Any], pause: str) -> None:
@@ -269,6 +301,7 @@ async def resolve_approval(
     if row["status"] != "pending":
         raise await _refused(row)
     pause = await _current_pause(row)
+    await _ensure_plan_waits(row)
     await _close_others(row, pause)
 
     metadata = row.get("metadata") or {}

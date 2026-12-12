@@ -1045,6 +1045,7 @@ async def _run_step_to_stream(
     done_response: str = ""
     tools_were_called: bool = False
     question: dict[str, Any] | None = None
+    may_wait = False
 
     step_span_ctx = (
         tracer.start_as_current_span(
@@ -1105,6 +1106,7 @@ async def _run_step_to_stream(
                 elif event_type == "interrupt":
                     question = event
                 elif event_type == "error":
+                    may_wait = bool(event.get("may_wait"))
                     await publish_event(run_id, {
                         "type": "step_error",
                         "step": step_num,
@@ -1133,6 +1135,8 @@ async def _run_step_to_stream(
     if question:
         failed = await waiting_steps.begin_waiting(waits_for, question)
         return {"failed": failed} if failed else {"waiting": True}
+    if may_wait:
+        return {"failed": waiting_steps.NOT_KNOWN}
 
     if timed_out:
         partial = "".join(step_text_parts) or "".join(thinking_parts) or ""
@@ -1212,9 +1216,11 @@ async def _report_step(
 async def _record_failed_execution(
     run_id: str, conversation_id: str, user_id: str, workflow_name: str, error: str,
 ) -> None:
-    """Show a failed run to the app: its stream, the conversation and Live Runs."""
+    """Show a failed run to the app: its stream, the conversation and Live Runs. Its questions are closed."""
+    from app.features.agents import waiting_steps
     from app.features.workflow.run_event_stream import publish_event
 
+    await waiting_steps.close_questions(run_id)
     await publish_event(run_id, {"type": "error", "content": error})
     await _persist_message(
         conversation_id, "system",
@@ -1236,8 +1242,10 @@ async def _record_stopped_execution(
     run_id: str, conversation_id: str, user_id: str, workflow_name: str,
 ) -> dict[str, Any]:
     """Show a run that the user stopped to the app, as ``_record_failed_execution`` does."""
+    from app.features.agents import waiting_steps
     from app.features.workflow.run_event_stream import publish_event
 
+    await waiting_steps.close_questions(run_id, "plan_stopped")
     await publish_event(run_id, {"type": "terminated", "message": "Run cancelled by user."})
     await _persist_message(
         conversation_id, "system", "Run was cancelled by user.", "execution_done",
@@ -1303,7 +1311,6 @@ async def execute_plan_to_stream(
         return {"status": "error", "detail": "Plan has no steps to execute."}
 
     exec_started_at = datetime.now(UTC)
-    # A reviewer's answer counts only for a plan with this status (waiting_steps.is_wanted).
     await _update_conversation_status(conversation_id, user_id, "executing")
     await activity_manager.log_event(
         thread_id=thread_id,

@@ -61,7 +61,7 @@ async def get_tools_and_instructions_for_node(
     *,
     workflow_id: str = "",
     node_name: str = "",
-) -> tuple[list[Any], list[str], list[dict[str, str]], dict[str, str], list[str]]:
+) -> tuple[list[Any], list[str], list[dict[str, Any]], dict[str, str], list[str]]:
     """Load tools and collect their instruction texts.
 
     *workflow_id* and *node_name* only label the warning logged when a
@@ -69,16 +69,17 @@ async def get_tools_and_instructions_for_node(
 
     Returns ``(raw_tools, instructions, tool_metadata, tool_name_to_skill_id,
     failed_sources)`` where *tool_metadata* is a list of dicts with keys
-    ``name``, ``description``, ``instructions``, and ``tool_id``;
-    *tool_name_to_skill_id* maps each loaded LangChain tool name back to the
-    parent skill UUID.
+    ``name``, ``description``, ``instructions``, ``tool_id`` and ``tool_names``,
+    the names this skill provides; *tool_name_to_skill_id* maps each loaded
+    LangChain tool name back to the parent skill UUID. When several skills
+    provide a name it is the first one, whose tool ``flatten_tools`` keeps.
     """
     configs = await _resolve_tool_refs(
         tool_refs, workflow_id=workflow_id, node_name=node_name,
     )
     tools: list[Any] = []
     instructions: list[str] = []
-    tool_metadata: list[dict[str, str]] = []
+    tool_metadata: list[dict[str, Any]] = []
     tool_name_to_skill_id: dict[str, str] = {}
     failed_sources: list[str] = []
 
@@ -86,9 +87,11 @@ async def get_tools_and_instructions_for_node(
         skill_id = str(cfg.get("id", ""))
         source = cfg.get("source_tool", "")
         tool = await _load_tool_from_config(cfg)
+        tool_names = _names_of(tool) if tool else []
         if tool:
             tools.append(tool)
-            _record_tool_name_mapping(tool, skill_id, tool_name_to_skill_id)
+            for name in tool_names:
+                tool_name_to_skill_id.setdefault(name, skill_id)
         elif source:
             failed_sources.append(source)
 
@@ -114,6 +117,7 @@ async def get_tools_and_instructions_for_node(
             "instructions": instr,
             "reference": reference_text,
             "source_tool": cfg.get("source_tool", ""),
+            "tool_names": tool_names,
         })
 
     if failed_sources:
@@ -125,22 +129,14 @@ async def get_tools_and_instructions_for_node(
     return tools, instructions, tool_metadata, tool_name_to_skill_id, failed_sources
 
 
-def _record_tool_name_mapping(
-    tool: Any,
-    skill_id: str,
-    mapping: dict[str, str],
-) -> None:
-    """Record which loaded tool names came from a given skill ID."""
+def _names_of(tool: Any) -> list[str]:
+    """The names of what a skill was loaded as: a tool, a library config dict, or a list of these."""
     if isinstance(tool, list):
-        for t in tool:
-            _record_tool_name_mapping(t, skill_id, mapping)
-    elif isinstance(tool, dict):
-        for key in tool:
-            mapping[key] = skill_id
-    else:
-        name = getattr(tool, "name", "")
-        if name:
-            mapping[name] = skill_id
+        return [name for t in tool for name in _names_of(t)]
+    if isinstance(tool, dict):
+        return list(tool)
+    name = getattr(tool, "name", "")
+    return [name] if name else []
 
 
 async def _resolve_tool_refs(

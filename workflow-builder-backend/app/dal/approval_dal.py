@@ -29,6 +29,17 @@ async def list_for_thread(workflow_id: str, thread_id: str) -> list[dict[str, An
     return result.data
 
 
+async def list_for_plan(plan_run_id: str) -> list[dict[str, Any]]:
+    """Every approval that a run of a plan asked for (see ``waiting_steps.marks``)."""
+    result = (
+        db_manager.table(TABLE)
+        .select("*")
+        .eq("metadata->>plan_run_id", plan_run_id)
+        .execute()
+    )
+    return result.data
+
+
 async def get_approval(approval_id: str) -> Optional[dict[str, Any]]:
     result = (
         db_manager.table(TABLE)
@@ -76,11 +87,11 @@ async def reopen(
     return result.data[0] if result.data else None
 
 
-async def change_status(approval_id: str, current: str, new: str) -> None:
-    """Set ``new`` only while the status is still ``current``."""
+async def change_status(approval_id: str, current: str, new: str, metadata: dict[str, Any]) -> None:
+    """Set ``new`` and ``metadata`` only while the status is still ``current``."""
     (
         db_manager.table(TABLE)
-        .update({"status": new})
+        .update({"status": new, "metadata": metadata})
         .eq("id", approval_id)
         .eq("status", current)
         .execute()

@@ -17,7 +17,6 @@ import json
 from typing import Any, Awaitable, Callable, TypedDict
 
 from langchain_core.messages import HumanMessage, ToolMessage
-from langgraph.config import get_config
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
@@ -36,9 +35,10 @@ class AgentRun(TypedDict, total=False):
     result: dict[str, Any]  # what the node returns
 
 
-# Continues the agent after ``transcript``. Returns ``result`` when it is done,
-# else the longer ``transcript`` and what is ``waiting``.
-Work = Callable[[list[Any]], Awaitable[AgentRun]]
+# Continues the agent after ``transcript``, first with the call that only had to
+# wait for another one. Returns ``result`` when it is done, else the longer
+# ``transcript`` and what is ``waiting``.
+Work = Callable[[list[Any], dict[str, Any] | None], Awaitable[AgentRun]]
 RunCall = Callable[[dict[str, Any]], Awaitable[ToolMessage]]
 
 
@@ -47,16 +47,13 @@ def arguments_digest(args: dict[str, Any]) -> str:
     return hashlib.sha256(json.dumps(args, sort_keys=True, default=str).encode()).hexdigest()
 
 
-def can_wait() -> bool:
-    """Whether the graph that runs now keeps checkpoints, so it can pause and continue.
+def call_key(call: dict[str, Any]) -> tuple[Any, ...]:
+    """What makes this call the one that a reviewer was shown (see ``ask_key``)."""
+    return call.get("name"), call.get("id") or "", arguments_digest(call.get("args") or {})
 
-    LangGraph has no public name for this. Without the key the answer is no, and
-    guarded tools are refused.
-    """
-    try:
-        return get_config()["configurable"].get("__pregel_checkpointer") is not None
-    except RuntimeError:  # not in a graph
-        return False
+
+def ask_key(ask: dict[str, Any]) -> tuple[Any, ...]:
+    return ask.get("tool_name"), ask.get("tool_call_id") or "", ask.get("args_digest")
 
 
 def is_rejected(message: Any) -> bool:
@@ -64,7 +61,11 @@ def is_rejected(message: Any) -> bool:
     return isinstance(message, ToolMessage) and bool(message.additional_kwargs.get("rejected_by_reviewer"))
 
 
-def _not_run(call: dict[str, Any], reason: str, **extra: Any) -> ToolMessage:
+def is_approval(answer: Any) -> bool:
+    return _decision(answer)[0]
+
+
+def not_run(call: dict[str, Any], reason: str, **extra: Any) -> ToolMessage:
     return ToolMessage(
         content=f"Error: {reason}", tool_call_id=call.get("id") or "", name=call.get("name", ""),
         additional_kwargs=extra,
@@ -73,7 +74,7 @@ def _not_run(call: dict[str, Any], reason: str, **extra: Any) -> ToolMessage:
 
 def refuse(call: dict[str, Any]) -> ToolMessage:
     """The result of a guarded call in a run that cannot wait for an answer."""
-    return _not_run(call, (
+    return not_run(call, (
         f"'{call.get('name', '')}' needs a reviewer's approval, and this run cannot wait for one, "
         "so it was not run. Do not try it again here."
     ))
@@ -99,12 +100,10 @@ async def answer_call(
             "Do not send the same request again."
         )
         kind = "guard_rejected_with_feedback" if feedback else "guard_rejected"
-        return _not_run(call, reason, rejected_by_reviewer=True), kind
-    if (call.get("id"), arguments_digest(call.get("args") or {})) != (
-        ask.get("tool_call_id"), ask.get("args_digest"),
-    ):
+        return not_run(call, reason, rejected_by_reviewer=True), kind
+    if call_key(call) != ask_key(ask):
         logger.error("Guarded call differs from its approval, not run: tool=%s agent=%s", name, ask.get("node"))
-        return _not_run(call, f"'{name}' is not the action that was approved, so it was not run."), "guard_mismatch"
+        return not_run(call, f"'{name}' is not the action that was approved, so it was not run."), "guard_mismatch"
     logger.info("Guarded call approved: tool=%s agent=%s", name, ask.get("node"))
     return await run_call(call), "guard_approved"
 
@@ -130,36 +129,34 @@ async def run_in_steps(work: Work, run_call: RunCall, node_name: str) -> dict[st
     """Run an agent to its end, with a pause for each action that needs a reviewer."""
 
     async def work_step(run: AgentRun) -> AgentRun:
-        return {"waiting": [], **await work(run.get("transcript") or [])}
+        # Nothing with a question is left here: what is left only had to wait for the one before it.
+        queued, *later = run.get("waiting") or [None]
+        return {"waiting": later, **await work(run.get("transcript") or [], queued and queued["call"])}
 
     async def review_step(run: AgentRun) -> AgentRun:
         # Runs again from here when the answer arrives: nothing may happen before ``interrupt``.
         item, *later = run["waiting"]
-        ask, call = item.get("ask"), item.get("call")
-        actions = run.get("actions") or []
-        if ask is None:  # a call that only had to wait for the one before it
-            said: Any = await run_call(call)
+        ask, call = item["ask"], item.get("call")
+        answer = interrupt(ask)
+        said: Any
+        if call is None:
+            said, kind = _guidance(ask, answer), "tool_failure_answered"
         else:
-            answer = interrupt(ask)
-            if call is None:
-                said, kind = _guidance(ask, answer), "tool_failure_answered"
-            else:
-                said, kind = await answer_call(call, ask, answer, run_call)
-            actions = [*actions, f"{node_name}:{kind}:{ask.get('tool_name')}"]
+            said, kind = await answer_call(call, ask, answer, run_call)
+        actions = [*(run.get("actions") or []), f"{node_name}:{kind}:{ask.get('tool_name')}"]
         return {"transcript": [*run["transcript"], said], "waiting": later, "actions": actions}
 
-    def after_work(run: AgentRun) -> str:
-        return "review" if run["waiting"] else END
-
-    def after_review(run: AgentRun) -> str:
-        return "review" if run["waiting"] else "work"
+    def what_is_next(run: AgentRun) -> str:
+        if run.get("result") is not None:
+            return END
+        return "review" if run["waiting"] and run["waiting"][0].get("ask") else "work"
 
     graph = StateGraph(AgentRun)
     graph.add_node("work", work_step)
     graph.add_node("review", review_step)
     graph.add_edge(START, "work")
-    graph.add_conditional_edges("work", after_work, ["review", END])
-    graph.add_conditional_edges("review", after_review, ["review", "work"])
+    graph.add_conditional_edges("work", what_is_next, ["review", "work", END])
+    graph.add_conditional_edges("review", what_is_next, ["review", "work"])
 
     done = await graph.compile().ainvoke({"transcript": []}, {"recursion_limit": _STEP_LIMIT})
     result = done["result"]

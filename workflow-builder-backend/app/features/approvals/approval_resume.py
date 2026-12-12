@@ -15,8 +15,8 @@ from app.features.queue import queue_manager
 from app.utils.errors import (
     ApprovalOutOfDateError,
     BackpressureError,
-    WorkflowBuilderError,
     WorkflowCompilationError,
+    WorkflowNotFoundError,
 )
 from app.utils.logger import get_logger
 
@@ -40,14 +40,12 @@ def target_of(approval: dict[str, Any]) -> str:
 
 
 def is_gone(exc: Exception) -> bool:
-    """Whether ``exc``, from loading an approval's target, will be the same next time.
+    """Whether ``exc``, from loading an approval's workflow, means that it was read and is not there.
 
-    Then it was deleted, or its settings cannot be read, and nobody should be
-    asked again. Anything else, such as a lost connection, may pass.
+    Then nobody should be asked again. A failed or unreadable read says nothing
+    about that, so the question stays.
     """
-    if isinstance(exc, WorkflowBuilderError) and exc.status_code == 404:
-        return True
-    return isinstance(exc, (WorkflowCompilationError, ValueError, TypeError, LookupError))
+    return isinstance(exc, (WorkflowNotFoundError, WorkflowCompilationError))
 
 
 def _human_input(approval: dict[str, Any]) -> str:
@@ -235,8 +233,8 @@ async def may_still_start(approval_id: str) -> bool:
     return bool(approval) and is_open(approval)
 
 
-async def mark_out_of_date(approval_id: str) -> dict[str, Any] | None:
-    """Close an answered approval whose pause ended before the answer arrived.
+async def mark_out_of_date(approval_id: str, reason: str) -> dict[str, Any] | None:
+    """Close an answered approval whose pause ended before the answer arrived. ``reason`` is for the reviewer.
 
     Returns None, and changes nothing, when the answer did reach the workflow
     earlier and this is only a repeat.
@@ -244,5 +242,7 @@ async def mark_out_of_date(approval_id: str) -> dict[str, Any] | None:
     approval = await approval_dal.get_approval(approval_id)
     if not approval or "resume_started_at" in (approval.get("metadata") or {}):
         return None
-    await approval_dal.change_status(approval_id, approval["status"], "superseded")
+    metadata = {**(approval.get("metadata") or {}), "closed_reason": reason}
+    metadata.setdefault("closed_by", "out_of_date")
+    await approval_dal.change_status(approval_id, approval["status"], "superseded", metadata)
     return approval

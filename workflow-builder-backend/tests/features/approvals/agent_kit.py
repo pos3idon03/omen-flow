@@ -56,6 +56,7 @@ class Team:
         self.ran: list[tuple[str, dict[str, Any]]] = []
         self.during: dict[str, Any] = {}  # tool name -> coroutine function awaited while the tool works
         self.tools = [self._tool(name) for name in TOOLS]
+        self.failed: list[str] = []  # tool sources that could not be loaded
 
     def _tool(self, tool_name: str) -> StructuredTool:
         async def run(to: str = "", id: str = "", text: str = "") -> str:
@@ -80,7 +81,7 @@ class Team:
             return self.model
 
         async def load(*args: Any, **kwargs: Any) -> tuple:
-            return self.tools, [], [], dict(TOOLS), []
+            return self.tools, [], [], {t.name: TOOLS[t.name] for t in self.tools}, self.failed
 
         async def none(*args: Any, **kwargs: Any) -> None:
             return None

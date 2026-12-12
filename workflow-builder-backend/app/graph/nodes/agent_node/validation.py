@@ -68,6 +68,16 @@ def _override_failopen_result(
     )
 
 
+def second_attempt(kind: str, text: str) -> HumanMessage:
+    """What sends an agent back to its task. ``kind`` is which check did it, see ``retries_in``."""
+    return HumanMessage(content=text, additional_kwargs={"retry": kind})
+
+
+def retries_in(transcript: list[Any], kind: str) -> int:
+    """How often this check has already sent the agent back, so that a pause gives no further attempts."""
+    return sum(isinstance(m, HumanMessage) and m.additional_kwargs.get("retry") == kind for m in transcript)
+
+
 def extract_native_tools_used(messages: list[Any]) -> list[str]:
     """Detect Gemini native tool usage from ``response_metadata`` grounding info.
 
@@ -294,7 +304,7 @@ async def validate_and_retry(
             first_human_text = raw if isinstance(raw, str) else str(raw)
             break
 
-    current_messages = new_messages
+    current_messages = all_messages = new_messages
     current_status = status
 
     for attempt in range(max_retries + 1):
@@ -448,7 +458,7 @@ async def validate_and_retry(
             )
 
         retry_messages = list(original_messages) + [
-            HumanMessage(content=f"[Supervisor Task — Retry] {retry_instruction}"),
+            second_attempt("task", f"[Supervisor Task — Retry] {retry_instruction}"),
         ]
 
         if publish_status:
@@ -542,9 +552,11 @@ async def validate_and_retry(
                     fallback_llm_factories=fallback_llm_factories,
                 )
 
+            # All of it, so that tool rounds, rejections and attempts are counted on after a pause.
+            all_messages = [*all_messages, retry_messages[-1], *current_messages]
             if waiting:
                 await log_event(state, "task_validation_waits")
-                return False, "", [retry_messages[-1], *current_messages], current_status, "skipped", waiting
+                return False, "", all_messages, current_status, "skipped", waiting
 
             if current_status.startswith("failure"):
                 await log_event(state, "task_validation_exhausted")

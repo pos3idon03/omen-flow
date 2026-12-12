@@ -4,11 +4,13 @@ import asyncio
 
 import pytest
 from arq import Retry
+from langgraph.pregel import Pregel
 
 from app.features.agents import deep_agent_orchestrator, waiting_steps
 from app.features.approvals import approval_resume
 from app.features.queue import worker
 from app.features.workflow import agent_tester
+from app.features.workflow.run_event_stream import publish_event
 from tests.features.approvals.agent_kit import asks, call
 from tests.features.approvals.test_stop_and_shutdown import Gate, ended, reached, shut_down
 
@@ -124,14 +126,123 @@ async def test_stop_while_the_approved_action_runs_asks_nobody_again(plan, team,
     assert plan.types()[-1] == "terminated" and rows("pending") == [] and await plan.go_on() == []
 
 
-async def test_an_answer_after_the_plan_has_ended_does_nothing(plan, team, rows, client, work, fake_db):
-    """For example when the same conversation has finished another plan since."""
+ENDED = "This request is out of date: the plan that asked for it has ended, so nothing was approved."
+
+
+async def test_the_end_of_a_plan_closes_its_question_and_says_why(plan, team, rows, client, work, slack, slack_channel):
+    """Here its job is cut off just after the question was stored."""
     three_steps(team)
     await plan()
-    fake_db.rows("deep_agent_conversations")[0]["status"] = "completed"
+    await deep_agent_orchestrator.record_interrupted_resume("r1", "conv-1", "u", None, "cut off")
+    [row] = rows()
+    assert row["status"] == "superseded" and row["metadata"]["closed_by"] == "plan_ended"
+    response = await client.post(f"/approvals/{row['id']}/resolve", json={"decision": "approved"})
+    assert response.status_code == 409 and response.json()["detail"] == ENDED
+    await slack.click(slack_channel, f"{row['id']}|approved")
+    assert slack.api.responses[-1]["text"] == ENDED and await work() == [] and team.ran == []
+
+
+async def test_an_answer_given_just_before_the_end_does_nothing(plan, team, rows, client, work, fake_redis):
+    three_steps(team)
+    await plan()
     await client.post(f"/approvals/{rows()[0]['id']}/resolve", json={"decision": "approved"})
-    assert (await work())[0]["status"] == "out_of_date" and team.ran == []
-    assert [r["status"] for r in rows()] == ["superseded"] and "error" not in plan.types()
+    await deep_agent_orchestrator.record_interrupted_resume("r1", "conv-1", "u", None, "cut off")
+    types = plan.types()
+    assert (await work())[0]["status"] == "out_of_date" and team.ran == [] and plan.types() == types
+    assert fake_redis.events(rows()[0]["id"].replace("-", ""))[-1] == {"type": "error", "message": ENDED}
+    assert rows()[0]["status"] == "superseded"
+
+
+async def test_another_plan_in_the_conversation_does_not_drop_the_question(plan, team, rows, answer):
+    three_steps(team)
+    await plan()
+    rest, team.model.script[:] = list(team.model.script), ["A", "B", "C"]
+    assert (await worker.run_deep_agent_execute({}, "r2", PLAN, "conv-1", "u", "other"))["status"] == "completed"
+    team.model.script[:] = rest
+    assert rows()[0]["metadata"]["plan_run_id"] == "r1" and rows()[0]["metadata"]["plan_step"] == 2
+    await answer()
+    assert (await plan.go_on())[0]["status"] == "completed" and team.ran == [SEND, NOTE]
+
+
+@pytest.mark.parametrize("late", [False, True])
+async def test_a_question_of_a_deleted_conversation_is_closed_everywhere(plan, team, rows, client, work, fake_db, late):
+    three_steps(team)
+    await plan()
+    url = f"/approvals/{rows()[0]['id']}/resolve"
+    if late:
+        assert (await client.post(url, json={"decision": "approved"})).status_code == 200
+    fake_db.tables["deep_agent_conversations"].clear()
+    if late:
+        await work()
+    else:
+        response = await client.post(url, json={"decision": "approved"})
+        assert response.status_code == 409 and response.json()["detail"] == ENDED
+    assert team.ran == [] and [r["status"] for r in rows()] == ["superseded"]
+    assert rows()[0]["metadata"]["closed_reason"] == ENDED
+    assert plan.events()[-1]["type"] == "error" and "ended" in plan.events()[-1]["content"]
+
+
+async def test_a_plan_that_went_on_without_the_step_does_not_want_its_answer(plan, team, rows, client, work):
+    three_steps(team)
+    await plan()
+    await publish_event("r1", {"type": "step_start", "step": 3})
+    response = await client.post(f"/approvals/{rows()[0]['id']}/resolve", json={"decision": "approved"})
+    assert response.status_code == 409 and await work() == [] and team.ran == []
+    assert plan.types()[-1] == "step_start", "the plan is still at work"
+
+
+async def test_a_time_out_while_the_question_is_stored_does_not_go_on(plan, team, rows, answer, monkeypatch):
+    three_steps(team)
+    real = agent_tester._ask
+
+    async def slow(*args, **kwargs):
+        question = await real(*args, **kwargs)
+        if question:
+            await asyncio.sleep(0.5)
+        return question
+
+    monkeypatch.setattr(agent_tester, "_ask", slow)
+    monkeypatch.setattr(deep_agent_orchestrator, "_get_step_timeout", lambda: 0.4)
+    assert (await plan())["status"] == "waiting"
+    assert plan.types()[-1] == WAITING and len(rows("pending")) == 1 and team.ran == []
+
+
+async def test_a_step_whose_state_cannot_be_read_stops_the_plan(plan, team, rows, monkeypatch):
+    three_steps(team)
+    real = Pregel.aget_state
+
+    async def read(self, config, **kwargs):
+        state = await real(self, config, **kwargs)
+        if state.interrupts:
+            raise ConnectionError("down")
+        return state
+
+    monkeypatch.setattr(Pregel, "aget_state", read)
+    assert (await plan())["status"] == "error" and plan.status() == "failed"
+    assert plan.types()[-1] == "error" and team.ran == [] and "step_start" not in plan.types()[4:]
+
+
+@pytest.mark.parametrize("stored", [False, True])
+async def test_an_unclear_reply_of_the_queue_does_not_fail_the_plan(plan, team, rows, client, work, fake_redis, monkeypatch, stored):
+    three_steps(team)
+    await plan()
+    real = fake_redis.arq_pool.enqueue_job
+
+    async def unclear(name, *args, **kwargs):
+        if name != "run_deep_agent_resume":
+            return await real(name, *args, **kwargs)
+        if stored:
+            await real(name, *args, **kwargs)
+        raise ConnectionError("no reply")
+
+    monkeypatch.setattr(fake_redis.arq_pool, "enqueue_job", unclear)
+    await client.post(f"/approvals/{rows()[0]['id']}/resolve", json={"decision": "approved"})
+    with pytest.raises(Retry):
+        await work()
+    assert plan.status() == "executing" and plan.types()[-1] == WAITING
+    monkeypatch.setattr(fake_redis.arq_pool, "enqueue_job", real)
+    await work(job_try=2, again=True)
+    assert [r["status"] for r in await plan.go_on()] == ["completed"] and team.ran == [SEND, NOTE]
 
 
 async def test_a_deleted_agent_ends_the_plan(plan, team, rows, client, work, fake_db):

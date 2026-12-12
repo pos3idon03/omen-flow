@@ -36,6 +36,7 @@ from app.features.workflow.prompt_builder import (
     build_tool_usage_protocol,
     AGENT_SECTION_LABELS,
 )
+from app.features.workflow.pause_gate import can_pause, questions_of_this_step
 from app.features.workflow.tool_relevance import score_tool_relevance
 from app.features.workflow.soul_context import append_memory_context, append_relevant_company_context
 from app.graph.nodes.code_exec_agent import run_code_exec
@@ -47,6 +48,7 @@ from app.graph.state import WorkflowState
 from app.models.agent_feedback import AgentFeedback, _SUMMARY_MAX_LEN
 from app.utils.agent_status_bus import AgentStatusBus, AgentStatusEvent
 from app.utils.config import get_env_bool, get_env_int
+from app.utils.errors import ApprovedToolGoneError
 from app.utils.llm_compat import (
     detect_vendor,
     forced_tool_bind_choice,
@@ -80,13 +82,13 @@ from .schema_utils import (
 )
 from .adaptive_planner import build_plan_context, maybe_plan
 from .output_validator import MAX_VALIDATION_RETRIES, validate_output
-from .reviewed_calls import AgentRun, can_wait, is_rejected, run_in_steps
-from .reviewed_tool import review_tool
+from .reviewed_calls import AgentRun, is_rejected, run_in_steps
+from .reviewed_tool import Reviews, review_tool
 from .solo_loop import FALLBACK_MESSAGE, MAX_TOOL_ROUNDS, _MAX_CONSECUTIVE_LLM_FAILURES, run_solo
 from .templates import build_template_context
 from .tool_execution import build_guard_lookup, execute_tool_calls
 from .triggers import build_trigger_reply_instructions, has_explicit_recipients
-from .validation import build_agent_feedback, validate_and_retry
+from .validation import build_agent_feedback, retries_in, second_attempt, validate_and_retry
 
 logger = get_logger(__name__)
 
@@ -227,7 +229,19 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
     if config.get("_simulator_dry_run", False):
         failed_tool_sources = []
 
+    guard_configs = build_guard_lookup(skill_approval_configs, tool_name_to_skill_id, tool_metadata)
+
     regular_tools, library_tools = partition_tools(all_tools)
+    guarded_at_provider = [n for n in get_library_tool_names(library_tools) if n in guard_configs]
+    if guarded_at_provider:
+        # The model's provider runs these, so no call of them could wait. Saving such a guard is refused today.
+        logger.warning(
+            "Agent '%s': %s needs an approval but runs at the model's provider, not offered to the model",
+            node_name, ", ".join(guarded_at_provider),
+        )
+        library_tools = [t for t in library_tools if not t.keys() & set(guarded_at_provider)]
+        all_tools = [*regular_tools, *library_tools]
+        tool_metadata = [m for m in tool_metadata if m.get("source_tool") not in guarded_at_provider]
     all_tool_names: set[str] = {
         getattr(t, "name", "") for t in all_tools if hasattr(t, "name")
     }
@@ -417,14 +431,14 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
         if hasattr(t, "name")
     } | set(library_tool_names)
 
-    guard_configs = build_guard_lookup(
-        skill_approval_configs, tool_name_to_skill_id,
-    )
-
+    # The deep agent's own list holds tool names or skill ids. A skill in it is guarded like any other.
+    interrupt_tools = (config.get("deep_agent_config") or {}).get("interrupt_tools") or []
     deep_review = functools.partial(
         review_tool,
-        guard_configs=guard_configs,
-        always=(config.get("deep_agent_config") or {}).get("interrupt_tools") or [],
+        guard_configs=build_guard_lookup(
+            {skill_id: {"enabled": True} for skill_id in interrupt_tools}, tool_name_to_skill_id, tool_metadata,
+        ) | guard_configs,
+        always=interrupt_tools,
         node_name=node_name,
     )
 
@@ -443,8 +457,13 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
 
         return await run_in_steps(functools.partial(work, state), run_call, node_name)
 
-    async def work(state: WorkflowState, transcript: list[Any]) -> AgentRun:
-        """Let the agent go on after ``transcript``, until it is done or needs a reviewer."""
+    async def work(
+        state: WorkflowState, transcript: list[Any], queued: dict[str, Any] | None = None,
+    ) -> AgentRun:
+        """Let the agent go on after ``transcript``, until it is done or needs a reviewer.
+
+        With ``queued`` it only makes this call, which had to wait for another one.
+        """
         started_at = datetime.now(UTC)
         my_count = state.get("invocations", {}).get(graph_name, 0)
 
@@ -584,7 +603,10 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
         run_llm_with_tools = llm_with_tools
         run_llm_followup = llm_followup
 
-        if failed_tool_sources and not run_tool_map and not library_tools:
+        # Only a deep agent asks in the middle of its work. Others ask in ``run_in_steps`` and have a transcript.
+        asked = [] if transcript else await questions_of_this_step()
+
+        if failed_tool_sources and not run_tool_map and not library_tools and not asked:
             failed_labels = ", ".join(
                 s.replace("_toolkit", "").replace("_", " ").title()
                 for s in failed_tool_sources
@@ -728,6 +750,14 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                         node_name,
                     )
 
+        if asked:
+            missing = {ask.get("tool_name") for ask, _ in asked} - run_tool_map.keys()
+            if missing and failed_tool_sources and execution_mode == "deep_agent":
+                raise RuntimeError(f"The tools of agent '{node_name}' could not be loaded. Please try again.")
+            if missing or execution_mode != "deep_agent":
+                logger.warning("Agent '%s' cannot use the answer it waited for, nothing run", node_name)
+                raise ApprovedToolGoneError()
+
         fallback_fns = (
             build_fallback_factories(
                 _fallback_rows,
@@ -747,17 +777,6 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
 
         paused = False
         try:
-            if rag_runtime:
-                messages = await prepend_rag_context(messages, rag_runtime, node_name)
-
-            await _log_agent_event(state, "node_started")
-            await _log_agent_event(
-                state,
-                "llm_request",
-                model_name=configured_model_name,
-            )
-            await _publish_status("thinking")
-
             async def _execute_tool_calls_with_context(
                 tool_calls: list[dict[str, Any]],
                 tool_map_arg: dict[str, Any],
@@ -770,7 +789,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                     tool_map_arg,
                     node_name_arg,
                     guard_configs=guard_configs,
-                    can_wait=can_wait(),
+                    can_wait=can_pause(),
                     activity_context=activity_manager.build_state_context(state) | {
                         "node_name": node_name,
                         "workflow_name": workflow_name,
@@ -779,6 +798,22 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                     max_tool_result_chars=max_tool_result_chars,
                     parallel_tool_calls=parallel_tool_calls,
                 )
+
+            if queued:
+                [said] = await _execute_tool_calls_with_context([queued], run_tool_map, node_name)
+                paused = True
+                return {"transcript": [*transcript, said]}
+
+            if rag_runtime:
+                messages = await prepend_rag_context(messages, rag_runtime, node_name)
+
+            await _log_agent_event(state, "node_started")
+            await _log_agent_event(
+                state,
+                "llm_request",
+                model_name=configured_model_name,
+            )
+            await _publish_status("thinking")
 
             mode = execution_mode
             if transcript:
@@ -849,7 +884,10 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                     node_name=node_name,
                     deep_config=config.get("deep_agent_config") or {},
                     llm_config=llm_config,
-                    review_tool=functools.partial(deep_review, can_wait=can_wait()),
+                    review_tool=functools.partial(
+                        deep_review, can_wait=can_pause(), reviews=Reviews(asked),
+                        max_rejections=run_max_tool_rounds,
+                    ),
                     workflow_id=state.get("workflow_id", ""),
                     org_id="default",
                     user_message=extract_text_content(
@@ -922,7 +960,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                     _agent_output = extract_text_content(
                         _last_ai.content if _last_ai else "",
                     )
-                    for _val_attempt in range(MAX_VALIDATION_RETRIES):
+                    for _val_attempt in range(retries_in(transcript, "output"), MAX_VALIDATION_RETRIES):
                         validation = await validate_output(
                             original_request=_user_msg_text,
                             agent_output=_agent_output,
@@ -939,7 +977,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                             MAX_VALIDATION_RETRIES,
                             validation.missing_actions,
                         )
-                        retry_msg = HumanMessage(content=validation.retry_prompt)
+                        retry_msg = second_attempt("output", validation.retry_prompt)
                         full_retry = messages + new_messages + [retry_msg]
                         try:
                             retry_resp = await invoker.invoke_with_retry(
@@ -1038,7 +1076,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                         llm_with_tools=run_llm_with_tools,
                         llm_followup=run_llm_followup,
                         guard_configs=run_guard_configs,
-                        max_retries=max_task_retries,
+                        max_retries=max_task_retries - retries_in(transcript, "task"),
                         max_tool_rounds=run_max_tool_rounds,
                         max_llm_retries=max_llm_retries,
                         publish_status=_publish_status,
@@ -1056,7 +1094,9 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                             "tool_name_to_skill_id": tool_name_to_skill_id,
                             "deep_agent_config": config.get("deep_agent_config") or {},
                             "llm_config": llm_config,
-                            "review_tool": functools.partial(deep_review, can_wait=False),
+                            "review_tool": functools.partial(
+                                deep_review, can_wait=False, reviews=Reviews([]), max_rejections=0,
+                            ),
                         },
                         library_tool_names=library_tool_names,
                     )

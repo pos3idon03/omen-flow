@@ -121,19 +121,12 @@ async def test_a_question_that_needs_no_reviewer_is_answered_by_typing(chat, tea
 # -- answers that cannot be passed on -----------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("how", ["deleted", "broken"])
 async def test_an_agent_that_is_gone_is_never_asked_about_again(
-    chat, team, rows, work, fake_db, fake_redis, slack, slack_channel, monkeypatch, how,
+    chat, team, rows, work, fake_db, fake_redis, slack, slack_channel,
 ):
     asks_then(team)
     await chat()
-    if how == "deleted":
-        fake_db.tables["standalone_agents"].clear()
-    else:
-        async def broken(config):
-            raise ValueError("unreadable settings")
-
-        monkeypatch.setattr(agent_tester, "create_agent_node", broken)
+    fake_db.tables["standalone_agents"].clear()
     [row] = rows()
     await slack.click(slack_channel, f"{row['id']}|approved")
     assert (await work())[0]["status"] == "out_of_date"
@@ -141,8 +134,23 @@ async def test_an_agent_that_is_gone_is_never_asked_about_again(
     assert fake_redis.events(row["id"].replace("-", ""))[-1] == {"type": "error", "message": OUT_OF_DATE}
     assert OUT_OF_DATE in slack.sent[-1].text
     await workflow_executor.ask_reviewer_again(row["id"])
-    assert len(rows()) == (1 if how == "deleted" else 2)
+    assert len(rows()) == 1
     assert await approval_resume.requeue_lost_resumes() == 0
+
+
+async def test_an_agent_with_unreadable_settings_keeps_the_question(chat, team, rows, answer, monkeypatch):
+    asks_then(team)
+    await chat()
+
+    async def broken(config):
+        raise ValueError("unreadable settings")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(agent_tester, "create_agent_node", broken)
+        assert (await answer())[0]["status"] == "error"
+    assert len(rows("pending")) == 1 and team.ran == []
+    await answer()
+    assert team.ran == [SEND]
 
 
 async def test_an_unreachable_database_keeps_the_question(chat, team, rows, work, answer, monkeypatch):

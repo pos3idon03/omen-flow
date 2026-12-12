@@ -365,7 +365,7 @@ async def _answer_out_of_date(
     approval = None
     if approval_id:
         try:
-            approval = await approval_resume.mark_out_of_date(approval_id)
+            approval = await approval_resume.mark_out_of_date(approval_id, message)
         except Exception as exc:
             logger.error("Approval not closed: approval=%s error=%s", approval_id, type(exc).__name__)
             approval = {}
@@ -375,7 +375,7 @@ async def _answer_out_of_date(
     logger.warning("Answer out of date, nothing resumed: run=%s approval=%s", run_id, approval_id)
     await publish_event(run_id, {"type": "error", "message": message})
     if approval and (approval.get("metadata") or {}).get("resolved_via") == "slack":
-        await send_out_of_date_notice(approval)
+        await send_out_of_date_notice(approval, message)
     return {"status": "out_of_date"}
 
 

@@ -14,10 +14,33 @@ OUT_OF_DATE_MESSAGE = "This request is out of date, so nothing was approved."
 
 
 class ApprovalOutOfDateError(WorkflowBuilderError):
-    """The answered pause is no longer the one the workflow waits at."""
+    """The answered pause is no longer the one the workflow waits at. ``reason`` is for the reviewer."""
+
+    def __init__(self, reason: str = OUT_OF_DATE_MESSAGE) -> None:
+        super().__init__(reason, status_code=409)
+
+
+class ApprovedToolGoneError(ApprovalOutOfDateError):
+    """The agent that asked no longer has the tool, or the mode, that the answer is for. Nothing ran.
+
+    Its question can never be answered, so whoever holds the thread ends it.
+    """
 
     def __init__(self) -> None:
-        super().__init__(OUT_OF_DATE_MESSAGE, status_code=409)
+        super().__init__(
+            "This request is out of date: the agent can no longer carry out the action it asked about, "
+            "so nothing was done.",
+        )
+
+
+class QuestionUnknownError(WorkflowBuilderError):
+    """Nobody can tell whether a run waits for an answer, so it must not be taken for finished."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "I could not check whether this needs an approval, so I stopped here. Please try again.",
+            status_code=503,
+        )
 
 
 class ConversationRefusedError(WorkflowBuilderError):
@@ -30,6 +53,17 @@ class ReviewerRequiredError(ConversationRefusedError):
     def __init__(self) -> None:
         super().__init__(
             "This is waiting for a reviewer's approval. It will continue once they answer.",
+            status_code=409,
+        )
+
+
+class QuestionClosedError(ConversationRefusedError):
+    """The thread waited for a reviewer whom nobody can ask any more. Its question has been ended."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "An action here was waiting for an approval that can no longer be given. It was not run. "
+            "Please send your message again.",
             status_code=409,
         )
 

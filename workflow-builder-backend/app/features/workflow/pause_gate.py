@@ -18,13 +18,20 @@ from dataclasses import dataclass
 from typing import Any
 
 from langgraph.checkpoint.memory import MemorySaver
+from langgraph.config import get_config
 from langgraph.errors import UnknownInterruptError
 from langgraph.graph import END, START, StateGraph
 from langgraph.pregel._task_status import read_task_statuses
 from langgraph.types import Command, _interrupt_id, interrupt
 
 from app.features.workflow.checkpoint_pool import get_async_postgres_saver
-from app.utils.errors import ApprovalOutOfDateError, NoQuestionError, ReviewerRequiredError
+from app.graph.state import WorkflowState
+from app.utils.errors import (
+    ApprovalOutOfDateError,
+    NoQuestionError,
+    QuestionClosedError,
+    ReviewerRequiredError,
+)
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -32,12 +39,14 @@ logger = get_logger(__name__)
 # LangGraph's strict resume, for the "configurable" of a run: an answer to a
 # pause that has ended is refused with UnknownInterruptError. Without it the
 # answer goes to the node's next pause. The library has no public name for this
-# yet, nor for read_task_statuses, _interrupt_id and the channels below.
+# yet, nor for read_task_statuses, _interrupt_id and the channels and keys below.
 # ``check_library`` proves at startup that they all mean what is assumed here.
 STRICT_RESUME = {"__pregel_strict_resume": True}
 _ANSWERS = "__resume__"  # the answers a step has received, in order
 _STEP_TRIGGER = "branch:to:"  # + step name: the channel that starts a step
 _SENT_STEPS = "__pregel_tasks"  # steps started with Send
+_CHECKPOINTER = "__pregel_checkpointer"  # in the "configurable" of a step that can pause
+_GIVEN = "__pregel_resume_map"  # there too: the answers this run was started with, by pause
 
 REVIEWER_CHANNELS = frozenset({"approvals_page", "slack"})
 
@@ -164,13 +173,15 @@ async def ensure_typed_allowed(thread_id: str | None) -> None:
     """Refuse early, before files are processed or a job is queued.
 
     ``typed_answer`` decides again when the run continues. A reviewer who was
-    never asked, because the run was cut off, is asked now.
+    never asked, because the run was cut off, is asked now. When nobody can be
+    asked, the question is ended and ``QuestionClosedError`` says so once.
     """
     from app.features.workflow import workflow_executor
 
     pauses = await _pauses_of(thread_id)
     if pauses and any(_needs_reviewer(pause) for pause in pauses):
-        await workflow_executor.repair_question(thread_id)
+        if await workflow_executor.repair_question(thread_id):
+            raise QuestionClosedError()
     if pauses and all(_needs_reviewer(pause) for pause in pauses):
         raise ReviewerRequiredError()
 
@@ -274,6 +285,50 @@ async def find_waiting_pause(thread_id: str, asked: dict[str, Any]) -> WaitingPa
         raise RuntimeError("no checkpointer")
     pauses = await waiting_pauses(checkpointer, thread_id)
     return next((pause for pause in pauses.values() if shows(asked, pause)), None)
+
+
+async def end_questions(thread_id: str) -> None:
+    """Let the thread wait for nothing any more. What has been said stays. Only for the holder of the thread."""
+    checkpointer = await get_async_postgres_saver()
+    if checkpointer is None:
+        return
+    builder = StateGraph(WorkflowState)
+    builder.add_node("nothing", lambda state: {})
+    builder.add_edge(START, "nothing")
+    graph = builder.compile(checkpointer=checkpointer)
+    await graph.aupdate_state({"configurable": {"thread_id": thread_id}}, None, as_node=END)
+
+
+# ---------------------------------------------------------------------------
+# Inside a running step
+# ---------------------------------------------------------------------------
+
+
+def can_pause() -> bool:
+    """Whether the graph that runs now keeps checkpoints, so it can pause and continue."""
+    try:
+        return get_config()["configurable"].get(_CHECKPOINTER) is not None
+    except RuntimeError:  # not in a graph
+        return False
+
+
+async def questions_of_this_step() -> list[tuple[dict[str, Any], Any]]:
+    """What the running step of the outermost graph had asked when it paused, with the answers given now.
+
+    An answer is None when this run brought none for that question. The list is
+    empty when the step did not pause before.
+    """
+    if not can_pause():
+        return []
+    conf = get_config()["configurable"]
+    step_id = conf["checkpoint_ns"].split("|")[0].rpartition(":")[2]
+    saved = await _saved(conf[_CHECKPOINTER], conf["thread_id"])
+    status = read_task_statuses(saved.pending_writes or []).get(step_id) if saved else None
+    given = conf.get(_GIVEN) or {}
+    return [
+        (pause.value, given.get(pause.id))
+        for pause in (status.pending_interrupts if status else ()) if isinstance(pause.value, dict)
+    ]
 
 
 # ---------------------------------------------------------------------------

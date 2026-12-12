@@ -6,7 +6,7 @@ import json
 import uuid
 from contextlib import aclosing, asynccontextmanager
 from datetime import UTC, datetime
-from typing import Any, AsyncContextManager, AsyncIterator, Coroutine
+from typing import Any, AsyncIterator, Coroutine
 
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.errors import GraphRecursionError, UnknownInterruptError
@@ -22,9 +22,10 @@ from app.features.workflow.soul_rag import retrieve_soul_context
 from app.features.workflow.workflow_compiler import compile_workflow
 from app.graph.nodes.agent_node.documents import cleanup_document_resources
 from app.utils.errors import (
-    OUT_OF_DATE_MESSAGE,
     ApprovalOutOfDateError,
+    ApprovedToolGoneError,
     ConversationRefusedError,
+    QuestionUnknownError,
     RunLockUnavailableError,
     RunStoppedError,
     ThreadBusyError,
@@ -233,9 +234,18 @@ def new_thread_id() -> str:
     return f"thread_{uuid.uuid4().hex[:12]}"
 
 
-def _hold(thread_id: str) -> AsyncContextManager[thread_lock.Hold]:
-    """The thread for one run. A question of a run that is cut off gets its approval first."""
-    return thread_lock.hold(thread_id, settle=lambda: _ensure_reviewer_asked(thread_id))
+@asynccontextmanager
+async def _hold(thread_id: str) -> AsyncIterator[thread_lock.Hold]:
+    """The thread for one run. A question of a run that is cut off gets its approval first.
+
+    A question that the agent itself can no longer use an answer to is ended.
+    """
+    async with thread_lock.hold(thread_id, settle=lambda: _ensure_reviewer_asked(thread_id)) as held:
+        try:
+            yield held
+        except ApprovedToolGoneError:
+            await pause_gate.end_questions(thread_id)
+            raise
 
 
 @asynccontextmanager
@@ -250,12 +260,12 @@ async def _typed_turn(thread_id: str) -> AsyncIterator[thread_lock.Hold]:
 
 
 async def _refusals_as_events(events: AsyncIterator[str]) -> AsyncIterator[str]:
-    """A stream has no status code to refuse with, so the reason is its only event."""
+    """A stream has no status code to refuse with, so the reason is its last event."""
     try:
         async with aclosing(events):
             async for event in events:
                 yield event
-    except ConversationRefusedError as exc:
+    except (ConversationRefusedError, ApprovalOutOfDateError) as exc:
         yield _sse_event({"type": "error", "message": exc.message})
 
 
@@ -762,6 +772,8 @@ def _build_initial_query(
         "thread_id": thread_id,
         "run_id": run_id,
         "workflow_id": workflow_id,
+        "agent_id": "",  # an agent's chat may have used this thread before
+        "waits_for": None,
         "workflow_name": workflow_name,
         "channel_type": "chat",
         "soul_summary": soul_context.get("soul_summary", ""),
@@ -772,7 +784,6 @@ def _build_initial_query(
         "step_index": 0,
         "evaluation_status": "",
         "replan_context": "",
-        "guard_rejection_feedback": "",
         "agent_feedback": {},
     }
 
@@ -1003,6 +1014,8 @@ def _build_trigger_query(
         "thread_id": thread_id,
         "run_id": run_id,
         "workflow_id": workflow_id,
+        "agent_id": "",
+        "waits_for": None,
         "workflow_name": workflow_name,
         "channel_id": (channel_meta or {}).get("_channel_id", ""),
         "channel_type": (channel_meta or {}).get("_channel_type", "trigger"),
@@ -1015,7 +1028,6 @@ def _build_trigger_query(
         "step_index": 0,
         "evaluation_status": "",
         "replan_context": "",
-        "guard_rejection_feedback": "",
         "agent_feedback": {},
     }
 
@@ -1515,7 +1527,9 @@ async def _stream_graph(
         yield _sse_event({"type": "terminated", "thread_id": thread_id})
         raise
     except UnknownInterruptError:
-        yield _sse_event({"type": "error", "message": OUT_OF_DATE_MESSAGE})
+        raise ApprovalOutOfDateError() from None
+    except ApprovalOutOfDateError:
+        raise
     except Exception as exc:
         if _has_checkpointer(compiled):
             logger.warning(
@@ -1662,6 +1676,8 @@ async def _run_graph(
         })
     except UnknownInterruptError:
         raise ApprovalOutOfDateError() from None
+    except ApprovalOutOfDateError:
+        raise
     except Exception as e:
         if _is_expected_interrupt_error(e):
             logger.info("Graph emitted interrupt while executing")
@@ -1757,28 +1773,27 @@ def _describe_pause(pause_id: str, value: Any) -> dict[str, Any]:
 
 
 async def _check_interrupt(compiled: Any, config: dict[str, Any]) -> dict[str, Any] | None:
-    """Inspect the graph state after streaming to detect a pending interrupt."""
+    """The question the graph waits with after streaming. None when it certainly asks nothing.
+
+    Raises ``QuestionUnknownError`` when its state cannot be read: a run that may
+    wait for an answer must not be taken for finished.
+    """
+    if not _has_checkpointer(compiled):
+        logger.error(
+            "Interrupt check failed: no checkpointer. Human nodes (Approver, Clarifier) "
+            "require CHECKPOINT_DB_URI to be set so the workflow can pause and resume. "
+            "Set CHECKPOINT_DB_URI to a Postgres connection string in your environment."
+        )
+        return None
     try:
         state = await compiled.aget_state(config)
-        if not state.next:
-            return None
-
-        for task in state.tasks:
-            if hasattr(task, "interrupts") and task.interrupts:
-                return _describe_pause(task.interrupts[0].id, task.interrupts[0].value)
-
-        return None  # it stopped, for example at its step limit, and asks nothing
     except Exception as exc:
-        err_msg = str(exc).lower()
-        if "checkpointer" in err_msg or "no checkpointer" in err_msg:
-            logger.error(
-                "Interrupt check failed: no checkpointer. Human nodes (Approver, Clarifier) "
-                "require CHECKPOINT_DB_URI to be set so the workflow can pause and resume. "
-                "Set CHECKPOINT_DB_URI to a Postgres connection string in your environment."
-            )
-        else:
-            logger.warning("Failed to check interrupt state: %s", exc)
-        return None
+        logger.error("Failed to check interrupt state: error=%s", type(exc).__name__)
+        raise QuestionUnknownError() from exc
+    for task in state.tasks:
+        if task.interrupts:
+            return _describe_pause(task.interrupts[0].id, task.interrupts[0].value)
+    return None  # finished, or stopped, for example at its step limit, and asks nothing
 
 
 async def _ask(
@@ -1839,6 +1854,7 @@ async def _dispatch_approval(
     sent loses nothing. Questions for the sender ("chat") are not approvals.
     With ``may_be_partly_done`` in ``interrupt`` both begin with a warning.
     """
+    from app.features.agents import waiting_steps
     from app.features.approvals import approval_manager
     from app.features.approvals.approval_formatter import (
         format_arguments,
@@ -1885,6 +1901,8 @@ async def _dispatch_approval(
         }
 
     try:
+        if target_type == "agent":
+            metadata |= await waiting_steps.marks(thread_id)
         approval = await approval_manager.create_approval(
             workflow_id=workflow_id,
             workflow_name=workflow_name or node_name,
@@ -1933,7 +1951,7 @@ async def _is_wanted(target_type: str, target_id: str, thread_id: str) -> bool:
         logger.warning("Reviewer not asked, the target was deleted: type=%s id=%s", target_type, target_id)
         return False
     step = await waiting_steps.step_of(thread_id) if target_type == "agent" else None
-    return step is None or await waiting_steps.is_wanted(step)
+    return step is None or await waiting_steps.is_wanted(step, target_id, thread_id)
 
 
 # ---------------------------------------------------------------------------
@@ -2180,45 +2198,50 @@ async def _ask_again(approval: dict[str, Any]) -> None:
     )
 
 
-async def repair_question(thread_id: str) -> None:
+async def repair_question(thread_id: str) -> bool:
     """``_ensure_reviewer_asked`` for a thread without a run. Never raises."""
     try:
         async with thread_lock.hold(thread_id):
-            await _ensure_reviewer_asked(thread_id)
+            return await _ensure_reviewer_asked(thread_id)
     except (ThreadBusyError, RunLockUnavailableError):
         logger.info("Question not checked, the thread is not free: thread=%s", thread_id)
     except Exception as exc:
         logger.error("Question not checked: thread=%s error=%s", thread_id, type(exc).__name__)
+    return False
 
 
-async def _ensure_reviewer_asked(thread_id: str) -> None:
+async def _ensure_reviewer_asked(thread_id: str) -> bool:
     """Give a question for a reviewer its approval when a run was cut off before it could.
 
     Only for the holder of the thread: a run at work may be about to store the
     approval, or to use the answer. Nothing happens while an approval is open.
+    Returns True when nobody can be asked, so the question was ended.
     """
     from app.features.approvals import approval_resume
 
     paused = await pause_gate.reviewer_question(thread_id)
     if paused is None:
-        return
+        return False
     state = paused.state
     target_type = "agent" if state.get("agent_id") else "workflow"
     target_id = state.get("agent_id") or state.get("workflow_id")
     if not target_id:
-        return  # an agent's chat from before these had approvals
+        # An agent's chat from before these had approvals: nobody can be asked any more.
+        logger.warning("A question belongs to no known agent, ended: thread=%s", thread_id)
+        await pause_gate.end_questions(thread_id)
+        return True
     shown = [
         row for row in await approval_dal.list_for_thread(target_id, thread_id)
         if any(pause_gate.shows(row.get("interrupt_data") or {}, pause) for pause in paused.pauses)
     ]
     if any(approval_resume.is_open(row) for row in shown):
-        return
+        return False
     logger.warning("A question had no open approval, asking the reviewer: thread=%s", thread_id)
     if shown:
         await _ask_again(shown[-1])
-        return
+        return False
     if not await _is_wanted(target_type, target_id, thread_id):
-        return
+        return False
     request = next((m for m in reversed(state.get("messages") or []) if isinstance(m, HumanMessage)), None)
     question = _describe_pause(paused.pauses[0].id, paused.pauses[0].value)
     await _dispatch_approval(
@@ -2228,6 +2251,7 @@ async def _ensure_reviewer_asked(thread_id: str) -> None:
         user_message=extract_text_content(request.content) if request else "",
         target_type=target_type,
     )
+    return False
 
 
 async def record_interrupted_resume(
@@ -2433,6 +2457,9 @@ async def _run_graph_to_stream(
 
     except UnknownInterruptError:
         raise ApprovalOutOfDateError() from None
+
+    except ApprovalOutOfDateError:
+        raise
 
     except Exception as exc:
         logger.error("Unhandled error in _run_graph_to_stream: %s", exc, exc_info=True)
