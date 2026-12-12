@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useCanBuild } from '../../hooks/useRole';
 import {
   Brain, Loader2, Trash2, Pin, PinOff, Pencil, Plus, X, Check,
 } from 'lucide-react';
@@ -58,6 +59,7 @@ interface CreateState {
 }
 
 export default function ToolMemoriesModal({ open, onClose, toolId, toolName }: Props) {
+  const canBuild = useCanBuild();
   const [memories, setMemories] = useState<WorkflowMemory[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeFilter, setActiveFilter] = useState<string | null>(null);
@@ -182,16 +184,18 @@ export default function ToolMemoriesModal({ open, onClose, toolId, toolName }: P
               </span>
             )}
           </div>
-          <button
-            type="button"
-            onClick={() =>
-              setCreateState({ open: true, content: '', memoryType: 'lesson', pinned: true })
-            }
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-spotify-green text-spotify-black text-xs font-semibold hover:bg-spotify-green/90 transition-colors"
-          >
-            <Plus size={14} />
-            Add Memory
-          </button>
+          {canBuild && (
+            <button
+              type="button"
+              onClick={() =>
+                setCreateState({ open: true, content: '', memoryType: 'lesson', pinned: true })
+              }
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-spotify-green text-spotify-black text-xs font-semibold hover:bg-spotify-green/90 transition-colors"
+            >
+              <Plus size={14} />
+              Add Memory
+            </button>
+          )}
         </div>
 
         {/* Filter pills */}
@@ -288,6 +292,7 @@ export default function ToolMemoriesModal({ open, onClose, toolId, toolName }: P
                       <button
                         type="button"
                         onClick={() => handleTogglePin(memory)}
+                        disabled={!canBuild}
                         className={`p-1 rounded transition-colors ${
                           memory.pinned
                             ? 'text-spotify-green hover:text-spotify-green/70'
@@ -335,24 +340,26 @@ export default function ToolMemoriesModal({ open, onClose, toolId, toolName }: P
                       })}
                     </td>
                     <td className="py-3 px-4">
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => openEdit(memory)}
-                          className="p-1.5 rounded text-spotify-lightgray hover:text-spotify-green hover:bg-spotify-green/10 transition-colors"
-                          title="Edit memory"
-                        >
-                          <Pencil size={14} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDelete(memory.id)}
-                          className="p-1.5 rounded text-spotify-lightgray hover:text-red-400 hover:bg-red-500/10 transition-colors"
-                          title="Delete memory"
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </div>
+                      {canBuild && (
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => openEdit(memory)}
+                            className="p-1.5 rounded text-spotify-lightgray hover:text-spotify-green hover:bg-spotify-green/10 transition-colors"
+                            title="Edit memory"
+                          >
+                            <Pencil size={14} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDelete(memory.id)}
+                            className="p-1.5 rounded text-spotify-lightgray hover:text-red-400 hover:bg-red-500/10 transition-colors"
+                            title="Delete memory"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      )}
                     </td>
                   </tr>
                 ))}

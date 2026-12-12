@@ -8,6 +8,7 @@ import {
   MarkerType,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
+import { useCanBuild } from '../../hooks/useRole';
 import { useFlowStore } from '../../stores/flowStore';
 import { nodeTypes } from './CustomNodes';
 import { EDGE_COLOR_NORMAL } from '../../utils/flowHelpers';
@@ -17,6 +18,7 @@ interface FlowCanvasProps {
 }
 
 export default function FlowCanvas({ onNodeDoubleClick }: FlowCanvasProps) {
+  const canBuild = useCanBuild();
   const nodes = useFlowStore((s) => s.nodes);
   const edges = useFlowStore((s) => s.edges);
   const onNodesChange = useFlowStore((s) => s.onNodesChange);
@@ -50,6 +52,9 @@ export default function FlowCanvas({ onNodeDoubleClick }: FlowCanvasProps) {
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onConnect={onConnect}
+        nodesDraggable={canBuild}
+        nodesConnectable={canBuild}
+        deleteKeyCode={canBuild ? 'Backspace' : null}
         onNodeClick={handleNodeClick}
         onNodeDoubleClick={handleNodeDoubleClick}
         onPaneClick={handlePaneClick}

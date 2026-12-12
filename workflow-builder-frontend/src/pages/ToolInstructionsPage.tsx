@@ -1,4 +1,6 @@
 import { useEffect, useState, useCallback } from 'react';
+import { useCanBuild } from '../hooks/useRole';
+import NeedsBuilderRole from '../components/shared/NeedsBuilderRole';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useToolStore } from '../stores/toolStore';
 import { useUIStore } from '../stores/uiStore';
@@ -40,6 +42,7 @@ export default function ToolInstructionsPage() {
   const fetchTools = useToolStore((s) => s.fetchTools);
   const updateTool = useToolStore((s) => s.updateTool);
 
+  const canBuild = useCanBuild();
   const [tool, setTool] = useState<ToolResponse | null>(null);
 
   // MCP explorer state
@@ -202,7 +205,7 @@ export default function ToolInstructionsPage() {
             <Button
               size="sm"
               onClick={handleListTools}
-              disabled={loading === 'list'}
+              disabled={!canBuild || loading === 'list'}
             >
               {loading === 'list' ? (
                 <Loader2 size={14} className="animate-spin" />
@@ -278,7 +281,7 @@ export default function ToolInstructionsPage() {
                     <Button
                       size="sm"
                       onClick={handleInvoke}
-                      disabled={loading === 'invoke'}
+                      disabled={!canBuild || loading === 'invoke'}
                     >
                       {loading === 'invoke' ? (
                         <Loader2 size={14} className="animate-spin" />
@@ -328,19 +331,20 @@ export default function ToolInstructionsPage() {
             placeholder="Accumulated skill text will appear here. You can also type or paste directly."
             className="spotify-input w-full flex-1 min-h-[100px] resize-y text-xs font-mono"
           />
+          {!canBuild && <NeedsBuilderRole />}
           <div className="flex items-center justify-between">
             <Button
               size="sm"
               variant="secondary"
               onClick={() => setPrettifyOpen(true)}
-              disabled={!skillText.trim()}
+              disabled={!canBuild || !skillText.trim()}
             >
               <Sparkles size={14} /> Prettify Skill
             </Button>
             <Button
               size="sm"
               onClick={() => handleUpdateInstructions(skillText)}
-              disabled={saving || !skillText.trim()}
+              disabled={!canBuild || saving || !skillText.trim()}
             >
               {saving ? (
                 <Loader2 size={14} className="animate-spin" />

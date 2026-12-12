@@ -10,6 +10,7 @@ import type {
   AgentListItem,
   LiveRunItem,
 } from '../types/observability';
+import { useUIStore } from './uiStore';
 import * as observabilityApi from '../api/observability';
 
 export function daysAgo(n: number): string {
@@ -191,8 +192,14 @@ export const useObservabilityStore = create<ObservabilityStore>((set, get) => ({
     next.add(threadId);
     set({ forceStoppingThreadIds: next });
     try {
-      await observabilityApi.forceStopRun(threadId);
-      set({ liveRuns: get().liveRuns.filter((r) => r.thread_id !== threadId) });
+      const result = await observabilityApi.forceStopRun(threadId);
+      if (result.stopped) {
+        set({ liveRuns: get().liveRuns.filter((r) => r.thread_id !== threadId) });
+      } else {
+        useUIStore.getState().addToast(result.message || 'Nothing was stopped.', 'error');
+      }
+    } catch (err) {
+      useUIStore.getState().addToast((err as Error).message, 'error');
     } finally {
       const updated = new Set(get().forceStoppingThreadIds);
       updated.delete(threadId);

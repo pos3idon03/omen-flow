@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import ToolsPage from '../pages/ToolsPage';
 import { useToolStore } from '../stores/toolStore';
 import type { ToolResponse } from '../types/tool';
+import { asRole } from './asRole';
 
 const mockRunToolPlayground = vi.fn().mockResolvedValue({
   plan: '',
@@ -51,6 +52,7 @@ const makeTool = (overrides: Partial<ToolResponse> = {}): ToolResponse => ({
 
 describe('ToolPlaygroundModal – attachments', () => {
   beforeEach(() => {
+    asRole('Builder');
     vi.clearAllMocks();
     useToolStore.setState({
       tools: [makeTool()],

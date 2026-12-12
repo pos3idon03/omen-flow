@@ -54,13 +54,16 @@ export interface AgentThreadSummary {
 }
 
 export interface AgentChatEvent {
-  type: 'thread_id' | 'chunk' | 'tool_call' | 'tool_result' | 'thinking' | 'done' | 'error' | 'guard_pending';
+  type: 'thread_id' | 'chunk' | 'tool_call' | 'tool_result' | 'thinking' | 'done' | 'error' | 'guard_pending' | 'interrupt' | 'terminated';
   thread_id?: string;
   content?: string;
   name?: string;
   response?: string;
   message?: string;
-  /* Guard-specific fields (present when type === 'guard_pending') */
+  /* The question (present when type is 'guard_pending' or 'interrupt') */
+  notification_channel?: string;
+  /** The run on whose stream the rest appears after the answer. */
+  resume_run_id?: string;
   interrupted?: boolean;
   interrupt_type?: string;
   interrupt_prompt?: string;

@@ -138,12 +138,16 @@ export default function LiveViewTable({ runs, loading, stoppingIds, onForceStop 
                     </td>
                     <td className="py-3 px-4">
                       <StatusBadge status={run.status} />
+                      {run.reason === 'step_limit' && (
+                        <p className="mt-1 text-xs text-spotify-silver">Stopped at its step limit</p>
+                      )}
                     </td>
                     <td className="py-3 px-4">
                       <button
                         onClick={() => onForceStop?.(run.thread_id)}
                         disabled={isStopping}
                         title="Force stop this workflow run"
+                        aria-label={`${isStopping ? 'Stopping' : 'Stop'} ${run.workflow_name || 'this run'}`}
                         className="inline-flex items-center gap-1 text-xs font-medium px-2.5 py-1 rounded
                           bg-spotify-red/15 text-spotify-red hover:bg-spotify-red/30
                           disabled:opacity-40 disabled:cursor-not-allowed transition-colors"

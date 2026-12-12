@@ -5,8 +5,11 @@ import ChatMarkdown from '../shared/ChatMarkdown';
 import MessageAttachments from '../shared/MessageAttachments';
 import MessageExportMenu from '../shared/MessageExportMenu';
 import ConversationExportMenu from '../shared/ConversationExportMenu';
-import { uploadAttachment, type PdfOcrMode } from '../../api/execution';
+import WaitingForReviewer from '../shared/WaitingForReviewer';
+import { terminateThread, uploadAttachment, type PdfOcrMode } from '../../api/execution';
 import { streamAgentChat, resumeAgentChat, getChatHistory } from '../../api/agents';
+import { followRun } from '../../api/runs';
+import { isForReviewer, isLastEvent, isNoQuestionLeft, isStopComplete } from '../../utils/runQuestions';
 import type { AgentChatEvent, AgentChatMessage } from '../../types/agent';
 import type { Attachment } from '../../types/execution';
 
@@ -15,6 +18,11 @@ interface GuardPendingInfo {
   toolDisplayName: string;
   toolArgs: Record<string, string>;
   agentName: string;
+}
+
+interface ReviewerWait extends GuardPendingInfo {
+  /** False when the rest of the run cannot be shown here. */
+  goesOnHere: boolean;
 }
 
 interface ThinkingEntry {
@@ -87,6 +95,26 @@ function ThinkingBlock({ entries, streaming = false }: { entries: ThinkingEntry[
   );
 }
 
+function QuestionDetails({ question }: { question: GuardPendingInfo }) {
+  return (
+    <>
+      <p className="text-xs text-spotify-silver">
+        The agent wants to execute <span className="font-semibold text-spotify-white">{question.toolDisplayName}</span>.
+      </p>
+      {Object.keys(question.toolArgs).length > 0 && (
+        <div className="rounded bg-spotify-black/40 p-2 space-y-0.5">
+          {Object.entries(question.toolArgs).map(([key, val]) => (
+            <div key={key} className="flex gap-2 text-[11px]">
+              <span className="text-spotify-lightgray shrink-0">{key}:</span>
+              <span className="text-spotify-silver break-all">{String(val).slice(0, 200)}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
 export default function AgentChatPanel({
   agentId,
   pdfOcrMode = 'paddleocr',
@@ -106,22 +134,61 @@ export default function AgentChatPanel({
   const [error, setError] = useState('');
   const [guardPending, setGuardPending] = useState<GuardPendingInfo | null>(null);
   const [rejectFeedback, setRejectFeedback] = useState('');
+  const [waiting, setWaiting] = useState<ReviewerWait | null>(null);
+  const [stopping, setStopping] = useState(false);
+  const [notice, setNotice] = useState('');
   const abortRef = useRef<AbortController | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const waitingRef = useRef(waiting);
+  waitingRef.current = waiting;
+  const followRef = useRef<{ runId: string; controller: AbortController } | null>(null);
+  /** The thread whose messages are on the screen. */
+  const shownThreadRef = useRef<string | null>(null);
+
+  const stopFollowing = useCallback(() => {
+    followRef.current?.controller.abort();
+    followRef.current = null;
+  }, []);
+
+  useEffect(() => stopFollowing, [stopFollowing]);
+
+  // Nothing is left to stop once a run has ended.
+  useEffect(() => {
+    if (!running) setStopping(false);
+  }, [running]);
+
+  const clearStreaming = useCallback(() => {
+    setStreamingResponse('');
+    setStreamingToolCalls([]);
+    setStreamingThinking([]);
+  }, []);
+
+  const clearQuestion = useCallback(() => {
+    stopFollowing();
+    setWaiting(null);
+    setGuardPending(null);
+    setRejectFeedback('');
+    setNotice('');
+  }, [stopFollowing]);
 
   useEffect(() => {
     if (selectedThreadId === undefined) return;
     setThreadId(selectedThreadId);
     if (!selectedThreadId) {
+      shownThreadRef.current = null;
       setMessages([]);
-      setStreamingResponse('');
-      setStreamingToolCalls([]);
-      setStreamingThinking([]);
+      clearStreaming();
+      clearQuestion();
       setError('');
       return;
     }
-    if (running) return;
+    // The thread of the run that is shown here: it has everything already.
+    if (running || selectedThreadId === shownThreadRef.current) return;
+    shownThreadRef.current = selectedThreadId;
+    clearStreaming();
+    clearQuestion();
+    setError('');
     let cancelled = false;
     setLoadingHistory(true);
     getChatHistory(agentId, selectedThreadId)
@@ -136,7 +203,7 @@ export default function AgentChatPanel({
         if (!cancelled) setLoadingHistory(false);
       });
     return () => { cancelled = true; };
-  }, [selectedThreadId, agentId, running]);
+  }, [selectedThreadId, agentId, running, clearStreaming, clearQuestion]);
 
   const scrollToBottom = useCallback(() => {
     if (scrollRef.current) {
@@ -149,18 +216,86 @@ export default function AgentChatPanel({
   }, [messages, streamingResponse, streamingThinking, scrollToBottom]);
 
   const handleNewChat = useCallback(() => {
+    shownThreadRef.current = null;
     setThreadId(null);
     setMessages([]);
-    setStreamingResponse('');
-    setStreamingToolCalls([]);
-    setStreamingThinking([]);
+    clearStreaming();
+    clearQuestion();
     setError('');
     setMessage('');
     setAttachments([]);
-    setGuardPending(null);
-    setRejectFeedback('');
     onThreadChange?.(null);
-  }, [onThreadChange]);
+  }, [onThreadChange, clearStreaming, clearQuestion]);
+
+  const handleEvent = useCallback(
+    (event: AgentChatEvent) => {
+      if (event.type === 'thread_id' && event.thread_id) {
+        shownThreadRef.current = event.thread_id;
+        setThreadId(event.thread_id);
+        onThreadChange?.(event.thread_id);
+      } else if (event.type === 'thinking' && event.content) {
+        setStreamingThinking((prev) => [...prev, { kind: 'reasoning', content: event.content! }]);
+      } else if (event.type === 'chunk' && event.content) {
+        setStreamingResponse((prev) => prev + event.content);
+      } else if (event.type === 'tool_call' && event.name) {
+        setStreamingToolCalls((prev) => [...prev, event.name!]);
+      } else if (event.type === 'done') {
+        clearStreaming();
+        if (event.response) {
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: `resp-${Date.now()}`,
+              role: 'assistant',
+              content: event.response!,
+              tool_calls: [],
+              created_at: new Date().toISOString(),
+            },
+          ]);
+        }
+      } else if (event.type === 'guard_pending' || event.type === 'interrupt') {
+        // One question comes as both events, one after the other.
+        clearStreaming();
+        const asked: GuardPendingInfo = {
+          toolName: event.tool_name || 'unknown',
+          toolDisplayName: event.tool_display_name || event.tool_name || 'unknown',
+          toolArgs: event.tool_args || {},
+          agentName: event.agent_name || '',
+        };
+        if (!isForReviewer(event.notification_channel)) {
+          setGuardPending(asked);
+          return;
+        }
+        const runId = event.resume_run_id;
+        setWaiting({ ...asked, goesOnHere: !!runId });
+        setRunning(false);
+        if (!runId || followRef.current?.runId === runId) return;
+        stopFollowing();
+        const controller = followRun(
+          runId,
+          (next) => {
+            setWaiting(null);
+            setRunning(!isLastEvent(next.type));
+            handleEventRef.current(next as unknown as AgentChatEvent);
+          },
+          (err) => {
+            setWaiting(null);
+            setRunning(false);
+            setError(err.message);
+          },
+        );
+        followRef.current = { runId, controller };
+      } else if (event.type === 'terminated') {
+        clearStreaming();
+        setNotice(event.message || 'This was stopped.');
+      } else if (event.type === 'error') {
+        setError(event.message || 'Agent execution failed');
+      }
+    },
+    [onThreadChange, clearStreaming, stopFollowing],
+  );
+  const handleEventRef = useRef(handleEvent);
+  handleEventRef.current = handleEvent;
 
   const handleUpload = useCallback(
     async (files: FileList | null) => {
@@ -195,10 +330,9 @@ export default function AgentChatPanel({
     const userMsg = message.trim();
     const sentAttachments = [...attachments];
     setRunning(true);
-    setStreamingResponse('');
-    setStreamingToolCalls([]);
-    setStreamingThinking([]);
+    clearStreaming();
     setError('');
+    setNotice('');
 
     setMessages((prev) => [
       ...prev,
@@ -219,44 +353,7 @@ export default function AgentChatPanel({
       userMsg,
       threadId,
       sentAttachments,
-      (event: AgentChatEvent) => {
-        if (event.type === 'thread_id' && event.thread_id) {
-          setThreadId(event.thread_id);
-          onThreadChange?.(event.thread_id);
-        } else if (event.type === 'thinking' && event.content) {
-          setStreamingThinking((prev) => [...prev, { kind: 'reasoning', content: event.content! }]);
-        } else if (event.type === 'chunk' && event.content) {
-          setStreamingResponse((prev) => prev + event.content);
-        } else if (event.type === 'tool_call' && event.name) {
-          setStreamingToolCalls((prev) => [...prev, event.name!]);
-        } else if (event.type === 'done' && event.response) {
-          setMessages((prev) => [
-            ...prev,
-            {
-              id: `resp-${Date.now()}`,
-              role: 'assistant',
-              content: event.response!,
-              tool_calls: [],
-              created_at: new Date().toISOString(),
-            },
-          ]);
-          setStreamingResponse('');
-          setStreamingToolCalls([]);
-          setStreamingThinking([]);
-        } else if (event.type === 'guard_pending') {
-          setStreamingResponse('');
-          setStreamingToolCalls([]);
-          setStreamingThinking([]);
-          setGuardPending({
-            toolName: event.tool_name || 'unknown',
-            toolDisplayName: event.tool_display_name || event.tool_name || 'unknown',
-            toolArgs: event.tool_args || {},
-            agentName: event.agent_name || '',
-          });
-        } else if (event.type === 'error') {
-          setError(event.message || 'Agent execution failed');
-        }
-      },
+      handleEvent,
       (err) => {
         setError(err.message);
         setRunning(false);
@@ -267,67 +364,68 @@ export default function AgentChatPanel({
     );
 
     abortRef.current = controller;
-  }, [message, attachments, running, agentId, threadId]);
+  }, [message, attachments, running, agentId, threadId, handleEvent, clearStreaming]);
 
-  const handleStop = useCallback(() => {
-    abortRef.current?.abort();
-    setRunning(false);
-  }, []);
+  const handleStop = async () => {
+    if (!threadId) {
+      abortRef.current?.abort();
+      setRunning(false);
+      return;
+    }
+    setStopping(true);
+    setError('');
+    try {
+      const result = await terminateThread(threadId);
+      if (!result.terminated) {
+        setError(result.message || 'Nothing was stopped.');
+        setStopping(false);
+      } else if (waitingRef.current && !isStopComplete(result.message)) {
+        setNotice(result.message);
+        setStopping(false);
+      } else if (waitingRef.current) {
+        // A run that only waits has no stream of its own to say it.
+        clearQuestion();
+        setRunning(false);
+        setStopping(false);
+        setNotice('This was stopped.');
+      }
+      // Otherwise the last event says how it ended: it can still be a question.
+    } catch (err) {
+      setError((err as Error).message);
+      setStopping(false);
+    }
+  };
 
   const handleGuardDecision = useCallback(
     (decision: 'approved' | 'rejected') => {
       if (!threadId || running) return;
 
       const feedback = decision === 'rejected' && rejectFeedback.trim() ? rejectFeedback.trim() : undefined;
+      const asked = guardPending;
+      let accepted = false;
+      // The question stays open when the answer was refused, unless it is gone.
+      const refuse = (reason: string) => {
+        if (!accepted && !isNoQuestionLeft(reason)) setGuardPending(asked);
+      };
       setGuardPending(null);
       setRejectFeedback('');
       setRunning(true);
-      setStreamingResponse('');
-      setStreamingToolCalls([]);
-      setStreamingThinking([]);
+      clearStreaming();
       setError('');
+      setNotice('');
 
-      const controller = resumeAgentChat(
+      abortRef.current = resumeAgentChat(
         agentId,
         threadId,
         decision,
         feedback,
         (event: AgentChatEvent) => {
-          if (event.type === 'thinking' && event.content) {
-            setStreamingThinking((prev) => [...prev, { kind: 'reasoning', content: event.content! }]);
-          } else if (event.type === 'chunk' && event.content) {
-            setStreamingResponse((prev) => prev + event.content);
-          } else if (event.type === 'tool_call' && event.name) {
-            setStreamingToolCalls((prev) => [...prev, event.name!]);
-          } else if (event.type === 'done' && event.response) {
-            setMessages((prev) => [
-              ...prev,
-              {
-                id: `resp-${Date.now()}`,
-                role: 'assistant',
-                content: event.response!,
-                tool_calls: [],
-                created_at: new Date().toISOString(),
-              },
-            ]);
-            setStreamingResponse('');
-            setStreamingToolCalls([]);
-            setStreamingThinking([]);
-          } else if (event.type === 'guard_pending') {
-            setStreamingResponse('');
-            setStreamingToolCalls([]);
-            setStreamingThinking([]);
-            setGuardPending({
-              toolName: event.tool_name || 'unknown',
-              toolDisplayName: event.tool_display_name || event.tool_name || 'unknown',
-              toolArgs: event.tool_args || {},
-              agentName: event.agent_name || '',
-            });
-          } else if (event.type === 'error') {
-            setError(event.message || 'Agent execution failed');
-          }
+          if (event.type === 'error') refuse(event.message ?? '');
+          else accepted = true;
+          handleEvent(event);
         },
         (err) => {
+          refuse(err.message);
           setError(err.message);
           setRunning(false);
         },
@@ -335,10 +433,8 @@ export default function AgentChatPanel({
           setRunning(false);
         },
       );
-
-      abortRef.current = controller;
     },
-    [agentId, threadId, running, rejectFeedback],
+    [agentId, threadId, running, rejectFeedback, guardPending, handleEvent, clearStreaming],
   );
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -448,6 +544,18 @@ export default function AgentChatPanel({
               {streamingThinking.length > 0 && (
                 <ThinkingBlock entries={streamingThinking} streaming={running} />
               )}
+              {streamingToolCalls.length > 0 && (
+                <div className="flex flex-wrap gap-1 mb-2">
+                  {streamingToolCalls.map((name, i) => (
+                    <span
+                      key={`${name}-${i}`}
+                      className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-purple-500/15 text-purple-400 border border-purple-500/30"
+                    >
+                      {name}
+                    </span>
+                  ))}
+                </div>
+              )}
               {streamingResponse ? (
                 <ChatMarkdown content={streamingResponse} />
               ) : (
@@ -469,24 +577,13 @@ export default function AgentChatPanel({
               <ShieldAlert size={14} className="text-amber-400 shrink-0" />
               <span className="text-xs font-medium text-amber-300">Tool Approval Required</span>
             </div>
-            <p className="text-xs text-spotify-silver">
-              The agent wants to execute <span className="font-semibold text-spotify-white">{guardPending.toolDisplayName}</span>.
-            </p>
-            {Object.keys(guardPending.toolArgs).length > 0 && (
-              <div className="rounded bg-spotify-black/40 p-2 space-y-0.5">
-                {Object.entries(guardPending.toolArgs).map(([key, val]) => (
-                  <div key={key} className="flex gap-2 text-[11px]">
-                    <span className="text-spotify-lightgray shrink-0">{key}:</span>
-                    <span className="text-spotify-silver break-all">{String(val).slice(0, 200)}</span>
-                  </div>
-                ))}
-              </div>
-            )}
+            <QuestionDetails question={guardPending} />
             <div className="space-y-2 pt-1">
               <textarea
                 value={rejectFeedback}
                 onChange={(e) => setRejectFeedback(e.target.value)}
                 placeholder="Optional feedback if rejecting..."
+                aria-label="Feedback"
                 rows={1}
                 className="spotify-input w-full resize-none text-xs"
               />
@@ -504,8 +601,16 @@ export default function AgentChatPanel({
           </div>
         )}
 
+        {waiting && (
+          <WaitingForReviewer goesOnHere={waiting.goesOnHere} stopping={stopping} onStop={handleStop}>
+            <QuestionDetails question={waiting} />
+          </WaitingForReviewer>
+        )}
+
+        {notice && <p role="status" className="text-xs text-spotify-silver">{notice}</p>}
+
         {error && (
-          <div className="flex items-start gap-2 p-2 rounded-lg bg-red-500/10 border border-red-500/20">
+          <div role="alert" className="flex items-start gap-2 p-2 rounded-lg bg-red-500/10 border border-red-500/20">
             <AlertCircle size={14} className="text-red-400 shrink-0 mt-0.5" />
             <p className="text-xs text-red-400">{error}</p>
           </div>
@@ -529,51 +634,54 @@ export default function AgentChatPanel({
         </div>
       )}
 
-      {/* Input */}
-      <div className="flex items-end gap-2 px-4 py-3 border-t border-spotify-gray shrink-0">
-        <div className="relative flex-1">
-          <textarea
-            value={message}
-            onChange={(e) => setMessage(e.target.value)}
-            onKeyDown={handleKeyDown}
-            placeholder="Type a message..."
-            rows={2}
-            className="spotify-input w-full resize-none pr-10 text-sm"
-            disabled={running || !!guardPending}
-          />
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept={ACCEPT_STRING}
-            multiple
-            className="hidden"
-            onChange={(e) => handleUpload(e.target.files)}
-          />
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            disabled={running || uploading || !!guardPending}
-            className="absolute right-2 bottom-2 text-spotify-lightgray hover:text-spotify-white disabled:opacity-40 transition-colors"
-            title="Attach file"
-          >
-            {uploading ? <Loader2 size={16} className="animate-spin" /> : <Paperclip size={16} />}
-          </button>
+      {/* Input: a reviewer answers, not the person here */}
+      {!waiting && (
+        <div className="flex items-end gap-2 px-4 py-3 border-t border-spotify-gray shrink-0">
+          <div className="relative flex-1">
+            <textarea
+              value={message}
+              onChange={(e) => setMessage(e.target.value)}
+              onKeyDown={handleKeyDown}
+              placeholder="Type a message..."
+              aria-label="Message"
+              rows={2}
+              className="spotify-input w-full resize-none pr-10 text-sm"
+              disabled={running || !!guardPending}
+            />
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept={ACCEPT_STRING}
+              multiple
+              className="hidden"
+              onChange={(e) => handleUpload(e.target.files)}
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={running || uploading || !!guardPending}
+              className="absolute right-2 bottom-2 text-spotify-lightgray hover:text-spotify-white disabled:opacity-40 transition-colors"
+              title="Attach file"
+            >
+              {uploading ? <Loader2 size={16} className="animate-spin" /> : <Paperclip size={16} />}
+            </button>
+          </div>
+          {running ? (
+            <Button size="sm" variant="danger" onClick={handleStop} disabled={stopping}>
+              {stopping ? 'Stopping...' : 'Stop'}
+            </Button>
+          ) : (
+            <Button
+              size="sm"
+              onClick={handleSend}
+              disabled={!!guardPending || (!message.trim() && attachments.length === 0)}
+            >
+              <Send size={12} />
+              Send
+            </Button>
+          )}
         </div>
-        {running ? (
-          <Button size="sm" variant="danger" onClick={handleStop}>
-            Stop
-          </Button>
-        ) : (
-          <Button
-            size="sm"
-            onClick={handleSend}
-            disabled={!!guardPending || (!message.trim() && attachments.length === 0)}
-          >
-            <Send size={12} />
-            Send
-          </Button>
-        )}
-      </div>
+      )}
     </div>
   );
 }

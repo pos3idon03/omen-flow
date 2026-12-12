@@ -6,6 +6,7 @@ import ToolsPage from '../pages/ToolsPage';
 import { useToolStore } from '../stores/toolStore';
 import { useUIStore } from '../stores/uiStore';
 import type { ToolResponse } from '../types/tool';
+import { asRole } from './asRole';
 
 function wrap(ui: React.ReactElement) {
   return render(
@@ -50,6 +51,7 @@ describe('ToolsPage – Auth Method', () => {
   const mockFetchTools = vi.fn().mockResolvedValue(undefined);
 
   beforeEach(() => {
+    asRole('Builder');
     vi.clearAllMocks();
     useToolStore.setState({
       tools: [makeCustomTool()],

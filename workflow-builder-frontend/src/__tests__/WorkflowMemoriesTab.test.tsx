@@ -17,6 +17,7 @@ vi.mock('../api/workflows', () => ({
 
 import WorkflowMemoriesTab from '../components/observability/WorkflowMemoriesTab';
 import * as workflowsApi from '../api/workflows';
+import { asRole } from './asRole';
 
 const mockListMemories = workflowsApi.listWorkflowMemories as ReturnType<typeof vi.fn>;
 const mockDeleteMemory = workflowsApi.deleteWorkflowMemory as ReturnType<typeof vi.fn>;
@@ -51,6 +52,7 @@ const SAMPLE_MEMORIES = [
 ];
 
 beforeEach(() => {
+  asRole('Builder');
   vi.clearAllMocks();
 });
 
@@ -235,9 +237,7 @@ describe('WorkflowMemoriesTab', () => {
 
     await user.click(screen.getByText('Add Memory'));
 
-    await waitFor(() => {
-      expect(screen.getByText(/Add Memory/)).toBeInTheDocument();
-    });
+    expect(screen.getByRole('heading', { name: 'Add Memory' })).toBeInTheDocument();
 
     const textarea = screen.getByPlaceholderText(/Describe the knowledge/);
     await user.type(textarea, 'New manual memory');

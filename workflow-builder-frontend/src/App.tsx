@@ -21,6 +21,7 @@ import DocumentationPage from './pages/DocumentationPage';
 import ToolInstructionsPage from './pages/ToolInstructionsPage';
 import WorkflowRunDetailPage from './pages/WorkflowRunDetailPage';
 import WorkflowNodeEditorPage from './pages/WorkflowNodeEditorPage';
+import ApprovalsPage from './pages/ApprovalsPage';
 import AgentsPage from './pages/AgentsPage';
 import AgentEditorPage from './pages/AgentEditorPage';
 import AgentPlannerPage from './pages/AgentPlannerPage';
@@ -55,6 +56,7 @@ export default function App() {
             <Route path="/llm-vendors" element={<LLMVendorsPage />} />
             <Route path="/tools" element={<ToolsPage />} />
             <Route path="/tools/:id/instructions" element={<ToolInstructionsPage />} />
+            <Route path="/approvals" element={<ApprovalsPage />} />
             <Route path="/prompts" element={<PromptsPage />} />
             <Route path="/observability" element={<ObservabilityPage />} />
             <Route path="/observability/workflows/:workflowId" element={<WorkflowRunDetailPage />} />

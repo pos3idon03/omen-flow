@@ -6,7 +6,7 @@ import ExecuteModal from '../components/modals/ExecuteModal';
 
 const mockUploadAttachment = vi.fn();
 const mockStartRun = vi.fn();
-const mockSubscribeRunEvents = vi.fn();
+const mockFollowRun = vi.fn();
 const mockTerminateRun = vi.fn();
 
 vi.mock('../api/execution', () => ({
@@ -15,7 +15,7 @@ vi.mock('../api/execution', () => ({
 
 vi.mock('../api/runs', () => ({
   startRun: (...args: unknown[]) => mockStartRun(...args),
-  subscribeRunEvents: (...args: unknown[]) => mockSubscribeRunEvents(...args),
+  followRun: (...args: unknown[]) => mockFollowRun(...args),
   terminateRun: (...args: unknown[]) => mockTerminateRun(...args),
 }));
 
@@ -36,7 +36,7 @@ describe('ExecuteModal deferred upload', () => {
       thread_id: 'thread-1',
       status: 'queued',
     });
-    mockSubscribeRunEvents.mockReturnValue(new AbortController());
+    mockFollowRun.mockReturnValue(new AbortController());
   });
 
   it('uploads file immediately when attached, not on Run click', async () => {

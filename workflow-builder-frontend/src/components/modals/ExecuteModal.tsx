@@ -5,7 +5,9 @@ import Button from '../shared/Button';
 import AttachmentBar from '../shared/AttachmentBar';
 import VoiceRecorder from '../shared/VoiceRecorder';
 import { uploadAttachment } from '../../api/execution';
-import { startRun, subscribeRunEvents, terminateRun } from '../../api/runs';
+import WaitingForReviewer from '../shared/WaitingForReviewer';
+import { followRun, resumeRun, startRun, terminateRun } from '../../api/runs';
+import { isForReviewer, isLastEvent, isNoQuestionLeft, isStopComplete } from '../../utils/runQuestions';
 import type { Attachment } from '../../types/execution';
 import { Play, Square, Loader2, Check, AlertCircle } from 'lucide-react';
 
@@ -22,6 +24,18 @@ interface StreamChunk {
   content?: string;
   response?: string;
   thread_id?: string;
+  message?: string;
+  interrupt_prompt?: string;
+  interrupt_content?: string;
+  notification_channel?: string;
+  resume_run_id?: string;
+}
+
+/** What a run asked, and who answers it. */
+interface Question {
+  text: string;
+  forReviewer: boolean;
+  goesOnHere: boolean;
 }
 
 type UploadStatus = 'uploading' | 'uploaded' | 'error';
@@ -40,6 +54,8 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
   const [chunks, setChunks] = useState<StreamChunk[]>([]);
   const [finalResponse, setFinalResponse] = useState('');
   const [error, setError] = useState('');
+  const [question, setQuestion] = useState<Question | null>(null);
+  const [stopping, setStopping] = useState(false);
   const controllerRef = useRef<AbortController | null>(null);
   const outputRef = useRef<HTMLDivElement>(null);
   const runIdRef = useRef<string | null>(null);
@@ -51,6 +67,11 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
       outputRef.current.scrollTop = outputRef.current.scrollHeight;
     }
   }, [chunks]);
+
+  // Nothing is left to stop once a run has ended.
+  useEffect(() => {
+    if (!running) setStopping(false);
+  }, [running]);
 
   useEffect(() => {
     if (!open) {
@@ -101,65 +122,111 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
     [handleAddFiles],
   );
 
+  const follow = (runId: string) => {
+    controllerRef.current?.abort();
+    runIdRef.current = runId;
+    controllerRef.current = followRun(
+      runId,
+      (event) => {
+        const e = event as StreamChunk;
+        setQuestion(null);
+        setRunning(!isLastEvent(e.type));
+        if (e.type === 'thread_id' && e.thread_id) setThreadId(e.thread_id);
+        if (e.type === 'done' && e.response) setFinalResponse(e.response);
+        if (e.type === 'error') setError(e.message || 'The run failed');
+        if (e.type === 'interrupt') {
+          const forReviewer = isForReviewer(e.notification_channel);
+          setQuestion({
+            text: e.interrupt_content || e.interrupt_prompt || '',
+            forReviewer,
+            goesOnHere: !!e.resume_run_id,
+          });
+          if (forReviewer) {
+            if (e.resume_run_id) follow(e.resume_run_id);
+          } else {
+            // The box is for the answer now, and the files were already read.
+            setMessage('');
+            setPendingFiles([]);
+          }
+        }
+        setChunks((prev) => [...prev, e]);
+      },
+      (err) => {
+        setError(err.message);
+        setQuestion(null);
+        setRunning(false);
+      },
+    );
+  };
+
   const handleRun = async () => {
     if (!message.trim() && pendingFiles.length === 0) return;
     if (anyUploading) return;
+    const answering = question;
     setRunning(true);
-    setChunks([]);
-    setFinalResponse('');
     setError('');
+    if (!answering) {
+      setChunks([]);
+      setFinalResponse('');
+    }
 
     const attachments = pendingFiles
       .filter((p) => p.status === 'uploaded' && p.attachment)
       .map((p) => p.attachment!);
+    const files = attachments.length > 0 ? attachments : undefined;
 
     try {
-      const runResult = await startRun(
-        workflowId,
-        message.trim(),
-        threadId || undefined,
-        attachments.length > 0 ? attachments : undefined,
-      );
-      setThreadId(runResult.thread_id);
-      runIdRef.current = runResult.run_id;
-      const ctrl = subscribeRunEvents(
-        runResult.run_id,
-        (event) => {
-          const e = event as StreamChunk;
-          if (e.type === 'thread_id' && e.thread_id) {
-            setThreadId(e.thread_id);
-          }
-          if (e.type === 'done' && e.response) {
-            setFinalResponse(e.response);
-          }
-          setChunks((prev) => [...prev, e]);
-        },
-        (err) => {
-          setError(err.message);
-          setRunning(false);
-        },
-        () => setRunning(false),
-      );
-      controllerRef.current = ctrl;
-    } catch (err: any) {
-      setError(err.message || 'Failed to start run');
+      const run = answering
+        ? await resumeRun(workflowId, threadId, message.trim(), files)
+        : await startRun(workflowId, message.trim(), threadId || undefined, files);
+      setThreadId(run.thread_id);
+      setQuestion(null);
+      follow(run.run_id);
+    } catch (err) {
+      const reason = (err as Error).message || 'Failed to start run';
+      setError(reason);
+      if (isNoQuestionLeft(reason)) setQuestion(null);
       setRunning(false);
     }
   };
 
+  const waiting = question?.forReviewer ?? false;
+  const waitingRef = useRef(waiting);
+  waitingRef.current = waiting;
+
   const handleStop = async () => {
-    controllerRef.current?.abort();
-    if (runIdRef.current) {
-      try {
-        await terminateRun(runIdRef.current);
-      } catch { /* best-effort */ }
+    if (!runIdRef.current) return;
+    const runId = runIdRef.current;
+    setStopping(true);
+    setError('');
+    try {
+      const result = await terminateRun(runId);
+      if (!result.terminated) {
+        setError(result.message || 'Nothing was stopped.');
+        setStopping(false);
+      } else if (waitingRef.current && !isStopComplete(result.message)) {
+        setError(result.message);
+        setStopping(false);
+      } else if (waitingRef.current) {
+        // A run that only waits has no stream of its own to say it.
+        controllerRef.current?.abort();
+        setQuestion(null);
+        setRunning(false);
+        setStopping(false);
+        setChunks((prev) => [...prev, { type: 'terminated' }]);
+      }
+      // Otherwise the last event says how it ended: it can still be a question.
+    } catch (err) {
+      setError((err as Error).message);
+      setStopping(false);
     }
-    setRunning(false);
   };
 
   const handleClose = () => {
     controllerRef.current?.abort();
     setRunning(false);
+    setStopping(false);
+    setQuestion(null);
     onClose();
   };
 
@@ -175,20 +242,39 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
   return (
     <Modal open={open} onClose={handleClose} title="Execute Workflow" wide>
       <div className="space-y-4">
-        <Input
-          label="Message"
-          placeholder="Enter your message..."
-          value={message}
-          onChange={(e) => setMessage(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter' && !busy && canRun) handleRun(); }}
-        />
+        {question && question.forReviewer && (
+          <WaitingForReviewer goesOnHere={question.goesOnHere} stopping={stopping} onStop={handleStop}>
+            {question.text && (
+              <p className="text-sm text-spotify-silver whitespace-pre-wrap max-h-40 overflow-y-auto">{question.text}</p>
+            )}
+          </WaitingForReviewer>
+        )}
 
-        <AttachmentBar
-          files={pendingFiles.map((p) => p.file)}
-          onAdd={handleAddFiles}
-          onRemove={handleRemoveFile}
-          disabled={busy}
-        />
+        {!waiting && (
+          <>
+            {question && (
+              <div role="status" className="rounded-lg border border-spotify-gray bg-spotify-gray/40 p-3">
+                <p className="text-xs text-spotify-silver mb-1">The workflow asks</p>
+                <p className="text-sm text-spotify-white whitespace-pre-wrap">{question.text}</p>
+              </div>
+            )}
+
+            <Input
+              label={question ? 'Your answer' : 'Message'}
+              placeholder={question ? 'Enter your answer...' : 'Enter your message...'}
+              value={message}
+              onChange={(e) => setMessage(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter' && !busy && canRun) handleRun(); }}
+            />
+
+            <AttachmentBar
+              files={pendingFiles.map((p) => p.file)}
+              onAdd={handleAddFiles}
+              onRemove={handleRemoveFile}
+              disabled={busy}
+            />
+          </>
+        )}
 
         {pendingFiles.length > 0 && (
           <div className="flex flex-wrap gap-1.5">
@@ -214,18 +300,20 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
           </p>
         )}
 
-        <div className="flex items-center gap-2">
-          {!running ? (
-            <Button onClick={handleRun} disabled={!canRun}>
-              <Play size={14} /> {anyUploading ? 'Uploading...' : 'Run'}
-            </Button>
-          ) : (
-            <Button variant="danger" onClick={handleStop}>
-              <Square size={14} /> Stop
-            </Button>
-          )}
-          <VoiceRecorder onRecorded={handleVoiceRecorded} disabled={busy || anyUploading} />
-        </div>
+        {!waiting && (
+          <div className="flex items-center gap-2">
+            {!running ? (
+              <Button onClick={handleRun} disabled={!canRun}>
+                <Play size={14} /> {anyUploading ? 'Uploading...' : question ? 'Send answer' : 'Run'}
+              </Button>
+            ) : (
+              <Button variant="danger" onClick={handleStop} disabled={stopping}>
+                <Square size={14} /> {stopping ? 'Stopping...' : 'Stop'}
+              </Button>
+            )}
+            <VoiceRecorder onRecorded={handleVoiceRecorded} disabled={busy || anyUploading} />
+          </div>
+        )}
 
         <div
           ref={outputRef}
@@ -264,11 +352,19 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
               {c.type === 'doc_done' && (
                 <span className="text-blue-400">[doc done]</span>
               )}
+              {c.type === 'interrupt' && (
+                <span className="text-spotify-silver">
+                  [question] {c.interrupt_prompt}
+                </span>
+              )}
               {c.type === 'done' && (
                 <span className="text-spotify-green font-bold">[done]</span>
               )}
               {c.type === 'terminated' && (
-                <span className="text-spotify-yellow">[terminated]</span>
+                <div>
+                  <span className="text-spotify-yellow">[stopped]</span>
+                  {c.message && <p className="text-spotify-silver">{c.message}</p>}
+                </div>
               )}
             </div>
           ))}
@@ -280,7 +376,7 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
             </div>
           )}
 
-          {error && <p className="text-spotify-red mt-2">{error}</p>}
+          {error && <p role="alert" className="text-spotify-red mt-2">{error}</p>}
         </div>
 
         {finalResponse && (

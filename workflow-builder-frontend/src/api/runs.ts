@@ -1,5 +1,8 @@
-import apiClient, { getAuthHeaders } from './client';
+import apiClient, { getAuthHeaders, refusal } from './client';
 import type { Attachment } from '../types/execution';
+import { isLastEvent } from '../utils/runQuestions';
+
+export type RunEvent = { type: string; [key: string]: unknown };
 
 export interface StartRunResponse {
   run_id: string;
@@ -29,19 +32,36 @@ export async function startRun(
   return data;
 }
 
+/** Answers the question that a run asked in the chat. The rest is on a new run. */
+export async function resumeRun(
+  workflowId: string,
+  threadId: string,
+  input: string,
+  attachments?: Attachment[],
+): Promise<StartRunResponse> {
+  const { data } = await apiClient.post<StartRunResponse>('/runs/resume', {
+    workflow_id: workflowId,
+    thread_id: threadId,
+    input,
+    attachments,
+  });
+  return data;
+}
+
 export async function getRunStatus(runId: string): Promise<RunStatusResponse> {
   const { data } = await apiClient.get<RunStatusResponse>(`/runs/${runId}/status`);
   return data;
 }
 
-export async function terminateRun(runId: string): Promise<{ terminated: boolean }> {
+/** `terminated` is false when nothing was stopped; `message` then says why. */
+export async function terminateRun(runId: string): Promise<{ terminated: boolean; message: string }> {
   const { data } = await apiClient.post(`/runs/${runId}/terminate`);
   return data;
 }
 
 export function subscribeRunEvents(
   runId: string,
-  onEvent: (event: { type: string; [key: string]: unknown }) => void,
+  onEvent: (event: RunEvent, id?: string) => void,
   onError: (err: Error) => void,
   onDone: () => void,
   lastEventId?: string,
@@ -60,12 +80,13 @@ export function subscribeRunEvents(
     signal: controller.signal,
   })
     .then(async (response) => {
-      if (!response.ok) throw new Error(`Event stream failed: ${response.status}`);
+      if (!response.ok) throw await refusal(response, 'Event stream failed');
       const reader = response.body?.getReader();
       if (!reader) throw new Error('No readable stream');
 
       const decoder = new TextDecoder();
       let buffer = '';
+      let id: string | undefined;
 
       while (true) {
         const { done, value } = await reader.read();
@@ -76,9 +97,10 @@ export function subscribeRunEvents(
         buffer = lines.pop() || '';
 
         for (const line of lines) {
+          if (line.startsWith('id: ')) id = line.slice(4).trim();
           if (line.startsWith('data: ')) {
             try {
-              onEvent(JSON.parse(line.slice(6)));
+              onEvent(JSON.parse(line.slice(6)), id);
             } catch { /* skip non-JSON */ }
           }
         }
@@ -89,5 +111,46 @@ export function subscribeRunEvents(
       if (err.name !== 'AbortError') onError(err);
     });
 
+  return controller;
+}
+
+/**
+ * Shows a run until its last event, also when that is hours away: a reviewer may
+ * answer tomorrow, and servers and proxies close a quiet connection before that.
+ * `onError` is called only when the server refuses.
+ */
+export function followRun(
+  runId: string,
+  onEvent: (event: RunEvent) => void,
+  onError: (err: Error) => void,
+  retryMs = 3000,
+): AbortController {
+  const controller = new AbortController();
+  let seen: string | undefined;
+  let over = false;
+
+  const connect = () => {
+    if (controller.signal.aborted || over) return;
+    const again = () => setTimeout(connect, retryMs);
+    const connection = subscribeRunEvents(
+      runId,
+      (event, id) => {
+        if (controller.signal.aborted) return;
+        if (id) seen = id;
+        if (isLastEvent(event.type)) over = true;
+        onEvent(event);
+      },
+      (err) => {
+        const status = (err as Error & { status?: number }).status ?? 0;
+        if (status >= 400 && status < 500) onError(err);
+        else again();
+      },
+      again,
+      seen,
+    );
+    controller.signal.addEventListener('abort', () => connection.abort(), { once: true });
+  };
+
+  connect();
   return controller;
 }

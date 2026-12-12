@@ -42,4 +42,11 @@ export function getAuthHeaders(): Record<string, string> {
   return headers;
 }
 
+/** The server's sentence for a refused `fetch`, with its status, or the fallback. */
+export async function refusal(response: Response, fallback: string): Promise<Error & { status: number }> {
+  const body = await response.json().catch(() => null);
+  const message = formatApiErrorMessage(body) ?? `${fallback}: ${response.status}`;
+  return Object.assign(new Error(message), { status: response.status });
+}
+
 export default apiClient;

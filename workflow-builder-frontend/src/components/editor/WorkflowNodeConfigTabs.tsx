@@ -4,6 +4,10 @@ import TextArea from '../shared/TextArea';
 import Select from '../shared/Select';
 import Button from '../shared/Button';
 import LLMConfigModal from '../modals/LLMConfigModal';
+import GuardButton from '../shared/GuardButton';
+import NeedsBuilderRole from '../shared/NeedsBuilderRole';
+import ToolsRequiringApproval from '../shared/ToolsRequiringApproval';
+import { useCanBuild } from '../../hooks/useRole';
 import SkillApprovalModal from '../modals/SkillApprovalModal';
 import ApprovalChannelConfig from '../shared/ApprovalChannelConfig';
 import type {
@@ -95,6 +99,7 @@ export default function WorkflowNodeConfigTabs({
   onCancel,
   saving,
 }: WorkflowNodeConfigTabsProps) {
+  const canBuild = useCanBuild();
   const tools = useToolStore((s) => s.tools);
   const fetchTools = useToolStore((s) => s.fetchTools);
   const libraryPrompts = usePromptStore((s) => s.prompts);
@@ -536,14 +541,16 @@ export default function WorkflowNodeConfigTabs({
                                       <p className="text-[10px] text-spotify-lightgray truncate">{tool.description}</p>
                                     </div>
                                     {checked && (
-                                      <button
-                                        type="button"
-                                        onClick={(e) => { e.preventDefault(); e.stopPropagation(); setSkillApprovalToolId(tool.id); }}
-                                        className={`p-1 rounded transition-colors shrink-0 ${hasGuard ? 'text-amber-400 hover:text-amber-300' : 'text-spotify-silver hover:text-spotify-white'}`}
-                                        title="Configure guard approval"
-                                      >
-                                        <Shield size={13} />
-                                      </button>
+                                      <GuardButton
+                                        tool={tool}
+                                        guarded={!!hasGuard}
+                                        onConfigure={() => setSkillApprovalToolId(tool.id)}
+                                        onTurnOff={() => {
+                                          const next = { ...approvalConfigs };
+                                          delete next[tool.id];
+                                          updateConfig('skill_approval_configs', next);
+                                        }}
+                                      />
                                     )}
                                   </label>
                                 </div>
@@ -952,7 +959,6 @@ export default function WorkflowNodeConfigTabs({
                     const updateDeepConfig = (updates: Partial<DeepAgentConfig>) => {
                       updateConfig('deep_agent_config', { ...deepCfg, ...updates });
                     };
-                    const toolNames = Object.keys(config.tool_configs || {});
                     return (
                       <div className="space-y-3">
                         <label className="flex items-center gap-3 p-2 rounded-lg hover:bg-spotify-gray/30 cursor-pointer">
@@ -1032,38 +1038,12 @@ export default function WorkflowNodeConfigTabs({
                             { value: 'sandbox', label: 'Sandbox' },
                           ]}
                         />
-                        {toolNames.length > 0 && (
-                          <div>
-                            <label className="text-sm font-medium text-spotify-white block mb-1">Tools Requiring Approval</label>
-                            <p className="text-[10px] text-spotify-lightgray mb-2">Select tools that need human approval before execution (requires checkpoint DB).</p>
-                            <div className="flex flex-wrap gap-1.5">
-                              {toolNames.map((name) => {
-                                const selected = (deepCfg.interrupt_tools || []).includes(name);
-                                return (
-                                  <button
-                                    key={name}
-                                    type="button"
-                                    onClick={() => {
-                                      const current = deepCfg.interrupt_tools || [];
-                                      updateDeepConfig({
-                                        interrupt_tools: selected
-                                          ? current.filter((t) => t !== name)
-                                          : [...current, name],
-                                      });
-                                    }}
-                                    className={`px-2 py-0.5 rounded-full text-[11px] border transition-colors ${
-                                      selected
-                                        ? 'bg-spotify-green/20 border-spotify-green text-spotify-green'
-                                        : 'bg-spotify-gray/10 border-spotify-gray/30 text-spotify-lightgray hover:border-spotify-green/50'
-                                    }`}
-                                  >
-                                    {name}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        )}
+                        <ToolsRequiringApproval
+                          tools={tools}
+                          skills={(config.skills as string[]) || []}
+                          selected={deepCfg.interrupt_tools || []}
+                          onChange={(interrupt_tools) => updateDeepConfig({ interrupt_tools })}
+                        />
                       </div>
                     );
                   })()}
@@ -1074,7 +1054,10 @@ export default function WorkflowNodeConfigTabs({
                     <Select label="Capability" value={String(config.capability || 'read_only')} onChange={(e) => updateConfig('capability', e.target.value)} options={[{ value: 'read_only', label: 'Read Only' }, { value: 'actionable', label: 'Actionable' }]} />
                   )}
                   {isFieldVisible(currentMode, 'max_iterations') && (
-                    <Input label="Max Iterations" type="number" placeholder="10" value={String(config.max_iterations ?? 10)} onChange={(e) => updateConfig('max_iterations', Math.max(1, parseInt(e.target.value) || 10))} />
+                    <div>
+                      <Input label="Max Iterations" type="number" placeholder="10" value={String(config.max_iterations ?? 10)} onChange={(e) => updateConfig('max_iterations', Math.max(1, parseInt(e.target.value) || 10))} />
+                      <p className="text-xs text-spotify-silver mt-1">Not used when a supervisor plans the steps.</p>
+                    </div>
                   )}
                   {isFieldVisible(currentMode, 'max_tool_rounds') && (
                     <Input label="Max Tool Rounds" type="number" placeholder="30" value={String(config.max_tool_rounds ?? 30)} onChange={(e) => updateConfig('max_tool_rounds', Math.max(1, parseInt(e.target.value) || 30))} />
@@ -1185,36 +1168,9 @@ export default function WorkflowNodeConfigTabs({
                       Appends a reasoning instruction to the system prompt, guiding how the LLM approaches the task.
                     </p>
                   </div>
-                  <div className="pt-3 border-t border-spotify-gray/40">
-                    <label className="flex items-center gap-3 p-2 rounded-lg hover:bg-spotify-gray/30 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={!!(config.gate_config as SkillApprovalConfig | undefined)?.enabled}
-                        onChange={(e) => {
-                          const prev = (config.gate_config as SkillApprovalConfig | undefined) || { enabled: false };
-                          updateConfig('gate_config', { ...prev, enabled: e.target.checked });
-                        }}
-                        className="accent-spotify-green"
-                      />
-                      <div>
-                        <span className="text-sm text-spotify-white font-medium">Gate: Require approval before finishing</span>
-                        <p className="text-[10px] text-spotify-lightgray mt-0.5">
-                          The supervisor will request human approval before sending the final output to END.
-                        </p>
-                      </div>
-                    </label>
-                    {!!(config.gate_config as SkillApprovalConfig | undefined)?.enabled && (
-                      <div className="mt-3 pl-2">
-                        <ApprovalChannelConfig
-                          value={(config.gate_config as SkillApprovalConfig) || {}}
-                          onChange={(updates) => {
-                            const prev = (config.gate_config as SkillApprovalConfig) || { enabled: true };
-                            updateConfig('gate_config', { ...prev, ...updates });
-                          }}
-                        />
-                      </div>
-                    )}
-                  </div>
+                  <p className="pt-3 border-t border-spotify-gray/40 text-xs text-spotify-silver">
+                    To have a person check the result, add a Human step after the supervisor.
+                  </p>
                 </div>
               )}
               {nodeType === 'router' && (
@@ -1445,10 +1401,14 @@ export default function WorkflowNodeConfigTabs({
           {onCancel && (
             <Button variant="secondary" onClick={onCancel}>Cancel</Button>
           )}
-          <Button onClick={handleSaveWithLibrary} disabled={!name.trim() || saving}>
-            <Save size={14} />
-            {saving ? 'Saving...' : mode === 'create' ? 'Add Node' : 'Save Changes'}
-          </Button>
+          {canBuild ? (
+            <Button onClick={handleSaveWithLibrary} disabled={!name.trim() || saving}>
+              <Save size={14} />
+              {saving ? 'Saving...' : mode === 'create' ? 'Add Node' : 'Save Changes'}
+            </Button>
+          ) : (
+            <NeedsBuilderRole />
+          )}
         </div>
       </div>
 

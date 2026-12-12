@@ -41,11 +41,10 @@ export default function SkillApprovalModal({
           />
           <div>
             <span className="text-sm text-spotify-white font-medium">
-              Require approval for write actions
+              Require approval
             </span>
-            <p className="text-[10px] text-spotify-lightgray mt-0.5">
-              Read/retrieve actions will execute without approval.
-              Write/post actions (e.g. send email, add task) will require human approval.
+            <p className="text-xs text-spotify-silver mt-0.5">
+              Every use of these tools waits for a reviewer. A few tools of this app that only read, such as web search, run without asking.
             </p>
           </div>
         </label>

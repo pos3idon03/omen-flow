@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useCanBuild } from '../hooks/useRole';
 import { usePromptStore } from '../stores/promptStore';
 import { useUIStore } from '../stores/uiStore';
 import TopBar from '../components/layout/TopBar';
@@ -22,6 +23,7 @@ export default function PromptsPage() {
   const deletePrompt = usePromptStore((s) => s.deletePrompt);
   const addToast = useUIStore((s) => s.addToast);
 
+  const canBuild = useCanBuild();
   const [search, setSearch] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<PromptResponse | null>(null);
@@ -131,7 +133,7 @@ export default function PromptsPage() {
   return (
     <>
       <TopBar title="Prompts">
-        <Button onClick={openCreate}><Plus size={16} /> New Prompt</Button>
+        {canBuild && <Button onClick={openCreate}><Plus size={16} /> New Prompt</Button>}
       </TopBar>
 
       <div className="flex-1 overflow-y-auto p-6">
@@ -164,9 +166,13 @@ export default function PromptsPage() {
                   <td className="py-3 px-4">
                     <div className="flex gap-2">
                       <Button size="sm" variant="ghost" onClick={() => setHistoryPrompt(p)} title="Version history"><History size={12} /></Button>
-                      <Button size="sm" variant="ghost" onClick={() => handleDuplicate(p)} title="Duplicate prompt"><Copy size={12} /></Button>
-                      <Button size="sm" variant="ghost" onClick={() => openEdit(p)} title="Edit prompt"><Edit2 size={12} /></Button>
-                      <Button size="sm" variant="ghost" onClick={() => handleDelete(p.id)} title="Delete prompt"><Trash2 size={12} /></Button>
+                      {canBuild && (
+                        <>
+                          <Button size="sm" variant="ghost" onClick={() => handleDuplicate(p)} title="Duplicate prompt"><Copy size={12} /></Button>
+                          <Button size="sm" variant="ghost" onClick={() => openEdit(p)} title="Edit prompt"><Edit2 size={12} /></Button>
+                          <Button size="sm" variant="ghost" onClick={() => handleDelete(p.id)} title="Delete prompt"><Trash2 size={12} /></Button>
+                        </>
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -178,7 +184,7 @@ export default function PromptsPage() {
         {!loading && prompts.length === 0 && (
           <div className="flex flex-col items-center justify-center h-64">
             <p className="text-spotify-silver mb-4">No prompts in the library yet.</p>
-            <Button onClick={openCreate}><Plus size={16} /> Create Prompt</Button>
+            {canBuild && <Button onClick={openCreate}><Plus size={16} /> Create Prompt</Button>}
           </div>
         )}
       </div>

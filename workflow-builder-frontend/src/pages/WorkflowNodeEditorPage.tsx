@@ -52,7 +52,9 @@ export default function WorkflowNodeEditorPage() {
     setDescription(found.description);
     setDepartmentId(found.department_id || '');
 
-    const cfg = { ...found.config };
+    const cfg: Record<string, unknown> = { ...found.config };
+    // Never had an effect and has no settings any more: the next save drops it.
+    delete cfg.gate_config;
     if (found.node_type === 'supervisor' && currentWorkflow.nodes) {
       const freshTopology = getSupervisorDefaultPrompt(currentWorkflow.name || '', currentWorkflow.nodes);
       const prompt = cfg.prompt as PromptConfig | undefined;

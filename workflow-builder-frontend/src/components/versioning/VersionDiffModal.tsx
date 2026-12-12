@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useCanBuild } from '../../hooks/useRole';
 import { Loader2, RotateCcw } from 'lucide-react';
 import Modal from '../shared/Modal';
 import Button from '../shared/Button';
@@ -25,6 +26,7 @@ function DiffLine({ line }: { line: string }) {
 }
 
 export default function VersionDiffModal({ open, onClose, entityType, entityId, version, onReverted }: Props) {
+  const canBuild = useCanBuild();
   const [tab, setTab] = useState<Tab>('diff');
   const [diff, setDiff] = useState<DiffResponse | null>(null);
   const [detail, setDetail] = useState<VersionDetail | null>(null);
@@ -129,17 +131,19 @@ export default function VersionDiffModal({ open, onClose, entityType, entityId, 
                   </>
                 )}
               </div>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={handleRevert}
-                disabled={reverting}
-              >
-                {reverting
-                  ? <><Loader2 size={12} className="animate-spin" /> Reverting...</>
-                  : <><RotateCcw size={12} /> Revert to this version</>
-                }
-              </Button>
+              {canBuild && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={handleRevert}
+                  disabled={reverting}
+                >
+                  {reverting
+                    ? <><Loader2 size={12} className="animate-spin" /> Reverting...</>
+                    : <><RotateCcw size={12} /> Revert to this version</>
+                  }
+                </Button>
+              )}
             </div>
           )}
         </div>

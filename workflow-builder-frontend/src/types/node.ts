@@ -133,7 +133,6 @@ export interface SupervisorConfig {
   prompt?: PromptConfig;
   prompt_id?: string;
   max_iterations?: number;
-  gate_config?: SkillApprovalConfig;
   strategy?: ReasoningStrategy;
   sequential?: boolean;
 }

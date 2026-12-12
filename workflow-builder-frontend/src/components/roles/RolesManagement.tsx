@@ -23,8 +23,7 @@ export default function RolesManagement() {
         Roles Management
       </h2>
       <p className="text-sm text-spotify-silver mb-6">
-        Platform and workflow assignments are stored in the auth service. Operational roles below
-        are local preview only (no backend yet).
+        Who may build, who may use a workflow or an agent, and who reviews what waits for approval.
       </p>
 
       <div className="flex gap-1 mb-6 border-b border-spotify-gray pb-px">

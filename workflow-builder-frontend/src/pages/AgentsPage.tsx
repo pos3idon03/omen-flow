@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useCanBuild } from '../hooks/useRole';
 import { useNavigate } from 'react-router-dom';
 import { useAgentStore } from '../stores/agentStore';
 import { useUIStore } from '../stores/uiStore';
@@ -27,6 +28,7 @@ export default function AgentsPage() {
   const deleteAgent = useAgentStore((s) => s.deleteAgent);
   const addToast = useUIStore((s) => s.addToast);
 
+  const canBuild = useCanBuild();
   const [search, setSearch] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
   const [newName, setNewName] = useState('');
@@ -186,12 +188,16 @@ export default function AgentsPage() {
               Export ({selectedIds.size})
             </Button>
           )}
-          <Button variant="secondary" onClick={openFilePicker}>
-            <Upload size={14} /> Import
-          </Button>
-          <Button onClick={() => setCreateOpen(true)}>
-            <Plus size={16} /> Create Agent
-          </Button>
+          {canBuild && (
+            <>
+              <Button variant="secondary" onClick={openFilePicker}>
+                <Upload size={14} /> Import
+              </Button>
+              <Button onClick={() => setCreateOpen(true)}>
+                <Plus size={16} /> Create Agent
+              </Button>
+            </>
+          )}
         </div>
       </TopBar>
 
@@ -286,22 +292,26 @@ export default function AgentsPage() {
                         >
                           <ExternalLink size={12} />
                         </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => handleDuplicate(agent)}
-                          title="Duplicate agent"
-                        >
-                          <Copy size={12} />
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => handleDelete(agent.id)}
-                          title="Delete agent"
-                        >
-                          <Trash2 size={12} />
-                        </Button>
+                        {canBuild && (
+                          <>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => handleDuplicate(agent)}
+                              title="Duplicate agent"
+                            >
+                              <Copy size={12} />
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => handleDelete(agent.id)}
+                              title="Delete agent"
+                            >
+                              <Trash2 size={12} />
+                            </Button>
+                          </>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -317,9 +327,11 @@ export default function AgentsPage() {
             <p className="text-spotify-silver mb-4">
               No agents yet. Create your first standalone agent.
             </p>
-            <Button onClick={() => setCreateOpen(true)}>
-              <Plus size={16} /> Create Agent
-            </Button>
+            {canBuild && (
+              <Button onClick={() => setCreateOpen(true)}>
+                <Plus size={16} /> Create Agent
+              </Button>
+            )}
           </div>
         )}
       </div>

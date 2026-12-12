@@ -44,6 +44,7 @@ vi.mock('../api/agents', () => ({
 }));
 
 import * as operationalRolesApi from '../api/operationalRoles';
+import { asRole } from './asRole';
 
 vi.mock('../api/operationalRoles', () => ({
   listOperationalRoles: vi.fn().mockResolvedValue([]),
@@ -109,6 +110,7 @@ const USERS_WITH_ROLES: authAdmin.UserWithRole[] = [
 
 describe('RolesManagement', () => {
   beforeEach(() => {
+    asRole('Admin');
     resetStore();
     vi.mocked(authAdmin.listPlatformRoles).mockResolvedValue([]);
     vi.mocked(authAdmin.listWorkflowRoles).mockResolvedValue([]);

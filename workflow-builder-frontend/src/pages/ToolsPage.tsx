@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, useRef, useCallback } from 'react';
+import { useCanBuild } from '../hooks/useRole';
 import { useNavigate } from 'react-router-dom';
 import { useToolStore } from '../stores/toolStore';
 import { useUIStore } from '../stores/uiStore';
@@ -69,6 +70,7 @@ export default function ToolsPage() {
   const addToast = useUIStore((s) => s.addToast);
 
   const [search, setSearch] = useState('');
+  const canBuild = useCanBuild();
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<ToolResponse | null>(null);
   const [name, setName] = useState('');
@@ -205,7 +207,7 @@ export default function ToolsPage() {
   return (
     <>
       <TopBar title="Tools">
-        <Button onClick={openCreate}><Plus size={16} /> New Tool</Button>
+        {canBuild && <Button onClick={openCreate}><Plus size={16} /> New Tool</Button>}
       </TopBar>
 
       <div className="flex-1 flex overflow-hidden">
@@ -259,7 +261,7 @@ export default function ToolsPage() {
           ) : !loading && tools.length === 0 ? (
             <div className="flex flex-col items-center justify-center h-64">
               <p className="text-spotify-silver mb-4">No tools registered yet.</p>
-              <Button onClick={openCreate}><Plus size={16} /> Create Tool</Button>
+              {canBuild && <Button onClick={openCreate}><Plus size={16} /> Create Tool</Button>}
             </div>
           ) : (
             <>
@@ -314,24 +316,28 @@ export default function ToolsPage() {
                         </td>
                         <td className="py-3 px-4">
                           <div className="flex gap-2">
-                            {!isLibraryTool(t) && (
+                            {canBuild && !isLibraryTool(t) && (
                               <Button size="sm" variant="ghost" onClick={() => setTestModalTool(t)}>
                                 <Zap size={12} /> Test Connection
                               </Button>
                             )}
-                            {!isLibraryTool(t) && (
+                            {canBuild && !isLibraryTool(t) && (
                               <Button size="sm" variant="ghost" onClick={() => navigate(`/tools/${t.id}/instructions`)} title="Instructions Creator">
                                 <BookOpen size={12} />
                               </Button>
                             )}
-                            <Button size="sm" variant="ghost" onClick={() => setPlaygroundTool(t)} title="Playground">
-                              <FlaskConical size={12} />
-                            </Button>
+                            {canBuild && (
+                              <Button size="sm" variant="ghost" onClick={() => setPlaygroundTool(t)} title="Playground">
+                                <FlaskConical size={12} />
+                              </Button>
+                            )}
                             <Button size="sm" variant="ghost" onClick={() => setHistoryTool(t)} title="Version history"><History size={12} /></Button>
                             <Button size="sm" variant="ghost" onClick={() => setMemoryTool(t)} title="Tool memories"><Brain size={12} /></Button>
-                            <Button size="sm" variant="ghost" onClick={() => openEdit(t)}><Edit2 size={12} /></Button>
-                            {!t.is_builtin && (
-                              <Button size="sm" variant="ghost" onClick={() => handleDelete(t.id)}><Trash2 size={12} /></Button>
+                            {canBuild && (
+                              <Button size="sm" variant="ghost" onClick={() => openEdit(t)} title="Edit tool"><Edit2 size={12} /></Button>
+                            )}
+                            {canBuild && !t.is_builtin && (
+                              <Button size="sm" variant="ghost" onClick={() => handleDelete(t.id)} title="Delete tool"><Trash2 size={12} /></Button>
                             )}
                           </div>
                         </td>

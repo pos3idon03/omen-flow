@@ -5,6 +5,7 @@ import PromptsPage from '../pages/PromptsPage';
 import { usePromptStore } from '../stores/promptStore';
 import { useUIStore } from '../stores/uiStore';
 import type { PromptResponse } from '../types/prompt';
+import { asRole } from './asRole';
 
 vi.mock('../api/prompts');
 
@@ -22,6 +23,7 @@ const MOCK_PROMPT: PromptResponse = {
 
 describe('PromptsPage', () => {
   beforeEach(() => {
+    asRole('Builder');
     usePromptStore.setState({
       prompts: [],
       loading: false,

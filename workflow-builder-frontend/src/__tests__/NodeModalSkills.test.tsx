@@ -9,6 +9,7 @@ import { useChannelStore } from '../stores/channelStore';
 import { useDepartmentStore } from '../stores/departmentStore';
 import { useTemplateStore } from '../stores/templateStore';
 import type { ToolResponse } from '../types/tool';
+import { asRole } from './asRole';
 
 vi.mock('../api/tools', () => ({
   runToolPlayground: vi.fn(),
@@ -62,6 +63,7 @@ async function navigateToSkillsTab() {
 
 describe('NodeModal – Skills tab collapsible sections', () => {
   beforeEach(() => {
+    asRole('Builder');
     vi.clearAllMocks();
     useToolStore.setState({
       tools: SEED_TOOLS,

@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi, type MockInstance } from 'vitest';
 import { AUTH_TOKEN_KEY } from '../constants/auth';
-import { subscribeRunEvents } from '../api/runs';
+import { followRun, subscribeRunEvents } from '../api/runs';
 
 function mockFetchStream(events: string[] = ['data: {"type":"done"}\n']) {
   const stream = new ReadableStream({
@@ -82,5 +82,50 @@ describe('subscribeRunEvents', () => {
     const doneFn = vi.fn();
     subscribeRunEvents('run-1', () => {}, () => {}, doneFn);
     await vi.waitFor(() => expect(doneFn).toHaveBeenCalled());
+  });
+});
+
+describe('followRun', () => {
+  const stream = (...parts: string[]) =>
+    new Response(parts.join(''), { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+  const seen: string[] = [];
+  const onEvent = (event: { type: string }) => void seen.push(event.type);
+
+  beforeEach(() => void seen.splice(0));
+  afterEach(() => vi.restoreAllMocks());
+
+  it('connects again after the last event when the connection ends too early', async () => {
+    const spy = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(stream('id: 5-0\ndata: {"type":"chunk"}\n\n'))
+      .mockRejectedValueOnce(new TypeError('network'))
+      .mockResolvedValueOnce(new Response('', { status: 502 }))
+      .mockResolvedValueOnce(stream('id: 6-0\ndata: {"type":"done"}\n\n'));
+    const onError = vi.fn();
+    followRun('r1', onEvent, onError, 0);
+
+    await vi.waitFor(() => expect(seen).toEqual(['chunk', 'done']));
+    expect((spy.mock.calls[3][1]!.headers as Record<string, string>)['Last-Event-ID']).toBe('5-0');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(spy).toHaveBeenCalledTimes(4);
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('gives up when the server refuses, with its reason', async () => {
+    const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ detail: 'Not allowed' }), { status: 403 }),
+    );
+    const onError = vi.fn();
+    followRun('r1', onEvent, onError, 0);
+    await vi.waitFor(() => expect(onError).toHaveBeenCalledWith(expect.objectContaining({ message: 'Not allowed' })));
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not connect again once it is aborted', async () => {
+    const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(stream('data: {"type":"chunk"}\n\n'));
+    const ctrl = followRun('r1', onEvent, vi.fn(), 200);
+    await vi.waitFor(() => expect(seen).toHaveLength(1));
+    ctrl.abort();
+    await new Promise((r) => setTimeout(r, 250));
+    expect(spy).toHaveBeenCalledTimes(1);
   });
 });

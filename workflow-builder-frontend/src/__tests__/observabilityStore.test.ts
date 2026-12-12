@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { useObservabilityStore, daysAgo, today } from '../stores/observabilityStore';
+import { useUIStore } from '../stores/uiStore';
 import * as observabilityApi from '../api/observability';
 
 vi.mock('../api/observability');
@@ -61,6 +62,7 @@ function mockAllApis() {
   vi.mocked(observabilityApi.fetchUsageByAgent).mockResolvedValue(MOCK_BY_AGENT);
   vi.mocked(observabilityApi.fetchUsageOther).mockResolvedValue(MOCK_OTHER);
   vi.mocked(observabilityApi.fetchWorkflows).mockResolvedValue(MOCK_WORKFLOWS);
+  vi.mocked(observabilityApi.fetchAgents).mockResolvedValue({ data: [], total: 0 });
 }
 
 function flushMicrotasks() {
@@ -141,6 +143,7 @@ describe('observabilityStore', () => {
     vi.mocked(observabilityApi.fetchUsageByAgent).mockResolvedValue(MOCK_BY_AGENT);
     vi.mocked(observabilityApi.fetchUsageOther).mockResolvedValue(MOCK_OTHER);
     vi.mocked(observabilityApi.fetchWorkflows).mockResolvedValue(MOCK_WORKFLOWS);
+    vi.mocked(observabilityApi.fetchAgents).mockResolvedValue({ data: [], total: 0 });
 
     useObservabilityStore.getState().fetchAll();
     await flushMicrotasks();
@@ -165,6 +168,7 @@ describe('observabilityStore', () => {
     vi.mocked(observabilityApi.fetchUsageByAgent).mockResolvedValue(MOCK_BY_AGENT);
     vi.mocked(observabilityApi.fetchUsageOther).mockResolvedValue(MOCK_OTHER);
     vi.mocked(observabilityApi.fetchWorkflows).mockResolvedValue(MOCK_WORKFLOWS);
+    vi.mocked(observabilityApi.fetchAgents).mockResolvedValue({ data: [], total: 0 });
 
     useObservabilityStore.getState().fetchAll('2026-03-01', '2026-03-31');
     await flushMicrotasks();
@@ -229,6 +233,7 @@ describe('forceStopRun', () => {
       stopped: true,
       thread_id: 't-1',
       in_memory_cancelled: false,
+      message: '',
     });
 
     await useObservabilityStore.getState().forceStopRun('t-1');
@@ -239,9 +244,31 @@ describe('forceStopRun', () => {
     expect(state.forceStoppingThreadIds.has('t-1')).toBe(false);
   });
 
+  it('keeps the run and says why when nothing was stopped', async () => {
+    useUIStore.setState({ toasts: [] });
+    vi.mocked(observabilityApi.forceStopRun).mockResolvedValue({
+      stopped: false, thread_id: 't-1', in_memory_cancelled: false, message: 'Please try again.',
+    });
+
+    await useObservabilityStore.getState().forceStopRun('t-1');
+
+    expect(useObservabilityStore.getState().liveRuns).toHaveLength(2);
+    expect(useUIStore.getState().toasts).toMatchObject([{ message: 'Please try again.', type: 'error' }]);
+  });
+
+  it('tells why the request failed', async () => {
+    useUIStore.setState({ toasts: [] });
+    vi.mocked(observabilityApi.forceStopRun).mockRejectedValue(new Error('Failed to force-stop workflow run'));
+
+    await useObservabilityStore.getState().forceStopRun('t-1');
+
+    expect(useObservabilityStore.getState().liveRuns).toHaveLength(2);
+    expect(useUIStore.getState().toasts[0].message).toBe('Failed to force-stop workflow run');
+  });
+
   it('tracks stopping thread id during the request', async () => {
-    let resolveStop!: (v: { stopped: boolean; thread_id: string; in_memory_cancelled: boolean }) => void;
-    const promise = new Promise<{ stopped: boolean; thread_id: string; in_memory_cancelled: boolean }>((r) => {
+    let resolveStop!: (v: { stopped: boolean; thread_id: string; in_memory_cancelled: boolean; message: string }) => void;
+    const promise = new Promise<{ stopped: boolean; thread_id: string; in_memory_cancelled: boolean; message: string }>((r) => {
       resolveStop = r;
     });
     vi.mocked(observabilityApi.forceStopRun).mockReturnValue(promise);
@@ -249,7 +276,7 @@ describe('forceStopRun', () => {
     const stopPromise = useObservabilityStore.getState().forceStopRun('t-1');
     expect(useObservabilityStore.getState().forceStoppingThreadIds.has('t-1')).toBe(true);
 
-    resolveStop({ stopped: true, thread_id: 't-1', in_memory_cancelled: false });
+    resolveStop({ stopped: true, thread_id: 't-1', in_memory_cancelled: false, message: '' });
     await stopPromise;
 
     expect(useObservabilityStore.getState().forceStoppingThreadIds.has('t-1')).toBe(false);

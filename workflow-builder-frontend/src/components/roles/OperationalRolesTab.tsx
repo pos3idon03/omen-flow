@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useIsAdmin } from '../../hooks/useRole';
 import { Plus, Trash2, ChevronDown, ChevronRight, UserPlus } from 'lucide-react';
 import { useRolesStore } from '../../stores/rolesStore';
 import { listUsers, type AdminUserSummary } from '../../api/authAdmin';
@@ -16,6 +17,7 @@ export default function OperationalRolesTab() {
   const addMember = useRolesStore((s) => s.addMember);
   const removeMember = useRolesStore((s) => s.removeMember);
 
+  const isAdmin = useIsAdmin();
   const [expandedRoleId, setExpandedRoleId] = useState<string | null>(null);
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [memberModalRoleId, setMemberModalRoleId] = useState<string | null>(null);
@@ -81,10 +83,12 @@ export default function OperationalRolesTab() {
         <h3 className="text-sm font-semibold text-spotify-white">
           Operational Roles
         </h3>
-        <Button size="sm" onClick={openCreateModal}>
-          <Plus size={14} />
-          Create Role
-        </Button>
+        {isAdmin && (
+          <Button size="sm" onClick={openCreateModal}>
+            <Plus size={14} />
+            Create Role
+          </Button>
+        )}
       </div>
 
       {loading && roles.length === 0 && (
@@ -93,7 +97,8 @@ export default function OperationalRolesTab() {
 
       {!loading && roles.length === 0 && (
         <p className="text-sm text-spotify-silver py-8 text-center">
-          No operational roles defined yet. Click "Create Role" to get started.
+          No operational roles defined yet.
+          {isAdmin ? ' Click "Create Role" to get started.' : ' An administrator can add them.'}
         </p>
       )}
 
@@ -126,15 +131,18 @@ export default function OperationalRolesTab() {
                   <span className="text-xs text-spotify-lightgray">
                     {role.members.length} member{role.members.length !== 1 ? 's' : ''}
                   </span>
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      deleteRole(role.id);
-                    }}
-                    className="text-spotify-silver hover:text-spotify-red transition-colors p-1"
-                  >
-                    <Trash2 size={14} />
-                  </button>
+                  {isAdmin && (
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        deleteRole(role.id);
+                      }}
+                      className="text-spotify-silver hover:text-spotify-red transition-colors p-1"
+                      title="Delete role"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -144,13 +152,15 @@ export default function OperationalRolesTab() {
                     <span className="text-xs text-spotify-silver uppercase tracking-wider">
                       Members
                     </span>
-                    <button
-                      onClick={() => openMemberModal(role.id)}
-                      className="flex items-center gap-1 text-xs text-spotify-green hover:text-spotify-green/80 transition-colors"
-                    >
-                      <UserPlus size={12} />
-                      Add Member
-                    </button>
+                    {isAdmin && (
+                      <button
+                        onClick={() => openMemberModal(role.id)}
+                        className="flex items-center gap-1 text-xs text-spotify-green hover:text-spotify-green/80 transition-colors"
+                      >
+                        <UserPlus size={12} />
+                        Add Member
+                      </button>
+                    )}
                   </div>
                   {role.members.length === 0 ? (
                     <p className="text-xs text-spotify-lightgray py-2">No members assigned.</p>
@@ -165,12 +175,15 @@ export default function OperationalRolesTab() {
                             <span className="text-sm text-spotify-white">{m.username}</span>
                             <span className="text-xs text-spotify-silver ml-2">{m.email}</span>
                           </div>
-                          <button
-                            onClick={() => removeMember(role.id, m.id)}
-                            className="text-spotify-silver hover:text-spotify-red transition-colors"
-                          >
-                            <Trash2 size={13} />
-                          </button>
+                          {isAdmin && (
+                            <button
+                              onClick={() => removeMember(role.id, m.id)}
+                              className="text-spotify-silver hover:text-spotify-red transition-colors"
+                              title={`Remove ${m.username}`}
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          )}
                         </div>
                       ))}
                     </div>

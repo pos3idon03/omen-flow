@@ -6,6 +6,7 @@ import ToolsPage from '../pages/ToolsPage';
 import { useToolStore } from '../stores/toolStore';
 import { useUIStore } from '../stores/uiStore';
 import type { ToolResponse } from '../types/tool';
+import { asRole } from './asRole';
 
 vi.mock('../api/tools', () => ({
   runToolPlayground: vi.fn(),
@@ -41,6 +42,7 @@ describe('TestConnectionModal', () => {
   const mockAddToast = vi.fn();
 
   beforeEach(() => {
+    asRole('Builder');
     vi.clearAllMocks();
     mockTestConnection.mockResolvedValue({
       success: true,

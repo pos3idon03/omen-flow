@@ -1,4 +1,4 @@
-import apiClient, { getAuthHeaders } from './client';
+import apiClient, { getAuthHeaders, refusal } from './client';
 import type {
   StandaloneAgent,
   AgentListResponse,
@@ -90,7 +90,7 @@ export function streamAgentChat(
   })
     .then(async (response) => {
       if (!response.ok) {
-        throw new Error(`Agent chat stream failed: ${response.status}`);
+        throw await refusal(response, 'Agent chat stream failed');
       }
       const reader = response.body?.getReader();
       if (!reader) throw new Error('No readable stream');
@@ -146,7 +146,7 @@ export function resumeAgentChat(
   })
     .then(async (response) => {
       if (!response.ok) {
-        throw new Error(`Agent resume stream failed: ${response.status}`);
+        throw await refusal(response, 'Agent resume stream failed');
       }
       const reader = response.body?.getReader();
       if (!reader) throw new Error('No readable stream');

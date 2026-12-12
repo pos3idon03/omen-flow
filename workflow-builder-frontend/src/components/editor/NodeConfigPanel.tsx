@@ -1,4 +1,6 @@
+import { useCanBuild } from '../../hooks/useRole';
 import { useFlowStore } from '../../stores/flowStore';
+import { useUIStore } from '../../stores/uiStore';
 import { NODE_TYPE_COLORS, NODE_TYPE_LABELS } from '../../types/node';
 import type { NodeResponse } from '../../types/node';
 import { TRIGGER_SERVICE_LABELS } from '../../utils/nodeDefaults';
@@ -12,6 +14,8 @@ interface NodeConfigPanelProps {
 }
 
 export default function NodeConfigPanel({ onEditNode }: NodeConfigPanelProps) {
+  const canBuild = useCanBuild();
+  const addToast = useUIStore((s) => s.addToast);
   const selectedNodeId = useFlowStore((s) => s.selectedNodeId);
   const getSelectedNode = useFlowStore((s) => s.getSelectedNode);
   const selectNode = useFlowStore((s) => s.selectNode);
@@ -42,6 +46,7 @@ export default function NodeConfigPanel({ onEditNode }: NodeConfigPanelProps) {
         </span>
         <button
           onClick={() => selectNode(null)}
+          aria-label="Close"
           className="text-spotify-lightgray hover:text-spotify-white"
         >
           <X size={16} />
@@ -111,16 +116,18 @@ export default function NodeConfigPanel({ onEditNode }: NodeConfigPanelProps) {
         <div className="flex gap-2 pt-2 border-t border-spotify-gray">
           {!NON_EDITABLE_TYPES.has(node.node_type) && (
             <Button size="sm" variant="secondary" onClick={() => onEditNode(node)}>
-              <Settings size={12} /> Edit
+              <Settings size={12} /> {canBuild ? 'Edit' : 'View'}
             </Button>
           )}
-          <Button
-            size="sm"
-            variant="danger"
-            onClick={() => removeNode(node.id)}
-          >
-            <Trash2 size={12} /> Delete
-          </Button>
+          {canBuild && (
+            <Button
+              size="sm"
+              variant="danger"
+              onClick={() => removeNode(node.id).catch((err: Error) => addToast(err.message, 'error'))}
+            >
+              <Trash2 size={12} /> Delete
+            </Button>
+          )}
         </div>
       </div>
     </div>
