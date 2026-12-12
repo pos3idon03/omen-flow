@@ -531,9 +531,9 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
                 for i, s in enumerate(full_plan)
             )
 
-            new_plan_version = (
-                current_plan_version + 1 if is_replan else max(current_plan_version, 1)
-            )
+            # Always a new version: the steps done under an older one, which the
+            # conversation's last request may have left, are not steps of this plan.
+            new_plan_version = current_plan_version + 1
             result: dict[str, Any] = {
                 "plan": full_plan,
                 "step_index": new_step_index,
