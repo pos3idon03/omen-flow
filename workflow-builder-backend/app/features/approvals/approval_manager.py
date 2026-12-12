@@ -46,7 +46,7 @@ class ApprovalAlreadyResolvedError(WorkflowBuilderError):
 class ApprovalNotQueuedError(WorkflowBuilderError):
     def __init__(self) -> None:
         super().__init__(
-            "Your answer could not be passed on to the workflow. Please try again.",
+            "Your answer could not be passed on. Please try again.",
             status_code=503,
         )
 
@@ -82,8 +82,9 @@ async def create_approval(
     interrupt_data: dict[str, Any],
     metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Create a new pending approval record when a workflow hits an approval interrupt.
+    """Create a new pending approval record when a workflow or an agent hits an approval interrupt.
 
+    ``workflow_id`` is the agent's id when ``metadata`` says so (see ``approval_resume.target_of``).
     ``interrupt_data`` names the pause. Its own open row is returned instead,
     with ``reused`` set: an answered one first, whose answer is still on its way
     to the run. The run's other pending rows are closed, because the run no

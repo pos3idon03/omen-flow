@@ -326,6 +326,7 @@ async def resume_chat_stream(
             thread_id=thread_id,
             decision=request.decision,
             feedback=request.feedback,
+            requester_user_id=ctx.user_id,
         )
         return StreamingResponse(
             stream,

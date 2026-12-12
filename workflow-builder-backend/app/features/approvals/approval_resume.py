@@ -1,4 +1,4 @@
-"""Passing an answered approval on to its workflow, exactly once.
+"""Passing an answered approval on to its workflow or standalone agent, exactly once.
 
 The answer is stored first and queued second. Two times in the approval's
 metadata say how far it got: ``resume_queued_at`` and ``resume_started_at``
@@ -12,7 +12,12 @@ from typing import Any
 
 from app.dal import approval_dal
 from app.features.queue import queue_manager
-from app.utils.errors import ApprovalOutOfDateError, BackpressureError
+from app.utils.errors import (
+    ApprovalOutOfDateError,
+    BackpressureError,
+    WorkflowBuilderError,
+    WorkflowCompilationError,
+)
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -24,6 +29,25 @@ REQUEUE_BATCH = 50
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def target_of(approval: dict[str, Any]) -> str:
+    """What waits for the answer: ``"agent"``, or ``"workflow"``, also for rows that do not say.
+
+    Its id is in ``workflow_id`` in both cases.
+    """
+    return (approval.get("metadata") or {}).get("target_type") or "workflow"
+
+
+def is_gone(exc: Exception) -> bool:
+    """Whether ``exc``, from loading an approval's target, will be the same next time.
+
+    Then it was deleted, or its settings cannot be read, and nobody should be
+    asked again. Anything else, such as a lost connection, may pass.
+    """
+    if isinstance(exc, WorkflowBuilderError) and exc.status_code == 404:
+        return True
+    return isinstance(exc, (WorkflowCompilationError, ValueError, TypeError, LookupError))
 
 
 def _human_input(approval: dict[str, Any]) -> str:
@@ -58,10 +82,11 @@ async def queue_resume(approval: dict[str, Any]) -> None:
         job_id=_job_id(approval),
         approval_id=str(approval["id"]),
         interrupt_id=approval["interrupt_data"]["interrupt_id"],
+        target_type=target_of(approval),
     )
     await mark_queued(approval)
     logger.info(
-        "Workflow resume enqueued after approval: approval=%s decision=%s",
+        "Resume enqueued after approval: approval=%s decision=%s",
         approval["id"], approval["status"],
     )
 

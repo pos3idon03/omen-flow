@@ -165,6 +165,7 @@ class WorkflowState(TypedDict):
     thread_id: NotRequired[str]
     run_id: NotRequired[str]
     workflow_id: NotRequired[str]
+    agent_id: NotRequired[str]  # set instead when a standalone agent runs in its own chat
     workflow_name: NotRequired[str]
     channel_id: NotRequired[str]
     channel_type: NotRequired[str]

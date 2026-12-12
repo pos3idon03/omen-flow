@@ -6,6 +6,7 @@ Started via:  python -m arq app.features.queue.worker.WorkerSettings
 import asyncio
 import logging
 import os
+from functools import partial
 from typing import Any, Coroutine
 
 from arq import Retry, func
@@ -250,7 +251,9 @@ async def run_scheduled_workflow(
         return {"status": "error", "detail": str(exc)}
 
 
-async def _record_cut_off(run_id: str, workflow_id: str, thread_id: str) -> str:
+async def _record_cut_off(
+    run_id: str, workflow_id: str, thread_id: str, target_type: str = "workflow",
+) -> str:
     """Tell the user that a worker shutdown cut the run off, unless it had told its end before."""
     from app.features.workflow import workflow_executor
     from app.features.workflow.run_event_stream import terminal_status
@@ -258,7 +261,7 @@ async def _record_cut_off(run_id: str, workflow_id: str, thread_id: str) -> str:
     if await terminal_status(run_id):
         return "already_finished"
     await workflow_executor.record_interrupted_resume(
-        run_id, workflow_id, thread_id, RESTARTED_MESSAGE,
+        run_id, workflow_id, thread_id, RESTARTED_MESSAGE, target_type,
     )
     return "restarted"
 
@@ -386,8 +389,12 @@ async def run_user_resume(
     user_id: str | None = None,
     approval_id: str | None = None,
     interrupt_id: str | None = None,
+    target_type: str = "workflow",
 ) -> dict[str, Any]:
     """Resume an interrupted workflow via the Redis Streams event bus.
+
+    With ``target_type`` "agent" it is the standalone agent with the id
+    ``workflow_id``, which only an approval resumes here.
 
     ``approval_id`` and ``interrupt_id`` name the approval this answers and the
     only pause it may answer. A retry (``job_try`` > 1, after a worker
@@ -397,9 +404,13 @@ async def run_user_resume(
     ``Retry``: the answer is not lost.
     """
     from app.features.approvals import approval_resume
-    from app.features.workflow import workflow_executor
+    from app.features.workflow import agent_tester, workflow_executor
     from app.features.workflow.run_event_stream import terminal_status
 
+    resume = (
+        partial(agent_tester.resume_agent_to_stream, agent_id=workflow_id) if target_type == "agent"
+        else partial(workflow_executor.resume_workflow_to_stream, workflow_id=workflow_id)
+    )
     try:
         run_again = ctx.get("job_try", 1) == 1 or bool(
             approval_id
@@ -410,15 +421,14 @@ async def run_user_resume(
         raise _resume_later(approval_id, exc) from None
     if not run_again:
         logger.warning("User resume retried, not run: run=%s thread=%s", run_id, thread_id)
-        status = await _record_cut_off(run_id, workflow_id, thread_id)
+        status = await _record_cut_off(run_id, workflow_id, thread_id, target_type)
         if approval_id:
             await workflow_executor.ask_reviewer_again(approval_id)
         return {"status": status}
 
     try:
-        result = await _within(_RUN_LIMIT, workflow_executor.resume_workflow_to_stream(
+        result = await _within(_RUN_LIMIT, resume(
             run_id=run_id,
-            workflow_id=workflow_id,
             thread_id=thread_id,
             human_input=human_input,
             attachments=attachments,
@@ -428,7 +438,7 @@ async def run_user_resume(
         ))
         if approval_id and result.get("status") in ("error", "terminated"):
             await workflow_executor.ask_reviewer_again(approval_id)
-        logger.info("User resume complete: run=%s workflow=%s thread=%s", run_id, workflow_id, thread_id)
+        logger.info("User resume complete: run=%s %s=%s thread=%s", run_id, target_type, workflow_id, thread_id)
         return result
     except ApprovalOutOfDateError as exc:
         return await _answer_out_of_date(run_id, approval_id, exc.message)

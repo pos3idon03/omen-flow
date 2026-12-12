@@ -1,8 +1,9 @@
 """Standalone agent tester: runs an agent from the standalone_agents table with persistent chat history.
 
-Supports tool guards (approval before execution) via a lightweight guard-checker
-node and LangGraph checkpointing.  The graph is: START → agent → guard_checker,
-with a conditional edge from guard_checker back to agent (on approval) or to END.
+A guarded tool pauses the agent as it does in a workflow, and a reviewer is asked
+in the same way: the approval has this agent as its target, and the worker goes on
+after the answer (``resume_agent_to_stream``). Only a pause that needs no reviewer
+is answered in the chat itself.
 """
 
 import asyncio
@@ -13,6 +14,7 @@ from datetime import UTC, datetime
 from typing import Any, AsyncIterator
 
 from langchain_core.messages import AIMessage, HumanMessage
+from langgraph.errors import UnknownInterruptError
 from langgraph.graph import END, START, StateGraph
 
 from app.dal import agent_dal, agent_chat_dal
@@ -24,18 +26,23 @@ from app.features.tracing.tracing_projects import (
 from app.features.observability import activity_manager
 from app.features.workflow import pause_gate, thread_lock
 from app.features.workflow.checkpoint_pool import get_async_postgres_saver
+from app.features.workflow.run_event_stream import KEEPALIVE_EVENT_TYPE, publish_event, set_run_ttl
 from app.features.workflow.workflow_executor import (
+    _ask,
+    _hold,
     _iter_with_heartbeat,
     _KEEPALIVE_SENTINEL,
-    _check_interrupt,
     _is_expected_interrupt_error,
+    _question_left,
     _refusals_as_events,
+    _typed_turn,
+    _until_stopped,
 )
 from app.features.workflow.memory_retriever import retrieve_relevant_memories
 from app.features.workflow.soul_rag import retrieve_soul_context
 from app.graph.nodes.agent_node import create_agent_node
 from app.graph.state import WorkflowState
-from app.utils.errors import WorkflowBuilderError
+from app.utils.errors import ApprovalOutOfDateError, WorkflowBuilderError
 from app.utils.image_upload import extract_and_upload_images
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
@@ -50,132 +57,24 @@ def _sse_event(data: dict[str, Any]) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Guard checker node & routing
-# ---------------------------------------------------------------------------
-
-
-def _guard_checker(state: WorkflowState) -> dict[str, Any]:
-    """Lightweight guard handler for standalone agent graphs.
-
-    Mirrors the supervisor's ``handle_pending_guard`` logic: reads
-    ``pending_guard_approval``, calls ``interrupt()`` for unapproved
-    guards, and processes the human decision on resume.
-    """
-    from langgraph.types import interrupt
-
-    pending = state.get("pending_guard_approval", [])
-    handled_ids = set(state.get("handled_guard_ids", []))
-    approved_names = set(state.get("approved_guard_tools", []))
-    unapproved = [
-        g for g in pending
-        if g.get("guard_id") not in handled_ids
-        and g.get("tool_name") not in approved_names
-    ]
-
-    if not unapproved:
-        return {"next_nodes": []}
-
-    guard = unapproved[0]
-    tool_name = guard.get("tool_name", "unknown")
-
-    logger.info(
-        "Guard checker handling approval for tool '%s' (agent '%s')",
-        tool_name,
-        guard.get("node"),
-    )
-
-    approval = interrupt(guard)
-    approval_str = str(approval).strip().lower()
-
-    guard_id = guard.get("guard_id", "")
-
-    if approval_str in ("approved", "yes", "true", "approve"):
-        logger.info("Guard approved for tool '%s'", tool_name)
-        return {
-            "approved_guard_tools": [tool_name],
-            "handled_guard_ids": [guard_id] if guard_id else [],
-            "next_nodes": ["agent"],
-            "actions": [f"guard_checker:guard_approved:{tool_name}"],
-            "messages": [
-                HumanMessage(
-                    content=(
-                        f"[Approval Granted] The action '{tool_name}' has been approved. "
-                        f"Please proceed and execute the '{tool_name}' tool call again "
-                        f"with the same arguments as before."
-                    )
-                )
-            ],
-        }
-
-    feedback_text = ""
-    raw = str(approval)
-    if ":" in raw:
-        feedback_text = raw.split(":", 1)[1].strip()
-
-    base_result: dict[str, Any] = {
-        "next_nodes": [],
-        "handled_guard_ids": [guard_id] if guard_id else [],
-    }
-
-    if feedback_text:
-        logger.info(
-            "Guard rejected with feedback for tool '%s': %s",
-            tool_name, feedback_text[:120],
-        )
-        return {
-            **base_result,
-            "actions": [f"guard_checker:guard_rejected_with_feedback:{tool_name}"],
-            "messages": [
-                AIMessage(
-                    content=(
-                        f"The action '{tool_name}' was not approved by the reviewer. "
-                        f"Reviewer feedback: {feedback_text}"
-                    ),
-                ),
-            ],
-        }
-
-    logger.info("Guard rejected for tool '%s': %s", tool_name, approval_str)
-    return {
-        **base_result,
-        "actions": [f"guard_checker:guard_rejected:{tool_name}"],
-        "messages": [
-            AIMessage(
-                content=f"The action '{tool_name}' was not approved by the reviewer.",
-            )
-        ],
-    }
-
-
-def _route_after_guard(state: WorkflowState) -> str:
-    """Route back to agent if a guard was just approved, otherwise end."""
-    next_nodes = state.get("next_nodes", [])
-    if "agent" in next_nodes:
-        return "agent"
-    return END
-
-
-# ---------------------------------------------------------------------------
 # Graph compilation helpers
 # ---------------------------------------------------------------------------
 
 
 async def _compile_agent_graph(agent_callable: Any) -> Any:
-    """Build and compile the agent graph with guard support and checkpointer."""
+    """Build and compile the agent graph with its checkpointer."""
     checkpointer = await get_async_postgres_saver()
 
     graph = StateGraph(WorkflowState)
     graph.add_node("agent", agent_callable)
-    graph.add_node("guard_checker", _guard_checker)
     graph.add_edge(START, "agent")
-    graph.add_edge("agent", "guard_checker")
-    graph.add_conditional_edges("guard_checker", _route_after_guard)
+    graph.add_edge("agent", END)
 
     compiled = graph.compile(checkpointer=checkpointer)
     if not checkpointer:
         logger.warning(
-            "Agent graph compiled without checkpointer. Tool guards require "
-            "CHECKPOINT_DB_URI to be set for interrupt/resume support."
+            "Agent graph compiled without checkpointer. Guarded tools are refused "
+            "until CHECKPOINT_DB_URI is set, because the agent cannot wait for a reviewer."
         )
     return compiled
 
@@ -345,6 +244,7 @@ def _build_initial_state(
     message: str,
     attachments: list[dict[str, Any]] | None = None,
     *,
+    agent_id: str,
     max_iterations: int = 10,
     requester_user_id: str | None = None,
     memory_context: str = "",
@@ -360,9 +260,7 @@ def _build_initial_state(
         "actions": [],
         "current_turn": 0,
         "next_nodes": [],
-        "pending_guard_approval": [],
-        "approved_guard_tools": [],
-        "handled_guard_ids": [],
+        "agent_id": agent_id,
         "requester_user_id": requester_user_id or "",
         "memory_context": memory_context,
         "soul_summary": soul_summary,
@@ -440,7 +338,7 @@ async def _extract_response_from_state(
 # ---------------------------------------------------------------------------
 
 
-async def _stream_graph_events(
+async def _agent_events(
     compiled: Any,
     query: Any,
     run_config: dict[str, Any],
@@ -450,13 +348,17 @@ async def _stream_graph_events(
     agent_name: str,
     thread_id: str,
     config: dict[str, Any],
+    requester_user_id: str | None = None,
+    user_message: str = "",
     source_override: str | None = None,
     workflow_name_override: str | None = None,
-) -> AsyncIterator[str]:
-    """Run the compiled graph and yield SSE events.
+) -> AsyncIterator[dict[str, Any]]:
+    """Run the compiled graph and yield its events for the app. Errors are raised.
 
-    Handles LLM streaming, tool calls, guard interrupts, error recovery,
-    and message persistence.  Used by both initial-run and resume paths.
+    Handles LLM streaming, tool calls, pauses and message persistence. Used by
+    the chat and by the worker, for first runs and for resumes. The last event
+    is ``done``, or ``guard_pending`` and ``interrupt`` when the agent waits:
+    one app knows the first and another the second.
 
     Deduplication: tracks already-emitted text hashes so the same content
     is never sent as both ``thinking`` and ``chunk``.
@@ -484,7 +386,7 @@ async def _stream_graph_events(
                 held.steps(compiled.astream_events(query, config=run_config, version="v2")),
             ):
                 if event is _KEEPALIVE_SENTINEL:
-                    yield ": keepalive\n\n"
+                    yield {"type": KEEPALIVE_EVENT_TYPE}
                     continue
 
                 kind = event.get("event", "")
@@ -503,11 +405,11 @@ async def _stream_graph_events(
                             )
                         if text and not _dedup_text(text):
                             if has_tools:
-                                yield _sse_event({"type": "thinking", "content": text})
+                                yield {"type": "thinking", "content": text}
                             else:
                                 last_text_only_output = output
                                 full_response_parts.append(text)
-                                yield _sse_event({"type": "chunk", "content": text})
+                                yield {"type": "chunk", "content": text}
 
                 elif kind == "on_chain_end":
                     chain_name = event.get("name", "")
@@ -520,50 +422,34 @@ async def _stream_graph_events(
                             if isinstance(event.get("data", {}).get("output"), dict) else "non-dict",
                         )
 
-                elif kind == "on_chain_end" and event.get("name") == "guard_checker":
-                    output = event.get("data", {}).get("output", {})
-                    if isinstance(output, dict):
-                        for msg in output.get("messages", []):
-                            if isinstance(msg, AIMessage) and msg.content:
-                                text = extract_text_content(msg.content)
-                                if text and not _dedup_text(text):
-                                    full_response_parts.append(text)
-                                    yield _sse_event({"type": "chunk", "content": text})
-
                 elif kind == "on_tool_start":
                     tool_name = event.get("name", "")
                     if tool_name:
                         tool_names.append(tool_name)
-                        yield _sse_event({"type": "tool_call", "name": tool_name})
+                        yield {"type": "tool_call", "name": tool_name}
 
                 elif kind == "on_tool_end":
                     tool_name = event.get("name", "")
                     if tool_name:
-                        yield _sse_event({"type": "tool_result", "name": tool_name})
+                        yield {"type": "tool_result", "name": tool_name}
 
-    except asyncio.CancelledError:
-        logger.info("Agent stream cancelled: agent_id=%s", agent_id)
-        yield _sse_event({"type": "terminated", "message": "Client disconnected"})
-        raise  # or a plan would go on with its next step
     except Exception as exc:
-        if _is_expected_interrupt_error(exc):
-            logger.info("Agent graph interrupted (guard pending): agent_id=%s", agent_id)
-        else:
-            logger.error("Standalone agent execution failed: %s", exc, exc_info=True)
-            yield _sse_event({"type": "error", "message": str(exc)})
-            return
+        if isinstance(exc, UnknownInterruptError) or not _is_expected_interrupt_error(exc):
+            raise
+        logger.info("Agent graph interrupted (guard pending): agent_id=%s", agent_id)
 
-    interrupt_data = None
+    question = None
     if getattr(compiled, "checkpointer", None) is not None:
-        interrupt_data = await _check_interrupt(compiled, run_config)
+        question = await held.finish(lambda: _ask(
+            compiled, run_config, thread_id, agent_id,
+            requested_by=requester_user_id, workflow_name=agent_name, user_message=user_message,
+            target_type="agent",
+        ))
 
-    if interrupt_data:
+    if question:
         await held.release()
-        yield _sse_event({
-            "type": "guard_pending",
-            "thread_id": thread_id,
-            **interrupt_data,
-        })
+        for event in _question_events(question, agent_id, thread_id):
+            yield event
         return
 
     authoritative_output = last_text_only_output or last_llm_output
@@ -595,7 +481,7 @@ async def _stream_graph_events(
 
     final_text = final_text or "No response generated"
     await held.release()
-    yield _sse_event({"type": "done", "response": final_text})
+    yield {"type": "done", "response": final_text}
 
     try:
         await agent_chat_dal.save_message(
@@ -620,6 +506,32 @@ async def _stream_graph_events(
         )
     except Exception as exc:
         logger.warning("Failed to log agent test activity: %s", exc)
+
+
+def _question_events(question: dict[str, Any], agent_id: str, thread_id: str) -> list[dict[str, Any]]:
+    return [
+        {"type": kind, "thread_id": thread_id, "agent_id": agent_id, **question}
+        for kind in ("guard_pending", "interrupt")
+    ]
+
+
+async def _stream_graph_events(
+    compiled: Any, query: Any, run_config: dict[str, Any], project_name: str, *, agent_id: str, **options: Any,
+) -> AsyncIterator[str]:
+    """``_agent_events`` as SSE text for the chat, where an error is an event too."""
+    try:
+        async with aclosing(_agent_events(
+            compiled, query, run_config, project_name, agent_id=agent_id, **options,
+        )) as events:
+            async for event in events:
+                yield ": keepalive\n\n" if event["type"] == KEEPALIVE_EVENT_TYPE else _sse_event(event)
+    except asyncio.CancelledError:
+        logger.info("Agent stream cancelled: agent_id=%s", agent_id)
+        yield _sse_event({"type": "terminated", "message": "Client disconnected"})
+        raise  # or a plan would go on with its next step
+    except Exception as exc:
+        logger.error("Standalone agent execution failed: %s", exc, exc_info=True)
+        yield _sse_event({"type": "error", "message": str(exc)})
 
 
 # ---------------------------------------------------------------------------
@@ -731,8 +643,7 @@ async def run_standalone_agent_stream(
     thread_id = thread_id or f"ag-{agent_id[:8]}-{uuid.uuid4().hex[:8]}"
 
     async def events() -> AsyncIterator[str]:
-        await pause_gate.ensure_typed_allowed(thread_id)
-        async with thread_lock.hold(thread_id):
+        async with _typed_turn(thread_id):
             async with aclosing(_run_agent_stream(
                 agent_row, agent_id, message, thread_id, attachments, requester_user_id,
                 project_name_override, timeout_seconds, source_override, workflow_name_override,
@@ -818,6 +729,7 @@ async def _run_agent_stream(
             [],
             message,
             attachments,
+            agent_id=agent_id,
             max_iterations=max_iterations,
             requester_user_id=requester_user_id,
             memory_context=memory_context,
@@ -834,6 +746,7 @@ async def _run_agent_stream(
             history,
             message,
             attachments,
+            agent_id=agent_id,
             max_iterations=max_iterations,
             requester_user_id=requester_user_id,
             memory_context=memory_context,
@@ -857,6 +770,8 @@ async def _run_agent_stream(
         agent_name=agent_name,
         thread_id=thread_id,
         config=config,
+        requester_user_id=requester_user_id,
+        user_message=message,
         source_override=source_override,
         workflow_name_override=workflow_name_override,
     )
@@ -888,11 +803,12 @@ async def resume_standalone_agent_stream(
     thread_id: str,
     decision: str,
     feedback: str | None = None,
+    requester_user_id: str | None = None,
 ) -> AsyncIterator[str]:
-    """Resume a standalone agent after a guard interrupt.
+    """Answer, in the chat, a question of a standalone agent that needs no reviewer.
 
-    Rebuilds the same graph, loads the checkpoint for *thread_id*, and
-    resumes with the human's approval/rejection decision.
+    Rebuilds the same graph, loads the checkpoint for *thread_id*, and resumes
+    with the decision. A reviewer's answer comes through ``resume_agent_to_stream``.
     """
     agent_row = await agent_dal.get_agent(agent_id)
     if not agent_row:
@@ -901,10 +817,9 @@ async def resume_standalone_agent_stream(
         )
 
     async def events() -> AsyncIterator[str]:
-        await pause_gate.ensure_typed_allowed(thread_id)
-        async with thread_lock.hold(thread_id):
+        async with _typed_turn(thread_id):
             async with aclosing(
-                _resume_agent_stream(agent_row, agent_id, thread_id, decision, feedback),
+                _resume_agent_stream(agent_row, agent_id, thread_id, decision, feedback, requester_user_id),
             ) as run:
                 async for event in run:
                     yield event
@@ -920,6 +835,7 @@ async def _resume_agent_stream(
     thread_id: str,
     decision: str,
     feedback: str | None,
+    requester_user_id: str | None,
 ) -> AsyncIterator[str]:
     config = agent_row.get("config", {}) or {}
     agent_name = agent_row.get("name", "standalone_agent")
@@ -962,8 +878,97 @@ async def _resume_agent_stream(
         agent_name=agent_name,
         thread_id=thread_id,
         config=config,
+        requester_user_id=requester_user_id,
+        user_message=human_input,
     ):
         yield chunk
+
+
+async def resume_agent_to_stream(
+    run_id: str,
+    agent_id: str,
+    thread_id: str,
+    human_input: str,
+    attachments: list[dict[str, Any]] | None,
+    requester_user_id: str | None,
+    approval_id: str,
+    interrupt_id: str,
+) -> dict[str, Any]:
+    """Pass a reviewer's answer on to an agent and publish the rest of its run to a Redis Stream.
+
+    ``resume_workflow_to_stream`` for agents: the answer is for the pause
+    ``interrupt_id`` only, and ``ApprovalOutOfDateError`` is raised, with nothing
+    run, when that has ended or the agent is gone. An approval has no ``attachments``.
+    """
+    async def run() -> dict[str, Any]:
+        async with _hold(thread_id):
+            return await _resume_agent_to_stream(
+                run_id, agent_id, thread_id, human_input, requester_user_id, approval_id, interrupt_id,
+            )
+
+    return await _until_stopped(run_id, thread_id, run())
+
+
+async def _resume_agent_to_stream(
+    run_id: str,
+    agent_id: str,
+    thread_id: str,
+    human_input: str,
+    requester_user_id: str | None,
+    approval_id: str,
+    interrupt_id: str,
+) -> dict[str, Any]:
+    from app.features.approvals import approval_resume
+
+    agent_row = await agent_dal.get_agent(agent_id)
+    if not agent_row:
+        logger.warning("Agent of an approval was deleted: agent=%s approval=%s", agent_id, approval_id)
+        raise ApprovalOutOfDateError()
+    agent_name = agent_row.get("name", "standalone_agent")
+    config = {**(agent_row.get("config") or {}), "node_name": agent_name}
+    try:
+        compiled = await _compile_agent_graph(await create_agent_node(config))
+    except Exception as exc:
+        if not approval_resume.is_gone(exc):
+            raise
+        logger.error("Agent of an approval not loaded: agent=%s error=%s", agent_id, type(exc).__name__)
+        raise ApprovalOutOfDateError() from None
+
+    run_config = _build_agent_run_config(thread_id, config.get("max_iterations", 10))
+    answer = await pause_gate.approval_answer(compiled, run_config, interrupt_id, human_input)
+    await approval_resume.mark_started(approval_id)
+    held = thread_lock.current(thread_id)
+    last: dict[str, Any] = {}
+    try:
+        async with aclosing(_agent_events(
+            compiled, answer.query, run_config, get_agent_testing_project_name(agent_name, agent_id),
+            agent_id=agent_id, agent_name=agent_name, thread_id=thread_id, config=config,
+            requester_user_id=requester_user_id, user_message=human_input,
+        )) as events:
+            await publish_event(run_id, {"type": "thread_id", "thread_id": thread_id})
+            async for event in events:
+                if event["type"] != KEEPALIVE_EVENT_TYPE:
+                    last = event
+                    await publish_event(run_id, event)
+    except asyncio.CancelledError:
+        question = await held.finish(lambda: _question_left(compiled, run_config, thread_id))
+        if question and last.get("type") not in ("interrupt", "done"):
+            await held.release()
+            for event in _question_events(question, agent_id, thread_id):
+                await publish_event(run_id, event)
+        raise
+    except UnknownInterruptError:
+        await approval_resume.unmark_started(approval_id)
+        raise ApprovalOutOfDateError() from None
+    except Exception as exc:
+        logger.error("Agent resume failed: agent=%s thread=%s", agent_id, thread_id, exc_info=True)
+        await held.release()
+        await publish_event(run_id, {"type": "error", "message": str(exc)})
+        await set_run_ttl(run_id)
+        return {"status": "error", "thread_id": thread_id, "error": str(exc)}
+    if last["type"] == "done":
+        return {"status": "completed", "thread_id": thread_id, "response": last["response"]}
+    return {**last, "status": "interrupted"}
 
 
 # ---------------------------------------------------------------------------

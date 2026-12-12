@@ -115,8 +115,9 @@ async def enqueue_user_resume(
     job_id: str | None = None,
     approval_id: str | None = None,
     interrupt_id: str | None = None,
+    target_type: str = "workflow",
 ) -> dict[str, Any]:
-    """Enqueue a user-initiated workflow resume.
+    """Enqueue a user-initiated resume of a workflow, or of the agent with the id ``workflow_id``.
 
     ``job_id`` makes queueing idempotent: an id that already exists counts as queued.
     ``interrupt_id`` is the only pause the job may answer, for ``approval_id``.
@@ -135,6 +136,8 @@ async def enqueue_user_resume(
 
     pool = redis_manager.arq_pool
     answered = {"approval_id": approval_id, "interrupt_id": interrupt_id} if approval_id else {}
+    if target_type != "workflow":
+        answered["target_type"] = target_type
     try:
         job = await pool.enqueue_job(
             "run_user_resume",

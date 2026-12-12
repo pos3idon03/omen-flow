@@ -17,7 +17,7 @@ _VALUE_SEPARATOR = "|"
 
 MAX_SECTION_LENGTH = 3000  # Slack refuses the whole message above this
 SHORTENED_NOTE = "\n… (shortened; the app shows more)"
-_DEFAULT_PROMPT = "A workflow needs your approval."
+_DEFAULT_PROMPT = "Someone needs your approval."
 _FENCE = "```"
 
 
@@ -87,7 +87,7 @@ def _button(label: str, style: str, action_id: str, approval_id: str) -> dict[st
 def _build_blocks(prompt: str, content: str | None, approval_id: str) -> list[dict[str, Any]]:
     """``prompt`` is already escaped and shortened; ``content`` is raw."""
     blocks: list[dict[str, Any]] = [
-        {"type": "header", "text": {"type": "plain_text", "text": "Workflow Approval Required"}},
+        {"type": "header", "text": {"type": "plain_text", "text": "Approval Required"}},
         _section(prompt),
     ]
     if content and content.strip():

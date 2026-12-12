@@ -11,17 +11,10 @@ from app.features.evaluation.task_judge import TaskValidationResult
 from app.features.workflow import workflow_compiler, workflow_executor
 from app.graph.nodes import evaluator_node, sequential_evaluator_node
 
-from tests.features.approvals.agent_kit import Team, agent_config, asks, call, one_agent
+from tests.features.approvals.agent_kit import agent_config, asks, call, one_agent
 from tests.features.approvals.test_stop_and_shutdown import Gate, ended, reached
 
 SEND = ("send_mail", {"to": "a@example.com"})
-
-
-@pytest.fixture
-def team(monkeypatch):
-    team = Team()
-    team.install(monkeypatch)
-    return team
 
 
 @pytest.fixture
@@ -46,22 +39,6 @@ async def flow(team, run, monkeypatch):
     await compile()
     run.compile = compile
     return run
-
-
-@pytest.fixture
-def rows(fake_db):
-    return lambda status=None: [r for r in fake_db.rows("approvals") if status in (None, r["status"])]
-
-
-@pytest.fixture
-def answer(rows, work):
-    """Answer the only waiting approval in the app, and let the worker go on."""
-    async def give(decision="approved", feedback=None):
-        [row] = rows("pending")
-        await resolve_approval(row["id"], decision, "00000000-0000-0000-0000-000000000001", feedback)
-        return (await work())[0], row
-
-    return give
 
 
 async def last_words(run) -> str:

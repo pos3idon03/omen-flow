@@ -5,12 +5,14 @@ from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 
+from app.features.approvals.approval_manager import resolve_approval
 from app.features.queue import worker
 from app.features.workflow import checkpoint_pool, pause_gate, workflow_executor
 from app.graph.nodes.agent_node.reviewed_calls import answer_call
 from app.graph.nodes.agent_node.tool_execution import build_guard_data
 from app.graph.nodes.supervisor_node.guards import request_gate_approval
 from app.graph.state import WorkflowState
+from tests.features.approvals.agent_kit import Team
 
 IN_SLACK = {"notification_channel": "slack", "slack_bot_id": "chan-sl-1", "slack_channel_id": "C1"}
 
@@ -126,6 +128,7 @@ class Run:
 @pytest.fixture
 def run(monkeypatch, fake_db, slack_channel, slack, fake_redis):
     run = Run()
+    fake_db.seed("workflows", {"id": "wf-1", "name": "Mailer"})
 
     async def get_compiled(workflow_id):
         return run.compiled, {"id": workflow_id, "name": "Mailer", "nodes": []}
@@ -157,3 +160,26 @@ def work(fake_redis):
         return [await worker.run_user_resume({"job_try": job_try}, *j.args, **j.kwargs) for j in jobs]
 
     return go
+
+
+@pytest.fixture
+def team(monkeypatch):
+    team = Team()
+    team.install(monkeypatch)
+    return team
+
+
+@pytest.fixture
+def rows(fake_db):
+    return lambda status=None: [r for r in fake_db.rows("approvals") if status in (None, r["status"])]
+
+
+@pytest.fixture
+def answer(rows, work):
+    """Answer the only waiting approval in the app, and let the worker go on."""
+    async def give(decision="approved", feedback=None):
+        [row] = rows("pending")
+        await resolve_approval(row["id"], decision, "00000000-0000-0000-0000-000000000001", feedback)
+        return (await work())[0], row
+
+    return give

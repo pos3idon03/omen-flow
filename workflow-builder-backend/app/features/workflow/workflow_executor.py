@@ -11,7 +11,7 @@ from typing import Any, AsyncContextManager, AsyncIterator, Coroutine
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.errors import GraphRecursionError, UnknownInterruptError
 
-from app.dal import approval_dal, workflow_dal
+from app.dal import agent_dal, approval_dal, workflow_dal
 from app.features.observability import activity_manager
 from app.features.tracing.tracing_integration import flush_traces
 from app.features.tracing.tracing_projects import get_workflow_project_name, project_scope
@@ -1783,16 +1783,23 @@ async def _check_interrupt(compiled: Any, config: dict[str, Any]) -> dict[str, A
 
 async def _ask(
     compiled: Any, config: dict[str, Any], thread_id: str, workflow_id: str,
-    *, requested_by: str | None, workflow_name: str, user_message: str,
+    *, requested_by: str | None, workflow_name: str, user_message: str, target_type: str = "workflow",
 ) -> dict[str, Any] | None:
-    """The question a run ended with, with its approval stored. None when it asks nothing."""
+    """The question a run ended with, with its approval stored. None when it asks nothing.
+
+    ``resume_run_id`` is the run on whose stream it goes on after the answer.
+    """
+    from app.features.approvals import approval_resume
+
     interrupt = await _check_interrupt(compiled, config)
-    if interrupt:
-        await _dispatch_approval(
-            interrupt, thread_id, workflow_id,
-            requested_by=requested_by, workflow_name=workflow_name, user_message=user_message,
-        )
-    return interrupt
+    if not interrupt:
+        return None
+    approval = await _dispatch_approval(
+        interrupt, thread_id, workflow_id,
+        requested_by=requested_by, workflow_name=workflow_name, user_message=user_message,
+        target_type=target_type,
+    )
+    return {**interrupt, "resume_run_id": approval_resume.run_id_of(approval)} if approval else interrupt
 
 
 async def _question_left(
@@ -1822,8 +1829,11 @@ async def _dispatch_approval(
     workflow_name: str,
     user_message: str,
     user_attachments: list[dict[str, Any]] | None = None,
-) -> None:
+    target_type: str = "workflow",
+) -> dict[str, Any] | None:
     """Record a pause that needs an approval, then ask in Slack if the node says so.
+
+    ``workflow_id`` is the id of the ``target_type``, "workflow" or "agent".
 
     The approval always waits in the app, so a Slack message that cannot be
     sent loses nothing. Questions for the sender ("chat") are not approvals.
@@ -1839,11 +1849,11 @@ async def _dispatch_approval(
 
     channel = pause_gate.channel_of(interrupt)
     if channel not in pause_gate.REVIEWER_CHANNELS:
-        return
+        return None
     if not interrupt.get("interrupt_id"):
         # The run stopped early without asking anything: there is nothing to approve.
         logger.warning("No approval for a run that asks nothing: thread=%s", thread_id)
-        return
+        return None
 
     node_name = interrupt.get("interrupt_node", "")
     prompt = interrupt.get("interrupt_prompt", "")
@@ -1867,7 +1877,7 @@ async def _dispatch_approval(
         prompt = f"{PARTLY_DONE_WARNING}\n\n{prompt}"
         description = f"{PARTLY_DONE_WARNING}\n\n{description}"
 
-    metadata = dict(interrupt.get("approval_metadata") or {})
+    metadata = {**(interrupt.get("approval_metadata") or {}), "target_type": target_type}
     if user_message or user_attachments:
         metadata["original_input"] = {
             "query": user_message,
@@ -1892,10 +1902,10 @@ async def _dispatch_approval(
             "Approval not created: workflow=%s thread=%s error=%s",
             workflow_id, thread_id, type(exc).__name__,
         )
-        return
+        return None
 
     if channel != "slack" or approval.get("reused"):
-        return
+        return approval
     try:
         await send_approval_message(
             approval_id=approval["id"],
@@ -1908,6 +1918,15 @@ async def _dispatch_approval(
         logger.error(
             "Slack approval not sent: approval=%s error=%s", approval["id"], type(exc).__name__,
         )
+    return approval
+
+
+async def _target_exists(target_type: str, target_id: str) -> bool:
+    """Whether the workflow or agent of an approval is still there. Nobody is asked about one that is not."""
+    row = await (agent_dal.get_agent(target_id) if target_type == "agent" else workflow_dal.get_workflow(target_id))
+    if not row:
+        logger.warning("Reviewer not asked, the target was deleted: type=%s id=%s", target_type, target_id)
+    return bool(row)
 
 
 # ---------------------------------------------------------------------------
@@ -2067,7 +2086,13 @@ async def _resume_workflow_to_stream(
     from app.features.approvals import approval_resume
     from app.features.workflow.run_event_stream import publish_event
 
-    compiled, manifest = await _get_or_compile(workflow_id)
+    try:
+        compiled, manifest = await _get_or_compile(workflow_id)
+    except Exception as exc:
+        if not approval_id or not approval_resume.is_gone(exc):
+            raise
+        logger.error("Workflow of an approval not loaded: workflow=%s error=%s", workflow_id, type(exc).__name__)
+        raise ApprovalOutOfDateError() from None
     config = _build_run_config(thread_id, manifest, workflow_id)
     started_at = datetime.now(UTC)
 
@@ -2127,6 +2152,9 @@ async def _ask_again(approval: dict[str, Any]) -> None:
     pause = await pause_gate.find_waiting_pause(approval["thread_id"], approval["interrupt_data"])
     if pause is None or pause.answered:
         return
+    target_type = approval_resume.target_of(approval)
+    if not await _target_exists(target_type, approval["workflow_id"]):
+        return
     # The new answer counts, so the old one must not be queued again some day.
     await approval_resume.give_up(approval)
     metadata = approval.get("metadata") or {}
@@ -2141,6 +2169,7 @@ async def _ask_again(approval: dict[str, Any]) -> None:
         workflow_name=approval.get("workflow_name") or "",
         user_message=original.get("query") or "",
         user_attachments=original.get("attachments"),
+        target_type=target_type,
     )
 
 
@@ -2164,11 +2193,15 @@ async def _ensure_reviewer_asked(thread_id: str) -> None:
     from app.features.approvals import approval_resume
 
     paused = await pause_gate.reviewer_question(thread_id)
-    if paused is None or not paused.state.get("workflow_id"):
-        return  # nothing is asked, or it is an agent's own chat, which has no approvals
+    if paused is None:
+        return
     state = paused.state
+    target_type = "agent" if state.get("agent_id") else "workflow"
+    target_id = state.get("agent_id") or state.get("workflow_id")
+    if not target_id:
+        return  # an agent's chat from before these had approvals
     shown = [
-        row for row in await approval_dal.list_for_thread(state["workflow_id"], thread_id)
+        row for row in await approval_dal.list_for_thread(target_id, thread_id)
         if any(pause_gate.shows(row.get("interrupt_data") or {}, pause) for pause in paused.pauses)
     ]
     if any(approval_resume.is_open(row) for row in shown):
@@ -2177,31 +2210,37 @@ async def _ensure_reviewer_asked(thread_id: str) -> None:
     if shown:
         await _ask_again(shown[-1])
         return
+    if not await _target_exists(target_type, target_id):
+        return
     request = next((m for m in reversed(state.get("messages") or []) if isinstance(m, HumanMessage)), None)
+    question = _describe_pause(paused.pauses[0].id, paused.pauses[0].value)
     await _dispatch_approval(
-        _describe_pause(paused.pauses[0].id, paused.pauses[0].value), thread_id, state["workflow_id"],
+        question, thread_id, target_id,
         requested_by=state.get("requester_user_id") or None,
-        workflow_name=state.get("workflow_name") or "",
+        workflow_name=state.get("workflow_name") or question.get("agent_name") or "",
         user_message=extract_text_content(request.content) if request else "",
+        target_type=target_type,
     )
 
 
 async def record_interrupted_resume(
-    run_id: str, workflow_id: str, thread_id: str, message: str,
+    run_id: str, workflow_id: str, thread_id: str, message: str, target_type: str = "workflow",
 ) -> None:
     """Record a run or resume that a worker shutdown cut off, as a failed one is recorded."""
     from app.features.workflow.run_event_stream import publish_event
 
+    is_agent = target_type == "agent"
     workflow_name = ""
-    try:
-        workflow_name = (await workflow_dal.get_workflow(workflow_id) or {}).get("name", "")
-    except Exception as exc:
-        logger.warning("Workflow name not read: workflow=%s error=%s", workflow_id, type(exc).__name__)
+    if not is_agent:
+        try:
+            workflow_name = (await workflow_dal.get_workflow(workflow_id) or {}).get("name", "")
+        except Exception as exc:
+            logger.warning("Workflow name not read: workflow=%s error=%s", workflow_id, type(exc).__name__)
     await activity_manager.log_event(
-        workflow_id=workflow_id,
+        workflow_id=None if is_agent else workflow_id,
         workflow_name=workflow_name,
         thread_id=thread_id,
-        source="workflow",
+        source="agent_testing" if is_agent else "workflow",
         event_type="workflow_error",
         finished_at=datetime.now(UTC),
     )
