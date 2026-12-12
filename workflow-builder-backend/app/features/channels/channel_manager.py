@@ -136,6 +136,13 @@ async def update_channel(
                 # A whole new bot: the next activation records who it is.
                 merged = {k: v for k, v in merged.items() if k not in SERVER_FIELDS}
             update_data["config"] = merged
+            if stored["channel_type"] == "telegram" and _has_new_secret("telegram", data["config"]):
+                new_token = get_secret({"config": merged}, "bot_token")
+                if not _same_telegram_bot(get_secret(stored, "bot_token"), new_token):
+                    # A different bot, or an unknown one: its old webhook may still
+                    # point here, so the old key must not carry over.
+                    update_data["event_key"] = None
+                    update_data["watch_resource"] = None
     if "name" in data and data["name"] is not None:
         update_data["name"] = data["name"]
     if "llm_config_id" in data:
@@ -300,7 +307,7 @@ async def _undo_registration(
     if candidate["channel_type"] != "telegram":
         return
     new_token = get_secret(candidate, "bot_token")
-    if before and _same_telegram_bot(get_secret(before, "bot_token"), new_token) and before.get("event_key"):
+    if before and _same_telegram_bot(get_secret(before, "bot_token"), new_token) and before.get("event_key"):  # same bot, same key
         return
     try:
         await _telegram_call(new_token, "deleteWebhook")
@@ -338,11 +345,13 @@ async def _register_watch(
         token = get_secret(channel, "bot_token")
         old_token = get_secret(previous, "bot_token") if previous else ""
         same_bot = _same_telegram_bot(old_token, token)
+        has_key = bool((previous or {}).get("event_key"))
         return await _register_telegram_webhook(
             channel["id"], token,
             # The same bot keeps its key, so overlapping activations agree on it.
             event_key=(previous or {}).get("event_key") if same_bot else None,
-            new_bot=not same_bot,
+            # Without a stored key, nothing says this bot's webhook is ours yet.
+            new_bot=not (same_bot and has_key),
         )
     if channel_type == "slack":
         return _register_slack(channel)

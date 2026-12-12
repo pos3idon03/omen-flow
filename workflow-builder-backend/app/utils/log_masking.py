@@ -17,8 +17,15 @@ _SLACK_ROUTES = ("events", "interactivity")
 
 
 def _plain(text: str) -> str:
-    """``text`` with control characters written as %XX, so it fits on one log line."""
-    return "".join(f"%{ord(c):02X}" if ord(c) < 32 or ord(c) == 127 else c for c in text)
+    """``text`` with everything outside printable ASCII written as %XX (UTF-8 bytes).
+
+    That includes C0 and C1 controls (\x85, \x9b) and line separators, so the
+    result fits on one log line.
+    """
+    return "".join(
+        c if " " <= c <= "~" else "".join(f"%{b:02X}" for b in c.encode("utf-8", "replace"))
+        for c in text
+    )
 
 
 def _safe_query(query: str) -> str:

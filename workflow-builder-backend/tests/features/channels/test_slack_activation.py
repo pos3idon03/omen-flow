@@ -995,3 +995,135 @@ async def test_slack_outage_codes_are_not_blamed_on_the_token(client, fake_db, s
     resp = await connect(client, "slack", bot_token="xoxb-1", signing_secret="sig")
     assert resp.status_code == 400
     assert "try again" in resp.json()["detail"] and "rejected" not in resp.json()["detail"]
+
+
+# -- third review: a changed Telegram bot never inherits the old key ---------------
+
+def _tg_update(text="hi"):
+    return {"update_id": 1, "message": {
+        "message_id": 7, "from": {"id": 42, "is_bot": False, "username": "a"},
+        "chat": {"id": 1001}, "text": text,
+    }}
+
+
+def _fail_delete_webhook(api):
+    def on_call(token, method):
+        if method == "deleteWebhook":
+            raise httpx.ConnectError("down")
+
+    api.on_call = on_call
+
+
+async def _shared_telegram(client, token="1:old"):
+    cid = (await client.post("/channels", json={
+        "channel_type": "telegram", "name": "t", "config": {"bot_token": token},
+    })).json()["id"]
+    assert (await client.post(f"/channels/{cid}/activate")).status_code == 200
+    return cid
+
+
+async def test_another_bot_put_on_an_inactive_channel_cannot_inherit_the_old_key(
+    client, fake_db, telegram_api, fake_redis,
+):
+    cid = await _shared_telegram(client, "1:old")
+    old_key = rows(fake_db)[0]["event_key"]
+    _fail_delete_webhook(telegram_api)  # bot A's webhook survives the deactivation
+    assert (await client.post(f"/channels/{cid}/deactivate")).status_code == 200
+    telegram_api.on_call = None
+
+    assert (await client.put(f"/channels/{cid}", json={"config": {"bot_token": "2:new"}})).status_code == 200
+    assert (await client.post(f"/channels/{cid}/activate")).status_code == 200
+    new_key = rows(fake_db)[0]["event_key"]
+    assert new_key and new_key != old_key
+
+    refused = await client.post(f"/webhooks/telegram/{old_key}", json=_tg_update())
+    assert refused.json()["status"] == "ignored" and fake_redis.jobs == []
+    accepted = await client.post(f"/webhooks/telegram/{new_key}", json=_tg_update())
+    assert accepted.json()["status"] != "ignored" and len(fake_redis.jobs) == 1
+
+
+async def test_the_key_is_cleared_by_the_put_itself(client, fake_db, telegram_api):
+    cid = await _shared_telegram(client, "1:old")
+    await client.post(f"/channels/{cid}/deactivate")
+    await client.put(f"/channels/{cid}", json={"config": {"bot_token": "2:new"}})
+    assert rows(fake_db)[0]["event_key"] is None and rows(fake_db)[0]["watch_resource"] is None
+
+
+async def test_a_rotated_token_of_the_same_bot_keeps_the_key_on_an_inactive_put(client, fake_db, telegram_api):
+    cid = await _shared_telegram(client, "1:old")
+    key = rows(fake_db)[0]["event_key"]
+    await client.post(f"/channels/{cid}/deactivate")
+    await client.put(f"/channels/{cid}", json={"name": "n", "config": {"bot_token": "1:rotated"}})
+    assert rows(fake_db)[0]["event_key"] == key
+    await client.post(f"/channels/{cid}/activate")
+    assert rows(fake_db)[0]["event_key"] == key
+
+
+async def test_an_unreadable_stored_token_clears_the_key_on_an_inactive_put(client, fake_db, telegram_api):
+    cid = "33333333-3333-4333-8333-333333333333"
+    fake_db.seed("trigger_channels", {
+        "id": cid, "channel_type": "telegram", "name": "T", "user_id": None,
+        "config": {"bot_token": "garbage"}, "is_active": False, "event_key": "oldkey", "watch_resource": "oldkey",
+    })
+    await client.put(f"/channels/{cid}", json={"config": {"bot_token": "1:new"}})
+    assert rows(fake_db)[0]["event_key"] is None
+
+
+async def test_a_put_without_a_new_token_keeps_the_key(client, fake_db, telegram_api):
+    cid = await _shared_telegram(client, "1:old")
+    key = rows(fake_db)[0]["event_key"]
+    await client.post(f"/channels/{cid}/deactivate")
+    await client.put(f"/channels/{cid}", json={"name": "renamed", "config": {"bot_token": " "}})
+    assert rows(fake_db)[0]["event_key"] == key
+
+
+async def test_activating_an_inactive_row_with_another_bots_token_gets_a_new_key(
+    client, fake_db, telegram_api, fake_redis,
+):
+    await connect(client, "telegram", bot_token="1:old")
+    old_key = personal(fake_db, "telegram")["event_key"]
+    _fail_delete_webhook(telegram_api)
+    await client.post("/user-triggers/telegram/deactivate")
+    telegram_api.on_call = None
+    assert (await connect(client, "telegram", bot_token="2:new")).status_code == 200
+    new_key = personal(fake_db, "telegram")["event_key"]
+    assert new_key != old_key
+    assert (await client.post(f"/webhooks/telegram/{old_key}", json=_tg_update())).json()["status"] == "ignored"
+    assert fake_redis.jobs == []
+
+
+async def test_same_bot_without_a_stored_key_is_cleaned_up_after_an_unknown_outcome(client, fake_db, telegram_api):
+    fake_db.seed("trigger_channels", {
+        "id": "c-1", "channel_type": "telegram", "name": "T", "user_id": "dev-local-user",
+        "config": {"bot_token": encrypt_value("1:old")}, "is_active": False, "event_key": None,
+    })
+
+    def slow(token, method):
+        if (token, method) == ("1:rotated", "setWebhook"):
+            raise httpx.ReadTimeout("slow")
+
+    telegram_api.on_call = slow
+    assert (await connect(client, "telegram", bot_token="1:rotated")).status_code == 400
+    assert _telegram_calls(telegram_api) == [("1:rotated", "setWebhook"), ("1:rotated", "deleteWebhook")]
+
+
+async def test_same_bot_with_a_key_is_not_deleted_after_an_unknown_outcome(client, fake_db, telegram_api):
+    await connect(client, "telegram", bot_token="1:old")
+    telegram_api.calls.clear()
+
+    def slow(token, method):
+        if method == "setWebhook":
+            raise httpx.ReadTimeout("slow")
+
+    telegram_api.on_call = slow
+    assert (await connect(client, "telegram", bot_token="1:rotated")).status_code == 400
+    assert _telegram_calls(telegram_api) == [("1:rotated", "setWebhook")]
+
+
+@pytest.mark.parametrize("char", ["\x85", "\x9b", " ", "é", "\x00", "\x7f", "\x1b"])
+def test_mask_path_escapes_everything_outside_printable_ascii(char):
+    from app.utils.log_masking import mask_path
+
+    for raw in (f"/x{char}INFO", f"/webhooks/slack/K/events?q=a{char}b", f"/webhooks/telegram/K{char}x"):
+        out = mask_path(raw)
+        assert all(" " <= c <= "~" for c in out), (raw, out)
