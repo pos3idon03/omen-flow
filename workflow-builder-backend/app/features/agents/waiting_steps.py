@@ -24,6 +24,7 @@ from app.features.workflow.run_event_stream import (
     TERMINAL_EVENT_TYPES,
     get_run_status,
     is_cancellation_requested,
+    plan_runs,
     publish_event,
 )
 from app.utils.errors import ApprovalOutOfDateError
@@ -44,7 +45,25 @@ NOT_KNOWN = (
 PLAN_ENDED = "This request is out of date: the plan that asked for it has ended, so nothing was approved."
 WENT_ON = "This request is out of date: the plan went on without this step, so nothing was approved."
 CLOSED_TEXT = "This plan has ended, so the action that waited for a reviewer was not run."
+_PLAN_THREAD = "deep-agent-exec-"
 FAILED_TEXT = "This step failed after the reviewer's answer, so the plan was stopped."
+
+
+def plan_thread(conversation_id: str) -> str:
+    """The thread under which the activity log, and so Live Runs, has the plans of a conversation. No graph runs on it."""
+    return f"{_PLAN_THREAD}{conversation_id}"
+
+
+def is_plan_thread(thread_id: str) -> bool:
+    return thread_id.startswith(_PLAN_THREAD)
+
+
+async def runs_on(thread_id: str) -> list[str]:
+    """The runs of plans that end with a stop of this thread: a conversation's, or the one that its agent works for."""
+    if is_plan_thread(thread_id):
+        return sorted(await plan_runs(thread_id))
+    step = await step_of(thread_id)
+    return [step["run_id"]] if step and await is_wanted(step) else []
 
 
 async def step_of(thread_id: str) -> dict[str, Any] | None:
@@ -185,12 +204,19 @@ async def after_answer(
     )
 
 
-async def stop_if_waiting(run_id: str) -> None:
-    """End a plan that waits for a reviewer, after the user pressed Stop: no job is there to do it."""
+async def stop_if_waiting(run_id: str) -> str | None:
+    """End a plan that waits for a reviewer, after the user pressed Stop: no job is there to do it.
+
+    Returns the thread of the agent that waits or that was given the answer. None when there is none.
+    """
+    from app.features.workflow import stop
+
     waits = (((await get_run_status(run_id)) or {}).get("last_event") or {}).get("waits_for_reviewer")
     step = await step_of(waits["thread_id"]) if waits else None
     if step is None:
-        return
+        return None
+    cut_off = await stop.cut_off_action(await approval_dal.list_on_thread(waits["thread_id"]))
     await deep_agent_orchestrator.record_stopped_execution(
-        run_id, step["conversation_id"], step["user_id"], step["origin"],
+        run_id, step["conversation_id"], step["user_id"], step["origin"], cut_off[1] if cut_off else "",
     )
+    return waits["thread_id"]

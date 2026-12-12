@@ -777,6 +777,7 @@ async def test_a_stopped_job_that_starts_hours_later_runs_nothing(
         await asyncio.sleep(0.05)
         return await real(run_id)
 
+    await run_event_stream.mark_queued(run_id, "deep-agent-exec-conv-1" if kind == "plan" else "t-1")
     monkeypatch.setattr(run_event_stream, "is_cancellation_requested", slowly)
     route = "/deep-agent/runs/r2/terminate" if kind == "plan" else f"/runs/{run_id}/terminate"
     assert (await client.post(route)).json()["terminated"]

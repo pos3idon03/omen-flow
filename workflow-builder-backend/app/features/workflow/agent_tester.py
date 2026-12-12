@@ -52,6 +52,7 @@ from app.graph.state import WorkflowState
 from app.utils.errors import (
     AgentNotLoadedError,
     ApprovalOutOfDateError,
+    ConversationRefusedError,
     QuestionUnknownError,
     RunStoppedError,
     WorkflowBuilderError,
@@ -504,7 +505,7 @@ async def _agent_events(
     final_text = final_text or "No response generated"
     await held.release()
     yield {"type": "done", "response": final_text}
-    await _save_reply(agent_id, thread_id, final_text, tool_names)
+    await save_reply(agent_id, thread_id, final_text, tool_names)
 
     try:
         await _log_agent_test_activity(
@@ -520,7 +521,7 @@ async def _agent_events(
         logger.warning("Failed to log agent test activity: %s", exc)
 
 
-async def _save_reply(agent_id: str, thread_id: str, text: str, tool_names: list[str]) -> None:
+async def save_reply(agent_id: str, thread_id: str, text: str, tool_names: list[str]) -> None:
     """Add what the agent said to its chat's history."""
     await _save_message(agent_id, thread_id, "assistant", text, tool_calls=tool_names)
 
@@ -571,7 +572,10 @@ async def _stream_graph_events(
         logger.info("Agent stream cancelled: agent_id=%s", agent_id)
         yield _sse_event({"type": "terminated", "message": "Client disconnected"})
         raise  # or a plan would go on with its next step
-    except ApprovalOutOfDateError:
+    except RunStoppedError:
+        await thread_lock.current(options["thread_id"]).release()
+        yield _sse_event({"type": "terminated", "message": "This was stopped."})
+    except (ApprovalOutOfDateError, ConversationRefusedError):
         raise
     except Exception as exc:
         logger.error("Standalone agent execution failed: %s", exc, exc_info=True)
@@ -935,7 +939,8 @@ async def resume_agent_to_stream(
     from app.features.agents import waiting_steps
 
     async def run() -> dict[str, Any]:
-        async with _hold(thread_id, run_id):
+        async with _hold(thread_id, run_id) as held:
+            held.watched = held.answers = True
             return await _resume_agent_to_stream(
                 run_id, agent_id, thread_id, human_input, requester_user_id, approval_id, interrupt_id,
             )
@@ -965,7 +970,7 @@ async def _reject_without_agent(
     await thread_lock.current(thread_id).release()
     await publish_event(run_id, {"type": "thread_id", "thread_id": thread_id})
     await publish_event(run_id, {"type": "done", "response": REJECTED_WITHOUT_AGENT})
-    await _save_reply(agent_id, thread_id, REJECTED_WITHOUT_AGENT, [])
+    await save_reply(agent_id, thread_id, REJECTED_WITHOUT_AGENT, [])
     return {"status": "completed", "thread_id": thread_id, "response": REJECTED_WITHOUT_AGENT}
 
 

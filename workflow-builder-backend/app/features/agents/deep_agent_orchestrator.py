@@ -1258,12 +1258,12 @@ async def _record_failed_execution(
 
 
 async def _record_stopped_execution(
-    run_id: str, conversation_id: str, user_id: str, workflow_name: str,
+    run_id: str, conversation_id: str, user_id: str, workflow_name: str, note: str = "",
 ) -> dict[str, Any]:
-    """Show a run that the user stopped to the app, as ``_record_failed_execution`` does."""
+    """Show a run that the user stopped to the app, as ``_record_failed_execution`` does. ``note`` is for the user."""
     await end_run(run_id, None)
     await _persist_message(
-        conversation_id, "system", "Run was cancelled by user.", "execution_done",
+        conversation_id, "system", f"Run was cancelled by user. {note}".rstrip(), "execution_done",
     )
     await _update_conversation_status(conversation_id, user_id, "failed")
     await activity_manager.log_event(
@@ -1277,10 +1277,10 @@ async def _record_stopped_execution(
 
 
 async def record_stopped_execution(
-    run_id: str, conversation_id: str, user_id: str, origin: str | None,
+    run_id: str, conversation_id: str, user_id: str, origin: str | None, note: str = "",
 ) -> None:
     """Record that the user stopped a plan while no job was at work on it."""
-    await _record_stopped_execution(run_id, conversation_id, user_id, _resolve_workflow_name(origin))
+    await _record_stopped_execution(run_id, conversation_id, user_id, _resolve_workflow_name(origin), note)
 
 
 async def record_interrupted_resume(
@@ -1316,10 +1316,10 @@ async def execute_plan_to_stream(
     Returns a result dict with status and summary.
     """
     from app.features.agents import waiting_steps
-    from app.features.workflow.run_event_stream import publish_event, run_until_stopped
+    from app.features.workflow.run_event_stream import add_plan_run, publish_event, run_until_stopped
 
     workflow_name = _resolve_workflow_name(origin)
-    thread_id = f"deep-agent-exec-{conversation_id}"
+    thread_id = waiting_steps.plan_thread(conversation_id)
 
     steps = plan.get("steps", [])
     if not steps:
@@ -1328,6 +1328,7 @@ async def execute_plan_to_stream(
         return {"status": "error", "detail": "Plan has no steps to execute."}
 
     exec_started_at = datetime.now(UTC)
+    await add_plan_run(thread_id, run_id)
     await _update_conversation_status(conversation_id, user_id, "executing")
     await activity_manager.log_event(
         thread_id=thread_id,

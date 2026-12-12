@@ -12,6 +12,7 @@ from arq.constants import (
 from app.features.queue import backpressure, rate_limiter
 from app.features.queue.redis_pool import redis_manager
 from app.features.workflow import pause_gate, thread_lock
+from app.features.workflow.run_event_stream import mark_queued
 from app.utils.errors import BackpressureError, RateLimitExceededError
 from app.utils.logger import get_logger
 
@@ -86,6 +87,8 @@ async def enqueue_user_workflow(
     if await backpressure.is_overloaded():
         raise BackpressureError()
 
+    if thread_id:
+        await mark_queued(run_id, thread_id, answers=await pause_gate.takes_text(thread_id))
     pool = redis_manager.arq_pool
     job = await pool.enqueue_job(
         "run_user_workflow",
@@ -134,6 +137,8 @@ async def enqueue_user_resume(
     if await backpressure.is_overloaded():
         raise BackpressureError()
 
+    if not approval_id:  # an approval says itself which question it is for
+        await mark_queued(run_id, thread_id, answers=True)
     pool = redis_manager.arq_pool
     answered = {"approval_id": approval_id, "interrupt_id": interrupt_id} if approval_id else {}
     if target_type != "workflow":
@@ -179,6 +184,12 @@ async def enqueue_rag_extraction(store_id: str) -> dict[str, Any]:
     return {"job_id": job.job_id, "store_id": store_id}
 
 
+def _plan_thread(conversation_id: str) -> str:
+    from app.features.agents import waiting_steps  # which queues jobs here
+
+    return waiting_steps.plan_thread(conversation_id)
+
+
 async def enqueue_deep_agent_execute(
     run_id: str,
     plan: dict[str, Any],
@@ -191,6 +202,7 @@ async def enqueue_deep_agent_execute(
     if await backpressure.is_overloaded():
         raise BackpressureError()
 
+    await mark_queued(run_id, _plan_thread(conversation_id))
     pool = redis_manager.arq_pool
     job = await pool.enqueue_job(
         "run_deep_agent_execute",
@@ -233,6 +245,7 @@ async def enqueue_deep_agent_resume(
     if await backpressure.is_overloaded():
         raise BackpressureError()
 
+    await mark_queued(run_id, _plan_thread(conversation_id))
     pool = redis_manager.arq_pool
     try:
         job = await pool.enqueue_job(

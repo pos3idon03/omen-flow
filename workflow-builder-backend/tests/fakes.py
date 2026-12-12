@@ -12,6 +12,8 @@ from typing import Any
 from postgrest.exceptions import APIError
 from redis.asyncio.lock import Lock
 
+from app.features.workflow.run_event_stream import CLAIM_SCRIPT
+
 
 # --------------------------------------------------------------------------
 # fake Supabase
@@ -351,6 +353,7 @@ class FakeRedis:
         self.zsets: dict[str, dict[str, float]] = {}
         self.expiry: dict[str, float] = {}
         self.streams: dict[str, list[tuple[str, dict[str, str]]]] = {}
+        self.sets: dict[str, set[str]] = {}
 
     def _purge(self, key: str) -> None:
         deadline = self.expiry.get(key)
@@ -358,6 +361,7 @@ class FakeRedis:
             self.store.pop(key, None)
             self.zsets.pop(key, None)
             self.streams.pop(key, None)
+            self.sets.pop(key, None)
             self.expiry.pop(key, None)
 
     def pass_time(self, hours: float) -> None:
@@ -397,7 +401,7 @@ class FakeRedis:
 
     async def expire(self, key: str, seconds: int) -> bool:
         self._purge(key)
-        if key not in self.store and key not in self.zsets and key not in self.streams:
+        if not any(key in kept for kept in (self.store, self.zsets, self.streams, self.sets)):
             return False
         self.expiry[key] = time.time() + seconds
         return True
@@ -406,6 +410,35 @@ class FakeRedis:
         for key in keys:
             self._purge(key)
         return sum(k in self.store or k in self.zsets or k in self.streams for k in keys)
+
+    async def sadd(self, key: str, *members: str) -> int:
+        self._purge(key)
+        known = self.sets.setdefault(key, set())
+        added = len(set(members) - known)
+        known.update(members)
+        return added
+
+    async def smembers(self, key: str) -> "set[str]":
+        self._purge(key)
+        return set(self.sets.get(key, ()))
+
+    async def eval(self, script: str, numkeys: int, *args: Any) -> str | None:
+        """What ``claim_thread``'s script does, in one step as in Redis; any other script is refused."""
+        if script != CLAIM_SCRIPT or numkeys != 2:
+            raise AssertionError("FakeRedis does not know this script")
+        owner_key, flag, run_id, answers, flags, seconds = args
+        for key in (owner_key, flag):
+            self._purge(key)
+        if flag in self.store:
+            return run_id
+        owner = self.store.get(owner_key)
+        if owner:
+            self._purge(f"{flags}{owner}")
+        if str(answers) == "1" and owner and f"{flags}{owner}" in self.store:
+            return owner
+        self.store[owner_key] = run_id
+        self.expiry[owner_key] = time.time() + int(seconds)
+        return None
 
     async def xadd(self, key: str, fields: dict[str, str]) -> str:
         self._purge(key)

@@ -241,10 +241,12 @@ async def test_an_answer_after_the_plan_has_ended_does_nothing(
     fake_redis.redis.pass_time(hours)
     events = plan.events()
     response = await client.post(f"/approvals/{rows()[0]['id']}/resolve", json={"decision": "approved"})
-    assert response.status_code == (409 if by == "app" else 200)
-    assert [r["status"] for r in await work()] == ([] if by == "app" else ["out_of_date"])
+    refused = by == "app" or how == "stopped"  # a stop ends the agent's question too
+    assert response.status_code == (409 if refused else 200)
+    assert [r["status"] for r in await work()] == ([] if refused else ["out_of_date"])
     assert [r["status"] for r in rows()] == ["superseded"] and rows()[0]["metadata"]["closed_reason"] == ENDED
     assert team.ran == ran and len(team.model.seen) == seen and await plan.go_on() == []
+    assert await fake_redis.redis.exists("run:r1") == (not hours)
     assert plan.events() == ([] if hours else events), "nothing is added to a stream that has ended"
 
 
@@ -316,6 +318,7 @@ async def test_a_plan_that_ended_while_the_database_was_down_wants_no_answer(
     else:
         three_steps(team)
     monkeypatch.setattr(approval_manager, "close_for_plan", down)
+    monkeypatch.setattr(approval_manager, "close_for_thread", down)
     monkeypatch.setattr(pause_gate, "set_open_step", only_opens)
     await (late if how == "completed" else plan)()
     if how == "stopped":

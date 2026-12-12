@@ -26,11 +26,15 @@ CANCEL_PREFIX = "run_cancel:"
 BEGUN_PREFIX = "run_begun:"
 SCHEDULED_PREFIX = "scheduled_run:"
 OWNER_PREFIX = "thread_owner:"
+QUEUED_PREFIX = "run_queued:"
+LAST_QUEUED_PREFIX = "thread_queued:"
+PLANS_PREFIX = "plan_runs:"
 RUN_TTL_SECONDS = 3600
 # Longer than a job can live: an answer is queued up to a day after it was given
 # (approval_resume.REQUEUE_UNTIL), arq starts a job up to a day after it was
 # queued, and the longest one then runs for 4 hours.
 BEGUN_TTL_SECONDS = 3 * 24 * 3600
+PLANS_TTL_SECONDS = 30 * 24 * 3600  # a plan may wait for its reviewer much longer than a job lives
 STOP_CHECK_SECONDS = 0.5
 STOP_ANSWER_SECONDS = 5
 TERMINAL_EVENT_TYPES = frozenset({"done", "interrupted", "interrupt", "terminated", "error"})
@@ -172,18 +176,76 @@ async def begun_at(run_id: str) -> datetime | None:
     return datetime.fromisoformat(time) if time else None
 
 
-async def own_thread(thread_id: str, run_id: str) -> str | None:
-    """Store that the graph of this run begins on the thread. Returns the run that did so before.
+async def mark_queued(run_id: str, thread_id: str, *, answers: bool = False) -> None:
+    """Store where a run will begin, and whose question it ``answers``. Before its job is queued."""
+    asker = await owner_of(thread_id) if answers else None
+    await redis_manager.redis.set(f"{QUEUED_PREFIX}{run_id}", f"{asker or ''}|{thread_id}", ex=BEGUN_TTL_SECONDS)
+    await redis_manager.redis.set(f"{LAST_QUEUED_PREFIX}{thread_id}", run_id, ex=BEGUN_TTL_SECONDS)
 
-    What the thread asks from here on is asked by this run. Only for the holder of the thread.
+
+async def queued_on(run_id: str) -> tuple[str | None, str | None]:
+    """The thread of ``mark_queued``, and the run whose question this one answers."""
+    asker, _, thread_id = (await redis_manager.redis.get(f"{QUEUED_PREFIX}{run_id}") or "").partition("|")
+    return thread_id or None, asker or None
+
+
+async def queued_for(thread_id: str) -> str | None:
+    """The last run of ``mark_queued`` for this thread, when it has neither begun nor ended."""
+    run_id = await redis_manager.redis.get(f"{LAST_QUEUED_PREFIX}{thread_id}")
+    if run_id and not await begun_thread(run_id) and not await terminal_status(run_id):
+        return run_id
+    return None
+
+
+# The stop flags of the owner and of the run that takes over are read in the same
+# step as the change, so a stop comes either before it, and refuses it, or after
+# it, and finds the new owner. The owner's flag has no key of its own in KEYS: this
+# needs a Redis that is not a cluster, as arq does.
+CLAIM_SCRIPT = """
+if redis.call('exists', KEYS[2]) == 1 then return ARGV[1] end
+local owner = redis.call('get', KEYS[1])
+if ARGV[2] == '1' and owner and redis.call('exists', ARGV[3] .. owner) == 1 then return owner end
+redis.call('set', KEYS[1], ARGV[1], 'EX', ARGV[4])
+return false
+"""
+
+
+async def claim_thread(thread_id: str, run_id: str, *, answers: bool) -> str | None:
+    """Make this run the owner of the thread: what the thread asks from here on is asked by this run.
+
+    Returns the stopped run because of which that was refused, and nothing has
+    changed then: this one, or, when it ``answers`` the question of the owner, that
+    one. Only for the holder of the thread, just before its graph begins.
     """
-    before = await owner_of(thread_id)
-    await redis_manager.redis.set(f"{OWNER_PREFIX}{thread_id}", run_id, ex=BEGUN_TTL_SECONDS)
-    return before
+    return await redis_manager.redis.eval(
+        CLAIM_SCRIPT, 2, f"{OWNER_PREFIX}{thread_id}", _cancel_key(run_id),
+        run_id, int(answers), CANCEL_PREFIX, BEGUN_TTL_SECONDS,
+    )
+
+
+async def adopt_thread(thread_id: str, run_id: str) -> str:
+    """Give a thread without an owner this one, to stop it. Returns the owner it has now.
+
+    Its question is from before owners were stored, or from long ago.
+    """
+    await redis_manager.redis.set(f"{OWNER_PREFIX}{thread_id}", run_id, nx=True, ex=BEGUN_TTL_SECONDS)
+    return await owner_of(thread_id)
+
+
+async def add_plan_run(thread_id: str, run_id: str) -> None:
+    """Remember the run of a plan by the thread that Live Runs shows for its conversation."""
+    key = f"{PLANS_PREFIX}{thread_id}"
+    await redis_manager.redis.sadd(key, run_id)
+    await redis_manager.redis.expire(key, PLANS_TTL_SECONDS)
+
+
+async def plan_runs(thread_id: str) -> set[str]:
+    """The runs of ``add_plan_run``, also those that have ended."""
+    return await redis_manager.redis.smembers(f"{PLANS_PREFIX}{thread_id}")
 
 
 async def owner_of(thread_id: str) -> str | None:
-    """The last run whose graph began on this thread."""
+    """The last run whose graph began on this thread: the one that its question belongs to."""
     return await redis_manager.redis.get(f"{OWNER_PREFIX}{thread_id}")
 
 

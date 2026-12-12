@@ -18,6 +18,12 @@ from app.features.tracing.tracing_projects import get_workflow_project_name, pro
 from app.features.workflow import pause_gate, thread_lock
 from app.features.workflow.attachment_batcher import batch_attachments, resolve_batch_size_from_manifest
 from app.features.workflow.memory_retriever import retrieve_relevant_memories
+from app.features.workflow.run_event_stream import (
+    is_cancellation_requested,
+    queued_on,
+    was_stopped,
+    was_thread_stopped,
+)
 from app.features.workflow.soul_rag import retrieve_soul_context
 from app.features.workflow.workflow_compiler import compile_workflow
 from app.graph.nodes.agent_node.documents import cleanup_document_resources
@@ -26,6 +32,7 @@ from app.utils.errors import (
     ApprovalOutOfDateError,
     ApprovedToolGoneError,
     ConversationRefusedError,
+    QuestionStoppedError,
     QuestionUnknownError,
     RunLockUnavailableError,
     RunStoppedError,
@@ -244,9 +251,11 @@ async def _hold(thread_id: str, run_id: str | None = None) -> AsyncIterator[thre
     """
     from app.features.workflow import stop
 
-    async with thread_lock.hold(thread_id, settle=lambda: _ensure_reviewer_asked(thread_id)) as held:
-        held.run_id = run_id or held.run_id
-        held.at_end = lambda: stop.end_if_stopped(thread_id)
+    run_id = run_id or uuid.uuid4().hex  # so that a stop of the thread finds every run
+    async with thread_lock.hold(
+        thread_id, settle=lambda: _ensure_reviewer_asked(thread_id), run_id=run_id,
+    ) as held:
+        held.at_end = lambda: stop.end_if_stopped(thread_id, run_id, held.answers)
         try:
             yield held
         except ApprovedToolGoneError:
@@ -258,10 +267,14 @@ async def _hold(thread_id: str, run_id: str | None = None) -> AsyncIterator[thre
 async def _typed_turn(thread_id: str, run_id: str | None = None) -> AsyncIterator[thread_lock.Hold]:
     """One message from a person: allowed on this thread, and the only one at work there.
 
-    Raises a ``ConversationRefusedError`` before anything has changed.
+    Raises a ``ConversationRefusedError`` before anything has changed. An answer
+    whose question was stopped while it was queued is refused, not taken for a new request.
     """
     await pause_gate.ensure_typed_allowed(thread_id)
     async with _hold(thread_id, run_id) as held:
+        _, asker = await queued_on(run_id) if run_id else (None, None)
+        if asker and await is_cancellation_requested(asker):
+            raise QuestionStoppedError()
         yield held
 
 
@@ -430,7 +443,9 @@ async def _execute_workflow(
             )
             all_node_outputs.extend(node_outputs)
             total_steps += steps
-    except Exception as exc:
+    except (RunStoppedError, QuestionStoppedError):
+        raise  # recorded as the thread is released
+    except Exception:
         await activity_manager.log_event(
             workflow_id=workflow_id,
             workflow_name=manifest.get("name", ""),
@@ -599,16 +614,11 @@ async def _execute_workflow_stream(
                 yield event
 
 
-async def terminate_workflow(thread_id: str) -> dict[str, Any]:
-    """Stop the run on the given thread, at work or waiting for an answer, which then counts no more."""
+async def stop_thread(thread_id: str) -> Any:
+    """``stop.stop_thread``, also ending the run at once when it streams from this process. Returns the ``Outcome``."""
     from app.features.workflow import stop
 
-    waits, owner = False, None
-    try:
-        owner = await stop.flag_thread(thread_id)  # first, so a run that is cancelled ends its question
-        waits = await pause_gate.waits(thread_id)
-    except Exception as exc:
-        logger.error("Thread not flagged as stopped: thread=%s error=%s", thread_id, type(exc).__name__)
+    outcome = await stop.stop_thread(thread_id)  # first, so a run that is cancelled ends its question
     task = _active_run_tasks.pop(thread_id, None)
     if task and not task.done():
         task.cancel()
@@ -616,15 +626,17 @@ async def terminate_workflow(thread_id: str) -> dict[str, Any]:
             await task
         except asyncio.CancelledError:
             pass
-        await stop.record_stop(thread_id)
-    elif not owner:
-        return {"terminated": False, "thread_id": thread_id, "message": "No active run"}
-    elif (outcome := await stop.stop_thread(thread_id)) is stop.Outcome.NOT_YET:
-        return {"terminated": True, "thread_id": thread_id, "message": "Cancellation requested"}
-    elif outcome is stop.Outcome.NOT_ITS_THREAD or not waits:
-        return {"terminated": False, "thread_id": thread_id, "message": "Already finished"}
-    logger.info("Workflow terminated: thread_id=%s", thread_id)
-    return {"terminated": True, "thread_id": thread_id, "message": "Terminated"}
+        if outcome is not stop.Outcome.FAILED:
+            await stop.record_stop(thread_id)
+            outcome = stop.Outcome.ENDED
+    logger.info("Thread stopped: thread_id=%s outcome=%s", thread_id, outcome.name)
+    return outcome
+
+
+async def terminate_workflow(thread_id: str) -> dict[str, Any]:
+    """Stop the run on the given thread, at work or waiting for an answer, which then counts no more."""
+    outcome = await stop_thread(thread_id)
+    return {"terminated": outcome.stopped, "thread_id": thread_id, "message": outcome.message}
 
 
 async def _retrieve_memories_safe(
@@ -1107,17 +1119,19 @@ async def execute_from_trigger(
         requester_user_id=requester_user_id,
         memory_context=memory_context,
     )
-    await activity_manager.log_event(
-        workflow_id=workflow_id,
-        workflow_name=manifest.get("name", ""),
-        thread_id=thread_id,
-        source="trigger",
-        event_type="trigger_started",
-        started_at=started_at,
-    )
     async with _hold(thread_id):
+        await activity_manager.log_event(
+            workflow_id=workflow_id,
+            workflow_name=manifest.get("name", ""),
+            thread_id=thread_id,
+            source="trigger",
+            event_type="trigger_started",
+            started_at=started_at,
+        )
         try:
             node_outputs, steps, interrupt = await _run_graph(compiled, query, config)
+        except RunStoppedError:
+            raise  # recorded as the thread is released
         except (Exception, asyncio.CancelledError):  # a cancelled run must not stay "running"
             await activity_manager.log_event(
                 workflow_id=workflow_id,
@@ -1220,6 +1234,8 @@ async def _resume_workflow(
     )
     try:
         node_outputs, steps, interrupt = await _run_graph(compiled, answer.query, config)
+    except (RunStoppedError, QuestionStoppedError):
+        raise  # recorded as the thread is released
     except (Exception, asyncio.CancelledError):  # a cancelled run must not stay "running"
         await activity_manager.log_event(
             workflow_id=workflow_id,
@@ -1558,9 +1574,12 @@ async def _stream_graph(
         )
         yield _sse_event({"type": "terminated", "thread_id": thread_id})
         raise
+    except RunStoppedError:
+        await held.release()  # which records it
+        yield _sse_event({"type": "terminated", "thread_id": thread_id})
     except UnknownInterruptError:
         raise ApprovalOutOfDateError() from None
-    except ApprovalOutOfDateError:
+    except (ApprovalOutOfDateError, ConversationRefusedError):
         raise
     except Exception as exc:
         if _has_checkpointer(compiled):
@@ -1593,6 +1612,9 @@ async def _stream_graph(
                 logger.info("Auto-resume streaming succeeded for thread %s", thread_id)
                 async for event in finish():
                     yield event
+            except RunStoppedError:
+                await held.release()
+                yield _sse_event({"type": "terminated", "thread_id": thread_id})
             except Exception as resume_exc:
                 logger.error(
                     "Auto-resume streaming also failed for thread %s: %s (original: %s)",
@@ -1708,7 +1730,7 @@ async def _run_graph(
         })
     except UnknownInterruptError:
         raise ApprovalOutOfDateError() from None
-    except ApprovalOutOfDateError:
+    except (ApprovalOutOfDateError, ConversationRefusedError, RunStoppedError):
         raise
     except Exception as e:
         if _is_expected_interrupt_error(e):
@@ -1885,7 +1907,7 @@ async def _dispatch_approval(
     The approval always waits in the app, so a Slack message that cannot be
     sent loses nothing. Questions for the sender ("chat") are not approvals.
     With ``may_be_partly_done`` or ``agent_not_loaded`` in ``interrupt`` both
-    begin with a text that says so.
+    begin with a text that says so. ``RunStoppedError`` when the user stopped the run.
     """
     from app.features.agents import waiting_steps
     from app.features.approvals import approval_manager
@@ -1903,6 +1925,8 @@ async def _dispatch_approval(
         # The run stopped early without asking anything: there is nothing to approve.
         logger.warning("No approval for a run that asks nothing: thread=%s", thread_id)
         return None
+    if await was_thread_stopped(thread_id):
+        raise RunStoppedError()  # nobody is asked; the question ends as the thread is released
 
     node_name = interrupt.get("interrupt_node", "")
     prompt = interrupt.get("interrupt_prompt", "")
@@ -2021,7 +2045,8 @@ async def execute_workflow_to_stream(
     thread_id = thread_id or new_thread_id()
 
     async def run() -> dict[str, Any]:
-        async with _typed_turn(thread_id, run_id):
+        async with _typed_turn(thread_id, run_id) as held:
+            held.watched = True
             return await _execute_workflow_to_stream(
                 run_id, workflow_id, message, thread_id, attachments, requester_user_id,
             )
@@ -2135,7 +2160,8 @@ async def resume_workflow_to_stream(
     turn = _hold(thread_id, run_id) if approval_id else _typed_turn(thread_id, run_id)
 
     async def run() -> dict[str, Any]:
-        async with turn:
+        async with turn as held:
+            held.watched = held.answers = True
             return await _resume_workflow_to_stream(
                 run_id, workflow_id, thread_id, human_input, attachments, requester_user_id,
                 approval_id, interrupt_id,
@@ -2226,7 +2252,7 @@ async def _ask_again(approval: dict[str, Any], agent_not_loaded: bool = False) -
 
     pause = await pause_gate.find_waiting_pause(approval["thread_id"], approval["interrupt_data"])
     if pause is None or pause.answered or await stop.end_if_stopped(
-        approval["thread_id"], approval_resume.run_id_of(approval),
+        approval["thread_id"], approval_resume.run_id_of(approval), answers=True,
     ):
         return
     target_type = approval_resume.target_of(approval)
@@ -2451,11 +2477,7 @@ async def _run_graph_to_stream(
     caller knows whether the user stopped it or the worker will try it again.
     """
     from app.features.workflow import stop
-    from app.features.workflow.run_event_stream import (
-        publish_event,
-        set_run_ttl,
-        was_stopped,
-    )
+    from app.features.workflow.run_event_stream import publish_event, set_run_ttl
 
     phoenix_project = config.get("metadata", {}).get("phoenix_project", "")
     node_outputs: list[dict[str, Any]] = []
@@ -2624,7 +2646,7 @@ async def _run_graph_to_stream(
     except UnknownInterruptError:
         raise ApprovalOutOfDateError() from None
 
-    except ApprovalOutOfDateError:
+    except (ApprovalOutOfDateError, QuestionStoppedError):
         raise
 
     except Exception as exc:

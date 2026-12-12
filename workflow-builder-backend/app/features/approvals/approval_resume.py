@@ -13,11 +13,13 @@ from typing import Any
 from app.dal import approval_dal
 from app.features.queue import queue_manager
 from app.features.workflow import thread_lock
-from app.features.workflow.run_event_stream import is_cancellation_requested, own_thread
+from app.features.workflow.run_event_stream import is_cancellation_requested
 from app.utils.errors import (
     OUT_OF_DATE_MESSAGE,
     ApprovalOutOfDateError,
     BackpressureError,
+    QuestionStoppedError,
+    RunStoppedError,
     WorkflowCompilationError,
     WorkflowNotFoundError,
 )
@@ -240,23 +242,23 @@ async def mark_started(approval_id: str) -> None:
 
 
 async def begin(approval_id: str, thread_id: str) -> None:
-    """``mark_started``, and take the question over from the run that asked it.
+    """``mark_started``, and take the question over from the run that asked it (``Hold.claim``).
 
     Nothing may begin when this raises: ``ApprovalOutOfDateError`` when the user
-    stopped that run. A stop from here on finds the run of the answer.
+    stopped that run, ``RunStoppedError`` when this one. A stop from here on
+    finds the run of the answer.
     """
     await mark_started(approval_id)
     try:
-        asked_by = await thread_lock.current(thread_id).own()
-        stopped = bool(asked_by) and await is_cancellation_requested(asked_by)
+        await thread_lock.current(thread_id).claim()
     except Exception as exc:
         await unmark_started(approval_id)
+        if isinstance(exc, RunStoppedError):
+            raise
+        if isinstance(exc, QuestionStoppedError):
+            raise ApprovalOutOfDateError() from None
         logger.warning("Stop not checked, nothing run: approval=%s error=%s", approval_id, type(exc).__name__)
         raise ProgressUnknownError() from exc
-    if stopped:
-        await own_thread(thread_id, asked_by)  # it stays the one that is stopped
-        await unmark_started(approval_id)
-        raise ApprovalOutOfDateError()
 
 
 async def unmark_started(approval_id: str) -> None:

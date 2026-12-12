@@ -85,6 +85,16 @@ class NoQuestionError(ConversationRefusedError):
         )
 
 
+class QuestionStoppedError(ConversationRefusedError):
+    """Someone answered a run that the user stopped meanwhile. The answer was not used."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "The question you answered was stopped, so your answer was not used. Send a new message to continue.",
+            status_code=409,
+        )
+
+
 class ThreadBusyError(ConversationRefusedError):
     """The thread already has a run."""
 
@@ -222,5 +232,8 @@ class BackpressureError(WorkflowBuilderError):
         )
 
 
-class RunStoppedError(Exception):
-    """The user stopped a run. The run itself has ended when this is raised."""
+class RunStoppedError(WorkflowBuilderError):
+    """The user stopped a run. Its graph has ended, or did not begin, when this is raised."""
+
+    def __init__(self) -> None:
+        super().__init__("This was stopped.", status_code=409)

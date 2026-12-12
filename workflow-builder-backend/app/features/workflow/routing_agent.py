@@ -31,6 +31,7 @@ from app.utils.errors import (
     ConversationRefusedError,
     ReviewerRequiredError,
     RunLockUnavailableError,
+    RunStoppedError,
     ThreadBusyError,
 )
 from app.utils.logger import get_logger
@@ -270,7 +271,7 @@ async def _try_resume_interrupt(
             pending["workflow_id"], pending["thread_id"], message,
             requester_user_id=channel.get("user_id"),
         )
-    except ConversationRefusedError as exc:
+    except (ConversationRefusedError, RunStoppedError) as exc:
         if isinstance(exc, (ThreadBusyError, RunLockUnavailableError)):
             # The question was not answered: the sender can try again.
             await pending_interrupt_dal.reopen_interrupt(pending["id"])

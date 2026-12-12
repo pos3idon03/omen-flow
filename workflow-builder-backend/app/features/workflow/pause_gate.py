@@ -17,6 +17,7 @@ pause, and its run would silently replace it.
 from dataclasses import dataclass
 from typing import Any, TypedDict
 
+from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.config import get_config
 from langgraph.errors import UnknownInterruptError
@@ -24,6 +25,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.pregel._task_status import read_task_statuses
 from langgraph.types import Command, _interrupt_id, interrupt
 
+from app.features.workflow import thread_lock
 from app.features.workflow.checkpoint_pool import get_async_postgres_saver
 from app.features.workflow.run_event_stream import was_thread_stopped
 from app.graph.state import WorkflowState
@@ -178,6 +180,12 @@ async def waits(thread_id: str) -> bool:
     return bool(await _pauses_of(thread_id))
 
 
+async def takes_text(thread_id: str) -> bool:
+    """Whether typed text would count as the answer to what the thread waits for."""
+    pauses = await _pauses_of(thread_id)
+    return bool(pauses) and not all(_needs_reviewer(pause) for pause in pauses)
+
+
 async def _ensure_not_stopped(thread_id: str | None) -> list[WaitingPause] | None:
     """The pauses of the thread, after those that a stopped run left were ended. No text may answer them."""
     from app.features.workflow import stop
@@ -216,6 +224,7 @@ async def ensure_question(thread_id: str) -> None:
 
 def _resume(config: dict[str, Any], pause: WaitingPause, value: Any) -> Command:
     """The command that answers this pause. ``config`` tells its step so (see ``questions_of_this_step``)."""
+    thread_lock.goes_on_from_question(config["configurable"]["thread_id"])
     config["configurable"][_ANSWERED_STEP] = pause.step
     return Command(resume={pause.id: value})
 
@@ -240,6 +249,7 @@ async def typed_answer(compiled: Any, config: dict[str, Any], value: Any) -> Con
             raise ReviewerRequiredError()
         return None
     if any(pause.answered for pause in shown):
+        thread_lock.goes_on_from_question(config["configurable"]["thread_id"])
         return Continuation(None, RETRIED_MESSAGE)
     pause = shown[0]
     if _needs_reviewer(pause):
@@ -326,9 +336,14 @@ async def _write_state(thread_id: str, schema: Any, values: dict[str, Any] | Non
     await graph.aupdate_state({"configurable": {"thread_id": thread_id}}, values, as_node=as_node)
 
 
-async def end_questions(thread_id: str) -> None:
-    """Let the thread wait for nothing any more. What has been said stays. Only for the holder of the thread."""
+async def end_questions(thread_id: str, note: str = "") -> None:
+    """Let the thread wait for nothing any more. What has been said stays. Only for the holder of the thread.
+
+    ``note`` is added to what has been said: the next run reads it.
+    """
     await _write_state(thread_id, WorkflowState, None, END)
+    if note:
+        await _write_state(thread_id, WorkflowState, {"messages": [AIMessage(content=note)]}, "nothing")
 
 
 class _PlanRun(TypedDict):

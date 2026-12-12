@@ -313,5 +313,5 @@ async def terminate_run(
     if status and status.get("status") in ("done", "terminated", "error"):
         return TerminateResponse(terminated=False, thread_id="", message="Run already finished")
 
-    await stop.stop_run(run_id)
-    return TerminateResponse(terminated=True, thread_id="", message="Cancellation requested")
+    outcome = await stop.stop_run(run_id)
+    return TerminateResponse(terminated=outcome.stopped, thread_id="", message=outcome.message)

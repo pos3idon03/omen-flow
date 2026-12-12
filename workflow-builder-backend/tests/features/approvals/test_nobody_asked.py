@@ -227,18 +227,18 @@ async def stop_the_answer(run, rows, work, monkeypatch) -> asyncio.Task:
     return task
 
 
-async def test_a_stopped_answer_is_given_up_when_nobody_can_be_asked(run, rows, work, fake_redis, monkeypatch):
+async def test_a_stopped_answer_is_closed_when_nobody_can_be_asked(run, rows, work, fake_redis, monkeypatch):
     """Here the thread has a new run, so the question cannot be asked again now."""
     real = thread_lock.hold
 
-    def busy(thread_id, settle=None):
-        if settle is None:  # not the run itself
+    def busy(thread_id, **of_a_run):
+        if not of_a_run:
             raise workflow_executor.ThreadBusyError()
-        return real(thread_id, settle)
+        return real(thread_id, **of_a_run)
 
     monkeypatch.setattr(thread_lock, "hold", busy)
     assert (await ended(await stop_the_answer(run, rows, work, monkeypatch)))[0]["status"] == "terminated"
-    assert "resume_given_up_at" in rows()[0]["metadata"]
+    assert not approval_resume.is_open(rows()[0])
     make_old(rows, fake_redis)
     assert await approval_resume.requeue_lost_resumes() == 0 and fake_redis.jobs == []
 
@@ -250,6 +250,7 @@ async def test_the_sweep_gives_a_stopped_answer_up(run, rows, work, fake_redis, 
         patch.setattr(approval_resume, "give_up_unstarted", nothing)
         patch.setattr(workflow_executor, "ask_reviewer_again", nothing)
         patch.setattr(stop, "stop_run", nothing)
+        patch.setattr(stop, "end_if_stopped", nothing)
         await ended(await stop_the_answer(run, rows, work, monkeypatch))
     make_old(rows, fake_redis)
     if not queued:

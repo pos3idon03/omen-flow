@@ -1018,26 +1018,24 @@ async def get_live_runs() -> LiveRunsResponse:
 
 
 async def force_stop_run(thread_id: str) -> ForceStopResponse:
-    """Force-stop a live workflow run, also one that waits for an answer, and log a terminal event.
+    """Stop whatever Live Runs shows as this thread, and log a terminal event, so it is not shown any more.
 
-    This handles the case where a workflow appears stuck (interrupted/error) but
-    no active asyncio task exists any more.
+    Also when nothing is left to stop: the run may only look stuck. Nothing is
+    logged when that could not be found out. A plan whose run nobody knows is
+    logged but not called stopped.
     """
     from app.features.workflow import stop, workflow_executor
 
-    in_memory_cancelled = False
-    try:
-        result = await workflow_executor.terminate_workflow(thread_id)
-        in_memory_cancelled = result.get("terminated", False)
-    except Exception as exc:
-        logger.warning("In-memory termination failed for thread %s: %s", thread_id, exc)
-
-    await stop.record_stop(thread_id)
-    logger.info("Force-stopped live run: thread_id=%s, in_memory_cancelled=%s", thread_id, in_memory_cancelled)
+    outcome = await workflow_executor.stop_thread(thread_id)
+    if outcome is not stop.Outcome.FAILED:
+        await stop.record_stop(thread_id)
+    stopped = outcome not in (stop.Outcome.FAILED, stop.Outcome.UNKNOWN)
+    logger.info("Force-stopped live run: thread_id=%s, outcome=%s", thread_id, outcome.name)
     return ForceStopResponse(
-        stopped=True,
+        stopped=stopped,
         thread_id=thread_id,
-        in_memory_cancelled=in_memory_cancelled,
+        in_memory_cancelled=outcome.stopped,
+        message="" if stopped else outcome.message,
     )
 
 

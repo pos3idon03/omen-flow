@@ -626,7 +626,7 @@ class ForceStopResponse(BaseModel):
 
     stopped: bool = Field(
         ...,
-        description="True if the run was marked as terminated.",
+        description="True if nothing of the run acts any more.",
     )
     thread_id: str = Field(
         ...,
@@ -637,6 +637,7 @@ class ForceStopResponse(BaseModel):
         default=False,
         description="True if an active in-memory task was also cancelled.",
     )
+    message: str = Field(default="", description="Why the run was not stopped.")
 
 
 class AgentListItemResponse(BaseModel):

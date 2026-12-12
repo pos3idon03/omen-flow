@@ -161,9 +161,9 @@ async def close_for_plan(plan_run_id: str, closed_by: str, reason: str) -> None:
     await _close_open(await approval_dal.list_for_plan(plan_run_id), closed_by, reason)
 
 
-async def close_for_thread(thread_id: str, closed_by: str) -> None:
+async def close_for_thread(thread_id: str, closed_by: str, reason: str = "") -> None:
     """``close_for_plan`` for the run on this thread, which was stopped."""
-    await _close_open(await approval_dal.list_on_thread(thread_id), closed_by)
+    await _close_open(await approval_dal.list_on_thread(thread_id), closed_by, reason)
 
 
 async def _close_open(rows: list[dict[str, Any]], closed_by: str, reason: str = "") -> None:
@@ -332,9 +332,9 @@ async def resolve_approval(
         raise ApprovalNotFoundError(approval_id)
     if row["status"] != "pending":
         raise await _refused(row)
+    await _ensure_plan_waits(row)  # first, as it can say best why the answer comes too late
     pause = await _current_pause(row)
     await _ensure_not_stopped(row)
-    await _ensure_plan_waits(row)
     await _close_others(row, pause)
 
     metadata = row.get("metadata") or {}

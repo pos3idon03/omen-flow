@@ -28,7 +28,6 @@ from app.features.agents.deep_agent_orchestrator import (
     stream_plan,
     stream_resume_execute,
 )
-from app.features.agents import waiting_steps
 from app.features.auth.context import AuthContext
 from app.features.auth.dependencies import get_auth_context
 from app.utils.errors import WorkflowBuilderError
@@ -233,11 +232,9 @@ async def terminate_run(
     run_id: str,
     _: AuthContext = Depends(get_auth_context),
 ):
-    """Request cancellation of a queued/running deep-agent run."""
-    from app.features.workflow.run_event_stream import (
-        request_cancellation,
-        get_run_status as _get_status,
-    )
+    """Stop a queued or running deep-agent run, or one that waits for a reviewer."""
+    from app.features.workflow import stop
+    from app.features.workflow.run_event_stream import get_run_status as _get_status
 
     status = await _get_status(run_id)
     if status and status.get("status") in ("done", "terminated", "error"):
@@ -247,12 +244,11 @@ async def terminate_run(
             message="Run already finished",
         )
 
-    await request_cancellation(run_id)
-    await waiting_steps.stop_if_waiting(run_id)
+    outcome = await stop.stop_plan(run_id)
     return DeepAgentTerminateResponse(
-        terminated=True,
+        terminated=outcome.stopped,
         run_id=run_id,
-        message="Cancellation requested",
+        message=outcome.message,
     )
 
 

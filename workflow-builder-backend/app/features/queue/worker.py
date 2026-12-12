@@ -18,6 +18,7 @@ from app.utils.errors import (
     AgentNotLoadedError,
     ApprovalOutOfDateError,
     RunLockUnavailableError,
+    RunStoppedError,
     ThreadBusyError,
 )
 from app.utils.logger import get_logger
@@ -218,6 +219,9 @@ async def run_routed_trigger(
         return {"status": result.get("status"), "matched": result.get("matched")}
     except asyncio.CancelledError:
         raise
+    except RunStoppedError as exc:
+        await _tell_sender(channel_id, channel_type, event_payload, exc.message)
+        return {"status": "terminated"}
     except TimeoutError as exc:
         if not limit.expired():
             logger.error(
@@ -282,6 +286,9 @@ async def run_scheduled_workflow(
         ))
         logger.info("Scheduled run complete: workflow=%s schedule=%s", workflow_id, schedule_id)
         return result
+    except RunStoppedError:
+        logger.info("Scheduled run stopped: workflow=%s schedule=%s", workflow_id, schedule_id)
+        return {"status": "terminated"}
     except RunTooLongError as exc:
         if ended := await _ended_before(exc, run_id):
             return ended
@@ -338,9 +345,9 @@ async def _record_cut_off(
         raise _record_later(ctx) from None
     if end == "workflow_terminated":
         outcome = await stop.stop_run(run_id)
-        if outcome is stop.Outcome.NOT_YET:
+        if outcome in (stop.Outcome.NOT_YET, stop.Outcome.FAILED):
             raise _record_later(ctx)
-        if outcome is not stop.Outcome.NOT_BEGUN:
+        if outcome not in (stop.Outcome.NOT_BEGUN, stop.Outcome.UNKNOWN):
             end = None  # recorded, or the thread is another run's now
     if not await terminal_status(run_id):
         await workflow_executor.record_interrupted_resume(
@@ -779,7 +786,7 @@ async def _record_plan_cut_off(
     stopped = await was_stopped(run_id)
     since = await begun_at(_plan_job_id(run_id, answered_step))
     try:
-        went_on = bool(since) and await workflow_executor.went_on(f"deep-agent-exec-{conversation_id}", since)
+        went_on = bool(since) and await workflow_executor.went_on(waiting_steps.plan_thread(conversation_id), since)
     except workflow_executor.RecordsUnreadableError:
         raise _record_later(ctx) from None
     if went_on:

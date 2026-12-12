@@ -406,12 +406,12 @@ async def test_a_retry_that_cannot_end_a_stopped_run_tries_again(run, rows, fake
     assert statuses(rows) == ["superseded"] and kinds(fake_db) == ["started", "terminated"]
 
 
-async def test_the_route_says_that_it_stopped_also_when_the_end_must_wait(run, rows, client, fake_db, fake_redis, monkeypatch):
+async def test_a_route_that_cannot_find_the_question_says_so(run, rows, client, fake_db, fake_redis, monkeypatch):
     run.plan = [SEND]
     await job()
     with monkeypatch.context() as patch:
         patch.setattr("app.features.workflow.stop.owner_of", down)
-        assert await stop(client, "/runs/r1/terminate")
+        assert not await stop(client, "/runs/r1/terminate")
     with pytest.raises(ApprovalOutOfDateError):
         await approve(rows()[0])
 

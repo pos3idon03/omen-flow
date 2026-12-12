@@ -1,21 +1,28 @@
-"""Ending what a stopped run left waiting, so that no later answer runs the action it asked about.
+"""Stop: once it has answered "stopped", nothing of that run acts, nobody is asked, and the next message starts normally.
 
-Stop first sets a flag on the run (``request_cancellation``). Whoever can take
-the thread then closes its approvals, ends its questions in the checkpoint and
-records the stop (``_end``): the route that stops, or the run itself when it is
-still at work. When neither can, the flag still refuses every answer, and the
-next one to use the thread, or the scheduler, ends the questions.
+One rule does this. A thread has an owner: the run whose graph began on it last,
+and whose question it waits with. A run becomes the owner in one step with the
+check that neither it, nor the owner whose question it answers, was stopped
+(``run_event_stream.claim_thread``), and ``thread_lock.Hold`` ends the graph of an
+owner that is stopped later. So a stop only has to flag the right runs:
 
-Which run a thread's questions belong to is stored when a graph begins on it
-(``thread_lock.Hold.own``), so stopping an old run never ends those of a newer one.
+- the run itself (``stop_run``),
+- and the owner, when the run was to answer its question and has not begun to,
+- or the owner, whoever has the thread and whoever is queued for it, when the thread is named (``stop_thread``).
 
-A plan is stopped with ``waiting_steps.stop_if_waiting``.
+Then whoever can take the thread closes its approvals, ends its questions in the
+checkpoint and records the stop, once (``_end``): the route, the run as it lets the
+thread go, the next one to use the thread, or the scheduler. Until that is done the
+owner's flag refuses every answer.
+
+A run that is over, or that nobody knows any more, is not said to be stopped
+(``Outcome``). A plan has a run of its own and agents on threads of their own
+(``waiting_steps``); ``stop_plan`` stops both.
 """
 
 import uuid
 from datetime import UTC, datetime
-from enum import Enum, auto
-from functools import partial
+from enum import Enum
 from typing import Any
 
 from app.dal import approval_dal, logger_activity_dal
@@ -23,12 +30,16 @@ from app.features.approvals import approval_manager, approval_resume
 from app.features.observability import activity_manager
 from app.features.workflow import pause_gate, thread_lock
 from app.features.workflow.run_event_stream import (
+    adopt_thread,
+    begun_at,
     begun_thread,
     get_run_status,
     owner_of,
-    own_thread,
     publish_event,
+    queued_for,
+    queued_on,
     request_cancellation,
+    terminal_status,
     was_stopped,
     was_thread_stopped,
 )
@@ -38,88 +49,220 @@ from app.utils.logger import get_logger
 logger = get_logger(__name__)
 
 _FINAL = ["workflow_completed", "workflow_terminated"]
-_LIFECYCLE = ["workflow_started", "workflow_resumed", "workflow_interrupted", "workflow_error", *_FINAL]
+_LIFECYCLE = ["trigger_started", "workflow_started", "workflow_resumed", "workflow_interrupted", "workflow_error", *_FINAL]
 
 
 class Outcome(Enum):
-    ENDED = auto()
-    NOT_YET = auto()  # the run still at work on the thread does it, or else the next one to use the thread
-    NOT_ITS_THREAD = auto()  # another run has the thread since
-    NOT_BEGUN = auto()  # it has no thread yet, and will not begin
+    """What a stop did: whether it may be called stopped, and what to say."""
+
+    ENDED = True, "Terminated"
+    NOT_YET = True, "Cancellation requested."  # whoever has the thread ends it, or else the next one to use it
+    NOT_BEGUN = True, "Cancellation requested"  # it will not begin
+    OVER = False, "This run is over, so there was nothing to stop."
+    NOTHING = False, "No active run"
+    UNKNOWN = False, (
+        "This run is not known any more, so it was not stopped. If its approval is still open, please reject it."
+    )
+    FAILED = False, "I could not find out whether this was stopped. Please try again."
+
+    @property
+    def stopped(self) -> bool:
+        return self.value[0]
+
+    @property
+    def message(self) -> str:
+        return self.value[1]
+
+
+# ---------------------------------------------------------------------------
+# Which runs to flag
+# ---------------------------------------------------------------------------
 
 
 async def stop_run(run_id: str) -> Outcome:
-    """Stop this run, and end what it waits for. Raises when the flag cannot be set."""
-    await request_cancellation(run_id)
+    """Stop this run, and end what it waits for or was to answer. Never raises."""
     try:
-        thread_id = await begun_thread(run_id)
-        if not (thread_id and await owner_of(thread_id) == run_id):
-            answer = await _unused_answer(run_id)
-            if answer is None:
-                return Outcome.NOT_ITS_THREAD if thread_id else Outcome.NOT_BEGUN
-            thread_id = answer["thread_id"]
-        return await _hold_and_end(thread_id, run_id)
+        await request_cancellation(run_id)
+        return await _stop_run(run_id)
     except Exception as exc:
-        logger.error("Stopped run not ended yet: run=%s error=%s", run_id, type(exc).__name__)
-        return Outcome.NOT_YET
+        logger.error("Run not stopped for certain: run=%s error=%s", run_id, type(exc).__name__)
+        return Outcome.FAILED
 
 
-async def _unused_answer(run_id: str) -> dict[str, Any] | None:
-    """The approval whose answer this run was to pass on, while it has not."""
+async def _stop_run(run_id: str) -> Outcome:
+    from app.features.agents import waiting_steps
+    from app.features.workflow import workflow_executor
+
+    begun = await begun_thread(run_id)
+    queued, asker = await queued_on(run_id)
+    answer = await _answer_of(run_id)
+    thread_id = begun or queued or (answer or {}).get("thread_id")
+    if not thread_id:
+        return Outcome.UNKNOWN
+    if waiting_steps.is_plan_thread(thread_id):
+        return await stop_plan(run_id)
+
+    owner = await owner_of(thread_id)
+    flagged = owner == run_id
+    if not flagged:
+        if answer:
+            flagged = bool(await pause_gate.find_waiting_pause(thread_id, answer["interrupt_data"]))
+        elif queued:  # a typed message, for what waited then
+            flagged = owner == asker and await pause_gate.takes_text(thread_id)
+        if not flagged and begun and owner is None:
+            since = await begun_at(run_id)
+            if since is None:
+                return Outcome.UNKNOWN
+            flagged = not await workflow_executor.went_on(thread_id, since)
+        if flagged and owner is None:
+            owner = await adopt_thread(thread_id, run_id)
+            flagged = owner == run_id
+        elif flagged:
+            await request_cancellation(owner)
+    outcome = await _hold_and_end(thread_id, owner) if flagged else Outcome.OVER
+    if outcome is Outcome.OVER:
+        if await thread_lock.holder_of(thread_id) == run_id:
+            return Outcome.NOT_YET
+        if not begun:
+            return Outcome.NOT_BEGUN
+    return outcome
+
+
+async def _answer_of(run_id: str) -> dict[str, Any] | None:
+    """The approval whose answer this run passes on, unless that was given up."""
     try:
         approval = await approval_dal.get_approval(str(uuid.UUID(run_id)))
     except ValueError:
         return None  # not the run of an approval
-    if approval and approval["status"] != "pending" and approval_resume.is_open(approval):
-        return approval
-    return None
+    if not approval or approval["status"] not in ("approved", "rejected"):
+        return None
+    return None if "resume_given_up_at" in (approval.get("metadata") or {}) else approval
 
 
-async def _hold_and_end(thread_id: str, run_id: str) -> Outcome:
-    async def end() -> Outcome:
-        # Read again: until the thread was taken, another run may have used it.
-        if await owner_of(thread_id) != run_id:
-            answer = await _unused_answer(run_id)
-            if not answer or not await pause_gate.find_waiting_pause(thread_id, answer["interrupt_data"]):
-                return Outcome.NOT_ITS_THREAD
-        await _end(thread_id, run_id)
-        return Outcome.ENDED
-
-    try:
-        async with thread_lock.hold(thread_id) as held:
-            return await held.finish(end)
-    except (ThreadBusyError, RunLockUnavailableError):
-        logger.info("Stopped run not ended yet, its thread is not free: thread=%s", thread_id)
-        return Outcome.NOT_YET
-
-
-async def flag_thread(thread_id: str) -> str | None:
-    """Let the last run of this thread know that it is stopped. None when no run is known."""
+async def flag_owner(thread_id: str) -> str | None:
+    """Flag the owner of this thread, and return it. A question without one gets one, to be refused by its flag."""
     owner = await owner_of(thread_id)
-    if owner is None and await pause_gate.waits(thread_id):  # from before owners were stored, or long ago
-        owner = uuid.uuid4().hex
-        await own_thread(thread_id, owner)
+    if owner is None and await pause_gate.waits(thread_id):
+        owner = await adopt_thread(thread_id, uuid.uuid4().hex)
     if owner:
         await request_cancellation(owner)
     return owner
 
 
 async def stop_thread(thread_id: str) -> Outcome:
-    """``stop_run`` for the last run of this thread, whichever that is."""
-    owner = await flag_thread(thread_id)
-    return await _hold_and_end(thread_id, owner) if owner else Outcome.NOT_BEGUN
+    """Stop whatever this thread stands for: its run, the plan its agent works for, or the plans of a conversation.
+
+    Never raises.
+    """
+    from app.features.agents import waiting_steps
+
+    try:
+        plans = await waiting_steps.runs_on(thread_id)
+        stopped = [await stop_plan(run_id) for run_id in plans]
+        if waiting_steps.is_plan_thread(thread_id):
+            return _together(stopped)
+        outcome = await _stop_owner(thread_id)
+        return _together(stopped) if stopped else outcome
+    except Exception as exc:
+        logger.error("Thread not stopped for certain: thread=%s error=%s", thread_id, type(exc).__name__)
+        return Outcome.FAILED
 
 
-async def end_if_stopped(thread_id: str, answer_run_id: str | None = None) -> bool:
+async def _stop_owner(thread_id: str) -> Outcome:
+    holder = await thread_lock.holder_of(thread_id)
+    if holder:
+        await request_cancellation(holder)
+    owner = await flag_owner(thread_id)  # after the holder's: that one can become the owner no more
+    queued = await queued_for(thread_id)  # it is about to use the thread
+    if queued:
+        await request_cancellation(queued)
+    if holder:
+        return Outcome.NOT_YET
+    outcome = await _hold_and_end(thread_id, owner) if owner else Outcome.NOTHING
+    return Outcome.NOT_BEGUN if queued and not outcome.stopped else outcome
+
+
+def _together(outcomes: list[Outcome]) -> Outcome:
+    """What to say about several plans. None: nobody knows which run to stop.
+
+    One that is not known any more has nothing left that could act: a plan that waits keeps its stream.
+    """
+    for outcome in (Outcome.FAILED, Outcome.NOT_YET, Outcome.NOT_BEGUN, Outcome.ENDED):
+        if outcome in outcomes:
+            return outcome
+    return Outcome.OVER if outcomes else Outcome.UNKNOWN
+
+
+async def stop_plan(run_id: str) -> Outcome:
+    """Stop this run of a plan, and the agent that waits or works for it. May raise."""
+    from app.features.agents import waiting_steps
+
+    await request_cancellation(run_id)
+    status = await terminal_status(run_id)
+    if status == "waiting":  # no job is there to end it
+        step_thread = await waiting_steps.stop_if_waiting(run_id)
+        if step_thread is None:
+            return Outcome.FAILED
+        await _stop_owner(step_thread)
+        return Outcome.ENDED
+    if status:
+        return Outcome.OVER
+    if await get_run_status(run_id) or await pause_gate.open_step(run_id) is not None:
+        return Outcome.NOT_YET
+    if await begun_thread(run_id):
+        return Outcome.OVER
+    return Outcome.NOT_BEGUN if (await queued_on(run_id))[0] else Outcome.UNKNOWN
+
+
+# ---------------------------------------------------------------------------
+# Ending what waits
+# ---------------------------------------------------------------------------
+
+
+async def _hold_and_end(thread_id: str, owner: str) -> Outcome:
+    """End what the flagged ``owner`` left. Never raises: when that fails, its flag still refuses every answer."""
+
+    async def end() -> Outcome:
+        if await owner_of(thread_id) != owner:
+            return Outcome.OVER
+        waited = await pause_gate.waits(thread_id)
+        if not waited and not await _last_record(thread_id):  # an agent's chat, which records only its questions
+            return Outcome.OVER
+        last = await _end(thread_id, owner)
+        return Outcome.ENDED if waited or last not in _FINAL else Outcome.OVER
+
+    try:
+        try:
+            async with thread_lock.hold(thread_id) as held:
+                return await held.finish(end)
+        except (ThreadBusyError, RunLockUnavailableError):
+            logger.info("Stopped run not ended yet, its thread is not free: thread=%s", thread_id)
+            if await owner_of(thread_id) != owner:
+                return Outcome.OVER
+            if await thread_lock.holder_of(thread_id) in (owner, None) or await pause_gate.waits(thread_id):
+                return Outcome.NOT_YET
+            return Outcome.OVER  # a new message has the thread, and nothing was left for it to answer
+    except Exception as exc:
+        logger.error("Stopped run not ended yet: thread=%s error=%s", thread_id, type(exc).__name__)
+        return Outcome.NOT_YET
+
+
+async def end_if_stopped(thread_id: str, run_id: str | None = None, answers: bool = False) -> bool:
     """End what a stopped run left on this thread. Only for the holder of the thread. Returns whether it was stopped.
 
-    ``answer_run_id`` is the run that was to pass an answer on, which may have been stopped instead.
+    ``run_id`` is the run that has, or had, the thread. When that was stopped while it
+    ``answers`` a question, the question ends with it, also before it became the owner;
+    when nothing waits the stop is recorded all the same.
     """
-    if not await was_thread_stopped(thread_id) and not (answer_run_id and await was_stopped(answer_run_id)):
-        return False
-    if await pause_gate.waits(thread_id):
+    run_stopped = bool(run_id) and await was_stopped(run_id)
+    if run_stopped and answers:
+        await flag_owner(thread_id)
+    owner_stopped = await was_thread_stopped(thread_id)
+    if owner_stopped and await pause_gate.waits(thread_id):
         await _end(thread_id, await owner_of(thread_id))
-    return True
+    elif run_stopped and await _last_record(thread_id):
+        await _record_and_tell(thread_id, run_id)
+    return run_stopped or owner_stopped
 
 
 async def finish_stop(thread_id: str) -> None:
@@ -131,30 +274,89 @@ async def finish_stop(thread_id: str) -> None:
         logger.info("Stopped run not ended yet, its thread is not free: thread=%s", thread_id)
 
 
-async def _end(thread_id: str, run_id: str | None) -> None:
-    """Either of the first two is enough to refuse an answer. A failure is only logged: the flag stays."""
-    for end in (
-        partial(approval_manager.close_for_thread, thread_id, "plan_stopped"),
-        partial(_end_questions, thread_id),
-        partial(_record_and_tell, thread_id, run_id),
+async def _end(thread_id: str, run_id: str | None) -> str | None:
+    """Returns the last record of the thread before. A failure is only logged.
+
+    Either of the first two steps is enough to refuse an answer, and so is the flag, which stays.
+    """
+    note, last = "", None
+    try:
+        cut_off = await cut_off_action(await approval_dal.list_on_thread(thread_id))
+        note = cut_off[1] if cut_off else ""
+    except Exception as exc:
+        cut_off = None
+        logger.error("Approved actions not checked: thread=%s error=%s", thread_id, type(exc).__name__)
+
+    async def close_approvals() -> None:
+        from app.features.agents import waiting_steps
+
+        reason = waiting_steps.PLAN_ENDED if await waiting_steps.step_of(thread_id) else ""
+        await approval_manager.close_for_thread(thread_id, "plan_stopped", reason)
+
+    async def record() -> None:
+        nonlocal last
+        last = await _record_and_tell(thread_id, run_id, note)
+
+    async def tell_the_chat() -> None:
+        from app.features.workflow import agent_tester
+
+        if cut_off and approval_resume.target_of(cut_off[0]) == "agent":
+            await agent_tester.save_reply(cut_off[0]["workflow_id"], thread_id, note, [])
+
+    for step in (
+        close_approvals,
+        lambda: _end_questions(thread_id, note),
+        record,
+        tell_the_chat,
     ):
         try:
-            await end()
+            await step()
         except Exception as exc:
             logger.error("Stopped run not fully ended: thread=%s error=%s", thread_id, type(exc).__name__)
+    return last
 
 
-async def _end_questions(thread_id: str) -> None:
+async def cut_off_action(approvals: list[dict[str, Any]]) -> tuple[dict[str, Any], str] | None:
+    """The approved action that had begun and did not end, and what to say about it.
+
+    Until its step ends, the checkpoint still has the question that was answered.
+    """
+    for row in approvals:
+        if row["status"] != "approved" or "resume_started_at" not in (row.get("metadata") or {}):
+            continue
+        asked = row.get("interrupt_data") or {}
+        if await pause_gate.find_waiting_pause(row["thread_id"], asked):
+            action = f"The approved action {asked['tool_name']}" if asked.get("tool_name") else "An approved action"
+            return row, (
+                f"{action} was at work when this was stopped, so it may already be partly done. "
+                "Please check before you ask for it again."
+            )
+    return None
+
+
+async def _end_questions(thread_id: str, note: str) -> None:
     if await pause_gate.waits(thread_id):
-        await pause_gate.end_questions(thread_id)
+        await pause_gate.end_questions(thread_id, note)
 
 
-async def _record_and_tell(thread_id: str, run_id: str | None) -> None:
-    if await record_stop(thread_id) == "workflow_completed":
-        return  # it ended just before
-    last = await get_run_status(run_id) if run_id else None
-    if last and last["status"] not in ("done", "error", "terminated"):  # not every run has a stream
-        await publish_event(run_id, {"type": "terminated", "thread_id": thread_id})
+# ---------------------------------------------------------------------------
+# Records
+# ---------------------------------------------------------------------------
+
+
+async def _record_and_tell(thread_id: str, run_id: str | None, note: str = "") -> str | None:
+    before = await record_stop(thread_id)
+    if before != "workflow_completed":  # it ended just before
+        last = await get_run_status(run_id) if run_id else None
+        if last and last["status"] not in ("done", "error", "terminated"):  # not every run has a stream
+            told = {"type": "terminated", "thread_id": thread_id, **({"message": note} if note else {})}
+            await publish_event(run_id, told)
+    return before
+
+
+async def _last_record(thread_id: str) -> dict[str, Any]:
+    records = await logger_activity_dal.list_activities(thread_id=thread_id, event_types=_LIFECYCLE, limit=1)
+    return records[0] if records else {}
 
 
 async def record_stop(thread_id: str, **fields: Any) -> str | None:
@@ -163,8 +365,7 @@ async def record_stop(thread_id: str, **fields: Any) -> str | None:
     Nothing is recorded for a run that is over. ``fields`` is what the caller
     knows about the run; otherwise its last record says it.
     """
-    records = await logger_activity_dal.list_activities(thread_id=thread_id, event_types=_LIFECYCLE, limit=1)
-    last = records[0] if records else {}
+    last = await _last_record(thread_id)
     if last.get("event_type") not in _FINAL:
         await activity_manager.log_event(**{
             "workflow_id": last.get("workflow_id"), "workflow_name": last.get("workflow_name") or "",
