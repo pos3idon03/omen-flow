@@ -16,15 +16,18 @@ logger = get_logger(__name__)
 def redis_settings() -> ArqRedisSettings:
     """Connection settings from ``REDIS_URL`` and ``REDIS_PASSWORD``.
 
-    ``REDIS_PASSWORD`` is used as it is. A password inside the URL must be
-    percent-encoded, and wins over ``REDIS_PASSWORD``.
+    A password in the URL wins, and an empty one (``redis://:@host``) says that
+    this Redis has none. Without either, ``REDIS_PASSWORD`` is used, as it is.
+    The user name and password in the URL must be percent-encoded.
     """
     parsed = urlparse(os.getenv("REDIS_URL", "redis://redis:6379/0"))
+    password = os.getenv("REDIS_PASSWORD") if parsed.password is None else unquote(parsed.password)
     return ArqRedisSettings(
         host=parsed.hostname or "localhost",
         port=parsed.port or 6379,
         database=int(parsed.path.lstrip("/") or 0),
-        password=unquote(parsed.password or "") or os.getenv("REDIS_PASSWORD") or None,
+        username=unquote(parsed.username or "") or None,
+        password=password or None,
         ssl=parsed.scheme == "rediss",
     )
 
@@ -43,6 +46,7 @@ class RedisManager:
             host=settings.host,
             port=settings.port,
             db=settings.database,
+            username=settings.username,
             password=settings.password,
             ssl=settings.ssl,
             decode_responses=True,

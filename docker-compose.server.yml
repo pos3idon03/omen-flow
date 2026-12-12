@@ -2,6 +2,7 @@
 #
 #     docker compose -f docker-compose.yml -f docker-compose.server.yml up -d --build
 #
+# Requires Docker Engine >= 28 and Docker Compose >= 2.24.4 (for `!override`).
 # Steps, HTTPS proxy and backups: "Running on a server" in deploy/README.md.
 # The values come from a root .env made from deploy/server.env.example.
 #
@@ -12,7 +13,7 @@
 #   - Passwords of optional profiles are required in deploy/env/*.server.env.
 #     Compose reads the env file of a service only when its profile is on,
 #     while a `${NAME:?}` in this file would stop every start.
-#   - Real accounts instead of the mock users.
+#   - Real accounts instead of the mock users, and no public sign-up.
 #   - Only the gateway, backend and frontends publish a port, on 127.0.0.1, for
 #     an HTTPS proxy on the same machine.
 # `restart: unless-stopped` is already set in docker-compose.yml.
@@ -39,6 +40,10 @@ services:
       TOTP_ENCRYPTION_KEY: ${TOTP_ENCRYPTION_KEY:?see deploy/server.env.example}
       FRONTEND_URL: ${FRONTEND_URL:?see deploy/server.env.example}
       CORS_ORIGINS: ${CORS_ORIGINS:?see deploy/server.env.example}
+      SIGNUP_ENABLED: ${SIGNUP_ENABLED:-false}
+      # The proxies in front (Caddy through Docker, then nginx) have private
+      # addresses. Sign-in limits then count per visitor, not for all together.
+      FORWARDED_ALLOW_IPS: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
 
   workflow-builder-backend:
     ports: !override
@@ -46,6 +51,7 @@ services:
     environment:
       <<: *app-env
       ENFORCE_AUTH: "true"
+      CORS_ORIGINS: ${CORS_ORIGINS:?see deploy/server.env.example}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?see deploy/server.env.example}
       MCP_INTERNAL_API_KEY: ${MCP_INTERNAL_API_KEY:?see deploy/server.env.example}
       SANDBOX_API_KEY: ${SANDBOX_API_KEY:?see deploy/server.env.example}
@@ -82,7 +88,6 @@ services:
     environment:
       POSTGRES_PASSWORD: ${APP_DB_PASSWORD:?see deploy/server.env.example}
       AUTHENTICATOR_PASSWORD: ${APP_DB_AUTHENTICATOR_PASSWORD:?see deploy/server.env.example}
-    ports: !reset []
 
   # Optional profiles
 

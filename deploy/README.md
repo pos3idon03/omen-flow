@@ -58,7 +58,10 @@ automatically). To change it:
   `OLLAMA_API_BASE=http://host.docker.internal:11434`.
 - Hosted model: `LLM_MODEL=gemini/gemini-2.5-flash` plus `GEMINI_API_KEY=...`
   (or the matching key for another provider).
-- NVIDIA GPU: add `-f deploy/compose.gpu.yml`.
+- NVIDIA GPU, on your own computer:
+  `docker compose -f docker-compose.yml -f deploy/compose.gpu.yml --profile ollama up -d`.
+  On a server, append the file to `COMPOSE_FILE` in `.env` instead
+  ([why](#3-start)).
 
 The backend also reads models configured in the UI (stored in the database),
 which take precedence over `LLM_MODEL`.
@@ -75,8 +78,8 @@ read after them and win:
 
 Deployment-wide values (ports, shared secrets) come from your shell or a root
 `.env` through Compose interpolation: `JWT_SECRET`, `ENCRYPTION_KEY`,
-`REDIS_PASSWORD`, `SANDBOX_API_KEY`, `MOCK_USERS_JSON`, `APP_ENV`, `APP_DB_USER`, `APP_DB_PASSWORD`, `APP_DB_NAME`,
-`APP_DB_PORT`, `OLLAMA_MEMORY_LIMIT`, and others referenced as `${VAR:-default}`
+`REDIS_PASSWORD`, `SANDBOX_API_KEY`, `SANDBOX_NETWORK`, `MOCK_USERS_JSON`, `APP_ENV`,
+`APP_DB_USER`, `APP_DB_PASSWORD`, `APP_DB_NAME`, `OLLAMA_MEMORY_LIMIT`, and others referenced as `${VAR:-default}`
 in `docker-compose.yml`.
 
 > [!WARNING]
@@ -87,15 +90,41 @@ in `docker-compose.yml`.
 ### Ports, Redis and the sandbox
 
 Only the gateway, backend and the two frontends are open to your network. Every
-other published port answers on `127.0.0.1` only. Redis and `sandbox-service`
-publish no port.
+other published port answers on `127.0.0.1` only. Redis, `app-db` and
+`sandbox-service` publish no port.
 
-- Redis asks for `REDIS_PASSWORD`. To look inside, run
-  `docker exec -it redis redis-cli`, which already knows the password. If you use
-  another Redis, put its address in `REDIS_URL`. A password inside that address
-  must be percent-encoded, and wins over `REDIS_PASSWORD`.
-- `sandbox-service` answers only calls with `SANDBOX_API_KEY`. The backend and the
+- **Redis** asks for `REDIS_PASSWORD`. To look inside, run
+  `docker exec -it redis redis-cli`, which already knows the password.
+- **Another Redis:** put its address in `REDIS_URL` in
+  `workflow-builder-backend/.env`. The root `.env` does not work for it.
+
+  | `REDIS_URL` | Password used |
+  |---|---|
+  | `redis://host:6379/0` | `REDIS_PASSWORD` |
+  | `redis://:secret@host:6379/0` | `secret` |
+  | `redis://user:secret@host:6379/0` | `secret`, for `user` |
+  | `redis://:@host:6379/0` | None, for a Redis without a password |
+
+  Percent-encode special characters in the address. `REDIS_PASSWORD` needs none.
+- **The app database:** `docker exec -it app-db psql -U omen`. To open port 5434 on
+  `127.0.0.1` for a database program, use `deploy/compose.app-db-port.yml`.
+- **`sandbox-service`** answers only calls with `SANDBOX_API_KEY`. The backend and the
   worker send it, and only they share a network with the service.
+
+### What sandbox code can reach
+
+Code in the sandbox is cut off from Redis, the databases and `sandbox-service`, but
+it has the internet and can also reach your computer:
+
+- **Docker Desktop:** every port that is open on your computer, `127.0.0.1` included,
+  through `host.docker.internal`. That covers the published ports of this stack (the
+  gateway with its public development users, Neo4j, Grafana and the other modules you
+  turned on, and `app-db` if you opened its port) and any other program you run.
+- **Docker Engine on Linux:** the ports that are open to your network, so the gateway,
+  backend and frontends, but not those on `127.0.0.1`.
+
+If your sandbox code needs no internet, set `SANDBOX_NETWORK=none` in the root `.env`.
+It then reaches nothing, and cannot install packages or call web addresses.
 
 ## Limitations of the local database
 
@@ -113,7 +142,10 @@ publish no port.
 
 ## Running on a server
 
-For one Linux server with Docker: Contabo, or a virtual machine on Azure or AWS.
+For one Linux server: Contabo, or a virtual machine on Azure or AWS. It needs
+Docker Engine 28 or newer and Docker Compose 2.24.4 or newer (`docker version`,
+`docker compose version`). Before version 28, other machines on the same network
+could reach ports that Docker publishes on `127.0.0.1`.
 
 Use a virtual machine, not a managed container service (Azure Container Apps,
 AWS Fargate): the sandbox starts containers itself and needs the Docker socket.
@@ -137,6 +169,9 @@ Add other people on the builder's **Roles** page (`/roles`). They choose their f
 password with **Forgot password**, which needs a mail server (`SMTP_*`). Without one,
 create the person with a password in the Supabase dashboard (Authentication, Users)
 and then give them a role on the Roles page.
+
+Public sign-up is closed. The sign-up page is still there, and answers that an
+administrator must add the person. `SIGNUP_ENABLED=true` in `.env` opens it.
 
 ### 2. Settings
 
@@ -165,6 +200,18 @@ docker compose -f docker-compose.yml -f docker-compose.server.yml up -d --build
 `COMPOSE_FILE` in `.env` names both files, so a plain `docker compose up -d` and
 `./rebuild.sh` do the same. If a value is missing, the start stops and names it.
 
+Use plain `docker compose` from here on. `-f` replaces `COMPOSE_FILE`, so a command
+that names only some of the files leaves the server setup out. To add a file, append
+it in `.env`, for example for an NVIDIA GPU:
+
+```bash
+COMPOSE_FILE=docker-compose.yml:docker-compose.server.yml:deploy/compose.gpu.yml
+```
+
+If it happens anyway, `AUTH_PROVIDER=real` in `.env` makes the gateway refuse to
+start, so the mock users do not work. The four main ports are then open on every
+network address until you run plain `docker compose up -d` again.
+
 Check the gateway with `docker logs auth-gateway`. It says
 `Seed admin: ensured SuperAdmin` once the administrator exists.
 
@@ -175,8 +222,9 @@ put this in `/etc/caddy/Caddyfile`. Caddy gets the certificates by itself.
 
 ```caddyfile
 (omen) {
-	# No public sign-up, and no metrics or API description for strangers.
-	@closed path /auth/signup /api/metrics /api/docs* /api/redoc* /api/openapi.json
+	# Not for strangers: metrics, the state of the queue, the API description.
+	# The other /api/webhooks addresses stay open: Slack and Telegram call them.
+	@closed path /api/metrics /api/webhooks/queue/status /api/docs* /api/redoc* /api/openapi.json
 	respond @closed 404
 }
 
@@ -201,9 +249,10 @@ proxy, turn off response buffering and compression for `/api/` and allow at leas
 300 seconds without data (in nginx: `proxy_buffering off; gzip off;
 proxy_read_timeout 300s;`).
 
-> [!IMPORTANT]
-> Keep the `/auth/signup` line. The gateway lets anyone who reaches that address
-> create an account. Such an account has no role, but it is an account.
+Sign-in attempts are limited per visitor. The gateway takes the visitor's address
+from `X-Forwarded-For`, which Caddy sets itself: it ignores what a visitor sends.
+If something stands in front of Caddy, such as a cloud load balancer, set
+`trusted_proxies` in Caddy, or all visitors share one limit.
 
 ### 5. Firewall
 
@@ -225,9 +274,9 @@ ssh -L 3300:<address>:3000 you@server
 ```
 
 Code in the sandbox can reach the internet, and with it the address where Azure and
-AWS hand out the credentials of the virtual machine (`169.254.169.254`). If you use
-the sandbox, give the machine no managed identity or IAM role. On AWS, also require
-IMDSv2 with a hop limit of 1.
+AWS hand out the credentials of the virtual machine (`169.254.169.254`). If the
+code needs no internet, set `SANDBOX_NETWORK=none`. Otherwise give the machine no
+managed identity or IAM role. On AWS, also require IMDSv2 with a hop limit of 1.
 
 ### 6. Redis services
 
@@ -266,6 +315,7 @@ them:
 B="$HOME/omen-backup"; mkdir -p "$B" && chmod 700 "$B"
 docker compose stop workflow-builder-backend workflow-worker
 
+find . -maxdepth 2 -name .env | tar czf "$B/env-files.tar.gz" -T -
 docker exec app-db sh -c 'pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"' > "$B/app-db.dump"
 docker exec checkpoint-db sh -c 'pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"' > "$B/checkpoint-db.dump"
 docker run --rm --volumes-from redis -v "$B:/backup" alpine \
@@ -276,7 +326,33 @@ docker run --rm --volumes-from workflow-worker -v "$B:/backup" alpine \
 docker compose start workflow-builder-backend workflow-worker
 ```
 
-Copy the folder to another machine, and try a restore before you need one.
+The folder now holds every password. Copy it to another machine, encrypted, and try
+a restore before you need one.
+
+### 9. Restoring
+
+On a new server, or after `docker compose down -v`, which deletes all data. Use the
+same version of the code as the backup, and run this in the repository.
+
+```bash
+B="$HOME/omen-backup"
+tar xzf "$B/env-files.tar.gz"
+docker compose up --no-start --build        # creates empty volumes, starts nothing
+
+docker run --rm --volumes-from redis -v "$B:/backup" alpine \
+  tar xzf /backup/redis.tar.gz -C /data
+docker run --rm --volumes-from workflow-worker -v "$B:/backup" alpine \
+  tar xzf /backup/shared-files.tar.gz -C /app/data/shared
+
+docker compose up -d app-db checkpoint-db
+for db in app-db checkpoint-db; do
+  until docker exec $db pg_isready -q -h 127.0.0.1; do sleep 1; done
+  docker exec -i $db sh -c \
+    'pg_restore --clean --if-exists --create -U "$POSTGRES_USER" -d postgres' < "$B/$db.dump"
+done
+
+docker compose up -d
+```
 
 ## Resetting
 

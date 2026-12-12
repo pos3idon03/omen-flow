@@ -2,6 +2,11 @@
 #
 #   docker compose -f docker-compose.yml -f deploy/compose.gpu.yml --profile ollama up -d
 #
+# On a server, do not use -f: it replaces COMPOSE_FILE from .env, and with it
+# the server setup. Append this file to COMPOSE_FILE instead:
+#
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.server.yml:deploy/compose.gpu.yml
+#
 # Requires the NVIDIA Container Toolkit (or Docker Desktop with GPU support).
 services:
   ollama:

@@ -12,6 +12,7 @@ tests
 !/docs/
 !/workflow-builder-backend/tests/
 !/sandbox-service/tests/
+!/auth-gateway/tests/
 .env
 .env.*example
 .env.production

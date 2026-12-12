@@ -16,6 +16,7 @@ from app.features.queue.redis_pool import redis_manager
 from app.features.seeder import run_dev_seed
 from app.features.tools.tool_seeder import seed_builtin_tools
 from app.routes import register_routers
+from app.utils.config import get_cors_origins
 from app.utils.log_masking import MaskWebhookPathFilter, mask_path
 
 logger = logging.getLogger(__name__)
@@ -68,13 +69,23 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+
+def add_cors(app: FastAPI) -> None:
+    """Let the sites in ``CORS_ORIGINS`` call the API; every site when it is empty.
+
+    Credentials are allowed for listed sites only, as in the auth-gateway.
+    """
+    origins = get_cors_origins()
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=origins or ["*"],
+        allow_credentials=bool(origins),
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+
+add_cors(app)
 
 app.add_middleware(AuthContextMiddleware)
 

@@ -44,6 +44,11 @@ _optional_bearer = HTTPBearer(auto_error=False)
 async def signup(request: Request, body: SignupRequest) -> LoginResponse:
     """Register a new user and return a JWT plus user profile."""
     settings = get_settings()
+    if not settings.signup_enabled:
+        raise HTTPException(
+            status_code=403,
+            detail="Sign-up is closed. Ask an administrator to add you.",
+        )
     if settings.auth_provider == "mock":
         raise HTTPException(
             status_code=501,

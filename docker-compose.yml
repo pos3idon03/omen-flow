@@ -94,6 +94,8 @@ services:
       - ./workflow-builder-backend/app:/app/app
       - ./workflow-builder-backend/tests:/app/tests
     depends_on:
+      redis:
+        condition: service_healthy
       checkpoint-db:
         condition: service_started
       db-migrate:
@@ -123,7 +125,7 @@ services:
       - ./workflow-builder-backend/app:/app/app
     depends_on:
       redis:
-        condition: service_started
+        condition: service_healthy
       checkpoint-db:
         condition: service_started
       db-migrate:
@@ -225,13 +227,12 @@ services:
   app-db:
     image: pgvector/pgvector:pg16
     container_name: app-db
+    # No port: see deploy/compose.app-db-port.yml to open one.
     environment:
       POSTGRES_USER: ${APP_DB_USER:-omen}
       POSTGRES_PASSWORD: ${APP_DB_PASSWORD:-omen}
       POSTGRES_DB: ${APP_DB_NAME:-omen}
       AUTHENTICATOR_PASSWORD: ${APP_DB_AUTHENTICATOR_PASSWORD:-authenticator}
-    ports:
-      - "127.0.0.1:${APP_DB_PORT:-5434}:5432"
     volumes:
       - app-db-data:/var/lib/postgresql/data
       - ./deploy/db/init:/docker-entrypoint-initdb.d:ro
@@ -554,7 +555,8 @@ services:
       - SANDBOX_CPU_LIMIT=0.5
       - SANDBOX_MAX_SESSIONS=10
       - SESSION_TTL_SECONDS=900
-      - SANDBOX_NETWORK=bridge
+      # "none" cuts sandbox code off from every network, the internet included.
+      - SANDBOX_NETWORK=${SANDBOX_NETWORK:-bridge}
       - SANDBOX_PIDS_LIMIT=64
       - SECCOMP_PROFILE_PATH=/app/seccomp-sandbox.json
       # Set SANDBOX_RUNTIME=runsc to use gVisor when available

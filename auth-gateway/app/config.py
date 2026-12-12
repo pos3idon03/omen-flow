@@ -31,6 +31,9 @@ class Settings(BaseSettings):
 
     mock_users_json: str = "[]"
 
+    # False: only an administrator adds people
+    signup_enabled: bool = True
+
     seed_admin_email: str = Field(
         default="admin@admin.com",
         validation_alias=AliasChoices("SEED_ADMIN_EMAIL", "seed_admin_email"),

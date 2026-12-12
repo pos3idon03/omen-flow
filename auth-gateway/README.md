@@ -15,6 +15,8 @@ Uses Supabase Auth for identity management and a dedicated `auth_gateway` schema
 | `JWT_SECRET` | Shared secret for HS256 (must match `workflow-builder-backend`) |
 | `JWT_EXPIRE_DAYS` | Access token lifetime in days (default `7`; set at image build via Docker `ARG`) |
 | `MOCK_USERS_JSON` | JSON array of users when `AUTH_PROVIDER=mock` |
+| `SIGNUP_ENABLED` | `false` closes `/auth/signup` (default `true`) |
+| `FORWARDED_ALLOW_IPS` | Proxies whose `X-Forwarded-For` is believed, as addresses or ranges. Sign-in limits count per visitor only with it |
 | `CORS_ORIGINS` | Comma-separated origins; empty allows all |
 
 ## Auth flow

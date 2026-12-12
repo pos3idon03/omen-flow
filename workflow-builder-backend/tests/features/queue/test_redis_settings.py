@@ -58,19 +58,32 @@ async def test_password_in_the_url_is_decoded(connect_settings, monkeypatch):
     assert settings["ssl"] is True
 
 
-async def test_password_in_the_url_wins(connect_settings, monkeypatch):
-    monkeypatch.setenv("REDIS_URL", "redis://:from-url@cache.example:6379/0")
-    monkeypatch.setenv("REDIS_PASSWORD", "from-variable")
+@pytest.mark.parametrize("variable", [None, "", "from-variable"])
+@pytest.mark.parametrize(
+    ("login", "user", "password"),
+    [
+        # Nothing about a password in the URL: REDIS_PASSWORD decides.
+        ("", None, "VARIABLE"),
+        ("@", None, "VARIABLE"),
+        ("app@", "app", "VARIABLE"),
+        # A password in the URL wins.
+        (":from-url@", None, "from-url"),
+        ("app:from-url@", "app", "from-url"),
+        ("a%40b:from%2Furl@", "a@b", "from/url"),
+        # An empty one says that this Redis has no password.
+        (":@", None, None),
+        ("app:@", "app", None),
+    ],
+)
+async def test_who_decides_the_login(connect_settings, monkeypatch, login, user, password, variable):
+    monkeypatch.setenv("REDIS_URL", f"redis://{login}cache.example:6379/0")
+    if variable is not None:
+        monkeypatch.setenv("REDIS_PASSWORD", variable)
 
-    assert (await connect_settings())["password"] == "from-url"
+    settings = await connect_settings()
 
-
-@pytest.mark.parametrize("password", [None, ""])
-async def test_no_password_stays_none(connect_settings, monkeypatch, password):
-    if password is not None:
-        monkeypatch.setenv("REDIS_PASSWORD", password)
-
-    assert (await connect_settings())["password"] is None
+    assert settings["username"] == user
+    assert settings["password"] == ((variable or None) if password == "VARIABLE" else password)
 
 
 async def test_the_password_is_not_logged(connect_settings, monkeypatch, caplog):
