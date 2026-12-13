@@ -96,7 +96,7 @@ def test_the_size_of_what_is_packed_in_a_file(client, monkeypatch, over, status)
 def test_a_zip_bomb_is_not_unpacked(client, monkeypatch):
     content = io.BytesIO(a_docx("Text"))
     with zipfile.ZipFile(content, "a", zipfile.ZIP_DEFLATED) as packed, packed.open("word/big.xml", "w") as big:
-        for _ in range(pdf_store.MAX_UNPACKED // MB + 1):
+        for _ in range(201):  # one more than is allowed
             big.write(bytes(MB))
     assert len(content.getvalue()) < MB
 
