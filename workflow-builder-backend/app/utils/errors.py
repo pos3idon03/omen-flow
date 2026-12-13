@@ -242,12 +242,16 @@ class QuestionNotReadError(ConversationRefusedError):
 class RightsNotCheckedError(ConversationRefusedError):
     """Nobody can tell what the owner of a personal bot may do, so it does nothing."""
 
+    code = "rights_not_checked"
+
     def __init__(self) -> None:
         super().__init__("I can't check what you may run right now, so please try again in a moment.", status_code=503)
 
 
 class ConversationNotFoundError(ConversationRefusedError):
     """It does not exist, or the caller may not know that it does."""
+
+    code = "conversation_not_found"
 
     def __init__(self) -> None:
         super().__init__("Conversation not found", status_code=404)
@@ -256,6 +260,8 @@ class ConversationNotFoundError(ConversationRefusedError):
 class RunNotFoundError(ConversationRefusedError):
     """``ConversationNotFoundError`` for a run."""
 
+    code = "run_not_found"
+
     def __init__(self) -> None:
         super().__init__("Run not found", status_code=404)
 
@@ -263,12 +269,16 @@ class RunNotFoundError(ConversationRefusedError):
 class AgentNotAllowedError(ConversationRefusedError):
     """The caller has no grant for an agent that they want to run."""
 
+    code = "agent_not_allowed"
+
     def __init__(self) -> None:
         super().__init__("Not allowed to use this agent", status_code=403)
 
 
 class OwnerUnknownError(ConversationRefusedError):
     """The store that could tell whose an older conversation is cannot be read."""
+
+    code = "conversation_owner_unknown"
 
     def __init__(self) -> None:
         super().__init__("This conversation cannot be opened right now. Please try again in a moment.", status_code=503)

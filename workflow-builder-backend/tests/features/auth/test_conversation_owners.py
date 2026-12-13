@@ -54,6 +54,7 @@ PLANS = [
     ("DELETE", f"/deep-agent/conversations/{CONV}", None),
     ("POST", f"/threads/deep-agent-exec-{CONV}/terminate", None),
 ]
+NOT_THEIRS = {"detail": "Conversation not found", "code": "conversation_not_found"}
 RUN_ROUTES = ["/runs/{}", "/deep-agent/runs/{}"]
 
 
@@ -150,7 +151,7 @@ async def test_nothing_starts_on_the_thread_of_somebody_else(
     own(fake_db, "t-1", owner)
     as_role("Builder", "bob")
     response = await client.post(path, json={**body, "thread_id": "t-1"})
-    assert response.status_code == 404 and response.json() == {"detail": "Conversation not found"}
+    assert response.status_code == 404 and response.json() == NOT_THEIRS
     assert began == [] and fake_redis.jobs == []
     assert owners(fake_db) == {"t-1": owner}
 
@@ -288,7 +289,7 @@ async def test_others_do_not_find_a_plan(client, fake_db, fake_redis, began, as_
     fake_db.seed("deep_agent_conversations", {"id": CONV, "user_id": "ann", "title": "old"})
     theirs = await client.request(method, path, json=body)
     assert missing.status_code == theirs.status_code == 404
-    assert missing.json() == theirs.json() == {"detail": "Conversation not found"}
+    assert missing.json() == theirs.json() == NOT_THEIRS
     assert began == [] and fake_redis.jobs == [] and fake_db.rows("deep_agent_messages") == []
     assert [c["title"] for c in fake_db.rows("deep_agent_conversations")] == ["old"]
 
@@ -340,7 +341,7 @@ async def test_others_do_not_find_a_run(client, began, as_role, run_of_ann, even
     as_role("Builder", "bob")
     for method, what in (("GET", "events"), ("GET", "status"), ("POST", "terminate")):
         response = await client.request(method, f"{base.format(run_of_ann)}/{what}")
-        assert response.status_code == 404 and response.json() == {"detail": "Run not found"}, what
+        assert response.status_code == 404 and response.json() == {"detail": "Run not found", "code": "run_not_found"}, what
     assert [name for name, _ in began if name.startswith("stop")] == []
 
 

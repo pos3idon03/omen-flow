@@ -61,6 +61,7 @@ from app.utils.errors import (
     QuestionUnknownError,
     RunStoppedError,
     WorkflowBuilderError,
+    code_of,
     text_for_people,
 )
 from app.utils.image_upload import extract_and_upload_images
@@ -912,7 +913,7 @@ async def _resume_agent_to_stream(
         action_note, _ = await stop.end_failed_step(thread_id)
         said = _with_note(text_for_people(exc), action_note)
         await held.release()
-        await publish_event(run_id, {"type": "error", "message": said})
+        await publish_event(run_id, {"type": "error", "message": said, **code_of(exc)})
         await set_run_ttl(run_id)
         return {"status": "error", "thread_id": thread_id, "error": said, "cut_off": action_note}
     if last["type"] == "done":

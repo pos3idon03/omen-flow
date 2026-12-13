@@ -34,7 +34,7 @@ from app.features.auth.dependencies import get_auth_context
 from app.features.workflow.run_event_stream import set_run_owner
 from app.routes.owned import may_follow, own_plan, own_run, sse_of_run
 from app.routes.refusal import Refusal
-from app.utils.errors import ConversationRefusedError, text_for_people
+from app.utils.errors import ConversationNotFoundError, ConversationRefusedError, text_for_people
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -325,7 +325,7 @@ async def get_conversation(
     """Return a deep-agent conversation with its messages."""
     conv = await dal.get_conversation(conversation_id, user_id=owner)
     if not conv:
-        raise HTTPException(status_code=404, detail="Conversation not found")
+        raise Refusal(ConversationNotFoundError())
     messages = await dal.list_messages(conversation_id)
     conv["messages"] = messages
     return _to_conv_response(conv)
@@ -346,7 +346,7 @@ async def update_conversation(
         raise HTTPException(status_code=400, detail="No fields to update")
     conv = await dal.update_conversation(conversation_id, user_id=owner, data=data)
     if not conv:
-        raise HTTPException(status_code=404, detail="Conversation not found")
+        raise Refusal(ConversationNotFoundError())
     return _to_conv_response(conv)
 
 
@@ -358,7 +358,7 @@ async def delete_conversation(
     """Delete a deep-agent conversation."""
     deleted = await dal.delete_conversation(conversation_id, user_id=owner)
     if not deleted:
-        raise HTTPException(status_code=404, detail="Conversation not found")
+        raise Refusal(ConversationNotFoundError())
 
 
 @router.post(
@@ -374,7 +374,7 @@ async def save_message(
     """Persist a message in a deep-agent conversation."""
     conv = await dal.get_conversation(conversation_id, user_id=owner)
     if not conv:
-        raise HTTPException(status_code=404, detail="Conversation not found")
+        raise Refusal(ConversationNotFoundError())
     data = {
         "conversation_id": conversation_id,
         "role": body.role,

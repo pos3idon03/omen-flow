@@ -919,7 +919,7 @@ async def run_deep_agent_execute(
         logger.error("Deep agent execute failed: run=%s error=%s", run_id, type(exc).__name__)
         from app.features.workflow.run_event_stream import publish_event
 
-        await publish_event(run_id, {"type": "error", "message": text_for_people(exc)})
+        await publish_event(run_id, {"type": "error", "message": text_for_people(exc), **code_of(exc)})
         return {"status": "error", "detail": text_for_people(exc)}
 
 

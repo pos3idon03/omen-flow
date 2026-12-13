@@ -48,7 +48,7 @@ async def compile_workflow_endpoint(
             edge_count=len(manifest.get("edges", [])),
         )
     except WorkflowBuilderError as e:
-        raise HTTPException(status_code=e.status_code, detail=e.message)
+        raise Refusal(e)
 
 
 @router.post("/workflows/{workflow_id}/execute", response_model=ExecuteWorkflowResponse)
@@ -110,7 +110,7 @@ async def execute_workflow_stream(
             headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
         )
     except WorkflowBuilderError as e:
-        raise HTTPException(status_code=e.status_code, detail=e.message)
+        raise Refusal(e)
 
 
 @router.post(
@@ -170,7 +170,7 @@ async def resume_workflow_stream(
             headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
         )
     except WorkflowBuilderError as e:
-        raise HTTPException(status_code=e.status_code, detail=e.message)
+        raise Refusal(e)
 
 
 @router.post(

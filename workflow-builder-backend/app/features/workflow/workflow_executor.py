@@ -2732,7 +2732,7 @@ async def _run_graph_to_stream(
             finished_at=datetime.now(UTC),
         )
         await held.release()
-        await publish_event(run_id, {"type": "error", "message": said})
+        await publish_event(run_id, {"type": "error", "message": said, **code_of(exc)})
         await set_run_ttl(run_id)
         return {"status": "error", "thread_id": thread_id, "error": said, "cut_off": action_note}
 

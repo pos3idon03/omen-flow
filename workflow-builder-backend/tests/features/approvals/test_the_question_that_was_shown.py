@@ -214,7 +214,7 @@ async def test_only_the_starter_and_an_administrator_are_told_the_action(
     else:
         response = await client.post(path, json={"workflow_id": "wf-1", "thread_id": "t-1", "message": "yes", "input": "yes"})
         body = response.json()
-        assert response.status_code == 404 and body == {"detail": "Conversation not found"}
+        assert response.status_code == 404 and body == {"detail": "Conversation not found", "code": "conversation_not_found"}
     assert ("purple-elephant" in json.dumps(body)) is told and "purple-elephant" not in caplog.text
 
 
@@ -354,7 +354,7 @@ async def test_another_user_is_not_told_what_an_agent_asks(client, chat, asked_i
     await asked_in_chat()
     is_user(monkeypatch, OTHER)
     response = await client.post(path, json={**said(path, "approved"), "thread_id": "t-1"})
-    assert response.status_code == 404 and response.json() == {"detail": "Conversation not found"}
+    assert response.status_code == 404 and response.json() == {"detail": "Conversation not found", "code": "conversation_not_found"}
 
 
 # -- questions for a reviewer ----------------------------------------------------------------------------------------------------

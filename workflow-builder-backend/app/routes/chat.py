@@ -149,7 +149,7 @@ async def match_chat_workflow(
             available_workflows=[WorkflowMatch(**w) for w in result.get("available_workflows", [])],
         )
     except WorkflowBuilderError as e:
-        raise HTTPException(status_code=e.status_code, detail=e.message)
+        raise Refusal(e)
 
 
 @router.post("/route", response_model=ExecuteWorkflowResponse)
@@ -208,7 +208,7 @@ async def route_chat_message_stream(
             headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
         )
     except WorkflowBuilderError as e:
-        raise HTTPException(status_code=e.status_code, detail=e.message)
+        raise Refusal(e)
 
 
 @router.post("/threads/{thread_id}/resume/stream", dependencies=[Depends(own_thread)])
@@ -239,7 +239,7 @@ async def resume_chat_stream(
             headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
         )
     except WorkflowBuilderError as e:
-        raise HTTPException(status_code=e.status_code, detail=e.message)
+        raise Refusal(e)
 
 
 # ── Title generation ────────────────────────────────────────────────
@@ -285,7 +285,7 @@ async def create_conversation(
         )
         return ConversationResponse(**conv)
     except WorkflowBuilderError as e:
-        raise HTTPException(status_code=e.status_code, detail=e.message)
+        raise Refusal(e)
 
 
 @router.get("/conversations", response_model=list[ConversationResponse])
@@ -336,7 +336,7 @@ async def get_conversation(
         conv = await chat_history.get_conversation(chat_id, user_id=ctx.user_id)
         return ConversationResponse(**conv)
     except WorkflowBuilderError as e:
-        raise HTTPException(status_code=e.status_code, detail=e.message)
+        raise Refusal(e)
 
 
 @router.patch("/conversations/{chat_id}", response_model=ConversationResponse)
@@ -351,7 +351,7 @@ async def update_conversation(
         conv = await chat_history.update_conversation(chat_id, user_id=ctx.user_id, data=data)
         return ConversationResponse(**conv)
     except WorkflowBuilderError as e:
-        raise HTTPException(status_code=e.status_code, detail=e.message)
+        raise Refusal(e)
 
 
 @router.delete("/conversations/{chat_id}", status_code=204)
@@ -363,7 +363,7 @@ async def delete_conversation(
     try:
         await chat_history.delete_conversation(chat_id, user_id=ctx.user_id)
     except WorkflowBuilderError as e:
-        raise HTTPException(status_code=e.status_code, detail=e.message)
+        raise Refusal(e)
 
 
 # ── Message CRUD ────────────────────────────────────────────────────
@@ -383,7 +383,7 @@ async def list_messages(
     try:
         await chat_history.get_conversation(chat_id, user_id=ctx.user_id)
     except WorkflowBuilderError as e:
-        raise HTTPException(status_code=e.status_code, detail=e.message)
+        raise Refusal(e)
     result = await chat_history.list_messages(chat_id, limit=limit, offset=offset)
     return PaginatedMessagesResponse(
         messages=[MessageResponse(**m) for m in result["messages"]],
@@ -414,7 +414,7 @@ async def create_message(
         )
         return MessageResponse(**msg)
     except WorkflowBuilderError as e:
-        raise HTTPException(status_code=e.status_code, detail=e.message)
+        raise Refusal(e)
 
 
 @router.patch(
@@ -440,4 +440,4 @@ async def update_message(
         )
         return MessageResponse(**msg)
     except WorkflowBuilderError as e:
-        raise HTTPException(status_code=e.status_code, detail=e.message)
+        raise Refusal(e)

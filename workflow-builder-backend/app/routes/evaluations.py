@@ -7,7 +7,8 @@ from app.features.auth import ownership
 from app.features.auth.context import AuthContext
 from app.features.auth.dependencies import get_auth_context
 from app.features.evaluation import evaluation_manager
-from app.utils.errors import ConversationNotFoundError
+from app.routes.refusal import Refusal
+from app.utils.errors import ConversationNotFoundError, OwnerUnknownError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -22,6 +23,8 @@ async def get_evaluation(thread_id: str, ctx: AuthContext = Depends(get_auth_con
         row = await evaluation_manager.get_evaluation(thread_id)
     except ConversationNotFoundError:
         row = None
+    except OwnerUnknownError as exc:
+        raise Refusal(exc)
     except Exception as exc:
         logger.error("Failed to fetch evaluation for thread %s: %s", thread_id, exc)
         raise HTTPException(status_code=500, detail="Failed to fetch evaluation")

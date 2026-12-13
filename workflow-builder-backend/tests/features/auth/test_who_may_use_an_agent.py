@@ -32,7 +32,7 @@ def ann(fake_db, began, as_role):  # noqa: F811
 @pytest.mark.parametrize("path,body", CHAT + PLANS)
 async def test_an_agent_without_a_grant_does_not_start(client, ann, began, fake_redis, path, body):  # noqa: F811
     response = await client.post(path, json=body)
-    assert response.status_code == 403 and response.json() == {"detail": "Not allowed to use this agent"}
+    assert response.status_code == 403 and response.json() == {"detail": "Not allowed to use this agent", "code": "agent_not_allowed"}
     assert began == [] and fake_redis.jobs == []
 
 

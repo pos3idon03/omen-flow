@@ -574,7 +574,7 @@ async def stream_plan(
 
     except Exception as exc:
         logger.error("Deep agent plan generation failed: %s", type(exc).__name__)
-        yield _sse_event({"type": "error", "content": text_for_people(exc)})
+        yield _sse_event({"type": "error", "content": text_for_people(exc), **code_of(exc)})
         await activity_manager.log_event(
             thread_id=thread_id,
             workflow_name=workflow_name,
