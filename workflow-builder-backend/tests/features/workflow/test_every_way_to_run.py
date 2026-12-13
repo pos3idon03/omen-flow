@@ -525,6 +525,29 @@ async def test_a_reader_that_leaves(story):
     agree("reader left, stream", await story.outcome())
 
 
+@pytest.mark.parametrize("failed", [False, True])
+async def test_a_stream_is_kept_alive_while_a_step_works(story, failed):
+    """Also while it works for the second time."""
+    gate, errors = Gate(), [broken()] if failed else []
+
+    async def step(state):
+        if errors:
+            raise errors.pop()
+        return await waits_at(gate)(state)
+
+    real = workflow_executor._iter_with_heartbeat
+    story.patch.setattr(workflow_executor, "_iter_with_heartbeat", lambda steps: real(steps, 0.01))
+    story.compile(LAST, ("slow", step))
+    task = asyncio.create_task(story.go("stream"))
+    await reached(gate)
+    await asyncio.sleep(0.05)
+    gate.go.set()
+    await task
+    kept = json.dumps(": keepalive\n\n")
+    told = [line for line in story.told if line != f"event {kept}"]
+    assert len(story.told) - len(told) >= 2 and [json.loads(t[6:])["type"] for t in told[:-1]] == ["thread_id", "chunk", "chunk", "done"]
+
+
 # -- an answer -----------------------------------------------------------------------------------------------------------------------
 
 def channel_for(way: str) -> str:

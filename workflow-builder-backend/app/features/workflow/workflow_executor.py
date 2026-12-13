@@ -33,6 +33,7 @@ from app.features.workflow.agent_text import (
 from app.features.workflow.human_message import build_human_message
 from app.features.workflow.memory_retriever import retrieve_relevant_memories
 from app.features.workflow.run_event_stream import (
+    KEEPALIVE_EVENT_TYPE,
     is_cancellation_requested,
     queued_on,
     was_stopped,
@@ -266,7 +267,7 @@ def new_graph_run_id() -> str:
 
 @dataclass
 class _Run:
-    """One run of a workflow on its thread: what it works with, and what it begins with."""
+    """One run of a workflow on its thread: what it works and begins with, and what has come of it."""
 
     compiled: Any
     manifest: dict[str, Any]
@@ -281,10 +282,21 @@ class _Run:
     started_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     query: Any = None
     note: str = ""  # what the sender must know before the response
+    outputs: list[dict[str, Any]] = field(default_factory=list)  # of each step
+    files: list[dict[str, Any]] = field(default_factory=list)
+    trace_id: str | None = None
+    tried_again: bool = False  # after an error
+    evaluated: bool = False
+    question: dict[str, Any] | None = None  # that it ended with, as the app gets it
 
     @property
     def name(self) -> str:
         return self.manifest.get("name", "")
+
+    @property
+    def project(self) -> str:
+        """In Phoenix."""
+        return self.config.get("metadata", {}).get("phoenix_project", "")
 
     @property
     def tool_map(self) -> dict[str, str]:
@@ -1119,231 +1131,248 @@ async def _iter_with_heartbeat(
         await aiter.aclose()
 
 
-async def _stream_graph(run: _Run) -> AsyncIterator[str]:
-    """Shared SSE streaming loop used by both execute and resume paths.
+async def _read_aloud(run: _Run, node: str, data: Any) -> list[dict[str, Any]]:
+    """What the app sees of a step: its thoughts, its calls and what it said."""
+    output: dict[str, Any] = {"node": node}
+    events: list[dict[str, Any]] = []
+    data = data if isinstance(data, dict) else {}
+    messages = data.get("messages") or []
+    said = _last_said(messages)
+    if said and said.tool_calls:  # then it was only a thought
+        said = None
+    if said:
+        text = _text_of(said)
+        output |= {**({"response": text} if text else {}), **_for_channel(messages, text)}
+    for message in messages:
+        if not isinstance(message, AIMessage) or message is said:
+            continue
+        if thought := extract_text_content(message.content) if message.content else "":
+            events.append({"type": "thinking", "node": node, "content": thought})
+        events += [{"type": "tool_call", "node": node, "name": c["name"]} for c in message.tool_calls if c.get("name")]
+    run.files.extend(data.get("generated_files") or [])
+    run.outputs.append(output)
+    await run.record("stream_chunk", started_at=None, node_name=node, node_type="stream")
+    return [*events, _chunk(output)]
 
-    ``note`` is told to the sender first and again with the response. The thread
-    is released before the event that ends the run. A step is tried again as in ``_run_graph``.
+
+async def _read_briefly(run: _Run, node: str, data: Any) -> list[dict[str, Any]]:
+    """Only what a step said, if also as a thought. Its files are not told."""
+    said = _last_said(data.get("messages") or []) if isinstance(data, dict) else None
+    text = _text_of(said) if said else ""
+    output = {"node": node, **({"response": text} if text else {})}
+    run.outputs.append(output)
+    return [_chunk(output)]
+
+
+def _last_said(messages: list[Any]) -> AIMessage | None:
+    return next((m for m in reversed(messages) if isinstance(m, AIMessage) and m.content), None)
+
+
+def _text_of(message: AIMessage) -> str:
+    return extract_text_content(message.content).strip().strip("\u200b").strip()
+
+
+def _chunk(output: dict[str, Any]) -> dict[str, Any]:
+    said = {"content": output["response"]} if "response" in output else {}
+    return {"type": "chunk", "node": output["node"], **said}
+
+
+_Read = Callable[[_Run, str, Any], Awaitable[list[dict[str, Any]]]]
+
+
+@dataclass(frozen=True)
+class _Way:
+    """In what the ways to run a graph differ. All else is the same for each of them."""
+
+    read: _Read  # makes the events of a step from what it returned
+    read_again: _Read | None = None  # the same after an error, with which the run goes on once. None: it does not
+    keepalive: bool = False  # an event for each time in which nothing happens
+
+
+_SSE = _Way(read=_read_aloud, read_again=_read_briefly, keepalive=True)
+_QUEUE = _Way(read=_read_aloud)
+
+
+class _FailedError(Exception):
+    """A run failed for good. ``note`` says which approved action may be partly done."""
+
+    def __init__(self, cause: Exception, note: str = "") -> None:
+        super().__init__(type(cause).__name__)
+        self.cause = cause
+        self.note = note
+
+
+async def _events(run: _Run, way: _Way) -> AsyncIterator[dict[str, Any]]:
+    """Run the graph and tell what happens, up to its question or its response.
+
+    Every way to run a workflow goes through here. ``run.note`` is told first and
+    again with the response. An error in a step is tried again once from the last
+    checkpoint, if this ``way`` does so, but never when the step may have done an
+    approved action. Raises whatever else ends the run: ``RunStoppedError``, a
+    refusal, or the error, as a ``_FailedError`` when the way would have tried again.
     """
     from app.features.workflow import stop
 
-    compiled, config, thread_id, workflow_id = run.compiled, run.config, run.thread_id, run.workflow_id
-    user_message, note = run.message, run.note
-    phoenix_project = config.get("metadata", {}).get("phoenix_project", "")
+    if run.note:
+        yield {"type": "chunk", "node": "__system__", "content": run.note}
+    try:
+        async with aclosing(_steps(run, way, run.query, way.read)) as events:
+            async for event in events:
+                yield event
+        async with aclosing(_end(run)) as events:
+            async for event in events:
+                yield event
+        return
+    except UnknownInterruptError:
+        raise ApprovalOutOfDateError() from None
+    except (ApprovalOutOfDateError, ConversationRefusedError, RunStoppedError):
+        raise
+    except Exception as exc:
+        if not way.read_again:
+            raise
+        note, may_repeat = await stop.end_failed_step(run.thread_id)
+        if not may_repeat or not reviewer_questions.has_checkpointer(run.compiled):
+            raise _FailedError(exc, note) from exc
+        error = exc
+
+    logger.warning(
+        "Run failed, going on from its last checkpoint: thread=%s error=%s", run.thread_id, type(error).__name__,
+    )
+    run.tried_again = True
+    try:
+        async with aclosing(_steps(run, way, None, way.read_again)) as events:
+            async for event in events:
+                yield event
+        async with aclosing(_end(run)) as events:
+            async for event in events:
+                yield event
+    except RunStoppedError:
+        raise
+    except Exception as exc:
+        logger.error(
+            "Run failed again: thread=%s error=%s first=%s",
+            run.thread_id, type(exc).__name__, type(error).__name__,
+        )
+        raise _FailedError(error) from exc
+
+
+async def _steps(run: _Run, way: _Way, query: Any, read: _Read) -> AsyncIterator[dict[str, Any]]:
+    """The events of the graph until it is over, asks something or comes to its step limit."""
+    held = thread_lock.current(run.thread_id)
+    with project_scope(run.project):
+        run.trace_id = run.trace_id or _get_current_trace_id()
+        steps = held.steps(run.compiled.astream(query, config=run.config, stream_mode="updates"))
+        try:
+            async with aclosing(_iter_with_heartbeat(steps) if way.keepalive else steps) as chunks:
+                async for chunk in chunks:
+                    if chunk is _KEEPALIVE_SENTINEL:
+                        yield {"type": KEEPALIVE_EVENT_TYPE}
+                        continue
+                    for node, data in chunk.items():
+                        for event in await read(run, node, data):
+                            yield event
+        except GraphRecursionError:
+            logger.warning("Graph hit its step limit: thread=%s", run.thread_id)
+            run.outputs.append(_CUT_OFF)
+            yield _chunk(_CUT_OFF)
+        except Exception as exc:
+            if not _is_expected_interrupt_error(exc):
+                raise
+            logger.info("Graph emitted interrupt: thread=%s", run.thread_id)
+
+
+async def _end(run: _Run) -> AsyncIterator[dict[str, Any]]:
+    """Ask, or give the response: the end of a run that did not fail.
+
+    The thread is released before the event that says so, because people answer at once.
+    """
+    held = thread_lock.current(run.thread_id)
+    run.question = await held.finish(lambda: reviewer_questions.ask(
+        run.compiled, run.config, run.thread_id, run.workflow_id,
+        requested_by=run.requester_user_id, workflow_name=run.name, user_message=run.message,
+    ))
+    if run.question:
+        yield await _question_event(run, run.question)
+        return
+
+    run.outputs.extend(await _left_open(run.compiled, run.config, run.outputs))
+    response = _extract_final_response(run.outputs)
+    await run.record_end(**_end_of(run.outputs))
+    await held.release()
+    yield {
+        "type": "done",
+        "response": _with_note(response, run.note),
+        "trace_id": run.trace_id,
+        "path_taken": [output["node"] for output in run.outputs if output.get("node")],
+        **({"attachments": run.files} if run.files else {}),
+    }
+    await _evaluate(run)
+    await _dispatch_memory_extraction(
+        run.workflow_id, run.thread_id, run.outputs, user_message=run.message, tool_map=run.tool_map,
+    )
+
+
+async def _question_event(run: _Run, question: dict[str, Any]) -> dict[str, Any]:
+    """Record that the run asks, release its thread, and return what the app is told."""
+
+    async def ensure_not_stopped() -> None:
+        if run.run_id and await was_stopped(run.run_id):
+            raise RunStoppedError()
+
+    await ensure_not_stopped()
+    await run.record_end("workflow_interrupted")
+    await thread_lock.current(run.thread_id).release()
+    await ensure_not_stopped()  # then the question has been ended with the release
+    return {"type": "interrupt", "thread_id": run.thread_id, "workflow_id": run.workflow_id, **question}
+
+
+async def _evaluate(run: _Run) -> None:
+    flush_traces()
+    await _dispatch_evaluation(
+        run.thread_id, run.workflow_id, run.trace_id, run.outputs,
+        user_message=run.message,
+        final_response=_extract_final_response(run.outputs),
+        workflow_name=run.name,
+        phoenix_project=run.project,
+    )
+    run.evaluated = True
+
+
+async def _stream_graph(run: _Run) -> AsyncIterator[str]:
+    """``_events`` as SSE, with the thread first and the end last, also of a run that failed or was stopped."""
+    thread_id = run.thread_id
+    terminated = _sse_event({"type": "terminated", "thread_id": thread_id})
     yield _sse_event({"type": "thread_id", "thread_id": thread_id})
-    if note:
-        yield _sse_event({"type": "chunk", "node": "__system__", "content": note})
 
     held = thread_lock.current(thread_id)
     _active_run_tasks[thread_id] = task = asyncio.current_task()
-    node_outputs: list[dict[str, Any]] = []
-    all_generated_files: list[dict[str, Any]] = []
-    trace_id: str | None = None
-    eval_dispatched = False
-
-    def cut_off() -> str:
-        logger.warning("Graph hit its step limit: thread=%s", thread_id)
-        node_outputs.append(_CUT_OFF)
-        return _sse_event({"type": "chunk", "node": _CUT_OFF["node"], "content": _CUT_OFF["response"]})
-
-    async def finish() -> AsyncIterator[str]:
-        """Ask, or give the response: the end of a run that did not fail."""
-        nonlocal eval_dispatched
-        interrupt = await held.finish(lambda: reviewer_questions.ask(
-            compiled, config, thread_id, workflow_id,
-            requested_by=run.requester_user_id, workflow_name=run.name, user_message=user_message,
-        ))
-        if interrupt:
-            await run.record_end("workflow_interrupted")
-            await held.release()
-            yield _sse_event({
-                "type": "interrupt",
-                "thread_id": thread_id,
-                "workflow_id": workflow_id,
-                **interrupt,
-            })
-        else:
-            node_outputs.extend(await _left_open(compiled, config, node_outputs))
-            final_response = _extract_final_response(node_outputs)
-            path_taken = [n["node"] for n in node_outputs if n.get("node")]
-            await run.record_end(**_end_of(node_outputs))
-            done_event: dict[str, Any] = {
-                "type": "done",
-                "response": _with_note(final_response, note),
-                "trace_id": trace_id,
-                "path_taken": path_taken,
-            }
-            if all_generated_files:
-                done_event["attachments"] = all_generated_files
-            await held.release()
-            yield _sse_event(done_event)
-            flush_traces()
-            await _dispatch_evaluation(
-                thread_id, workflow_id, trace_id, node_outputs,
-                user_message=user_message,
-                final_response=final_response,
-                workflow_name=run.name,
-                phoenix_project=phoenix_project,
-            )
-            await _dispatch_memory_extraction(
-                workflow_id, thread_id, node_outputs,
-                user_message=user_message, tool_map=run.tool_map,
-            )
-            eval_dispatched = True
-
     try:
-        with project_scope(phoenix_project):
-            trace_id = _get_current_trace_id()
-            try:
-                async for chunk in _iter_with_heartbeat(
-                    held.steps(compiled.astream(run.query, config=config, stream_mode="updates")),
-                ):
-                    if chunk is _KEEPALIVE_SENTINEL:
-                        yield ": keepalive\n\n"
-                        continue
-                    for node_name, node_data in chunk.items():
-                        ai_content = None
-                        if isinstance(node_data, dict) and "messages" in node_data:
-                            msgs = node_data["messages"]
-
-                            final_ai_idx = None
-                            for i in range(len(msgs) - 1, -1, -1):
-                                if isinstance(msgs[i], AIMessage) and getattr(msgs[i], "content", None):
-                                    if not bool(getattr(msgs[i], "tool_calls", None)):
-                                        final_ai_idx = i
-                                        raw_content = extract_text_content(msgs[i].content)
-                                        raw_content = raw_content.strip().strip("\u200b").strip() or None
-                                        ai_content = raw_content
-                                    break
-
-                            for i, msg in enumerate(msgs):
-                                if not isinstance(msg, AIMessage):
-                                    continue
-                                if i == final_ai_idx:
-                                    continue
-                                msg_content = getattr(msg, "content", None)
-                                has_tools = bool(getattr(msg, "tool_calls", None))
-                                if msg_content:
-                                    thinking_text = extract_text_content(msg_content)
-                                    if thinking_text:
-                                        yield _sse_event({"type": "thinking", "node": node_name, "content": thinking_text})
-                                if has_tools:
-                                    for tc in msg.tool_calls:
-                                        tc_name = tc.get("name", "") if isinstance(tc, dict) else getattr(tc, "name", "")
-                                        if tc_name:
-                                            yield _sse_event({"type": "tool_call", "node": node_name, "name": tc_name})
-
-                        node_files = (
-                            node_data.get("generated_files", [])
-                            if isinstance(node_data, dict) else []
-                        )
-                        all_generated_files.extend(node_files)
-                        node_outputs.append({"node": node_name, **({"response": ai_content} if ai_content else {})})
-                        await run.record("stream_chunk", started_at=None, node_name=node_name, node_type="stream")
-                        yield _sse_event({
-                            "type": "chunk",
-                            "node": node_name,
-                            **({"content": ai_content} if ai_content else {}),
-                        })
-            except GraphRecursionError:
-                yield cut_off()
-            except Exception as exc:
-                if not _is_expected_interrupt_error(exc):
-                    raise
-                logger.info("Graph emitted interrupt during streaming for thread %s", thread_id)
-
-        async for event in finish():
-            yield event
+        async with aclosing(_events(run, _SSE)) as events:
+            async for event in events:
+                yield ": keepalive\n\n" if event["type"] == KEEPALIVE_EVENT_TYPE else _sse_event(event)
     except asyncio.CancelledError:
-        await run.record_end("workflow_terminated")
-        yield _sse_event({"type": "terminated", "thread_id": thread_id})
+        if not run.tried_again:  # after that nothing is recorded or told
+            await run.record_end("workflow_terminated")
+            yield terminated
         raise
     except RunStoppedError:
         await held.release()  # which records it
-        yield _sse_event({"type": "terminated", "thread_id": thread_id})
-    except UnknownInterruptError:
-        raise ApprovalOutOfDateError() from None
-    except (ApprovalOutOfDateError, ConversationRefusedError):
-        raise
-    except Exception as exc:
-        action_note, may_repeat = await stop.end_failed_step(thread_id)
-        if may_repeat and reviewer_questions.has_checkpointer(compiled):
-            logger.warning(
-                "Stream error for thread %s, attempting auto-resume from checkpoint: %s",
-                thread_id, exc,
-            )
-            try:
-                async for chunk in _iter_with_heartbeat(
-                    held.steps(compiled.astream(None, config=config, stream_mode="updates")),
-                ):
-                    if chunk is _KEEPALIVE_SENTINEL:
-                        yield ": keepalive\n\n"
-                        continue
-                    for rn, rd in chunk.items():
-                        ai_content = None
-                        if isinstance(rd, dict) and "messages" in rd:
-                            for m in reversed(rd["messages"]):
-                                if isinstance(m, AIMessage) and getattr(m, "content", None):
-                                    raw = extract_text_content(m.content)
-                                    raw = raw.strip().strip("\u200b").strip() or None
-                                    ai_content = raw
-                                    break
-                        node_outputs.append({"node": rn, **({"response": ai_content} if ai_content else {})})
-                        yield _sse_event({
-                            "type": "chunk",
-                            "node": rn,
-                            **({"content": ai_content} if ai_content else {}),
-                        })
-                logger.info("Auto-resume streaming succeeded for thread %s", thread_id)
-                async for event in finish():
-                    yield event
-            except GraphRecursionError:
-                yield cut_off()
-                async for event in finish():
-                    yield event
-            except RunStoppedError:
-                await held.release()
-                yield _sse_event({"type": "terminated", "thread_id": thread_id})
-            except Exception as resume_exc:
-                logger.error(
-                    "Auto-resume streaming also failed for thread %s: %s (original: %s)",
-                    thread_id, type(resume_exc).__name__, type(exc).__name__,
-                )
-                await run.record_end("workflow_error")
-                await held.release()
-                yield _sse_event({"type": "done", "response": f"Workflow error: {text_for_people(exc)}"})
-        else:
-            logger.error("Unhandled error in _stream_graph: %s", type(exc).__name__)
-            await run.record_end("workflow_error")
-            await held.release()
-            said = _with_note(f"Workflow error: {text_for_people(exc)}", action_note)
-            yield _sse_event({"type": "done", "response": said})
+        yield terminated
+    except _FailedError as failed:
+        logger.error("Run failed: thread=%s error=%s", thread_id, type(failed.cause).__name__)
+        await run.record_end("workflow_error")
+        await held.release()
+        said = _with_note(f"Workflow error: {text_for_people(failed.cause)}", failed.note)
+        yield _sse_event({"type": "done", "response": said})
     finally:
         if _active_run_tasks.get(thread_id) is task:  # or the next run has begun
             del _active_run_tasks[thread_id]
-        try:
-            await _cleanup_ephemeral_stores(compiled, config)
-        except Exception as cleanup_exc:
-            logger.warning(
-                "Ephemeral store cleanup failed for thread %s: %s",
-                thread_id, cleanup_exc,
-            )
-        if node_outputs and not eval_dispatched:
+        await _cleanup_ephemeral_stores(run.compiled, run.config)
+        if run.outputs and not run.evaluated:
             try:
-                final = _extract_final_response(node_outputs)
-                flush_traces()
-                await asyncio.shield(_dispatch_evaluation(
-                    thread_id, workflow_id, trace_id, node_outputs,
-                    user_message=user_message,
-                    final_response=final,
-                    workflow_name=run.name,
-                    phoenix_project=phoenix_project,
-                ))
+                await asyncio.shield(_evaluate(run))
             except (asyncio.CancelledError, Exception) as exc:
-                logger.warning(
-                    "Post-cancellation evaluation dispatch failed for thread %s: %s",
-                    thread_id, exc,
-                )
+                logger.warning("Run that did not finish not evaluated: thread=%s error=%s", thread_id, type(exc).__name__)
 
 
 def _for_channel(messages: list[Any], response: Any) -> dict[str, str]:
@@ -1652,167 +1681,44 @@ async def _resume_workflow_to_stream(
 
 
 async def _run_graph_to_stream(run: _Run) -> dict[str, Any]:
-    """Graph loop that publishes events to a Redis Stream instead of yielding SSE.
+    """``_events`` on the Redis Stream of the run, which a job does not need a reader for.
 
-    ``note`` and the release of the thread are as in ``_stream_graph``. A
-    cancelled run tells the app only about a question it had already asked: the
+    A cancelled run tells the app only about a question it had already asked: the
     caller knows whether the user stopped it or the worker will try it again.
     """
     from app.features.workflow import stop
     from app.features.workflow.run_event_stream import publish_event, set_run_ttl
 
-    run_id, compiled, config = run.run_id, run.compiled, run.config
-    thread_id, workflow_id = run.thread_id, run.workflow_id
-    user_message, note = run.message, run.note
-    phoenix_project = config.get("metadata", {}).get("phoenix_project", "")
-    node_outputs: list[dict[str, Any]] = []
-    all_generated_files: list[dict[str, Any]] = []
-    trace_id: str | None = None
+    run_id, thread_id = run.run_id, run.thread_id
     held = thread_lock.current(thread_id)
-
-    async def tell_question(interrupt: dict[str, Any]) -> dict[str, Any]:
-        if await was_stopped(run_id):
-            raise RunStoppedError()
-        await run.record_end("workflow_interrupted")
-        await held.release()
-        if await was_stopped(run_id):  # then the question has been ended with the release
-            raise RunStoppedError()
-        await publish_event(run_id, {
-            "type": "interrupt",
-            "thread_id": thread_id,
-            "workflow_id": workflow_id,
-            **interrupt,
-        })
-        return {"status": "interrupted", "thread_id": thread_id, **interrupt}
-
-    if note:
-        await publish_event(run_id, {"type": "chunk", "node": "__system__", "content": note})
     try:
-        with project_scope(phoenix_project):
-            trace_id = _get_current_trace_id()
-            try:
-                async with aclosing(held.steps(
-                    compiled.astream(run.query, config=config, stream_mode="updates"),
-                )) as chunks:
-                    async for chunk in chunks:
-                        for node_name, node_data in chunk.items():
-                            ai_content, for_channel = None, {}
-                            if isinstance(node_data, dict) and "messages" in node_data:
-                                msgs = node_data["messages"]
-
-                                final_ai_idx = None
-                                for i in range(len(msgs) - 1, -1, -1):
-                                    if isinstance(msgs[i], AIMessage) and getattr(msgs[i], "content", None):
-                                        if not bool(getattr(msgs[i], "tool_calls", None)):
-                                            final_ai_idx = i
-                                            raw_content = extract_text_content(msgs[i].content)
-                                            raw_content = raw_content.strip().strip("\u200b").strip() or None
-                                            ai_content = raw_content
-                                            for_channel = _for_channel(msgs, raw_content or "")
-                                        break
-
-                                for i, msg in enumerate(msgs):
-                                    if not isinstance(msg, AIMessage):
-                                        continue
-                                    if i == final_ai_idx:
-                                        continue
-                                    msg_content = getattr(msg, "content", None)
-                                    has_tools = bool(getattr(msg, "tool_calls", None))
-                                    if msg_content:
-                                        thinking_text = extract_text_content(msg_content)
-                                        if thinking_text:
-                                            await publish_event(run_id, {"type": "thinking", "node": node_name, "content": thinking_text})
-                                    if has_tools:
-                                        for tc in msg.tool_calls:
-                                            tc_name = tc.get("name", "") if isinstance(tc, dict) else getattr(tc, "name", "")
-                                            if tc_name:
-                                                await publish_event(run_id, {"type": "tool_call", "node": node_name, "name": tc_name})
-
-                            node_files = (
-                                node_data.get("generated_files", [])
-                                if isinstance(node_data, dict) else []
-                            )
-                            all_generated_files.extend(node_files)
-                            node_outputs.append({
-                                "node": node_name, **({"response": ai_content} if ai_content else {}), **for_channel,
-                            })
-                            await run.record("stream_chunk", started_at=None, node_name=node_name, node_type="stream")
-                            await publish_event(run_id, {
-                                "type": "chunk",
-                                "node": node_name,
-                                **({"content": ai_content} if ai_content else {}),
-                            })
-            except GraphRecursionError:
-                logger.warning("Graph hit its step limit: thread=%s", thread_id)
-                node_outputs.append(_CUT_OFF)
-                await publish_event(run_id, {"type": "chunk", "node": _CUT_OFF["node"], "content": _CUT_OFF["response"]})
-            except Exception as exc:
-                if not _is_expected_interrupt_error(exc):
-                    raise
-                logger.info("Graph emitted interrupt during queue streaming for thread %s", thread_id)
-
-        interrupt = await held.finish(lambda: reviewer_questions.ask(
-            compiled, config, thread_id, workflow_id,
-            requested_by=run.requester_user_id, workflow_name=run.name, user_message=user_message,
-        ))
-        if interrupt:
-            return await tell_question(interrupt)
-        else:
-            node_outputs.extend(await _left_open(compiled, config, node_outputs))
-            final_response = _extract_final_response(node_outputs)
-            path_taken = [n["node"] for n in node_outputs if n.get("node")]
-            await run.record_end(**_end_of(node_outputs))
-            done_event: dict[str, Any] = {
-                "type": "done",
-                "response": _with_note(final_response, note),
-                "trace_id": trace_id,
-                "path_taken": path_taken,
-            }
-            if all_generated_files:
-                done_event["attachments"] = all_generated_files
-            await held.release()
-            await publish_event(run_id, done_event)
-            flush_traces()
-            await _dispatch_evaluation(
-                thread_id, workflow_id, trace_id, node_outputs,
-                user_message=user_message,
-                final_response=final_response,
-                workflow_name=run.name,
-                phoenix_project=phoenix_project,
-            )
-            await _dispatch_memory_extraction(
-                workflow_id, thread_id, node_outputs,
-                user_message=user_message, tool_map=run.tool_map,
-            )
-            return {
-                "status": "completed", "thread_id": thread_id, "response": final_response,
-                "agent_response": extract_agent_response(node_outputs),
-            }
-
+        async with aclosing(_events(run, _QUEUE)) as events:
+            async for event in events:
+                await publish_event(run_id, event)
+        if run.question:
+            return {"status": "interrupted", "thread_id": thread_id, **run.question}
+        return {
+            "status": "completed", "thread_id": thread_id, "response": _extract_final_response(run.outputs),
+            "agent_response": extract_agent_response(run.outputs),
+        }
     except asyncio.CancelledError:
-        question = await held.finish(lambda: reviewer_questions.question_left(compiled, config, thread_id))
+        question = await held.finish(
+            lambda: reviewer_questions.question_left(run.compiled, run.config, thread_id),
+        )
         stopped = await was_stopped(run_id)
         if question and not stopped:
-            await tell_question(question)
+            await publish_event(run_id, await _question_event(run, question))
         elif stopped:
             await stop.record_stop(
-                thread_id, workflow_id=workflow_id, workflow_name=run.name, started_at=run.started_at,
+                thread_id, workflow_id=run.workflow_id, workflow_name=run.name, started_at=run.started_at,
             )
         else:
             await run.record_end("workflow_error")
         raise
-
-    except RunStoppedError:  # it had asked: the release ends the question and records the stop
-        raise
-
-    except UnknownInterruptError:
-        raise ApprovalOutOfDateError() from None
-
-    except (ApprovalOutOfDateError, QuestionStoppedError):
-        raise
-
+    except (RunStoppedError, ApprovalOutOfDateError, QuestionStoppedError):
+        raise  # told by the caller. A stop is recorded with the release
     except Exception as exc:
-        logger.error("Unhandled error in _run_graph_to_stream: %s", type(exc).__name__)
+        logger.error("Run failed: thread=%s error=%s", thread_id, type(exc).__name__)
         action_note, _ = await stop.end_failed_step(thread_id)
         said = _with_note(text_for_people(exc), action_note)
         await run.record_end("workflow_error")
