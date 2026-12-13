@@ -2849,13 +2849,16 @@ async def _run_graph_to_stream(
         return {"status": "error", "thread_id": thread_id, "error": text_for_people(exc)}
 
 
+_EVALUATOR_NODES = ("_seq_eval_", "_eval_")  # their notes are no answers
+
+
 def extract_agent_response(node_outputs: list[dict[str, Any]]) -> str:
     """The last response of an agent, without the app's notes: what a channel may get. Empty when there is none.
 
     Like ``_extract_final_response`` it ends with the open steps of the plan.
     """
     for output in reversed(node_outputs):
-        if output.get("node", "").startswith(("_seq_eval_", "_eval_")):
+        if output.get("node", "").startswith(_EVALUATOR_NODES):
             continue
         if response := plain(output.get("agent_response", output.get("response", ""))):
             return _with_note(response, _open_steps_in(node_outputs))
@@ -2864,7 +2867,7 @@ def extract_agent_response(node_outputs: list[dict[str, Any]]) -> str:
 
 def _extract_final_response(node_outputs: list[dict[str, Any]]) -> str:
     for output in reversed(node_outputs):
-        if "response" in output:
+        if "response" in output and not output.get("node", "").startswith(_EVALUATOR_NODES):
             text = extract_text_content(output["response"])
             text = text.strip().strip("\u200b").strip()
             if text:
