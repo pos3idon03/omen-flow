@@ -12,6 +12,10 @@ request instead.
 The pause is read from the stored checkpoint, not through the compiled graph: a
 thread belongs to no workflow, so a graph other than the one that paused sees no
 pause, and its run would silently replace it.
+
+An approved action runs once for its approval. When its step failed afterwards,
+nothing says how far it came, so no text goes on from there: the question is
+ended first (``stop.end_cut_off_action``).
 """
 
 from collections.abc import Callable
@@ -70,6 +74,7 @@ class WaitingPause:
     value: Any
     answered: bool  # the answer is stored, but the step did not finish
     step: str = ""  # the id of the step of the outermost graph that asked
+    answer: Any = None  # the one that is stored
 
 
 @dataclass(frozen=True)
@@ -107,13 +112,23 @@ def needs_reviewer(pause: WaitingPause) -> bool:
     return not pause.answered and channel_of(pause.value) in REVIEWER_CHANNELS
 
 
+def may_have_acted(pause: WaitingPause) -> bool:
+    """Whether an action that was approved here may have run. Certainly not when the stored answer is a no."""
+    from app.graph.nodes.agent_node.reviewed_calls import is_approval
+
+    asks_to_act = channel_of(pause.value) in REVIEWER_CHANNELS or (
+        isinstance(pause.value, dict) and pause.value.get("type") == "guard"
+    )
+    return pause.answered and asks_to_act and is_approval(pause.answer)
+
+
 # ---------------------------------------------------------------------------
 # Reading the checkpoint
 # ---------------------------------------------------------------------------
 
 
-def _is_answered(saved: Any, pause_id: str) -> bool | None:
-    """Whether this checkpoint holds the answer to the pause. None when the pause is not its own.
+def _answers_to(saved: Any, pause_id: str) -> list[Any] | None:
+    """The answer to the pause that this checkpoint holds, if any. None when the pause is not its own.
 
     A pause's id is made from its step and the number of answers the step had
     when it asked. So the answer is there when the step has more answers now.
@@ -131,25 +146,26 @@ def _is_answered(saved: Any, pause_id: str) -> bool | None:
     writes = saved.pending_writes or []
     for task_id in {task_id for task_id, _, _ in writes}:
         stored = next((v for t, c, v in writes if t == task_id and c == _ANSWERS), [])
-        answers = len(stored) if isinstance(stored, list) else 1
+        answers = stored if isinstance(stored, list) else [stored]
         for name in names:
-            for number in range(answers + 1):
+            for number in range(len(answers) + 1):
                 if _interrupt_id(f"{prefix}{name}:{task_id}", number) == pause_id:
-                    return number < answers
+                    return answers[number:number + 1]
     return None
 
 
-async def _has_answer(checkpointer: Any, saved: Any, pause_id: str) -> bool:
-    answered = _is_answered(saved, pause_id)
-    if answered is None:  # asked inside a subgraph, which keeps checkpoints of its own
+async def _stored_answer(checkpointer: Any, saved: Any, pause_id: str) -> list[Any]:
+    """The answer that the pause was given. Empty when it still waits."""
+    answers = _answers_to(saved, pause_id)
+    if answers is None:  # asked inside a subgraph, which keeps checkpoints of its own
         thread = {"configurable": {"thread_id": saved.config["configurable"]["thread_id"]}}
         async for inner in checkpointer.alist(thread):
-            answered = _is_answered(inner, pause_id)
-            if answered is not None:
+            answers = _answers_to(inner, pause_id)
+            if answers is not None:
                 break
-    if answered is None:
+    if answers is None:
         logger.warning("A pause belongs to no known step, taken as unanswered: pause=%s", pause_id)
-    return bool(answered)
+    return answers or []
 
 
 async def _saved(checkpointer: Any, thread_id: str) -> Any:
@@ -166,13 +182,12 @@ async def waiting_pauses(checkpointer: Any, thread_id: str) -> dict[str, Waiting
 async def _pauses_in(checkpointer: Any, saved: Any) -> dict[str, WaitingPause]:
     if saved is None:
         return {}
-    return {
-        pause.id: WaitingPause(
-            pause.id, pause.value, await _has_answer(checkpointer, saved, pause.id), step,
-        )
-        for step, status in read_task_statuses(saved.pending_writes or []).items()
-        for pause in status.pending_interrupts
-    }
+    pauses = {}
+    for step, status in read_task_statuses(saved.pending_writes or []).items():
+        for pause in status.pending_interrupts:
+            answer = await _stored_answer(checkpointer, saved, pause.id)
+            pauses[pause.id] = WaitingPause(pause.id, pause.value, bool(answer), step, *answer)
+    return pauses
 
 
 # ---------------------------------------------------------------------------
@@ -185,6 +200,11 @@ async def _pauses_of(thread_id: str | None) -> list[WaitingPause] | None:
     if checkpointer is None:
         return None
     return list((await waiting_pauses(checkpointer, thread_id)).values())
+
+
+async def cut_off_actions(thread_id: str) -> list[WaitingPause]:
+    """The pauses of the thread whose approved action may have run, though its step did not finish."""
+    return [pause for pause in await _pauses_of(thread_id) or [] if may_have_acted(pause)]
 
 
 async def waits(thread_id: str) -> bool:
@@ -320,7 +340,7 @@ async def typed_answer(
 
     Raises ``ReviewerRequiredError`` when the pause waits for a reviewer. A step
     that failed after its answer is repeated with that answer, and ``value`` is
-    not used. Errors while reading are raised, never taken for "not paused".
+    not used; ``NoQuestionError`` when it may have acted on it. Errors while reading are raised, never taken for "not paused".
     Without ``choose`` the first pause is answered.
     """
     checkpointer = getattr(compiled, "checkpointer", None)
@@ -335,6 +355,8 @@ async def typed_answer(
         if any(needs_reviewer(p) for p in pauses.values()):
             raise ReviewerRequiredError()
         return None
+    if any(may_have_acted(pause) for pause in shown):
+        raise NoQuestionError()
     if any(pause.answered for pause in shown):
         thread_lock.goes_on_from_question(config["configurable"]["thread_id"])
         return Continuation(None, RETRIED_MESSAGE)

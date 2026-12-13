@@ -47,14 +47,14 @@ async def test_a_step_that_failed_before_asking_asks_again(run, rows, work, slac
 
 @pytest.mark.parametrize("nested", [False, True])
 @pytest.mark.parametrize("way", ["execute", "resume", "stream", "job"])
-async def test_a_kept_answer_is_used_again_and_the_text_is_not(run, rows, work, slack, slack_channel, fake_redis, nested, way):
+async def test_a_kept_rejection_is_used_again_and_the_text_is_not(run, rows, work, slack, slack_channel, fake_redis, nested, way):
     if nested:
         run.nest()
     await run.start(SEND, DELETE)
-    await answer(slack, slack_channel, rows()[0])
+    await answer(slack, slack_channel, rows()[0], "rejected")
     run.fail_once = True
     assert (await work())[0]["status"] == "error"
-    assert [r["status"] for r in rows()] == ["approved"] and run.ran == []
+    assert [r["status"] for r in rows()] == ["rejected"] and run.ran == []
 
     if way == "execute":
         said = (await workflow_executor.execute_workflow("wf-1", "no, stop", thread_id="t-1"))["response"]
@@ -67,20 +67,20 @@ async def test_a_kept_answer_is_used_again_and_the_text_is_not(run, rows, work, 
 
         await worker.run_user_resume({"job_try": 1}, "r9", "wf-1", "t-1", "no, stop")
         said = str(fake_redis.events("r9"))
-    assert run.ran == ["guard_approved:send_mail"]  # the reviewer's answer, not "no, stop"
+    assert run.ran == ["guard_rejected:send_mail"]  # the reviewer's answer, not "no, stop"
     assert pause_gate.RETRIED_MESSAGE in said and "will continue once they answer" not in said
-    assert [r["status"] for r in rows()] == ["approved", "pending"]  # the next action has its own reviewer
+    assert [r["status"] for r in rows()] == ["rejected", "pending"]  # the next action has its own reviewer
 
 
 async def test_the_retry_route_is_open(run, rows, work, slack, slack_channel, client, fake_redis):
     await run.start(SEND)
-    await answer(slack, slack_channel, rows()[0])
+    await answer(slack, slack_channel, rows()[0], "rejected")
     run.fail_once = True
     await work()
     r = await client.post("/runs/resume", json={"workflow_id": "wf-1", "input": "again", "thread_id": "t-1"})
     assert r.status_code == 200
     await work()
-    assert run.ran == ["guard_approved:send_mail"]
+    assert run.ran == ["guard_rejected:send_mail"]
 
 
 @pytest.mark.parametrize("nested", [False, True])

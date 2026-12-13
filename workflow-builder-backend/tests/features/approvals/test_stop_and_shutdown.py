@@ -379,7 +379,7 @@ async def test_an_approved_action_that_was_cut_off_is_asked_for_again(run, rows,
 async def test_a_repeated_step_that_is_cut_off_asks_nothing(run, rows, work, slack, slack_channel, events):
     """After a failure the answer is stored, so its question is answered and must not come back."""
     await run.start(SEND)
-    await slack.click(slack_channel, f"{rows()[0]['id']}|approved")
+    await slack.click(slack_channel, f"{rows()[0]['id']}|rejected")
     run.fail_once = True
     await work()
     run.before["act"] = Gate()
@@ -387,7 +387,7 @@ async def test_a_repeated_step_that_is_cut_off_asks_nothing(run, rows, work, sla
     await reached(run.before["act"])
     await request_cancellation("r1")
     assert (await ended(task))["status"] == "terminated"
-    assert events()[-1] == "terminated" and [r["status"] for r in rows()] == ["approved"]
+    assert events()[-1] == "terminated" and [r["status"] for r in rows()] == ["rejected"]
 
 
 async def test_a_shutdown_after_an_approved_action_repeats_nothing(run, rows, work, slack, slack_channel):

@@ -178,13 +178,13 @@ class QuestionClosedError(ConversationRefusedError):
 
 
 class NoQuestionError(ConversationRefusedError):
-    """Someone answered, but the run does not wait for an answer."""
+    """Someone answered, but the run does not wait for an answer. ``note`` is what they must know about it."""
 
     code = NO_QUESTION_WAITING
 
-    def __init__(self) -> None:
+    def __init__(self, note: str = "") -> None:
         super().__init__(
-            "There is no question waiting for an answer. Send a new message to continue.",
+            f"{note} There is no question waiting for an answer. Send a new message to continue.".lstrip(),
             status_code=409,
         )
 

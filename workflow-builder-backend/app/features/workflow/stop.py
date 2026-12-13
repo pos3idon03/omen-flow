@@ -372,12 +372,37 @@ async def cut_off_action(approvals: list[dict[str, Any]]) -> tuple[dict[str, Any
             continue
         asked = row.get("interrupt_data") or {}
         if await pause_gate.find_waiting_pause(row["thread_id"], asked):
-            action = f"The approved action {asked['tool_name']}" if asked.get("tool_name") else "An approved action"
-            return row, (
-                f"{action} was at work when this was stopped, so it may already be partly done. "
-                "Please check before you ask for it again."
-            )
+            return row, _partly_done(asked)
     return None
+
+
+def _partly_done(asked: Any) -> str:
+    tool = asked.get("tool_name") if isinstance(asked, dict) else None
+    action = f"The approved action {tool}" if tool else "An approved action"
+    return (
+        f"{action} was at work when this was stopped, so it may already be partly done. "
+        "Please check before you ask for it again."
+    )
+
+
+async def end_cut_off_action(thread_id: str) -> str:
+    """End the questions of a step that failed after an approval, before a message uses the thread.
+
+    Only for the holder of the thread. Returns what to tell the sender, which the
+    conversation keeps. Empty, with nothing changed, when no approved action may have run.
+    """
+    from app.features.workflow import agent_tester
+
+    actions = await pause_gate.cut_off_actions(thread_id)
+    if not actions:
+        return ""
+    note = " ".join(dict.fromkeys(_partly_done(action.value) for action in actions))
+    agent_id = (await pause_gate.state_of(thread_id)).get("agent_id")
+    await pause_gate.end_questions(thread_id, note)
+    await approval_manager.close_for_thread(thread_id, "out_of_date")  # what else the step had asked
+    if agent_id:
+        await agent_tester.save_reply(agent_id, thread_id, note, [])
+    return note
 
 
 async def _end_questions(thread_id: str, note: str) -> None:

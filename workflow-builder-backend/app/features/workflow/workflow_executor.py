@@ -47,6 +47,7 @@ from app.utils.errors import (
     ApprovalOutOfDateError,
     ApprovedToolGoneError,
     ConversationRefusedError,
+    NoQuestionError,
     QuestionStoppedError,
     QuestionUnknownError,
     RunLockUnavailableError,
@@ -295,13 +296,22 @@ async def _typed_turn(thread_id: str, run_id: str | None = None) -> AsyncIterato
 
     Raises a ``ConversationRefusedError`` before anything has changed. An answer
     whose question was stopped while it was queued is refused, not taken for a new request.
+    An approved action that was cut off has no question any more: ``Hold.note`` says so to the sender.
     """
+    from app.features.workflow import stop
+
     await pause_gate.ensure_typed_allowed(thread_id)
     async with _hold(thread_id, run_id) as held:
         _, asker = await queued_on(run_id) if run_id else (None, None)
         if asker and await is_cancellation_requested(asker):
             raise QuestionStoppedError()
-        yield held
+        held.note = await stop.end_cut_off_action(thread_id)
+        try:
+            yield held
+        except NoQuestionError:
+            if held.note:
+                raise NoQuestionError(held.note) from None
+            raise
 
 
 async def _refusals_as_events(events: AsyncIterator[str]) -> AsyncIterator[str]:
@@ -505,7 +515,7 @@ async def _execute_workflow(
     result: dict[str, Any] = {
         "thread_id": thread_id,
         "workflow_id": workflow_id,
-        "response": _with_note(response_text, answer.note if answer else ""),
+        "response": _with_note(response_text, answer.note if answer else held.note),
         "node_outputs": node_outputs,
         "steps_executed": total_steps,
     }
@@ -613,7 +623,7 @@ async def _execute_workflow_stream(
         user_message=message,
         tool_map=_extract_tool_map_from_manifest(manifest),
         attachments=first_batch if batches else attachments,
-        note=answer.note if answer else "",
+        note=answer.note if answer else held.note,
         last=len(batches) <= 1,
     )) as events:
         async for event in events:
@@ -2305,7 +2315,7 @@ async def _execute_workflow_to_stream(
         requester_user_id=requester_user_id,
         user_message=message,
         tool_map=_extract_tool_map_from_manifest(manifest),
-        note=answer.note if answer else "",
+        note=answer.note if answer else thread_lock.current(thread_id).note,
     )
 
 

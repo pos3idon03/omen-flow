@@ -65,6 +65,7 @@ class Hold:
         self.run: Any = None  # the graph's event iterator
         self.step: asyncio.Task | None = None  # the task that waits for its next event
         self.run_id = run_id
+        self.note = ""  # what the sender of the message must know before its answer
         self.at_end: Settle | None = None  # done before the release, however the run ended
         self._owned = False
         self._settle = settle

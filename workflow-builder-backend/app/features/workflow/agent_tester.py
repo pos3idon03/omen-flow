@@ -764,10 +764,10 @@ async def _run_agent_stream(
         await run_origin.begin_app_request(thread_id)
     else:
         await run_origin.hand_over_to_app(thread_id)
+    if note := answer.note if answer else thread_lock.current(thread_id).note:
+        yield _sse_event({"type": "chunk", "content": note})
     if answer is not None:
         query: Any = answer.query
-        if answer.note:
-            yield _sse_event({"type": "chunk", "content": answer.note})
     elif has_checkpointer:
         skill_ids = _extract_skill_ids_from_config(config)
         memory_context, soul_summary = await asyncio.gather(

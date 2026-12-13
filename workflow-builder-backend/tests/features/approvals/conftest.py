@@ -31,6 +31,7 @@ class Run:
         self.ran: list[str] = []
         self.fail_once = False
         self.fail_early = False  # fail once before the question is reached
+        self.fail_late = False  # fail once when the action has run, before its step is stored
         self.before: dict = {}  # step name -> coroutine function awaited when the step begins; "act": once the answer is taken
         self.texts: list[str] = []  # the last message each agent step saw
         self.compiled = self._compile()
@@ -78,6 +79,9 @@ class Run:
                 self.fail_once = False
                 raise RuntimeError("purple elephant")
             self.ran.append(":".join(result))
+            if self.fail_late:
+                self.fail_late = False
+                raise RuntimeError("purple elephant")
             return {"actions": [f"boss:{self.ran[-1]}"]}
 
         builder = StateGraph(WorkflowState)
