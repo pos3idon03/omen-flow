@@ -48,7 +48,7 @@ async def test_an_agent_is_granted_once(client, fake_db):
     assert len(fake_db.rows("agent_access")) == 1
 
 
-@pytest.mark.parametrize("code", ["22P02", "57014", None])
+@pytest.mark.parametrize("code", ["23503", "57014", None])
 async def test_other_errors_of_the_database_are_no_conflict(client, fake_db, monkeypatch, code):
     async def broken():
         raise APIError({"message": "boom", "code": code, "hint": None, "details": None})
