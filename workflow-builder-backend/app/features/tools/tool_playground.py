@@ -1,5 +1,6 @@
 """Tool Playground — interactive CoT testing of any tool type via LLM."""
 
+import asyncio
 import re
 import uuid
 from datetime import UTC, datetime
@@ -17,6 +18,7 @@ from app.features.workflow.human_message import build_human_message
 from app.features.approvals.without_reviewer import why_not_run
 from app.features.tracing.tracing_projects import get_playground_project_name, project_scope
 from app.features.observability import activity_manager
+from app.features.shared_files import names
 from app.features.settings.settings_manager import NON_CHAT_TYPES, get_fallback_llm_configs, get_system_llm_config
 from app.features.tools.tool_instructions import _get_tool_config
 from app.features.tools.tool_manager import (
@@ -41,6 +43,7 @@ from app.utils.llm_compat.gemini import (
 )
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
+from app.utils.run_thread import as_run
 
 logger = get_logger(__name__)
 
@@ -432,6 +435,8 @@ async def run_playground(
     thread_id = f"playground-{tool_id}-{uuid.uuid4().hex[:8]}"
     started_at = datetime.now(UTC)
     last_llm_response: AIMessage | None = None
+
+    await as_run({"configurable": {"thread_id": thread_id}}, asyncio.to_thread(names.give, attachments))
 
     plan_text = await _generate_plan(
         llm=llm,

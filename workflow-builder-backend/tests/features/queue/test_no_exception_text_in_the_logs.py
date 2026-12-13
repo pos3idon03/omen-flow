@@ -41,6 +41,14 @@ async def test_a_job_that_fails(monkeypatch, caplog, job):
     assert "purple-elephant" not in caplog.text + str(result)
 
 
+async def test_what_people_say_is_not_logged_when_it_becomes_memories(monkeypatch, caplog):
+    caplog.set_level(logging.DEBUG)
+    monkeypatch.setattr(memory_extractor, "_extract_memories_via_llm", fails)
+    said = [{"role": "user", "content": "purple-elephant"}]
+    assert await memory_extractor.extract_and_store_memories("w", "default", "t", said, []) == 0
+    assert "ValueError" in caplog.text and "purple-elephant" not in caplog.text
+
+
 @pytest.mark.parametrize("broken", ["agent", "model", "plan"])
 async def test_a_plan_that_fails(fake_db, fake_redis, monkeypatch, caplog, broken):
     caplog.set_level(logging.DEBUG)

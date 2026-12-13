@@ -22,7 +22,7 @@ from app.features.channels import (
     voice_transcriber,
 )
 from app.features.shared_files import names, whose
-from app.features.tools import file_download_tool
+from app.features.tools import file_download_tool, tool_playground
 from app.features.tools.loaders import mcp
 from app.features.workflow import agent_tester, node_tester, workflow_executor
 from app.features.workflow.human_message import build_human_message
@@ -499,9 +499,9 @@ async def test_a_run_opens_only_the_uploads_that_it_was_sent(office, send, store
     assert not any(path.startswith("agent-outputs") for path in stored)
 
 
-async def test_the_playground_of_a_tool_opens_what_it_was_sent(office, send):
+async def test_the_playground_of_a_tool_opens_no_other_upload(office, send):
     attachment = await send("ann", b"Ann's", "a.docx", DOCX)
-    assert await office("playground-word-1", "word_read", filename=called(attachment)) == "Ann's"
+    assert "not found" in await office("playground-word-1", "word_read", filename=called(attachment))
 
 
 class Asked(Exception):
@@ -533,6 +533,11 @@ def begun(monkeypatch, fake_db):
     monkeypatch.setattr(workflow_executor, "_take_message", graph)
     monkeypatch.setattr(node_tester, "create_agent_node", node)
     monkeypatch.setattr(node_tester, "_build_initial_state", graph)
+    monkeypatch.setattr(tool_playground, "get_system_llm_config", nothing)
+    monkeypatch.setattr(tool_playground, "_load_tool_from_config", nothing)
+    monkeypatch.setattr(tool_playground, "_build_playground_llm", lambda *_, **__: None)
+    monkeypatch.setattr(tool_playground, "_generate_plan", graph)
+    fake_db.seed("tools", {"id": "w-1", "name": "Word", "tool_type": "mcp"})
     fake_db.seed("standalone_agents", {"id": "a-1", "name": "Writer", "config": {}})
     fake_db.seed("nodes", {"id": "n-1", "name": "Writer", "node_type": "agent", "config": {}})
     return opened
@@ -552,14 +557,17 @@ RUNS = {
 }
 
 
-TEST_OF_A_NODE = {"node": lambda sent, who: stream(node_tester.run_agent_node_test_stream("n-1", "go", sent))}  # knows no person
+TESTS = {  # they know no person
+    "node": lambda sent, who: stream(node_tester.run_agent_node_test_stream("n-1", "go", sent)),
+    "playground": lambda sent, who: tool_playground.run_playground("w-1", "go", attachments=sent),
+}
 
 
-@pytest.mark.parametrize("kind", RUNS | TEST_OF_A_NODE)
+@pytest.mark.parametrize("kind", RUNS | TESTS)
 async def test_a_run_begins_with_the_files_it_was_sent(begun, send, kind):
     attachment = await send("ann", b"Ann's")
     try:
-        await (RUNS | TEST_OF_A_NODE)[kind]([attachment], "ann")
+        await (RUNS | TESTS)[kind]([attachment], "ann")
     except Asked:
         pass
     assert [name.split("_", 1)[1] for name in begun] == [called(attachment)]

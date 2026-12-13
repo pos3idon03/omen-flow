@@ -34,8 +34,6 @@ logger = get_logger(__name__)
 
 _RANDOM = re.compile(r"[0-9a-f]{32}(?=[_.])")
 _TEMPLATE = re.compile(r"template_[0-9a-f-]{36}\.")
-# The playground of a tool has no conversation, and does not say what it was sent. It opens an upload by its name.
-_PLAYGROUND = "playground-"
 FILE_ARGUMENTS = frozenset({"filename", "output_filename", "logo_path", "template_path", "image_path"})
 
 
@@ -145,7 +143,7 @@ def own_name(name: str) -> str:
     A template is copied there when the run opens it for the first time.
     """
     plain = sanitize_for_mcp(without_tag(name))
-    if _TEMPLATE.match(plain) or (_RANDOM.match(plain) and thread_of_files().startswith(_PLAYGROUND)):
+    if _TEMPLATE.match(plain):
         _copy(plain)
     return _with_tag(plain)
 
