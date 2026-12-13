@@ -18,8 +18,6 @@ interface ThinkingEntry {
 interface NodeTestPanelProps {
   nodeId: string;
   workflowId: string;
-  /** @deprecated OCR mode is now resolved server-side from system settings */
-  pdfOcrMode?: string;
 }
 
 const ACCEPTED_TYPES = [

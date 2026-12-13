@@ -706,7 +706,7 @@ function ToolPlaygroundModal({
     setRequestError('');
     try {
       for (const file of Array.from(files)) {
-        const res = await uploadAttachment(file, { pdfOcrMode: 'markitdown' });
+        const res = await uploadAttachment(file);
         setAttachments((prev) => [...prev, res.attachment]);
       }
     } catch (err) {

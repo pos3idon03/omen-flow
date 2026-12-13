@@ -10,7 +10,6 @@ import Button from '../components/shared/Button';
 import WorkflowNodeConfigTabs from '../components/editor/WorkflowNodeConfigTabs';
 import NodeTestPanel from '../components/modals/NodeTestPanel';
 import type { NodeResponse, PromptConfig } from '../types/node';
-import type { PdfOcrMode } from '../api/execution';
 import { NODE_TYPE_LABELS } from '../types/node';
 import { ArrowLeft, Loader2, GripHorizontal } from 'lucide-react';
 
@@ -125,10 +124,6 @@ export default function WorkflowNodeEditorPage() {
   }
 
   const isAgent = node.node_type === 'agent';
-  const pdfOcrMode: PdfOcrMode =
-    isAgent && (config.pdf_ocr_mode === 'pymupdf' || config.pdf_ocr_mode === 'markitdown' || config.pdf_ocr_mode === 'llm_ocr')
-      ? config.pdf_ocr_mode
-      : 'paddleocr';
   const typeLabel = NODE_TYPE_LABELS[node.node_type] || node.node_type;
 
   return (
@@ -185,7 +180,6 @@ export default function WorkflowNodeEditorPage() {
                 <NodeTestPanel
                   nodeId={nodeId!}
                   workflowId={workflowId!}
-                  pdfOcrMode={pdfOcrMode}
                 />
               </div>
             </>

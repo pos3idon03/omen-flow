@@ -8,7 +8,6 @@ import Button from '../components/shared/Button';
 import AgentConfigTabs from '../components/agents/AgentConfigTabs';
 import AgentChatPanel from '../components/agents/AgentChatPanel';
 import AgentChatSidebar from '../components/agents/AgentChatSidebar';
-import type { PdfOcrMode } from '../api/execution';
 import { ArrowLeft, Loader2, GripHorizontal } from 'lucide-react';
 
 export default function AgentEditorPage() {
@@ -125,11 +124,6 @@ export default function AgentEditorPage() {
 
   if (!agent) return null;
 
-  const pdfOcrMode: PdfOcrMode =
-    config.pdf_ocr_mode === 'pymupdf' || config.pdf_ocr_mode === 'markitdown' || config.pdf_ocr_mode === 'llm_ocr'
-      ? config.pdf_ocr_mode
-      : 'paddleocr';
-
   return (
     <>
       <TopBar title={agent.name || 'Agent Editor'}>
@@ -183,7 +177,6 @@ export default function AgentEditorPage() {
           >
             <AgentChatPanel
               agentId={agent.id}
-              pdfOcrMode={pdfOcrMode}
               selectedThreadId={selectedThreadId}
               onThreadChange={handleThreadChange}
             />

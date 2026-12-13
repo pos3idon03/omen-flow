@@ -52,10 +52,7 @@ describe('ExecuteModal deferred upload', () => {
 
     await waitFor(() => {
       expect(mockUploadAttachment).toHaveBeenCalledTimes(1);
-      expect(mockUploadAttachment).toHaveBeenCalledWith(
-        pdfFile,
-        expect.objectContaining({ workflowId: 'wf-1' }),
-      );
+      expect(mockUploadAttachment).toHaveBeenCalledWith(pdfFile);
     });
   });
 

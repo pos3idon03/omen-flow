@@ -285,12 +285,12 @@ export const useChatStore = create<ChatStore>((set, get) => {
 
   /** Uploads the files of a new request, and saves it so that it is there after a reload. */
   const prepare = async (
-    turn: Turn, files: File[] | undefined, isWanted: () => boolean, options: { workflowId?: string } = {},
+    turn: Turn, files: File[] | undefined, isWanted: () => boolean,
   ) => {
     if (!turn.attachments?.length && files?.length) {
       set({ uploading: true });
       try {
-        const uploaded = await Promise.all(files.map((f) => uploadAttachment(f, options)));
+        const uploaded = await Promise.all(files.map((f) => uploadAttachment(f)));
         turn.attachments = uploaded.map((r) => r.attachment);
       } finally {
         set({ uploading: false });
@@ -1011,7 +1011,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
     loadExpectedDuration(convId, workflowId);
     const handlers = turnHandlers(get, set, turn);
     try {
-      await prepare(turn, files, handlers.isWanted, { workflowId });
+      await prepare(turn, files, handlers.isWanted);
       if (!handlers.isWanted()) return;
       turn.isSent = true;
       const run = await startRun(workflowId, message, threadId, turn.attachments);

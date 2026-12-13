@@ -92,7 +92,7 @@ describe('ToolPlaygroundModal – attachments', () => {
     await userEvent.upload(fileInput, file);
 
     await waitFor(() => {
-      expect(mockUploadAttachment).toHaveBeenCalledWith(file, { pdfOcrMode: 'markitdown' });
+      expect(mockUploadAttachment).toHaveBeenCalledWith(file);
     });
 
     await waitFor(() => {

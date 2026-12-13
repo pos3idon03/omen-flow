@@ -9,7 +9,7 @@ import MessageAttachments from '../shared/MessageAttachments';
 import MessageExportMenu from '../shared/MessageExportMenu';
 import ConversationExportMenu from '../shared/ConversationExportMenu';
 import WaitingForReviewer from '../shared/WaitingForReviewer';
-import { terminateThread, uploadAttachment, type PdfOcrMode } from '../../api/execution';
+import { terminateThread, uploadAttachment } from '../../api/execution';
 import { streamAgentChat, resumeAgentChat, getChatHistory } from '../../api/agents';
 import { waitForReviewer } from '../../api/waitForReviewer';
 import { useFocusAfterQuestion } from '../../hooks/useFocusAfterQuestion';
@@ -31,8 +31,6 @@ interface ThinkingEntry {
 
 interface AgentChatPanelProps {
   agentId: string;
-  /** Matches agent PDF Processing setting; drives which extractor runs at upload. */
-  pdfOcrMode?: PdfOcrMode;
   /** Externally-selected thread; when set, history is loaded from the server. */
   selectedThreadId?: string | null;
   /** Fires when a new thread is created or thread changes during streaming. */
@@ -101,7 +99,6 @@ function ListedArguments({ args }: { args?: Record<string, string> }) {
 
 export default function AgentChatPanel({
   agentId,
-  pdfOcrMode = 'paddleocr',
   selectedThreadId,
   onThreadChange,
 }: AgentChatPanelProps) {
@@ -389,9 +386,7 @@ export default function AgentChatPanel({
       setError('');
       try {
         const results = await Promise.all(
-          Array.from(files).map((file) =>
-            uploadAttachment(file, { agentId }),
-          ),
+          Array.from(files).map((file) => uploadAttachment(file)),
         );
         setAttachments((prev) => [...prev, ...results.map((r) => r.attachment)]);
       } catch (err) {
@@ -401,7 +396,7 @@ export default function AgentChatPanel({
         if (fileInputRef.current) fileInputRef.current.value = '';
       }
     },
-    [agentId],
+    [],
   );
 
   const removeAttachment = useCallback((idx: number) => {

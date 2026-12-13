@@ -134,7 +134,7 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
   const uploadFile = useCallback(
     async (file: File) => {
       try {
-        const res = await uploadAttachment(file, { workflowId });
+        const res = await uploadAttachment(file);
         setPendingFiles((prev) =>
           prev.map((p) => (p.file === file ? { ...p, status: 'uploaded' as const, attachment: res.attachment } : p)),
         );
@@ -144,7 +144,7 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
         );
       }
     },
-    [workflowId],
+    [],
   );
 
   const handleAddFiles = useCallback(

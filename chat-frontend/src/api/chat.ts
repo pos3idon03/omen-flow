@@ -33,17 +33,11 @@ export async function matchWorkflowRoute(
 
 export async function uploadAttachment(
   file: File,
-  options?: { workflowId?: string; deferProcessing?: boolean },
 ): Promise<UploadResponse> {
   const form = new FormData();
   form.append('file', file);
-  const params: Record<string, string> = {};
-  if (options?.workflowId != null) params.workflow_id = options.workflowId;
-  const defer = options?.deferProcessing ?? true;
-  params.defer_processing = String(defer);
   const { data } = await apiClient.post<UploadResponse>('/attachments/upload', form, {
     headers: { 'Content-Type': 'multipart/form-data' },
-    params,
   });
   return data;
 }
