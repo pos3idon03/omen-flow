@@ -301,7 +301,7 @@ async def test_a_crash_before_queueing_is_repaired(run, rows, work, fake_redis):
 
 
 @pytest.mark.parametrize("change", [
-    {"status": "pending"}, {"status": "superseded"}, {"resolved_at": datetime.now(UTC).isoformat()},
+    {"status": "pending"}, {"status": "superseded"}, {"resolved_at": "now"},
     {"resolved_at": "2020-01-01T00:00:00+00:00"},
     {"metadata": {"resume_started_at": "x"}},
     {"interrupt_data": {"notification_channel": "slack"}},  # from before this version
@@ -310,6 +310,8 @@ async def test_the_repair_leaves_everything_else_alone(run, rows, fake_redis, ch
     await run.start(SEND)
     minutes_ago = (datetime.now(UTC) - timedelta(minutes=5)).isoformat()
     rows()[0].update({"status": "approved", "resolved_at": minutes_ago, **change})
+    if rows()[0]["resolved_at"] == "now":  # not when the tests were collected, which can be minutes ago
+        rows()[0]["resolved_at"] = datetime.now(UTC).isoformat()
     assert await approval_resume.requeue_lost_resumes() == 0 and fake_redis.jobs == []
 
 
