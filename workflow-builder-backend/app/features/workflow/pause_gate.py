@@ -20,7 +20,7 @@ The run ends instead (``stop.end_cut_off_action``).
 """
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, TypedDict
 
 from langgraph.checkpoint.memory import MemorySaver
@@ -218,6 +218,15 @@ async def cut_off_actions(thread_id: str) -> list[WaitingPause]:
     return [pause for pause in await _pauses_of(thread_id) or [] if may_have_acted(pause)]
 
 
+async def actions_at_work(thread_id: str) -> list[WaitingPause]:
+    """``cut_off_actions`` for the holder of a thread whose run was stopped.
+
+    An answer is stored only when its step ends, so until then only the hold knows of a yes.
+    """
+    approved = thread_lock.approved_on(thread_id)
+    return [pause for pause in await _pauses_of(thread_id) or [] if pause.id == approved or may_have_acted(pause)]
+
+
 async def can_go_on(thread_id: str) -> bool:
     """Whether an answer or a message could still continue the run that the thread stopped with."""
     return not all(may_have_acted(pause) for pause in await _pauses_of(thread_id) or [])
@@ -341,7 +350,8 @@ def _resume(config: dict[str, Any], pause: WaitingPause, value: Any) -> Command:
     """
     if _approves_unseen(pause, value):
         raise ActionTooLongError()
-    thread_lock.goes_on_from_question(config["configurable"]["thread_id"])
+    acts = may_have_acted(replace(pause, answered=True, answer=value))
+    thread_lock.goes_on_from_question(config["configurable"]["thread_id"], pause.id if acts else None)
     config["configurable"][_ANSWERED_STEP] = pause.step
     return Command(resume={pause.id: value})
 

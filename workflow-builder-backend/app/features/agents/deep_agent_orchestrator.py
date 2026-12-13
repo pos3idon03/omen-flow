@@ -1253,15 +1253,18 @@ async def _report_step(
     return {"raw_result": raw_result, "summary": raw_result, "clarification": None}
 
 
-async def end_run(run_id: str, error: str | None) -> None:
-    """Close the questions of a run and end its stream: with ``error``, or as stopped by the user without one."""
+async def end_run(run_id: str, error: str | None, note: str = "") -> None:
+    """Close the questions of a run and end its stream: with ``error``, or as stopped by the user without one.
+
+    ``note`` is what the user reads about the stop.
+    """
     from app.features.agents import waiting_steps
     from app.features.workflow import pause_gate
     from app.features.workflow.run_event_stream import publish_event
 
     if error is None:
         await waiting_steps.close_questions(run_id, "plan_stopped")
-        await publish_event(run_id, {"type": "terminated", "message": "Run cancelled by user."})
+        await publish_event(run_id, {"type": "terminated", "message": f"Run cancelled by user. {note}".rstrip()})
         try:
             await pause_gate.set_plan_run(run_id, stopped=True)
         except Exception as exc:
@@ -1308,7 +1311,7 @@ async def _record_stopped_execution(
     newer = await has_newer_plan(thread_id, run_id)
     told = await _is_stop_told(run_id)
     if not told:
-        await end_run(run_id, None)
+        await end_run(run_id, None, note)
     if not told and (note or not newer):
         await _persist_message(
             conversation_id, "system", f"Run was cancelled by user. {note}".rstrip(), "execution_done",

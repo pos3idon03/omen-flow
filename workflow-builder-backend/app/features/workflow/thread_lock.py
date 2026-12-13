@@ -62,6 +62,7 @@ class Hold:
         self.stopped = False  # by the user
         self.watched = False  # someone else cancels the run when the user stops it
         self.answers = False  # the graph goes on from a question, which another run may have asked
+        self.approved: str | None = None  # the question whose yes lets the graph act
         self.run: Any = None  # the graph's event iterator
         self.step: asyncio.Task | None = None  # the task that waits for its next event
         self.run_id = run_id
@@ -298,10 +299,19 @@ async def hold(
         await held.release()
 
 
-def goes_on_from_question(thread_id: str) -> None:
-    """The run on this thread answers a question, so it may begin only if the run that asked was not stopped."""
+def goes_on_from_question(thread_id: str, approved: str | None = None) -> None:
+    """The run on this thread answers a question, so it may begin only if the run that asked was not stopped.
+
+    ``approved`` is that question, when the answer lets an action run.
+    """
     if held := _held.get(thread_id):  # without one, no graph may run anyway
-        held.answers = True
+        held.answers, held.approved = True, approved
+
+
+def approved_on(thread_id: str) -> str | None:
+    """The question whose yes the graph on this thread has begun with."""
+    held = _held.get(thread_id)
+    return held.approved if held and held._owned else None
 
 
 def current(thread_id: str) -> Hold:

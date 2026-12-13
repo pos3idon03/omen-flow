@@ -26,7 +26,7 @@ from enum import Enum
 from typing import Any
 
 from app.dal import approval_dal, logger_activity_dal
-from app.features.approvals import approval_manager, approval_resume
+from app.features.approvals import approval_manager
 from app.features.observability import activity_manager
 from app.features.workflow import pause_gate, run_origin, thread_lock
 from app.features.workflow.run_event_stream import (
@@ -322,12 +322,14 @@ async def _end(thread_id: str, run_id: str | None) -> str | None:
     """
     from app.features.workflow import workflow_executor
 
-    note, last = "", None
+    note, agent_id, last = "", None, None
     try:
-        cut_off = await cut_off_action(await approval_dal.list_on_thread(thread_id))
-        note = cut_off[1] if cut_off else ""
+        if cut_off := await cut_off_action(await approval_dal.list_on_thread(thread_id)):
+            note = cut_off[1]
+        else:  # whoever started the run may approve too, and that has no record
+            note = note_on(await pause_gate.actions_at_work(thread_id))
+        agent_id = (await pause_gate.state_of(thread_id)).get("agent_id")
     except Exception as exc:
-        cut_off = None
         logger.error("Approved actions not checked: thread=%s error=%s", thread_id, type(exc).__name__)
 
     async def close_approvals() -> None:
@@ -343,8 +345,8 @@ async def _end(thread_id: str, run_id: str | None) -> str | None:
     async def tell_the_chat() -> None:
         from app.features.workflow import agent_tester
 
-        if cut_off and approval_resume.target_of(cut_off[0]) == "agent":
-            await agent_tester.save_reply(cut_off[0]["workflow_id"], thread_id, note, [])
+        if note and agent_id:
+            await agent_tester.save_reply(agent_id, thread_id, note, [])
 
     async def tell_the_sender() -> None:
         if last != "workflow_completed":  # it ended just before
