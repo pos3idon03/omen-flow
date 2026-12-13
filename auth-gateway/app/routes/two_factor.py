@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from app.config import get_settings
 from app.dtos.auth_dto import (
-    MessageResponse,
+    NewSignInResponse,
     TokenUser,
     TwoFactorDisableRequest,
     TwoFactorRegenerateCodesResponse,
@@ -62,19 +62,19 @@ async def two_factor_setup(
     )
 
 
-@router.post("/verify-setup", response_model=MessageResponse, status_code=200)
+@router.post("/verify-setup", response_model=NewSignInResponse, status_code=200)
 @limiter.limit("5/minute")
 async def two_factor_verify_setup(
     request: Request,
     body: TwoFactorVerifyRequest,
     user: Annotated[TokenUser, Depends(get_current_user)],
 ) -> dict:
-    """Confirm the TOTP code and enable two-factor authentication."""
+    """Confirm the TOTP code and enable two-factor authentication. Every other sign-in of the person ends."""
     try:
-        await confirm_setup(user.id, body.code)
+        token = await confirm_setup(user.id, body.code)
     except TwoFactorError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from None
-    return {"detail": "Two-factor authentication enabled"}
+    return {"detail": "Two-factor authentication enabled", "access_token": token}
 
 
 @router.post("/regenerate-recovery-codes", response_model=TwoFactorRegenerateCodesResponse)
@@ -101,14 +101,14 @@ async def two_factor_regenerate_codes(
     return TwoFactorRegenerateCodesResponse(recovery_codes=codes)
 
 
-@router.delete("", response_model=MessageResponse, status_code=200)
+@router.delete("", response_model=NewSignInResponse, status_code=200)
 @limiter.limit("3/minute")
 async def two_factor_disable(
     request: Request,
     body: TwoFactorDisableRequest,
     user: Annotated[TokenUser, Depends(get_current_user)],
 ) -> dict:
-    """Disable two-factor authentication after password confirmation."""
+    """Disable two-factor authentication after password confirmation. Every other sign-in of the person ends."""
     settings = get_settings()
     if settings.auth_provider == "mock":
         raise HTTPException(status_code=501, detail="Not available in mock mode")
@@ -119,7 +119,7 @@ async def two_factor_disable(
         raise HTTPException(status_code=400, detail="Invalid password") from None
 
     try:
-        await disable_2fa(user.id)
+        token = await disable_2fa(user.id)
     except TwoFactorError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from None
-    return {"detail": "Two-factor authentication disabled"}
+    return {"detail": "Two-factor authentication disabled", "access_token": token}

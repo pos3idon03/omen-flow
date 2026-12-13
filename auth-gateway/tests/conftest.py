@@ -3,6 +3,8 @@
 import base64
 import itertools
 import json
+import time
+from datetime import timedelta
 from types import SimpleNamespace
 
 import bcrypt
@@ -42,6 +44,7 @@ def start(monkeypatch: pytest.MonkeyPatch):
             async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
                 return await client.request(method, path, **options)
 
+        call.app = app
         return call
 
     limiter.reset()
@@ -63,7 +66,8 @@ REAL = {
 def real(start, monkeypatch):
     """The gateway with real accounts: Ann (Viewer), Bob (no role) and the boss (Admin).
 
-    ``send`` asks as a visitor, ``by`` as a signed-in person. Each call has an address of its own, so that only a
+    ``send`` asks as a visitor, ``by`` as a person who signed in just now, with ``as_role`` as their role if it is
+    given. ``token`` is that of such a person. Each call has an address of its own, so that only a
     test about limits meets one. ``passwords`` are those that Supabase knows, ``mail`` the reset links sent.
     """
     pool = FakePostgres()
@@ -120,12 +124,24 @@ def real(start, monkeypatch):
         headers = {"Authorization": f"Bearer {token}"} if token else {}
         return await gate.call(method, path, next(addresses), headers=headers, json=body or None)
 
-    async def by(who: str, method: str, path: str, /, as_role: str | None = None, **body) -> httpx.Response:
-        token = jwt_tokens.issue_access_token(
+    def token(who: str, role: str | None = None, *, ago: timedelta = timedelta()) -> str:
+        return jwt_tokens.issue_access_token(
             user_id=who, username="x", email=next(e for e, (known, _) in gate.passwords.items() if known == who),
-            platform_role=as_role, workflow_access=[],
+            platform_role=role, workflow_access=[], auth_time=time.time() - ago.total_seconds(),
         )
-        return await send(method, path, token, **body)
 
-    gate.send, gate.by = send, by
+    def has_role(who: str, role: str | None) -> None:
+        pool.db.execute("DELETE FROM auth_gateway.platform_role_assignments WHERE user_id = ? AND role IS NOT ?", (who, role))
+        if role is not None:
+            pool.db.execute(
+                "INSERT OR IGNORE INTO auth_gateway.platform_role_assignments (user_id, role) VALUES (?, ?)", (who, role),
+            )
+
+    async def by(who: str, method: str, path: str, /, as_role: str | None = None, **body) -> httpx.Response:
+        if as_role is not None:
+            has_role(who, as_role)
+        return await send(method, path, token(who, as_role), **body)
+
+    gate.app = gate.call.app
+    gate.send, gate.by, gate.token, gate.has_role = send, by, token, has_role
     return gate

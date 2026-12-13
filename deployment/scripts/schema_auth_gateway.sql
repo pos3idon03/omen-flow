@@ -96,3 +96,20 @@ CREATE TABLE IF NOT EXISTS auth_gateway.recovery_codes (
 
 CREATE INDEX IF NOT EXISTS idx_recovery_codes_user
     ON auth_gateway.recovery_codes(user_id);
+
+-- 6. sign_ins: the moment from which the sign-ins of a person count
+CREATE TABLE IF NOT EXISTS auth_gateway.sign_ins (
+    user_id    UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+    valid_from TIMESTAMPTZ NOT NULL
+);
+
+-- 7. wrong_codes: wrong codes of the second factor
+CREATE TABLE IF NOT EXISTS auth_gateway.wrong_codes (
+    id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id      UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    challenge_id TEXT NOT NULL,
+    tried_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_wrong_codes_user
+    ON auth_gateway.wrong_codes(user_id, tried_at);

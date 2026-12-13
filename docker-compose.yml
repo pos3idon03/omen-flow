@@ -69,7 +69,9 @@ services:
     environment:
       APP_ENV: ${APP_ENV:-production}
       JWT_SECRET: ${JWT_SECRET:-b4lt4k0s-d3v-jwt-s3cr3t-k3y-ch4ng3-1n-pr0d}
-      JWT_EXPIRE_DAYS: 7
+      # How long a sign-in lasts, and how long one token of it. The backend trusts a token until it runs out.
+      JWT_EXPIRE_DAYS: ${JWT_EXPIRE_DAYS:-7}
+      ACCESS_TOKEN_MINUTES: ${ACCESS_TOKEN_MINUTES:-15}
       AUTH_SERVICE_KEY: ${AUTH_SERVICE_KEY:-omen-dev-auth-service-key}
       MOCK_USERS_JSON: ${MOCK_USERS_JSON:-[{"username":"admin","password":"admin123","email":"admin@local","platform_role":"SuperAdmin","workflow_access":[]},{"username":"dev","password":"dev12345","email":"dev@local","platform_role":"Builder","workflow_access":[]}]}
       SMTP_HOST: ${SMTP_HOST:-}

@@ -232,6 +232,14 @@ class MessageResponse(BaseModel):
     )
 
 
+class NewSignInResponse(MessageResponse):
+    """After a change that ends every sign-in of the person."""
+    access_token: str = Field(
+        ...,
+        description="Takes the place of the token this call was made with, which no longer counts",
+    )
+
+
 class ProfileUpdateResponse(BaseModel):
     detail: str = Field(..., description="Result message", examples=["Profile updated"])
     display_name: str = Field(..., description="Updated display name", examples=["Jane Doe"])

@@ -367,6 +367,6 @@ async def test_the_role_is_that_of_the_token(client, fake_db, monkeypatch, claim
 
     monkeypatch.setenv("ENFORCE_AUTH", "true")
     monkeypatch.setenv("JWT_SECRET", "s" * 32)
-    token = jwt.encode({"sub": "u-1", "type": "access", "exp": time.time() + 60, **claims}, "s" * 32, "HS256")
+    token = jwt.encode({"sub": "u-1", "auth_time": time.time(), "exp": time.time() + 60, **claims}, "s" * 32, "HS256")
     response = await client.put("/settings", headers={"Authorization": f"Bearer {token}"})
     assert response.status_code == status and fake_db.tables == {}

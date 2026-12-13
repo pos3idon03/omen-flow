@@ -1,9 +1,11 @@
 """A new password needs the old one or the link from the mail, and the link is good once, for a quarter of an hour."""
 
+import json
 from datetime import timedelta
 
 import pytest
 
+from app.dal import user_dal
 from tests.conftest import ANN, BOB, PASSWORD
 
 NEW = "another-password-2"
@@ -93,6 +95,30 @@ async def test_a_failed_reset_leaves_the_link_usable_and_tells_no_details(real, 
     assert answer.status_code == 500 and "secret" not in answer.text
     real.supabase_down = False
     assert (await reset(real, token)).status_code == 200
+
+
+async def test_the_answer_takes_as_long_for_an_unknown_address(real, monkeypatch):
+    """The answer is sent before anybody looks whether there is such an account."""
+    order = []
+
+    async def look(conn, email):
+        order.append("looked")
+
+    monkeypatch.setattr(user_dal, "get_user_by_email", look)
+    body = json.dumps({"email": "ann@example.com"}).encode()
+    headers = [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())]
+
+    async def receive():
+        return {"type": "http.request", "body": body}
+
+    async def send(message):
+        order.append(message.get("status", "answered"))
+
+    await real.app({
+        "type": "http", "method": "POST", "path": "/auth/forgot-password", "headers": headers, "query_string": b"",
+        "client": ("203.0.113.5", 1), "server": ("test", 80), "scheme": "http", "http_version": "1.1", "root_path": "",
+    }, receive, send)
+    assert order[0] == 200 and order.index("answered") < order.index("looked")
 
 
 # -- by the person, signed in ------------------------------------------------------------------------------------------------------

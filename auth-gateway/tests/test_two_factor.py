@@ -2,15 +2,17 @@
 
 import asyncio
 import time
+from datetime import timedelta
 
 import jwt
 import pyotp
 import pytest
 
 from app.config import get_settings
+from app.features.auth import two_factor
 from app.features.auth.two_factor import create_login_challenge
 from app.utils import jwt_tokens
-from tests.conftest import ANN, BOB, PASSWORD
+from tests.conftest import ANN, BOB, BOSS, PASSWORD
 
 LOGIN = {"email": "ann@example.com", "password": PASSWORD}
 
@@ -125,7 +127,7 @@ async def test_the_challenge_lasts_five_minutes(ann, monkeypatch):
     claims = jwt.decode(await ann.challenge(), options={"verify_signature": False})
     assert claims["exp"] - claims["iat"] == 300
     monkeypatch.setattr(get_settings(), "otp_expiry_minutes", 0)  # it ends exactly now
-    answer = await ann.verify(ann.code(), await create_login_challenge(ANN))
+    answer = await ann.verify(ann.code(), await create_login_challenge(ANN, time.time()))
     assert answer.status_code == 401 and "log in again" in answer.json()["detail"]
 
 
@@ -133,8 +135,9 @@ async def test_no_other_token_is_taken_for_the_challenge(ann):
     access = jwt_tokens.issue_access_token(
         user_id=ANN, username="ann", email="ann@example.com", platform_role=None, workflow_access=[],
     )
-    forged = jwt.encode({"sub": ANN, "purpose": "2fa_challenge"}, "another-secret-that-is-long-enough-1234", "HS256")
-    unsigned = jwt.encode({"sub": ANN, "purpose": "2fa_challenge"}, None, "none")
+    content = jwt.decode(await ann.challenge(), options={"verify_signature": False})
+    forged = jwt.encode(content, "another-secret-that-is-long-enough-1234", "HS256")
+    unsigned = jwt.encode(content, None, "none")
     for token in (access, forged, unsigned, "x", "a.b.c"):
         assert (await ann.verify(ann.code(), token)).status_code == 401
 
@@ -152,7 +155,8 @@ async def test_the_challenge_is_no_access_token(ann, path):
 
 @pytest.mark.parametrize("path", ["/auth/me", "/auth/2fa/status", "/admin/users"])
 async def test_a_token_for_any_other_purpose_is_no_access_token(ann, path):
-    claims = {"sub": ANN, "username": "ann", "platform_role": "Admin", "exp": int(time.time()) + 60}
+    ann.has_role(ANN, "Admin")
+    claims = {"sub": ANN, "username": "ann", "iat": int(time.time()), "auth_time": time.time(), "exp": int(time.time()) + 60}
     for purpose, status in (({"purpose": "something_new"}, 401), ({"purpose": None}, 401), ({}, 200)):
         token = jwt.encode(claims | purpose, get_settings().jwt_secret, "HS256")
         assert (await ann.send("GET", path, token)).status_code == status
@@ -230,7 +234,51 @@ async def test_codes_cannot_be_tried_out(ann):
     assert answers == [401] * 5 + [429]
 
 
+async def test_five_wrong_codes_end_the_challenge(ann):
+    """From any number of addresses. The person then needs the password again, and gets in with it."""
+    token = await ann.challenge()
+    assert [(await ann.verify(wrong(ann.code()), token)).status_code for _ in range(5)] == [401] * 5
+    answer = await ann.verify(ann.code(), token)
+    assert answer.status_code == 401 and "sign in again with your password" in answer.json()["detail"]
+    assert (await ann.verify(ann.code())).status_code == 200
+
+
+async def test_ten_wrong_codes_within_an_hour_are_all_that_a_person_has(ann):
+    for number in range(10):
+        assert (await ann.verify(["wrong recovery", wrong(ann.code())][number % 2])).status_code == 401
+    for code in (ann.code(), ann.codes[0]):
+        answer = await ann.verify(code)
+        assert answer.status_code == 429 and "in an hour" in answer.json()["detail"]
+    ann.pool.later = timedelta(minutes=59)
+    assert (await ann.verify(ann.codes[0])).status_code == 429
+    ann.pool.later = timedelta(minutes=60)  # what was refused meanwhile does not make it longer
+    assert (await ann.verify(ann.codes[0])).status_code == 200
+
+
+async def test_many_wrong_codes_at_once_are_no_more_than_allowed(ann, monkeypatch):
+    token, looked_at = await ann.challenge(), []
+    monkeypatch.setattr(two_factor, "matching_step", lambda secret, code: looked_at.append(code))
+    answers = await asyncio.gather(*(ann.verify("123456", token) for _ in range(30)))
+    assert {answer.status_code for answer in answers} <= {401, 429} and 1 <= len(looked_at) <= 5
+
+
+async def test_a_right_code_forgets_the_wrong_ones(ann):
+    for _ in range(4):
+        await ann.verify("wrong recovery")
+    assert (await ann.verify(ann.codes[0])).status_code == 200
+    assert ann.pool.rows("auth_gateway.wrong_codes") == []
+
+
+async def test_without_the_password_nobody_is_locked_out(ann):
+    """Neither with a made-up step between password and code, nor with one's own."""
+    await ann.by(BOB, "POST", "/auth/2fa/setup")
+    own = await create_login_challenge(BOB, time.time())
+    for token in ["made up", own] * 10:
+        await ann.verify("wrong recovery", token)
+    assert (await ann.verify(ann.code())).status_code == 200
+
+
 async def test_a_reset_by_an_administrator_lets_the_person_in_again(ann):
-    assert (await ann.by(ANN, "POST", f"/admin/users/{ANN}/reset-mfa", as_role="Viewer")).status_code == 403
-    assert (await ann.by(ANN, "POST", f"/admin/users/{ANN}/reset-mfa", as_role="Admin")).status_code == 200
+    assert (await ann.by(BOB, "POST", f"/admin/users/{ANN}/reset-mfa", as_role="Viewer")).status_code == 403
+    assert (await ann.by(BOSS, "POST", f"/admin/users/{ANN}/reset-mfa", as_role="Admin")).status_code == 200
     assert "access_token" in (await ann.send("POST", "/auth/login", **LOGIN)).json()

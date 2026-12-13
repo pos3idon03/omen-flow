@@ -1,14 +1,8 @@
-"""Cryptographically secure OTP generation."""
+"""Cryptographically secure tokens."""
 
 from __future__ import annotations
 
 import secrets
-
-
-def generate_otp(length: int = 6) -> str:
-    """Return a random numeric OTP of the given length."""
-    upper = 10**length
-    return str(secrets.randbelow(upper)).zfill(length)
 
 
 def generate_reset_token(nbytes: int = 32) -> str:

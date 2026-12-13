@@ -26,6 +26,7 @@ from app.dtos.admin_dto import (
     WorkflowRoleUpdate,
 )
 from app.dtos.auth_dto import AdminMfaResetResponse, AdminPasswordResetResponse
+from app.features.auth import roles
 from app.features.auth.two_factor import admin_reset_mfa
 from app.routes.deps import require_admin
 from app.dtos.auth_dto import TokenUser
@@ -33,6 +34,10 @@ from app.dtos.auth_dto import TokenUser
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/admin", tags=["admin"])
+
+
+def _refused(exc: roles.RoleError) -> HTTPException:
+    return HTTPException(status_code=exc.status_code, detail=exc.message)
 
 
 async def resolve_user_id(
@@ -115,7 +120,7 @@ async def create_user(
 @router.delete("/users/{user_id}", status_code=204)
 async def delete_user(
     user_id: UUID,
-    _: Annotated[TokenUser, Depends(require_admin)],
+    admin: Annotated[TokenUser, Depends(require_admin)],
 ) -> None:
     """Delete a user from Supabase and all related state."""
     if get_settings().auth_provider == "mock":
@@ -129,18 +134,24 @@ async def delete_user(
         if not user:
             raise HTTPException(status_code=404, detail="User not found")
 
+    try:
+        role = await roles.take(admin.id, user_id)
+    except roles.RoleError as exc:
+        raise _refused(exc) from None
+
     sb = database.get_supabase()
     try:
         sb.auth.admin.delete_user(str(user_id))
     except AuthApiError as exc:
         logger.warning("Supabase delete_user failed: %s", exc.message)
+        await roles.give_back(user_id, role)
         raise HTTPException(status_code=500, detail="Failed to delete user") from None
 
 
 @router.post("/users/{user_id}/reset-password", response_model=AdminPasswordResetResponse, status_code=200)
 async def reset_user_password(
     user_id: UUID,
-    _: Annotated[TokenUser, Depends(require_admin)],
+    admin: Annotated[TokenUser, Depends(require_admin)],
 ) -> dict:
     """Trigger a Supabase recovery email for the given user."""
     if get_settings().auth_provider == "mock":
@@ -153,6 +164,11 @@ async def reset_user_password(
         user = await user_dal.get_user_by_id(conn, user_id)
         if not user:
             raise HTTPException(status_code=404, detail="User not found")
+
+    try:
+        await roles.require_may_manage(admin.id, user_id)
+    except roles.RoleError as exc:
+        raise _refused(exc) from None
 
     sb = database.get_supabase()
     try:
@@ -170,7 +186,7 @@ async def reset_user_password(
 @router.post("/users/{user_id}/reset-mfa", response_model=AdminMfaResetResponse, status_code=200)
 async def reset_user_mfa(
     user_id: UUID,
-    _: Annotated[TokenUser, Depends(require_admin)],
+    admin: Annotated[TokenUser, Depends(require_admin)],
 ) -> dict:
     """Admin-initiated MFA reset: disables 2FA and removes recovery codes."""
     if get_settings().auth_provider == "mock":
@@ -184,6 +200,10 @@ async def reset_user_mfa(
         if not user:
             raise HTTPException(status_code=404, detail="User not found")
 
+    try:
+        await roles.require_may_manage(admin.id, user_id)
+    except roles.RoleError as exc:
+        raise _refused(exc) from None
     await admin_reset_mfa(user_id)
 
     return {"detail": "MFA has been reset", "email": user.email}
@@ -241,54 +261,40 @@ async def list_platform_roles(
 @router.post("/platform-roles", response_model=PlatformRoleAssignmentResponse)
 async def create_platform_role(
     body: PlatformRoleCreate,
-    _: Annotated[TokenUser, Depends(require_admin)],
+    admin: Annotated[TokenUser, Depends(require_admin)],
 ) -> PlatformRoleAssignmentResponse:
-    """Assign or update a user's platform role."""
+    """Assign or update a user's platform role. Only a SuperAdmin does so for a SuperAdmin."""
     uid = await resolve_user_id(body.user_id, body.username)
-    pool = await database.get_pool()
-    async with pool.acquire() as conn:
-        r = await role_dal.upsert_platform_role(conn, uid, body.role.value)
-        return PlatformRoleAssignmentResponse(
-            id=r["id"],
-            user_id=r["user_id"],
-            username=r["username"],
-            email=r["email"],
-            role=r["role"],
-        )
+    try:
+        return PlatformRoleAssignmentResponse(**await roles.give(admin.id, uid, body.role.value))
+    except roles.RoleError as exc:
+        raise _refused(exc) from None
 
 
 @router.patch("/platform-roles/{assignment_id}", response_model=PlatformRoleAssignmentResponse)
 async def patch_platform_role(
     assignment_id: UUID,
     body: PlatformRoleUpdate,
-    _: Annotated[TokenUser, Depends(require_admin)],
+    admin: Annotated[TokenUser, Depends(require_admin)],
 ) -> PlatformRoleAssignmentResponse:
-    """Update an existing platform role assignment."""
-    pool = await database.get_pool()
-    async with pool.acquire() as conn:
-        r = await role_dal.update_platform_role(conn, assignment_id, body.role.value)
-        if not r:
-            raise HTTPException(status_code=404, detail="Not found")
-        return PlatformRoleAssignmentResponse(
-            id=r["id"],
-            user_id=r["user_id"],
-            username=r["username"],
-            email=r["email"],
-            role=r["role"],
-        )
+    """Update an existing platform role assignment. Only a SuperAdmin does so for a SuperAdmin."""
+    try:
+        person = await roles.person_of(assignment_id)
+        return PlatformRoleAssignmentResponse(**await roles.give(admin.id, person, body.role.value))
+    except roles.RoleError as exc:
+        raise _refused(exc) from None
 
 
 @router.delete("/platform-roles/{assignment_id}", status_code=204)
 async def delete_platform_role(
     assignment_id: UUID,
-    _: Annotated[TokenUser, Depends(require_admin)],
+    admin: Annotated[TokenUser, Depends(require_admin)],
 ) -> None:
-    """Remove a platform role assignment."""
-    pool = await database.get_pool()
-    async with pool.acquire() as conn:
-        ok = await role_dal.delete_platform_assignment(conn, assignment_id)
-        if not ok:
-            raise HTTPException(status_code=404, detail="Not found")
+    """Remove a platform role assignment. The last SuperAdmin stays."""
+    try:
+        await roles.take(admin.id, await roles.person_of(assignment_id))
+    except roles.RoleError as exc:
+        raise _refused(exc) from None
 
 
 @router.get("/workflow-roles", response_model=list[WorkflowRoleAssignmentResponse])

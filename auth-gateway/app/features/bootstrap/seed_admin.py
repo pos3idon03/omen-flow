@@ -20,13 +20,14 @@ async def seed_initial_admin_if_needed() -> None:
 
     pool = await database.get_pool()
     async with pool.acquire() as conn:
-        if await role_dal.count_role_managers(conn) > 0:
-            logger.info("Seed admin skipped: an Admin or SuperAdmin already exists")
+        # Not for an Admin: without a SuperAdmin nobody could ever appoint one
+        if await role_dal.count_super_admins(conn) > 0:
+            logger.info("Seed admin skipped: a SuperAdmin already exists")
             return
 
     if not settings.seed_admin_password.strip():
         logger.warning(
-            "No Admin or SuperAdmin in platform roles; set SEED_ADMIN_PASSWORD to create "
+            "No SuperAdmin in platform roles; set SEED_ADMIN_PASSWORD to create "
             "a bootstrap admin on startup (see SEED_ADMIN_EMAIL)."
         )
         return

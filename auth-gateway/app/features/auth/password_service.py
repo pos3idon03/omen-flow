@@ -7,7 +7,8 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from app.config import get_settings
-from app.dal import database, user_dal, verification_dal
+from app.dal import database, sign_in_dal, user_dal, verification_dal
+from app.features.auth import sign_in
 from app.features.auth.supabase_auth import SupabaseAuthError, verify_credentials
 from app.utils.email import send_password_reset_email
 from app.utils.otp import generate_reset_token
@@ -27,8 +28,11 @@ async def change_password(
     email: str,
     old_password: str,
     new_password: str,
-) -> None:
-    """Verify the old password then update to the new one in Supabase."""
+) -> str:
+    """Verify the old password then update to the new one in Supabase.
+
+    Ends every other sign-in. Returns the new token for this one.
+    """
     try:
         await verify_credentials(email, old_password)
     except SupabaseAuthError:
@@ -44,11 +48,15 @@ async def change_password(
         logger.exception("Supabase update_user_by_id failed for %s", user_id)
         raise PasswordServiceError("Failed to update password", 500) from exc
 
+    pool = await database.get_pool()
+    async with pool.acquire() as conn:
+        return await sign_in.end_others(conn, user_id)
+
 
 async def request_password_reset(email: str) -> None:
     """Generate a reset token, store it, and email the reset link.
 
-    Always completes without error to prevent email enumeration.
+    Always completes without error to prevent email enumeration. For the same reason it runs after the answer.
     """
     settings = get_settings()
     pool = await database.get_pool()
@@ -81,7 +89,7 @@ async def request_password_reset(email: str) -> None:
 
 
 async def reset_password(token: str, new_password: str) -> None:
-    """Validate the reset token and set the new password."""
+    """Validate the reset token, set the new password and end every sign-in."""
     pool = await database.get_pool()
     async with pool.acquire() as conn:
         code_row = await verification_dal.get_valid_code(
@@ -102,6 +110,7 @@ async def reset_password(token: str, new_password: str) -> None:
             logger.exception("Supabase update password failed for %s", user_id)
             raise PasswordServiceError("Failed to reset password", 500) from exc
 
+        await sign_in_dal.end_all(conn, user_id)
         await verification_dal.mark_used(conn, code_row["id"])
         await verification_dal.invalidate_codes_for_user(
             conn, user_id=user_id, purpose="password_reset",

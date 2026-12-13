@@ -7,7 +7,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 _IDS = {"id", "user_id", "assignment_id"}
-_TIMES = {"created_at", "updated_at", "last_sign_in_at"}
+_TIMES = {"created_at", "updated_at", "last_sign_in_at", "valid_from", "now"}
 _TABLES = """
 ATTACH ':memory:' AS auth;
 ATTACH ':memory:' AS auth_gateway;
@@ -32,6 +32,10 @@ CREATE TABLE auth_gateway.recovery_codes (
 CREATE TABLE auth_gateway.verification_codes (
     id TEXT PRIMARY KEY DEFAULT (NEW_ID()), user_id TEXT, code TEXT, purpose TEXT, expires_at TEXT, used_at TEXT,
     created_at TEXT DEFAULT (NOW())
+);
+CREATE TABLE auth_gateway.sign_ins (user_id TEXT PRIMARY KEY, valid_from TEXT);
+CREATE TABLE auth_gateway.wrong_codes (
+    id TEXT PRIMARY KEY DEFAULT (NEW_ID()), user_id TEXT, challenge_id TEXT, tried_at TEXT DEFAULT (NOW())
 );
 """
 
@@ -81,6 +85,8 @@ class FakePostgres:
 
     async def execute(self, sql: str, *args) -> str:
         verb = sql.split()[0].upper()
+        if verb == "LOCK":  # one connection, so nobody else is writing
+            return "LOCK TABLE"
         return f"{'INSERT 0' if verb == 'INSERT' else verb} {max(self._run(sql, args).rowcount, 0)}"
 
     def rows(self, table: str) -> list[dict]:

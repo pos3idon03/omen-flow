@@ -78,18 +78,22 @@ async def test_a_token_that_is_not_ours_is_refused(real, token, path):
     assert (await real.send("GET", path, token)).status_code == 401
 
 
-async def test_a_token_lasts_as_long_as_is_set(start):
-    start(JWT_EXPIRE_DAYS="3")
+@pytest.mark.parametrize("settings,minutes", [({}, 15), ({"ACCESS_TOKEN_MINUTES": "3"}, 3)])
+async def test_a_token_lasts_as_long_as_is_set(start, settings, minutes):
+    """The backend trusts it without asking, so this is how long somebody can go on who lost their role."""
+    start(**settings)
     token = jwt_tokens.issue_access_token(user_id=ANN, username="", email="", platform_role=None, workflow_access=[])
     content = jwt_tokens.decode_token(token)
-    assert content["exp"] - content["iat"] == 3 * 24 * 3600
+    assert content["exp"] - content["iat"] == minutes * 60
 
 
 async def test_the_present_rights_replace_those_in_the_token(real):
     """The token says Admin, the database says otherwise by now."""
-    answer = (await real.by(BOB, "GET", "/auth/me", as_role="Admin")).json()
+    token = real.token(BOB, "Admin")
+    answer = (await real.send("GET", "/auth/me", token)).json()
     assert answer["user"]["platform_role"] is None
     assert jwt_tokens.decode_token(answer["access_token"])["platform_role"] is None
+    assert (await real.send("GET", "/admin/platform-roles", token)).status_code == 403
 
 
 async def test_a_deleted_person_is_signed_out(real):
@@ -111,6 +115,7 @@ async def test_nothing_else_is_open_to_visitors(real, method, path):
 @pytest.mark.parametrize("role", [None, "", "Viewer", "Builder", "admin", "Owner"])
 @pytest.mark.parametrize("method,path", [r for r in ROUTES if r[1].startswith("/admin")], ids="{0[0]} {0[1]}".format)
 async def test_people_and_roles_are_for_administrators(real, method, path, role):
+    real.has_role(ANN, role)
     before = real.pool.rows("auth_gateway.platform_role_assignments"), real.pool.rows("auth.users")
     path = path.replace("{user_id}", BOB).replace("{assignment_id}", before[0][0]["id"])
     assert (await real.by(ANN, method, path, as_role=role)).status_code == 403
@@ -120,9 +125,10 @@ async def test_people_and_roles_are_for_administrators(real, method, path, role)
 # -- what administrators do --------------------------------------------------------------------------------------------------------------
 
 async def test_a_role_counts_from_the_next_look_on(real):
+    waiting = real.token(BOB)  # signed in, but without a role there was nothing to see
     given = await real.by(BOSS, "POST", "/admin/platform-roles", as_role="Admin", user_id=BOB, role="Builder")
     assert given.status_code == 200
-    assert (await real.by(BOB, "GET", "/auth/me")).json()["user"]["platform_role"] == "Builder"
+    assert (await real.send("GET", "/auth/me", waiting)).json()["user"]["platform_role"] == "Builder"
     await real.by(BOSS, "DELETE", f"/admin/platform-roles/{given.json()['id']}", as_role="Admin")
     assert (await real.by(BOB, "GET", "/auth/me")).json()["user"]["platform_role"] is None
 
@@ -132,7 +138,7 @@ async def test_a_role_counts_from_the_next_look_on(real):
 ])
 async def test_only_known_roles_can_be_given(real, value, status):
     assignment = real.pool.rows("auth_gateway.platform_role_assignments")[0]
-    answer = await real.by(BOSS, "PATCH", f"/admin/platform-roles/{assignment['id']}", as_role="Admin", role=value)
+    answer = await real.by(BOSS, "PATCH", f"/admin/platform-roles/{assignment['id']}", as_role="SuperAdmin", role=value)
     assert answer.status_code == status
     now = (await real.by(assignment["user_id"], "GET", "/auth/me")).json()["user"]["platform_role"]
     assert now == (value if status == 200 else "Viewer")

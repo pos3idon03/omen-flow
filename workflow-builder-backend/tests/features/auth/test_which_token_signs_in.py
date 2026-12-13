@@ -16,7 +16,8 @@ def ask(client, monkeypatch, fake_db):
     monkeypatch.setenv("JWT_SECRET", KEY)
 
     async def go(key: str | None = KEY, algorithm: str = "HS256", **claims) -> int:
-        content = {"sub": PERSON, "platform_role": "Viewer", "exp": int(time.time()) + 60, **claims}
+        content = {"sub": PERSON, "platform_role": "Viewer", "auth_time": time.time(), "exp": int(time.time()) + 60}
+        content = {name: value for name, value in {**content, **claims}.items() if value != "missing"}
         token = jwt.encode(content, key, algorithm)
         return (await client.get("/chat/conversations", headers={"Authorization": f"Bearer {token}"})).status_code
 
@@ -40,6 +41,12 @@ async def test_no_other_purpose_signs_in_either(ask):
 @pytest.mark.parametrize("seconds,status", [(5, 200), (0, 401), (-1, 401)])
 async def test_until_it_expires(ask, seconds, status):
     assert await ask(exp=int(time.time()) + seconds) == status
+
+
+async def test_one_that_lasts_for_days_is_refused(ask):
+    """As the gateway made them before a sign-in could end: their role could be long gone."""
+    assert await ask(auth_time="missing", exp=int(time.time()) + 6 * 24 * 3600) == 401
+    assert await ask(exp="missing") == 401
 
 
 async def test_the_signature_is_checked(ask):

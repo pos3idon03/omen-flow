@@ -2,15 +2,15 @@
 
 import logging
 from typing import Annotated
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+import jwt
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from supabase_auth.errors import AuthApiError
 
 from app.config import get_settings
-from app.dal import database, two_factor_dal
-from app.dal import role_dal
-from app.dal import user_dal
+from app.dal import database, sign_in_dal, two_factor_dal
 from app.dtos.auth_dto import (
     ChangePasswordRequest,
     ForgotPasswordRequest,
@@ -18,11 +18,13 @@ from app.dtos.auth_dto import (
     LoginResponse,
     MeResponse,
     MessageResponse,
+    NewSignInResponse,
     ResetPasswordRequest,
     SignupRequest,
     TwoFactorChallengeResponse,
     TwoFactorLoginVerifyRequest,
 )
+from app.features.auth import sign_in
 from app.features.auth.mock_users import mock_authenticate
 from app.features.auth.password_service import PasswordServiceError, change_password, request_password_reset, reset_password
 from app.features.auth.supabase_auth import SupabaseAuthError, verify_credentials
@@ -68,24 +70,14 @@ async def signup(request: Request, body: SignupRequest) -> LoginResponse:
         raise HTTPException(status_code=400, detail="Invalid request") from None
 
     su = result.user
-    pool = await database.get_pool()
-    async with pool.acquire() as conn:
-        wf_rows: list[dict] = []
-        tu = token_user_from_parts(
-            user_id=su.id,
-            username=su.user_metadata.get("username", body.username.strip()),
-            email=su.email,
-            platform_role=None,
-            workflow_rows=wf_rows,
-        )
-    token = jwt_tokens.issue_access_token(
+    person = token_user_from_parts(
         user_id=su.id,
-        username=tu.username,
+        username=su.user_metadata.get("username", body.username.strip()),
         email=su.email,
         platform_role=None,
-        workflow_access=[],
+        workflow_rows=[],
     )
-    return LoginResponse(access_token=token, user=tu)
+    return LoginResponse(access_token=jwt_tokens.issue_for(person), user=person)
 
 
 @router.post(
@@ -115,21 +107,19 @@ async def login(request: Request, body: LoginRequest) -> LoginResponse | TwoFact
         mu = mock_authenticate(body.email.strip(), body.password)
         if not mu:
             raise HTTPException(status_code=401, detail="Invalid credentials")
-        token = jwt_tokens.issue_access_token(
-            user_id=mu.id,
-            username=mu.username,
-            email=mu.email,
-            platform_role=mu.platform_role,
-            workflow_access=mu.workflow_access,
-        )
-        tu = token_user_from_parts(
+        person = token_user_from_parts(
             user_id=mu.id,
             username=mu.username,
             email=mu.email,
             platform_role=mu.platform_role,
             workflow_rows=mu.workflow_access,
         )
-        return LoginResponse(access_token=token, user=tu)
+        return LoginResponse(access_token=jwt_tokens.issue_for(person), user=person)
+
+    pool = await database.get_pool()
+    async with pool.acquire() as conn:
+        # From before the password is checked: one that is changed meanwhile lets nobody in
+        auth_time = (await sign_in_dal.now(conn)).timestamp()
 
     try:
         su = await verify_credentials(body.email.strip().lower(), body.password)
@@ -137,18 +127,18 @@ async def login(request: Request, body: LoginRequest) -> LoginResponse | TwoFact
         logger.warning("Login failed for %s: %s", body.email, exc.message)
         raise HTTPException(status_code=401, detail="Invalid credentials") from None
 
-    pool = await database.get_pool()
     async with pool.acquire() as conn:
         has_2fa = await two_factor_dal.is_enabled(conn, su.id)
 
     if has_2fa:
         try:
-            challenge_token = await create_login_challenge(su.id)
+            challenge_token = await create_login_challenge(su.id, auth_time)
         except TwoFactorError as exc:
             raise HTTPException(status_code=500, detail=exc.message) from None
         return TwoFactorChallengeResponse(challenge_token=challenge_token)
 
-    return await _build_login_response(su.id, su.email, su.user_metadata)
+    token, person = await _issue(su.id, auth_time)
+    return LoginResponse(access_token=token, user=person)
 
 
 @router.post("/2fa/verify", response_model=LoginResponse)
@@ -156,126 +146,68 @@ async def login(request: Request, body: LoginRequest) -> LoginResponse | TwoFact
 async def verify_2fa_login(request: Request, body: TwoFactorLoginVerifyRequest) -> LoginResponse:
     """Complete login after 2FA using the challenge token and a TOTP or recovery code."""
     try:
-        user_id = await verify_login_challenge(body.challenge_token, body.code)
+        challenge = await verify_login_challenge(body.challenge_token, body.code)
     except TwoFactorError as exc:
-        raise HTTPException(status_code=401, detail=exc.message) from None
+        raise HTTPException(status_code=429 if exc.status_code == 429 else 401, detail=exc.message) from None
 
-    pool = await database.get_pool()
-    async with pool.acquire() as conn:
-        user = await user_dal.get_user_by_id(conn, user_id)
-        if not user:
-            raise HTTPException(status_code=401, detail="User no longer exists")
-
-    return await _build_login_response(
-        user_id,
-        user.email,
-        {
-            "username": user.username,
-            "display_name": user.display_name,
-            "avatar_url": user.avatar_url,
-        },
-    )
+    token, person = await _issue(challenge.user_id, challenge.auth_time)
+    return LoginResponse(access_token=token, user=person)
 
 
 @router.get("/me", response_model=MeResponse)
 async def me(
     creds: Annotated[HTTPAuthorizationCredentials | None, Depends(_optional_bearer)],
 ) -> MeResponse:
-    """Return the current user profile and a refreshed access token."""
+    """Return the current user profile and a refreshed access token.
+
+    It also takes a token that has expired, until the sign-in itself ends: then the answer is 401.
+    """
     if creds is None or not creds.credentials:
         raise HTTPException(status_code=401, detail="Not authenticated")
     try:
-        claims = jwt_tokens.decode_token(creds.credentials)
+        claims = jwt_tokens.decode_token(creds.credentials, to_renew=True)
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(status_code=401, detail=sign_in.ENDED) from None
     except Exception:
         raise HTTPException(status_code=401, detail="Invalid or expired token") from None
 
-    settings = get_settings()
-    if settings.auth_provider == "real":
-        from uuid import UUID
-        user_id = UUID(claims["sub"])
-        pool = await database.get_pool()
-        async with pool.acquire() as conn:
-            user = await user_dal.get_user_by_id(conn, user_id)
-            if not user:
-                raise HTTPException(status_code=401, detail="User no longer exists")
-            plat = await role_dal.get_platform_role_for_user(conn, user.id)
-            wf_rows = await role_dal.list_workflow_access_for_user(conn, user.id)
-            tu = token_user_from_parts(
-                user_id=user.id,
-                username=user.username,
-                email=user.email,
-                platform_role=plat,
-                workflow_rows=wf_rows,
-                display_name=user.display_name,
-                avatar_url=user.avatar_url,
-            )
-            fresh_token = jwt_tokens.issue_access_token(
-                user_id=user.id,
-                username=user.username,
-                email=user.email,
-                platform_role=plat,
-                workflow_access=[
-                    {
-                        "workflow_id": x.workflow_id,
-                        "workflow_name": x.workflow_name,
-                        "access_level": x.access_level,
-                    }
-                    for x in tu.workflow_access
-                ],
-                display_name=user.display_name,
-                avatar_url=user.avatar_url,
-            )
-            return MeResponse(access_token=fresh_token, user=tu)
-
-    tu = claims_to_token_user(claims)
-    fresh_token = jwt_tokens.issue_access_token(
-        user_id=tu.id,
-        username=tu.username,
-        email=tu.email,
-        platform_role=tu.platform_role,
-        workflow_access=[
-            {
-                "workflow_id": x.workflow_id,
-                "workflow_name": x.workflow_name,
-                "access_level": x.access_level,
-            }
-            for x in tu.workflow_access
-        ],
-        display_name=tu.display_name,
-        avatar_url=tu.avatar_url,
-    )
-    return MeResponse(access_token=fresh_token, user=tu)
+    if get_settings().auth_provider == "real":
+        token, person = await _issue(UUID(claims["sub"]), claims["auth_time"])
+    else:
+        person = claims_to_token_user(claims)
+        token = jwt_tokens.issue_for(person, claims["auth_time"])
+    return MeResponse(access_token=token, user=person)
 
 
 # --- Password management ---
 
 
-@router.post("/change-password", response_model=MessageResponse, status_code=200)
+@router.post("/change-password", response_model=NewSignInResponse, status_code=200)
 @limiter.limit("5/minute")
 async def change_password_route(
     request: Request,
     body: ChangePasswordRequest,
     user: Annotated[TokenUser, Depends(get_current_user)],
 ) -> dict:
-    """Change the password for the authenticated user."""
+    """Change the password for the authenticated user. Every other sign-in of the person ends."""
     settings = get_settings()
     if settings.auth_provider == "mock":
         raise HTTPException(status_code=501, detail="Not available in mock mode")
     try:
-        await change_password(user.id, user.email, body.old_password, body.new_password)
+        token = await change_password(user.id, user.email, body.old_password, body.new_password)
     except PasswordServiceError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from None
-    return {"detail": "Password updated successfully"}
+    return {"detail": "Password updated successfully", "access_token": token}
 
 
 @router.post("/forgot-password", response_model=MessageResponse, status_code=200)
 @limiter.limit("3/minute")
-async def forgot_password_route(request: Request, body: ForgotPasswordRequest) -> dict:
+async def forgot_password_route(request: Request, body: ForgotPasswordRequest, later: BackgroundTasks) -> dict:
     """Request a password-reset email (response does not reveal whether the email exists)."""
     settings = get_settings()
     if settings.auth_provider == "mock":
         raise HTTPException(status_code=501, detail="Not available in mock mode")
-    await request_password_reset(body.email)
+    later.add_task(request_password_reset, body.email)  # else its time says whether there is such an account
     return {"detail": "If the email exists, a reset link has been sent"}
 
 
@@ -296,39 +228,10 @@ async def reset_password_route(request: Request, body: ResetPasswordRequest) -> 
 # --- Helpers ---
 
 
-async def _build_login_response(
-    user_id,
-    email: str,
-    user_metadata: dict,
-) -> LoginResponse:
+async def _issue(user_id: UUID, auth_time: float) -> tuple[str, TokenUser]:
     pool = await database.get_pool()
     async with pool.acquire() as conn:
-        plat = await role_dal.get_platform_role_for_user(conn, user_id)
-        wf_rows = await role_dal.list_workflow_access_for_user(conn, user_id)
-        username = user_metadata.get("username", email.split("@")[0])
-        tu = token_user_from_parts(
-            user_id=user_id,
-            username=username,
-            email=email,
-            platform_role=plat,
-            workflow_rows=wf_rows,
-            display_name=user_metadata.get("display_name", ""),
-            avatar_url=user_metadata.get("avatar_url", ""),
-        )
-    token = jwt_tokens.issue_access_token(
-        user_id=user_id,
-        username=username,
-        email=email,
-        platform_role=plat,
-        workflow_access=[
-            {
-                "workflow_id": x.workflow_id,
-                "workflow_name": x.workflow_name,
-                "access_level": x.access_level,
-            }
-            for x in tu.workflow_access
-        ],
-        display_name=tu.display_name,
-        avatar_url=tu.avatar_url,
-    )
-    return LoginResponse(access_token=token, user=tu)
+        try:
+            return await sign_in.issue(conn, user_id, auth_time)
+        except sign_in.SignInEndedError as exc:
+            raise HTTPException(status_code=401, detail=str(exc)) from None

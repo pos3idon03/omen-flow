@@ -23,10 +23,14 @@ class Settings(BaseSettings):
     supabase_db_url: str = ""
 
     jwt_secret: str = "change-me-in-production"
+    # How long a sign-in lasts. After it the person signs in again, however often the token was renewed
     jwt_expire_days: int = Field(
         default=7,
+        gt=0,
         validation_alias=AliasChoices("JWT_EXPIRE_DAYS", "jwt_expire_days"),
     )
+    # How long one token lasts. As long may somebody go on who lost a role or was deleted. The apps renew it in time
+    access_token_minutes: int = Field(default=15, gt=0)
     # The backend asks with it what a user may do. Empty: nobody can ask
     auth_service_key: str = ""
     auth_provider: str = "real"  # real | mock

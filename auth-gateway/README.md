@@ -14,7 +14,8 @@ Uses Supabase Auth for identity management and a dedicated `auth_gateway` schema
 | `SUPABASE_DB_URL` | Direct Postgres connection string for Supabase DB |
 | `JWT_SECRET` | Shared secret for HS256 (must match `workflow-builder-backend`) |
 | `AUTH_SERVICE_KEY` | Lets the backend ask for the rights of one user (below). Must match `workflow-builder-backend`. Empty turns this off |
-| `JWT_EXPIRE_DAYS` | Access token lifetime in days (default `7`; set at image build via Docker `ARG`) |
+| `JWT_EXPIRE_DAYS` | How long a sign-in lasts, in days (default `7`; set at image build via Docker `ARG`). After it the person signs in again, however often the token was renewed |
+| `ACCESS_TOKEN_MINUTES` | How long one access token lasts (default `15`). The apps renew it with `/auth/me` |
 | `MOCK_USERS_JSON` | JSON array of users when `AUTH_PROVIDER=mock` |
 | `SIGNUP_ENABLED` | `false` closes `/auth/signup` (default `true`) |
 | `FORWARDED_ALLOW_IPS` | Proxies whose `X-Forwarded-For` is believed, as addresses or ranges. Sign-in limits count per visitor only with it; an IPv6 visitor is a whole /64 network |
@@ -26,6 +27,32 @@ Uses Supabase Auth for identity management and a dedicated `auth_gateway` schema
 2. On success, the gateway queries role tables in `auth_gateway` schema.
 3. A custom JWT is issued with platform role and workflow access claims.
 4. Other services validate this JWT using the shared `JWT_SECRET`.
+
+## When a sign-in ends
+
+- After `JWT_EXPIRE_DAYS`, counted from the password. Each renewed token keeps that time (`auth_time`).
+- At once, on every device, when the password is changed or reset, the second factor is turned on, off or reset, the
+  platform role changes, or the person is deleted. `auth_gateway.sign_ins` holds the moment from which sign-ins count.
+- Whoever makes the change themselves stays signed in: the answers of `/auth/change-password`, `/auth/2fa/verify-setup`
+  and `DELETE /auth/2fa` have a new `access_token`, which must take the place of the old one.
+
+`/auth/me` and the gateway's own routes see this at once. The backend does not ask: it trusts a token until that runs
+out, so for up to `ACCESS_TOKEN_MINUTES`. `/auth/me` also renews a token that has run out, as after a night with the app
+closed, and answers 401 once the sign-in has ended.
+
+With `AUTH_PROVIDER=mock` a sign-in ends only after its time. Not seen are changes past the gateway, such as a new
+password in the Supabase dashboard.
+
+## Second factor
+
+Five wrong codes end a sign-in attempt, and the password is needed again. After ten within an hour the account takes no
+code until an hour has passed since the first of them. Nobody gets as far as a code without the password, so nobody else can
+lock a person out. The count is in the database and holds for all processes of the gateway.
+
+## SuperAdmins
+
+Only a SuperAdmin appoints, changes, resets or removes a SuperAdmin, and the last one cannot be removed. If there is none
+at the start, the account of `SEED_ADMIN_EMAIL` becomes one (with `SEED_ADMIN_PASSWORD` set).
 
 ## Rights of one user, for the backend
 
