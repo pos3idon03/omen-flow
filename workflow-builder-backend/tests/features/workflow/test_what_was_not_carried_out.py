@@ -12,7 +12,6 @@ from tests.features.approvals.conftest import answer, flow, rows, run, team, wor
 from tests.features.approvals.test_follow_up_requests import boss, judged, say  # noqa: F401
 from tests.features.workflow.test_every_request_is_answered import AT_LIMIT, NOT_PLANNED, limited  # noqa: F401
 from tests.features.workflow.test_every_step_of_a_plan import mail, phone, plan  # noqa: F401
-from tests.features.workflow.test_no_old_answer import PDF
 from tests.features.workflow.test_own_conversation import WF, app  # noqa: F401
 from tests.features.workflow.test_run_origin import PAYLOAD, SENDER, origins, said, steps  # noqa: F401
 
@@ -121,15 +120,6 @@ async def test_one_that_could_not_start_is(plan, limited, team):  # noqa: F811
     await plan.compile()
     limited(3)
     assert (await plan.go([mail(1, "one"), mail(2, "two")]))["response"].endswith("\n\nNot carried out: one; two")
-
-
-async def test_the_files_of_a_request_that_come_later_hide_nothing(plan, judged, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(workflow_executor, "resolve_batch_size_from_manifest", lambda manifest: 1)
-    await plan.compile(max_iterations=1)
-    plan.workers.instead = {"two": ["bad"]}
-    plan.boss.plans = [THREE, [mail(1, "four")]]
-    result = await workflow_executor.execute_workflow("wf-1", "go", thread_id="t-1", attachments=[PDF, PDF])
-    assert result["response"] == "Summary." + LINE
 
 
 async def test_a_task_is_shortened_and_stays_one_line_of_plain_text(plan, judged, from_slack):  # noqa: F811

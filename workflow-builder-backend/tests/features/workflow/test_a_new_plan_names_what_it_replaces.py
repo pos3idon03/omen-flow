@@ -11,7 +11,7 @@ from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 
 from app.features.evaluation.task_judge import TaskValidationResult
-from app.features.workflow import llm_provider, workflow_executor
+from app.features.workflow import llm_provider
 from app.graph.nodes import evaluator_node
 from app.graph.nodes.supervisor_node import factory
 from app.graph.nodes.supervisor_node.planning import build_routing_schema, revised_plan, why_unusable
@@ -21,7 +21,6 @@ from tests.features.approvals.conftest import answer, flow, rows, run, team, wor
 from tests.features.approvals.test_follow_up_requests import Boss, boss, judged, say, step  # noqa: F401
 from tests.features.workflow.test_every_request_is_answered import limited  # noqa: F401
 from tests.features.workflow.test_every_step_of_a_plan import mail, notes, phone, plan  # noqa: F401
-from tests.features.workflow.test_no_old_answer import PDF
 
 LOOK, INVOICE, REMIND, REPORT, RING = (
     "look up the customer", "send the invoice", "send the reminder", "send the report to the boss", "ring the customer",
@@ -502,17 +501,3 @@ async def test_what_an_agent_wrote_for_a_request_that_was_cut_off_is_no_proof(pl
     assert judged == ["bad"], "the judge read a result of another request"
 
 
-async def test_nor_what_it_wrote_for_the_first_files(plan, judged, notes, limited, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(workflow_executor, "resolve_batch_size_from_manifest", lambda manifest: 1)
-    plan.workers.instead = {"m1": [asks(call("create_note", "c1", text="x")), "Written."], "m2": ["bad"]}
-    plan.boss.plans = [[mail(1, "m1")], [mail(1, "m2")], [mail(1, "m3", replaces=[1])]]
-    real = workflow_executor._run_graph
-    runs = []
-
-    async def first_is_cut_off(compiled, query, config):
-        runs.append(1)
-        return await real(compiled, query, {**config, "recursion_limit": 3 if len(runs) == 1 else 80})
-
-    monkeypatch.setattr(workflow_executor, "_run_graph", first_is_cut_off)
-    await workflow_executor.execute_workflow("wf-1", "go", thread_id="t-1", attachments=[PDF, PDF])
-    assert plan.tasks == ["m1", "m2", "m3"] and await plan.done() == ["m3"]

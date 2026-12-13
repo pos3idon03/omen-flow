@@ -30,7 +30,6 @@ from app.features.workflow.agent_text import (
     reply_in,
     written,
 )
-from app.features.workflow.attachment_batcher import batch_attachments, resolve_batch_size_from_manifest
 from app.features.workflow.human_message import build_human_message
 from app.features.workflow.memory_retriever import retrieve_relevant_memories
 from app.features.workflow.run_event_stream import (
@@ -377,16 +376,13 @@ async def _execute_workflow(
     config = _build_run_config(thread_id, manifest, workflow_id)
     started_at = datetime.now(UTC)
 
-    batch_size = resolve_batch_size_from_manifest(manifest)
-    batches = batch_attachments(attachments, batch_size)
-
     answer = await pause_gate.app_answer(
         compiled, config, _build_resume_value(message, attachments), app, requester_user_id,
     )
     if answer is not None:
         logger.info("Auto-resuming interrupted thread %s", thread_id)
         await run_origin.hand_over_to_app(thread_id)
-        query, batches = answer.query, []  # the answer holds every file
+        query = answer.query
         await activity_manager.log_event(
             workflow_id=workflow_id,
             workflow_name=manifest.get("name", ""),
@@ -402,15 +398,10 @@ async def _execute_workflow(
         memory_context = await _retrieve_memories_safe(
             workflow_id, message, tool_ids=list(tool_map.keys()),
         )
-        first_batch = batches[0] if batches else attachments
-        batch_hint = (
-            f"\n\n[Processing batch 1 of {len(batches)}]"
-            if len(batches) > 1 else ""
-        )
         query = _build_initial_query(
-            message + batch_hint,
+            message,
             manifest,
-            first_batch,
+            attachments,
             soul_context=soul_context,
             thread_id=thread_id,
             workflow_id=workflow_id,
@@ -428,8 +419,7 @@ async def _execute_workflow(
         )
 
     tool_map = _extract_tool_map_from_manifest(manifest)
-    all_node_outputs: list[dict[str, Any]] = []
-    total_steps = 0
+    node_outputs: list[dict[str, Any]] = []
     interrupt = None
     held = thread_lock.current(thread_id)
 
@@ -439,7 +429,7 @@ async def _execute_workflow(
             workflow_name=manifest.get("name", ""),
             thread_id=thread_id,
             source="workflow",
-            **({"event_type": "workflow_interrupted"} if asked else _end_of(all_node_outputs)),
+            **({"event_type": "workflow_interrupted"} if asked else _end_of(node_outputs)),
             started_at=started_at,
             finished_at=datetime.now(UTC),
         )
@@ -468,33 +458,6 @@ async def _execute_workflow(
             await mark_begun(run_id, thread_id, started_at)
         await _keep_documents(attachments, thread_id)
         node_outputs, steps, interrupt = await _run_graph(compiled, query, config)
-        all_node_outputs.extend(node_outputs)
-        total_steps += steps
-
-        for batch_idx in range(1, len(batches)):
-            if interrupt:
-                break
-            batch = batches[batch_idx]
-            continuation_msg = (
-                f"Continue processing the remaining attachments. "
-                f"This is batch {batch_idx + 1} of {len(batches)}."
-            )
-            continuation_query = _build_initial_query(
-                continuation_msg,
-                manifest,
-                batch,
-                soul_context=None,
-                thread_id=thread_id,
-                workflow_id=workflow_id,
-                workflow_name=manifest.get("name", ""),
-                requester_user_id=requester_user_id,
-                request=message,
-            )
-            node_outputs, steps, interrupt = await _run_graph(
-                compiled, continuation_query, config,
-            )
-            all_node_outputs.extend(node_outputs)
-            total_steps += steps
     except (RunStoppedError, QuestionStoppedError):
         raise  # recorded as the thread is released
     except Exception:
@@ -517,14 +480,13 @@ async def _execute_workflow(
     finally:
         await _cleanup_ephemeral_stores(compiled, config)
 
-    node_outputs = all_node_outputs
     response_text = _extract_final_response(node_outputs)
     result: dict[str, Any] = {
         "thread_id": thread_id,
         "workflow_id": workflow_id,
         "response": _with_note(response_text, answer.note if answer else held.note),
         "node_outputs": node_outputs,
-        "steps_executed": total_steps,
+        "steps_executed": steps,
     }
     if interrupt:
         result.update(interrupt)
@@ -574,16 +536,13 @@ async def _execute_workflow_stream(
     config = _build_run_config(thread_id, manifest, workflow_id)
     started_at = datetime.now(UTC)
 
-    batch_size = resolve_batch_size_from_manifest(manifest)
-    batches = batch_attachments(attachments, batch_size)
-
     answer = await pause_gate.app_answer(
         compiled, config, _build_resume_value(message, attachments), app, requester_user_id,
     )
     if answer is not None:
         logger.info("Auto-resuming interrupted thread %s (stream)", thread_id)
         await run_origin.hand_over_to_app(thread_id)
-        query, batches = answer.query, []  # the answer holds every file
+        query = answer.query
         start_event = "workflow_resumed"
     else:
         await run_origin.begin_app_request(thread_id)
@@ -592,15 +551,10 @@ async def _execute_workflow_stream(
         memory_context = await _retrieve_memories_safe(
             workflow_id, message, tool_ids=list(tool_map.keys()),
         )
-        first_batch = batches[0] if batches else attachments
-        batch_hint = (
-            f"\n\n[Processing batch 1 of {len(batches)}]"
-            if len(batches) > 1 else ""
-        )
         query = _build_initial_query(
-            message + batch_hint,
+            message,
             manifest,
-            first_batch,
+            attachments,
             soul_context=soul_context,
             thread_id=thread_id,
             workflow_id=workflow_id,
@@ -631,44 +585,9 @@ async def _execute_workflow_stream(
         user_message=message,
         tool_map=_extract_tool_map_from_manifest(manifest),
         note=answer.note if answer else held.note,
-        last=len(batches) <= 1,
     )) as events:
         async for event in events:
             yield event
-
-    for batch_idx in range(1, len(batches)):
-        if held.released:
-            break  # the run waits for an answer; another batch would replace the question
-        batch = batches[batch_idx]
-        continuation_msg = (
-            f"Continue processing the remaining attachments. "
-            f"This is batch {batch_idx + 1} of {len(batches)}."
-        )
-        continuation_query = _build_initial_query(
-            continuation_msg,
-            manifest,
-            batch,
-            soul_context=None,
-            thread_id=thread_id,
-            workflow_id=workflow_id,
-            workflow_name=manifest.get("name", ""),
-            requester_user_id=requester_user_id,
-            request=message,
-        )
-        async with aclosing(_stream_graph(
-            compiled,
-            continuation_query,
-            config,
-            thread_id,
-            workflow_id,
-            started_at=started_at,
-            requester_user_id=requester_user_id,
-            user_message=continuation_msg,
-            tool_map=_extract_tool_map_from_manifest(manifest),
-            last=batch_idx == len(batches) - 1,
-        )) as events:
-            async for event in events:
-                yield event
 
 
 async def stop_thread(thread_id: str) -> Any:
@@ -878,12 +797,11 @@ def _build_initial_query(
     workflow_name: str,
     requester_user_id: str | None = None,
     memory_context: str = "",
-    request: str | None = None,
 ) -> dict[str, Any]:
-    """The state a run begins with. ``request`` is what the person asked when this goes on with more of the files."""
+    """The state a run begins with."""
     state_config = manifest.get("state_config", {})
     human_msg = build_human_message(message, attachments)
-    human_msg.additional_kwargs.update({REQUEST: True} if request is None else written(request, attachments))
+    human_msg.additional_kwargs[REQUEST] = True
     soul_context = soul_context or {}
     query = {
         "messages": [human_msg],
@@ -910,8 +828,6 @@ def _build_initial_query(
         "not_carried_out": [],
         "agent_feedback": Overwrite({}),
     }
-    if request is not None:
-        del query["agent_feedback"]  # what the agents have found in the first files belongs to this request
     return query
 
 
@@ -1374,13 +1290,11 @@ async def _stream_graph(
     user_message: str = "",
     tool_map: dict[str, str] | None = None,
     note: str = "",
-    last: bool = True,
 ) -> AsyncIterator[str]:
     """Shared SSE streaming loop used by both execute and resume paths.
 
     ``note`` is told to the sender first and again with the response. The thread
-    is released before the event that ends the run; ``last`` is False while
-    another batch of files follows. A step is tried again as in ``_run_graph``.
+    is released before the event that ends the run. A step is tried again as in ``_run_graph``.
     """
     from app.features.workflow import stop
 
@@ -1448,8 +1362,7 @@ async def _stream_graph(
             }
             if all_generated_files:
                 done_event["attachments"] = all_generated_files
-            if last:
-                await held.release()
+            await held.release()
             yield _sse_event(done_event)
             flush_traces()
             await _dispatch_evaluation(
@@ -1608,8 +1521,7 @@ async def _stream_graph(
                     started_at=started_at,
                     finished_at=datetime.now(UTC),
                 )
-                if last:
-                    await held.release()
+                await held.release()
                 yield _sse_event({"type": "done", "response": f"Workflow error: {text_for_people(exc)}"})
         else:
             logger.error("Unhandled error in _stream_graph: %s", type(exc).__name__)
@@ -1622,8 +1534,7 @@ async def _stream_graph(
                 started_at=started_at,
                 finished_at=datetime.now(UTC),
             )
-            if last or not may_repeat:
-                await held.release()
+            await held.release()
             said = _with_note(f"Workflow error: {text_for_people(exc)}", action_note)
             yield _sse_event({"type": "done", "response": said})
     finally:

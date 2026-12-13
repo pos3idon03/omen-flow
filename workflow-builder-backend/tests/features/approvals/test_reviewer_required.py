@@ -186,18 +186,24 @@ async def test_an_unreadable_checkpoint_does_not_open_the_gate(run, monkeypatch,
     assert await run.snapshot() == before and run.ran == [] and fake_redis.jobs == []
 
 
-async def test_the_next_batch_of_files_waits_for_the_reviewer(run, monkeypatch):
-    files = [{"original_name": f"{n}.txt", "file_type": "text"} for n in range(2)]
-    monkeypatch.setattr(workflow_executor, "batch_attachments", lambda a, size: [[f] for f in files])
+@pytest.mark.parametrize("stream", [False, True])
+async def test_the_agent_gets_every_file_before_the_run_waits(run, monkeypatch, stream):
+    """Files used to be given in groups when a node said so, and the pause of the first group dropped the others."""
+    files = [{"original_name": f"{n}.txt", "file_type": "text", "extracted_text": f"text {n}"} for n in range(3)]
+    node = {"node_type": "agent", "config": {"attachment_batch_size": 1}}
 
-    async def as_they_are(attachments, *a, **k):
-        return attachments
+    async def compiled(_):
+        return run.compiled, {"name": "Mailer", "nodes": [node]}
 
-    monkeypatch.setattr(workflow_executor, "_ensure_attachments_processed", as_they_are)
+    monkeypatch.setattr(workflow_executor, "_get_or_compile", compiled)
     run.plan = [SEND]
-    out = [e async for e in workflow_executor.execute_workflow_stream("wf-1", "go", thread_id="t-1", attachments=files)]
-    assert sum('"interrupt"' in e for e in out) == 1
-    assert (await run.pause_id()) and not [m for m in (await run.state()).values["messages"] if "batch 2" in str(m)]
+    if stream:
+        async for _ in workflow_executor.execute_workflow_stream("wf-1", "go", thread_id="t-1", attachments=files):
+            pass
+    else:
+        await workflow_executor.execute_workflow("wf-1", "go", thread_id="t-1", attachments=files)
+    said = str((await run.state()).values["messages"])
+    assert await run.pause_id() and all(f["original_name"] in said for f in files)
 
 
 # -- who still gets through ---------------------------------------------------------------------------------------------

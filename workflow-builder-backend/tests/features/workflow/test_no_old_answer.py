@@ -3,7 +3,6 @@
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 
-from app.features.workflow import workflow_executor
 from app.graph.nodes import final_response_node
 from app.graph.nodes.supervisor_node.synthesis import try_single_agent_passthrough
 from tests.features.approvals.agent_kit import agent_config, asks, call
@@ -12,7 +11,7 @@ from tests.features.approvals.test_follow_up_requests import boss, say  # noqa: 
 from tests.features.workflow.test_every_request_is_answered import supervised
 from tests.features.workflow.test_every_step_of_a_plan import mail, phone, plan  # noqa: F401
 from tests.features.workflow.test_only_replies_reach_a_channel import reply
-from tests.features.workflow.test_unfinished_runs import PDF, asked
+from tests.features.workflow.test_unfinished_runs import asked
 
 
 @pytest.fixture
@@ -46,13 +45,6 @@ async def test_a_question_is_not_the_answer_to_its_answer(boss, writer):  # noqa
     assert (await say("the blue one"))["response"] == "Written 1"
 
 
-async def test_a_second_batch_of_files_gets_an_answer_of_its_own(boss, writer, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(workflow_executor, "resolve_batch_size_from_manifest", lambda manifest: 1)
-    boss.plans = [[], []]
-    result = await workflow_executor.execute_workflow("wf-1", "go", thread_id="t-1", attachments=[PDF, PDF])
-    assert result["response"] == "Written 2"
-
-
 LINK = "https://example.com/report"
 
 
@@ -69,14 +61,6 @@ async def test_one_of_this_request_still_is_after_an_approval(plan, answer):  # 
     plan.workers.instead = {"find": [f"See {LINK}"], "send": [asks(call("send_mail", "c1", to="a@example.com")), "Sent."]}
     assert (await plan.go([phone(1, "find"), mail(2, "send", [1])]))["interrupted"]
     result, _ = await answer()
-    assert LINK in result["response"]
-
-
-async def test_and_with_more_files_of_the_same_request(plan, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(workflow_executor, "resolve_batch_size_from_manifest", lambda manifest: 1)
-    plan.workers.instead = {"find": [f"See {LINK}"]}
-    plan.boss.plans = [[phone(1, "find")], [mail(1, "write")]]
-    result = await workflow_executor.execute_workflow("wf-1", "go", thread_id="t-1", attachments=[PDF, PDF])
     assert LINK in result["response"]
 
 

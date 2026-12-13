@@ -420,9 +420,9 @@ async def test_a_broken_writer_repeats_no_earlier_answer(boss, flow, team, broke
     assert (await say("second"))["response"] == "green\n\n---\n\nblack"
 
 
-def asked(text: str, files=None, **more) -> HumanMessage:
+def asked(text: str, files=None) -> HumanMessage:
     [message] = workflow_executor._build_initial_query(
-        text, {}, files, thread_id="t-1", workflow_id="wf-1", workflow_name="Mailer", **more,
+        text, {}, files, thread_id="t-1", workflow_id="wf-1", workflow_name="Mailer",
     )["messages"]
     return message
 
@@ -434,7 +434,6 @@ IMAGE = {"file_type": "image", "original_name": "a.png", "image_url": "https://a
 @pytest.mark.parametrize("later", [
     HumanMessage(content="the blue one"),  # an answer to a question of this request
     agent_text.retrieved("Handbook", "x", "y"),
-    asked("Continue", [PDF], request="Sum them up"),  # more files of it
 ])
 def test_what_was_said_before_such_a_message_still_counts(later):
     assert final_response_node._agent_outputs([asked("old"), reply("0"), asked("new"), reply("1"), later]) == ["1"]
@@ -468,10 +467,6 @@ async def test_also_when_the_person_answers_with_a_file(flow, monkeypatch):  # n
     assert "purple elephant" in message.content and agent_text.last_request([message]) == "The blue one"
 
 
-def test_more_files_are_still_for_the_first_request():
-    assert agent_text.last_request([asked("Sum up"), asked("Continue", [PDF], request="Sum up")]) == "Sum up"
-
-
 def test_a_file_without_a_text_is_no_request_of_its_own():
     """A voice message is: it is what the person said."""
     assert agent_text.last_request([asked("Sum up"), asked("", [PDF])]) == "Sum up"
@@ -489,24 +484,6 @@ def test_a_message_from_a_channel_begins_a_request():
         "new", {}, {}, thread_id="t-1", workflow_id="wf-1", workflow_name="Mailer",
     )["messages"]
     assert final_response_node._agent_outputs([asked("old"), reply("0"), message]) == []
-
-
-@pytest.mark.parametrize("stream", [False, True])
-async def test_many_files_are_one_request(boss, flow, team, decides, monkeypatch, stream):  # noqa: F811
-    """The files go to the agents in two runs. The second one says nothing, so the answer is what the first one said."""
-    monkeypatch.setattr(workflow_executor, "resolve_batch_size_from_manifest", lambda manifest: 1)
-    read, real = [], final_response_node._agent_outputs
-    monkeypatch.setattr(final_response_node, "_agent_outputs", lambda messages: read.append(real(messages)) or read[-1])
-    await flow.compile(supervised(agent_config("crew", crew_config=CREW)))
-    boss.plans = [["one"], ["two"]]
-    decides(ann(), ENOUGH, ENOUGH)
-    team.says("The draft", "The final text")
-    if stream:
-        async for _ in workflow_executor.execute_workflow_stream("wf-1", "go", thread_id="t-1", attachments=[PDF, PDF]):
-            pass
-    else:
-        await workflow_executor.execute_workflow("wf-1", "go", thread_id="t-1", attachments=[PDF, PDF])
-    assert len(read) == 2 and read[0] and read[1] == read[0]
 
 
 def test_what_is_put_together_for_a_model_changes_no_stored_message():
