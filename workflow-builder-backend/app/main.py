@@ -94,9 +94,8 @@ def add_cors(app: FastAPI) -> None:
     )
 
 
-add_cors(app)
-
 app.add_middleware(AuthContextMiddleware)
+add_cors(app)  # after it, so around it: the question of a browser whether a site may call has no token
 
 
 class RequestLoggingMiddleware:
