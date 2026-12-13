@@ -310,13 +310,6 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
             else preflight_instructions
         )
 
-    if template_ids:
-        template_section = await build_template_context(
-            template_ids, node_name, available_tool_names=all_tool_names,
-        )
-        if template_section:
-            system_prompt = f"{system_prompt.rstrip()}\n\n{template_section}" if system_prompt else template_section
-
     config_directives = build_config_directives(output_format=output_format, capability=capability)
     if config_directives:
         system_prompt = f"{system_prompt.rstrip()}\n\n{config_directives}" if system_prompt else config_directives
@@ -431,12 +424,6 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
             if filtered_instr:
                 base_prompt = f"{base_prompt.rstrip()}\n\n{filtered_instr}"
             system_prompt = base_prompt
-            if template_ids:
-                template_section = await build_template_context(
-                    template_ids, node_name, available_tool_names=all_tool_names,
-                )
-                if template_section:
-                    system_prompt = f"{system_prompt.rstrip()}\n\n{template_section}" if system_prompt else template_section
             if config_directives:
                 system_prompt = f"{system_prompt.rstrip()}\n\n{config_directives}" if system_prompt else config_directives
 
@@ -475,11 +462,15 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
             )
             return message
 
+        # For each run: an agent can live for days, and the shared folder does not keep the files of its templates so long.
+        templates = template_ids and await build_template_context(
+            template_ids, node_name, available_tool_names=all_tool_names,
+        )
         with once_for_its_approval():
-            return await run_in_steps(functools.partial(work, state), run_call, node_name)
+            return await run_in_steps(functools.partial(work, state, templates or ""), run_call, node_name)
 
     async def work(
-        state: WorkflowState, transcript: list[Any], queued: dict[str, Any] | None = None,
+        state: WorkflowState, templates: str, transcript: list[Any], queued: dict[str, Any] | None = None,
     ) -> AgentRun:
         """Let the agent go on after ``transcript``, until it is done or needs a reviewer.
 
@@ -580,7 +571,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
         )
 
         effective_prompt = append_relevant_company_context(
-            system_prompt,
+            f"{system_prompt.rstrip()}\n\n{templates}".strip() if templates else system_prompt,
             state.get("soul_summary"),
         )
         effective_prompt = append_memory_context(

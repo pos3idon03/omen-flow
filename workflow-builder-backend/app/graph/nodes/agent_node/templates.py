@@ -46,7 +46,7 @@ async def build_template_context(
     try:
         templates = await download_templates_to_shared(template_ids)
     except Exception as exc:
-        logger.warning("Agent '%s': failed to load templates: %s", node_name, exc)
+        logger.warning("Agent '%s': failed to load templates: %s", node_name, type(exc).__name__)
         return ""
 
     if not templates:

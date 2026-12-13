@@ -1,8 +1,10 @@
 """One person's run never gets another person's file: not by name, not by path, not between a question and its answer."""
 
 import ast
+import asyncio
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from langchain_core.messages import HumanMessage
@@ -11,18 +13,29 @@ from langchain_core.tools import StructuredTool, ToolException
 from langgraph.graph import START, MessagesState, StateGraph
 
 from app.dal import storage_dal
-from app.features.channels import attachment_fetcher, file_processor
+from app.features.channels import (
+    attachment_fetcher,
+    document_extractor,
+    file_processor,
+    ocr_extractor,
+    pdf_summarizer,
+    voice_transcriber,
+)
 from app.features.shared_files import names, whose
 from app.features.tools import file_download_tool
 from app.features.tools.loaders import mcp
+from app.features.workflow import agent_tester, node_tester, workflow_executor
 from app.features.workflow.human_message import build_human_message
 from app.graph.nodes import document_ingestion_node
 from app.main import app
 from app.utils import tool_usage_memory
+from app.utils.errors import WorkflowBuilderError
+from app.utils.run_thread import as_run
 
 REPOSITORY = Path(__file__).parents[4]
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 PDF = "application/pdf"
+read_excel = document_extractor.extract_excel_content  # the fixture below puts another one in its place
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
 
@@ -111,6 +124,11 @@ def called(attachment: dict) -> str:
     return names.upload_name(attachment["storage_path"], attachment["original_name"])
 
 
+async def begin(thread: str, *attachments: dict) -> None:
+    """A run on ``thread`` begins with these files, as each kind of run does."""
+    await as_run({"configurable": {"thread_id": thread}}, asyncio.to_thread(names.give, list(attachments)))
+
+
 # -- uploads ----------------------------------------------------------------------------------------------------
 
 async def test_two_uploads_with_one_name_never_meet(send, tmp_path):
@@ -164,8 +182,9 @@ async def test_the_log_holds_no_name_and_no_text_of_a_file(send, monkeypatch, ca
     import io
 
     import fitz
+    import litellm
 
-    caplog.set_level("DEBUG", "app.features.channels.file_processor")
+    caplog.set_level("DEBUG")
     page = fitz.open()
     page.new_page()
     pages = io.BytesIO()
@@ -174,21 +193,45 @@ async def test_the_log_holds_no_name_and_no_text_of_a_file(send, monkeypatch, ca
     async def quotes(*args, **kwargs):
         raise ConnectionError("salary of Ann")
 
+    def breaks(*args, **kwargs):
+        raise ConnectionError("salary of Ann")
+
     def no_address():
         return "http://salary.invalid:\x00"
 
-    monkeypatch.setattr(file_processor, "get_documents_reader_url", no_address)
+    for module in (file_processor, ocr_extractor):
+        monkeypatch.setattr(module, "get_documents_reader_url", no_address)
     monkeypatch.setattr(file_processor, "_extract_single_image", quotes)
     sent = [await send("ann", pages.getvalue(), "salary.pdf", PDF), await send("ann", b"x", "salary.docx", DOCX)]
     for attachment in sent:
         await file_processor.process_raw_attachment(attachment)
     await file_processor._process_pdf_llm_ocr(pages.getvalue(), "salary.pdf", "m", "k")
     await file_processor._process_pdf_llm_ocr(b"salary", "salary.pdf", "m", "k")
+
+    for name in ("openpyxl.load_workbook", "pptx.Presentation", "docx.Document", "fitz.open"):
+        monkeypatch.setattr(name, breaks)
+    for read in (read_excel, document_extractor.extract_powerpoint_text, document_extractor.extract_pdf_text,
+                 document_extractor.extract_docx_text):
+        assert "Could not extract" in read(b"salary", "salary.x")
+    await pdf_summarizer.summarize_pdf_batches(b"salary", "salary.pdf")
+    await pdf_summarizer._summarize_batch("salary", 1, 1, 1, "salary.pdf", SimpleNamespace(ainvoke=quotes))
+    monkeypatch.setattr(litellm, "acompletion", quotes)
+    monkeypatch.setattr(litellm, "atranscription", quotes)
+    monkeypatch.setenv("OCR_LLM_MODEL", "openai/m")
+    await ocr_extractor.extract_text_from_image(b"x", "salary.png")
+    await ocr_extractor.extract_text_with_ocr_api(b"x", "salary.png", "mistral/\x00", "k", "http://salary.invalid:\x00")
+    await voice_transcriber.transcribe_audio(b"x", "salary.mp3")
+
     monkeypatch.setattr(storage_dal, "download_file", quotes)
     await file_processor.process_raw_attachment(sent[0])
+    monkeypatch.setattr(file_processor, "process_raw_attachment", quotes)
+    await workflow_executor._ensure_attachments_processed(sent, "wf-1", "ann")
 
-    said = [r.getMessage() for r in caplog.records if r.name == "app.features.channels.file_processor"]
-    assert len(said) >= 5 and "salary" not in " ".join(said).lower()
+    said = [r.getMessage() for r in caplog.records if r.name.startswith("app.")]
+    assert {r.name.rsplit(".", 1)[1] for r in caplog.records if r.name.startswith("app.")} >= {
+        "file_processor", "document_extractor", "ocr_extractor", "pdf_summarizer", "voice_transcriber", "workflow_executor",
+    }
+    assert [line for line in said if "salary" in line.lower()] == []
 
 
 # -- what a client sends ----------------------------------------------------------------------------------------
@@ -254,7 +297,8 @@ async def test_no_route_takes_a_file_of_somebody_else(client, as_role, fake_redi
 
 
 @pytest.mark.parametrize("sent", FOREIGN.values(), ids=FOREIGN)
-@pytest.mark.parametrize("headers", [{"content-type": "application/json"}, {"content-type": "text/plain"}, {}])
+@pytest.mark.parametrize("headers", [{"content-type": "application/json"}, {"content-type": "text/plain"}, {},
+                                     {"content-type": "application/x-www-form-urlencoded+json"}])
 async def test_no_way_to_name_it_is_taken(client, as_role, fake_redis, sent, headers):
     import json
 
@@ -270,6 +314,28 @@ async def test_the_own_upload_is_taken(send, client, fake_redis):
     response = await client.post("/runs/start", json=request_with(attachment))
     assert response.status_code == 200, response.text
     assert len(fake_redis.jobs) == 1
+
+
+@pytest.mark.parametrize("sent,status", [
+    ({"storage_path": ANNS}, 200),
+    ({"storage_path": ANNS.replace("offer", "salary")}, 422),
+    ({"storage_path": ANNS, "document_id": "d" * 32}, 422),
+])
+async def test_a_test_suite_keeps_the_files_that_it_has(client, as_role, fake_db, sent, status):
+    """Another Builder may change it, and leave in it what its author attached. They add only files of their own."""
+    def scenario(attachment: dict) -> dict:
+        return {"name": "S", "input_message": "go", "input_attachments": request_with(attachment)["attachments"]}
+
+    held, other = scenario({"storage_path": ANNS}), str(uuid.uuid4())
+    fake_db.seed("simulator_test_suites", {"id": "s-1", "name": "Old", "entity_id": "wf-1", "scenarios": [held]})
+    fake_db.seed("simulator_test_suites", {"id": other, "name": "Other", "entity_id": "wf-1", "scenarios": []})
+    as_role("Builder", "ben")
+    body = {"name": "New", "scenarios": [held, scenario(sent)]}
+    response = await client.put("/simulator/suites/s-1", json=body)
+    assert response.status_code == status, response.text
+    assert fake_db.rows("simulator_test_suites")[0]["name"] == ("New" if status == 200 else "Old")
+    assert (await client.put(f"/simulator/suites/{other}", json=body)).status_code == 422, "only that one has it"
+    assert (await client.post("/simulator/suites", json=body)).status_code == 422
 
 
 # -- new addresses ----------------------------------------------------------------------------------------------
@@ -345,7 +411,10 @@ async def test_the_link_tool_gives_no_file_of_another_run(office, stored):
 async def test_each_conversation_changes_a_copy_of_its_own(office, stored, send):
     attachment = await send("ann", b"upload", "a.docx", DOCX)
     name = called(attachment)
+    for thread in ("t-1", "t-2"):
+        await begin(thread, attachment)
     await office("t-1", "word_write", filename=name, text="changed")
+    await begin("t-1", attachment)  # a job is tried again
     assert await office("t-1", "word_read", filename=name) == "changed"
     assert await office("t-2", "word_read", filename=name) == "upload"
     link = await office("t-1", "get_document_download_link", filename=name)
@@ -358,6 +427,7 @@ async def test_what_was_approved_cannot_be_exchanged_meanwhile(office, send):
     """The question names the file. Whatever others do until the answer comes, the action finds the same content."""
     attachment = await send("ann", b"approved", "a.docx", DOCX)
     name = called(attachment)
+    await begin("t-1", attachment)
     assert await office("t-1", "word_read", filename=name) == "approved"  # and now the run waits
 
     await send("ben", b"other", "a.docx", DOCX)  # somebody else uploads the same name
@@ -397,7 +467,119 @@ def test_every_argument_that_names_a_file_is_known():
         for node in ast.walk(ast.parse(server.read_text())):
             if isinstance(node, ast.AsyncFunctionDef):
                 found |= {a.arg for a in node.args.args if any(w in a.arg for w in ("file", "path", "uri", "workbook_name"))}
-    assert found and found <= names.FILE_ARGUMENTS
+    for schemas in REPOSITORY.glob("*-mcp/src/*/schemas.py"):  # what can stand inside an argument
+        for node in ast.walk(ast.parse(schemas.read_text())):
+            if isinstance(node, ast.ClassDef):
+                fields = [f.target.id for f in node.body if isinstance(f, ast.AnnAssign)]
+                found |= {f for f in fields if f.endswith(("filename", "_path", "uri"))}
+    assert "image_path" in found and found <= names.FILE_ARGUMENTS
+
+
+async def test_an_image_inside_an_argument_is_one_of_the_own_files():
+    slides = [{"title": "T", "image_path": "/workdir/a b.png", "parts": [{"image_path": "c.png"}, {"image_path": None}]}]
+    sheets = [{"name": "S", "data": [{"image_path": "a.png", "filename": "b.docx"}]}]
+    made = names._own_arguments({"filename": "d.pptx", "slides": slides, "sheets": sheets, "image_path": "e.png"}, {})
+    own = names._with_tag
+    assert made["slides"] == [
+        {"title": "T", "image_path": own("a_b.png"), "parts": [{"image_path": own("c.png")}, {"image_path": None}]},
+    ]
+    assert made["image_path"] == own("e.png")
+    assert made["sheets"] == sheets, "the rows of a table are no names of files"
+    assert slides[0]["image_path"] == "/workdir/a b.png", "a reviewer still sees what the agent wrote"
+
+
+async def test_a_run_opens_only_the_uploads_that_it_was_sent(office, send, stored):
+    """Whoever knows the name of an upload of somebody else still does not get it."""
+    attachment = await send("ann", b"Ann's", "a.docx", DOCX)
+    await begin("t-1", attachment)
+    assert await office("t-1", "word_read", filename=called(attachment)) == "Ann's"
+    assert "not found" in await office("t-2", "word_read", filename=called(attachment))
+    with pytest.raises(FileNotFoundError):
+        await office("t-2", "get_document_download_link", filename=called(attachment))
+    assert not any(path.startswith("agent-outputs") for path in stored)
+
+
+async def test_the_playground_of_a_tool_opens_what_it_was_sent(office, send):
+    attachment = await send("ann", b"Ann's", "a.docx", DOCX)
+    assert await office("playground-word-1", "word_read", filename=called(attachment)) == "Ann's"
+
+
+class Asked(Exception):
+    pass
+
+
+@pytest.fixture
+def begun(monkeypatch, fake_db):
+    """Each kind of run, up to where its graph would begin: which files it can open then."""
+    opened: list[str] = []
+
+    def graph(*args, **kwargs):
+        opened.extend(p.name for p in Path(names.get_shared_files_dir()).iterdir() if p.name.startswith("r"))
+        raise Asked
+
+    async def nothing(*args, **kwargs):
+        return None
+
+    async def compiled(workflow_id):
+        return None, {"nodes": []}
+
+    async def node(config):
+        return nothing
+
+    for name in ("create_agent_node", "_compile_agent_graph", "_save_message", "_retrieve_soul_context_safe"):
+        monkeypatch.setattr(agent_tester, name, nothing)
+    monkeypatch.setattr(agent_tester, "_stream_graph_events", graph)
+    monkeypatch.setattr(workflow_executor, "_get_or_compile", compiled)
+    monkeypatch.setattr(workflow_executor, "_take_message", graph)
+    monkeypatch.setattr(node_tester, "create_agent_node", node)
+    monkeypatch.setattr(node_tester, "_build_initial_state", graph)
+    fake_db.seed("standalone_agents", {"id": "a-1", "name": "Writer", "config": {}})
+    fake_db.seed("nodes", {"id": "n-1", "name": "Writer", "node_type": "agent", "config": {}})
+    return opened
+
+
+def stream(events):
+    async def run():
+        async for _ in events:
+            pass
+    return run()
+
+
+RUNS = {
+    "workflow": lambda sent, who: workflow_executor.execute_workflow("wf-1", "go", "t-1", sent, who),
+    "queue": lambda sent, who: workflow_executor.execute_workflow_to_stream("r-1", "wf-1", "go", "t-1", sent, who),
+    "agent": lambda sent, who: stream(agent_tester.run_standalone_agent_stream("a-1", "go", "t-1", sent, who)),
+}
+
+
+TEST_OF_A_NODE = {"node": lambda sent, who: stream(node_tester.run_agent_node_test_stream("n-1", "go", sent))}  # knows no person
+
+
+@pytest.mark.parametrize("kind", RUNS | TEST_OF_A_NODE)
+async def test_a_run_begins_with_the_files_it_was_sent(begun, send, kind):
+    attachment = await send("ann", b"Ann's")
+    try:
+        await (RUNS | TEST_OF_A_NODE)[kind]([attachment], "ann")
+    except Asked:
+        pass
+    assert [name.split("_", 1)[1] for name in begun] == [called(attachment)]
+
+
+@pytest.mark.parametrize("kind", RUNS)
+async def test_a_run_reads_no_file_of_somebody_else(begun, send, monkeypatch, kind):
+    """The route has refused it already. This is for a way into a run that does not ask the route."""
+    attachment = await send("ann", b"Ann's")
+    read: list[str] = []
+
+    async def download(path):
+        read.append(path)
+
+    monkeypatch.setattr(storage_dal, "download_file", download)
+    try:
+        await RUNS[kind]([attachment], "ben")
+    except WorkflowBuilderError as refused:
+        assert "not one of your uploads" in refused.message
+    assert begun == read == []
 
 
 # -- files that a text names -----------------------------------------------------------------------------------

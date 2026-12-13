@@ -75,10 +75,7 @@ def _from_row(row: dict[str, Any]) -> ResolvedOcrLlm:
     )
 
 
-async def resolve_llm_for_ocr(
-    workflow_id: str | None = None,
-    agent_id: str | None = None,
-) -> ResolvedOcrLlm | None:
+async def resolve_llm_for_ocr() -> ResolvedOcrLlm | None:
     """Resolve the LLM used for OCR processing.
 
     OCR is a system-level concern, not an agent-level one.  The agent's
@@ -88,9 +85,6 @@ async def resolve_llm_for_ocr(
     Resolution order:
     1. System primary OCR LLM (``primary_ocr_llm_config_id`` in settings)
     2. Falls back to the system primary chat LLM
-
-    The ``workflow_id`` and ``agent_id`` parameters are accepted for
-    backward compatibility but are no longer used for resolution.
 
     Returns ``None`` only when no LLM can be resolved at all.
     """
@@ -103,7 +97,7 @@ async def resolve_llm_for_ocr(
             logger.info("Using system OCR LLM: %s", resolved.model)
             return resolved
     except Exception as exc:
-        logger.warning("Failed to resolve system OCR LLM: %s", exc)
+        logger.warning("Failed to resolve system OCR LLM: %s", type(exc).__name__)
 
     try:
         from app.features.settings.settings_manager import get_system_llm_config
@@ -112,6 +106,6 @@ async def resolve_llm_for_ocr(
         if row:
             return _from_row(row)
     except Exception as exc:
-        logger.warning("Failed to resolve system LLM for OCR: %s", exc)
+        logger.warning("Failed to resolve system LLM for OCR: %s", type(exc).__name__)
 
     return None

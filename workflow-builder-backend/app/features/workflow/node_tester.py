@@ -13,6 +13,7 @@ from app.dal import node_dal
 from app.utils.llm_compat import detect_vendor
 from app.features.tracing.tracing_projects import get_testing_project_name, project_scope
 from app.features.observability import activity_manager
+from app.features.shared_files import names
 from app.features.workflow.agent_text import NO_RESPONSE
 from app.features.workflow.human_message import build_human_message
 from app.graph.nodes.agent_node import create_agent_node
@@ -116,6 +117,7 @@ async def run_agent_node_test_stream(
         "recursion_limit": max_iterations + 5, "configurable": {"thread_id": thread_id},
     }
 
+    await as_run(run_config, asyncio.to_thread(names.give, attachments))
     initial_state = _build_initial_state(message, attachments, max_iterations=max_iterations)
     full_response_parts: list[str] = []
     node_name = node_row.get("name", "test_agent")

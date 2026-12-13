@@ -8,8 +8,9 @@ exchange files through one flat folder, by name. So that two people never meet t
 - What a run makes or changes is called ``<tag of its conversation>_<name>``, and for a
   step of a plan, which has a thread of its own, that of the plan's conversation. The tools
   add the tag to every name they are given and take it out of what they answer, so
-  neither the model nor a reviewer sees it. An upload or a template that a run opens is
-  copied to such a name first: what one conversation does to it, no other one sees.
+  neither the model nor a reviewer sees it. A run works on a copy with such a name of what
+  it was sent (``give``) and of a template: what one conversation does to it, no other one
+  sees. No other upload opens for it, whoever knows the name.
 """
 
 import asyncio
@@ -18,19 +19,24 @@ import hashlib
 import os
 import re
 import uuid
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import quote, unquote, urlsplit
 
 from langchain_core.tools import ToolException
 
 from app.utils.config import get_shared_files_dir
+from app.utils.logger import get_logger
 from app.utils.run_thread import thread_of_files
 from app.utils.safe_filename import sanitize_filename, sanitize_for_mcp
 
+logger = get_logger(__name__)
+
 _RANDOM = re.compile(r"[0-9a-f]{32}(?=[_.])")
-_GIVEN = re.compile(r"[0-9a-f]{32}[_.]|template_[0-9a-f-]{36}\.")  # uploads and templates: read by runs, never changed
-FILE_ARGUMENTS = frozenset({"filename", "output_filename", "logo_path", "template_path"})
+_TEMPLATE = re.compile(r"template_[0-9a-f-]{36}\.")
+# The playground of a tool has no conversation, and does not say what it was sent. It opens an upload by its name.
+_PLAYGROUND = "playground-"
+FILE_ARGUMENTS = frozenset({"filename", "output_filename", "logo_path", "template_path", "image_path"})
 
 
 def _path(name: str) -> str:
@@ -58,32 +64,29 @@ def shown_name(name: str) -> str:
 
 
 def put(name: str, data: bytes) -> None:
-    """Write an upload. One that is there already stays as it is, and its time begins again."""
-    _write(name, data, again=False)
-    os.utime(_path(name))
+    """Write an upload or a template. One that is there already stays as it is, and its time begins again."""
+    _write(name, data)
+    renew(name)
 
 
-def put_template(name: str, data: bytes) -> None:
-    """Write a template again. The run that asked for it begins with it as it is."""
-    _write(name, data, again=True)
+def renew(name: str) -> bool:
+    """Let the time of a file begin again, after which ``cleanup`` takes it. False when it is gone already."""
     try:
-        os.unlink(_path(_with_tag(name)))
+        os.utime(_path(name))
     except FileNotFoundError:
-        pass
+        return False
+    return True
 
 
-def _write(name: str, data: bytes, *, again: bool) -> None:
-    """Whoever reads meanwhile finds all of the file or none."""
-    if not again and os.path.isfile(_path(name)):
+def _write(name: str, data: bytes) -> None:
+    """Whoever reads meanwhile finds all of the file or none. One that is there already stays as it is."""
+    if os.path.isfile(_path(name)):
         return
     os.makedirs(get_shared_files_dir(), exist_ok=True)
     part = _path(f".{uuid.uuid4().hex}.part")
     try:
         with open(part, "wb") as f:
             f.write(data)
-        if again:
-            os.replace(part, _path(name))
-            return
         try:
             os.link(part, _path(name))  # unlike a rename it never takes the place of a file that came meanwhile
         except FileExistsError:
@@ -106,20 +109,45 @@ def _with_tag(name: str) -> str:
     return sanitize_for_mcp(f"{_tag()}_{name}")
 
 
+def _copy(name: str) -> None:
+    """Let the calling run have a file as its own. What it has made of it already stays."""
+    if os.path.isfile(_path(_with_tag(name))):
+        return
+    try:
+        with open(_path(name), "rb") as f:
+            _write(_with_tag(name), f.read())
+    except FileNotFoundError:
+        pass
+
+
+def give(attachments: list[dict[str, Any]] | None) -> None:
+    """Let the calling run open what it was sent."""
+    for sent in attachments or ():
+        name = upload_name(sent.get("storage_path"), sent.get("original_name", "file"))
+        try:
+            if name:
+                _copy(name)
+        except OSError as exc:
+            logger.warning("A run goes on without a file that it was sent: %s", type(exc).__name__)
+
+
+def forget_templates() -> None:
+    """Let the calling run begin with the templates as they are, not with what an earlier request made of them."""
+    tag = f"{_tag()}_"
+    for path in Path(get_shared_files_dir()).glob(f"{tag}template_*"):
+        if _TEMPLATE.match(path.name.removeprefix(tag)):
+            path.unlink(missing_ok=True)
+
+
 def own_name(name: str) -> str:
     """What the file that this run calls ``name`` is called in the shared folder. ``ValueError`` when it is no name.
 
-    An upload or a template is copied there when the run opens it for the first time.
+    A template is copied there when the run opens it for the first time.
     """
     plain = sanitize_for_mcp(without_tag(name))
-    own = _with_tag(plain)
-    if _GIVEN.match(plain) and not os.path.isfile(_path(own)):
-        try:
-            with open(_path(plain), "rb") as f:
-                _write(own, f.read(), again=False)
-        except FileNotFoundError:
-            pass
-    return own
+    if _TEMPLATE.match(plain) or (_RANDOM.match(plain) and thread_of_files().startswith(_PLAYGROUND)):
+        _copy(plain)
+    return _with_tag(plain)
 
 
 def own_path(name: str) -> str:
@@ -145,10 +173,21 @@ def _own_uri(uri: str) -> str:
     return f"file://{quote(folder or '/workdir')}/{quote(own_name(name))}"
 
 
+def _own_images(value: Any) -> Any:
+    """``value`` with the images that it names inside. Only these: in the rows of a table anything can be a column."""
+    if isinstance(value, dict):
+        return {
+            key: own_name(inner) if key == "image_path" and inner and isinstance(inner, str)
+            else inner if key == "data" else _own_images(inner)
+            for key, inner in value.items()
+        }
+    return [_own_images(inner) for inner in value] if isinstance(value, list) else value
+
+
 def _own_arguments(arguments: dict[str, Any], known: Any) -> dict[str, Any]:
     changed = {
         key: own_name(value) if key in FILE_ARGUMENTS and value else _own_uri(value) if key == "uri" else value
-        for key, value in arguments.items()
+        for key, value in _own_images(arguments).items()
     }
     if "output_filename" in known and not arguments.get("output_filename"):
         # The service would take the name in the address, which another run can have too.

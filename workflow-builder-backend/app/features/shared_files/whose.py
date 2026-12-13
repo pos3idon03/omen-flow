@@ -9,6 +9,7 @@ an administrator everything. Any other path has no owner, so only administrators
 The server writes these paths; whoever sends one only proves with it which file they mean.
 """
 
+from collections.abc import Collection
 from typing import Any
 
 from app.dal.storage_dal import MADE_BY_RUNS
@@ -91,16 +92,28 @@ def _sent_attachments(body: Any) -> list[Any]:
     return found
 
 
-def check_sent(body: Any, ctx: AuthContext) -> None:
+def paths_in(body: Any) -> set[str]:
+    """Where the attachments in ``body`` are stored."""
+    return {sent["storage_path"] for sent in _sent_attachments(body) if isinstance(sent, dict) and sent.get("storage_path")}
+
+
+def check_read(attachments: list[dict[str, Any]], user_id: str | None) -> None:
+    """``check_sent`` once more, where a run reads the files that this person sent to it."""
+    if not all(may_be_read_by_run(path, user_id, None) for path in paths_in({"attachments": attachments})):
+        raise NotYourAttachmentError()
+
+
+def check_sent(body: Any, ctx: AuthContext, held: Collection[str] = ()) -> None:
     """``NotYourAttachmentError`` unless every attachment in the body of a request is an upload of its sender.
 
-    That also goes for administrators. What the server finds out about a file when a run
+    That also goes for administrators. ``held`` are files that the request may name as well:
+    what it changes has them already. What the server finds out about a file when a run
     starts (its name in the shared folder, its id at the documents-reader) no client can say.
     """
     for sent in _sent_attachments(body):
         if not isinstance(sent, dict):
             continue
         path = sent.get("storage_path")
-        own = isinstance(path, str) and bool(ctx.user_id) and is_in(path, f"people/{ctx.user_id}")
+        own = isinstance(path, str) and (path in held or may_be_read_by_run(path, ctx.user_id, None))
         if sent.get("document_id") or sent.get("shared_filename") or (path and not own):
             raise NotYourAttachmentError()

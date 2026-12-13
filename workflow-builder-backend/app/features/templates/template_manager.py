@@ -1,5 +1,6 @@
 """Orchestration layer for document template operations."""
 
+import asyncio
 from typing import Any, Optional
 
 from app.dal import templates_dal, storage_dal
@@ -76,8 +77,7 @@ async def upload_template(
         )
     except Exception as exc:
         logger.warning(
-            "Markdown extraction failed for template '%s', proceeding without: %s",
-            name, exc,
+            "Markdown extraction failed for a template, proceeding without: %s", type(exc).__name__,
         )
 
     row = await templates_dal.insert_template({
@@ -91,7 +91,7 @@ async def upload_template(
         "markdown_content": markdown_content,
     })
     row["signed_url"] = storage_result.get("signed_url", "")
-    logger.info("Uploaded template '%s' (%s, %s)", name, cat.value, ext)
+    logger.info("Uploaded template '%s' (%s, %s)", row.get("id"), cat.value, ext)
     return row
 
 
@@ -144,7 +144,7 @@ async def delete_template(template_id: str) -> None:
     try:
         await storage_dal.delete_file(existing["storage_path"])
     except Exception as exc:
-        logger.warning("Failed to delete template file from storage: %s", exc)
+        logger.warning("Failed to delete template file from storage: %s", type(exc).__name__)
 
     await templates_dal.delete_template(template_id)
     logger.info("Deleted template '%s'", template_id)
@@ -166,10 +166,11 @@ async def get_templates_for_node(template_ids: list[str]) -> list[dict[str, Any]
 async def download_templates_to_shared(
     template_ids: list[str],
 ) -> list[dict[str, Any]]:
-    """Download template files to the shared volume and return metadata with local filenames.
+    """Put template files that are not there into the shared volume and return metadata with local filenames.
 
     Each file is written as ``template_{id}.{ext}`` so it is accessible by
     the tools that need shared-volume access (e.g. MarkItDown and Word MCP).
+    The file of a template never changes: another file is another template.
     """
     if not template_ids:
         return []
@@ -185,13 +186,13 @@ async def download_templates_to_shared(
 
         if storage_path:
             try:
-                file_bytes = await storage_dal.download_file(storage_path)
-                names.put_template(local_filename, file_bytes)
-                logger.info("Downloaded template '%s' → %s", row.get("name"), local_filename)
+                if not await asyncio.to_thread(names.renew, local_filename):
+                    file_bytes = await storage_dal.download_file(storage_path)
+                    await asyncio.to_thread(names.put, local_filename, file_bytes)
             except Exception as exc:
                 logger.warning(
                     "Failed to download template '%s' to shared volume: %s",
-                    template_id, exc,
+                    template_id, type(exc).__name__,
                 )
                 local_filename = ""
 

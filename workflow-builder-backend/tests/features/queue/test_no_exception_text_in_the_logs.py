@@ -83,6 +83,6 @@ async def test_what_goes_wrong_around_a_run(monkeypatch, caplog, what):
         await do._delete_store("s-1", None)
     else:
         monkeypatch.setattr(file_processor, "process_raw_attachment", fails)
-        raw = [{"original_name": "a.pdf", "file_type": "pdf"}]
-        assert await do._ensure_attachments_processed(raw, "wf-1") == raw
+        raw = [{"original_name": "purple-elephant.pdf", "file_type": "pdf"}]
+        assert await do._ensure_attachments_processed(raw, "wf-1", "ann") == raw
     assert "ValueError" in caplog.text and "purple-elephant" not in caplog.text

@@ -25,6 +25,7 @@ from app.features.tracing.tracing_projects import (
 )
 from app.features.auth import ownership
 from app.features.observability import activity_manager
+from app.features.shared_files import names, whose
 from app.features.workflow import pause_gate, reviewer_questions, run_origin, stop, thread_lock
 from app.features.workflow.agent_text import NO_RESPONSE, reply_in
 from app.features.workflow.checkpoint_pool import get_async_postgres_saver
@@ -156,6 +157,11 @@ async def _use_files_of_plan(run_config: dict[str, Any], thread_id: str, query: 
     state = query if isinstance(query, dict) and FILES_OF in query else await pause_gate.state_of(thread_id)
     if files_of := state.get(FILES_OF):
         run_config["configurable"][FILES_OF] = files_of
+
+
+def _is_later_step(waits_for: dict[str, Any] | None) -> bool:
+    """Whether an agent goes on with a plan that has begun: what the steps before it made is still wanted."""
+    return bool(waits_for) and waits_for["step_number"] != waits_for["plan"]["steps"][0].get("step_number", 0)
 
 
 # ---------------------------------------------------------------------------
@@ -638,6 +644,7 @@ async def _run_agent_stream(
 ) -> AsyncIterator[str]:
     from app.features.channels.file_processor import needs_processing, process_raw_attachment
     if attachments and any(needs_processing(a) for a in attachments):
+        whose.check_read(attachments, requester_user_id)
         agent_config = agent_row.get("config", {}) or {}
         from app.features.workflow.pdf_policy import normalize_pdf_ocr_mode, resolve_llm_for_ocr
         ocr_mode = normalize_pdf_ocr_mode(agent_config.get("pdf_ocr_mode"))
@@ -730,6 +737,9 @@ async def _run_agent_stream(
     await _save_message(agent_id, thread_id, "user", message, attachments=[a for a in (attachments or [])])
 
     await _use_files_of_plan(run_config, thread_id, query)
+    if answer is None and not _is_later_step(waits_for):
+        await as_run(run_config, asyncio.to_thread(names.forget_templates))
+    await as_run(run_config, asyncio.to_thread(names.give, attachments))
     stream = _stream_graph_events(
         compiled,
         query,

@@ -16,6 +16,7 @@ from langgraph.types import Overwrite
 from app.dal import llm_dal
 from app.features.observability import activity_manager
 from app.features.observability.activity_manager import STEP_LIMIT
+from app.features.shared_files import names, whose
 from app.features.tracing.tracing_integration import flush_traces
 from app.features.tracing.tracing_projects import get_workflow_project_name, project_scope
 from app.features.workflow import pause_gate, reviewer_questions, run_origin, thread_lock
@@ -55,6 +56,7 @@ from app.utils.errors import (
 )
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
+from app.utils.run_thread import as_run
 
 logger = get_logger(__name__)
 
@@ -162,8 +164,8 @@ def _is_expected_interrupt_error(exc: Exception) -> bool:
 async def _ensure_attachments_processed(
     attachments: list[dict[str, Any]] | None,
     workflow_id: str,
+    requester_user_id: str | None,
     *,
-    agent_id: str | None = None,
     publish_fn=None,
     run_id: str | None = None,
 ) -> list[dict[str, Any]] | None:
@@ -187,6 +189,7 @@ async def _ensure_attachments_processed(
     raw_indices = [i for i, a in enumerate(attachments) if needs_processing(a)]
     if not raw_indices:
         return attachments
+    whose.check_read(attachments, requester_user_id)
 
     pdf_ocr_mode = normalize_pdf_ocr_mode(None)
     try:
@@ -202,9 +205,7 @@ async def _ensure_attachments_processed(
     llm_api_base: str = ""
     if pdf_ocr_mode == "llm_ocr":
         try:
-            resolved = await resolve_llm_for_ocr(
-                workflow_id=workflow_id, agent_id=agent_id,
-            )
+            resolved = await resolve_llm_for_ocr()
             if resolved:
                 llm_model = resolved.model
                 llm_api_key = resolved.api_key
@@ -240,7 +241,7 @@ async def _ensure_attachments_processed(
             )
             processed[idx] = enriched
         except Exception as exc:
-            logger.warning("Failed to process attachment %s: %s", filename, type(exc).__name__)
+            logger.warning("Failed to process an attachment: %s", type(exc).__name__)
 
         if publish_fn and run_id:
             await publish_fn(run_id, {
@@ -331,6 +332,7 @@ async def _load(
 ) -> _Run:
     compiled, manifest = await _get_or_compile(workflow_id)
     config = _build_run_config(thread_id, manifest, workflow_id)
+    await as_run(config, asyncio.to_thread(names.give, attachments))
     return _Run(compiled, manifest, config, thread_id, workflow_id, message, attachments, requester_user_id, **more)
 
 
@@ -358,6 +360,7 @@ async def _take_message(run: _Run, app: pause_gate.AppAnswer) -> str:
         run.query, run.note = answer.query, answer.note
     else:
         await run_origin.begin_app_request(run.thread_id)
+        await as_run(run.config, asyncio.to_thread(names.forget_templates))
         run.query = _build_initial_query(
             run.message,
             run.manifest,
@@ -471,7 +474,7 @@ async def _execute_workflow(
     run_id: str | None,
     app: pause_gate.AppAnswer,
 ) -> dict[str, Any]:
-    attachments = await _ensure_attachments_processed(attachments, workflow_id)
+    attachments = await _ensure_attachments_processed(attachments, workflow_id, requester_user_id)
     run = await _load(workflow_id, thread_id, message, attachments, requester_user_id, run_id=run_id)
     await _run_to_end(run, _DIRECT_MARKED, await _take_message(run, app))
     return _result(run)
@@ -1296,7 +1299,7 @@ async def _execute_workflow_to_stream(
     from app.features.workflow.run_event_stream import mark_begun, publish_event
 
     attachments = await _ensure_attachments_processed(
-        attachments, workflow_id,
+        attachments, workflow_id, requester_user_id,
         publish_fn=publish_event, run_id=run_id,
     )
 

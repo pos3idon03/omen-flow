@@ -5,6 +5,7 @@ from collections.abc import AsyncIterator, Awaitable
 
 from fastapi import Depends, Request
 
+from app.dal import simulator_dal
 from app.features.auth import ownership
 from app.features.auth.context import AuthContext
 from app.features.auth.dependencies import get_auth_context
@@ -45,17 +46,26 @@ async def own_store(store_id: str, ctx: AuthContext = Depends(get_auth_context))
     await _or_refuse(rag_manager.require_store(store_id, ctx))
 
 
+_FORMS = ("multipart/form-data", "application/x-www-form-urlencoded")  # exactly: "...-urlencoded+json" is read as JSON
+
+
+async def _held_by_suite(request: Request) -> set[str]:
+    """The files that the test suite of this request has already. Whoever may change it may leave them in it."""
+    suite_id = request.path_params.get("suite_id")
+    return whose.paths_in(await simulator_dal.get_suite(suite_id)) if suite_id and request.method == "PUT" else set()
+
+
 async def own_attachments(request: Request, ctx: AuthContext = Depends(get_auth_context)) -> None:
     """For every route, also a new one: an attachment in the body is an upload of the caller."""
-    kind = request.headers.get("content-type", "").lower()
-    if request.method == "GET" or kind.startswith(("multipart/", "application/x-www-form-urlencoded")):
+    kind = request.headers.get("content-type", "").split(";")[0].strip().lower()
+    if request.method == "GET" or kind in _FORMS:
         return  # a form has no attachments, and its stream is read already
     try:
         body = await request.json()
     except ValueError:  # no body, or none that a route will accept
         return
     try:
-        whose.check_sent(body, ctx)
+        whose.check_sent(body, ctx, held=await _held_by_suite(request))
     except WorkflowBuilderError as exc:
         raise Refusal(exc)
 
