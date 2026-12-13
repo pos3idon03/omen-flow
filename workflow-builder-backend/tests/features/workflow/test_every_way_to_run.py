@@ -512,6 +512,17 @@ def at_the_call(module, name: str, how: str, *asks, only: str | None = None, go_
     return scenario
 
 
+async def stopped_as_it_tells_its_question(story, way):
+    """Before anything has looked whether it was stopped: the app must not keep a question that has ended."""
+    for module in (run_event_stream, thread_lock):
+        story.patch.setattr(module, "STOP_CHECK_SECONDS", 60)
+    await at_the_call(
+        run_event_stream, "publish_event", "elsewhere", ("ask", REVIEWER), only="interrupt", go_on=True,
+    )(story, way)
+    if way in ("queue", "scheduled"):
+        assert story.redis.events("r1")[-1]["type"] == "terminated"
+
+
 async def stopped_while_it_waits(story, way):
     story.compile(LAST, ("ask", story.asks(REVIEWER)))
     await story.go(way, attachments=[{"original_name": "a.pdf", "file_type": "pdf", "document_id": "doc-1"}])
@@ -549,9 +560,7 @@ FROM_THE_START = {
     "shutdown as it tells its question": at_the_call(
         run_event_stream, "publish_event", "shutdown", ("ask", REVIEWER), only="interrupt", go_on=True,
     ),
-    "stop as it tells its question": at_the_call(
-        run_event_stream, "publish_event", "elsewhere", ("ask", REVIEWER), only="interrupt", go_on=True,
-    ),
+    "stop as it tells its question": stopped_as_it_tells_its_question,
     "shutdown before its first step": at_the_call(workflow_executor, "_keep_documents", "shutdown"),
     "stop while it waits": stopped_while_it_waits, "stop before it began": stopped_before_it_began,
 }

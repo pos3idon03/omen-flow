@@ -1428,6 +1428,8 @@ async def _run_graph_to_stream(run: _Run) -> dict[str, Any]:
             async for event in events:
                 await publish_event(run_id, event)
         if run.question:
+            if await was_stopped(run_id):  # as it was told: the stop must be the last that the app hears
+                raise RunStoppedError()
             return {"status": "interrupted", "thread_id": thread_id, **run.question}
         return {
             "status": "completed", "thread_id": thread_id, "response": _extract_final_response(run.outputs),
