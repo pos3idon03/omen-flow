@@ -29,11 +29,12 @@ from typing import Any
 from pydantic import BaseModel, Field
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
-from app.features.workflow.agent_text import FAILED, note
+from app.features.workflow.agent_text import failed_text, note
 from app.graph.nodes.agent_node.tool_recovery_middleware import ToolRecoveryMiddleware
 from app.utils.image_upload import extract_and_upload_images
 from app.utils.llm_compat.shared import extract_last_ai_text
 from app.utils.logger import get_logger
+from app.utils.model_errors import name_for_logs
 
 logger = get_logger(__name__)
 
@@ -180,9 +181,9 @@ async def run_crew(
         except Exception as e:
             logger.error(
                 "Agent '%s': crew supervisor routing failed: %s",
-                node_name, type(e).__name__,
+                node_name, name_for_logs(e),
             )
-            all_new_messages.append(AIMessage(content=FAILED))
+            all_new_messages.append(AIMessage(content=failed_text(e)))
             status = f"failure:crew_routing:{type(e).__name__}"
             break
 
@@ -406,9 +407,9 @@ async def _run_member_step(
 
         logger.error(
             "Agent '%s' member '%s' failed: %s",
-            node_name, member_name, type(e).__name__,
+            node_name, member_name, name_for_logs(e),
         )
-        new_messages.append(AIMessage(content=FAILED))
+        new_messages.append(AIMessage(content=failed_text(e)))
         return new_messages, f"failure:{type(e).__name__}", []
 
     return new_messages, status, []
@@ -443,7 +444,7 @@ async def _synthesize_crew(
         response = await llm.ainvoke(synth_context)
         return [synthesis_instruction, response]
     except Exception as e:
-        logger.error("Crew synthesis failed: %s", type(e).__name__)
-        return [synthesis_instruction, AIMessage(content=FAILED)]
+        logger.error("Crew synthesis failed: %s", name_for_logs(e))
+        return [synthesis_instruction, AIMessage(content=failed_text(e))]
 
 

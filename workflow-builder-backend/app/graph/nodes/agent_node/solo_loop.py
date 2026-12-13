@@ -6,7 +6,7 @@ from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
-from app.features.workflow.agent_text import FAILED, note
+from app.features.workflow.agent_text import failed_text, note
 from app.utils.image_upload import MARKDOWN_IMAGE_RE, extract_and_upload_images
 from app.utils.llm_content import extract_text_content
 from app.utils.llm_compat.gemini import (
@@ -15,6 +15,7 @@ from app.utils.llm_compat.gemini import (
 )
 from app.utils.llm_compat.shared import has_tool_calls as _has_tool_calls
 from app.utils.logger import get_logger
+from app.utils.model_errors import name_for_logs
 from app.utils.semantic_failure import detect_semantic_failure
 
 from .schema_utils import GuardApprovalRequired
@@ -998,8 +999,8 @@ async def run_solo(
         status = f"guard_pending:{ga.tool_name}"
 
     except Exception as e:
-        logger.error("Agent '%s' failed: %s", node_name, type(e).__name__)
-        new_messages = [*transcript, AIMessage(content=FAILED)]
+        logger.error("Agent '%s' failed: %s", node_name, name_for_logs(e))
+        new_messages = [*transcript, AIMessage(content=failed_text(e))]
         status = f"failure:{type(e).__name__}"
 
     if status == "success" and new_messages:

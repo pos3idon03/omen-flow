@@ -29,6 +29,7 @@ from app.utils.errors import (
 )
 from app.utils import run_records
 from app.utils.logger import get_logger
+from app.utils.model_errors import name_for_logs, sentence_about
 from app.utils.url_validator import guard_redirects
 
 logger = get_logger(__name__)
@@ -250,9 +251,9 @@ async def run_routed_trigger(
     except Exception as exc:
         logger.error(
             "Routed trigger failed: channel=%s type=%s error=%s",
-            channel_id, channel_type, type(exc).__name__,
+            channel_id, channel_type, name_for_logs(exc),
         )
-        await tell_to_ask_again(GENERIC_FAILURE_MESSAGE)
+        await tell_to_ask_again(sentence_about(exc) or GENERIC_FAILURE_MESSAGE)
         return {"status": "error", "detail": type(exc).__name__}
 
 
@@ -917,7 +918,7 @@ async def run_deep_agent_execute(
         await record_interrupted_resume(run_id, conversation_id, user_id, origin, str(exc))
         return {"status": "error", "detail": str(exc)}
     except Exception as exc:
-        logger.error("Deep agent execute failed: run=%s error=%s", run_id, type(exc).__name__)
+        logger.error("Deep agent execute failed: run=%s error=%s", run_id, name_for_logs(exc))
         from app.features.workflow.run_event_stream import publish_event
 
         await publish_event(run_id, {"type": "error", "message": text_for_people(exc), **code_of(exc)})
@@ -985,7 +986,7 @@ async def run_deep_agent_resume(
         await record_interrupted_resume(run_id, conversation_id, user_id, origin, str(exc))
         return {"status": "error", "detail": str(exc)}
     except Exception as exc:
-        logger.error("Deep agent resume failed: run=%s error=%s", run_id, type(exc).__name__)
+        logger.error("Deep agent resume failed: run=%s error=%s", run_id, name_for_logs(exc))
         from app.features.workflow.run_event_stream import publish_event
 
         await publish_event(run_id, {"type": "error", "message": text_for_people(exc), **code_of(exc)})

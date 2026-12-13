@@ -15,9 +15,10 @@ from typing import Any, Iterable
 from langchain_core.messages import AIMessage, HumanMessage
 
 from app.utils.llm_content import extract_text_content
+from app.utils.model_errors import sentence_about
 
 NOTE = "note"  # the "node_type" of a note
-# In the place of an agent's reply. The text of an exception is never in one: it can hold a prompt, an address or a key.
+# In the place of an agent's reply, see ``failed_text``.
 FAILED = "This could not be finished because of an error. Please try again."
 NOT_PLANNED = "This request could not be planned because of an error. Please try again."
 CLOSING = "closing"  # the "node_type" of a text that ends the run: nobody sums it up
@@ -35,6 +36,11 @@ ANSWER = "answer"  # on what a person has answered to a question of the workflow
 _HEAD, _HEAD_END, _TAIL = "[Knowledge Graph Context from '", "']\n\n", "\n\n[Original Query: "
 _FOUND = "Retrieved context from knowledge graph '"  # how the note after it begins
 _EVALUATORS = frozenset({"_evaluator", "_seq_evaluator"})  # the "agent" of theirs
+
+
+def failed_text(exc: BaseException, otherwise: str = FAILED) -> str:
+    """What stands in the place of an agent's reply after ``exc``. Never its text: it can hold a prompt, an address or a key."""
+    return sentence_about(exc) or otherwise
 
 
 def note(content: str, **marks: Any) -> AIMessage:

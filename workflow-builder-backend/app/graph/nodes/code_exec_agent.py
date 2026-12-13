@@ -33,8 +33,9 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from app.features.simulator.mock_tool_provider import MockCodeExecutor
 from app.features.tools.code_executor import CodeExecutor, CodeExecResult
 from app.features.tools.sandbox_tool import what_the_sandbox_has
-from app.features.workflow.agent_text import FAILED
+from app.features.workflow.agent_text import FAILED, failed_text
 from app.utils.logger import get_logger
+from app.utils.model_errors import name_for_logs
 
 logger = get_logger(__name__)
 
@@ -145,9 +146,9 @@ async def run_code_exec(
             except Exception as exc:
                 logger.error(
                     "Agent '%s': LLM call failed in code_exec iteration %d: %s",
-                    node_name, iteration + 1, type(exc).__name__,
+                    node_name, iteration + 1, name_for_logs(exc),
                 )
-                all_new_messages.append(AIMessage(content=FAILED))
+                all_new_messages.append(AIMessage(content=failed_text(exc)))
                 return all_new_messages, f"failure:llm_error", []
 
             ai_msg = AIMessage(content=content)
@@ -224,5 +225,5 @@ async def _synthesize_results(
         response = await llm.ainvoke(synth_context)
         return [instruction, response]
     except Exception as exc:
-        logger.error("Code exec synthesis failed: %s", type(exc).__name__)
-        return [instruction, AIMessage(content=FAILED)]
+        logger.error("Code exec synthesis failed: %s", name_for_logs(exc))
+        return [instruction, AIMessage(content=failed_text(exc))]

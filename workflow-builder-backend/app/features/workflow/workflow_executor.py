@@ -57,6 +57,7 @@ from app.utils.errors import (
 )
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
+from app.utils.model_errors import name_for_logs
 from app.utils.run_thread import as_run
 
 logger = get_logger(__name__)
@@ -1180,7 +1181,7 @@ async def _run_to_end(run: _Run, way: _Way, start: str, source: str = "chat") ->
         await _end_cancelled(run, way, held)
         raise
     except _FailedError as failed:
-        logger.error("Run failed: thread=%s error=%s", run.thread_id, type(failed.cause).__name__)
+        logger.error("Run failed: thread=%s error=%s", run.thread_id, name_for_logs(failed.cause))
         await run.record_end("workflow_error")
         raise WorkflowExecutionError(
             _with_note(text_for_people(failed.cause), failed.note),
@@ -1419,7 +1420,7 @@ async def _run_graph_to_stream(run: _Run) -> dict[str, Any]:
     except (RunStoppedError, QuestionStoppedError):
         raise  # a stop is recorded with the release
     except Exception as exc:
-        logger.error("Run failed: thread=%s error=%s", thread_id, type(exc).__name__)
+        logger.error("Run failed: thread=%s error=%s", thread_id, name_for_logs(exc))
         await run.record_end("workflow_error")
         action_note, _ = await stop.end_failed_step(thread_id)
         said = _with_note(text_for_people(exc), action_note)

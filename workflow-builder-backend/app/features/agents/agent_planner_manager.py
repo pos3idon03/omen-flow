@@ -26,6 +26,7 @@ from app.features.tracing.tracing_projects import (
 from app.features.workflow.llm_provider import init_chat_llm_from_db
 from app.utils.errors import text_for_people
 from app.utils.logger import get_logger
+from app.utils.model_errors import name_for_logs
 
 logger = get_logger(__name__)
 
@@ -271,7 +272,7 @@ async def stream_agent_planner(
                     })
 
     except Exception as exc:
-        logger.error("Agent planner failed: %s", type(exc).__name__)
+        logger.error("Agent planner failed: %s", name_for_logs(exc))
         yield _sse_event({"type": "error", "content": text_for_people(exc)})
 
     yield _sse_event({"type": "done"})
@@ -311,7 +312,7 @@ async def _stream_legacy_planner(
             yield _sse_event({"type": "phase_done", "phase": "prompt_generator"})
             yield _sse_event({"type": "result", "content": markdown})
     except Exception as exc:
-        logger.error("Agent planner failed: %s", type(exc).__name__)
+        logger.error("Agent planner failed: %s", name_for_logs(exc))
         yield _sse_event({"type": "error", "content": text_for_people(exc)})
 
     yield _sse_event({"type": "done"})

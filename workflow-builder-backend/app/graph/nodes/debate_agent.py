@@ -24,9 +24,10 @@ from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
-from app.features.workflow.agent_text import FAILED, note
+from app.features.workflow.agent_text import failed_text, note
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
+from app.utils.model_errors import name_for_logs
 
 logger = get_logger(__name__)
 
@@ -130,7 +131,7 @@ async def _run_perspective_round(
         except Exception as e:
             logger.error(
                 "Agent '%s': perspective '%s' failed in round %d: %s",
-                node_name, perspective["name"], round_idx, type(e).__name__,
+                node_name, perspective["name"], round_idx, name_for_logs(e),
             )
             response, content = None, f"(Perspective '{perspective['name']}' failed)"
 
@@ -219,8 +220,8 @@ async def _synthesize_debate(
         response = await llm.ainvoke(synth_context)
         return [synthesis_instruction, response]
     except Exception as e:
-        logger.error("Debate synthesis failed: %s", type(e).__name__)
-        return [synthesis_instruction, AIMessage(content=FAILED)]
+        logger.error("Debate synthesis failed: %s", name_for_logs(e))
+        return [synthesis_instruction, AIMessage(content=failed_text(e))]
 
 
 async def run_debate(

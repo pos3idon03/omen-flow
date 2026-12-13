@@ -2,6 +2,7 @@
 
 from typing import Any
 
+from app.utils.model_errors import sentence_about
 
 UNEXPECTED_MESSAGE = "Something went wrong. Please try again."
 
@@ -26,9 +27,12 @@ def text_for_people(exc: BaseException) -> str:
     """What the person who asked may read about ``exc``.
 
     Only our own errors were written for that. The text of any other one can hold
-    a part of a prompt, an address or a key.
+    a part of a prompt, an address or a key. When a model could not be used, our
+    own sentence says why.
     """
-    return exc.message if isinstance(exc, WorkflowBuilderError) and exc.for_people else UNEXPECTED_MESSAGE
+    if isinstance(exc, WorkflowBuilderError) and exc.for_people:
+        return exc.message
+    return sentence_about(exc) or UNEXPECTED_MESSAGE
 
 
 def code_of(exc: BaseException) -> dict[str, Any]:
@@ -390,6 +394,18 @@ class DatabaseConnectionError(WorkflowBuilderError):
 
     def __init__(self, detail: str):
         super().__init__(f"Database connection failed: {detail}", status_code=503)
+
+
+class NoFileStorageError(WorkflowBuilderError):
+    """Nothing answers at the address of the file storage, as with the local database (deploy/db/gateway.conf)."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "This installation has no file storage, so files cannot be uploaded, exported or handed out. "
+            "Whoever runs the app finds more about it in deploy/README.md.",
+            status_code=503,
+        )
+        self.for_agent = f"{self.message} There is no link to this file: tell the person so."
 
 
 class TriggerActivationError(WorkflowBuilderError):
