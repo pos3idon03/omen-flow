@@ -1,5 +1,6 @@
 """Whoever switched the second factor on is not let in with the password alone, and a code counts once."""
 
+import asyncio
 import time
 
 import jwt
@@ -22,6 +23,7 @@ async def ann(real):
     real.code = lambda: pyotp.TOTP(real.secret).now()
     answer = await real.by(ANN, "POST", "/auth/2fa/verify-setup", code=real.code())
     assert answer.status_code == 200
+    real.pool.db.execute("UPDATE auth_gateway.two_factor_settings SET last_totp_step = NULL")  # that was long ago
 
     async def challenge() -> str:
         return (await real.send("POST", "/auth/login", **LOGIN)).json()["challenge_token"]
@@ -156,18 +158,67 @@ async def test_a_token_for_any_other_purpose_is_no_access_token(ann, path):
         assert (await ann.send("GET", path, token)).status_code == status
 
 
-@pytest.mark.xfail(strict=True, reason="known fault: a new setup replaces the one in use, and asks for no password")
 async def test_a_new_setup_does_not_switch_it_off(ann):
     """Whoever has got hold of a token must not get rid of the second factor."""
-    await ann.by(ANN, "POST", "/auth/2fa/setup")
+    before = ann.pool.rows("auth_gateway.two_factor_settings"), ann.pool.rows("auth_gateway.recovery_codes")
+    answer = await ann.by(ANN, "POST", "/auth/2fa/setup")
+    assert answer.status_code == 409 and "password" in answer.json()["detail"] and "secret" not in answer.json()
     assert "access_token" not in (await ann.send("POST", "/auth/login", **LOGIN)).json()
+    assert before == (ann.pool.rows("auth_gateway.two_factor_settings"), ann.pool.rows("auth_gateway.recovery_codes"))
 
 
-@pytest.mark.xfail(strict=True, reason="known fault: the same number is taken again within its 90 seconds")
+async def test_a_new_setup_is_possible_once_it_was_switched_off(ann):
+    await ann.by(ANN, "DELETE", "/auth/2fa", password=PASSWORD)
+    assert (await ann.by(ANN, "POST", "/auth/2fa/setup")).status_code == 200
+
+
+async def test_a_setup_that_was_not_finished_can_be_started_again(real):
+    first = (await real.by(ANN, "POST", "/auth/2fa/setup")).json()
+    second = (await real.by(ANN, "POST", "/auth/2fa/setup")).json()
+    old, new = (pyotp.TOTP(setup["secret"]).now() for setup in (first, second))
+    assert (await real.by(ANN, "POST", "/auth/2fa/verify-setup", code=old)).status_code == 400
+    assert (await real.by(ANN, "POST", "/auth/2fa/verify-setup", code=new)).status_code == 200
+
+
+# -- once, also for two at the same moment -----------------------------------------------------------------------------------------
+
 async def test_a_number_counts_once(ann):
     code = ann.code()
     assert (await ann.verify(code)).status_code == 200
     assert (await ann.verify(code)).status_code == 401
+
+
+async def test_a_number_from_before_the_last_one_does_not_count(ann):
+    now = int(time.time())
+    earlier, later = (pyotp.TOTP(ann.secret).at(now + seconds) for seconds in (0, 30))
+    assert (await ann.verify(later)).status_code == 200
+    assert (await ann.verify(earlier)).status_code == 401
+
+
+async def test_the_number_of_the_setup_does_not_sign_in(real):
+    setup = (await real.by(ANN, "POST", "/auth/2fa/setup")).json()
+    code = pyotp.TOTP(setup["secret"]).now()
+    assert (await real.by(ANN, "POST", "/auth/2fa/verify-setup", code=code)).status_code == 200
+    token = (await real.send("POST", "/auth/login", **LOGIN)).json()["challenge_token"]
+    assert (await real.send("POST", "/auth/2fa/verify", challenge_token=token, code=code)).status_code == 401
+
+
+@pytest.mark.parametrize("kind", ["number", "recovery code"])
+async def test_two_at_once_count_once(ann, monkeypatch, kind):
+    """Both have read the database before either writes to it."""
+    code = ann.code() if kind == "number" else ann.codes[0]
+    tokens = [await ann.challenge(), await ann.challenge()]
+    both, fetch = asyncio.Barrier(2), ann.pool.fetch
+
+    async def fetch_together(sql, *args):
+        rows = await fetch(sql, *args)
+        if "two_factor_settings" in sql or "recovery_codes" in sql:
+            await both.wait()
+        return rows
+
+    monkeypatch.setattr(ann.pool, "fetch", fetch_together)
+    answers = await asyncio.gather(*(ann.verify(code, token) for token in tokens))
+    assert sorted(answer.status_code for answer in answers) == [200, 401]
 
 
 # -- limits ------------------------------------------------------------------------------------------------------------------------

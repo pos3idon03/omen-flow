@@ -18,7 +18,7 @@ from app.utils.totp import (
     generate_recovery_codes,
     generate_secret,
     get_provisioning_uri,
-    verify_code,
+    matching_step,
 )
 
 logger = logging.getLogger(__name__)
@@ -41,8 +41,11 @@ async def initiate_setup(user_id: UUID, email: str) -> dict[str, Any]:
     recovery_codes = generate_recovery_codes()
 
     pool = await database.get_pool()
-    async with pool.acquire() as conn:
-        await two_factor_dal.upsert_secret(conn, user_id, encrypted)
+    async with pool.acquire() as conn, conn.transaction():
+        if not await two_factor_dal.store_pending_secret(conn, user_id, encrypted):
+            raise TwoFactorError(
+                "Two-factor authentication is already on. To set it up again, first turn it off with your password.", 409,
+            )
         await recovery_codes_dal.store_codes(conn, user_id, recovery_codes)
 
     provisioning_uri = get_provisioning_uri(secret, email, settings.totp_issuer_name)
@@ -65,10 +68,11 @@ async def confirm_setup(user_id: UUID, code: str) -> None:
             raise TwoFactorError("2FA setup not found; start setup again")
 
         secret = decrypt_secret(encrypted, settings.totp_encryption_key)
-        if not verify_code(secret, code):
+        step = matching_step(secret, code)
+        if step is None:
             raise TwoFactorError("Invalid verification code")
 
-        enabled = await two_factor_dal.enable(conn, user_id)
+        enabled = await two_factor_dal.enable(conn, user_id, step)
         if not enabled:
             raise TwoFactorError("2FA setup not found; start setup again")
 
@@ -121,7 +125,8 @@ async def verify_login_challenge(challenge_token: str, code: str) -> UUID:
 
         is_totp = len(code) == 6 and code.isdigit()
         if is_totp:
-            if verify_code(secret, code):
+            step = matching_step(secret, code)
+            if step is not None and await two_factor_dal.use_step(conn, user_id, step):
                 return user_id
         else:
             if await recovery_codes_dal.verify_and_consume(conn, user_id, code):

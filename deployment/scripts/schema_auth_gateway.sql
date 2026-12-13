@@ -75,10 +75,12 @@ CREATE TABLE IF NOT EXISTS auth_gateway.two_factor_settings (
     created_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     totp_secret_encrypted TEXT,
-    totp_verified         BOOLEAN NOT NULL DEFAULT FALSE
+    totp_verified         BOOLEAN NOT NULL DEFAULT FALSE,
+    last_totp_step        BIGINT
 );
 
 ALTER TABLE auth_gateway.two_factor_settings DROP COLUMN IF EXISTS phone_number;
+ALTER TABLE auth_gateway.two_factor_settings ADD COLUMN IF NOT EXISTS last_totp_step BIGINT;
 
 CREATE INDEX IF NOT EXISTS idx_two_factor_settings_user
     ON auth_gateway.two_factor_settings(user_id);

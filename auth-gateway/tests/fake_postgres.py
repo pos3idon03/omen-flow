@@ -23,7 +23,8 @@ CREATE TABLE auth_gateway.workflow_role_assignments (
 );
 CREATE TABLE auth_gateway.two_factor_settings (
     id TEXT PRIMARY KEY DEFAULT (NEW_ID()), user_id TEXT UNIQUE, totp_secret_encrypted TEXT, is_enabled BOOLEAN,
-    totp_verified BOOLEAN, verified_at TEXT, created_at TEXT DEFAULT (NOW()), updated_at TEXT
+    totp_verified BOOLEAN, verified_at TEXT, created_at TEXT DEFAULT (NOW()), updated_at TEXT,
+    last_totp_step INTEGER
 );
 CREATE TABLE auth_gateway.recovery_codes (
     id TEXT PRIMARY KEY DEFAULT (NEW_ID()), user_id TEXT, code_hash TEXT, used_at TEXT
@@ -55,6 +56,9 @@ class FakePostgres:
     def acquire(self):
         return self
 
+    def transaction(self):
+        return self  # nothing here tests what is taken back
+
     async def __aenter__(self):
         return self
 
@@ -76,7 +80,8 @@ class FakePostgres:
         return rows[0] if rows else None
 
     async def execute(self, sql: str, *args) -> str:
-        return f"{sql.split()[0].upper()} {max(self._run(sql, args).rowcount, 0)}"
+        verb = sql.split()[0].upper()
+        return f"{'INSERT 0' if verb == 'INSERT' else verb} {max(self._run(sql, args).rowcount, 0)}"
 
     def rows(self, table: str) -> list[dict]:
         cursor = self.db.execute(f"SELECT * FROM {table}")
