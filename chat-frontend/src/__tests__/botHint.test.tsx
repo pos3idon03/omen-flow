@@ -39,6 +39,14 @@ it.each([true, false])('leads to a bot that answers nobody yet (sidebar open: %s
   expect(await screen.findByRole('heading', { name: 'Connected Accounts' })).toBeInTheDocument();
 });
 
+it('closes the menu over the page on a phone', async () => {
+  answer();
+  useUIStore.setState({ isMobile: true });
+  show();
+  await userEvent.click(await screen.findByRole('button', { name: /Finish connecting/ }));
+  expect(useUIStore.getState().sidebarOpen).toBe(false);
+});
+
 it.each([
   ['knows its owner', { needs_pairing: false }], ['is switched off', { is_active: false }], ['is not connected', { connected: false }],
 ])('says nothing about a bot that %s', async (_how, over) => {

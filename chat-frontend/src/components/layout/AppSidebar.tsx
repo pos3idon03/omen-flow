@@ -203,7 +203,11 @@ function SidebarContent({ open }: { open: boolean }) {
                 type="button"
                 aria-label={hint}
                 title={open ? undefined : hint}
-                onClick={() => navigate('/settings', { state: { section: 'accounts' } })}
+                onClick={() => {
+                  navigate('/settings', { state: { section: 'accounts' } });
+                  const { isMobile, setSidebarOpen } = useUIStore.getState();
+                  if (isMobile) setSidebarOpen(false);
+                }}
                 className={`${LINK_BASE} ${LINK_INACTIVE} relative min-h-[44px] w-full text-left`}
               >
                 <Link2 size={18} className="shrink-0" />

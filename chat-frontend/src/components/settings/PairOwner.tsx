@@ -66,8 +66,6 @@ export default function PairOwner({ bot, label, onNewCode }: PairOwnerProps) {
         needsOwner || code ? 'rounded-lg border border-spotify-gray bg-spotify-darkgray p-4' : ''
       }`}
     >
-      <p role="status" className="sr-only">{change}</p>
-
       {needsOwner ? (
         <div className="space-y-1">
           <h3 className="text-sm font-semibold text-spotify-white">Show your bot that you are its owner</h3>
@@ -121,6 +119,8 @@ export default function PairOwner({ bot, label, onNewCode }: PairOwnerProps) {
         </Button>
         {!needsOwner && !code && <p className="text-xs">You get a new code. Whoever sends the new code next takes over the bot.</p>}
       </div>
+
+      <p role="status" className="sr-only">{change}</p>
     </div>
   );
 }
