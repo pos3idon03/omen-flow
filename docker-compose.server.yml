@@ -44,7 +44,7 @@ services:
       SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:?see deploy/server.env.example}
       TOTP_ENCRYPTION_KEY: ${TOTP_ENCRYPTION_KEY:?see deploy/server.env.example}
       FRONTEND_URL: ${FRONTEND_URL:?see deploy/server.env.example}
-      CORS_ORIGINS: ${CORS_ORIGINS:?see deploy/server.env.example}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
       SIGNUP_ENABLED: ${SIGNUP_ENABLED:-false}
       # The proxies in front (Caddy through Docker, then nginx) have private
       # addresses. Sign-in limits then count per visitor, not for all together.
@@ -55,7 +55,7 @@ services:
       - "127.0.0.1:${BACKEND_PORT:-8000}:8000"
     environment:
       <<: *app-env
-      CORS_ORIGINS: ${CORS_ORIGINS:?see deploy/server.env.example}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?see deploy/server.env.example}
       MCP_INTERNAL_API_KEY: ${MCP_INTERNAL_API_KEY:?see deploy/server.env.example}
       SANDBOX_API_KEY: ${SANDBOX_API_KEY:?see deploy/server.env.example}

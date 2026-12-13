@@ -80,13 +80,20 @@ def test_a_server_publishes_the_four_for_its_proxy_and_nothing_else():
 
 def test_a_server_does_not_start_with_a_public_secret():
     asked = required("docker-compose.server.yml")
-    assert SECRETS | {"AUTH_PROVIDER", "SEED_ADMIN_PASSWORD", "CORS_ORIGINS"} <= asked
+    assert SECRETS | {"AUTH_PROVIDER", "SEED_ADMIN_PASSWORD"} <= asked
     # Whatever looks like a secret and has a default at home is asked for, here or with its profile.
     home = (ROOT / "docker-compose.yml").read_text()
     with_default = set(re.findall(r"\$\{(\w*(?:PASSWORD|SECRET|KEY))(?::?-)[^}]", home))
     for file in (ROOT / "deploy/env").glob("*.server.env"):
         asked |= required(f"deploy/env/{file.name}")
     assert with_default and with_default <= asked
+
+
+def test_a_server_starts_without_a_list_of_other_sites():
+    """Empty lets in none, and the two apps need no entry."""
+    found = services("docker-compose.server.yml")
+    for name in ("auth-gateway", "workflow-builder-backend"):
+        assert found[name]["environment"]["CORS_ORIGINS"] == "${CORS_ORIGINS:-}"
 
 
 def test_the_example_for_a_server_holds_no_secret_and_names_every_value():
