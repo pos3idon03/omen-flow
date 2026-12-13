@@ -9,7 +9,7 @@ from app.dtos.tool_playground_dto import (
 )
 from app.features.auth.dependencies import require_builder_dep
 from app.features.tools.tool_playground import run_playground
-from app.utils.errors import ToolNotFoundError, WorkflowBuilderError
+from app.utils.errors import WorkflowBuilderError, text_for_people
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -43,13 +43,8 @@ async def playground_endpoint(
             success=result["success"],
             error=result.get("error"),
         )
-    except ToolNotFoundError as e:
-        raise HTTPException(status_code=404, detail=e.message)
     except WorkflowBuilderError as e:
         raise HTTPException(status_code=e.status_code, detail=e.message)
     except Exception as e:
-        logger.error("Playground failed for tool %s: %s", tool_id, e)
-        raise HTTPException(
-            status_code=500,
-            detail=f"Playground execution failed: {e}",
-        )
+        logger.error("Playground failed for tool %s: %s", tool_id, type(e).__name__)
+        raise HTTPException(status_code=500, detail=text_for_people(e))

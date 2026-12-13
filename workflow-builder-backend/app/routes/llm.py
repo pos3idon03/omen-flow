@@ -205,27 +205,18 @@ async def test_llm_connection(config_id: str):
 @router.post("/configs/compare/stream", dependencies=_builder)
 async def compare_stream(request: LLMCompareRequest):
     """SSE endpoint that streams an LLM response for a single config."""
-    try:
-        attachments = (
-            [a.model_dump() for a in request.attachments]
-            if request.attachments
-            else None
-        )
-        return StreamingResponse(
-            stream_llm_compare(
-                llm_config_id=request.llm_config_id,
-                message=request.message,
-                system_prompt=request.system_prompt,
-                prompt_id=request.prompt_id,
-                attachments=attachments,
-                tool_ids=request.tool_ids,
-            ),
-            media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
-        )
-    except Exception as exc:
-        logger.error("LLM compare stream error: %s", exc, exc_info=True)
-        raise HTTPException(status_code=500, detail=str(exc))
+    return StreamingResponse(
+        stream_llm_compare(
+            llm_config_id=request.llm_config_id,
+            message=request.message,
+            system_prompt=request.system_prompt,
+            prompt_id=request.prompt_id,
+            attachments=[a.model_dump() for a in request.attachments] if request.attachments else None,
+            tool_ids=request.tool_ids,
+        ),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
+    )
 
 
 def _to_response(row: dict) -> LLMConfigResponse:

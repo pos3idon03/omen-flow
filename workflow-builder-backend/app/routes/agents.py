@@ -64,24 +64,19 @@ async def planner_stream(request: AgentPlannerRequest):
     When include_tool_recommendations is True (default), uses the enhanced
     two-phase planner that analyzes intent and recommends tools.
     """
-    try:
-        history = [m.model_dump() for m in request.conversation_history]
-        stream = stream_agent_planner(
-            intent=request.intent,
-            conversation_history=history,
-            include_tool_recommendations=request.include_tool_recommendations,
-            skip_tool_selection=request.skip_tool_selection,
-            planner_analysis=request.planner_analysis,
-            selected_tool_names=request.selected_tool_names,
-        )
-        return StreamingResponse(
-            stream,
-            media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
-        )
-    except Exception as exc:
-        logger.error("Agent planner stream error: %s", exc, exc_info=True)
-        raise HTTPException(status_code=500, detail=str(exc))
+    stream = stream_agent_planner(
+        intent=request.intent,
+        conversation_history=[m.model_dump() for m in request.conversation_history],
+        include_tool_recommendations=request.include_tool_recommendations,
+        skip_tool_selection=request.skip_tool_selection,
+        planner_analysis=request.planner_analysis,
+        selected_tool_names=request.selected_tool_names,
+    )
+    return StreamingResponse(
+        stream,
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -235,9 +230,6 @@ async def create_agent(request: CreateAgentRequest):
         return _to_response(row)
     except WorkflowBuilderError as e:
         raise HTTPException(status_code=e.status_code, detail=e.message)
-    except Exception as exc:
-        logger.error("Failed to create standalone agent: %s", exc, exc_info=True)
-        raise HTTPException(status_code=500, detail=str(exc))
 
 
 @router.get("", response_model=AgentListResponse)
@@ -283,9 +275,6 @@ async def update_agent(agent_id: str, request: UpdateAgentRequest):
         raise
     except WorkflowBuilderError as e:
         raise HTTPException(status_code=e.status_code, detail=e.message)
-    except Exception as exc:
-        logger.error("Failed to update standalone agent: %s", exc, exc_info=True)
-        raise HTTPException(status_code=500, detail=str(exc))
 
 
 @router.delete("/{agent_id}", status_code=204, dependencies=[Depends(require_builder_dep)])

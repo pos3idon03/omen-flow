@@ -24,6 +24,8 @@ from app.features.simulator.phoenix_evaluator import (
 )
 from app.features.simulator.static_analyzer import analyze_agent, analyze_workflow
 from app.features.simulator.suite_runner import run_suite_stream
+from app.routes.refusal import Refusal
+from app.utils.errors import WorkflowBuilderError, text_for_people
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -222,7 +224,7 @@ async def export_to_phoenix(run_id: str) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-@router.post("/analyze/{entity_type}/{entity_id}")
+@router.post("/analyze/{entity_type}/{entity_id}", dependencies=_builder)
 async def run_static_analysis(entity_type: str, entity_id: str) -> dict[str, Any]:
     """Run static analysis on a workflow or agent."""
     if entity_type not in ("workflow", "agent"):
@@ -245,9 +247,11 @@ async def run_static_analysis(entity_type: str, entity_id: str) -> dict[str, Any
         return result.to_dict()
     except HTTPException:
         raise
+    except WorkflowBuilderError as exc:
+        raise Refusal(exc)
     except Exception as exc:
-        logger.error("Static analysis failed: %s", exc, exc_info=True)
-        raise HTTPException(status_code=500, detail=f"Analysis failed: {exc}")
+        logger.error("Static analysis failed: %s", type(exc).__name__)
+        raise HTTPException(status_code=500, detail=text_for_people(exc))
 
 
 # ---------------------------------------------------------------------------

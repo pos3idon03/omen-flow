@@ -2,7 +2,9 @@
 
 from typing import Any
 
+import httpx
 from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.tools import ToolException
 
 from app.dal import tool_dal
 from app.features.tools.loaders.mcp import (
@@ -10,10 +12,17 @@ from app.features.tools.loaders.mcp import (
     get_custom_tools,
     internal_mcp_headers,
 )
-from app.utils.errors import ToolNotFoundError
+from app.utils.errors import ToolNotFoundError, WorkflowBuilderError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
+
+
+def what_went_wrong(exc: Exception) -> str:
+    """For the builder of the tool: what its server said, which ``get_custom_tools`` gives without keys. Nothing else."""
+    if isinstance(exc, (ToolException, ConnectionError, httpx.HTTPError)):
+        return str(exc) or type(exc).__name__
+    return "The server could not be reached, or did not answer as expected."
 
 
 async def _get_tool_config(tool_id: str) -> dict[str, Any]:
@@ -35,7 +44,7 @@ async def _get_mcp_tools(cfg: dict[str, Any]) -> list[Any]:
             "url": REMOTE_MCP_SERVERS[source_key], "transport": "streamable_http", "headers": internal_mcp_headers(),
         }}).get_tools()
     if not cfg.get("url"):
-        raise ValueError(f"Tool '{name}' has no MCP URL configured")
+        raise WorkflowBuilderError(f"Tool '{name}' has no MCP URL configured", status_code=400)
     return await get_custom_tools(
         name, cfg["url"], cfg.get("api_key") or "", cfg.get("auth_method") or "api_key_query",
     )
@@ -67,7 +76,7 @@ async def get_tool_schema(
                 "description": t.description,
             }
 
-    raise ValueError(f"Tool '{tool_name}' not found on the MCP server")
+    raise WorkflowBuilderError(f"Tool '{tool_name}' not found on the MCP server", status_code=404)
 
 
 async def invoke_mcp_tool(
@@ -85,10 +94,10 @@ async def invoke_mcp_tool(
                 result = await t.ainvoke(input_data)
                 return {"success": True, "result": result, "error": None}
             except Exception as exc:
-                logger.warning("MCP tool '%s' invocation failed: %s", tool_name, exc)
-                return {"success": False, "result": None, "error": str(exc)}
+                logger.warning("MCP tool '%s' invocation failed: %s", tool_name, type(exc).__name__)
+                return {"success": False, "result": None, "error": what_went_wrong(exc)}
 
-    raise ValueError(f"Tool '{tool_name}' not found on the MCP server")
+    raise WorkflowBuilderError(f"Tool '{tool_name}' not found on the MCP server", status_code=404)
 
 
 PRETTIFY_SYSTEM_PROMPT = """\
