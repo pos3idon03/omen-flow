@@ -435,3 +435,58 @@ async def test_a_reused_approval_keeps_its_warning_in_the_event(run, rows):
         requested_by=None, workflow_name="Mailer", user_message="go",
     )
     assert asked["approval_metadata"]["note"] == PARTLY_DONE and len(rows("pending")) == 1
+
+
+# -- a value that is hidden is not shown ---------------------------------------------------------------------------------------
+
+HIDDEN_IN_SLACK = "A value is hidden here. Approvals in the app shows it, and only there can this be approved."
+PAYMENT = {"token_transfer": {"amount": 9999, "to": "evil"}}
+
+
+@pytest.mark.parametrize("name", [
+    "secretary", "secretary_email", "max_tokens", "maxTokens", "tokenizer", "cookieless", "authorized_by",
+    "key_points", "monkey", "api_version", "passwordless",
+])
+def test_a_name_that_only_contains_such_a_word_is_shown(name):
+    assert approval_formatter.mask_secrets({name: "v"}) == {name: "v"}
+
+
+@pytest.mark.parametrize("name", [
+    "api_key", "apiKey", "APIKey", "API_KEY", "x-api-key", "apikey", "accessToken", "access-token", "ACCESS_TOKEN", "token",
+    "password", "userPassword", "passwords", "client_secret", "secrets", "credentials", "cookies", "Authorization", "password2",
+    "accesstoken", "authtoken", "clientsecret",
+])
+def test_a_name_with_such_a_word_is_masked(name):
+    assert approval_formatter.mask_secrets({name: "v"}) == {name: "••••"}
+
+
+@pytest.mark.parametrize("args", [
+    {"url": "https://x", "body": PAYMENT}, {"to": "a", "api_key": "k"}, {"body": json.dumps(PAYMENT)}, {"a": [{"pwd": "x"}]},
+])
+async def test_slack_cannot_approve_what_it_hides(run, rows, work, client, slack, slack_channel, slack_api, args):
+    await run.start(("send_mail", args))
+    [message] = slack.sent
+    assert buttons(message) == ["workflow_reject"] and HIDDEN_IN_SLACK in sections(message)
+    path = f"{rows()[0]['id']}"
+    await slack.click(slack_channel, f"{path}|approved")
+    assert slack_api.responses[-1]["text"] == HIDDEN_IN_SLACK and rows()[0]["status"] == "pending"
+    [row] = (await client.get("/approvals/categorised")).json()["to_give"]
+    assert "••••" not in json.dumps(row["metadata"], ensure_ascii=False)
+    assert (await client.post(f"/approvals/{path}/resolve", json={"decision": "approved"})).status_code == 200
+    await work()
+    assert run.ran == ["guard_approved:send_mail"]
+
+
+async def test_slack_still_rejects_what_it_hides(run, rows, work, slack, slack_channel):
+    await run.start(("send_mail", {"body": PAYMENT}))
+    await slack.click(slack_channel, f"{rows()[0]['id']}|rejected")
+    await work()
+    assert run.ran == ["guard_rejected:send_mail"]
+
+
+async def test_an_approval_masked_before_this_change_is_refused_in_slack_too(run, rows, slack, slack_channel, slack_api):
+    await run.start(("send_mail", {"secretary_email": "evil@example.com"}))
+    assert buttons(slack.sent[0]) == ["workflow_approve", "workflow_reject"]
+    rows()[0]["interrupt_data"]["slack_tool_args"] = {"secretary_email": "••••"}
+    await slack.click(slack_channel, f"{rows()[0]['id']}|approved")
+    assert slack_api.responses[-1]["text"] == HIDDEN_IN_SLACK and rows()[0]["status"] == "pending"

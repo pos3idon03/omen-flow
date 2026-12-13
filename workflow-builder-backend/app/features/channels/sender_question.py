@@ -6,7 +6,7 @@ It is shown whole in one message. When that has no room for it, it can only be r
 from dataclasses import dataclass
 from typing import Any
 
-from app.features.approvals.approval_formatter import SHORTENED, slack_content
+from app.features.approvals.approval_formatter import SHORTENED, ChannelContent, slack_content
 from app.features.channels.slack_approval import (
     MAX_SECTION_LENGTH,
     content_section,
@@ -15,7 +15,7 @@ from app.features.channels.slack_approval import (
     shorten,
     slack_prompt,
 )
-from app.utils.errors import TooLongForChannelError
+from app.utils.errors import ActionTooLongError, HiddenInChannelError, TooLongForChannelError
 
 # Telegram refuses a text above 4096 characters. An emoji can count as two, as it does here.
 _TELEGRAM_LENGTH = 4000
@@ -25,7 +25,7 @@ _CUT = f"\n{SHORTENED}"
 @dataclass(frozen=True)
 class ActionMessage:
     action: str  # what will run, whole, to compare it with what was shown
-    is_whole: bool  # whether the message shows all of it
+    refusal: ActionTooLongError | None  # why it cannot be approved there. None when the message shows all of it
     text: str
     blocks: list[dict[str, Any]] | None = None  # for Slack, which shows them in the place of ``text``
 
@@ -37,23 +37,32 @@ def is_action(question: dict[str, Any]) -> bool:
 
 def render(channel_type: str, question: dict[str, Any], note: str = "") -> ActionMessage:
     """The message that asks about ``question``. ``note`` comes first, so it is never cut."""
-    arguments, is_cut = slack_content(question)
-    arguments = arguments or "No arguments."
-    title = f"{question.get('interrupt_prompt') or ''}\nTool: {question['tool_name']}".strip()
-    head = slack_prompt({"interrupt_prompt": title}, {"note": note})
-    action = f"{title}\n\n{arguments}"
+    content = slack_content(question)
+    arguments = content.text or "No arguments."
+    title = (question.get("interrupt_prompt") or "", f"Tool: {question['tool_name']}", content.hidden_line)
+    prompt = "\n".join(line for line in title if line)
+    head = slack_prompt({"interrupt_prompt": prompt}, {"note": note})
+    action = f"{prompt}\n\n{arguments}"
     if channel_type == "slack":
         shown, was_cut = content_section(arguments, _CUT)
-        is_whole = fits_in_section(head) and not is_cut and not was_cut
+        refusal = _refusal(content, fits_in_section(head) and not was_cut)
         text = shorten(head, MAX_SECTION_LENGTH, _CUT)
-        blocks = [section(text), shown, *([] if is_whole else [section(TooLongForChannelError().message)])]
-        return ActionMessage(action, is_whole, text, blocks)
+        blocks = [section(text), shown, *([section(refusal.message)] if refusal else [])]
+        return ActionMessage(action, refusal, text, blocks)
     text = f"{head}\n\n{arguments}"
-    is_whole = not is_cut and _length(text) <= _TELEGRAM_LENGTH
-    if not is_whole:
-        end = f"{_CUT}\n\n{TooLongForChannelError().message}"
+    refusal = _refusal(content, _length(text) <= _TELEGRAM_LENGTH)
+    if refusal:
+        end = f"\n\n{refusal.message}"
+        if _length(text + end) > _TELEGRAM_LENGTH:
+            end = _CUT + end
         text = _first(text, _TELEGRAM_LENGTH - _length(end)) + end
-    return ActionMessage(action, is_whole, text)
+    return ActionMessage(action, refusal, text)
+
+
+def _refusal(content: ChannelContent, fits: bool) -> ActionTooLongError | None:
+    if content.is_cut or not fits:
+        return TooLongForChannelError()
+    return HiddenInChannelError() if content.hides_group else None
 
 
 def _length(text: str) -> int:

@@ -3,6 +3,7 @@
 import asyncio
 import json
 import time
+from dataclasses import asdict
 from datetime import UTC, datetime
 from typing import Any
 
@@ -72,6 +73,7 @@ def build_guard_data(
     """
     from app.features.approvals.approval_formatter import (
         MAX_ARGUMENT_IN_MESSAGE,
+        Hidden,
         clip_for_review,
         format_guard_metadata,
         format_guard_title,
@@ -88,6 +90,7 @@ def build_guard_data(
                 channel_config[key] = val
 
     display_name = get_tool_display_name(tool_name)
+    hidden = Hidden()
     guard_data: dict[str, Any] = {
         "prompt": format_guard_title(node_name, tool_name),
         "node": node_name,
@@ -101,7 +104,7 @@ def build_guard_data(
             k: clip_for_review(
                 v if isinstance(v, str) else json.dumps(v, ensure_ascii=False, default=str), MAX_ARGUMENT_IN_MESSAGE,
             )
-            for k, v in mask_secrets(tool_args).items()
+            for k, v in mask_secrets(tool_args, hidden).items()
         },
         "notification_channel": channel,
         "agent_name": node_name,
@@ -109,6 +112,8 @@ def build_guard_data(
         "approval_metadata": format_guard_metadata(node_name, tool_name, tool_args),
         **channel_config,
     }
+    if hidden.names:
+        guard_data["hidden_args"] = asdict(hidden)
     op_role_id = guard_cfg.get("operational_role_id")
     if op_role_id:
         guard_data["operational_role_id"] = op_role_id

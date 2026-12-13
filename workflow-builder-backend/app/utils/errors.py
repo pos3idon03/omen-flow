@@ -114,6 +114,22 @@ class TooLongForSlackError(ActionTooLongError):
         super().__init__("This action is too long for Slack. Open Approvals in the app to see all of it.")
 
 
+class HiddenInSlackError(ActionTooLongError):
+    """Slack masks a value whose name looks like a secret. The app shows it, and there it can be approved."""
+
+    def __init__(self) -> None:
+        super().__init__("A value is hidden here. Approvals in the app shows it, and only there can this be approved.")
+
+
+class HiddenInChannelError(ActionTooLongError):
+    """The message to the sender masks an object or a list, which could say anything."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            'A part of this action is hidden here, so it cannot be approved here. Reply "no" to reject it.',
+        )
+
+
 class TooLongForChannelError(ActionTooLongError):
     """The message in Slack or Telegram had no room for all of the action that its sender answers."""
 

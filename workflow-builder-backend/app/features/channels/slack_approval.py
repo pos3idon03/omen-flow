@@ -7,7 +7,7 @@ from app.features.approvals.approval_formatter import TOOL_FAILURE, is_too_long,
 from app.features.channels import channel_manager, slack_client
 from app.features.channels.channel_replier import escape_slack
 from app.features.channels.channel_secrets import get_secret
-from app.utils.errors import ActionTooLongError, TooLongForSlackError
+from app.utils.errors import ActionTooLongError, HiddenInSlackError, TooLongForSlackError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -95,10 +95,10 @@ def why_not_approved(asked: dict[str, Any], metadata: dict[str, Any] | None) -> 
     """
     if is_too_long(metadata):
         return ActionTooLongError()
-    content, is_cut = slack_content(asked)
-    if is_cut or content_section(content or "")[1] or not fits_in_section(slack_prompt(asked, metadata)):
+    content = slack_content(asked)
+    if content.is_cut or content_section(content.text or "")[1] or not fits_in_section(slack_prompt(asked, metadata)):
         return TooLongForSlackError()
-    return None
+    return HiddenInSlackError() if content.hides else None
 
 
 def _button(label: str, style: str, action_id: str, approval_id: str) -> dict[str, Any]:

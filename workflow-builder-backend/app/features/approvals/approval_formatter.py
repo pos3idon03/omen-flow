@@ -7,6 +7,7 @@ so the frontend can render clean approval cards instead of raw prompt dumps.
 import json
 import re
 import unicodedata
+from dataclasses import dataclass, field
 from typing import Any
 
 
@@ -33,37 +34,62 @@ def _is_clipped(text: Any) -> bool:
     return isinstance(text, str) and text.endswith(f"\n{SHORTENED}")
 
 
-_SECRET_NAMES = (
-    "token", "secret", "password", "passwd", "pwd", "passphrase", "apikey", "accesskey", "privatekey",
-    "authorization", "credential", "cookie",
-)
+# Whole words of a name, or two that follow each other. A plural counts too, except "tokens": those are mostly counted.
+_SECRET_WORDS = frozenset({
+    "token", "secret", "password", "passwd", "pwd", "passphrase", "apikey", "accesskey", "privatekey", "secretkey",
+    "authorization", "credential", "cookie", "accesstoken", "authtoken", "refreshtoken", "clientsecret",
+})
+_PLURALS = frozenset(f"{word}s" for word in _SECRET_WORDS if not word.endswith("token"))
+# The words of snake_case, kebab-case and camelCase, where "APIKey" is two.
+_WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")
 MASKED = "••••"
 
 
-def mask_secrets(value: Any) -> Any:
+@dataclass
+class Hidden:
+    """What ``mask_secrets`` has hidden."""
+
+    names: list[str] = field(default_factory=list)
+    has_group: bool = False  # an object or a list: nobody can tell how much it says
+
+
+def mask_secrets(value: Any, hidden: Hidden | None = None) -> Any:
     """``value`` without anything stored under a name that looks like a secret, at any depth.
 
-    Text that holds a JSON object or list is searched as well.
+    Text that holds a JSON object or list is searched as well. ``hidden`` collects what was masked.
     """
+    hidden = Hidden() if hidden is None else hidden
     if isinstance(value, dict):
-        return {
-            k: MASKED if _names_a_secret(str(k)) else mask_secrets(v) for k, v in value.items()
-        }
+        return {k: _mask(str(k), v, hidden) if _names_a_secret(str(k)) else mask_secrets(v, hidden) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
-        return [mask_secrets(v) for v in value]
-    if isinstance(value, str) and value.lstrip()[:1] in ("{", "["):
+        return [mask_secrets(v, hidden) for v in value]
+    if _looks_like_json(value):
         try:
             parsed = json.loads(value)
         except (ValueError, RecursionError):
             return value
-        masked = mask_secrets(parsed)
+        masked = mask_secrets(parsed, hidden)
         return value if masked == parsed else json.dumps(masked, ensure_ascii=False)
     return value
 
 
+def _looks_like_json(value: Any) -> bool:
+    """Whether it is the text of an object or a list, as it begins."""
+    return isinstance(value, str) and value.lstrip()[:1] in ("{", "[")
+
+
+def _mask(name: str, value: Any, hidden: Hidden) -> str:
+    if name not in hidden.names:
+        hidden.names.append(name)
+    if isinstance(value, (dict, list, tuple)) or _looks_like_json(value):
+        hidden.has_group = True
+    return MASKED
+
+
 def _names_a_secret(name: str) -> bool:
-    plain = re.sub(r"[^a-z]", "", name.lower())
-    return any(secret in plain for secret in _SECRET_NAMES)
+    words = [word.lower() for word in _WORD.findall(name)]
+    pairs = [first + second for first, second in zip(words, words[1:])]
+    return any(word in _SECRET_WORDS or word in _PLURALS for word in words + pairs)
 
 
 # Drawn as nothing or as a space although they are letters or marks: what Unicode lets a program leave out.
@@ -86,12 +112,36 @@ def format_arguments(args: dict[str, Any]) -> str:
     return "\n".join(f"{_quote(str(k))}: {_quote(v)}" for k, v in args.items())
 
 
-def slack_content(asked: dict[str, Any]) -> tuple[str | None, bool]:
-    """What Slack shows of a question besides its prompt, and whether arguments in it are cut already."""
+@dataclass(frozen=True)
+class ChannelContent:
+    """What Slack or Telegram shows of a question besides its prompt."""
+
+    text: str | None
+    is_cut: bool = False  # arguments in it are cut already
+    hides: bool = False  # a value in it is masked
+    hides_group: bool = False  # or an object or a list is, or nobody knows what
+    hidden_names: tuple[str, ...] = ()
+
+    @property
+    def hidden_line(self) -> str:
+        """Names each hidden argument. Empty when nothing is hidden."""
+        return f"Hidden here: {', '.join(map(_quote, self.hidden_names))}." if self.hidden_names else ""
+
+
+def slack_content(asked: dict[str, Any]) -> ChannelContent:
+    """See ``ChannelContent``. The message and the decision about an answer both ask here."""
     if asked.get("interrupt_type") != "guard" or not asked.get("tool_name"):
-        return asked.get("interrupt_content"), False
+        return ChannelContent(asked.get("interrupt_content"))
     args = asked.get("slack_tool_args") or mask_secrets(asked.get("tool_args") or {})
-    return format_arguments(args), any(_is_clipped(value) for value in args.values())
+    text, hidden = format_arguments(args), asked.get("hidden_args")
+    return ChannelContent(
+        text,
+        is_cut=any(_is_clipped(value) for value in args.values()),
+        hides=bool(hidden) or MASKED in text,
+        # A question from before this was recorded does not say what its mask hides.
+        hides_group=bool(hidden["has_group"]) if hidden else MASKED in text,
+        hidden_names=tuple(hidden["names"]) if hidden else (),
+    )
 
 
 def extract_content_preview(tool_name: str, tool_args: dict[str, Any]) -> dict[str, Any]:

@@ -1939,7 +1939,7 @@ def note_of(question: dict[str, Any]) -> str:
 
 _PAUSE_KEYS = (
     "slack_channel_id", "slack_bot_id", "operational_role_id",
-    "tool_name", "tool_args", "slack_tool_args", "tool_call_id", "args_digest", "error_category",
+    "tool_name", "tool_args", "slack_tool_args", "hidden_args", "tool_call_id", "args_digest", "error_category",
     "agent_name", "tool_display_name", "approval_metadata",
 )
 
@@ -2153,7 +2153,7 @@ async def _dispatch_approval(
             slack_bot_id=interrupt.get("slack_bot_id") or "",
             slack_channel_id=interrupt.get("slack_channel_id") or "",
             prompt=slack_prompt(interrupt, metadata),
-            content=slack_content(interrupt)[0],
+            content=slack_content(interrupt).text,
             no_approval=refusal.message if refusal else "",
         )
     except Exception as exc:

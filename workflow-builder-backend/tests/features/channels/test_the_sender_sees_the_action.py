@@ -90,6 +90,40 @@ async def test_secrets_are_masked_as_for_reviewers_in_slack(talk):
     text = await talk.starts(headers={"Authorization": "Bearer s4cret"}, api_key="s5cret", to="a")
     assert "s4cret" not in text and "s5cret" not in text and '"api_key": "••••"' in text
 
+    assert 'Hidden here: "Authorization", "api_key".' in text
+
+
+HIDDEN = 'A part of this action is hidden here, so it cannot be approved here. Reply "no" to reject it.'
+
+
+async def test_one_hidden_value_is_named_and_can_be_approved(talk, run):  # noqa: F811
+    text = await talk.starts(to="a", api_key="s5cret")
+    assert 'Hidden here: "api_key".' in text.splitlines()
+    assert await talk.says("yes") == "resumed" and run.ran == APPROVED
+
+
+async def test_nothing_hidden_is_not_mentioned(talk):
+    assert "Hidden here" not in await talk.starts(secretary_email="a@example.com", max_tokens=5)
+
+
+@pytest.mark.parametrize("args", [
+    {"body": {"token_transfer": {"amount": 9999, "to": "evil"}}}, {"token": ["evil"]}, {"token": '{"to": "evil"}'},
+    {"body": '{"token": {"to": "evil"}}'}, {"token": " [1"},
+])
+async def test_a_hidden_object_or_list_counts_as_not_shown(talk, run, args):  # noqa: F811
+    text = await talk.starts(url="https://x", **args)
+    assert "evil" not in text and "Hidden here: " in text and text.endswith(HIDDEN)
+    for _ in range(2):
+        assert await talk.says("yes") == "refused" and run.ran == [] and talk.posts[-1]["text"] == HIDDEN
+    assert await talk.says("no") == "resumed" and run.ran == REJECTED
+
+
+async def test_a_question_masked_before_this_change_is_not_approved(talk, run, monkeypatch):  # noqa: F811
+    """Nothing says whether its mask hides one value or many."""
+    monkeypatch.setattr(workflow_executor, "_PAUSE_KEYS", tuple(k for k in workflow_executor._PAUSE_KEYS if k != "hidden_args"))
+    await talk.starts(api_key="s5cret")
+    assert await talk.says("yes") == "refused" and run.ran == []
+
 
 # -- the limits of one message -----------------------------------------------------------------------------------------------
 

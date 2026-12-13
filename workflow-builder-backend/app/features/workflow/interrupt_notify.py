@@ -10,7 +10,7 @@ from app.dal import pending_interrupt_dal
 from app.features.channels import channel_replier, sender_question
 from app.features.workflow.pause_gate import WaitingPause, needs_reviewer
 from app.features.workflow.run_event_stream import was_thread_stopped
-from app.utils.errors import ActionNotShownError, NoQuestionError, ReviewerRequiredError, TooLongForChannelError
+from app.utils.errors import ActionNotShownError, NoQuestionError, ReviewerRequiredError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -125,8 +125,8 @@ def answer_to(record: dict[str, Any], answer: str) -> Callable[[list[WaitingPaus
         question = workflow_executor.describe_pause(pause.id, pause.value)
         if sender_question.is_action(question) and is_approval(answer):
             message = sender_question.render(record["channel_type"], question)
-            if not message.is_whole:
-                raise TooLongForChannelError()
+            if message.refusal:
+                raise message.refusal
             if record["interrupt_prompt"] != message.action:
                 raise ActionNotShownError(question)
         return pause
