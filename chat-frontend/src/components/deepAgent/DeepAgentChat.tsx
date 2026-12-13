@@ -68,8 +68,9 @@ export default function DeepAgentChat() {
   }, [messages, streamingContent]);
 
   useEffect(() => {
-    // The stream was lost, or the plan was left: the server may know more by now.
-    const wasLost = planStatus === 'left' || (!!runId && (planStatus === 'unknown' || planStatus === 'error'));
+    // The stream was lost, the plan was left or could not be loaded: the server may know more by now.
+    const isNotLoaded = planStatus === 'error' && messages.length === 0;
+    const wasLost = planStatus === 'left' || isNotLoaded || (!!runId && (planStatus === 'unknown' || planStatus === 'error'));
     if (conversationId && wasLost) void loadConversation(conversationId);
     // Only when the page is opened again.
     // eslint-disable-next-line react-hooks/exhaustive-deps

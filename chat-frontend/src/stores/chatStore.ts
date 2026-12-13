@@ -396,8 +396,8 @@ export const useChatStore = create<ChatStore>((set, get) => {
   const pickUp = async (run: PersistedRun) => {
     const { conversationId: convId, runId } = run;
     const isMine = sameSession();
-    /** Another page can have picked it up in the meantime, or the person has signed out. */
-    const isTaken = () => !isMine() || isBusy(convId);
+    /** Another page can have picked it up or shown its end in the meantime, or the person has signed out. */
+    const isTaken = () => !isMine() || isBusy(convId) || !getPersistedRuns().some((r) => r.runId === runId);
     if (isTaken()) return;
     let status: RunStatusResponse;
     try {

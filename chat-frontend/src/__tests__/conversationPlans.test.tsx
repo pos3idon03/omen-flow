@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, render, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import * as api from '../api/deepAgent';
 import type { DeepAgentConversation, DeepAgentSSEEvent } from '../api/deepAgent';
@@ -7,6 +7,7 @@ import DeepAgentChat from '../components/deepAgent/DeepAgentChat';
 import { useAuthStore } from '../stores/authStore';
 import { useChatStore } from '../stores/chatStore';
 import { useDeepAgentStore } from '../stores/deepAgentStore';
+import DeepAgentPage from '../pages/DeepAgentPage';
 import ThreadsPage from '../pages/ThreadsPage';
 
 vi.mock('../api/deepAgent', () => ({
@@ -180,6 +181,38 @@ describe('a plan that is on the screen', () => {
     await act(async () => useChatStore.setState({ conversations: [] }));
     await act(flush);
     expect(api.getDeepAgentConversation).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['threads', '/threads/:conversationId', <ThreadsPage />],
+    ['plan', '/deep-agent/:conversationId', <DeepAgentPage />],
+  ])('is loaded when it is opened again after that has failed: %s page', async (_name, path, page) => {
+    useAuthStore.setState({ user: { id: 'u', username: 'ana', platform_role: 'user' } as never });
+    useChatStore.setState({ hydrate: async () => {} });
+    const openIt = () => render(
+      <MemoryRouter initialEntries={[path.replace(':conversationId', 'A')]}>
+        <Routes><Route path={path} element={page} /></Routes>
+      </MemoryRouter>,
+    );
+    vi.mocked(api.getDeepAgentConversation).mockRejectedValueOnce(new Error('offline'));
+    const { unmount } = openIt();
+    await screen.findByText('Failed to load conversation');
+    await act(flush);
+    expect(api.getDeepAgentConversation).toHaveBeenCalledTimes(1);
+    unmount();
+
+    openIt();
+    await waitFor(() => expect(s().runId).toBe('run-A'));
+    expect(screen.queryByText('Failed to load conversation')).not.toBeInTheDocument();
+    expect(api.getDeepAgentConversation).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the messages of a plan that could not be made when it is opened again', async () => {
+    onA({ planStatus: 'error', error: 'No model', messages: [{ id: 'm', role: 'user', content: 'Plan it', timestamp: '' }] });
+    render(<MemoryRouter><DeepAgentChat /></MemoryRouter>);
+    await act(flush);
+    expect(api.getDeepAgentConversation).not.toHaveBeenCalled();
+    expect(screen.getByText('No model')).toBeInTheDocument();
   });
 
   it('leaves the question of a step to the server, which saves it', async () => {

@@ -9,11 +9,8 @@ export default function DeepAgentPage() {
 
   useEffect(() => {
     if (!conversationId) return;
-    const { conversationId: storeConvId, planStatus } = useDeepAgentStore.getState();
-    const alreadyActive = storeConvId === conversationId && planStatus !== 'idle';
-    if (!alreadyActive) {
-      loadConversation(conversationId);
-    }
+    // The chat itself loads a plan again that is here already but was lost.
+    if (useDeepAgentStore.getState().conversationId !== conversationId) loadConversation(conversationId);
   }, [conversationId, loadConversation]);
 
   return (

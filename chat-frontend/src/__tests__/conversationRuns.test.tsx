@@ -112,6 +112,19 @@ describe('two runs at work, and another page is opened', () => {
     expect(streams.filter((x) => !x.controller.signal.aborted)).toHaveLength(1);
   });
 
+  it.each([['open', true], ['not loaded', false]])('shows a run that has ended once when two pages ask at the same time: %s', async (_what, isOpen) => {
+    await openPage(CONVERSATION);
+    await s().sendMessage('Write it');
+    const last_event = { type: 'done', response: 'The memo.' };
+    vi.mocked(getRunStatus).mockResolvedValue({ run_id: 'run-1', status: 'done', last_event: last_event as never });
+    if (isOpen) await openPage(CONVERSATION);
+    else emptyPage();
+    await Promise.all([s().hydrate(), s().hydrate()]);
+    if (!isOpen) await s().switchConversation('c1');
+    expect(contents('c1')).toEqual(['user: Write it', 'assistant: The memo.']);
+    expect(saved('c1')).toEqual(['exchange: The memo.']);
+  });
+
   it('shows the run on the screen as running, also when another one begins behind it', async () => {
     const uploading = later<{ attachment: never }>();
     vi.mocked(uploadAttachment).mockReturnValue(uploading.promise as never);
