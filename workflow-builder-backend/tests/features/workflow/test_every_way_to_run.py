@@ -531,6 +531,7 @@ FROM_THE_START = {
     "stop as it tells its question": at_the_call(
         run_event_stream, "publish_event", "elsewhere", ("ask", REVIEWER), only="interrupt", go_on=True,
     ),
+    "shutdown before its first step": at_the_call(workflow_executor, "_keep_documents", "shutdown"),
     "stop while it waits": stopped_while_it_waits, "stop before it began": stopped_before_it_began,
 }
 
@@ -749,8 +750,8 @@ async def test_the_time_limit(story, way, monkeypatch):
         )
     elif way == "scheduled":
         result = await worker.run_scheduled_workflow({"job_try": 1, "job_id": "j-1"}, "wf-1", "go", "s-1")
-        story.told.append(f"records {[r['event_type'] for r in story.db.rows('logger_activity')]}")
         assert result["status"] == "error" and "too long" in result["detail"]
+        assert [r["event_type"] for r in story.db.rows("logger_activity")] == ["workflow_started", "workflow_error"]
         return
     else:
         result = await story._approve()

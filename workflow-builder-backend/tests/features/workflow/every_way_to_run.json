@@ -1696,6 +1696,40 @@
   "notes 0",
   "stores ['processing', 'processing'] documents ['doc-1']"
  ],
+ "shutdown before its first step, execute": [
+  "raised \"CancelledError\"",
+  "log workflow_started of chat {}",
+  "begun [] acted []",
+  "questions 0 next []",
+  "notes 0",
+  "stores ['processing', 'processing'] documents ['doc-1']"
+ ],
+ "shutdown before its first step, queue": [
+  "raised \"CancelledError\"",
+  "run:r1 {\"type\": \"thread_id\", \"thread_id\": \"t-1\"}",
+  "log workflow_started of chat {}",
+  "begun [] acted []",
+  "questions 0 next []",
+  "notes 0",
+  "stores ['processing', 'processing'] documents ['doc-1']"
+ ],
+ "shutdown before its first step, scheduled": [
+  "raised \"CancelledError\"",
+  "log workflow_started of chat {}",
+  "begun [] acted []",
+  "questions 0 next []",
+  "notes 0",
+  "stores ['processing', 'processing'] documents ['doc-1']"
+ ],
+ "shutdown before its first step, trigger": [
+  "raised \"CancelledError\"",
+  "log trigger_started of trigger {}",
+  "log workflow_error of trigger {\"finished_at\": \"<time>\"}",
+  "begun [] acted []",
+  "questions 0 next []",
+  "notes 0",
+  "stores ['processing', 'processing'] documents ['doc-1']"
+ ],
  "shutdown while it asks, execute": [
   "raised \"CancelledError\"",
   "log workflow_started of chat {}",
