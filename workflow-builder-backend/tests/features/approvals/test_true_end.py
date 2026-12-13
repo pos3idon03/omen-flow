@@ -12,7 +12,7 @@ from app.features.approvals import approval_manager, unasked_questions
 from app.features.observability import activity_manager
 from app.features.queue import worker
 from app.features.scheduler import scheduler_loop
-from app.features.workflow import checkpoint_pool, pause_gate, run_event_stream, workflow_executor
+from app.features.workflow import checkpoint_pool, pause_gate, reviewer_questions, run_event_stream, workflow_executor
 from app.utils.errors import ThreadBusyError, WorkflowCompilationError
 from tests.features.approvals.agent_kit import asks, call
 from tests.features.approvals.test_nobody_asked import down, first_pass, not_asked, statuses  # noqa: F401
@@ -142,7 +142,7 @@ async def test_a_shutdown_is_not_recorded_as_a_stop(run, rows, fake_db, fake_red
     task = asyncio.create_task(job())
     await reached(gate)
     with monkeypatch.context() as patch:
-        patch.setattr(workflow_executor, "_ensure_reviewer_asked", down)
+        patch.setattr(reviewer_questions, "ensure_reviewer_asked", down)
         patch.setattr(approval_manager, "create_approval", down)
         await shut_down(task)
         await job(job_try=2)

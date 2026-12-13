@@ -5,7 +5,14 @@ import pytest
 from app.dal import pending_interrupt_dal
 from app.features.channels import channel_replier
 from app.features.channels.channel_replier import extract_sender_key
-from app.features.workflow import channel_liaison_flow, interrupt_notify, routing_agent, run_origin, workflow_executor
+from app.features.workflow import (
+    channel_liaison_flow,
+    interrupt_notify,
+    reviewer_questions,
+    routing_agent,
+    run_origin,
+    workflow_executor,
+)
 from app.utils.errors import ReviewerRequiredError
 from tests.features.approvals import conftest as approvals
 from tests.features.approvals.conftest import rows, run, work  # noqa: F401
@@ -121,7 +128,7 @@ async def test_a_hidden_object_or_list_counts_as_not_shown(talk, run, args):  # 
 
 async def test_a_question_masked_before_this_change_is_not_approved(talk, run, monkeypatch):  # noqa: F811
     """Nothing says whether its mask hides one value or many."""
-    monkeypatch.setattr(workflow_executor, "_PAUSE_KEYS", tuple(k for k in workflow_executor._PAUSE_KEYS if k != "hidden_args"))
+    monkeypatch.setattr(reviewer_questions, "_PAUSE_KEYS", tuple(k for k in reviewer_questions._PAUSE_KEYS if k != "hidden_args"))
     await talk.starts(api_key="s5cret")
     assert await talk.says("yes") == "refused" and run.ran == []
 
@@ -231,12 +238,12 @@ async def test_the_warning_comes_first(talk, run, fake_db):  # noqa: F811
     await interrupt_notify.show_action(
         talk.channel, talk.kind, record, {**question, "may_be_partly_done": True}, talk.payload,
     )
-    assert shown(talk.posts[-1]).startswith(workflow_executor.PARTLY_DONE_WARNING)
+    assert shown(talk.posts[-1]).startswith(reviewer_questions.PARTLY_DONE_WARNING)
     assert await talk.says("yes") == "resumed" and run.ran == APPROVED
 
 
 async def _question(run, thread_id: str) -> dict:  # noqa: F811
-    return await workflow_executor._check_interrupt(run.compiled, {"configurable": {"thread_id": thread_id}})
+    return await reviewer_questions.check_interrupt(run.compiled, {"configurable": {"thread_id": thread_id}})
 
 
 async def test_a_guard_for_a_reviewer_stays_with_the_reviewer(talk, run, rows, monkeypatch):  # noqa: F811
@@ -267,9 +274,9 @@ async def test_only_a_whole_action_counts_as_shown(talk, run, fake_db):  # noqa:
 
 async def test_the_warning_counts_for_the_answer_too(talk, run, monkeypatch):  # noqa: F811
     """With it the action does not fit, so it was not shown whole."""
-    describe = workflow_executor.describe_pause
-    monkeypatch.setattr(workflow_executor, "describe_pause", lambda *a: {**describe(*a), "may_be_partly_done": True})
-    monkeypatch.setattr(workflow_executor, "PARTLY_DONE_WARNING", "w" * 3900)
+    describe = reviewer_questions.describe_pause
+    monkeypatch.setattr(reviewer_questions, "describe_pause", lambda *a: {**describe(*a), "may_be_partly_done": True})
+    monkeypatch.setattr(reviewer_questions, "PARTLY_DONE_WARNING", "w" * 3900)
     text = await talk.starts(to="a")
     assert text.endswith(TOO_LONG)
     assert await talk.says("yes") == "refused" and talk.posts[-1]["text"] == TOO_LONG and run.ran == []

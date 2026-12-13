@@ -8,7 +8,7 @@ import pytest
 from app.features.approvals import approval_manager
 from app.features.queue import worker
 from app.features.scheduler import scheduler_loop
-from app.features.workflow import workflow_executor
+from app.features.workflow import reviewer_questions, workflow_executor
 from tests.features.approvals.test_stop_and_shutdown import Gate, ended, reached, shut_down, slow
 
 SEND = ("send_mail", {"to": "a@example.com"})
@@ -137,7 +137,7 @@ async def test_a_shutdown_as_it_asks_keeps_the_question(run, scheduled, rows, mo
 
 async def test_a_shutdown_during_the_step_that_asked_keeps_the_question(run, scheduled, rows, monkeypatch):
     """The question is in the checkpoint, and the graph has not told its caller yet."""
-    run.plan, gate = [SEND], slow(monkeypatch, workflow_executor, "_check_interrupt")
+    run.plan, gate = [SEND], slow(monkeypatch, reviewer_questions, "check_interrupt")
     attempt = await scheduled.due()
     task = attempt()
     await reached(gate)

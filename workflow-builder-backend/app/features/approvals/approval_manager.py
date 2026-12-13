@@ -375,11 +375,11 @@ async def _refused(approval: dict[str, Any]) -> WorkflowBuilderError:
 
 async def _ask_if_nobody_is(approval: dict[str, Any], pause: str | None) -> None:
     """Ask the reviewer again when no approval of the pause is open any more."""
-    from app.features.workflow import workflow_executor
+    from app.features.workflow import reviewer_questions
 
     rows = await approval_dal.list_for_thread(approval["workflow_id"], approval["thread_id"])
     if not any(_pause_of(row) == pause and approval_resume.is_open(row) for row in rows):
-        await workflow_executor.repair_question(approval["thread_id"])
+        await reviewer_questions.repair_question(approval["thread_id"])
 
 
 async def resolve_in_app(

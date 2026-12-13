@@ -11,7 +11,7 @@ from app.dal import approval_dal
 from app.features.agents import deep_agent_orchestrator
 from app.features.approvals import approval_manager, approval_resume
 from app.features.scheduler import scheduler_loop
-from app.features.workflow import pause_gate, thread_lock, workflow_executor
+from app.features.workflow import pause_gate, reviewer_questions, thread_lock
 from app.features.workflow.run_event_stream import TERMINAL_EVENT_TYPES, publish_event
 from app.graph.state import WorkflowState
 from app.utils.errors import ApprovalOutOfDateError
@@ -208,7 +208,7 @@ async def test_one_of_two_parallel_questions_closes(run, rows, work, screen, fak
     run.compiled = builder.compile(checkpointer=MemorySaver())
     await run.start()
     pauses = {pause.value["node"]: pause for pause in await pause_gate.open_pauses("t-1")}
-    asked = {name: workflow_executor.describe_pause(pause.id, pause.value) for name, pause in pauses.items()}
+    asked = {name: reviewer_questions.describe_pause(pause.id, pause.value) for name, pause in pauses.items()}
     [first] = rows()
     fake_db.tables["approvals"] = [
         {**first, "id": str(uuid.uuid4()), "interrupt_data": asked[name]} for name in ("one", "two")

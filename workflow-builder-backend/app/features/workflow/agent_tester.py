@@ -25,7 +25,7 @@ from app.features.tracing.tracing_projects import (
 )
 from app.features.auth import ownership
 from app.features.observability import activity_manager
-from app.features.workflow import pause_gate, run_origin, stop, thread_lock
+from app.features.workflow import pause_gate, reviewer_questions, run_origin, stop, thread_lock
 from app.features.workflow.agent_text import NO_RESPONSE, reply_in
 from app.features.workflow.checkpoint_pool import get_async_postgres_saver
 from app.features.workflow.human_message import build_human_message
@@ -37,12 +37,10 @@ from app.features.workflow.run_event_stream import (
     was_stopped,
 )
 from app.features.workflow.workflow_executor import (
-    _ask,
     _hold,
     _iter_with_heartbeat,
     _KEEPALIVE_SENTINEL,
     _is_expected_interrupt_error,
-    _question_left,
     _refusals_as_events,
     _typed_turn,
     _until_stopped,
@@ -318,7 +316,7 @@ async def _agent_events(
 
     question = None
     if getattr(compiled, "checkpointer", None) is not None:
-        question = await held.finish(lambda: _ask(
+        question = await held.finish(lambda: reviewer_questions.ask(
             compiled, run_config, thread_id, agent_id,
             requested_by=requester_user_id, workflow_name=agent_name, user_message=user_message,
             target_type="agent",
@@ -897,7 +895,7 @@ async def _resume_agent_to_stream(
                     last = event
                     await publish_event(run_id, event)
     except asyncio.CancelledError:
-        question = await held.finish(lambda: _question_left(compiled, run_config, thread_id))
+        question = await held.finish(lambda: reviewer_questions.question_left(compiled, run_config, thread_id))
         if question and last.get("type") not in ("interrupt", "done") and not await was_stopped(run_id):
             await held.release()
             for event in _question_events(question, agent_id, thread_id):

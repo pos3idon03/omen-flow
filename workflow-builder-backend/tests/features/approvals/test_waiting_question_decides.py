@@ -12,7 +12,7 @@ from langgraph.types import interrupt
 
 from app.features.evaluation.task_judge import TaskValidationResult
 from app.features.tools import tool_manager
-from app.features.workflow import agent_tester, pause_gate, workflow_executor
+from app.features.workflow import agent_tester, pause_gate, reviewer_questions, workflow_executor
 from app.graph.nodes.agent_node import factory, llm_setup, reviewed_calls, tool_execution, validation
 from app.graph.state import WorkflowState
 from app.utils.errors import ApprovalOutOfDateError, ReviewerRequiredError
@@ -443,7 +443,7 @@ async def test_a_question_answered_meanwhile_is_not_called_closed(deep, team, an
     async def answered_meanwhile(thread_id):
         await answer()
 
-    monkeypatch.setattr(workflow_executor, "repair_question", answered_meanwhile)
+    monkeypatch.setattr(reviewer_questions, "repair_question", answered_meanwhile)
     with pytest.raises(ReviewerRequiredError):  # and not "It was not run"
         await pause_gate.ensure_typed_allowed("t-1")
     assert team.ran == [SEND]

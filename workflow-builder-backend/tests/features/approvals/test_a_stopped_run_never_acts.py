@@ -11,7 +11,7 @@ import pytest
 from app.features.approvals import approval_resume
 from app.features.queue import worker
 from app.features.scheduler import scheduler_loop
-from app.features.workflow import pause_gate, run_event_stream, thread_lock, workflow_executor
+from app.features.workflow import pause_gate, reviewer_questions, run_event_stream, thread_lock, workflow_executor
 from app.features.workflow.run_event_stream import request_cancellation
 from app.utils.errors import ApprovalOutOfDateError
 from tests.features.approvals.agent_kit import asks, call
@@ -420,7 +420,7 @@ async def test_a_stopped_scheduled_run_says_so(run, scheduled, client):  # noqa:
 
 async def test_no_message_goes_to_the_reviewer_of_a_run_that_was_just_stopped(run, rows, slack_api, monkeypatch):
     run.plan = [SEND]
-    gate = slow(monkeypatch, workflow_executor, "_check_interrupt")
+    gate = slow(monkeypatch, reviewer_questions, "check_interrupt")
     task = asyncio.create_task(job())
     await reached(gate)
     await request_cancellation("r1")
@@ -463,7 +463,7 @@ async def _typed(run, rows, work, monkeypatch):
         run.plan = [SEND, DELETE]
         await job()
         await typed("resume")
-    await workflow_executor.repair_question("t-1")
+    await reviewer_questions.repair_question("t-1")
     return "r2", "t-1"
 
 

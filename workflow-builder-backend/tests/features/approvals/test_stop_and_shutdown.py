@@ -14,7 +14,7 @@ from app.features.agents import deep_agent_orchestrator
 from app.features.approvals import approval_manager, approval_resume
 from app.features.observability import activity_manager
 from app.features.queue import worker
-from app.features.workflow import agent_tester, run_event_stream, thread_lock, workflow_executor
+from app.features.workflow import agent_tester, reviewer_questions, run_event_stream, thread_lock, workflow_executor
 from app.features.workflow.run_event_stream import request_cancellation
 from app.graph.state import WorkflowState
 from app.utils.errors import ApprovalOutOfDateError, ReviewerRequiredError
@@ -424,7 +424,7 @@ def test_our_limits_end_a_job_before_arq_does():
 
 # -- between the question and its approval -------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("where,name", [(workflow_executor, "_check_interrupt"), (approval_manager, "create_approval")])
+@pytest.mark.parametrize("where,name", [(reviewer_questions, "check_interrupt"), (approval_manager, "create_approval")])
 @pytest.mark.parametrize("send", [type_stream, type_execute, type_job])
 async def test_a_run_cut_off_while_it_asks_still_gets_its_approval(run, rows, fake_redis, slack_api, monkeypatch, where, name, send):
     run.plan, gate = [SEND], slow(monkeypatch, where, name)
@@ -582,7 +582,7 @@ async def test_a_stopped_answer_is_not_used_by_a_retry(run, rows, work, slack, s
     gate = slow(monkeypatch, approval_resume, "mark_started")
     task = asyncio.create_task(work())
     await reached(gate)
-    asking = slow(monkeypatch, workflow_executor, "ask_reviewer_again") if cut == "before" else None
+    asking = slow(monkeypatch, reviewer_questions, "ask_reviewer_again") if cut == "before" else None
     await request_cancellation(approval_resume.run_id_of(rows()[0]))
     if asking:
         await reached(asking)
@@ -882,7 +882,7 @@ async def test_a_late_answer_asks_nobody_while_another_is_on_its_way(run, rows, 
     async def repair(thread_id):
         repaired.append(thread_id)
 
-    monkeypatch.setattr(workflow_executor, "repair_question", repair)
+    monkeypatch.setattr(reviewer_questions, "repair_question", repair)
     await approval_manager.resolve_approval(rows()[0]["id"], "rejected", None)
     with pytest.raises(ApprovalOutOfDateError):
         await approval_manager.resolve_approval(second, "approved", None)

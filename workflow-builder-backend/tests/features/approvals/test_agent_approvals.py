@@ -9,7 +9,7 @@ import pytest
 from app.features.approvals import approval_resume
 from app.features.auth.context import AuthContext
 from app.features.queue import worker
-from app.features.workflow import agent_tester, workflow_executor
+from app.features.workflow import agent_tester, reviewer_questions, workflow_executor
 from tests.features.approvals.agent_kit import asks, call
 from tests.features.approvals.test_stop_and_shutdown import Gate, reached, shut_down
 
@@ -134,7 +134,7 @@ async def test_an_agent_that_is_gone_is_never_asked_about_again(
     assert [r["status"] for r in rows()] == ["superseded"] and team.ran == []
     assert fake_redis.events(row["id"].replace("-", ""))[-1] == {"type": "error", "message": OUT_OF_DATE, "code": "no_question_waiting"}
     assert OUT_OF_DATE in slack.sent[-1].text
-    await workflow_executor.ask_reviewer_again(row["id"])
+    await reviewer_questions.ask_reviewer_again(row["id"])
     assert len(rows()) == 1
     assert await approval_resume.requeue_lost_resumes() == 0
 
@@ -271,7 +271,7 @@ async def test_a_client_that_leaves_while_the_agent_asks_loses_nothing(chat, tea
     async def leave(*args, **kwargs):
         raise asyncio.CancelledError
 
-    monkeypatch.setattr(agent_tester, "_ask", leave)
+    monkeypatch.setattr(reviewer_questions, "ask", leave)
     with pytest.raises(asyncio.CancelledError):
         async for _ in stream:
             pass
@@ -316,7 +316,7 @@ async def test_a_deleted_workflow_is_never_asked_about_again(run, rows, work, fa
     assert (await work())[0]["status"] == "out_of_date"
     assert [r["status"] for r in rows()] == ["superseded"] and run.ran == []
     assert rows()[0]["metadata"]["target_type"] == "workflow"
-    await workflow_executor.repair_question("t-1")
+    await reviewer_questions.repair_question("t-1")
     assert len(rows()) == 1, "nobody is asked about a workflow that is gone"
 
 

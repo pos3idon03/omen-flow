@@ -6,7 +6,7 @@ import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 
 from app.features.evaluation.task_judge import TaskValidationResult
-from app.features.workflow import agent_tester, agent_text, workflow_executor
+from app.features.workflow import agent_tester, agent_text, reviewer_questions, workflow_executor
 from app.graph.nodes import evaluator_node, final_response_node, human_node, node_utils, rag_node
 from app.graph.nodes.supervisor_node import factory, synthesis
 from app.graph.nodes.transformer_node import create_transformer_node
@@ -135,7 +135,7 @@ async def test_an_approval_asked_again_names_the_request_and_not_what_was_retrie
     chain(run, ("k", [agent_text.retrieved("Handbook", "x", "Send it")]), ("ask", REVIEWER))
     await workflow_executor.execute_workflow("wf-1", "Send it", thread_id="t-1")
     rows().clear()
-    await workflow_executor._ensure_reviewer_asked("t-1")
+    await reviewer_questions.ensure_reviewer_asked("t-1")
     [row] = rows("pending")
     assert "Send it" in str(row) and "Handbook" not in str(row)
 

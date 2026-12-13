@@ -8,23 +8,22 @@ from contextlib import aclosing, asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any, AsyncIterator, Coroutine
 
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage
 from langgraph.errors import GraphRecursionError, UnknownInterruptError
 from langgraph.types import Overwrite
 
-from app.dal import agent_dal, approval_dal, llm_dal, logger_activity_dal, workflow_dal
+from app.dal import llm_dal
 from app.features.observability import activity_manager
 from app.features.observability.activity_manager import STEP_LIMIT
 from app.features.tracing.tracing_integration import flush_traces
 from app.features.tracing.tracing_projects import get_workflow_project_name, project_scope
-from app.features.workflow import pause_gate, run_origin, thread_lock
+from app.features.workflow import pause_gate, reviewer_questions, run_origin, thread_lock
 from app.features.workflow.agent_text import (
     AT_LIMIT,
     NO_RESPONSE,
     NOTHING_TO_SHOW,
     REQUEST,
     WRITTEN,
-    last_request,
     not_carried_out,
     plain,
     reply_in,
@@ -36,23 +35,18 @@ from app.features.workflow.run_event_stream import (
     is_cancellation_requested,
     queued_on,
     was_stopped,
-    was_thread_stopped,
 )
 from app.features.workflow.soul_rag import retrieve_soul_context
 from app.features.workflow.workflow_compiler import compile_workflow
 from app.graph.nodes.agent_node.documents import cleanup_document_resources
 from app.graph.nodes.node_utils import open_tasks
 from app.utils.errors import (
-    AgentNotLoadedError,
     ApprovalOutOfDateError,
     ApprovedToolGoneError,
     ConversationRefusedError,
     NoQuestionError,
     QuestionStoppedError,
-    QuestionUnknownError,
-    RunLockUnavailableError,
     RunStoppedError,
-    ThreadBusyError,
     WorkflowExecutionError,
     code_of,
     text_for_people,
@@ -286,7 +280,7 @@ async def _hold(thread_id: str, run_id: str | None = None) -> AsyncIterator[thre
 
     run_id = run_id or uuid.uuid4().hex  # so that a stop of the thread finds every run
     async with thread_lock.hold(
-        thread_id, settle=lambda: _ensure_reviewer_asked(thread_id), run_id=run_id,
+        thread_id, settle=lambda: reviewer_questions.ensure_reviewer_asked(thread_id), run_id=run_id,
     ) as held:
         held.at_end = end
         try:
@@ -438,7 +432,7 @@ async def _execute_workflow(
 
     async def end() -> None:
         if interrupt:
-            await _dispatch_approval(
+            await reviewer_questions.dispatch_approval(
                 interrupt,
                 thread_id,
                 workflow_id,
@@ -450,7 +444,7 @@ async def _execute_workflow(
         await record_end(bool(interrupt))
 
     async def end_cut_off() -> None:
-        if await _question_left(compiled, config, thread_id):
+        if await reviewer_questions.question_left(compiled, config, thread_id):
             await record_end(True)
 
     try:
@@ -1022,7 +1016,7 @@ async def execute_from_trigger(
         if interrupt:
             result.update(interrupt)
             result["workflow_name"] = manifest.get("name", "")
-            await thread_lock.current(thread_id).finish(lambda: _dispatch_approval(
+            await thread_lock.current(thread_id).finish(lambda: reviewer_questions.dispatch_approval(
                 interrupt,
                 thread_id,
                 workflow_id,
@@ -1140,7 +1134,7 @@ async def _resume_workflow(
     if interrupt:
         result.update(interrupt)
         result["workflow_name"] = manifest.get("name", "")
-        await thread_lock.current(thread_id).finish(lambda: _dispatch_approval(
+        await thread_lock.current(thread_id).finish(lambda: reviewer_questions.dispatch_approval(
             interrupt,
             thread_id,
             workflow_id,
@@ -1320,7 +1314,7 @@ async def _stream_graph(
     async def finish() -> AsyncIterator[str]:
         """Ask, or give the response: the end of a run that did not fail."""
         nonlocal eval_dispatched
-        interrupt = await held.finish(lambda: _ask(
+        interrupt = await held.finish(lambda: reviewer_questions.ask(
             compiled, config, thread_id, workflow_id,
             requested_by=requester_user_id, workflow_name=wf_meta_name, user_message=user_message,
         ))
@@ -1470,7 +1464,7 @@ async def _stream_graph(
         raise
     except Exception as exc:
         action_note, may_repeat = await stop.end_failed_step(thread_id)
-        if may_repeat and _has_checkpointer(compiled):
+        if may_repeat and reviewer_questions.has_checkpointer(compiled):
             logger.warning(
                 "Stream error for thread %s, attempting auto-resume from checkpoint: %s",
                 thread_id, exc,
@@ -1597,7 +1591,7 @@ _CUT_OFF = {
 
 async def _left_open(compiled: Any, config: dict[str, Any], node_outputs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The last output of a run that is over with open steps in its plan: which. Nothing when there are none."""
-    if not _has_checkpointer(compiled):
+    if not reviewer_questions.has_checkpointer(compiled):
         return []
     try:
         state = await compiled.aget_state(config)
@@ -1656,11 +1650,11 @@ async def _run_graph(
     except Exception as e:
         if _is_expected_interrupt_error(e):
             logger.info("Graph emitted interrupt while executing")
-            interrupt = await _check_interrupt(compiled, config)
+            interrupt = await reviewer_questions.check_interrupt(compiled, config)
             return node_outputs, steps, interrupt
 
         note, may_repeat = await stop.end_failed_step(held.thread_id)
-        if may_repeat and _has_checkpointer(compiled):
+        if may_repeat and reviewer_questions.has_checkpointer(compiled):
             logger.warning(
                 "Graph execution error after %d steps, attempting auto-resume from checkpoint: %s",
                 steps, type(e).__name__,
@@ -1685,15 +1679,10 @@ async def _run_graph(
             logger.error("Graph execution error: %s", type(e).__name__)
             raise WorkflowExecutionError(_with_note(text_for_people(e), note))
 
-    interrupt = await _check_interrupt(compiled, config)
+    interrupt = await reviewer_questions.check_interrupt(compiled, config)
     if not interrupt:
         node_outputs.extend(await _left_open(compiled, config, node_outputs))
     return node_outputs, steps, interrupt
-
-
-def _has_checkpointer(compiled: Any) -> bool:
-    """Return True if the compiled graph has an active checkpointer."""
-    return getattr(compiled, "checkpointer", None) is not None
 
 
 async def _auto_resume_from_checkpoint(
@@ -1718,266 +1707,6 @@ async def _auto_resume_from_checkpoint(
                     node_outputs.append(_node_output(node_name, node_data))
     logger.info("Auto-resume completed successfully after %d additional steps", steps)
     return node_outputs, steps
-
-
-PARTLY_DONE_WARNING = (
-    "This action was interrupted and may already be partly done. Please check before approving."
-)
-
-
-def note_of(question: dict[str, Any]) -> str:
-    """What must be read before an answer to a question that is asked again. Empty for most."""
-    if question.get("may_be_partly_done"):
-        return PARTLY_DONE_WARNING
-    return AgentNotLoadedError().message if question.get("agent_not_loaded") else ""
-
-
-_PAUSE_KEYS = (
-    "slack_channel_id", "slack_bot_id", "operational_role_id",
-    "tool_name", "tool_args", "slack_tool_args", "hidden_args", "tool_call_id", "args_digest", "error_category",
-    "agent_name", "tool_display_name", "approval_metadata",
-)
-
-
-def describe_pause(pause_id: str, value: Any) -> dict[str, Any]:
-    """A pause as the app, the approval and the caller of the run read it."""
-    if not isinstance(value, dict):
-        return {
-            "interrupted": True,
-            "interrupt_id": pause_id,
-            "interrupt_prompt": str(value),
-            "interrupt_node": "",
-        }
-    result = {
-        "interrupted": True,
-        "interrupt_id": pause_id,
-        "interrupt_prompt": value.get("prompt", ""),
-        "interrupt_node": value.get("node", ""),
-        "interrupt_type": value.get("type", "input"),
-    }
-    if "content" in value:
-        result["interrupt_content"] = value["content"]
-    result["notification_channel"] = pause_gate.channel_of(value)
-    result.update({key: value[key] for key in _PAUSE_KEYS if value.get(key)})
-    return result
-
-
-async def _check_interrupt(compiled: Any, config: dict[str, Any]) -> dict[str, Any] | None:
-    """The question the graph waits with after streaming. None when it certainly asks nothing.
-
-    Raises ``QuestionUnknownError`` when its state cannot be read: a run that may
-    wait for an answer must not be taken for finished.
-    """
-    if not _has_checkpointer(compiled):
-        logger.error(
-            "Interrupt check failed: no checkpointer. Human nodes (Approver, Clarifier) "
-            "require CHECKPOINT_DB_URI to be set so the workflow can pause and resume. "
-            "Set CHECKPOINT_DB_URI to a Postgres connection string in your environment."
-        )
-        return None
-    try:
-        state = await compiled.aget_state(config)
-    except Exception as exc:
-        logger.error("Failed to check interrupt state: error=%s", type(exc).__name__)
-        raise QuestionUnknownError() from exc
-    for task in state.tasks:
-        if task.interrupts:
-            return describe_pause(task.interrupts[0].id, task.interrupts[0].value)
-    return None  # finished, or stopped, for example at its step limit, and asks nothing
-
-
-async def _ask(
-    compiled: Any, config: dict[str, Any], thread_id: str, workflow_id: str,
-    *, requested_by: str | None, workflow_name: str, user_message: str, target_type: str = "workflow",
-) -> dict[str, Any] | None:
-    """The question a run ended with, with its approval stored. None when it asks nothing.
-
-    ``resume_run_id`` is the run on whose stream it goes on after the answer.
-    """
-    interrupt = await _check_interrupt(compiled, config)
-    if not interrupt:
-        return None
-    approval = await _dispatch_approval(
-        interrupt, thread_id, workflow_id,
-        requested_by=requested_by, workflow_name=workflow_name, user_message=user_message,
-        target_type=target_type,
-    )
-    return _as_asked(interrupt, approval)
-
-
-def _as_asked(interrupt: dict[str, Any], approval: dict[str, Any] | None) -> dict[str, Any]:
-    """The question as the app gets it in an event, with what only its ``approval`` knows."""
-    from app.features.approvals import approval_resume
-
-    if not approval:
-        return interrupt
-    event = {**interrupt, "resume_run_id": approval_resume.run_id_of(approval)}
-    if note := (approval.get("metadata") or {}).get("note"):
-        event["approval_metadata"] = {**(interrupt.get("approval_metadata") or {}), "note": note}
-    return event
-
-
-async def _question_left(
-    compiled: Any, config: dict[str, Any], thread_id: str,
-) -> dict[str, Any] | None:
-    """The question a run that was cut off had already asked, with its approval stored.
-
-    Never raises: the run must still end as cancelled. ``_ensure_reviewer_asked``
-    is tried again when the thread is next used.
-    """
-    try:
-        await _ensure_reviewer_asked(thread_id)
-        interrupt = await _check_interrupt(compiled, config)
-        pause = await pause_gate.find_waiting_pause(thread_id, interrupt) if interrupt else None
-        if not pause or pause.answered:
-            return None
-        rows = await approval_dal.list_on_thread(thread_id) if pause_gate.needs_reviewer(pause) else []
-    except Exception as exc:
-        logger.error("Question not checked: thread=%s error=%s", thread_id, type(exc).__name__)
-        return None
-    approval = next(
-        (r for r in rows if r["status"] == "pending" and pause_gate.shows(r.get("interrupt_data") or {}, pause)), None,
-    )
-    return _as_asked(interrupt, approval)
-
-
-async def _dispatch_approval(
-    interrupt: dict[str, Any],
-    thread_id: str,
-    workflow_id: str,
-    *,
-    requested_by: str | None,
-    workflow_name: str,
-    user_message: str,
-    user_attachments: list[dict[str, Any]] | None = None,
-    target_type: str = "workflow",
-) -> dict[str, Any] | None:
-    """Record a pause that needs an approval, then ask in Slack if the node says so.
-
-    ``workflow_id`` is the id of the ``target_type``, "workflow" or "agent".
-
-    The approval always waits in the app, so a Slack message that cannot be
-    sent loses nothing. Questions for the sender ("chat") are not approvals.
-    With ``may_be_partly_done`` or ``agent_not_loaded`` in ``interrupt`` both
-    begin with a text that says so, which is ``note`` in the metadata too.
-    ``RunStoppedError`` when the user stopped the run.
-    """
-    from app.features.agents import waiting_steps
-    from app.features.approvals import approval_manager
-    from app.features.approvals.approval_formatter import (
-        TOOL_FAILURE,
-        format_failure_metadata,
-        format_guard_description,
-        slack_content,
-    )
-    from app.features.channels.slack_approval import (
-        fits_in_section,
-        send_approval_message,
-        slack_prompt,
-        why_not_approved,
-    )
-
-    channel = pause_gate.channel_of(interrupt)
-    if channel not in pause_gate.REVIEWER_CHANNELS:
-        return None
-    if not interrupt.get("interrupt_id"):
-        # The run stopped early without asking anything: there is nothing to approve.
-        logger.warning("No approval for a run that asks nothing: thread=%s", thread_id)
-        return None
-    if await was_thread_stopped(thread_id):
-        raise RunStoppedError()  # nobody is asked; the question ends as the thread is released
-
-    node_name = interrupt.get("interrupt_node", "")
-    if not requested_by:
-        logger.warning(
-            "Creating approval without requester: workflow=%s thread=%s node=%s",
-            workflow_id, thread_id, node_name,
-        )
-
-    metadata = {**(interrupt.get("approval_metadata") or {}), "target_type": target_type}
-    if interrupt.get("interrupt_type") == TOOL_FAILURE:
-        metadata |= format_failure_metadata(interrupt)
-    if note := note_of(interrupt):
-        metadata["note"] = note
-
-    # What the reviewer decides on. Whatever Slack has no room for must be in the app.
-    prompt = interrupt.get("interrupt_prompt", "")
-    content = interrupt.get("interrupt_content")
-    description = content or prompt
-    if content and not fits_in_section(slack_prompt(interrupt, metadata)):
-        description = f"{prompt}\n\n{content}"
-    if interrupt.get("interrupt_type") == "guard" and interrupt.get("tool_name"):
-        description = format_guard_description(interrupt["tool_name"], interrupt.get("tool_args") or {})
-    if note:
-        description = f"{note}\n\n{description}"
-
-    if user_message or user_attachments:
-        metadata["original_input"] = {
-            "query": user_message,
-            "attachments": user_attachments or [],
-        }
-
-    try:
-        if target_type == "agent":
-            metadata |= await waiting_steps.marks(thread_id)
-        approval = await approval_manager.create_approval(
-            workflow_id=workflow_id,
-            workflow_name=workflow_name or node_name,
-            thread_id=thread_id,
-            node_name=node_name,
-            title=f"{workflow_name} requires approval" if workflow_name else "Approval Required",
-            description=description,
-            operational_role_id=interrupt.get("operational_role_id"),
-            requested_by=requested_by,
-            interrupt_data=interrupt,
-            metadata=metadata,
-        )
-    except Exception as exc:
-        logger.error(
-            "Approval not created: workflow=%s thread=%s error=%s",
-            workflow_id, thread_id, type(exc).__name__,
-        )
-        return None
-
-    if channel != "slack" or approval.get("reused"):
-        return approval
-    try:
-        refusal = why_not_approved(interrupt, metadata)
-        await send_approval_message(
-            approval_id=approval["id"],
-            slack_bot_id=interrupt.get("slack_bot_id") or "",
-            slack_channel_id=interrupt.get("slack_channel_id") or "",
-            prompt=slack_prompt(interrupt, metadata),
-            content=slack_content(interrupt).text,
-            no_approval=refusal.message if refusal else "",
-        )
-    except Exception as exc:
-        logger.error(
-            "Slack approval not sent: approval=%s error=%s", approval["id"], type(exc).__name__,
-        )
-    return approval
-
-
-async def _is_wanted(target_type: str, target_id: str, thread_id: str) -> bool:
-    """Whether an answer could still be used. Nobody is asked when it could not.
-
-    Not when the workflow or agent was deleted or has nothing to run, or the plan
-    that waits for the agent has ended.
-    """
-    from app.features.agents import waiting_steps
-    from app.features.approvals import approval_resume
-
-    row = await (agent_dal.get_agent(target_id) if target_type == "agent" else workflow_dal.get_workflow(target_id))
-    if not row:
-        return False
-    if target_type == "agent":
-        step = await waiting_steps.step_of(thread_id)
-        return step is None or await waiting_steps.is_wanted(step)
-    try:
-        await _get_or_compile(target_id)
-    except Exception as exc:
-        return not approval_resume.is_gone(exc)
-    return True
 
 
 # ---------------------------------------------------------------------------
@@ -2198,233 +1927,6 @@ async def _resume_workflow_to_stream(
         raise
 
 
-async def ask_reviewer_again(approval_id: str, *, agent_not_loaded: bool = False) -> None:
-    """Make a new approval when an answered one stopped without reaching the run.
-
-    With ``agent_not_loaded`` the new one says that this was the reason.
-    Only a reviewer can continue such a run. Not when the graph has kept the
-    first answer: a second could not change it, and anyone may repeat the step.
-    """
-    try:
-        approval = await approval_dal.get_approval(approval_id)
-        if approval:
-            async with thread_lock.hold(approval["thread_id"]):
-                await _ask_again(approval, agent_not_loaded)
-    except ThreadBusyError:
-        logger.info("Reviewer not asked again, the thread has a new run: approval=%s", approval_id)
-    except Exception as exc:
-        logger.error("Reviewer not asked again: approval=%s error=%s", approval_id, type(exc).__name__)
-
-
-async def _ask_again(approval: dict[str, Any], agent_not_loaded: bool = False) -> None:
-    from app.features.approvals import approval_resume
-    from app.features.workflow import stop
-
-    pause = await pause_gate.find_waiting_pause(approval["thread_id"], approval["interrupt_data"])
-    if pause is None or await stop.end_if_stopped(
-        approval["thread_id"], approval_resume.run_id_of(approval), answers=True,
-    ) or await stop.end_cut_off_action(approval["thread_id"]) or pause.answered:
-        return
-    target_type = approval_resume.target_of(approval)
-    if not await _is_wanted(target_type, approval["workflow_id"], approval["thread_id"]):
-        logger.warning("Reviewer not asked, no answer could be used: thread=%s", approval["thread_id"])
-        return
-    # The new answer counts, so the old one must not be queued again some day.
-    await approval_resume.give_up(approval)
-    metadata = approval.get("metadata") or {}
-    original = metadata.get("original_input") or {}
-    asked = {
-        **approval["interrupt_data"], "interrupt_id": pause.id,  # old ones have no id
-        "agent_not_loaded": agent_not_loaded,
-    }
-    if approval["status"] == "approved" and "resume_started_at" in metadata:
-        asked["may_be_partly_done"] = True
-    await _dispatch_approval(
-        asked,
-        approval["thread_id"], approval["workflow_id"],
-        requested_by=approval.get("requested_by"),
-        workflow_name=approval.get("workflow_name") or "",
-        user_message=original.get("query") or "",
-        user_attachments=original.get("attachments"),
-        target_type=target_type,
-    )
-
-
-async def repair_question(thread_id: str) -> bool:
-    """``_ensure_reviewer_asked`` for a thread without a run, to its end when cancelled. No other errors."""
-    try:
-        async with thread_lock.hold(thread_id) as held:
-            return await held.finish(lambda: _ensure_reviewer_asked(thread_id))
-    except (ThreadBusyError, RunLockUnavailableError):
-        logger.info("Question not checked, the thread is not free: thread=%s", thread_id)
-    except Exception as exc:
-        logger.error("Question not checked: thread=%s error=%s", thread_id, type(exc).__name__)
-    return False
-
-
-def _who_asks(state: dict[str, Any]) -> tuple[str, str | None]:
-    """The type and the id of what runs on a thread with this state."""
-    if agent_id := state.get("agent_id"):
-        return "agent", agent_id
-    return "workflow", state.get("workflow_id")
-
-
-async def _approvals_of(
-    paused: pause_gate.ReviewerQuestion, target_id: str, thread_id: str,
-) -> list[dict[str, Any]]:
-    """Every approval that was made for this question, oldest first."""
-    return [
-        row for row in await approval_dal.list_for_thread(target_id, thread_id)
-        if any(pause_gate.shows(row.get("interrupt_data") or {}, pause) for pause in paused.pauses)
-    ]
-
-
-async def is_nobody_asked(thread_id: str, paused: pause_gate.ReviewerQuestion) -> bool:
-    """Whether this question of the thread has no open approval, and an answer could be used.
-
-    Only looks, without taking the thread: a run at work may be about to ask.
-    ``repair_question`` finds that out.
-    """
-    from app.features.approvals import approval_resume
-
-    target_type, target_id = _who_asks(paused.state)
-    if not target_id:
-        return False
-    if any(approval_resume.is_open(row) for row in await _approvals_of(paused, target_id, thread_id)):
-        return False
-    return await _is_wanted(target_type, target_id, thread_id)
-
-
-async def _ensure_reviewer_asked(thread_id: str) -> bool:
-    """Give a question for a reviewer its approval when a run was cut off before it could.
-
-    Only for the holder of the thread: a run at work may be about to store the
-    approval, or to use the answer. Nothing happens while an approval is open.
-    Returns True when nobody can be asked, so the question was ended. That of a
-    run that the user stopped, or that failed after an approved action, is ended too.
-    """
-    from app.features.approvals import approval_resume
-    from app.features.workflow import stop
-
-    paused = await pause_gate.reviewer_question(thread_id)
-    if paused is None or await stop.end_if_stopped(thread_id) or await stop.end_cut_off_action(thread_id):
-        return False
-    state = paused.state
-    target_type, target_id = _who_asks(state)
-    if not target_id:
-        # An agent's chat from before these had approvals: nobody can be asked any more.
-        logger.warning("A question belongs to no known agent, ended: thread=%s", thread_id)
-        await pause_gate.end_questions(thread_id)
-        return True
-    shown = await _approvals_of(paused, target_id, thread_id)
-    if any(approval_resume.is_open(row) for row in shown):
-        return False
-    logger.warning("A question had no open approval, asking the reviewer: thread=%s", thread_id)
-    if shown:
-        await _ask_again(shown[-1])
-        return False
-    if not await _is_wanted(target_type, target_id, thread_id):
-        logger.warning("Reviewer not asked, no answer could be used: thread=%s", thread_id)
-        return False
-    question = describe_pause(paused.pauses[0].id, paused.pauses[0].value)
-    await _dispatch_approval(
-        question, thread_id, target_id,
-        requested_by=state.get("requester_user_id") or None,
-        workflow_name=state.get("workflow_name") or question.get("agent_name") or "",
-        user_message=last_request(state.get("messages") or []),
-        target_type=target_type,
-    )
-    return False
-
-
-_STARTS = {"workflow_started", "workflow_resumed"}
-_ENDS = {"workflow_completed", "workflow_terminated"}
-_OPEN_ENDS = {"workflow_error", "workflow_interrupted"}
-
-
-class RecordsUnreadableError(Exception):
-    """The activity log cannot say what happened on a thread. Nothing was changed: try again."""
-
-
-async def _recorded_since(thread_id: str, since: datetime) -> set[str]:
-    """What the thread has on record since the run that began then: other runs, and ends, also its own.
-
-    Compared by ``started_at``, which the app writes: the records of one run share it.
-    ``RecordsUnreadableError`` when they cannot be read, which says nothing about what happened.
-    """
-    try:
-        events = await logger_activity_dal.list_activities(
-            thread_id=thread_id, event_types=[*_STARTS, *_ENDS, *_OPEN_ENDS], limit=50,
-        )
-    except Exception as exc:
-        logger.error("Records of a thread not read: thread=%s error=%s", thread_id, type(exc).__name__)
-        raise RecordsUnreadableError() from exc
-    found = set()
-    for event in events:
-        at = datetime.fromisoformat(event.get("started_at") or event["created_at"])
-        if at > since or (at == since and event["event_type"] not in _STARTS):
-            found.add(event["event_type"])
-    return found
-
-
-async def went_on(thread_id: str, since: datetime) -> bool:
-    """Whether the thread has another run, or is completed or stopped, since the run that began then."""
-    return not (_STARTS | _ENDS).isdisjoint(await _recorded_since(thread_id, since))
-
-
-async def end_of_cut_off_run(thread_id: str, since: datetime | None, stopped: bool = False) -> str | None:
-    """What to record now for a run that was cut off, maybe hours ago, and that the user may have ``stopped``.
-
-    None: nothing, because its thread went on or the run has an end on record.
-    """
-    recorded = await _recorded_since(thread_id, since) if since else set()
-    if recorded & (_STARTS | _ENDS):
-        return None
-    if stopped:
-        return "workflow_terminated"
-    if recorded:
-        return None
-    try:
-        if await pause_gate.reviewer_question(thread_id):
-            return "workflow_interrupted"
-    except Exception as exc:
-        logger.error("Thread of a cut off run not checked: thread=%s error=%s", thread_id, type(exc).__name__)
-    return "workflow_error"
-
-
-async def record_interrupted_resume(
-    run_id: str, workflow_id: str, thread_id: str, message: str, target_type: str = "workflow",
-    event_type: str | None = "workflow_error", stopped: bool = False,
-) -> None:
-    """Record a run or resume that was cut off, as a failed one is recorded.
-
-    ``event_type`` is what the activity log gets; with None only the run's stream is told.
-    With ``stopped`` the stream says that the user stopped it, not ``message``.
-    """
-    from app.features.workflow.run_event_stream import publish_event
-
-    is_agent = target_type == "agent"
-    workflow_name = ""
-    if event_type and not is_agent:
-        try:
-            workflow_name = (await workflow_dal.get_workflow(workflow_id) or {}).get("name", "")
-        except Exception as exc:
-            logger.warning("Workflow name not read: workflow=%s error=%s", workflow_id, type(exc).__name__)
-    if event_type:
-        await activity_manager.log_event(
-            workflow_id=None if is_agent else workflow_id,
-            workflow_name=workflow_name,
-            thread_id=thread_id,
-            source="agent_testing" if is_agent else "workflow",
-            event_type=event_type,
-            finished_at=datetime.now(UTC),
-        )
-    if stopped:
-        await publish_event(run_id, {"type": "terminated", "thread_id": thread_id})
-    else:
-        await publish_event(run_id, {"type": "error", "message": message})
-
-
 async def _run_graph_to_stream(
     run_id: str,
     compiled: Any,
@@ -2553,7 +2055,7 @@ async def _run_graph_to_stream(
                     raise
                 logger.info("Graph emitted interrupt during queue streaming for thread %s", thread_id)
 
-        interrupt = await held.finish(lambda: _ask(
+        interrupt = await held.finish(lambda: reviewer_questions.ask(
             compiled, config, thread_id, workflow_id,
             requested_by=requester_user_id, workflow_name=wf_meta_name, user_message=user_message,
         ))
@@ -2600,7 +2102,7 @@ async def _run_graph_to_stream(
             }
 
     except asyncio.CancelledError:
-        question = await held.finish(lambda: _question_left(compiled, config, thread_id))
+        question = await held.finish(lambda: reviewer_questions.question_left(compiled, config, thread_id))
         stopped = await was_stopped(run_id)
         if question and not stopped:
             await tell_question(question)

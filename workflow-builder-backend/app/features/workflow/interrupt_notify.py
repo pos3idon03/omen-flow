@@ -116,9 +116,9 @@ async def show_action(
 
     When it cannot be delivered they are told so once, without its details.
     """
-    from app.features.workflow import workflow_executor
+    from app.features.workflow import reviewer_questions
 
-    message = sender_question.render(channel_type, question, workflow_executor.note_of(question), code)
+    message = sender_question.render(channel_type, question, reviewer_questions.note_of(question), code)
     delivered = await channel_replier.send_channel_message(
         channel, channel_type, message.text, event_payload, blocks=message.blocks,
     )
@@ -149,17 +149,17 @@ def answer_to(record: dict[str, Any], answer: str) -> Callable[[list[WaitingPaus
     The record has a ``code`` when more than one question waits for the sender, and says whether the
     answer is ``by_code``. Without one it does not approve an action that was shown with a code.
     """
-    from app.features.workflow import workflow_executor
+    from app.features.workflow import reviewer_questions
     from app.graph.nodes.agent_node.reviewed_calls import is_approval
 
     def find(pauses: list[WaitingPause]) -> WaitingPause:
         pause = next((p for p in pauses if question_id(record["thread_id"], p.id) == record["id"]), None)
         if pause is None:
             raise ReviewerRequiredError() if any(map(needs_reviewer, pauses)) else NoQuestionError()
-        question = workflow_executor.describe_pause(pause.id, pause.value)
+        question = reviewer_questions.describe_pause(pause.id, pause.value)
         if sender_question.is_action(question) and is_approval(answer):
             message = sender_question.render(
-                record["channel_type"], question, workflow_executor.note_of(question), record.get("code", ""),
+                record["channel_type"], question, reviewer_questions.note_of(question), record.get("code", ""),
             )
             if message.refusal:
                 raise message.refusal

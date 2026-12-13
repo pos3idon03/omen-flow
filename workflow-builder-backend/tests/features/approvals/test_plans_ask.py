@@ -9,7 +9,7 @@ from langgraph.pregel import Pregel
 from app.features.agents import deep_agent_orchestrator, waiting_steps
 from app.features.approvals import approval_manager, approval_resume
 from app.features.queue import worker
-from app.features.workflow import agent_tester, pause_gate, workflow_executor
+from app.features.workflow import agent_tester, pause_gate, reviewer_questions
 from tests.features.approvals.agent_kit import asks, call
 from tests.features.approvals.test_stop_and_shutdown import Gate, ended, reached, shut_down
 
@@ -286,7 +286,7 @@ async def test_a_question_without_an_approval_is_not_asked_after_the_plan_failed
     fake_redis.redis.pass_time(hours)
     waiting = [t for t in list(agents.storage) if await pause_gate.reviewer_question(t)]
     assert len(waiting) == 1
-    await workflow_executor.repair_question(waiting[0])
+    await reviewer_questions.repair_question(waiting[0])
     assert rows() == []
 
 
@@ -361,7 +361,7 @@ async def test_a_step_does_not_begin_when_nobody_could_remember_it(plan, team, m
 
 async def test_a_time_out_while_the_question_is_stored_does_not_go_on(plan, team, rows, answer, monkeypatch):
     three_steps(team)
-    real = agent_tester._ask
+    real = reviewer_questions.ask
 
     async def slow(*args, **kwargs):
         question = await real(*args, **kwargs)
@@ -369,7 +369,7 @@ async def test_a_time_out_while_the_question_is_stored_does_not_go_on(plan, team
             await asyncio.sleep(0.5)
         return question
 
-    monkeypatch.setattr(agent_tester, "_ask", slow)
+    monkeypatch.setattr(reviewer_questions, "ask", slow)
     monkeypatch.setattr(deep_agent_orchestrator, "_get_step_timeout", lambda: 0.4)
     assert (await plan())["status"] == "waiting"
     assert plan.types()[-1] == WAITING and len(rows("pending")) == 1 and team.ran == []

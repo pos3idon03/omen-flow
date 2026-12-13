@@ -10,7 +10,7 @@ from app.features.agents import waiting_steps
 from app.features.approvals import approval_formatter, approval_manager
 from app.features.channels import slack_approval
 from app.features.channels.channel_replier import extract_sender_key
-from app.features.workflow import pause_gate, routing_agent, workflow_executor
+from app.features.workflow import pause_gate, reviewer_questions, routing_agent
 from app.features.workflow.interrupt_notify import question_id
 from app.graph.nodes.agent_node.tool_execution import check_tool_failure_escalation
 from app.graph.nodes.agent_node.tool_recovery_middleware import RecoveryAction, ToolRecoveryMiddleware
@@ -195,7 +195,7 @@ async def test_the_sender_in_a_channel_cannot_approve_it_and_can_still_answer(ru
 async def test_an_approval_asked_again_is_still_too_long(run, rows, client):
     await run.start(HUGE)
     await approval_manager.resolve_approval(rows()[0]["id"], "rejected", None)
-    await workflow_executor.ask_reviewer_again(rows()[0]["id"])
+    await reviewer_questions.ask_reviewer_again(rows()[0]["id"])
     [again] = rows("pending")
     refused = await client.post(f"/approvals/{again['id']}/resolve", json={"decision": "approved"})
     assert refused.json()["detail"] == TOO_LONG
@@ -295,7 +295,7 @@ async def test_a_refused_answer_is_not_accepted_when_the_reason_is_unknown(late,
 
 # -- the warning of a repeated action ----------------------------------------------------------------------------------------
 
-PARTLY_DONE = workflow_executor.PARTLY_DONE_WARNING
+PARTLY_DONE = reviewer_questions.PARTLY_DONE_WARNING
 NOT_LOADED = "The agent could not be loaded, so nothing has run yet."
 
 
@@ -311,12 +311,12 @@ async def test_the_warning_is_a_field_of_its_own_and_is_not_kept(run, rows, clie
     await run.start(SEND)
     assert "note" not in rows()[0]["metadata"]
     row = await ask_again(rows, resume_started_at="2026-12-13T00:00:00+00:00")
-    await workflow_executor.ask_reviewer_again(row["id"])
+    await reviewer_questions.ask_reviewer_again(row["id"])
     [again] = (await client.get("/approvals/categorised")).json()["to_give"]
     assert again["metadata"]["note"] == PARTLY_DONE and again["description"].startswith(PARTLY_DONE)
     assert slack.sent[-1].text.startswith(PARTLY_DONE)
     row = await ask_again(rows)
-    await workflow_executor.ask_reviewer_again(row["id"], agent_not_loaded=True)
+    await reviewer_questions.ask_reviewer_again(row["id"], agent_not_loaded=True)
     [third] = rows("pending")
     assert third["metadata"]["note"] == PARTLY_DONE  # the action may still be partly done
 
@@ -324,11 +324,11 @@ async def test_the_warning_is_a_field_of_its_own_and_is_not_kept(run, rows, clie
 async def test_an_agent_that_could_not_be_loaded(run, rows):
     await run.start(SEND)
     row = await ask_again(rows)
-    await workflow_executor.ask_reviewer_again(row["id"], agent_not_loaded=True)
+    await reviewer_questions.ask_reviewer_again(row["id"], agent_not_loaded=True)
     [again] = rows("pending")
     assert again["metadata"]["note"] == NOT_LOADED
     row = await ask_again(rows)
-    await workflow_executor.ask_reviewer_again(row["id"])
+    await reviewer_questions.ask_reviewer_again(row["id"])
     [third] = rows("pending")
     assert "note" not in third["metadata"] and NOT_LOADED not in third["description"]
 
@@ -429,8 +429,8 @@ async def test_execute_is_told_that_an_action_is_repeated(flow, team, rows, work
 async def test_a_reused_approval_keeps_its_warning_in_the_event(run, rows):
     await run.start(SEND)
     row = await ask_again(rows, resume_started_at="2026-12-13T00:00:00+00:00")
-    await workflow_executor.ask_reviewer_again(row["id"])
-    asked = await workflow_executor._ask(
+    await reviewer_questions.ask_reviewer_again(row["id"])
+    asked = await reviewer_questions.ask(
         run.compiled, {"configurable": {"thread_id": "t-1"}}, "t-1", "wf-1",
         requested_by=None, workflow_name="Mailer", user_message="go",
     )

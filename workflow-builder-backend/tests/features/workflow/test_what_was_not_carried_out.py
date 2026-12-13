@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from app.features.workflow import agent_text, channel_liaison_flow, workflow_executor
+from app.features.workflow import agent_text, channel_liaison_flow, reviewer_questions, workflow_executor
 from app.graph.nodes.supervisor_node import factory
 from app.utils.errors import RunStoppedError
 from tests.features.approvals.agent_kit import IN_APP, asks, call
@@ -95,7 +95,7 @@ async def test_neither_does_one_that_was_stopped(plan, at, monkeypatch, fake_red
     async def stopped(*args):
         raise RunStoppedError()
 
-    monkeypatch.setattr(workflow_executor, "_check_interrupt", stopped)
+    monkeypatch.setattr(reviewer_questions, "check_interrupt", stopped)
     events = [e async for e in workflow_executor.execute_workflow_stream("wf-1", "go", thread_id="t-1")]
     assert '"terminated"' in events[-1] and "Not carried out" not in "".join(events)
 

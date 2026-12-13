@@ -7,7 +7,7 @@ from arq import Retry
 
 from app.dal import approval_dal
 from app.features.approvals import approval_formatter, approval_resume
-from app.features.workflow import pause_gate, workflow_executor
+from app.features.workflow import pause_gate, reviewer_questions, workflow_executor
 from app.graph.nodes.agent_node.tool_execution import check_tool_failure_escalation
 from app.graph.nodes.human_node import _extract_conversation_context
 from app.utils.errors import ReviewerRequiredError
@@ -95,7 +95,7 @@ async def test_an_answer_kept_by_a_killed_worker_is_not_asked_for_again(run, row
     store = run.compiled.checkpointer
     for key, writes in store.writes.items():
         store.writes[key] = {k: w for k, w in writes.items() if w[1] != "__error__"}
-    await workflow_executor.ask_reviewer_again(rows()[0]["id"])
+    await reviewer_questions.ask_reviewer_again(rows()[0]["id"])
     assert [r["status"] for r in rows()] == ["approved"]
 
 

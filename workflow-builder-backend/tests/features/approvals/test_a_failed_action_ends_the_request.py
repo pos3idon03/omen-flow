@@ -9,7 +9,7 @@ from langgraph.types import Send, interrupt
 from app.features.approvals import approval_resume
 from app.features.queue import worker
 from app.features.scheduler import scheduler_loop
-from app.features.workflow import pause_gate, workflow_executor
+from app.features.workflow import pause_gate, reviewer_questions, workflow_executor
 from app.graph.nodes.agent_node.reviewed_calls import answer_call
 from app.graph.nodes.agent_node.tool_execution import build_guard_data
 from app.graph.state import WorkflowState
@@ -65,8 +65,8 @@ def asked_for(rows, tool: str) -> dict:
 async def ask_the_other(run) -> None:
     """The approval of the question that still waits, as older versions stored it."""
     [pause] = await pause_gate.open_pauses("t-1")
-    await workflow_executor._dispatch_approval(
-        workflow_executor.describe_pause(pause.id, pause.value), "t-1", "wf-1",
+    await reviewer_questions.dispatch_approval(
+        reviewer_questions.describe_pause(pause.id, pause.value), "t-1", "wf-1",
         requested_by=None, workflow_name="Mailer", user_message="go",
     )
 

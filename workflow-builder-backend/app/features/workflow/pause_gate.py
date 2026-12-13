@@ -297,7 +297,7 @@ async def _not_shown(
     thread_id: str, pause: WaitingPause, app: AppAnswer, user_id: str | None,
 ) -> QuestionNotShownError:
     """The refusal. It holds the question, as its event did, for who started the run and for an administrator."""
-    from app.features.workflow.workflow_executor import describe_pause
+    from app.features.workflow.reviewer_questions import describe_pause
 
     state = await state_of(thread_id)
     if not app.is_admin and (not user_id or user_id != state.get("requester_user_id")):
@@ -320,12 +320,12 @@ async def ensure_typed_allowed(
     never asked, because the run was cut off, is asked now. When nobody can be
     asked, the question is ended and ``QuestionClosedError`` says so once.
     """
-    from app.features.workflow import workflow_executor
+    from app.features.workflow import reviewer_questions
 
     pauses = await _ensure_not_stopped(thread_id)
     cut_off = any(may_have_acted(pause) for pause in pauses or [])  # ended, and told, as the message takes the thread
     if pauses and not cut_off and any(needs_reviewer(pause) for pause in pauses):
-        if await workflow_executor.repair_question(thread_id):
+        if await reviewer_questions.repair_question(thread_id):
             raise QuestionClosedError()
     if pauses and all(needs_reviewer(pause) for pause in pauses):
         raise ReviewerRequiredError()
@@ -468,7 +468,7 @@ async def ensure_nothing_cut_off(thread_id: str) -> None:
         raise ApprovalOutOfDateError(stop.why_refused(note))
 
 
-# What an approval showed, as _check_interrupt names it and as the node gave it.
+# What an approval showed, as describe_pause names it and as the node gave it.
 _SHOWN = {
     "interrupt_prompt": "prompt", "interrupt_node": "node", "interrupt_content": "content",
     "tool_name": "tool_name", "tool_args": "tool_args",

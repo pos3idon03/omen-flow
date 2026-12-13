@@ -96,7 +96,7 @@ async def stop_run(run_id: str) -> Outcome:
 
 async def _stop_run(run_id: str) -> Outcome:
     from app.features.agents import waiting_steps
-    from app.features.workflow import workflow_executor
+    from app.features.workflow import cut_off_runs
 
     begun = await begun_thread(run_id)
     queued, asker = await queued_on(run_id)
@@ -120,7 +120,7 @@ async def _stop_run(run_id: str) -> Outcome:
             since = await begun_at(run_id)
             if since is None:
                 return Outcome.UNKNOWN
-            flagged = not await workflow_executor.went_on(thread_id, since)
+            flagged = not await cut_off_runs.went_on(thread_id, since)
         if flagged and owner is None:
             owner = await adopt_thread(thread_id, run_id)
             flagged = owner == run_id

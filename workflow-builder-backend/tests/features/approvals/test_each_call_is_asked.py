@@ -7,7 +7,7 @@ from langchain_core.messages import AIMessage
 
 from app.features.approvals.approval_manager import resolve_approval
 from app.features.evaluation.task_judge import TaskValidationResult
-from app.features.workflow import workflow_compiler, workflow_executor
+from app.features.workflow import reviewer_questions, workflow_compiler, workflow_executor
 
 from tests.features.approvals.agent_kit import agent_config, asks, call, one_agent
 from tests.features.approvals.test_stop_and_shutdown import Gate, ended, reached, shut_down
@@ -323,7 +323,7 @@ async def test_no_warning_when_nothing_had_started(flow, team, rows):
     await say()
     [row] = rows()
     await resolve_approval(row["id"], "approved", None, None)
-    await workflow_executor.ask_reviewer_again(row["id"])
+    await reviewer_questions.ask_reviewer_again(row["id"])
     [again] = rows("pending")
     assert WARNING not in again["description"]
 

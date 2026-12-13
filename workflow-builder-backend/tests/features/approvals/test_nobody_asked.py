@@ -10,8 +10,9 @@ from app.features.approvals import approval_manager, approval_resume
 from app.features.observability import activity_manager
 from app.features.queue import worker
 from app.features.scheduler import scheduler_loop
-from app.features.workflow import pause_gate, stop, thread_lock, workflow_executor
+from app.features.workflow import pause_gate, reviewer_questions, stop, thread_lock, workflow_executor
 from app.features.workflow.run_event_stream import request_cancellation
+from app.utils.errors import ThreadBusyError
 from tests.features.approvals.agent_kit import asks, call
 from tests.features.approvals.test_plans_ask import plan, three_steps  # noqa: F401
 from tests.features.approvals.test_stop_and_shutdown import ended, reached, slow
@@ -233,7 +234,7 @@ async def test_a_stopped_answer_is_closed_when_nobody_can_be_asked(run, rows, wo
 
     def busy(thread_id, **of_a_run):
         if not of_a_run:
-            raise workflow_executor.ThreadBusyError()
+            raise ThreadBusyError()
         return real(thread_id, **of_a_run)
 
     monkeypatch.setattr(thread_lock, "hold", busy)
@@ -248,7 +249,7 @@ async def test_the_sweep_gives_a_stopped_answer_up(run, rows, work, fake_redis, 
     """The worker died before it could."""
     with monkeypatch.context() as patch:
         patch.setattr(approval_resume, "give_up_unstarted", nothing)
-        patch.setattr(workflow_executor, "ask_reviewer_again", nothing)
+        patch.setattr(reviewer_questions, "ask_reviewer_again", nothing)
         patch.setattr(stop, "stop_run", nothing)
         patch.setattr(stop, "end_if_stopped", nothing)
         await ended(await stop_the_answer(run, rows, work, monkeypatch))

@@ -22,6 +22,7 @@ from app.features.scheduler import scheduler_loop
 from app.features.workflow import (
     channel_liaison_flow,
     interrupt_notify,
+    reviewer_questions,
     routing_agent,
     run_origin,
     stop,
@@ -509,7 +510,7 @@ async def test_stopping_the_first_run_is_told_once(steps, slack, slack_channel, 
     if moment == "works":
         steps.begins = gate
     else:
-        gate = slow(monkeypatch, workflow_executor, "_dispatch_approval")
+        gate = slow(monkeypatch, reviewer_questions, "dispatch_approval")
     task = asyncio.create_task(worker.run_routed_trigger({"job_try": 1}, "chan-sl-1", "slack", "go", {}, PAYLOAD))
     await reached(gate)
     await stop.stop_thread(origins()[0]["thread_id"])

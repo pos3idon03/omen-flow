@@ -89,7 +89,7 @@ async def _is_stopped(thread_id: str) -> bool:
 
 async def _look_at(walk: _Walk, thread_id: str, time: str) -> None:
     """Looking changes nothing; the repair takes the thread first and checks again."""
-    from app.features.workflow import workflow_executor
+    from app.features.workflow import reviewer_questions
 
     try:
         await thread_lock.ensure_free(thread_id)
@@ -99,9 +99,9 @@ async def _look_at(walk: _Walk, thread_id: str, time: str) -> None:
     if paused is None:
         walk.settle(thread_id, time)
     elif await was_thread_stopped(thread_id) or (
-        await workflow_executor.is_nobody_asked(thread_id, paused) and not await _is_stopped(thread_id)
+        await reviewer_questions.is_nobody_asked(thread_id, paused) and not await _is_stopped(thread_id)
     ):
-        await workflow_executor.repair_question(thread_id)
+        await reviewer_questions.repair_question(thread_id)
 
 
 async def _pass() -> None:

@@ -275,7 +275,7 @@ async def run_scheduled_workflow(
     result, so the first try looks for the mark too.
     """
     from app.features.auth import ownership
-    from app.features.workflow import workflow_executor
+    from app.features.workflow import cut_off_runs, workflow_executor
     from app.features.workflow.run_event_stream import begun_thread, secret_of_job
 
     run_id, thread_id = _scheduled_ids(uuid.uuid4())  # only to record that Redis could not give the job's own
@@ -308,7 +308,7 @@ async def run_scheduled_workflow(
         if ended := await _ended_before(exc, run_id):
             return ended
         logger.error("Scheduled run took too long: workflow=%s schedule=%s", workflow_id, schedule_id)
-        await workflow_executor.record_interrupted_resume(run_id, workflow_id, thread_id, str(exc))
+        await cut_off_runs.record_interrupted_resume(run_id, workflow_id, thread_id, str(exc))
         return {"status": "error", "detail": str(exc)}
     except Exception as exc:
         logger.error(
@@ -322,14 +322,14 @@ async def run_scheduled_workflow(
 async def _record_failed_start(run_id: str, workflow_id: str, thread_id: str) -> None:
     """Record a scheduled run that failed, unless the run has recorded its end, as it does once it has begun."""
     from app.dal import logger_activity_dal
-    from app.features.workflow import workflow_executor
+    from app.features.workflow import cut_off_runs
 
     try:
         if not await logger_activity_dal.list_activities(
             thread_id=thread_id, limit=1,
             event_types=["workflow_error", "workflow_completed", "workflow_interrupted", "workflow_terminated"],
         ):
-            await workflow_executor.record_interrupted_resume(
+            await cut_off_runs.record_interrupted_resume(
                 run_id, workflow_id, thread_id, GENERIC_FAILURE_MESSAGE,
             )
     except Exception as exc:
@@ -364,17 +364,17 @@ async def _record_cut_off(
     meanwhile, what it waits for is ended. Raises ``Retry`` when it cannot be
     found out what happened.
     """
-    from app.features.workflow import stop, workflow_executor
+    from app.features.workflow import cut_off_runs, stop
     from app.features.workflow.run_event_stream import begun_at, terminal_status, was_stopped
 
     if await terminal_status(run_id):
         return "already_finished"
     stopped = await was_stopped(run_id)
     try:
-        end = await workflow_executor.end_of_cut_off_run(
+        end = await cut_off_runs.end_of_cut_off_run(
             thread_id, await begun_at(run_id) or ctx.get("enqueue_time"), stopped,
         )
-    except workflow_executor.RecordsUnreadableError:
+    except cut_off_runs.RecordsUnreadableError:
         raise _record_later(ctx) from None
     if end == "workflow_terminated":
         outcome = await stop.stop_run(run_id)
@@ -383,7 +383,7 @@ async def _record_cut_off(
         if outcome not in (stop.Outcome.NOT_BEGUN, stop.Outcome.UNKNOWN):
             end = None  # recorded, or the thread is another run's now
     if not await terminal_status(run_id):
-        await workflow_executor.record_interrupted_resume(
+        await cut_off_runs.record_interrupted_resume(
             run_id, workflow_id, thread_id, await _with_last_note(RESTARTED_MESSAGE, thread_id), target_type,
             event_type=end, stopped=stopped,
         )
@@ -584,7 +584,7 @@ async def _run_user_resume(
     is_admin: bool,
 ) -> dict[str, Any]:
     from app.features.approvals import approval_resume
-    from app.features.workflow import agent_tester, workflow_executor
+    from app.features.workflow import agent_tester, reviewer_questions, workflow_executor
     from app.features.workflow.run_event_stream import terminal_status, was_stopped
 
     resume = (
@@ -608,7 +608,7 @@ async def _run_user_resume(
         status = await _record_cut_off(ctx, run_id, workflow_id, thread_id, target_type)
         if approval_id:
             await approval_resume.give_up_unstarted(approval_id)
-            await workflow_executor.ask_reviewer_again(approval_id)
+            await reviewer_questions.ask_reviewer_again(approval_id)
         return {"status": status}
 
     try:
@@ -624,7 +624,7 @@ async def _run_user_resume(
         if approval_id and result.get("status") == "terminated":
             await approval_resume.give_up_unstarted(approval_id)
         if approval_id and result.get("status") in ("error", "terminated"):
-            await workflow_executor.ask_reviewer_again(approval_id)
+            await reviewer_questions.ask_reviewer_again(approval_id)
         logger.info("User resume complete: run=%s %s=%s thread=%s", run_id, target_type, workflow_id, thread_id)
         return result
     except ApprovalOutOfDateError as exc:
@@ -635,7 +635,7 @@ async def _run_user_resume(
         ):
             raise _resume_later(approval_id, exc) from None
         if approval_id:
-            await workflow_executor.ask_reviewer_again(
+            await reviewer_questions.ask_reviewer_again(
                 approval_id, agent_not_loaded=isinstance(exc, AgentNotLoadedError),
             )
         if ended := await _ended_before(exc, run_id):
@@ -843,7 +843,7 @@ async def _record_plan_cut_off(
     When its conversation has a newer plan, only this run and its questions are ended.
     """
     from app.features.agents import deep_agent_orchestrator, waiting_steps
-    from app.features.workflow import workflow_executor
+    from app.features.workflow import cut_off_runs
     from app.features.workflow.run_event_stream import begun_at, was_stopped
 
     if status := await _plan_status(run_id, answered_step):
@@ -854,8 +854,8 @@ async def _record_plan_cut_off(
     stopped = await was_stopped(run_id)
     since = await begun_at(_plan_job_id(run_id, answered_step))
     try:
-        went_on = bool(since) and await workflow_executor.went_on(waiting_steps.plan_thread(conversation_id), since)
-    except workflow_executor.RecordsUnreadableError:
+        went_on = bool(since) and await cut_off_runs.went_on(waiting_steps.plan_thread(conversation_id), since)
+    except cut_off_runs.RecordsUnreadableError:
         raise _record_later(ctx) from None
     if went_on:
         if await waiting_steps.ended_long_ago(run_id):

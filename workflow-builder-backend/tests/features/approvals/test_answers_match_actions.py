@@ -12,7 +12,7 @@ from app.features.approvals import approval_formatter, approval_manager, approva
 from app.features.auth.context import AuthContext
 from app.features.queue import queue_manager, worker
 from app.features.scheduler import scheduler_loop
-from app.features.workflow import pause_gate, routing_agent, workflow_executor
+from app.features.workflow import pause_gate, reviewer_questions, routing_agent, workflow_executor
 from app.graph.nodes.agent_node.tool_execution import build_guard_data
 from app.utils.errors import BackpressureError
 
@@ -409,7 +409,7 @@ async def test_what_slack_cuts_is_in_the_app(run, slack, rows):
 
 async def test_a_long_question_is_whole_in_the_app(fake_db, slack_channel, slack, fake_redis, rows):
     prompt = "&" * 1000
-    await workflow_executor._dispatch_approval(
+    await reviewer_questions.dispatch_approval(
         {
             "interrupted": True, "interrupt_id": "i1", "interrupt_prompt": prompt, "interrupt_content": "Invoice 42",
             "interrupt_node": "n", "interrupt_type": "input", "notification_channel": "slack",

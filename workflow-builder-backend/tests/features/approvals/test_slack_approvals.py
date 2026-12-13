@@ -18,7 +18,7 @@ from app.features.auth.context import AuthContext
 from app.features.channels import channel_manager, slack_approval
 from app.features.exchange import sanitizer
 from app.features.queue import queue_manager, worker
-from app.features.workflow import channel_liaison_flow, workflow_executor
+from app.features.workflow import channel_liaison_flow, reviewer_questions, workflow_executor
 from app.graph.nodes import human_node
 from app.graph.nodes.agent_node import tool_execution
 from app.graph.state import WorkflowState
@@ -60,7 +60,7 @@ def other_bot(fake_db):
 
 
 def slack_interrupt(**fields) -> dict:
-    """What ``_check_interrupt`` returns for a human node that asks in Slack."""
+    """What ``check_interrupt`` returns for a human node that asks in Slack."""
     return {
         "interrupted": True, "interrupt_id": "pause-1", "interrupt_prompt": "Send the invoice?", "interrupt_node": "approver",
         "interrupt_type": "input", "interrupt_content": "Invoice 42", "notification_channel": "slack",
@@ -97,7 +97,7 @@ def app_user(monkeypatch):
 @pytest.fixture
 def dispatch(fake_db, shared_bot, slack):
     async def run(**fields):
-        await workflow_executor._dispatch_approval(
+        await reviewer_questions.dispatch_approval(
             slack_interrupt(**fields), "t-1", "wf-1",
             requested_by=None, workflow_name="Invoices", user_message="please bill them",
         )

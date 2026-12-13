@@ -7,7 +7,7 @@ import pytest
 from app.dtos.deep_agent_orchestrator_dto import ResumeDeepAgentRunRequest
 from app.features.agents import waiting_steps
 from app.features.approvals import approval_manager
-from app.features.workflow import pause_gate, workflow_executor
+from app.features.workflow import pause_gate, reviewer_questions, workflow_executor
 from app.features.workflow.run_event_stream import request_cancellation
 from app.utils import errors
 from tests.features.approvals.agent_kit import asks, call
@@ -95,7 +95,7 @@ async def test_a_question_that_was_ended_because_nobody_can_be_asked(run, client
 
     run.plan = [SEND]
     await job()
-    monkeypatch.setattr(workflow_executor, "repair_question", ended)
+    monkeypatch.setattr(reviewer_questions, "repair_question", ended)
     monkeypatch.setattr("app.features.workflow.chat_router.route_and_execute", routed)
     assert is_gone(await client.post(path, json=BODY))
 

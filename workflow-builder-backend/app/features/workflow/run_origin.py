@@ -175,12 +175,12 @@ async def _close_questions(thread_id: str) -> None:
 
 async def question_of(record: dict[str, Any]) -> dict[str, Any] | None:
     """The question that this record was made for. None when the run waits with it no more. Raises when nobody can tell."""
-    from app.features.workflow import workflow_executor
+    from app.features.workflow import reviewer_questions
 
     thread_id = record["thread_id"]
     for pause in await pause_gate.open_pauses(thread_id):
         if question_id(thread_id, pause.id) == record["id"]:
-            return workflow_executor.describe_pause(pause.id, pause.value)
+            return reviewer_questions.describe_pause(pause.id, pause.value)
     return None
 
 
@@ -361,13 +361,13 @@ async def _tell_pause(origin: dict[str, Any], *, rejected: bool) -> None:
 
 async def _question_for_sender(thread_id: str) -> dict[str, Any] | None:
     """What the run asks its sender now. None while somebody works on the thread: they go on with it."""
-    from app.features.workflow import workflow_executor
+    from app.features.workflow import reviewer_questions
 
     if await thread_lock.holder_of(thread_id):
         return None
     for pause in await pause_gate.open_pauses(thread_id):
         if not pause_gate.needs_reviewer(pause):
-            return workflow_executor.describe_pause(pause.id, pause.value)
+            return reviewer_questions.describe_pause(pause.id, pause.value)
     return None
 
 

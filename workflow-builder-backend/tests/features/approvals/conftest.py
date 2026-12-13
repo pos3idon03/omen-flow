@@ -8,7 +8,15 @@ from langgraph.types import Command, interrupt
 from app.features.approvals.approval_manager import resolve_approval
 from app.features.evaluation.task_judge import TaskValidationResult
 from app.features.queue import worker
-from app.features.workflow import agent_tester, checkpoint_pool, pause_gate, stop, workflow_compiler, workflow_executor
+from app.features.workflow import (
+    agent_tester,
+    checkpoint_pool,
+    pause_gate,
+    reviewer_questions,
+    stop,
+    workflow_compiler,
+    workflow_executor,
+)
 from app.graph.nodes import evaluator_node, sequential_evaluator_node
 from app.graph.nodes.agent_node.reviewed_calls import answer_call
 from app.graph.nodes.agent_node.tool_execution import build_guard_data
@@ -115,8 +123,8 @@ class Run:
     async def announce(self) -> None:
         """Ask for the approval of the current pause, as the end of every run does."""
         config = {"configurable": {"thread_id": self.thread_id}}
-        await workflow_executor._dispatch_approval(
-            await workflow_executor._check_interrupt(self.compiled, config), self.thread_id, "wf-1",
+        await reviewer_questions.dispatch_approval(
+            await reviewer_questions.check_interrupt(self.compiled, config), self.thread_id, "wf-1",
             requested_by=None, workflow_name="Mailer", user_message="go",
         )
 
