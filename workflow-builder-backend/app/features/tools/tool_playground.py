@@ -633,7 +633,8 @@ async def run_playground(
         started_at=started_at,
     )
 
-    if steps:
+    # What agents would learn from a refusal is that the tool does not work. With them it does: a reviewer is asked.
+    if steps and not any(refused(s["tool_name"]) for s in steps):
         await _dispatch_playground_memory_extraction(
             tool_id=tool_id,
             tool_name=tool_name,

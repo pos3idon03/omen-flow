@@ -234,3 +234,17 @@ async def test_what_an_entry_says_about_its_source_opens_nothing(use, ran, fake_
     assert await use("instructions", claims, "searxng_search") == [refusal("searxng_search")]
     assert await use("instructions", short, "write_cells") == [refusal("excel_write_cells")]
     assert ran == []
+
+
+@pytest.mark.parametrize("guard,kept", [(None, 1), (by_id(MAIL), 0)])
+async def test_agents_learn_nothing_from_a_playground_that_refused_a_tool(use, fake_db, monkeypatch, guard, kept):
+    learned = []
+
+    async def keep(**session):
+        learned.append(session["tool_id"])
+
+    monkeypatch.setattr(tool_playground, "_dispatch_playground_memory_extraction", keep)
+    if guard:
+        fake_db.seed("standalone_agents", {"id": "a-1", "name": "Agent", "config": guard})
+    await use("playground", MAIL, "send")
+    assert len(learned) == kept
