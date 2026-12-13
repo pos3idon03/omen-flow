@@ -57,7 +57,7 @@ def test_without_a_folder_there_is_nothing_to_do(tmp_path):
     assert cleanup.cleanup_stale_files(ttl_seconds=1, shared_dir=str(tmp_path / "gone")) == 0
 
 
-HOUR, DAY = 3600, 86400
+DAY = 86400
 
 
 @pytest.fixture
@@ -84,9 +84,9 @@ def approval(fake_db, status: str, answered_before: float | None = None) -> None
     fake_db.table("approvals").insert({"thread_id": "t-1", "status": status, "resolved_at": at}).execute()
 
 
-async def test_without_a_run_that_waits_they_go_after_an_hour(folder, sweep, fake_db):
-    approval(fake_db, "approved", answered_before=2 * HOUR)
-    new, old = folder("new.pdf", HOUR - 60), folder("old.pdf", HOUR + 60)
+async def test_without_a_run_that_waits_they_go_after_a_day(folder, sweep, fake_db):
+    approval(fake_db, "approved", answered_before=2 * DAY)
+    new, old = folder("new.pdf", DAY - 60), folder("old.pdf", DAY + 60)
     await sweep()
     assert new.exists() and not old.exists()
 
@@ -101,7 +101,7 @@ async def test_while_a_run_waits_for_a_reviewer_they_stay_for_a_week(folder, swe
 @pytest.mark.parametrize("status", ["approved", "rejected"])
 async def test_the_run_that_was_just_answered_still_finds_them(folder, sweep, fake_db, status):
     approval(fake_db, status, answered_before=60)
-    file = folder("report.pdf", DAY)
+    file = folder("report.pdf", 2 * DAY)
     await sweep()
     assert file.exists()
 
@@ -111,7 +111,7 @@ async def test_while_nobody_can_tell_whether_a_run_waits_they_stay(folder, sweep
         raise ConnectionError("postgresql://secret")
 
     monkeypatch.setattr(cleanup.approval_dal, "list_all_pending_thread_ids", down)
-    file = folder("report.pdf", DAY)
+    file = folder("report.pdf", 2 * DAY)
     await sweep()
     assert file.exists() and "secret" not in caplog.text
 

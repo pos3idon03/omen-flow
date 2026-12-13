@@ -21,7 +21,7 @@ from app.utils.logger import get_logger
 logger = get_logger(__name__)
 
 CLEANUP_INTERVAL_SECONDS = get_env_int("SHARED_FILES_CLEANUP_INTERVAL", 1800)
-SHARED_FILE_TTL_SECONDS = get_env_int("SHARED_FILES_TTL", 3600)
+SHARED_FILE_TTL_SECONDS = get_env_int("SHARED_FILES_TTL", 24 * 3600)  # people do not answer a plan within the hour
 WAITING_FILE_TTL_SECONDS = 7 * 24 * 3600  # as long as the documents-reader keeps the files that were sent
 
 PROTECTED_DIRS: set[str] = {"version-history"}
