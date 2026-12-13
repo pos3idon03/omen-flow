@@ -1,0 +1,149 @@
+# Rules of the two web apps, and the tests that prove them
+
+`chat` is `chat-frontend/src/`, `builder` is `workflow-builder-frontend/src/`. A name without a folder is in
+`__tests__/` there. Rules that only the server keeps are not in this list. What only a browser can show (sizes,
+touch, scrolling) belongs to the end-to-end tests.
+
+Run the tests of an app with `npm test` in its folder.
+
+## Approvals and questions
+
+| Rule | Test in the chat | Test in the builder |
+| --- | --- | --- |
+| A person sees what waits for them, what they asked for, and what is done; only the first can be answered | `components/approvals/__tests__/ApprovalGrid`, `components/approvals/__tests__/ApprovalDetailModal` | `ApprovalsPage` |
+| The person who waits sees who must answer | `chatReviewer` | `agentChatReviewer`, `executeModalWaiting` |
+| While a reviewer is asked, no text can be typed, so typing never answers for them | `chatReviewer` | `agentChatReviewer`, `executeModalWaiting` |
+| A tool is approved only with a button, never with a typed "yes" | `chatQuestions` | `agentChatReviewer`, `executeModalWaiting` |
+| An answer names its question | `chatQuestions`, `resumeInterrupt` | `answerNamesQuestion` |
+| An answer to an outdated question approves nothing: the open question is shown instead | `chatQuestions`, `runQuestions` | `agentChatReviewer`, `executeModalWaiting`, `runQuestions` |
+| One press is one answer, also with a double click | `onePress` | `onePress` |
+| Two tabs: a question that was answered in one is replaced or closed in the other | `chatQuestions`, `approvalRowDialog` | `agentChatReviewer`, `executeModalWaiting` |
+| Two tabs: a plan is approved once | `approvalAfterReload` | - |
+| An action is shown exactly as it runs: hidden characters, real addresses, no shortened value where it is decided | `ActionArguments` | `ActionArguments`, `ApprovalsPage` |
+| What is not shown in full cannot be approved, only rejected | `chatQuestions`, `components/approvals/__tests__/ApprovalDetailModal` | `ApprovalsPage`, `executeModalWaiting` |
+| A warning that the action may be partly done stands above the action | `components/approvals/__tests__/ApprovalDetailModal` | `ApprovalsPage`, `agentChatGuards` |
+| A tool that keeps failing: "Try again" or "Go on without it", never "Approved" | `chatReviewer`, `components/approvals/__tests__/ApprovalDetailModal` | `ApprovalsPage`, `executeModalWaiting` |
+| A closed question says why, and is not called stopped or answered | `chatReviewer`, `approvalText` | `ApprovalsPage`, `executeModalWaiting`, `approvalText` |
+| A question that was answered so long ago that the rest has expired can be left | `chatReviewer` | `agentChatReviewer`, `executeModalWaiting` |
+| A waiting page asks for the state once a minute, not while it is hidden, and stops with the first event | `waitForReviewer` | `waitForReviewer` |
+| A list stays on its page when it is read again | `components/approvals/__tests__/ApprovalColumn` | - |
+
+## Runs, plans and their events
+
+| Rule | Test in the chat | Test in the builder |
+| --- | --- | --- |
+| Stop while it works, while it waits, and before the run has an id | `runEnds`, `chatReviewer`, `planWaits` | `agentChatReviewer`, `executeModalWaiting` |
+| Stop just when the run ends: the last event says how it ended, in either order | `runEnds` | `agentChatReviewer`, `executeModalWaiting` |
+| The second press of a double click on Send does not reach Stop, which takes its place | `onePress`, `VoiceRecorder` | `onePress`, `VoiceRecorder` |
+| A late answer to a stop does not touch the next run | `runEnds` | `agentChatReviewer` |
+| After a stop the person is told that an action may be partly done | `runEnds` | `executeModalWaiting` |
+| A reload shows each state again: at work, waiting, asking, ended, failed, not known | `reloadedRuns`, `reloadedPlans`, `chatReviewer`, `chatQuestions`, `approvalAfterReload` | `agentChatReviewer` |
+| An event that comes twice is shown once | `doneEventDedup`, `conversationRuns`, `olderServer` | `agentChatReviewer` |
+| Nothing is shown after the last event, and nothing is connected again | `sse` | `sse` |
+| Events are whole wherever the connection cuts them, also inside a letter | `sse` | `sse` |
+| A lost connection goes on after the last event that was read, and gives up after a few empty tries | `sse`, `sseReconnect` | `sse`, `runs` |
+| A stream that ends without a last event is called neither complete nor failed | `runEnds`, `planWaits` | `plannerStreamEnd`, `agentChatReviewer`, `SimulatorPage` |
+| Connection lost before the server took a request: the text is back in the box | `reloadedRuns`, `refusals` | `executeModalWaiting`, `agentChatReviewer`, `refusals` |
+| Connection lost when the server may have taken it: the person is told to check first | `reloadedRuns`, `reloadedPlans` | `executeModalWaiting`, `agentChatReviewer` |
+| A run or plan stays in its conversation, also when another one is on the screen | `conversationRuns`, `conversationPlans` | `agentChatReviewer` |
+| A new message does not replace a plan that works or waits | `messageWhilePlanRuns` | - |
+| Only the newest plan can be approved | `approvalAfterReload`, `planCard` | - |
+| A run at its step limit is not called complete | `runEnds` | `LiveViewTable` |
+| A failed test run or tool test is not called a success | - | `SimulatorPage`, `saveRefused` |
+
+## People, roles and secrets
+
+| Rule | Test in the chat | Test in the builder |
+| --- | --- | --- |
+| Sign-out leaves nothing of the person in the stores or the browser | `signOut`, `conversationRuns`, `conversationPlans` | `Sidebar` |
+| What arrives after a sign-out is not shown or saved for the next person | `approvalRowDialog`, `botHint`, `conversationRuns` | `Sidebar` (the page is loaded anew) |
+| An expired sign-in leads to the sign-in page, also when a stream finds it | `expiredSignIn` | `expiredSignIn`, `useExtractionProgress` |
+| A server that cannot be reached does not sign anybody out | `AuthGuard`, `authStore` | `AuthGuard` |
+| After a sign-in only an address of this app is opened | `sanitizeRedirect` | `sanitizeRedirect` |
+| Sign-up is offered only where it is open | `signUpClosed` | `signUpClosed` |
+| Each role sees only what it may do | - | `roleGates`, `runRights`, `modelKey`, `guardSettings` |
+| Codes and tokens are not in the address, the storage or the log, and are not shown again | `components/settings/__tests__/pairing`, `components/settings/__tests__/ConnectedAccounts` | `AddChannelModal` |
+| A personal bot answers nobody until its owner has sent the code; an expired code goes away | `components/settings/__tests__/pairing`, `botHint` | - |
+| A shared bot says that it answers everybody who can write to it | - | `saveRefused` |
+| The saved key of a model is not sent to another address | - | `modelKey` |
+| There are only Telegram and Slack bots | `components/settings/__tests__/ConnectedAccounts` | `AddChannelModal` |
+
+## Refusals, texts and edges
+
+| Rule | Test in the chat | Test in the builder |
+| --- | --- | --- |
+| A refusal is known by its code, not by its sentence | `sse`, `refusals` | `sse`, `refusals` |
+| After a refusal the text is kept and the person can go on | `refusals` | `refusals`, `saveRefused` |
+| A refused save is shown at its form, which stays open | `components/settings/__tests__/ConnectedAccounts` | `saveRefused`, `AddChannelModal`, `modelKey` |
+| A list that could not be loaded says so and can be asked for again, and is not called empty | `historyLoad`, `ThreadsPage` | `ApprovalsPage`, `RolesManagement` |
+| HTML, scripts and images in the text of a model, a tool or a person do nothing | `textFromOutside`, `typedText`, `ActionArguments` | `textFromOutside`, `ChatMarkdown` |
+| Nothing but spaces is not sent; a very long text is sent complete | `typedText` | `typedText` |
+| A file that was taken away is never sent, also when it was still on its way | `components/chat/__tests__/ChatInputDeferredUpload` | `ExecuteModalDeferredUpload` |
+| A late answer does not replace what was opened after it, or take the person away from another page | `positionChange`, `ThreadsPage`, `conversationRuns` | `lateAnswers` |
+| The microphone is off when the person leaves, and nothing of it is sent | `VoiceRecorder` | `VoiceRecorder` |
+| Fields that an older server does not send are not needed | `olderServer` | `olderServer` |
+| Days and times are those of the person, or the days that the server counted | `ThreadsPage` | `ScheduleModal`, `EvaluationTrendChart` |
+| Controls have names and work with the keyboard | `sidebarNames`, `planCard`, `ThreadsTable` | `keyboard`, `Sidebar`, `RolesManagement` |
+| The focus goes to a question and back to the box | `chatQuestions` | `agentChatReviewer`, `ApprovalsPage` |
+
+Files that both apps have are the same in both: `scripts/check-shared-frontend.sh`.
+
+## Faults that were repaired
+
+Each has a test that fails without its repair.
+
+| Commit | Behaviour | Test |
+| --- | --- | --- |
+| `3f0e5f5` | What is approved is shown exactly, and a page says when waiting ends | builder `ActionArguments`, `executeModalWaiting`, `waitForReviewer` |
+| `a0fe0cf` | A Viewer gets no node palette and no node test | builder `roleGates` |
+| `d501376` | Warnings and real addresses stay in sight | builder `ActionArguments`, `ApprovalsPage` |
+| `a918613` | Only what is shown in full can be approved | builder `ApprovalsPage`, `executeModalWaiting` |
+| `e45dcfb` | An answer is for the question on the screen | builder `answerNamesQuestion`, `executeModalWaiting` |
+| `b9a810e` | Messages stay, outdated questions go | builder `runQuestions`, `executeModalWaiting` |
+| `eaad069` | The history is there before a message can be sent | builder `agentChatReviewer` |
+| `8df088c` | Every run stays in its conversation | chat `conversationRuns`, `conversationPlans` |
+| `2a82e63` | Runs go on after a reload, also from the queue | chat `reloadedRuns`, `reloadedPlans` |
+| `6995751` | An ended run is shown once, a failed plan can be loaded again | chat `conversationRuns`, `conversationPlans` |
+| `69b051f` | An expired result is called so | builder `waitForReviewer`, `agentChatReviewer` |
+| `4da37df` | A running plan is not lost from sight | chat `reloadedPlans`, `messageWhilePlanRuns` |
+| `2fb85d0` | A stream that ends without a last event is connected again | chat `sseReconnect`, `planWaits` |
+| `7398024` | Nobody is signed out because the server is away | both `AuthGuard`; chat `authStore` |
+| `2d396c2` | An answer counts as refused only when the server refused it | chat `chatQuestions` |
+| `3e93d94` | An answered approval does not come back with an older list | chat `stores/__tests__/approvalStore` |
+| `e76656f` | Only the newest plan can be approved | chat `components/deepAgent/__tests__/DeepAgentChat` |
+| `b8180c3` | A conversation that could not be loaded says so | chat `historyLoad` |
+| `fb19576` | A lost request and an unfinished stream are called so | builder `executeModalWaiting`, `agentChatReviewer` |
+| `e3fa4ed` | A role that could not be changed says why | builder `RolesManagement` |
+| `11749ea` | Sign-out loads the page anew | builder `Sidebar` |
+| `a773611` | A plan can be approved after a reload, once | chat `approvalAfterReload` |
+| `c77a697` | A plan that is made or waits is kept | chat `messageWhilePlanRuns` |
+| `e24ca94` | The X of the box for changes closes it and sends nothing | chat `planCard` |
+| `1838ab3` | A plan for an agent that ends without a last word is called so | builder `plannerStreamEnd` |
+| `b930634` | A role is made once, and opens with the keyboard | builder `RolesManagement` |
+| `ae0223a` | The collapsed sidebar names its buttons | builder `Sidebar` |
+| `d7f840d` | The button that deletes a role keeps its name | builder `RolesManagement` |
+| `e37aedf` | The key is asked for when the address of a model changes | builder `modelKey` |
+| `e216158` | The buttons of the menu have names | chat `sidebarNames` |
+| `1f2784c` | The links of a closed menu group are not in the tab order | builder `Sidebar` |
+| `d0beb49` | The planner says below the choice of tools why it stopped | builder `plannerStreamEnd` |
+| `dfef266` | A failed test run is not called complete | builder `SimulatorPage` |
+| `4609c33` | The text stays after a refusal | chat `refusals` |
+| `6fb3e30` | The text stays after a refusal | builder `refusals` |
+| `2fa7884` | What only a builder may do is left out for others | builder `runRights` |
+| `c2e0452` | A refused save stays at its form | builder `saveRefused`, `savedModel` |
+| `cba1989` | The menu on a phone closes when the hint about a bot is followed | chat `botHint` |
+| `ccbbaa4` | The save button stays in reach beside a long error | only in a browser |
+| `f9148c5` | A refusal is known by its code; a stream ends with its last event | both `refusals`, `sse` |
+| `1153cee` | Saved chats and the collapsed menu work with the keyboard | builder `keyboard` |
+| `d4fc792` | The menu on a phone closes with each of its links | chat `sidebarNames`, `components/settings/__tests__/SettingsSidebar` |
+| `d4eafb3` | Threads are found by the day of the person | chat `ThreadsPage`, `ThreadsFilters` |
+| `31b97e1` | Charts show the day that the server counted | builder `EvaluationTrendChart` |
+| `2a58543` | A code block without a language keeps its lines | both `textFromOutside` |
+| `9ff514b` | The controls of the threads have names and work by touch and keyboard; sizes only in a browser | chat `ThreadsTable`, `ThreadsFilters` |
+| `a93eaae` | A narrow window begins with the menu closed; sizes only in a browser | builder `windowSize` |
+| `09a1aff` | A stream that finds the sign-in expired leads to the sign-in page | both `expiredSignIn` |
+| `d5581b6` | One workflow or knowledge base is never shown or run in place of another | builder `lateAnswers` |
+| `ddffc91` | A file that was taken away is not sent | chat `components/chat/__tests__/ChatInputDeferredUpload`, builder `ExecuteModalDeferredUpload` |
+| `68df7e9` | Only the work of the open position is offered | chat `positionChange` |
+| `6758a3e` | A double click starts a run and does not stop it; the microphone is off on leaving | both `onePress`, `VoiceRecorder` |
+| `48ea113` | A list of approvals stays on its page | chat `components/approvals/__tests__/ApprovalColumn` |
