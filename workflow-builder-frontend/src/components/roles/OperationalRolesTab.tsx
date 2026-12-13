@@ -183,7 +183,6 @@ export default function OperationalRolesTab() {
                     onClick={() => void change(() => deleteRole(role.id))}
                     disabled={saving}
                     className="text-spotify-silver hover:text-spotify-red transition-colors p-1 disabled:opacity-50"
-                    aria-label={`Delete ${role.name}`}
                     title="Delete role"
                   >
                     <Trash2 size={14} />

@@ -516,7 +516,7 @@ describe('RolesManagement', () => {
       expect(screen.getByText('alice')).toBeInTheDocument();
       await user.keyboard(' ');
       expect(screen.queryByText('alice')).not.toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Delete Finance Approval' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Delete role' })).toBeInTheDocument();
     });
 
     it('shows that a role was not created, and keeps what was typed', async () => {
