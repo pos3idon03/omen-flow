@@ -6,7 +6,7 @@ so a rule for an agent reads like its work: first call this tool, then say that.
 
 A step may have:
     text        what the model says
-    calls       [{"name": ..., "args": {...}}]
+    calls       [{"name": ..., "args": {...}}], where {"find": "regex"} as a value is what its group found in the request
     hold        wait until POST /control/release/<name>, to look at the app while it works
     status      an HTTP error in place of an answer
     times       only for the first n requests that get this step, then the next one counts
@@ -37,6 +37,7 @@ _KINDS = {
     "task-completion auditor": "task_judge",
     "impartial AI auditor": "llm_judge",
     "You are a quality checker": "quality",
+    "You extract reusable lessons": "lessons",
     "senior writer agent producing the FINAL response": "final",
 }
 _VERDICT = json.dumps({"satisfied": True, "reason": "Fine", "retry_instruction": ""})
@@ -45,6 +46,7 @@ _DEFAULTS = {
     "clarify": json.dumps({"needs_clarification": False, "message": "", "questions": []}),
     "task_judge": _VERDICT,
     "quality": _VERDICT,
+    "lessons": "[]",
     "llm_judge": json.dumps({"overall_score": 0.9, "reasoning": "Fine"}),
 }
 
@@ -87,9 +89,14 @@ def _text(message: dict[str, Any]) -> str:
     return content if isinstance(content, str) else " ".join(p.get("text", "") for p in content if isinstance(p, dict))
 
 
+# The app writes these itself, in the name of the person
+_REMINDERS = ("[Supervisor Task]", "[SYSTEM REMINDER]", "SYSTEM:")
+
+
 def _tool_results(messages: list[dict[str, Any]]) -> int:
     """How many tools answered since the person last wrote."""
-    since = max((i for i, m in enumerate(messages) if m["role"] == "user"), default=0)
+    said = (i for i, m in enumerate(messages) if m["role"] == "user" and not _text(m).startswith(_REMINDERS))
+    since = max(said, default=0)
     return sum(m["role"] == "tool" for m in messages[since:])
 
 
@@ -130,7 +137,7 @@ async def chat(request: Request) -> Response:
         "tools": [t["function"]["name"] for t in body.get("tools") or []],
         "messages": [{"role": m["role"], "text": _text(m), "calls": m.get("tool_calls") or []} for m in messages],
     })
-    step = _choose(kind, whole, messages)
+    step = _filled(_choose(kind, whole, messages), whole)
     if "hold" in step:
         await _gate(step["hold"]).wait()
     if "status" in step:
@@ -138,6 +145,19 @@ async def chat(request: Request) -> Response:
     if body.get("stream"):
         return StreamingResponse(_chunks(step), media_type="text/event-stream")
     return JSONResponse(_envelope("chat.completion", {"message": _message(step)}, _finish(step)))
+
+
+def _filled(step: dict[str, Any], whole: str) -> dict[str, Any]:
+    """The step with every ``{"find": regex}`` replaced by the newest text that fits."""
+
+    def fill(value: Any) -> Any:
+        if isinstance(value, dict) and set(value) == {"find"}:
+            return (re.findall(value["find"], whole) or ["nothing found"])[-1]
+        if isinstance(value, dict):
+            return {k: fill(v) for k, v in value.items()}
+        return [fill(v) for v in value] if isinstance(value, list) else value
+
+    return {**step, "calls": fill(step["calls"])} if "calls" in step else step
 
 
 def _message(step: dict[str, Any]) -> dict[str, Any]:

@@ -154,6 +154,13 @@ class Workshop:
             "auth_method": "bearer", "api_key": "e2e-bank-key",
         })["id"]
 
+    @cached_property
+    def sandbox(self) -> str:
+        """The tools for code. They do not come with the app, so somebody has to add them."""
+        return self.api.post("/tools", {
+            "name": f"Sandbox {tag()}", "source_tool": "sandbox_toolkit", "tool_type": "langchain",
+        })["id"]
+
     def agent_config(self, skills: list[str], guard: dict[str, Any] | None, **more: Any) -> dict[str, Any]:
         model = {"vendor_name": "openai", "name": "fake-model", "id": self.model["id"]}
         return {

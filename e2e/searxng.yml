@@ -13,6 +13,7 @@ server:
 engines:
   - name: stand-in
     engine: json_engine
+    enable_http: true
     shortcut: e2e
     categories: [general]
     search_url: http://fakes:9000/search?q={query}

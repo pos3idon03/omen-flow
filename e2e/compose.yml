@@ -78,12 +78,15 @@ services:
     image: ${E2E_PROJECT}-sandbox-base:latest
     profiles: [build-only]
 
+  supabase-gateway:
+    container_name: !reset null
+    volumes: !override ["${E2E_DIR}/gateway.conf:/etc/nginx/conf.d/default.conf:ro"]
+
   redis: *unnamed
   checkpoint-db: *unnamed
   app-db: *unnamed
   db-migrate: *unnamed
   postgrest: *unnamed
-  supabase-gateway: *unnamed
   mcp-drawio: *unnamed
   mcp-excel: *unnamed
   mcp-markitdown: *unnamed
