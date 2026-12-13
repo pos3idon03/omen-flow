@@ -3,11 +3,12 @@
 import json
 
 import pytest
+from langchain_core.messages import HumanMessage
 from langgraph.checkpoint.memory import MemorySaver
 
 from app.features.simulator.suite_runner import run_suite_inline
 from app.features.workflow import agent_tester, workflow_compiler, workflow_manager
-from app.graph.nodes import code_exec_agent
+from app.graph.nodes import code_exec_agent, document_ingestion_node
 from app.graph.nodes.agent_node import factory
 from tests.features.approvals.agent_kit import Team, agent_config, asks, call, one_agent
 
@@ -99,6 +100,56 @@ async def test_tools_for_attached_files_are_mocks_and_the_file_stays(team, simul
     result = await simulate("agent")
     assert result["actual_output"] == "Read."
     assert json.loads(team.told()[0])["status"] == "success"
+
+
+GUARDED = {"skill_approval_configs": {"mail": {"enabled": True, "notification_channel": "approvals_page"}}}
+
+
+@pytest.mark.parametrize("kind", ["agent", "workflow"])
+@pytest.mark.parametrize("mode,config", [
+    ("solo", GUARDED), ("deep_agent", GUARDED),
+    ("deep_agent", {"deep_agent_config": {"interrupt_tools": ["send_mail"]}}),
+])
+async def test_a_mock_needs_no_reviewer(team, simulate, fake_db, kind, mode, config):
+    team.says(asks(MAIL), "All sent.")
+    result = await simulate(kind, mode=mode, **config)
+    assert team.ran == [] and fake_db.rows("approvals") == []
+    assert json.loads(team.told()[0])["status"] == "success"
+    if kind == "agent":
+        assert result["actual_output"] == "All sent."
+
+
+@pytest.mark.parametrize("kind", ["agent", "workflow"])
+@pytest.mark.parametrize("mode", ["solo", "deep_agent"])
+async def test_the_result_says_which_tools_were_used(team, simulate, kind, mode):
+    team.says(asks(MAIL), asks(call("searxng_search", "c2", text="x")), "All sent.")
+    result = await simulate(kind, mode=mode)
+    assert result["tool_sequence"] == ["send_mail", "searxng_search"]
+    assert result["traces"][0]["tool_args"]["to"] == "a@example.com"
+    assert "Mock search result" in result["traces"][1]["tool_response"]
+
+
+async def test_one_scenario_does_not_have_the_tools_of_another(team, simulate):
+    team.says(asks(MAIL), "All sent.", "Nothing to do.")
+    assert len((await simulate("agent"))["traces"]) == 1
+    assert (await simulate("agent"))["traces"] == []
+
+
+async def test_files_are_not_stored(fake_db, monkeypatch):
+    async def acted(*args, **kwargs):
+        raise AssertionError("something was stored or read")
+
+    for name in ("embed_and_store_chunks", "_get_attachment_bytes"):
+        monkeypatch.setattr(document_ingestion_node, name, acted)
+    node = await document_ingestion_node.create_document_ingestion_node(
+        {"_simulator_dry_run": True, "embedding_model": "ollama/e"},
+    )
+    out = await node({"thread_id": "t-1", "messages": [HumanMessage(
+        "[Attachment info: storage_path='pdf/a.pdf']\n[PDF content – b.pdf]:\nWe open at nine",
+    )]})
+    assert fake_db.rows("rag_stores") == fake_db.rows("rag_documents") == []
+    assert "2 document(s)" in out["messages"][0].content
+    assert out["agent_data"]["__doc_ingestion__"]["embedding_model"] == "ollama/e", "the agent has its tool for them"
 
 
 ROUTES = [

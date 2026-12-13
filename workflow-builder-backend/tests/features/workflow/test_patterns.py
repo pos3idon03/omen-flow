@@ -64,7 +64,6 @@ READERS = {  # what reads the text, and a text it is for, in its parts
     "file of a message": (lambda text: document_ingestion_node._collect_shared_file_refs(text, []), FILE),
     "text of a file": (lambda text: document_ingestion_node._collect_shared_file_refs(text, []), TEXT),
     "place of a file": (document_ingestion_node._FILE_URL_RE.search, ("storage_path='", "a", "'")),
-    "number of a file": (document_ingestion_node._DOC_ID_RE.search, ("document_id:", " ", "a")),
     "code": (code_exec_agent._extract_code_blocks, ("```", "python", " ", "\n", "x = 1", "\n", "```")),
     "mention": (spoken_to, ("<@", "U1", "|", "bot", ">")),
 }

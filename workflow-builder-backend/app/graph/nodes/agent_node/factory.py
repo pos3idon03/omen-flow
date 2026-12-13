@@ -241,7 +241,10 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
     if dry_run:
         failed_tool_sources = []
 
-    guard_configs = build_guard_lookup(skill_approval_configs, tool_name_to_skill_id, tool_metadata)
+    # A mock does nothing, so nobody has to approve it.
+    guard_configs = {} if dry_run else build_guard_lookup(
+        skill_approval_configs, tool_name_to_skill_id, tool_metadata,
+    )
 
     regular_tools, library_tools = partition_tools(all_tools)
     guarded_at_provider = [n for n in get_library_tool_names(library_tools) if n in guard_configs]
@@ -444,7 +447,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
     } | set(library_tool_names)
 
     # The deep agent's own list holds tool names or skill ids. A skill in it is guarded like any other.
-    interrupt_tools = (config.get("deep_agent_config") or {}).get("interrupt_tools") or []
+    interrupt_tools = (not dry_run and (config.get("deep_agent_config") or {}).get("interrupt_tools")) or []
     deep_review = functools.partial(
         review_tool,
         guard_configs=build_guard_lookup(

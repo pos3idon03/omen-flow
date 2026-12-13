@@ -24,7 +24,6 @@ from app.features.rag.embedding_manager import embed_and_store_chunks
 from app.features.rag.model_resolver import resolve_rag_embedding_model
 from app.features.workflow.agent_text import note
 from app.graph.state import WorkflowState
-from app.utils.config import get_documents_reader_url
 from app.utils.logger import get_logger
 from app.utils.safe_filename import sanitize_for_mcp
 
@@ -68,6 +67,26 @@ async def create_document_ingestion_node(config: dict[str, Any]) -> Callable:
 
     embedding_model = await resolve_rag_embedding_model(embedding_model_cfg)
 
+    def ingested(store_id: str, thread_id: str, documents: int, chunks: int) -> dict[str, Any]:
+        summary = (
+            f"Ingested {documents} document(s) into knowledge store "
+            f"({chunks} chunks indexed, thread={thread_id}). "
+            f"Downstream agents can query this store using the "
+            f"query_workflow_documents tool."
+        )
+        return {
+            "messages": [note(summary, agent=node_name)],
+            "agent_data": {
+                DOC_INGESTION_STATE_KEY: {
+                    "store_id": store_id,
+                    "embedding_model": embedding_model,
+                    "thread_id": thread_id,
+                    "document_count": documents,
+                    "chunk_count": chunks,
+                },
+            },
+        }
+
     async def document_ingestion_node(state: WorkflowState) -> dict[str, Any]:
         messages = list(state.get("messages", []))
         run_id = state.get("run_id", f"run_{uuid.uuid4().hex[:12]}")
@@ -80,6 +99,9 @@ async def create_document_ingestion_node(config: dict[str, Any]) -> Callable:
                 node_name,
             )
             return {"messages": [note("No documents found to ingest.", agent=node_name)]}
+
+        if config.get("_simulator_dry_run"):  # nothing is stored, and the agents only have a mock of the tool for it
+            return ingested("simulation", thread_id, len(attachments), 0)
 
         store, reused = await _get_or_create_thread_store(
             thread_id=thread_id,
@@ -181,24 +203,7 @@ async def create_document_ingestion_node(config: dict[str, Any]) -> Callable:
             "document_count": processed_docs,
         })
 
-        summary = (
-            f"Ingested {processed_docs} document(s) into knowledge store "
-            f"({total_chunks} chunks indexed, thread={thread_id}). "
-            f"Downstream agents can query this store using the "
-            f"query_workflow_documents tool."
-        )
-        return {
-            "messages": [note(summary, agent=node_name)],
-            "agent_data": {
-                DOC_INGESTION_STATE_KEY: {
-                    "store_id": store_id,
-                    "embedding_model": embedding_model,
-                    "thread_id": thread_id,
-                    "document_count": processed_docs,
-                    "chunk_count": total_chunks,
-                },
-            },
-        }
+        return ingested(store_id, thread_id, processed_docs, total_chunks)
 
     return document_ingestion_node
 
@@ -265,7 +270,6 @@ def _extract_attachments(messages: list[Any]) -> list[dict[str, Any]]:
 # A file name is never longer than that, so a long text without an end is left at once.
 _FILE_URL_RE = re.compile(r"storage_path='([^']+)'")
 _SHARED_FNAME_RE = re.compile(r"shared_filename:\s{0,9}(\S.{0,300}?)(?=,\s*uri:|[]\"]|$)")
-_DOC_ID_RE = re.compile(r"document_id:\s*(\S+)")
 
 _INLINE_TEXT_RE = re.compile(
     r"\[(?:OCR text extracted from|Excel file content\s*[–—-]|"
@@ -303,11 +307,6 @@ def _collect_shared_file_refs(text: str, out: list[dict[str, Any]]) -> None:
             elif fname in inline_text_by_name:
                 entry["pre_extracted_text"] = inline_text_by_name[fname]
             out.append(entry)
-
-    for m in _DOC_ID_RE.finditer(text):
-        doc_id = m.group(1).rstrip("]),\"'")
-        if doc_id:
-            out.append({"document_id": doc_id})
 
     for m in _FILE_URL_RE.finditer(text):
         path = m.group(1)
@@ -350,17 +349,6 @@ async def _get_attachment_bytes(att: dict[str, Any]) -> bytes | None:
             return await storage_dal.download_file(storage_path)
         except Exception as exc:
             logger.warning("Failed to download from storage %s: %s", storage_path, exc)
-
-    doc_id = att.get("document_id")
-    if doc_id:
-        try:
-            import httpx
-            async with httpx.AsyncClient(timeout=60) as client:
-                resp = await client.get(f"{get_documents_reader_url()}/pdf/{doc_id}/download")
-                resp.raise_for_status()
-                return resp.content
-        except Exception as exc:
-            logger.warning("Failed to download document %s: %s", doc_id, exc)
 
     return None
 

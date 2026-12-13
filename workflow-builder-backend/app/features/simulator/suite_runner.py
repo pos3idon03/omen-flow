@@ -15,7 +15,7 @@ from typing import Any, AsyncIterator
 from langchain_core.messages import AIMessage
 
 from app.dal import simulator_dal as dal
-from app.features.simulator.mock_tool_provider import TraceCollector, get_mock_response
+from app.features.simulator.mock_tool_provider import collect_traces
 from app.features.simulator.trace_evaluator import evaluate_trace
 from app.features.simulator.static_analyzer import (
     analyze_agent,
@@ -85,10 +85,9 @@ async def _invoke_workflow_dry_run(
     }
 
     node_outputs: list[dict[str, Any]] = []
-    trace_collector = TraceCollector()
     t0 = time.monotonic()
 
-    with project_scope(SIMULATOR_PROJECT):
+    with project_scope(SIMULATOR_PROJECT), collect_traces() as trace_collector:
         try:
             async for chunk in compiled.astream(query, config=config, stream_mode="updates"):
                 for node_name, node_data in chunk.items():
@@ -103,15 +102,6 @@ async def _invoke_workflow_dry_run(
                                         content = "\n".join(text_parts)
                                     if content:
                                         output["response"] = content
-                                    tool_calls = getattr(msg, "tool_calls", None)
-                                    if tool_calls:
-                                        for tc in tool_calls:
-                                            trace_collector.record_tool_call(
-                                                tool_name=tc.get("name", ""),
-                                                tool_args=tc.get("args", {}),
-                                                tool_response=get_mock_response("", tc.get("name", "")).get("status", "mock"),
-                                                latency_ms=0.0,
-                                            )
                                     break
                     node_outputs.append(output)
         except Exception as exc:
@@ -179,26 +169,11 @@ async def _invoke_agent_dry_run(
         max_iterations=max_iterations,
     )
 
-    trace_collector = TraceCollector()
     t0 = time.monotonic()
 
-    with project_scope(SIMULATOR_PROJECT):
+    with project_scope(SIMULATOR_PROJECT), collect_traces() as trace_collector:
         try:
-            async for chunk in compiled.astream(state, config=run_config, stream_mode="updates"):
-                for node_name, node_data in chunk.items():
-                    if isinstance(node_data, dict) and "messages" in node_data:
-                        for msg in reversed(node_data["messages"]):
-                            if isinstance(msg, AIMessage):
-                                tool_calls = getattr(msg, "tool_calls", None)
-                                if tool_calls:
-                                    for tc in tool_calls:
-                                        trace_collector.record_tool_call(
-                                            tool_name=tc.get("name", ""),
-                                            tool_args=tc.get("args", {}),
-                                            tool_response=get_mock_response("", tc.get("name", "")).get("status", "mock"),
-                                            latency_ms=0.0,
-                                        )
-                                break
+            await compiled.ainvoke(state, config=run_config)
         except Exception as exc:
             logger.warning("Agent dry-run invocation failed: %s", exc)
 

@@ -7,7 +7,11 @@ the agent can continue its execution trajectory without acting anywhere.
 
 from __future__ import annotations
 
+import json
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from typing import Any
 
@@ -115,13 +119,15 @@ class MockTool(BaseTool):
     original_name: str = Field(default="")
 
     def _run(self, *args: Any, **kwargs: Any) -> str:
-        import json
         response = get_mock_response(self.source_tool, self.original_name)
+        text = json.dumps(response)
+        if collector := _collector.get():
+            collector.record_tool_call(self.original_name, kwargs, text, self.source_tool)
         logger.debug(
             "MockTool '%s' (source=%s) returning mock response",
             self.original_name, self.source_tool,
         )
-        return json.dumps(response)
+        return text
 
     async def _arun(self, *args: Any, **kwargs: Any) -> str:
         return self._run(*args, **kwargs)
@@ -188,6 +194,20 @@ class MockCodeExecutor:
 
     async def cleanup(self) -> None:
         return None
+
+
+_collector: ContextVar["TraceCollector | None"] = ContextVar("trace_collector", default=None)
+
+
+@contextmanager
+def collect_traces() -> Iterator["TraceCollector"]:
+    """The calls of mock tools in the runs that are started inside."""
+    collector = TraceCollector()
+    token = _collector.set(collector)
+    try:
+        yield collector
+    finally:
+        _collector.reset(token)
 
 
 class TraceCollector:
