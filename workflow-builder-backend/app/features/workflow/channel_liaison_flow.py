@@ -20,6 +20,7 @@ from app.features.workflow.workflows_liaison_internal import (
     to_liaison_refs,
 )
 from app.features.workflow.workflows_liaison_internal.types import RoutingContextInput
+from app.utils.answer_words import DECLINES, STARTS
 from app.utils.errors import RunStoppedError
 from app.utils.logger import get_logger
 
@@ -364,7 +365,7 @@ async def handle_pending_selection(
                 rights=rights,
             )
 
-        if reply in {"yes", "y", "ok", "accept", "sure", "go"}:
+        if reply in STARTS:
             if payload.get(_WITH_CODE) and not by_code:
                 if await show_pending(channel, channel_type, pending, event_payload, rights):
                     return {"status": "awaiting_confirm"}
@@ -391,7 +392,7 @@ async def handle_pending_selection(
                 "execution": exec_result,
             }
 
-        if reply in {"no", "n", "reject", "cancel"}:
+        if reply in DECLINES:
             alts = _allowed(payload.get("alternatives"), rights)
             if not alts:
                 if not await pending_route_selection_dal.claim_pending(pending["id"]):

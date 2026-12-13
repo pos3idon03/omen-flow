@@ -314,7 +314,8 @@ async def test_dm_reply_in_a_thread_is_queued_without_a_pending_question(slack, 
     assert fake_redis.jobs[0].args[4]["thread_ts"] == "8.1"
 
 
-@pytest.mark.parametrize("word", ["yes", "Y", "ok", "ACCEPT", "sure", "go", "No", "n", "reject", "cancel", "1", "2", "3"])
+@pytest.mark.parametrize("word", ["yes", "Y", "ok", "ACCEPT", "sure", "go", "No", "n", "reject", "cancel", "1", "2", "3",
+                                  "approved", "true", "rejected", "yes!"])
 async def test_every_bare_answer_gets_the_hint(slack, fake_redis, word):
     await slack.dm(ts="5.1", text=word)
     assert fake_redis.jobs == []
@@ -322,7 +323,7 @@ async def test_every_bare_answer_gets_the_hint(slack, fake_redis, word):
     assert not hasattr(slack.sent[-1], "thread_ts")  # a top-level DM, not threaded under "YES"
 
 
-@pytest.mark.parametrize("text", ["yes please", "4", "yes!"])
+@pytest.mark.parametrize("text", ["yes please", "4", "no problem"])
 async def test_other_dms_are_not_hinted(slack, fake_redis, text):
     await slack.dm(ts="5.1", text=text)
     assert len(fake_redis.jobs) == 1

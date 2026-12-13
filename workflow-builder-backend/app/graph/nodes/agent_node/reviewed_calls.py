@@ -14,7 +14,6 @@ checkpointer of its own, which makes LangGraph use that one.
 
 import hashlib
 import json
-import re
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Awaitable, Callable, Iterator, TypedDict
@@ -24,14 +23,12 @@ from langgraph.errors import GraphBubbleUp
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
+from app.utils.answer_words import approves, clearly_rejects
 from app.utils.errors import ActionCutOffError, ApprovalOutOfDateError, text_for_people
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-_APPROVALS = frozenset({"approved", "approve", "yes", "true"})
-# "no", alone or before a comma or the like. In "no problem" and "No. 5 is right" it is none.
-_CLEAR_NO = re.compile(r"(no|reject|rejected)\s*($|[,:;!]|\.(?!\s*\d))", re.IGNORECASE)
 _STEP_LIMIT = 10_000  # the agent's own limit on tool rounds ends the run long before
 
 
@@ -77,7 +74,7 @@ def is_approval(answer: Any) -> bool:
 
 def is_clear_rejection(answer: Any) -> bool:
     """Whether ``answer`` says no, and is not just some text. A text that does not approve rejects too."""
-    return _CLEAR_NO.match(str(answer).strip()) is not None
+    return clearly_rejects(str(answer))
 
 
 def not_run(call: dict[str, Any], reason: str, **extra: Any) -> ToolMessage:
@@ -98,7 +95,7 @@ def refuse(call: dict[str, Any]) -> ToolMessage:
 def _decision(answer: Any) -> tuple[bool, str]:
     """``(approved, feedback)``. Whatever is not one of these words, alone or with a "." or "!", is a rejection."""
     text = str(answer).strip()
-    return text.rstrip(" .!,").lower() in _APPROVALS, text.partition(":")[2].strip()
+    return approves(text), text.partition(":")[2].strip()
 
 
 @contextmanager

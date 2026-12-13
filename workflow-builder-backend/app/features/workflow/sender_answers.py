@@ -11,6 +11,7 @@ from typing import Any
 from app.dal import pending_interrupt_dal, pending_route_selection_dal
 from app.features.channels.sender_question import is_action
 from app.features.workflow import run_origin
+from app.utils.answer_words import APPROVES, REJECTS
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -18,11 +19,10 @@ logger = get_logger(__name__)
 _SHORTEST = 3
 # A code always has a digit, so that no word is taken for one.
 _CODED = re.compile(
-    r"(?:(?P<verb>yes|approve|approved|true|no|reject|rejected)[\s,:]+)?"
+    rf"(?:(?P<verb>{'|'.join([*sorted(APPROVES), *REJECTS])})[\s,:]+)?"
     r"(?P<code>(?=[0-9a-f]*\d)[0-9a-f]{3,32})(?P<rest>(?!\w).*)",
     re.IGNORECASE | re.DOTALL,
 )
-_NOES = ("no", "reject", "rejected")
 
 
 @dataclass(frozen=True)
@@ -106,7 +106,7 @@ def choose(
     has_more = bool(rest.strip(" \t\n.!,"))
     fitting = [one for one in waiting if named and one.has_code(named["code"])]
     if len(fitting) == 1:
-        if verb in _NOES:
+        if verb in REJECTS:
             return fitting[0], f"no{rest}" if has_more else "no", True
         if verb and not has_more:
             return fitting[0], "yes", True

@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.features.channels.channel_replier import extract_sender_key
+from app.utils.answer_words import is_bare
 
 # Slack ids and timestamps. Strict so a value can never contain the ":" that
 # separates the parts of a sender key.
@@ -23,11 +24,6 @@ _ADDRESSES_SOMEONE = re.compile(
 
 _ALLOWED_SUBTYPES = frozenset({"file_share", "thread_broadcast"})
 _EVENT_TYPES = frozenset({"message", "app_mention"})
-
-# A top-level DM that is only one of these is an answer meant for an open question.
-BARE_ANSWERS = frozenset({
-    "yes", "y", "ok", "accept", "sure", "go", "no", "n", "reject", "cancel", "1", "2", "3",
-})
 
 
 @dataclass(frozen=True)
@@ -102,5 +98,5 @@ def interpret(event: Any, bot_user_id: str) -> SlackMessage | None:
         text=text,
         event_payload=payload,
         needs_pending=not is_dm and not explicit,
-        bare_answer_hint=is_dm and not in_thread and text.lower() in BARE_ANSWERS,
+        bare_answer_hint=is_dm and not in_thread and is_bare(text),
     )
