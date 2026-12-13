@@ -2024,12 +2024,8 @@ async def _dispatch_approval(
     """
     from app.features.agents import waiting_steps
     from app.features.approvals import approval_manager
-    from app.features.approvals.approval_formatter import (
-        format_arguments,
-        format_guard_description,
-        mask_secrets,
-    )
-    from app.features.channels.slack_approval import fits_in_section, send_approval_message
+    from app.features.approvals.approval_formatter import format_guard_description, slack_content
+    from app.features.channels.slack_approval import fits_in_section, send_approval_message, why_not_approved
 
     channel = pause_gate.channel_of(interrupt)
     if channel not in pause_gate.REVIEWER_CHANNELS:
@@ -2050,14 +2046,12 @@ async def _dispatch_approval(
         )
 
     # What the reviewer decides on. Whatever Slack has no room for must be in the app.
-    slack_content = interrupt.get("interrupt_content")
-    description = slack_content or prompt
-    if slack_content and not fits_in_section(prompt):
-        description = f"{prompt}\n\n{slack_content}"
+    content = interrupt.get("interrupt_content")
+    description = content or prompt
+    if content and not fits_in_section(prompt):
+        description = f"{prompt}\n\n{content}"
     if interrupt.get("interrupt_type") == "guard" and interrupt.get("tool_name"):
-        tool_args = interrupt.get("tool_args") or {}
-        description = format_guard_description(interrupt["tool_name"], tool_args)
-        slack_content = format_arguments(interrupt.get("slack_tool_args") or mask_secrets(tool_args))
+        description = format_guard_description(interrupt["tool_name"], interrupt.get("tool_args") or {})
 
     note = ""
     if interrupt.get("may_be_partly_done"):
@@ -2100,12 +2094,14 @@ async def _dispatch_approval(
     if channel != "slack" or approval.get("reused"):
         return approval
     try:
+        refusal = why_not_approved(interrupt, metadata)
         await send_approval_message(
             approval_id=approval["id"],
             slack_bot_id=interrupt.get("slack_bot_id") or "",
             slack_channel_id=interrupt.get("slack_channel_id") or "",
             prompt=prompt,
-            content=slack_content,
+            content=slack_content(interrupt)[0],
+            no_approval=refusal.message if refusal else "",
         )
     except Exception as exc:
         logger.error(

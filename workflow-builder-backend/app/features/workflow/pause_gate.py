@@ -29,6 +29,7 @@ from app.features.workflow.checkpoint_pool import get_async_postgres_saver, is_s
 from app.features.workflow.run_event_stream import was_thread_stopped
 from app.graph.state import WorkflowState
 from app.utils.errors import (
+    ActionTooLongError,
     ApprovalOutOfDateError,
     NoQuestionError,
     QuestionClosedError,
@@ -213,8 +214,17 @@ async def _ensure_not_stopped(thread_id: str | None) -> list[WaitingPause] | Non
     return pauses
 
 
-async def ensure_typed_allowed(thread_id: str | None) -> None:
-    """Refuse early, before files are processed or a job is queued.
+def _approves_unseen(pause: WaitingPause, value: Any) -> bool:
+    """Whether ``value`` approves an action that was too long to be shown in full."""
+    from app.features.approvals.approval_formatter import is_too_long
+    from app.graph.nodes.agent_node.reviewed_calls import is_approval
+
+    shown = pause.value.get("approval_metadata") if isinstance(pause.value, dict) else None
+    return is_too_long(shown) and is_approval(value)
+
+
+async def ensure_typed_allowed(thread_id: str | None, text: str = "") -> None:
+    """Refuse early, before files are processed or a job is queued. ``text`` is what was typed, if it is queued.
 
     ``typed_answer`` decides again when the run continues. A reviewer who was
     never asked, because the run was cut off, is asked now. When nobody can be
@@ -228,6 +238,8 @@ async def ensure_typed_allowed(thread_id: str | None) -> None:
             raise QuestionClosedError()
     if pauses and all(needs_reviewer(pause) for pause in pauses):
         raise ReviewerRequiredError()
+    if pauses and all(not pause.answered and _approves_unseen(pause, text) for pause in pauses):
+        raise ActionTooLongError()
 
 
 async def ensure_question(thread_id: str) -> None:
@@ -237,7 +249,12 @@ async def ensure_question(thread_id: str) -> None:
 
 
 def _resume(config: dict[str, Any], pause: WaitingPause, value: Any) -> Command:
-    """The command that answers this pause. ``config`` tells its step so (see ``questions_of_this_step``)."""
+    """The command that answers this pause. ``config`` tells its step so (see ``questions_of_this_step``).
+
+    ``ActionTooLongError`` when it would approve what could not be shown in full.
+    """
+    if _approves_unseen(pause, value):
+        raise ActionTooLongError()
     thread_lock.goes_on_from_question(config["configurable"]["thread_id"])
     config["configurable"][_ANSWERED_STEP] = pause.step
     return Command(resume={pause.id: value})

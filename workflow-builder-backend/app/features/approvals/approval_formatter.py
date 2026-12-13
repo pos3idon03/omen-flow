@@ -16,11 +16,17 @@ def get_tool_display_name(tool_name: str) -> str:
 
 
 SHORTENED = "… (shortened)"
+# Of all arguments of an approval together, without their names. Nobody can approve an action with more.
+MAX_ARGUMENTS_SHOWN = 50_000
 
 
 def clip_for_review(text: str, limit: int = 2000) -> str:
     """At most ``limit`` characters of ``text``; a reviewer is told when some were cut."""
     return text if len(text) <= limit else f"{text[:limit]}\n{SHORTENED}"
+
+
+def _is_clipped(text: Any) -> bool:
+    return isinstance(text, str) and text.endswith(f"\n{SHORTENED}")
 
 
 _SECRET_NAMES = (
@@ -71,9 +77,30 @@ def format_arguments(args: dict[str, Any]) -> str:
     return "\n".join(f"{_quote(str(k))}: {_quote(v)}" for k, v in args.items())
 
 
+def slack_content(asked: dict[str, Any]) -> tuple[str | None, bool]:
+    """What Slack shows of a question besides its prompt, and whether arguments in it are cut already."""
+    if asked.get("interrupt_type") != "guard" or not asked.get("tool_name"):
+        return asked.get("interrupt_content"), False
+    args = asked.get("slack_tool_args") or mask_secrets(asked.get("tool_args") or {})
+    return format_arguments(args), any(_is_clipped(value) for value in args.values())
+
+
 def extract_content_preview(tool_name: str, tool_args: dict[str, Any]) -> dict[str, Any]:
-    """Build a typed content preview dict from tool arguments."""
-    return _generic_preview(tool_args)
+    """The arguments as the app shows them, with ``too_long`` when they had to be cut (see ``is_too_long``)."""
+    texts = {k: str(v) for k, v in tool_args.items()}
+    if sum(map(len, texts.values())) <= MAX_ARGUMENTS_SHOWN:
+        return {"type": "generic", "args": texts}
+    left = MAX_ARGUMENTS_SHOWN
+    shown: dict[str, str] = {}
+    for name, text in texts.items():
+        shown[name] = clip_for_review(text, left)
+        left = max(0, left - len(text))
+    return {"type": "generic", "args": shown, "too_long": True}
+
+
+def is_too_long(metadata: dict[str, Any] | None) -> bool:
+    """Whether the approval with this metadata does not show its whole action, so nobody can approve it."""
+    return bool(((metadata or {}).get("content_preview") or {}).get("too_long"))
 
 
 def format_guard_title(agent_name: str, tool_name: str) -> str:
@@ -84,11 +111,8 @@ def format_guard_title(agent_name: str, tool_name: str) -> str:
 
 def format_guard_description(tool_name: str, tool_args: dict[str, Any]) -> str:
     """Build a short description summarising the action for the approval card."""
-    preview = extract_content_preview(tool_name, tool_args)
-    return "\n".join(
-        f"**{k}**: {v if len(v.splitlines()) <= 1 else _quote(v)}"
-        for k, v in preview.get("args", {}).items()
-    )
+    texts = {k: clip_for_review(str(v)) for k, v in tool_args.items()}
+    return "\n".join(f"**{k}**: {v if len(v.splitlines()) <= 1 else _quote(v)}" for k, v in texts.items())
 
 
 def format_guard_metadata(
@@ -129,36 +153,3 @@ def format_gate_metadata(node_name: str) -> dict[str, Any]:
         "tool_display_name": None,
         "content_preview": {"type": "review"},
     }
-
-
-# ---------------------------------------------------------------------------
-# Private helpers
-# ---------------------------------------------------------------------------
-
-_MEDIA_URL_KEYWORDS = frozenset({"url", "image", "video", "photo", "media", "thumbnail", "src"})
-_MEDIA_EXTENSIONS = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg",
-                     ".mp4", ".webm", ".mov", ".avi", ".mkv")
-
-
-def _looks_like_media_url(key: str, value: str) -> bool:
-    """Heuristic: keep full value if it looks like a media URL."""
-    key_lower = key.lower()
-    if not value.startswith(("http://", "https://")):
-        return False
-    if any(kw in key_lower for kw in _MEDIA_URL_KEYWORDS):
-        return True
-    try:
-        path = value.split("?")[0].lower()
-        if path.endswith(_MEDIA_EXTENSIONS):
-            return True
-    except Exception:
-        pass
-    return False
-
-
-def _generic_preview(args: dict[str, Any]) -> dict[str, Any]:
-    trimmed: dict[str, str] = {}
-    for k, v in args.items():
-        val = str(v)
-        trimmed[k] = val if _looks_like_media_url(k, val) else clip_for_review(val)
-    return {"type": "generic", "args": trimmed}

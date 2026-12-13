@@ -432,7 +432,9 @@ async def test_outside_text_is_escaped_and_not_parsed(dispatch, slack):
 async def test_long_text_is_shortened_and_says_so(dispatch, slack, char):
     await dispatch(interrupt_prompt=char * 9000, interrupt_content=char * 9000)
     [message] = slack.sent  # one message, not one per part
-    for text in sections(message.blocks):
+    *shown, why = sections(message.blocks)
+    assert len(shown) == 2 and "too long for Slack" in why
+    for text in shown:
         assert 2500 < len(text) <= 3000
         assert text.endswith("(shortened; the app shows more)")
         assert "&am…" not in text and "&l…" not in text

@@ -12,11 +12,18 @@ from typing import Any
 
 from app.dal import approval_dal, operational_role_dal
 from app.features.approvals import approval_resume
+from app.features.approvals.approval_formatter import is_too_long
 from app.features.auth.context import AuthContext
 from app.features.queue.queue_manager import QueueReplyLostError
 from app.features.workflow import pause_gate, thread_lock
 from app.features.workflow.run_event_stream import is_thread_stopped, publish_event, terminal_status
-from app.utils.errors import NO_QUESTION_WAITING, OUT_OF_DATE_MESSAGE, ApprovalOutOfDateError, WorkflowBuilderError
+from app.utils.errors import (
+    NO_QUESTION_WAITING,
+    OUT_OF_DATE_MESSAGE,
+    ActionTooLongError,
+    ApprovalOutOfDateError,
+    WorkflowBuilderError,
+)
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -286,6 +293,7 @@ async def _ensure_plan_waits(approval: dict[str, Any]) -> None:
     """Refuse an answer that the plan behind the approval no longer waits for.
 
     When that cannot be found out in time the worker decides, as for the pause.
+    An answer that is certainly not wanted is refused, also when nobody can say why.
     """
     from app.features.agents import waiting_steps
 
@@ -294,16 +302,34 @@ async def _ensure_plan_waits(approval: dict[str, Any]) -> None:
         return
     try:
         wanted = await asyncio.wait_for(waiting_steps.close_if_unwanted(approval), PAUSE_CHECK_SECONDS)
-        went_on = not wanted and await asyncio.wait_for(waiting_steps.goes_on(plan_run_id), PAUSE_CHECK_SECONDS)
     except Exception as exc:
         logger.warning(
             "Plan not checked before the answer: approval=%s error=%s", approval["id"], type(exc).__name__,
         )
         return
-    if not wanted:
-        reason = waiting_steps.WENT_ON if went_on else waiting_steps.PLAN_ENDED
-        await _supersede(approval, "plan_went_on" if went_on else "plan_ended", reason)
-        raise ApprovalOutOfDateError(reason)
+    if wanted:
+        return
+    try:
+        went_on = await asyncio.wait_for(waiting_steps.goes_on(plan_run_id), PAUSE_CHECK_SECONDS)
+    except Exception as exc:
+        logger.warning("Plan not read: approval=%s error=%s", approval["id"], type(exc).__name__)
+        await _supersede(approval, "out_of_date")
+        raise ApprovalOutOfDateError() from None
+    reason = waiting_steps.WENT_ON if went_on else waiting_steps.PLAN_ENDED
+    await _supersede(approval, "plan_went_on" if went_on else "plan_ended", reason)
+    raise ApprovalOutOfDateError(reason)
+
+
+def _ensure_shown_whole(approval: dict[str, Any], resolved_via: str | None) -> None:
+    """Refuse to approve what the reviewer could not see in full where they answered. It stays open."""
+    from app.features.channels import slack_approval
+
+    metadata = approval.get("metadata")
+    refusal = ActionTooLongError() if is_too_long(metadata) else None
+    if resolved_via == "slack":
+        refusal = slack_approval.why_not_approved(approval.get("interrupt_data") or {}, metadata)
+    if refusal:
+        raise refusal
 
 
 async def _close_others(approval: dict[str, Any], pause: str) -> None:
@@ -384,6 +410,7 @@ async def resolve_approval(
     given: later ones get ``ApprovalAlreadyResolvedError`` and queue nothing.
     ``ApprovalOutOfDateError`` means that the run no longer waits for this
     approval, or that another approval of the same pause was answered.
+    ``ActionTooLongError`` means that it can only be rejected (there).
     ``resolved_via`` and the Slack user who clicked are kept in the metadata.
     If the resume was certainly not queued, the approval is opened again and
     ``ApprovalNotQueuedError`` is raised. If that is uncertain the decision
@@ -397,6 +424,8 @@ async def resolve_approval(
     await _ensure_plan_waits(row)  # first, as it can say best why the answer comes too late
     pause = await _current_pause(row)
     await _ensure_not_stopped(row)
+    if decision == "approved":
+        _ensure_shown_whole(row, resolved_via)
     await _close_others(row, pause)
 
     metadata = row.get("metadata") or {}

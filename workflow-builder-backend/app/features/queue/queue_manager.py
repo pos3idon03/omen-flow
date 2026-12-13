@@ -79,10 +79,11 @@ async def enqueue_user_workflow(
 ) -> dict[str, Any]:
     """Enqueue a user-initiated workflow execution.
 
-    Raises ``ReviewerRequiredError`` when the thread waits for a reviewer, and
-    ``ThreadBusyError`` while it still has a run.
+    Raises ``ReviewerRequiredError`` when the thread waits for a reviewer,
+    ``ActionTooLongError`` when the message would approve what could not be shown
+    in full, and ``ThreadBusyError`` while it still has a run.
     """
-    await pause_gate.ensure_typed_allowed(thread_id)
+    await pause_gate.ensure_typed_allowed(thread_id, message)
     await thread_lock.ensure_free(thread_id)
     if await backpressure.is_overloaded():
         raise BackpressureError()
@@ -127,12 +128,12 @@ async def enqueue_user_resume(
     ``interrupt_id`` is the only pause the job may answer, for ``approval_id``.
     Raises ``QueueReplyLostError`` when the job may have been stored; after any
     other error it was certainly not. Without an approval the answer was typed:
-    ``ReviewerRequiredError`` when the thread waits for a reviewer,
-    ``ThreadBusyError`` while it still has a run, ``NoQuestionError`` when
-    nothing was asked.
+    ``ReviewerRequiredError`` and ``ActionTooLongError`` as in
+    ``enqueue_user_workflow``, ``ThreadBusyError`` while the thread still has a
+    run, ``NoQuestionError`` when nothing was asked.
     """
     if not approval_id:
-        await pause_gate.ensure_typed_allowed(thread_id)
+        await pause_gate.ensure_typed_allowed(thread_id, human_input)
         await thread_lock.ensure_free(thread_id)
         await pause_gate.ensure_question(thread_id)
     if await backpressure.is_overloaded():

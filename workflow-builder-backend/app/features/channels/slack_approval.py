@@ -3,9 +3,11 @@
 import uuid
 from typing import Any
 
+from app.features.approvals.approval_formatter import is_too_long, slack_content
 from app.features.channels import channel_manager, slack_client
 from app.features.channels.channel_replier import escape_slack
 from app.features.channels.channel_secrets import get_secret
+from app.utils.errors import ActionTooLongError, TooLongForSlackError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -62,7 +64,8 @@ def _section(text: str) -> dict[str, Any]:
     return {"type": "section", "text": {"type": "mrkdwn", "text": text, "verbatim": True}}
 
 
-def _content_section(content: str) -> dict[str, Any]:
+def _content_section(content: str) -> tuple[dict[str, Any], bool]:
+    """The block that shows ``content``, and whether that was cut."""
     intro = f"*Content for review:*\n{_FENCE}\n"
     outro = f"\n{_FENCE}"
     # A fence inside the text would end the code block early.
@@ -70,7 +73,20 @@ def _content_section(content: str) -> dict[str, Any]:
     text, was_cut = _escape_within(
         unfenced, MAX_SECTION_LENGTH - len(intro + outro + SHORTENED_NOTE),
     )
-    return _section(intro + text + outro + (SHORTENED_NOTE if was_cut else ""))
+    return _section(intro + text + outro + (SHORTENED_NOTE if was_cut else "")), was_cut
+
+
+def why_not_approved(asked: dict[str, Any], metadata: dict[str, Any] | None) -> ActionTooLongError | None:
+    """Why Slack may not approve this question. None when its message shows all of it.
+
+    ``asked`` and ``metadata`` are those of the approval. The message and a click both ask here.
+    """
+    if is_too_long(metadata):
+        return ActionTooLongError()
+    content, is_cut = slack_content(asked)
+    if is_cut or _content_section(content or "")[1] or not fits_in_section(asked.get("interrupt_prompt") or ""):
+        return TooLongForSlackError()
+    return None
 
 
 def _button(label: str, style: str, action_id: str, approval_id: str) -> dict[str, Any]:
@@ -83,22 +99,23 @@ def _button(label: str, style: str, action_id: str, approval_id: str) -> dict[st
     }
 
 
-def _build_blocks(prompt: str, content: str | None, approval_id: str) -> list[dict[str, Any]]:
-    """``prompt`` is already escaped and shortened; ``content`` is raw."""
+def _build_blocks(
+    prompt: str, content: str | None, approval_id: str, no_approval: str = "",
+) -> list[dict[str, Any]]:
+    """``prompt`` is already escaped and shortened; ``content`` is raw. ``no_approval`` takes the place of Approve."""
     blocks: list[dict[str, Any]] = [
         {"type": "header", "text": {"type": "plain_text", "text": "Approval Required"}},
         _section(prompt),
     ]
     if content and content.strip():
-        blocks.append(_content_section(content))
+        blocks.append(_content_section(content)[0])
+    buttons = [_button("Reject", "danger", "workflow_reject", approval_id)]
+    if no_approval:
+        blocks.append(_section(no_approval))
+    else:
+        buttons.insert(0, _button("Approve", "primary", "workflow_approve", approval_id))
     blocks.append({"type": "divider"})
-    blocks.append({
-        "type": "actions",
-        "elements": [
-            _button("Approve", "primary", "workflow_approve", approval_id),
-            _button("Reject", "danger", "workflow_reject", approval_id),
-        ],
-    })
+    blocks.append({"type": "actions", "elements": buttons})
     return blocks
 
 
@@ -109,8 +126,12 @@ async def send_approval_message(
     slack_channel_id: str,
     prompt: str,
     content: str | None,
+    no_approval: str = "",
 ) -> bool:
-    """Ask for an approval in a Slack channel. False (logged) when it was not sent."""
+    """Ask for an approval in a Slack channel. False (logged) when it was not sent.
+
+    With ``no_approval``, the reason, it can only be rejected there (see ``why_not_approved``).
+    """
     if not slack_bot_id or not slack_channel_id:
         logger.warning(
             "Slack approval not sent, no bot or channel chosen: approval=%s", approval_id,
@@ -130,7 +151,7 @@ async def send_approval_message(
     text = shorten(prompt if prompt.strip() else _DEFAULT_PROMPT, MAX_SECTION_LENGTH)
     try:
         await slack_client.post_message(
-            token, slack_channel_id, text, blocks=_build_blocks(text, content, approval_id),
+            token, slack_channel_id, text, blocks=_build_blocks(text, content, approval_id, no_approval),
         )
     except slack_client.SlackError as exc:
         logger.error(

@@ -90,6 +90,23 @@ class ReviewerRequiredError(ConversationRefusedError):
         )
 
 
+class ActionTooLongError(ConversationRefusedError):
+    """Nobody can approve what they were not shown in full. The question stays open: it can be rejected."""
+
+    def __init__(
+        self, message: str = "This action is too long to be shown in full, so it cannot be approved. "
+        "Reject it and ask for a shorter one.",
+    ) -> None:
+        super().__init__(message, status_code=409)
+
+
+class TooLongForSlackError(ActionTooLongError):
+    """Slack did not show all of it. The app does, and there it can be approved."""
+
+    def __init__(self) -> None:
+        super().__init__("This action is too long for Slack. Open Approvals in the app to see all of it.")
+
+
 class QuestionClosedError(ConversationRefusedError):
     """The thread waited for a reviewer whom nobody can ask any more. Its question has been ended."""
 

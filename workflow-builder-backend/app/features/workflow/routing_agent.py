@@ -30,6 +30,7 @@ from app.features.workflow.workflows_liaison_internal import (
 )
 from app.features.channels import channel_replier
 from app.utils.errors import (
+    ActionTooLongError,
     ConversationRefusedError,
     QuestionNotReadError,
     ReviewerRequiredError,
@@ -300,7 +301,7 @@ async def _try_resume_interrupt(
             requester_user_id=channel.get("user_id"), from_channel=True,
         )
     except (ConversationRefusedError, RunStoppedError) as exc:
-        if isinstance(exc, (ThreadBusyError, RunLockUnavailableError)):
+        if isinstance(exc, (ThreadBusyError, RunLockUnavailableError, ActionTooLongError)):
             # The question was not answered: the sender can try again.
             await pending_interrupt_dal.reopen_interrupt(pending["id"])
         if await run_origin.flow_may_tell(thread_id) or not has_origin:

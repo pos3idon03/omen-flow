@@ -1,0 +1,280 @@
+"""A reviewer approves only what they can see in full, and is told when an action may be a repetition."""
+
+import json
+
+import pytest
+
+from app.features.agents import waiting_steps
+from app.features.approvals import approval_formatter, approval_manager
+from app.features.channels import slack_approval
+from app.features.channels.channel_replier import extract_sender_key
+from app.features.workflow import pause_gate, routing_agent, workflow_executor
+from app.features.workflow.interrupt_notify import question_id
+from app.utils.errors import ApprovalOutOfDateError, TooLongForSlackError
+from tests.features.approvals.agent_kit import asks, call
+from tests.features.approvals.test_a_stopped_run_never_acts import for_the_sender, run_job, send
+from tests.features.approvals.test_agent_approvals import chat  # noqa: F401
+from tests.features.approvals.test_nobody_asked import down
+from tests.features.approvals.test_plans_ask import late, plan  # noqa: F401
+from tests.features.approvals.test_scheduled_runs import SEND
+from tests.features.approvals.test_slack_approvals import dispatch, shared_bot  # noqa: F401
+from tests.features.approvals.test_stop_and_shutdown import job
+from tests.features.approvals.test_stop_ends_the_question import approve
+
+TOO_LONG = "This action is too long to be shown in full, so it cannot be approved. Reject it and ask for a shorter one."
+NOT_IN_SLACK = "This action is too long for Slack. Open Approvals in the app to see all of it."
+LIMIT = 50_000
+HUGE = ("send_mail", {"to": "a@example.com", "text": "x" * LIMIT})
+LONG = ("send_mail", {"to": "a@example.com", "text": "x" * 5000})
+BODY = {"workflow_id": "wf-1", "thread_id": "t-1", "message": "approved", "input": "approved"}
+
+
+def last_event(response) -> dict:
+    return [json.loads(x[6:]) for x in response.text.splitlines() if x.startswith("data: ")][-1]
+
+
+def buttons(message) -> list[str]:
+    return [b["action_id"] for block in message.blocks if block["type"] == "actions" for b in block["elements"]]
+
+
+def sections(message) -> list[str]:
+    return [b["text"]["text"] for b in message.blocks if b["type"] == "section"]
+
+
+# -- what the app shows ------------------------------------------------------------------------------------------------------
+
+def preview(**args) -> dict:
+    return approval_formatter.extract_content_preview("x", args)
+
+
+def test_arguments_up_to_the_limit_are_whole():
+    args = {"a": "x" * (LIMIT - 10), "url": "https://example.com"[:10]}
+    assert preview(**args) == {"type": "generic", "args": args}
+
+
+@pytest.mark.parametrize("args", [
+    {"a": "x" * (LIMIT + 1)}, {"a": "x" * LIMIT, "b": "y"}, {f"a{n}": "x" * 2000 for n in range(26)},
+    {"image_url": "https://example.com/" + "x" * LIMIT}, {"a": ["x" * LIMIT]},
+])
+def test_above_the_limit_they_are_cut_together_and_marked(args):
+    shown = preview(**args)
+    assert shown["too_long"] is True and list(shown["args"]) == list(args)
+    kept = [v.removesuffix(f"\n{approval_formatter.SHORTENED}") for v in shown["args"].values()]
+    assert sum(map(len, kept)) == LIMIT
+    assert all(str(v).startswith(k) for v, k in zip(args.values(), kept))
+    assert any(v.endswith(approval_formatter.SHORTENED) for v in shown["args"].values())
+
+
+async def test_the_app_gets_all_of_it_and_the_rest_stays_short(run, rows, client):
+    await run.start(LONG)
+    [row] = (await client.get("/approvals/categorised")).json()["to_give"]
+    assert row["metadata"]["content_preview"] == {"type": "generic", "args": LONG[1]}
+    assert len(row["description"]) < 2100
+    assert (await client.post(f"/approvals/{row['id']}/resolve", json={"decision": "approved"})).status_code == 200
+
+
+# -- above the limit nobody can approve --------------------------------------------------------------------------------------
+
+async def test_it_cannot_be_approved_in_the_app(run, rows, work, client, fake_redis):
+    await run.start(HUGE)
+    path = f"/approvals/{rows()[0]['id']}/resolve"
+    for body in ({"decision": "approved"}, {"decision": "approved", "metadata": {}, "content_preview": {"too_long": False}}):
+        refused = await client.post(path, json=body)
+        assert (refused.status_code, refused.json()) == (409, {"detail": TOO_LONG})
+    assert rows()[0]["status"] == "pending" and fake_redis.jobs == []
+    assert (await client.post(path, json={"decision": "rejected"})).status_code == 200
+    await work()
+    assert run.ran == ["guard_rejected:send_mail"]
+
+
+async def test_it_cannot_be_approved_in_slack(run, rows, work, slack, slack_channel, slack_api):
+    await run.start(HUGE)
+    [message] = slack.sent
+    assert buttons(message) == ["workflow_reject"] and TOO_LONG in sections(message)
+    assert (await slack.click(slack_channel, f"{rows()[0]['id']}|approved")).status_code == 200
+    assert slack_api.responses[-1]["text"] == TOO_LONG and not slack_api.responses[-1].get("replace_original")
+    assert rows()[0]["status"] == "pending"
+    await slack.click(slack_channel, f"{rows()[0]['id']}|rejected")
+    await work()
+    assert run.ran == ["guard_rejected:send_mail"]
+
+
+@pytest.mark.parametrize("path", ["/workflows/wf-1/execute", "/threads/t-1/resume", "/runs/start", "/runs/resume"])
+async def test_it_cannot_be_approved_by_typing(run, client, fake_redis, monkeypatch, path):
+    for_the_sender(monkeypatch)
+    run.plan = [HUGE]
+    await job()
+    refused = await client.post(path, json=BODY)
+    assert (refused.status_code, refused.json()) == (409, {"detail": TOO_LONG})
+    assert run.ran == [] and (await run.state()).interrupts
+    assert [j for j in fake_redis.jobs if j.name.startswith("run_user")] == []
+
+
+@pytest.mark.parametrize("path", [
+    "/workflows/wf-1/execute/stream", "/threads/t-1/resume/stream", "/chat/threads/t-1/resume/stream",
+])
+async def test_it_cannot_be_approved_by_typing_on_a_stream(run, client, monkeypatch, path):
+    for_the_sender(monkeypatch)
+    run.plan = [HUGE]
+    await job()
+    for text in ("approved", " YES "):
+        last = last_event(await client.post(path, json={**BODY, "message": text, "input": text}))
+        assert last == {"type": "error", "message": TOO_LONG}
+    assert run.ran == [] and (await run.state()).interrupts
+
+
+@pytest.mark.parametrize("kind", ["execute", "resume"])
+async def test_typing_no_still_rejects_it(run, client, fake_redis, monkeypatch, kind):
+    for_the_sender(monkeypatch)
+    run.plan = [HUGE]
+    await job()
+    await send(client, kind, "no, shorter please")
+    assert (await run_job(fake_redis))["status"] == "completed" and run.ran == ["guard_rejected:send_mail"]
+
+
+@pytest.mark.parametrize("kind", ["execute", "resume"])
+async def test_the_worker_refuses_it_too(run, client, fake_redis, monkeypatch, kind):
+    """The question was not known to be too long when the answer was queued."""
+    for_the_sender(monkeypatch)
+    run.plan = [HUGE]
+    await job()
+    with monkeypatch.context() as patch:
+        patch.setattr(pause_gate, "_approves_unseen", lambda pause, value: False)
+        await send(client, kind)
+    result = await run_job(fake_redis)
+    assert (result["status"], result["detail"]) == ("error", TOO_LONG)
+    assert run.ran == [] and (await run.state()).interrupts
+
+
+async def test_an_agents_chat_cannot_approve_it(chat, team, rows, fake_db):  # noqa: F811
+    team.says(asks(call("send_mail", "c1", **HUGE[1])), "Not sent then.")
+    agent = fake_db.rows("standalone_agents")[0]
+    agent["config"]["skill_approval_configs"]["mail"] = {"enabled": True, "notification_channel": "chat"}
+    await chat()
+    for said in ({"path": "/agents/a-1/chat/t-1/resume", "decision": "approved"}, {"text": "yes"}):
+        await chat(**said)
+        assert chat.events[-1] == {"type": "error", "message": TOO_LONG}
+    await chat(path="/agents/a-1/chat/t-1/resume", decision="rejected")
+    assert team.ran == [] and chat.events[-1]["response"] == "Not sent then."
+
+
+async def test_the_sender_in_a_channel_cannot_approve_it_and_can_still_answer(run, slack, fake_db, fake_redis, monkeypatch):
+    for_the_sender(monkeypatch)
+    out = await run.start(HUGE)
+    payload = {"slack_channel": "C1", "thread_ts": "1.1", "ts": "1.1", "slack_user_id": "U9"}
+    sender = extract_sender_key("slack", payload)
+    fake_db.seed("pending_interrupts", {
+        "id": question_id("t-1", await run.pause_id()), "channel_id": "chan-sl-1", "channel_type": "slack", "workflow_id": "wf-1", "thread_id": "t-1",
+        "interrupt_prompt": out["interrupt_prompt"], "sender_key": sender, "event_payload": payload, "resolved": False,
+    })
+
+    async def says(text: str) -> dict:
+        return await routing_agent._try_resume_interrupt(
+            fake_db.rows("trigger_channels")[0], "chan-sl-1", "slack", sender, text, {}, payload,
+        )
+
+    assert (await says("yes"))["status"] == "refused" and slack.sent[-1].text == TOO_LONG
+    assert run.ran == [] and fake_db.rows("pending_interrupts")[0]["resolved"] is False
+    await says("no")
+    assert run.ran == ["guard_rejected:send_mail"]
+
+
+async def test_an_approval_asked_again_is_still_too_long(run, rows, client):
+    await run.start(HUGE)
+    await approval_manager.resolve_approval(rows()[0]["id"], "rejected", None)
+    await workflow_executor.ask_reviewer_again(rows()[0]["id"])
+    [again] = rows("pending")
+    refused = await client.post(f"/approvals/{again['id']}/resolve", json={"decision": "approved"})
+    assert refused.json()["detail"] == TOO_LONG
+
+
+# -- what Slack shows --------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("args", [
+    {"text": "x" * 2001}, {"a": "x" * 1500, "b": "y" * 1500}, {"text": "&" * 700}, {"text": "\n" * 1600},
+    {"text": "```" * 600}, {"text": "\x85" * 600}, {"x" * 3000: "a"},
+])
+async def test_slack_cannot_approve_what_it_cuts(run, rows, work, client, slack, slack_channel, slack_api, args):
+    await run.start(("send_mail", args))
+    [message] = slack.sent
+    assert buttons(message) == ["workflow_reject"] and NOT_IN_SLACK in sections(message)
+    assert all(len(text) <= slack_approval.MAX_SECTION_LENGTH for text in sections(message))
+    [row] = rows()
+    await slack.click(slack_channel, f"{row['id']}|approved")
+    assert slack_api.responses[-1]["text"] == NOT_IN_SLACK and not slack_api.responses[-1].get("replace_original")
+    assert rows()[0]["status"] == "pending"
+    assert (await client.post(f"/approvals/{row['id']}/resolve", json={"decision": "approved"})).status_code == 200
+    await work()
+    assert run.ran == ["guard_approved:send_mail"]
+
+
+@pytest.mark.parametrize("args", [{"text": "x" * 2000}, {"a": "x" * 1400, "b": "y" * 1400}, {"text": "&" * 500}, {}])
+async def test_slack_approves_what_it_shows_whole(run, rows, work, slack, slack_channel, args):
+    await run.start(("send_mail", args))
+    assert buttons(slack.sent[0]) == ["workflow_approve", "workflow_reject"]
+    assert "too long" not in json.dumps(slack.sent[0].blocks)
+    await slack.click(slack_channel, f"{rows()[0]['id']}|approved")
+    await work()
+    assert run.ran == ["guard_approved:send_mail"]
+
+
+@pytest.mark.parametrize("cut", ["interrupt_prompt", "interrupt_content"])
+async def test_slack_cannot_approve_a_text_it_cuts(dispatch, rows, slack, slack_api, cut):  # noqa: F811
+    await dispatch(**{cut: "x" * 3100})
+    assert buttons(slack.sent[0]) == ["workflow_reject"] and NOT_IN_SLACK in sections(slack.sent[0])
+    with pytest.raises(TooLongForSlackError):
+        approval_manager._ensure_shown_whole(rows()[0], "slack")
+    approval_manager._ensure_shown_whole(rows()[0], "app")
+
+
+async def test_slack_rejects_what_it_cuts(run, rows, work, slack, slack_channel):
+    await run.start(LONG)
+    await slack.click(slack_channel, f"{rows()[0]['id']}|rejected")
+    await work()
+    assert run.ran == ["guard_rejected:send_mail"]
+
+
+# -- approvals from before ---------------------------------------------------------------------------------------------------
+
+async def test_an_approval_cut_before_this_change(run, rows, work, client, slack, slack_channel, slack_api):
+    """Its row has no mark. Slack can tell from the cut text; the app goes on as it did."""
+    await run.start(LONG)
+    [row] = rows()
+    cut = "x" * 2000 + "\n… (shortened)"
+    for metadata in (row["metadata"], row["interrupt_data"]["approval_metadata"]):
+        metadata["content_preview"] = {"type": "generic", "args": {"to": "a@example.com", "text": cut}}
+    await slack.click(slack_channel, f"{row['id']}|approved")
+    assert slack_api.responses[-1]["text"] == NOT_IN_SLACK and rows()[0]["status"] == "pending"
+    assert (await client.post(f"/approvals/{row['id']}/resolve", json={"decision": "approved"})).status_code == 200
+    await work()
+    assert run.ran == ["guard_approved:send_mail"]
+
+
+async def test_an_old_row_without_any_of_the_new_fields(run, rows, work, slack, slack_channel):
+    await run.start(SEND)
+    [row] = rows()
+    row["metadata"] = None
+    del row["interrupt_data"]["approval_metadata"], row["interrupt_data"]["slack_tool_args"]
+    await slack.click(slack_channel, f"{row['id']}|approved")
+    await work()
+    assert run.ran == ["guard_approved:send_mail"]
+
+
+# -- a plan that no longer wants the answer ----------------------------------------------------------------------------------
+
+async def test_a_refused_answer_is_not_accepted_when_the_reason_is_unknown(late, team, rows, monkeypatch):  # noqa: F811
+    refused = []
+
+    async def answer_now():
+        with monkeypatch.context() as patch:
+            patch.setattr(waiting_steps, "goes_on", down)
+            with pytest.raises(ApprovalOutOfDateError) as error:
+                await approve(rows()[0])
+        refused.append(error.value.message)
+
+    monkeypatch.setattr(approval_manager, "close_for_plan", down)
+    team.during["create_note"] = answer_now
+    assert (await late())["status"] == "completed"
+    assert refused == [ApprovalOutOfDateError().message]
+    assert (rows()[0]["status"], rows()[0]["metadata"]["closed_by"]) == ("superseded", "out_of_date")
+    assert SEND not in team.ran

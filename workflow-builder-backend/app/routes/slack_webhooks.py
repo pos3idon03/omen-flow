@@ -22,7 +22,7 @@ from app.features.channels.pending_questions import has_pending_question
 from app.features.channels.slack_approval import APPROVAL_ACTIONS, decode_action_value, shorten
 from app.features.channels.slack_events import SlackMessage, interpret
 from app.features.queue import queue_manager
-from app.utils.errors import ApprovalOutOfDateError, RateLimitExceededError
+from app.utils.errors import ActionTooLongError, ApprovalOutOfDateError, RateLimitExceededError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -252,6 +252,8 @@ async def _record_answer(
         )
     except ApprovalOutOfDateError as exc:
         return exc.message, True
+    except ActionTooLongError as exc:
+        return exc.message, False  # the message keeps its Reject button
     except approval_manager.ApprovalAlreadyResolvedError as exc:
         # Answered in the app: the message still shows buttons, so take them away.
         # Answered in Slack: the message already says by whom.

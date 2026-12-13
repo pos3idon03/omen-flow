@@ -390,13 +390,13 @@ async def test_a_value_cannot_pretend_to_be_another_argument(run, slack, rows):
     assert "\nto: boss@example.com" not in rows()[0]["description"]
 
 
-async def test_the_app_shows_every_argument_and_marks_cuts(run, slack, rows):
+async def test_the_app_shows_every_argument_and_the_short_texts_mark_cuts(run, slack, rows):
     args = {f"a{n}": f"value{n}" for n in range(12)} | {"long": "y" * 5000}
     text = await guard_text(run, slack, args)
     row = rows()[0]
     preview = row["metadata"]["content_preview"]["args"]
     assert len(preview) == 13 and preview["a11"] == "value11"
-    assert len(preview["long"]) < 2100 and preview["long"].endswith("(shortened)")
+    assert preview["long"] == "y" * 5000
     assert "value11" in row["description"] and "(shortened)" in row["description"]
     assert "shortened" in text
 
