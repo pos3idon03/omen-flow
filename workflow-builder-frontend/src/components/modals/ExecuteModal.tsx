@@ -108,6 +108,7 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
   };
 
   const anyUploading = pendingFiles.some((p) => p.status === 'uploading');
+  const canRun = (!!message.trim() || pendingFiles.some((p) => p.status === 'uploaded')) && !anyUploading;
 
   useEffect(() => {
     if (outputRef.current) {
@@ -130,17 +131,15 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
   useEffect(() => () => controllerRef.current?.abort(), []);
 
   const uploadFile = useCallback(
-    async (file: File, index: number) => {
+    async (file: File) => {
       try {
         const res = await uploadAttachment(file, { workflowId });
         setPendingFiles((prev) =>
-          prev.map((p, i) =>
-            i === index ? { ...p, status: 'uploaded' as const, attachment: res.attachment } : p,
-          ),
+          prev.map((p) => (p.file === file ? { ...p, status: 'uploaded' as const, attachment: res.attachment } : p)),
         );
       } catch {
         setPendingFiles((prev) =>
-          prev.map((p, i) => (i === index ? { ...p, status: 'error' as const } : p)),
+          prev.map((p) => (p.file === file ? { ...p, status: 'error' as const } : p)),
         );
       }
     },
@@ -149,15 +148,14 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
 
   const handleAddFiles = useCallback(
     (newFiles: File[]) => {
-      const startIdx = pendingFiles.length;
       const entries: PendingFile[] = newFiles.map((f) => ({
         file: f,
         status: 'uploading' as const,
       }));
       setPendingFiles((prev) => [...prev, ...entries]);
-      newFiles.forEach((file, i) => uploadFile(file, startIdx + i));
+      newFiles.forEach(uploadFile);
     },
-    [pendingFiles.length, uploadFile],
+    [uploadFile],
   );
 
   const handleRemoveFile = useCallback((index: number) => {
@@ -263,8 +261,7 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
   };
 
   const handleRun = async () => {
-    if (!message.trim() && pendingFiles.length === 0) return;
-    if (anyUploading) return;
+    if (!canRun) return;
     const attachments = pendingFiles
       .filter((p) => p.status === 'uploaded' && p.attachment)
       .map((p) => p.attachment!);
@@ -317,7 +314,6 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
 
   const busy = running;
   const listed = question?.listed && <ActionArguments args={question.listed} />;
-  const canRun = (message.trim() || pendingFiles.length > 0) && !anyUploading;
 
   const StatusIcon = ({ status }: { status: UploadStatus }) => {
     if (status === 'uploading') return <Loader2 size={10} className="animate-spin text-spotify-green" />;

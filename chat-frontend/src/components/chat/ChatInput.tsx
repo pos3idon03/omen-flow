@@ -41,36 +41,33 @@ export default function ChatInput({ disabled = false, question }: ChatInputProps
   const hasAttachments = pendingFiles.length > 0;
   const allUploaded = pendingFiles.every((p) => p.status === 'uploaded');
   const anyUploading = pendingFiles.some((p) => p.status === 'uploading');
-  const hasContent = text.trim().length > 0 || hasAttachments;
+  const hasContent = text.trim().length > 0 || pendingFiles.some((p) => p.status !== 'error');
   const busy = running || disabled || onlyButtons;
   const canSend = hasContent && !busy && !anyUploading;
 
-  const uploadFile = useCallback(async (file: File, index: number) => {
+  const uploadFile = useCallback(async (file: File) => {
     try {
       const res = await uploadAttachment(file);
       setPendingFiles((prev) =>
-        prev.map((p, i) =>
-          i === index ? { ...p, status: 'uploaded' as const, attachment: res.attachment } : p,
-        ),
+        prev.map((p) => (p.file === file ? { ...p, status: 'uploaded' as const, attachment: res.attachment } : p)),
       );
     } catch {
       setPendingFiles((prev) =>
-        prev.map((p, i) => (i === index ? { ...p, status: 'error' as const } : p)),
+        prev.map((p) => (p.file === file ? { ...p, status: 'error' as const } : p)),
       );
     }
   }, []);
 
   const handleAddFiles = useCallback(
     (newFiles: File[]) => {
-      const startIdx = pendingFiles.length;
       const entries: PendingFile[] = newFiles.map((f) => ({
         file: f,
         status: 'uploading' as const,
       }));
       setPendingFiles((prev) => [...prev, ...entries]);
-      newFiles.forEach((file, i) => uploadFile(file, startIdx + i));
+      newFiles.forEach(uploadFile);
     },
-    [pendingFiles.length, uploadFile],
+    [uploadFile],
   );
 
   // What the server did not take can be sent again, or not.
@@ -97,7 +94,6 @@ export default function ChatInput({ disabled = false, question }: ChatInputProps
   const handleSend = useCallback(() => {
     if (!canSend) return;
     const trimmed = text.trim();
-    if (!trimmed && pendingFiles.length === 0) return;
 
     const uploadedAttachments = pendingFiles
       .filter((p) => p.status === 'uploaded' && p.attachment)

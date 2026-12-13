@@ -190,4 +190,33 @@ describe('ChatInput deferred upload', () => {
 
     expect(screen.queryByText('doc.pdf')).not.toBeInTheDocument();
   });
+
+  it('sends the file that is still there, also when another was taken away during its upload', async () => {
+    const finish = new Map<string, () => void>();
+    mockUploadAttachment.mockImplementation((file: File) => new Promise((resolve) => {
+      finish.set(file.name, () => resolve({ attachment: { original_name: file.name, storage_path: file.name } }));
+    }));
+    render(<ChatInput />);
+    const files = ['private.pdf', 'report.pdf'].map((name) => new File(['x'], name, { type: 'application/pdf' }));
+    await act(async () => {
+      fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files } });
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Remove private.pdf' }));
+    await act(async () => finish.get('private.pdf')!());
+    await act(async () => finish.get('report.pdf')!());
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(mockSendMessage.mock.calls[0][2].preUploadedAttachments.map((a: { storage_path: string }) => a.storage_path))
+      .toEqual(['report.pdf']);
+  });
+
+  it('sends nothing when there is only a file that could not be uploaded', async () => {
+    mockUploadAttachment.mockRejectedValue(new Error('Too large'));
+    render(<ChatInput />);
+    await act(async () => {
+      fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [new File(['x'], 'a.pdf')] } });
+    });
+    fireEvent.keyDown(screen.getByLabelText('Message'), { key: 'Enter' });
+    expect(screen.queryByRole('button', { name: 'Send' })).not.toBeInTheDocument();
+    expect(mockSendMessage).not.toHaveBeenCalled();
+  });
 });

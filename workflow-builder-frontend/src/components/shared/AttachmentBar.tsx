@@ -97,6 +97,7 @@ export default function AttachmentBar({ files, onAdd, onRemove, disabled }: Atta
                 <span className="truncate">{file.name}</span>
                 <button
                   type="button"
+                  aria-label={`Remove ${file.name}`}
                   onClick={(e) => {
                     e.stopPropagation();
                     onRemove(idx);
