@@ -11,6 +11,7 @@ from typing import Any
 import httpx
 
 from app.features.channels.file_processor import ALLOWED_MIMES, process_file
+from app.utils.config import get_telegram_api_url
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -81,8 +82,8 @@ async def fetch_telegram_attachments(
     if not file_infos:
         return results
 
-    base_api = f"https://api.telegram.org/bot{bot_token}"
-    base_file = f"https://api.telegram.org/file/bot{bot_token}"
+    base_api = f"{get_telegram_api_url()}/bot{bot_token}"
+    base_file = f"{get_telegram_api_url()}/file/bot{bot_token}"
 
     async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT) as client:
         for info in file_infos:

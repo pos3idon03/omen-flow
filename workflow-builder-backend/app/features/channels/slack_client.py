@@ -13,7 +13,8 @@ from urllib.parse import urlsplit
 
 import httpx
 
-SLACK_API = "https://slack.com/api"
+from app.utils.config import get_env, get_slack_api_url
+
 RESPONSE_URL_PREFIX = "https://hooks.slack.com/"
 MAX_TEXT_LENGTH = 3500
 SIGNATURE_MAX_AGE_SECONDS = 300
@@ -73,7 +74,7 @@ async def _send(url: str, *, token: str | None, payload: dict) -> httpx.Response
 
 
 async def _api_call(token: str, method: str, payload: dict) -> dict:
-    resp = await _send(f"{SLACK_API}/{method}", token=token, payload=payload)
+    resp = await _send(f"{get_slack_api_url()}/{method}", token=token, payload=payload)
     try:
         body = resp.json()
     except ValueError:
@@ -158,9 +159,13 @@ async def post_message(
 
 
 def _is_slack_response_url(url: str) -> bool:
-    if not isinstance(url, str) or not url.startswith(RESPONSE_URL_PREFIX):
+    if not isinstance(url, str):
         return False
     if any(c in url for c in "\\@\r\n\t ") or any(ord(c) < 32 for c in url):
+        return False
+    if get_env("SLACK_API_URL"):  # a stand-in for Slack answers under its own address only
+        return url.startswith(f"{get_slack_api_url()}/")
+    if not url.startswith(RESPONSE_URL_PREFIX):
         return False
     try:
         parts = urlsplit(url)

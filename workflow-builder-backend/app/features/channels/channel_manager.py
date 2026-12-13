@@ -26,12 +26,12 @@ from app.features.channels.channel_secrets import (
     scrub,
 )
 from app.features.channels.slack_client import SlackError
+from app.utils.config import get_telegram_api_url
 from app.utils.errors import TriggerActivationError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-TELEGRAM_BOT_API = "https://api.telegram.org"
 
 _HTTP_TIMEOUT = 30.0
 _INVALID_UUID = "22P02"  # Postgres: invalid text representation
@@ -478,7 +478,7 @@ async def _telegram_call(
     try:
         async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT) as client:
             resp = await client.post(
-                f"{TELEGRAM_BOT_API}/bot{bot_token}/{method}", json=payload,
+                f"{get_telegram_api_url()}/bot{bot_token}/{method}", json=payload,
             )
             body = resp.json()
     except (*_HTTP_ERRORS, ValueError) as exc:
@@ -552,7 +552,7 @@ async def _delete_telegram_webhook(channel: dict[str, Any]) -> None:
 
     async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT) as client:
         resp = await client.post(
-            f"{TELEGRAM_BOT_API}/bot{bot_token}/deleteWebhook",
+            f"{get_telegram_api_url()}/bot{bot_token}/deleteWebhook",
         )
         if resp.is_success:
             logger.info("Telegram channel webhook removed: %s", channel["id"])

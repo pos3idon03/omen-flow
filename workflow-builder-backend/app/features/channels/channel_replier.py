@@ -10,11 +10,11 @@ import httpx
 
 from app.features.channels import slack_client
 from app.features.channels.channel_secrets import get_secret, scrub
+from app.utils.config import get_telegram_api_url
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-TELEGRAM_BOT_API = "https://api.telegram.org"
 _HTTP_TIMEOUT = 30.0
 _TELEGRAM_PART = 4000
 TELEGRAM_GROUPS = ("group", "supergroup")
@@ -147,7 +147,7 @@ async def _send_telegram(
             if reply_to is not None and index == 0:
                 payload["reply_to_message_id"] = reply_to
             resp = await client.post(
-                f"{TELEGRAM_BOT_API}/bot{bot_token}/sendMessage",
+                f"{get_telegram_api_url()}/bot{bot_token}/sendMessage",
                 json=payload,
             )
             body = resp.json()

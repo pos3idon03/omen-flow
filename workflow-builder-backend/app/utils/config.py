@@ -104,6 +104,16 @@ async def get_system_llm_config_with_fallback() -> dict[str, Any]:
         return get_llm_config()
 
 
+def get_slack_api_url() -> str:
+    """Where Slack's Web API answers. ``SLACK_API_URL`` is for tests with a stand-in, never a user's choice."""
+    return (get_env("SLACK_API_URL") or "https://slack.com/api").rstrip("/")
+
+
+def get_telegram_api_url() -> str:
+    """Where Telegram's Bot API answers. ``TELEGRAM_API_URL`` is for tests with a stand-in, never a user's choice."""
+    return (get_env("TELEGRAM_API_URL") or "https://api.telegram.org").rstrip("/")
+
+
 def get_llm_call_timeout() -> int:
     """Per-LLM-invocation timeout in seconds. Default 300; set LLM_CALL_TIMEOUT to override."""
     return max(30, get_env_int("LLM_CALL_TIMEOUT", 300))
