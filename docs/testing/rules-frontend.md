@@ -49,6 +49,7 @@ Run the tests of an app with `npm test` in its folder.
 | A new message does not replace a plan that works or waits | `messageWhilePlanRuns` | - |
 | Only the newest plan can be approved | `approvalAfterReload`, `planCard` | - |
 | A run at its step limit is not called complete | `runEnds` | `LiveViewTable` |
+| A step of a plan that failed is called failed, and its plan "Not complete", also after a reload | `planWaits` | - |
 | A failed test run or tool test is not called a success | - | `SimulatorPage`, `saveRefused` |
 
 ## People, roles and secrets
@@ -57,8 +58,11 @@ Run the tests of an app with `npm test` in its folder.
 | --- | --- | --- |
 | Sign-out leaves nothing of the person in the stores or the browser | `signOut`, `conversationRuns`, `conversationPlans` | `Sidebar` |
 | What arrives after a sign-out is not shown or saved for the next person | `approvalRowDialog`, `botHint`, `conversationRuns` | `Sidebar` (the page is loaded anew) |
-| An expired sign-in leads to the sign-in page, also when a stream finds it | `expiredSignIn` | `expiredSignIn`, `useExtractionProgress` |
-| A server that cannot be reached does not sign anybody out | `AuthGuard`, `authStore` | `AuthGuard` |
+| A token that has run out is renewed with the first 401, and the request is sent once more; without a clock, so also in a hidden tab and during a long run | `expiredSignIn` | `expiredSignIn`, `useExtractionProgress` |
+| Only when the gateway says that the sign-in has ended, the app goes to the sign-in page: once, with a sentence, and back to the same page afterwards | `expiredSignIn`, `signInAgain` | `expiredSignIn`, `signInAgain` |
+| What stood in the message box when the sign-in ended is there again for the same person on the same page (up to 20,000 characters; not files, and not what stands in other forms) | `signInAgain`, `refusedPlanText` | `signInAgain`, `plannerSignInEnds` |
+| A changed password or second factor ends the other sign-ins, not the one on this device | `expiredSignIn` | `expiredSignIn` |
+| A server that cannot be reached does not sign anybody out | `AuthGuard`, `authStore`, `expiredSignIn` | `AuthGuard`, `expiredSignIn` |
 | After a sign-in only an address of this app is opened | `sanitizeRedirect` | `sanitizeRedirect` |
 | Sign-up is offered only where it is open | `signUpClosed` | `signUpClosed` |
 | Each role sees only what it may do; the roles of the server are in `workflow-builder-backend/tests/features/auth/test_who_may_use_each_route.py` | - | `roleGates`, `runRights`, `viewerPages`, `modelKey`, `guardSettings` |
@@ -69,6 +73,8 @@ Run the tests of an app with `npm test` in its folder.
 | A personal bot answers nobody until its owner has sent the code; an expired code goes away | `components/settings/__tests__/pairing`, `botHint` | - |
 | A shared bot says that it answers everybody who can write to it | - | `saveRefused` |
 | The saved key of a model is not sent to another address | - | `modelKey` |
+| The saved key of an MCP server is asked for again when its address changes | - | `ToolsPageAuthMethod` |
+| Only a SuperAdmin gets the controls for SuperAdmins; others read who may change them | - | `superAdmins` |
 | There are only Telegram and Slack bots | `components/settings/__tests__/ConnectedAccounts` | `AddChannelModal` |
 
 ## Refusals, texts and edges
@@ -81,14 +87,16 @@ Run the tests of an app with `npm test` in its folder.
 | A name that is taken (vendor, job position, department) is told at its form, which keeps what was typed | - | `refusedValues` |
 | An impossible size of a knowledge base is told at its field and is not sent; after a refused configuration no extraction begins | - | `refusedValues` |
 | A list that could not be loaded says so and can be asked for again, and is not called empty | `historyLoad`, `ThreadsPage` | `ApprovalsPage`, `RolesManagement` |
-| HTML, scripts and images in the text of a model, a tool or a person do nothing | `textFromOutside`, `typedText`, `ActionArguments` | `textFromOutside`, `ChatMarkdown` |
+| HTML and scripts in the text of a model, a tool or a person do nothing | `textFromOutside`, `typedText`, `ActionArguments` | `textFromOutside`, `ChatMarkdown` |
+| An image in the text of a model is loaded only when it is in the text itself (`data:`) or in the storage of the app; that address comes from the own server. Any other is a link that shows its whole address, and nothing is asked before a click | `textFromOutside` | `textFromOutside` |
+| The page itself loads pictures only from its own address, is in no frame of another page, and looks up no names of links ahead (`nginx.conf`) | `pagePolicy` | `pagePolicy` |
 | Nothing but spaces is not sent; a very long text is sent complete | `typedText` | `typedText` |
 | A file that was taken away is never sent, also when it was still on its way | `components/chat/__tests__/ChatInputDeferredUpload` | `ExecuteModalDeferredUpload` |
 | A late answer does not replace what was opened after it, or take the person away from another page | `positionChange`, `ThreadsPage`, `conversationRuns` | `lateAnswers` |
 | The microphone is off when the person leaves, and nothing of it is sent | `VoiceRecorder` | `VoiceRecorder` |
 | Fields that an older server does not send are not needed | `olderServer` | `olderServer` |
 | Days and times are those of the person, or the days that the server counted | `ThreadsPage` | `ScheduleModal`, `EvaluationTrendChart` |
-| Controls have names and work with the keyboard | `sidebarNames`, `planCard`, `ThreadsTable` | `keyboard`, `Sidebar`, `RolesManagement` |
+| Controls have names and work with the keyboard | `sidebarNames`, `planCard`, `ThreadsTable` | `keyboard`, `Sidebar`, `RolesManagement`, `knowledgeBaseUpload` |
 | The focus goes to a question and back to the box | `chatQuestions` | `agentChatReviewer`, `ApprovalsPage` |
 
 Files that both apps have are the same in both: `scripts/check-shared-frontend.sh`.
@@ -173,3 +181,10 @@ Each has a test that fails without its repair.
 | `e73b871` | A second factor that is active already is told | both `secondFactorActive` |
 | `fb818a2` | A Viewer gets no control that the server refuses, and reads the rest | builder `viewerPages` |
 | `fb818a2` | A name that is taken and an impossible size are told at the form; after a refused configuration no extraction begins | builder `refusedValues` |
+| `c48bbf8` | A text cannot make the page ask another server for an image | both `textFromOutside`, `pagePolicy` |
+| `a24b1c2` | A step that failed is not shown as done | chat `planWaits` |
+| `dfaed0a` | The upload of a knowledge base works with the keyboard and a screen reader | builder `knowledgeBaseUpload` |
+| `91ae011` | The key of an MCP server is asked for again when its address changes | builder `ToolsPageAuthMethod` |
+| `230e810` | Only a SuperAdmin gets the controls for SuperAdmins | builder `superAdmins` |
+| `eebc9e8` | A token is renewed, and a sign-in that ends loses no text in the message box | both `expiredSignIn`, `signInAgain`; chat `refusedPlanText`; builder `plannerSignInEnds` |
+| `1d809a3` | The sign-in page comes once | both `signInAgain` |
