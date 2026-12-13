@@ -92,12 +92,12 @@ class Steps:
             return {"messages": [AIMessage(content="[Evaluation] Step 1 passed.")]}
 
         builder = StateGraph(WorkflowState)
-        for name, step in (("ask", ask), ("write", write), ("_eval_1", judge)):
+        for name, step in (("ask", ask), ("write", write), ("_evaluator", judge)):
             builder.add_node(name, step)
         builder.add_edge(START, "ask")
         builder.add_conditional_edges("ask", lambda s: "ask" if len(s["actions"]) < len(self.plan) else "write")
-        builder.add_edge("write", "_eval_1")
-        builder.add_edge("_eval_1", END)
+        builder.add_edge("write", "_evaluator")
+        builder.add_edge("_evaluator", END)
         return builder.compile(checkpointer=MemorySaver())
 
 

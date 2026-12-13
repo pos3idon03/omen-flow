@@ -370,7 +370,7 @@ async def test_a_question_left_by_our_time_limit_is_asked(
 
 @pytest.mark.parametrize("parts,text", [
     ([("draft", AIMessage(content="The draft")), ("ask", REVIEWER)], "The draft"),
-    ([("draft", AIMessage(content="The draft")), ("_eval_1", AIMessage(
+    ([("draft", AIMessage(content="The draft")), ("_evaluator", AIMessage(
         content="[Evaluation] Step 1 passed.", additional_kwargs={"agent": "_evaluator"},
     )), ("ask", REVIEWER)], "The draft"),
     ([("ask", REVIEWER)], DONE),
