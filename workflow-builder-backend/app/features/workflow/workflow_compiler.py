@@ -25,7 +25,8 @@ from app.graph.edges.conditional import (
 
 _DeferredRouter = tuple[dict[str, Any], str, dict[str, Any]]
 from app.models.nodes import CONTROL_FLOW_TYPES
-from app.utils.errors import ActionCutOffError, ApprovalOutOfDateError, WorkflowCompilationError
+from app.models.prompt import prompt_of
+from app.utils.errors import ActionCutOffError, ApprovalOutOfDateError, PromptShapeError, WorkflowCompilationError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -201,6 +202,10 @@ async def _register_nodes(
         config["_workflow_name"] = workflow_name
         config["_department_id"] = node_data.get("department_id") or ""
         config["_status_bus"] = get_status_bus()
+        try:
+            prompt_of(config)
+        except PromptShapeError as exc:
+            raise WorkflowCompilationError(f"'{node_name}': {exc.message}") from None
         if pii_guard_config is not None:
             config["pii_guard_config"] = pii_guard_config
 
@@ -284,7 +289,7 @@ async def _register_nodes(
         {
             "name": cfg["node_name"],
             "description": cfg.get("description", ""),
-            "role": (cfg.get("prompt") or {}).get("role", ""),
+            "role": prompt_of(cfg).get("role", ""),
             "tools": [
                 (s if isinstance(s, str) else s.get("name", "") or s.get("skill_name", ""))
                 for s in (cfg.get("skills") or [])
@@ -372,7 +377,7 @@ async def _register_nodes(
     for _, gn, cfg in pending:
         if cfg.get("node_type") != "human":
             continue
-        role = ((cfg.get("prompt") or {}).get("role") or "").lower()
+        role = (prompt_of(cfg).get("role") or "").lower()
         name_lower = gn.lower()
         if any(m in role or m in name_lower for m in _CLARIFIER_MARKERS):
             clarifier_names.append(gn)
@@ -846,7 +851,7 @@ async def _inject_sequential_evaluators(
 
         node_data = node_data_by_id.get(agent_id, {})
         config = node_data.get("config", {})
-        prompt = config.get("prompt", {})
+        prompt = prompt_of(config)
         task_description = (
             prompt.get("task")
             or prompt.get("role")

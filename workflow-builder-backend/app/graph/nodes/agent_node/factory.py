@@ -49,6 +49,7 @@ from app.features.workflow.deep_agent_runner import run_deep_agent
 from app.graph.nodes.node_utils import normalize_node_name, steps_at_work
 from app.graph.state import WorkflowState
 from app.models.agent_feedback import AgentFeedback, _SUMMARY_MAX_LEN
+from app.models.prompt import prompt_of
 from app.utils.agent_status_bus import AgentStatusBus, AgentStatusEvent
 from app.utils.config import get_env_bool, get_env_int
 from app.utils.errors import ApprovedToolGoneError, WorkflowBuilderError
@@ -112,7 +113,7 @@ _GO_ON = {
 async def create_agent_node(config: dict[str, Any]) -> Callable:
     """Factory: returns a callable that executes an agent within the graph."""
     llm_config = await resolve_llm_config(config.get("llm_config", {}))
-    prompt_data = config.get("prompt", {})
+    prompt_data = prompt_of(config)
     skills_config = config.get("skills", [])
     tool_configs = config.get("tool_configs", {})
     max_iterations = config.get("max_iterations", 10)

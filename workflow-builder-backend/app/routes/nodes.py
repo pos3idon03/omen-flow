@@ -22,6 +22,7 @@ from app.features.workflow import workflow_manager
 from app.features.workflow.llm_provider import validate_model_address
 from app.features.workflow.node_tester import run_agent_node_test_stream
 from app.features.workflow.workflow_executor import invalidate_compiled_cache
+from app.models.prompt import prompt_of
 from app.utils.errors import WorkflowBuilderError
 from app.utils.logger import get_logger
 
@@ -38,6 +39,7 @@ router = APIRouter()
 async def create_node(workflow_id: str, request: CreateNodeRequest):
     """Create a node in the workflow graph."""
     try:
+        prompt_of(request.config)
         await validate_approval_settings(request.config)
         await validate_model_address(request.config)
         result = await workflow_manager.add_node(
@@ -95,6 +97,7 @@ async def update_node(workflow_id: str, node_id: str, request: UpdateNodeRequest
     try:
         updates = request.model_dump(exclude_none=True)
         config = updates.get("config") or {}
+        prompt_of(config)
         await validate_approval_settings(config)
         await validate_model_address(config)
         node = await workflow_manager.update_node(node_id, updates)

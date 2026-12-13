@@ -25,6 +25,7 @@ from app.graph.state import (
     make_active_steps,
     make_completed_steps,
 )
+from app.models.prompt import prompt_of
 from app.utils.llm_compat import detect_vendor, get_normalizer, get_invoke_strategy
 from app.utils.llm_compat.transient_errors import is_transient_llm_error
 from app.utils.logger import get_logger
@@ -92,7 +93,7 @@ async def _build_supervisor_fallback_factories(
 async def create_supervisor_node(config: dict[str, Any]) -> Callable:
     """Factory: returns a callable that routes to agents based on LLM decision."""
     llm_config = await resolve_llm_config(config.get("llm_config", {}))
-    prompt_data = config.get("prompt", {})
+    prompt_data = prompt_of(config)
     agent_list = config.get("agent_list", [])
     agent_manifest = config.get("agent_manifest", [])
     max_iterations = config.get("max_iterations", 10)

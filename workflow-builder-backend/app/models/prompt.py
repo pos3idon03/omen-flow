@@ -1,9 +1,19 @@
 """Prompt model for template management of model instructions."""
 
 import uuid
-from typing import Optional
+from typing import Any, Optional
 
 from pydantic import BaseModel, Field
+
+from app.utils.errors import PromptShapeError
+
+
+def prompt_of(config: dict[str, Any]) -> dict[str, Any]:
+    """The prompt in the configuration of a node or an agent. ``PromptShapeError`` when it is no object."""
+    prompt = config.get("prompt") or {}
+    if not isinstance(prompt, dict):
+        raise PromptShapeError()
+    return prompt
 
 
 class Prompt(BaseModel):

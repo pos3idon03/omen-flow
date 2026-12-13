@@ -15,6 +15,7 @@ from app.dtos.exchange_dto import (
 )
 from app.features.approvals.approval_settings import validate_approval_settings
 from app.features.workflow.llm_provider import validate_model_address
+from app.models.prompt import prompt_of
 from app.utils.errors import AddressNotAllowedError, KeyForAnotherAddressError, WorkflowBuilderError
 from app.utils.logger import get_logger
 
@@ -52,7 +53,7 @@ def validate_bundle(raw: dict[str, Any]) -> None:
 async def import_bundle(raw: dict[str, Any]) -> ImportBundleResponse:
     """Parse, remap, and persist all entities from a bundle."""
     validate_bundle(raw)
-    await _check_approval_bots(raw)
+    await _check_configs(raw)
 
     warnings: list[ImportWarning] = []
     created_workflows: list[ImportedEntityRef] = []
@@ -76,10 +77,11 @@ async def import_bundle(raw: dict[str, Any]) -> ImportBundleResponse:
     )
 
 
-async def _check_approval_bots(raw: dict[str, Any]) -> None:
+async def _check_configs(raw: dict[str, Any]) -> None:
     """Refuse the bundle before anything is created, so no half import is left behind."""
     nodes = [node for wf in raw["workflows"] for node in wf.get("nodes", [])]
     for item in [*nodes, *raw["agents"]]:
+        prompt_of(item.get("config") or {})
         await validate_approval_settings(item.get("config") or {})
 
 

@@ -359,6 +359,15 @@ class WorkflowExecutionError(WorkflowBuilderError):
         super().__init__(f"Execution failed: {message}", status_code=500)
 
 
+class PromptShapeError(WorkflowBuilderError):
+    """The prompt of a node or an agent is a text or a list, where its parts are expected."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "The prompt must be an object with parts such as 'role' and 'task', not a text or a list.", status_code=422,
+        )
+
+
 class InvalidNodeConfigError(WorkflowBuilderError):
     def __init__(self, node_type: str, detail: str):
         super().__init__(f"Invalid config for node type '{node_type}': {detail}", status_code=400)
