@@ -7,7 +7,7 @@ import { pollEvaluation } from '../api/evaluations';
 import { terminateThread } from '../api/chat';
 import { terminateRun } from '../api/runs';
 import { waitForReviewer } from '../api/waitForReviewer';
-import { isLost, isNotTaken, isRefused, LOST_REQUEST } from '../utils/failedRequest';
+import { isLost, isNotTaken, isRefused, LOST_REQUEST, NO_LAST_EVENT } from '../utils/failedRequest';
 import { afterRefusal, isLastEvent, isQuestionOutdated, keptText, questionOf, type Question } from '../utils/runQuestions';
 import { showStop } from '../utils/stopOutcome';
 import { clearActiveRun, updatePersistedRunProgress } from './activeRun';
@@ -594,9 +594,8 @@ export function turnHandlers(get: Get, set: Set, turn: Turn) {
     if (!isWanted()) return;
     if (!over) {
       over = true;
-      const text = 'The connection ended before the server said how this ended. It may still be at work, or partly done.';
-      if (turn.runId) add(convId, 'system', `${text} Reload the page to see how it goes on.`);
-      else reportFailure(text, 'error', { error: 'no_terminal_event' });
+      if (turn.runId) add(convId, 'system', `${NO_LAST_EVENT} Reload the page to see how it goes on.`);
+      else reportFailure(NO_LAST_EVENT, 'error', { error: 'no_terminal_event' });
       end(!!turn.runId);
       return;
     }

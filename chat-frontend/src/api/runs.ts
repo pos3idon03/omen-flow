@@ -84,7 +84,7 @@ export function subscribeRunEvents(
 /**
  * Shows a run until its last event, also when that is hours away: a reviewer may
  * answer tomorrow, and servers and proxies close a quiet connection before that.
- * `onError` is called only when the server refuses, `onReconnect` each time it connects again.
+ * `onError` is called when the server refuses or the page fails, `onReconnect` each time it connects again.
  */
 export function followRun(
   runId: string,

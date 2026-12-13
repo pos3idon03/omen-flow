@@ -19,5 +19,8 @@ export function isNotTaken(err: unknown): boolean {
   return statusOf(err) >= 400 && !isLost(err);
 }
 
+export const NO_LAST_EVENT =
+  'The connection ended before the server said how this ended. It may still be at work, or partly done.';
+
 export const LOST_REQUEST =
   'The connection was lost. The server may have received this and may still be at work on it, so check before you send it again.';
