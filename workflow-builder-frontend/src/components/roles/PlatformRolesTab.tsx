@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useIsAdmin } from '../../hooks/useRole';
+import { useIsAdmin, useIsSuperAdmin } from '../../hooks/useRole';
 import {
   Plus,
   Edit2,
@@ -18,6 +18,7 @@ import Modal from '../shared/Modal';
 import Button from '../shared/Button';
 import Input from '../shared/Input';
 import Select from '../shared/Select';
+import SaveError from '../shared/SaveError';
 
 const PLATFORM_ROLE_OPTIONS: { value: PlatformRoleType; label: string }[] = [
   { value: 'SuperAdmin', label: 'SuperAdmin' },
@@ -70,6 +71,7 @@ type ModalMode = 'add' | 'assign' | 'edit';
 
 export default function PlatformRolesTab() {
   const isAdmin = useIsAdmin();
+  const isSuperAdmin = useIsSuperAdmin();
   const [users, setUsers] = useState<UserWithRole[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -103,6 +105,7 @@ export default function PlatformRolesTab() {
   };
 
   const [modalOpen, setModalOpen] = useState(false);
+  const [saveError, setSaveError] = useState('');
   const [modalMode, setModalMode] = useState<ModalMode>('add');
   const [editing, setEditing] = useState<UserWithRole | null>(null);
   const [username, setUsername] = useState('');
@@ -114,6 +117,7 @@ export default function PlatformRolesTab() {
     setModalMode('add');
     setUsername('');
     setEmail('');
+    setSaveError('');
     setModalOpen(true);
   };
 
@@ -123,6 +127,7 @@ export default function PlatformRolesTab() {
     setUsername(u.username);
     setEmail(u.email);
     setRole('Viewer');
+    setSaveError('');
     setModalOpen(true);
   };
 
@@ -132,10 +137,12 @@ export default function PlatformRolesTab() {
     setUsername(u.username);
     setEmail(u.email);
     setRole(u.platform_role!);
+    setSaveError('');
     setModalOpen(true);
   };
 
   const handleSave = async () => {
+    setSaveError('');
     try {
       if (modalMode === 'add') {
         if (!username.trim() || !email.trim()) return;
@@ -148,7 +155,7 @@ export default function PlatformRolesTab() {
       setModalOpen(false);
       await load();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Save failed');
+      setSaveError(e instanceof Error ? e.message : 'Save failed');
     }
   };
 
@@ -292,7 +299,9 @@ export default function PlatformRolesTab() {
                             {isAdmin && (
                               <td className="px-4 py-2.5 text-right">
                                 <div className="flex items-center justify-end gap-2">
-                                  {u.platform_role ? (
+                                  {u.platform_role === 'SuperAdmin' && !isSuperAdmin ? (
+                                    <span className="text-xs text-spotify-silver">Only a SuperAdmin can change this</span>
+                                  ) : u.platform_role ? (
                                     <>
                                       <button
                                         type="button"
@@ -419,10 +428,11 @@ export default function PlatformRolesTab() {
                 label="Role"
                 value={role}
                 onChange={(e) => setRole(e.target.value as PlatformRoleType)}
-                options={PLATFORM_ROLE_OPTIONS}
+                options={PLATFORM_ROLE_OPTIONS.filter((o) => isSuperAdmin || o.value !== 'SuperAdmin')}
               />
             </>
           )}
+          <SaveError text={saveError} />
           <div className="flex justify-end gap-3 pt-2">
             <Button variant="ghost" size="sm" onClick={() => setModalOpen(false)}>
               Cancel

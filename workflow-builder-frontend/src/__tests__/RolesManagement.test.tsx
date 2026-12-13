@@ -6,17 +6,12 @@ import { useRolesStore } from '../stores/rolesStore';
 import * as authAdmin from '../api/authAdmin';
 
 vi.mock('../api/authAdmin', () => ({
-  listPlatformRoles: vi.fn(),
   listWorkflowRoles: vi.fn(),
   listUsers: vi.fn(),
   listUsersWithRoles: vi.fn(),
   syncWorkflowAccess: vi.fn(),
   createPlatformRole: vi.fn(),
   updatePlatformRole: vi.fn(),
-  deletePlatformRole: vi.fn(),
-  createWorkflowRole: vi.fn(),
-  updateWorkflowRole: vi.fn(),
-  deleteWorkflowRole: vi.fn(),
   createUser: vi.fn(),
   deleteUser: vi.fn(),
   resetPassword: vi.fn(),
@@ -112,7 +107,6 @@ describe('RolesManagement', () => {
   beforeEach(() => {
     asRole('Admin');
     resetStore();
-    vi.mocked(authAdmin.listPlatformRoles).mockResolvedValue([]);
     vi.mocked(authAdmin.listWorkflowRoles).mockResolvedValue([]);
     vi.mocked(authAdmin.listUsersWithRoles).mockResolvedValue(USERS_WITH_ROLES);
   });
@@ -268,6 +262,7 @@ describe('RolesManagement', () => {
     });
 
     it('calls resetMfa API when confirmed', async () => {
+      asRole('SuperAdmin'); // the first in the list is one
       vi.mocked(authAdmin.resetMfa).mockResolvedValue({
         detail: 'MFA has been reset',
         email: 'alice@test.com',
@@ -346,6 +341,7 @@ describe('RolesManagement', () => {
     });
 
     it('calls deleteUser API when delete is confirmed', async () => {
+      asRole('SuperAdmin'); // the first in the list is one
       vi.mocked(authAdmin.deleteUser).mockResolvedValue(undefined);
       vi.mocked(operationalRolesApi.removeUserFromAllRoles).mockResolvedValue(undefined);
       vi.spyOn(window, 'confirm').mockReturnValue(true);
