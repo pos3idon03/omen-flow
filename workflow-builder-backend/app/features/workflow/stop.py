@@ -205,7 +205,7 @@ async def _stop_owner(thread_id: str) -> Outcome:
 def _together(outcomes: list[Outcome]) -> Outcome:
     """What to say about several plans. None: nobody knows which run to stop.
 
-    One that is not known any more has nothing left that could act: a plan that waits keeps its stream.
+    One that is not known any more has nothing left that could act: a plan that waits for a reviewer keeps its stream.
     """
     for outcome in (Outcome.FAILED, Outcome.NOT_YET, Outcome.NOT_BEGUN, Outcome.ENDED):
         if outcome in outcomes:

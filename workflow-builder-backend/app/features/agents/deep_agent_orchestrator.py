@@ -222,7 +222,7 @@ async def _invoke_planner(
     try:
         parsed = json.loads(content)
     except json.JSONDecodeError:
-        logger.error("LLM returned non-JSON plan: %.500s", content)
+        logger.error("LLM returned a plan that is no JSON: length=%d", len(content))
         return {
             "type": "plan",
             "reasoning": "Failed to parse plan from LLM response.",
@@ -438,6 +438,9 @@ async def _persist_step_result(conversation_id: str, step_num: int, agent_name: 
 # ---------------------------------------------------------------------------
 
 
+_recording: set[asyncio.Task] = set()  # what nobody waits for would be lost otherwise
+
+
 async def stream_plan(
     intent: str,
     conversation_history: list[dict[str, str]],
@@ -459,14 +462,14 @@ async def stream_plan(
     workflow_name = _resolve_workflow_name(origin)
     thread_id = f"deep-agent-plan-{user_id}"
 
-    await activity_manager.log_event(
-        thread_id=thread_id,
-        workflow_name=workflow_name,
-        source="deep_agent_orchestrator",
-        event_type="workflow_started",
-        actor_name="deep_agent_planner",
-        started_at=started_at,
-    )
+    async def record(event_type: str, **more: Any) -> None:
+        await activity_manager.log_event(
+            thread_id=thread_id, workflow_name=workflow_name, source="deep_agent_orchestrator",
+            event_type=event_type, **more,
+        )
+
+    end = "workflow_terminated"  # unless it comes to another one: the browser was closed meanwhile
+    await record("workflow_started", actor_name="deep_agent_planner", started_at=started_at)
 
     try:
         yield _sse_event({"type": "planning"})
@@ -483,14 +486,8 @@ async def stream_plan(
                 "type": "error",
                 "content": "No agents are available. Create agents in the workflow builder first.",
             })
+            end = "workflow_completed"
             yield _sse_event({"type": "done"})
-            await activity_manager.log_event(
-                thread_id=thread_id,
-                workflow_name=workflow_name,
-                source="deep_agent_orchestrator",
-                event_type="workflow_completed",
-                finished_at=datetime.now(UTC),
-            )
             return
 
         llm_response = None
@@ -535,11 +532,8 @@ async def stream_plan(
                 configured_model_name=configured_model,
                 fallback_vendor_name=detect_vendor(llm_cfg),
             )
-            await activity_manager.log_event(
-                thread_id=thread_id,
-                workflow_name=workflow_name,
-                source="deep_agent_orchestrator",
-                event_type="llm_response",
+            await record(
+                "llm_response",
                 actor_name="deep_agent_planner",
                 node_name="deep_agent_planner",
                 node_type="orchestrator",
@@ -556,24 +550,18 @@ async def stream_plan(
         except Exception as exc:
             logger.warning("Failed to log deep-agent plan activity: %s", type(exc).__name__)
 
-        await activity_manager.log_event(
-            thread_id=thread_id,
-            workflow_name=workflow_name,
-            source="deep_agent_orchestrator",
-            event_type="workflow_completed",
-            finished_at=datetime.now(UTC),
-        )
+        end = "workflow_completed"
 
     except Exception as exc:
         logger.error("Deep agent plan generation failed: %s", type(exc).__name__)
+        end = "workflow_error"
         yield _sse_event({"type": "error", "content": text_for_people(exc), **code_of(exc)})
-        await activity_manager.log_event(
-            thread_id=thread_id,
-            workflow_name=workflow_name,
-            source="deep_agent_orchestrator",
-            event_type="workflow_error",
-            finished_at=datetime.now(UTC),
-        )
+
+    finally:
+        # In a task of its own: with the browser gone, everything awaited here is cancelled.
+        recording = asyncio.create_task(record(end, finished_at=datetime.now(UTC)))
+        _recording.add(recording)
+        recording.add_done_callback(_recording.discard)
 
     yield _sse_event({"type": "done"})
 

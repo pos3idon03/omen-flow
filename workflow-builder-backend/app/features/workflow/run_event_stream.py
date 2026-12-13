@@ -63,6 +63,8 @@ async def publish_event(run_id: str, event: dict[str, Any]) -> str:
     event_type = event.get("type", "")
     if event_type in TERMINAL_EVENT_TYPES:
         await redis.expire(key, RUN_TTL_SECONDS)
+    elif event_type == "execution_paused":  # maybe the user never answers. For a reviewer it stays: see is_wanted
+        await redis.expire(key, PLANS_TTL_SECONDS)
     return entry_id
 
 
