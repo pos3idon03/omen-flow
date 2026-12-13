@@ -472,5 +472,97 @@ describe('RolesManagement', () => {
       expect(screen.getByText('Finance Approval')).toBeInTheDocument();
       expect(screen.getByText('1 member')).toBeInTheDocument();
     });
+
+    const ROLE = {
+      id: 'or1', name: 'Finance Approval', description: '',
+      members: [{ id: 'm1', role_id: 'or1', user_id: 'u1', username: 'alice', email: 'alice@test.com' }],
+    };
+    const refused = () => Object.assign(new Error('That is not allowed.'), { status: 409 });
+    const lost = () => Object.assign(new Error('Network Error'), { code: 'ERR_NETWORK' });
+
+    async function openTab(roles = [ROLE]) {
+      vi.mocked(operationalRolesApi.listOperationalRoles).mockResolvedValue(roles);
+      const user = userEvent.setup();
+      render(<RolesManagement />);
+      await user.click(screen.getByText('Operational Roles'));
+      if (roles.length) await screen.findByText('Finance Approval');
+      return user;
+    }
+
+    it('shows that a role was not created, and keeps what was typed', async () => {
+      const user = await openTab();
+      vi.mocked(operationalRolesApi.createOperationalRole).mockRejectedValueOnce(refused());
+      await user.click(screen.getByRole('button', { name: 'Create Role' }));
+      await user.type(screen.getByLabelText('Role Name'), 'Legal');
+      await user.click(screen.getByRole('button', { name: 'Create' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('That is not allowed.');
+      expect(screen.getByLabelText('Role Name')).toHaveValue('Legal');
+
+      await user.click(screen.getByRole('button', { name: 'Cancel' }));
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('does not say that a role was not created when the connection was lost', async () => {
+      const user = await openTab();
+      vi.mocked(operationalRolesApi.createOperationalRole).mockRejectedValueOnce(lost());
+      await user.click(screen.getByRole('button', { name: 'Create Role' }));
+      await user.type(screen.getByLabelText('Role Name'), 'Legal');
+      await user.click(screen.getByRole('button', { name: 'Create' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('The server may have received this');
+    });
+
+    it('shows that a role was not deleted, until a change succeeds', async () => {
+      const user = await openTab();
+      vi.mocked(operationalRolesApi.deleteOperationalRole).mockRejectedValueOnce(refused());
+      await user.click(screen.getByTitle('Delete role'));
+      expect(await screen.findByRole('alert')).toHaveTextContent('That is not allowed.');
+      expect(screen.getByText('Finance Approval')).toBeInTheDocument();
+
+      vi.mocked(operationalRolesApi.deleteOperationalRole).mockResolvedValueOnce(undefined);
+      await user.click(screen.getByTitle('Delete role'));
+      await waitFor(() => expect(screen.queryByText('Finance Approval')).not.toBeInTheDocument());
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('shows that a member was not removed', async () => {
+      const user = await openTab();
+      vi.mocked(operationalRolesApi.removeMember).mockRejectedValueOnce(refused());
+      await user.click(screen.getByText('Finance Approval'));
+      await user.click(screen.getByTitle('Remove alice'));
+      expect(await screen.findByRole('alert')).toHaveTextContent('That is not allowed.');
+      expect(screen.getByText('alice')).toBeInTheDocument();
+    });
+
+    it('shows that a member was not added, or that the users could not be loaded', async () => {
+      const user = await openTab();
+      vi.mocked(authAdmin.listUsers).mockResolvedValueOnce([{ id: 'u2', username: 'bob', email: 'bob@test.com' }] as never);
+      vi.mocked(operationalRolesApi.addMember).mockRejectedValueOnce(refused());
+      await user.click(screen.getByText('Finance Approval'));
+      await user.click(screen.getByRole('button', { name: 'Add Member' }));
+      await screen.findByRole('option', { name: /bob/ });
+      await user.selectOptions(screen.getByLabelText('Select User'), 'u2');
+      await user.click(screen.getByRole('button', { name: 'Add' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('That is not allowed.');
+      expect(screen.getByLabelText('Select User')).toHaveValue('u2');
+
+      await user.click(screen.getByRole('button', { name: 'Cancel' }));
+      vi.mocked(authAdmin.listUsers).mockRejectedValueOnce(new Error('No users for now.'));
+      await user.click(screen.getByRole('button', { name: 'Add Member' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('No users for now.');
+    });
+
+    it('does not say that there are no roles when they could not be loaded', async () => {
+      vi.mocked(operationalRolesApi.listOperationalRoles).mockRejectedValueOnce(new Error('Not reachable.'));
+      const user = userEvent.setup();
+      render(<RolesManagement />);
+      await user.click(screen.getByText('Operational Roles'));
+      expect(await screen.findByRole('alert')).toHaveTextContent('Not reachable.');
+      expect(screen.queryByText(/No operational roles defined yet/)).not.toBeInTheDocument();
+
+      vi.mocked(operationalRolesApi.listOperationalRoles).mockResolvedValue([ROLE]);
+      await user.click(screen.getByRole('button', { name: 'Try again' }));
+      expect(await screen.findByText('Finance Approval')).toBeInTheDocument();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
   });
 });
