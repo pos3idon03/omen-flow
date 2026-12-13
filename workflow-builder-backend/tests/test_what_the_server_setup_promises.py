@@ -104,3 +104,10 @@ def test_another_key_does_not_open_it(monkeypatch):
     with pytest.raises(Exception) as refused:
         encryption.decrypt_value(stored)
     assert "xoxb" not in str(refused.value)
+
+
+@pytest.mark.parametrize("service", ["excel-mcp", "pdf-mcp", "powerpoint-mcp", "word-mcp"])
+def test_a_new_build_of_a_document_service_takes_no_mcp_that_it_does_not_start_with(service):
+    """With mcp 2 none of the four starts, and a build takes the newest that is allowed."""
+    wanted = re.search(r'"mcp\[cli\]([^"]*)"', (ROOT / service / "pyproject.toml").read_text())[1]
+    assert "<2" in wanted.split(",")
