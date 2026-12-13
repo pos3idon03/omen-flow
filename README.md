@@ -186,7 +186,7 @@ from the repo root.
 | --- | --- | --- |
 | Both frontends | Node 20 | `cd chat-frontend && npm ci && npx tsc -b && npm test`, the same in `workflow-builder-frontend` |
 | Files that both frontends share | | `scripts/check-shared-frontend.sh` |
-| Backend | Python 3.12, pandoc, Pango and Cairo (below) | `cd workflow-builder-backend && pip install -r requirements-dev.txt && python -m pytest` |
+| Backend | Python 3.12, Pango and Cairo (below) | `cd workflow-builder-backend && pip install -r requirements-dev.txt && python -m pytest` |
 | `auth-gateway`, `documents-reader`, `sandbox-service` | Python 3.12 | `cd auth-gateway && pip install -r requirements.txt && python -m pytest`, the same in the others |
 | `mcp-markitdown` | Python 3.12 | `pip install pytest fastapi httpx "uvicorn[standard]" && python -m pytest mcp-markitdown/tests` |
 | Migrations | Docker | `cd workflow-builder-backend && sh tests/migrations/run_078.sh`, the same for each other `run_*.sh` there |
@@ -194,7 +194,7 @@ from the repo root.
 | The whole app in a browser | Docker, Python 3.12 | `e2e/run.sh`, see [e2e/README.md](e2e/README.md) |
 
 Give each Python service a virtual environment of its own. On Debian or Ubuntu the backend needs
-`apt-get install pandoc libpango-1.0-0 libpangoft2-1.0-0 libpangocairo-1.0-0 libcairo2`.
+`apt-get install libpango-1.0-0 libpangoft2-1.0-0 libpangocairo-1.0-0 libcairo2`.
 
 Which test proves which rule: [docs/testing](docs/testing).
 
