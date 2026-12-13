@@ -234,12 +234,9 @@ async def _close_open(rows: list[dict[str, Any]], closed_by: str, reason: str = 
     for row in rows:
         if row["status"] == "pending" and await _supersede(row, closed_by, reason):
             continue
-        current = await approval_dal.get_approval(row["id"])
-        if current and approval_resume.is_open(current):
-            await approval_dal.change_status(
-                current["id"], current["status"], "superseded",
-                _closed(current, closed_by, reason),
-            )
+        await approval_dal.change(row["id"], lambda current: {
+            "status": "superseded", "metadata": _closed(current, closed_by, reason),
+        } if approval_resume.is_open(current) else None)
 
 
 async def _current_pause(approval: dict[str, Any]) -> str:

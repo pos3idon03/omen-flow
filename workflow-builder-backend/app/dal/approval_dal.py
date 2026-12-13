@@ -1,5 +1,6 @@
 """Data access layer for workflow approvals."""
 
+from collections.abc import Callable
 from typing import Any, Optional
 
 from app.dal.database import db_manager
@@ -9,6 +10,9 @@ logger = get_logger(__name__)
 
 TABLE = "approvals"
 MEMBERS_TABLE = "operational_role_members"
+# How far the answer got (see ``approval_resume``). Each is written by another process.
+_MARKS = ("resume_queued_at", "resume_started_at", "resume_given_up_at")
+_TRIES = 5
 _DONE = ["approved", "rejected", "superseded"]
 
 
@@ -76,7 +80,7 @@ async def resolve_if_pending(
 async def reopen(
     approval_id: str, decision: str, metadata: dict[str, Any],
 ) -> Optional[dict[str, Any]]:
-    """Make an approval pending again after its ``decision`` could not be acted on."""
+    """Make an approval pending again after its ``decision`` could not be acted on. None when it has begun after all."""
     result = (
         db_manager.table(TABLE)
         .update({
@@ -88,35 +92,33 @@ async def reopen(
         })
         .eq("id", approval_id)
         .eq("status", decision)
+        .is_("metadata->>resume_started_at", "null")
         .execute()
     )
     return result.data[0] if result.data else None
 
 
-async def change_status(approval_id: str, current: str, new: str, metadata: dict[str, Any]) -> None:
-    """Set ``new`` and ``metadata`` only while the status is still ``current``."""
-    (
-        db_manager.table(TABLE)
-        .update({"status": new, "metadata": metadata})
-        .eq("id", approval_id)
-        .eq("status", current)
-        .execute()
-    )
+async def change(
+    approval_id: str, updates_for: Callable[[dict[str, Any]], dict[str, Any] | None],
+) -> Optional[dict[str, Any]]:
+    """Write what ``updates_for`` says about the row, unless somebody has written meanwhile: then it is asked again.
 
-
-async def mark_queued(approval_id: str, metadata: dict[str, Any]) -> None:
-    """Store ``metadata`` unless the worker has already written that the resume began."""
-    (
-        db_manager.table(TABLE)
-        .update({"metadata": metadata})
-        .eq("id", approval_id)
-        .is_("metadata->>resume_started_at", "null")
-        .execute()
-    )
-
-
-async def set_metadata(approval_id: str, metadata: dict[str, Any]) -> None:
-    db_manager.table(TABLE).update({"metadata": metadata}).eq("id", approval_id).execute()
+    So of two writers none takes away a mark of the other. Returns the row as it was
+    read, or None when there is none or ``updates_for`` returned None. Raises when it cannot be written.
+    """
+    for _ in range(_TRIES):
+        approval = await get_approval(approval_id)
+        updates = updates_for(approval) if approval else None
+        if updates is None:
+            return None
+        query = db_manager.table(TABLE).update(updates).eq("id", approval_id).eq("status", approval["status"])
+        for mark in _MARKS:
+            value = (approval.get("metadata") or {}).get(mark)
+            column = f"metadata->>{mark}"
+            query = query.eq(column, value) if value else query.is_(column, "null")
+        if query.execute().data:
+            return approval
+    raise RuntimeError("The approval is written all the time.")
 
 
 async def list_resumes_never_queued(

@@ -575,13 +575,20 @@ def plan_run_thread(run_id: str) -> str:
 
 
 async def set_plan_run(run_id: str, **values: Any) -> None:
-    """Remember ``values`` (see ``_PlanRun``) for good, where the questions are."""
-    await _write_state(plan_run_thread(run_id), _PlanRun, values, "nothing")
+    """Remember ``values`` (see ``_PlanRun``) for good, where the questions are.
+
+    Each in a record of its own: the plan and whoever stops it write at the same time.
+    """
+    for key, value in values.items():
+        await _write_state(f"{plan_run_thread(run_id)}-{key}", _PlanRun, {key: value}, "nothing")
 
 
 async def plan_run(run_id: str) -> dict[str, Any]:
     """See ``_PlanRun``. Empty for a run that nothing is known about."""
-    return await state_of(plan_run_thread(run_id))
+    known: dict[str, Any] = {}
+    for key in _PlanRun.__annotations__:
+        known |= await state_of(f"{plan_run_thread(run_id)}-{key}")
+    return known
 
 
 async def set_pause_run(pause_id: str, run_id: str) -> None:

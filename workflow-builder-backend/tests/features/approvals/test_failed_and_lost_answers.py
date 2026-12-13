@@ -170,7 +170,7 @@ async def test_a_second_question_of_one_step_is_not_taken_for_answered(run, rows
 
 # -- 4. the start is recorded, or nothing runs --------------------------------------------------------------------------
 
-@pytest.mark.parametrize("broken", ["set_metadata", "get_approval"])
+@pytest.mark.parametrize("broken", ["change", "get_approval"])
 @pytest.mark.parametrize("job_try", [1, 2])
 async def test_nothing_runs_until_the_start_is_stored(run, rows, work, slack, slack_channel, monkeypatch, broken, job_try):
     await run.start(SEND)

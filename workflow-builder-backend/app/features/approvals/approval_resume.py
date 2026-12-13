@@ -7,6 +7,7 @@ could still start it, was lost on the way: ``requeue_lost_resumes`` queues it
 again.
 """
 
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -187,12 +188,19 @@ def is_open(approval: dict[str, Any]) -> bool:
     return "resume_started_at" not in metadata and "resume_given_up_at" not in metadata
 
 
+def _with_mark(mark: str) -> Callable[[dict[str, Any]], dict[str, Any] | None]:
+    """For ``approval_dal.change``: this mark, unless the resume has begun."""
+    def updates_for(approval: dict[str, Any]) -> dict[str, Any] | None:
+        metadata = approval.get("metadata") or {}
+        return None if "resume_started_at" in metadata else {"metadata": {**metadata, mark: _now()}}
+
+    return updates_for
+
+
 async def mark_queued(approval: dict[str, Any]) -> None:
     """A failure is only logged: without the mark the answer is queued again, harmlessly."""
     try:
-        await approval_dal.mark_queued(
-            approval["id"], {**(approval.get("metadata") or {}), "resume_queued_at": _now()},
-        )
+        await approval_dal.change(approval["id"], _with_mark("resume_queued_at"))
     except Exception as exc:
         logger.warning(
             "Approval not marked as queued: approval=%s error=%s", approval["id"], type(exc).__name__,
@@ -201,9 +209,7 @@ async def mark_queued(approval: dict[str, Any]) -> None:
 
 async def give_up(approval: dict[str, Any]) -> None:
     """Never queue this answer again."""
-    await approval_dal.set_metadata(
-        approval["id"], {**(approval.get("metadata") or {}), "resume_given_up_at": _now()},
-    )
+    await approval_dal.change(approval["id"], _with_mark("resume_given_up_at"))
 
 
 async def give_up_unstarted(approval_id: str) -> None:
@@ -225,12 +231,14 @@ class ProgressUnknownError(Exception):
 
 
 async def mark_started(approval_id: str) -> None:
-    """Store that the run begins. It must not begin when this raises."""
+    """Store that the run begins. It must not begin when this raises, so also not when the approval was closed just now."""
+    def updates_for(approval: dict[str, Any]) -> dict[str, Any] | None:
+        if approval["status"] == "superseded":
+            return None
+        return {"metadata": {**(approval.get("metadata") or {}), "resume_started_at": _now()}}
+
     try:
-        approval = await approval_dal.get_approval(approval_id)
-        if approval:
-            metadata = {**(approval.get("metadata") or {}), "resume_started_at": _now()}
-            await approval_dal.set_metadata(approval_id, metadata)
+        approval = await approval_dal.change(approval_id, updates_for)
     except Exception as exc:
         logger.warning(
             "Approval start not stored, nothing run: approval=%s error=%s",
@@ -264,11 +272,9 @@ async def begin(approval_id: str, thread_id: str) -> None:
 async def unmark_started(approval_id: str) -> None:
     """The graph refused the answer, so nothing started after all. A failure is only logged."""
     try:
-        approval = await approval_dal.get_approval(approval_id)
-        if approval:
-            metadata = dict(approval.get("metadata") or {})
-            metadata.pop("resume_started_at", None)
-            await approval_dal.set_metadata(approval_id, metadata)
+        await approval_dal.change(approval_id, lambda row: {
+            "metadata": {k: v for k, v in (row.get("metadata") or {}).items() if k != "resume_started_at"},
+        })
     except Exception as exc:
         logger.warning(
             "Approval start not taken back: approval=%s error=%s", approval_id, type(exc).__name__,
@@ -305,10 +311,12 @@ async def mark_out_of_date(approval_id: str, reason: str) -> dict[str, Any] | No
     Returns None, and changes nothing, when the answer did reach the workflow
     earlier and this is only a repeat.
     """
-    approval = await approval_dal.get_approval(approval_id)
-    if not approval or "resume_started_at" in (approval.get("metadata") or {}):
-        return None
-    metadata = {**(approval.get("metadata") or {}), "closed_reason": reason}
-    metadata.setdefault("closed_by", "out_of_date")
-    await approval_dal.change_status(approval_id, approval["status"], "superseded", metadata)
-    return approval
+    def updates_for(approval: dict[str, Any]) -> dict[str, Any] | None:
+        metadata = approval.get("metadata") or {}
+        if "resume_started_at" in metadata:
+            return None
+        return {
+            "status": "superseded", "metadata": {"closed_by": "out_of_date", **metadata, "closed_reason": reason},
+        }
+
+    return await approval_dal.change(approval_id, updates_for)
