@@ -276,12 +276,30 @@ async def full_run(story, way):
     await story.go(way, attachments=[{"original_name": "a.pdf", "file_type": "pdf", "document_id": "doc-1"}])
 
 
+KEEPS_A_STORE = ("read", says(agent_data={"__doc_ingestion__": {"store_id": "s-2"}}))  # for this run alone
+
+
 async def ends_with_a_thought(story, way):
     """The last thing that was said came with a call. And the store belongs to this run alone."""
     story.compile(
         LAST, ("mailer", says(THOUGHT, agent_data={"__doc_ingestion__": {"store_id": "s-2"}})),
     )
     await story.go(way)
+
+
+async def asks_with_a_store(story, way):
+    story.compile(KEEPS_A_STORE, ("ask", story.asks(REVIEWER)))
+    await story.go(way)
+
+
+async def fails_with_a_store(story, way):
+    story.compile(KEEPS_A_STORE, ("mailer", fails(broken(), broken())))
+    await story.go(way)
+
+
+async def stopped_while_it_waits_with_a_store(story, way):
+    await asks_with_a_store(story, way)
+    story.told.append(f"stop {json.dumps(await workflow_executor.terminate_workflow('t-1'))}")
 
 
 async def says_nothing(story, way):
@@ -508,6 +526,9 @@ async def stopped_before_it_began(story, way):
 
 
 FROM_THE_START = {
+    "asks with a store": asks_with_a_store, "fails with a store": fails_with_a_store,
+    "stop while it waits with a store": stopped_while_it_waits_with_a_store,
+    "shutdown with a store": cut("shutdown", KEEPS_A_STORE), "stop with a store": cut("stop", KEEPS_A_STORE),
     "full run": full_run, "ends with a thought": ends_with_a_thought, "says nothing": says_nothing,
     "open steps": open_steps, "asks a reviewer": asks_a_reviewer, "asks the sender": asks_the_sender,
     "asks twice at once": asks_twice_at_once, "step limit": step_limit,
@@ -563,6 +584,12 @@ def channel_for(way: str) -> str:
 
 async def answered(story, way):
     await story.waits_for(channel_for(way), LAST)
+    await story.go(way, "approved")
+
+
+async def answered_with_a_store(story, way):
+    story.compile(KEEPS_A_STORE, ("ask", story.asks(channel_for(way))), LAST)
+    await story.ask_first()
     await story.go(way, "approved")
 
 
@@ -636,7 +663,7 @@ async def nothing_was_asked(story, way):
 
 
 AFTER_A_QUESTION = {
-    "answered": answered, "rejected": rejected, "next question": next_question,
+    "answered": answered, "answered with a store": answered_with_a_store, "rejected": rejected, "next question": next_question,
     "next question is the reviewer's": next_question_is_the_reviewers, "one of two": one_of_two,
     "one of two fails": one_of_two_fails, "fails after it acted": fails_after_it_acted,
     "a later step fails once": a_later_step_fails_once, "limit after the answer": limit_after_the_answer,
