@@ -30,6 +30,8 @@ BEGIN
           AND confrelid='public.trigger_channels'::regclass) = 'c', 'channel_id must cascade';
   ASSERT (SELECT count(*) FROM public.tools WHERE tool_type='nango'
              OR source_tool LIKE 'nango\_%' ) = 0, 'nango tools remain';
+  -- Migration 055 inserts this one itself, so it is there without a fixture too.
+  ASSERT NOT EXISTS (SELECT 1 FROM public.tools WHERE source_tool = 'linkedin_toolkit'), 'linkedin tool remains';
   ASSERT NOT EXISTS (SELECT 1 FROM public.nodes WHERE node_type='trigger'
              AND config->>'trigger_service' IN ('gmail','outlook','whatsapp','google_calendar')),
     'removed trigger nodes remain';

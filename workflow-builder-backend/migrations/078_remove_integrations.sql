@@ -35,7 +35,7 @@ WHERE scope = 'tool'
             'meta_ads_toolkit', 'alphavantage', 'stripe_toolkit', 'todoist_toolkit',
             'slidespeak_toolkit', 'canva_toolkit', 'alai_toolkit',
             'mermaid_chart_toolkit', 'semgrep_toolkit', 'openweathermap',
-            'tavily_search'
+            'tavily_search', 'linkedin_toolkit'
        )
   );
 
@@ -48,7 +48,7 @@ WHERE tool_type = 'nango'
         'meta_ads_toolkit', 'alphavantage', 'stripe_toolkit', 'todoist_toolkit',
         'slidespeak_toolkit', 'canva_toolkit', 'alai_toolkit',
         'mermaid_chart_toolkit', 'semgrep_toolkit', 'openweathermap',
-        'tavily_search'
+        'tavily_search', 'linkedin_toolkit'
    );
 
 -- 3. Channels of removed services (pending_* rows cascade; logs keep rows).
