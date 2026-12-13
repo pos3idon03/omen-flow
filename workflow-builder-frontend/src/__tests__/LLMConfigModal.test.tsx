@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import LLMConfigModal from '../components/modals/LLMConfigModal';
+import { asRole } from './asRole';
 import { useLLMStore } from '../stores/llmStore';
 import { useLLMVendorsStore } from '../stores/llmVendorsStore';
 
@@ -24,6 +25,7 @@ const mockFetchVendors = vi.fn().mockResolvedValue(undefined);
 
 describe('LLMConfigModal', () => {
   beforeEach(() => {
+    asRole('Builder');
     vi.clearAllMocks();
     useLLMStore.setState({
       configs: [],
@@ -139,6 +141,7 @@ describe('LLMConfigModal', () => {
     );
 
     await user.click(screen.getByText('Create New'));
+    await user.selectOptions(screen.getByLabelText('Vendor Name'), 'openai');
 
     expect(screen.getByLabelText('Copy credentials from existing config')).toBeInTheDocument();
   });
@@ -177,6 +180,7 @@ describe('LLMConfigModal', () => {
     );
 
     await user.click(screen.getByText('Create New'));
+    await user.selectOptions(screen.getByLabelText('Vendor Name'), 'openai');
 
     const copySelect = screen.getByLabelText('Copy credentials from existing config');
     await user.selectOptions(copySelect, 'cfg-source');

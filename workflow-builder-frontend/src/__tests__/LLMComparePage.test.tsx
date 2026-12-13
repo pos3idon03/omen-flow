@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import LLMComparePage from '../pages/LLMComparePage';
+import { asRole } from './asRole';
 import { useLLMStore } from '../stores/llmStore';
 import { useLLMCompareStore } from '../stores/llmCompareStore';
 import { usePromptStore } from '../stores/promptStore';
@@ -114,6 +115,7 @@ const TOOLS: ToolResponse[] = [
 
 describe('LLMComparePage', () => {
   beforeEach(() => {
+    asRole('Builder');
     vi.clearAllMocks();
     useLLMStore.setState({
       configs: CONFIGS,

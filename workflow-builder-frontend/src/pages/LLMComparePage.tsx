@@ -3,6 +3,7 @@ import {
   Send, Loader2, AlertCircle, User, Bot, ChevronDown, ChevronUp,
   Trash2, StopCircle, Paperclip, X, Wrench, BookOpen,
 } from 'lucide-react';
+import { useCanBuild } from '../hooks/useRole';
 import Button from '../components/shared/Button';
 import Select from '../components/shared/Select';
 import ChatMarkdown from '../components/shared/ChatMarkdown';
@@ -305,6 +306,7 @@ function ToolSelectorPanel() {
 // ---------------------------------------------------------------------------
 
 export default function LLMComparePage() {
+  const canBuild = useCanBuild();
   const [query, setQuery] = useState('');
   const [showPrompt, setShowPrompt] = useState(false);
   const [showTools, setShowTools] = useState(false);
@@ -385,6 +387,15 @@ export default function LLMComparePage() {
   };
 
   const isCustomPrompt = !promptId;
+
+  if (!canBuild) {
+    return (
+      <div className="p-6 space-y-3">
+        <h1 className="text-xl font-display font-bold text-spotify-white tracking-wide">LLM Compare</h1>
+        <p className="text-sm text-spotify-silver">Comparing models needs the Builder role.</p>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col h-full overflow-hidden p-6 gap-4">
