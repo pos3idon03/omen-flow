@@ -9,7 +9,7 @@ from pydantic import BaseModel
 
 from app.features.observability import activity_manager
 from app.features.workflow.agent_text import CLOSING, NOT_PLANNED, limit_note, note
-from app.features.workflow.llm_provider import build_llm_from_config_row
+from app.features.workflow.llm_provider import build_llm_from_config_row, resolve_llm_config
 from app.features.workflow.prompt_builder import build_date_context
 from app.features.workflow.soul_context import append_memory_context, append_relevant_company_context
 from app.graph.nodes.node_utils import (
@@ -91,7 +91,7 @@ async def _build_supervisor_fallback_factories(
 
 async def create_supervisor_node(config: dict[str, Any]) -> Callable:
     """Factory: returns a callable that routes to agents based on LLM decision."""
-    llm_config = config.get("llm_config", {})
+    llm_config = await resolve_llm_config(config.get("llm_config", {}))
     prompt_data = config.get("prompt", {})
     agent_list = config.get("agent_list", [])
     agent_manifest = config.get("agent_manifest", [])

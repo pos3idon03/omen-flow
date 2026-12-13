@@ -98,9 +98,12 @@ class Team:
         async def same(messages: Any, llm: Any) -> Any:
             return messages
 
+        async def as_it_is(llm_config: Any) -> Any:
+            return llm_config
+
         monkeypatch.setenv("TASK_VALIDATION_ENABLED", "false")
         monkeypatch.setattr(factory, "build_llm", llm)
-        monkeypatch.setattr(factory, "resolve_llm_config", none)
+        monkeypatch.setattr(factory, "resolve_llm_config", as_it_is)
         monkeypatch.setattr(factory, "resolve_fallback_rows", none)
         monkeypatch.setattr(factory, "load_tools_and_instructions", load)
         monkeypatch.setattr(factory, "maybe_plan", none)

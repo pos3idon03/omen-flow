@@ -111,7 +111,7 @@ _GO_ON = {
 
 async def create_agent_node(config: dict[str, Any]) -> Callable:
     """Factory: returns a callable that executes an agent within the graph."""
-    llm_config = config.get("llm_config", {})
+    llm_config = await resolve_llm_config(config.get("llm_config", {}))
     prompt_data = config.get("prompt", {})
     skills_config = config.get("skills", [])
     tool_configs = config.get("tool_configs", {})
@@ -222,8 +222,6 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
             finished_at=finished_at,
         )
 
-    resolved_llm_config = await resolve_llm_config(llm_config)
-
     all_tools, _tool_instructions, tool_metadata, tool_name_to_skill_id, failed_tool_sources = (
         await load_tools_and_instructions(
             skills_config,
@@ -261,7 +259,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
 
     pii_guard_config = config.get("pii_guard_config")
     llm = await build_llm(
-        resolved_llm_config,
+        llm_config,
         use_library=bool(library_tools),
         pii_guard_config=pii_guard_config,
         is_image_model=_is_image_model,

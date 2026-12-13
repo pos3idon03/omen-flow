@@ -12,7 +12,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.errors import GraphRecursionError, UnknownInterruptError
 from langgraph.types import Overwrite
 
-from app.dal import agent_dal, approval_dal, logger_activity_dal, workflow_dal
+from app.dal import agent_dal, approval_dal, llm_dal, logger_activity_dal, workflow_dal
 from app.features.observability import activity_manager
 from app.features.observability.activity_manager import STEP_LIMIT
 from app.features.tracing.tracing_integration import flush_traces
@@ -741,8 +741,10 @@ async def _get_or_compile(workflow_id: str) -> tuple[Any, dict[str, Any]]:
     from app.features.workflow.workflow_manager import get_manifest
 
     manifest = await get_manifest(workflow_id)
+    # With the saved models: a compiled workflow keeps their addresses and keys.
+    parts = [manifest, await llm_dal.list_llm_configs()]
     manifest_hash = hashlib.sha256(
-        json.dumps(manifest, sort_keys=True, default=str).encode()
+        json.dumps(parts, sort_keys=True, default=str).encode()
     ).hexdigest()[:16]
 
     cached = _compiled_cache.get(workflow_id)

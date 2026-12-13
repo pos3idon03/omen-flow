@@ -3,6 +3,7 @@
 import os
 import re
 import time
+import uuid
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -81,56 +82,67 @@ def key_fits(row: dict[str, Any], vendor_name: str | None, base_url: str | None)
     return place(row.get("vendor_name"), row.get("base_url")) == place(vendor_name, base_url)
 
 
+_FROM_THE_ROW = {"llm", "vendor_name", "name", "model", "model_name", "type", "base_url", "api_base", "api_key"}
+
+
+def _is_uuid(value: str) -> bool:
+    try:
+        return bool(uuid.UUID(value))
+    except ValueError:
+        return False
+
+
 async def resolve_llm_config(llm_config: dict[str, Any]) -> dict[str, Any]:
     """Enrich an inline LLM config with the API key from the llm_configs table.
 
     Agent/workflow configs store only the model reference (vendor_name + name)
     without the API key.  This function looks up the matching row in
-    ``llm_configs`` and copies ``api_key`` (and ``base_url``) into the config
-    so that downstream init functions receive complete credentials.
+    ``llm_configs`` so that downstream init functions receive complete
+    credentials.
 
-    Lookup strategy (tried in order):
-    1. Direct lookup by ``config_id`` (UUID reference to llm_configs row)
-    2. Exact match by ``vendor_name`` + ``name``, and by address when one is given
-
-    Raises ``KeyForAnotherAddressError`` when the config names another vendor or
-    address than the one the saved key is for.
+    1. With a ``config_id``, the model, its address and its key are those of that
+       row. What was copied from it into the config may be out of date and is not used.
+    2. Without one, or when that row is gone, the row is found by ``vendor_name`` +
+       ``name``, and by address when one is given. ``KeyForAnotherAddressError``
+       is raised when the config names another vendor or address than the one
+       the saved key is for.
     """
-    if not llm_config or llm_config.get("api_key"):
+    if not llm_config:
         return llm_config
 
     from app.dal import llm_dal
 
+    config_id = str(llm_config.get("config_id") or "")
+    # An error here is raised: the copied address may be an old one.
+    saved = await llm_dal.get_llm_config(config_id) if _is_uuid(config_id) else None
+    if saved:
+        resolved = {k: v for k, v in llm_config.items() if k not in _FROM_THE_ROW}
+        resolved["llm"] = {"vendor_name": saved["vendor_name"], "name": saved["name"]}
+        return resolved | {k: saved[k] for k in ("type", "base_url", "api_key") if saved.get(k)}
+
+    if llm_config.get("api_key"):
+        return llm_config
+
     row = None
     base_url = _extract_base_url(llm_config)
+    llm_ref = llm_config.get("llm", {})
+    if isinstance(llm_ref, dict) and llm_ref:
+        vendor = llm_ref.get("vendor_name", "")
+        name = llm_ref.get("name", "")
+    else:
+        vendor = llm_config.get("vendor_name", "")
+        name = llm_config.get("name", "")
 
-    config_id = llm_config.get("config_id")
-    if config_id:
+    if vendor and name:
         try:
-            row = await llm_dal.get_llm_config(str(config_id))
+            rows = await llm_dal.list_llm_configs_by_model(vendor, name)
+            row = next((r for r in rows if key_fits(r, vendor, base_url)), rows[0] if rows else None)
         except Exception as exc:
-            logger.warning("Failed to resolve LLM config by id %s: %s", config_id, exc)
-
-    if not row:
-        llm_ref = llm_config.get("llm", {})
-        if isinstance(llm_ref, dict) and llm_ref:
-            vendor = llm_ref.get("vendor_name", "")
-            name = llm_ref.get("name", "")
-        else:
-            vendor = llm_config.get("vendor_name", "")
-            name = llm_config.get("name", "")
-
-        if vendor and name:
-            try:
-                rows = await llm_dal.list_llm_configs_by_model(vendor, name)
-                row = next((r for r in rows if key_fits(r, vendor, base_url)), rows[0] if rows else None)
-            except Exception as exc:
-                logger.warning("Failed to resolve API key for %s/%s: %s", vendor, name, exc)
+            logger.warning("Failed to resolve API key for %s/%s: %s", vendor, name, exc)
 
     if row:
         enriched = {**llm_config}
         if row.get("api_key"):
-            vendor = _extract_vendor(llm_config) or row.get("vendor_name")
             if not key_fits(row, vendor, base_url or row.get("base_url")):
                 raise KeyForAnotherAddressError()
             enriched["api_key"] = row["api_key"]
