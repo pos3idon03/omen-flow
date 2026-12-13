@@ -137,6 +137,7 @@ export default function AgentListTable({ agents, total, loading }: Props) {
             <div className="flex items-center justify-center gap-4 mt-4">
               <button
                 type="button"
+                aria-label="Previous page"
                 onClick={() => setPage(page - 1)}
                 disabled={page === 0}
                 className="p-1 text-spotify-silver hover:text-spotify-white disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
@@ -148,6 +149,7 @@ export default function AgentListTable({ agents, total, loading }: Props) {
               </span>
               <button
                 type="button"
+                aria-label="Next page"
                 onClick={() => setPage(page + 1)}
                 disabled={page >= totalPages - 1}
                 className="p-1 text-spotify-silver hover:text-spotify-white disabled:opacity-30 disabled:cursor-not-allowed transition-colors"

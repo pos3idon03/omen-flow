@@ -177,7 +177,7 @@ export default function WorkflowNodeEditorPage() {
               </div>
 
               <div
-                className="overflow-hidden p-4 pt-2"
+                className="overflow-y-auto p-4 pt-2"
                 style={{ height: `${100 - splitPercent}%` }}
               >
                 <NodeTestPanel

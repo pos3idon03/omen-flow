@@ -281,7 +281,7 @@ export default function AgentConfigTabs({
     <>
       <div className="flex flex-col h-full">
         {/* Tab bar */}
-        <div className="flex gap-2 border-b border-spotify-gray pb-3 mb-4 shrink-0">
+        <div className="flex flex-wrap gap-2 border-b border-spotify-gray pb-3 mb-4 shrink-0">
           {TABS.map((t) => (
             <button
               key={t.key}

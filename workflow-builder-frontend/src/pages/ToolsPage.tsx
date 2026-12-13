@@ -591,7 +591,7 @@ function TestConnectionModal({
         )}
 
         {status === 'success' && loadedTools.length > 0 && (
-          <div className="border border-spotify-gray rounded-lg overflow-hidden">
+          <div className="border border-spotify-gray rounded-lg overflow-x-auto">
             <table className="w-full text-sm text-left">
               <thead>
                 <tr className="border-b border-spotify-gray bg-spotify-gray/40 text-spotify-lightgray text-xs uppercase tracking-wider">

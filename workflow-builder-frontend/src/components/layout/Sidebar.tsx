@@ -177,7 +177,7 @@ function CategoryGroup({ category, sidebarOpen, expanded, onToggle }: CategoryGr
       <button
         onClick={onToggle}
         aria-expanded={expanded}
-        className={`${LINK_BASE} w-full text-left ${
+        className={`${LINK_BASE} w-[calc(100%-1rem)] text-left ${
           hasActiveChild
             ? 'text-spotify-white'
             : LINK_INACTIVE
@@ -242,7 +242,7 @@ export default function Sidebar() {
   return (
     <aside
       className={`h-screen bg-spotify-black flex flex-col border-r border-spotify-gray
-        transition-all duration-200 ${open ? 'w-64' : 'w-16'}`}
+        shrink-0 transition-all duration-200 ${open ? 'w-64' : 'w-16'}`}
     >
       <div className="flex items-center gap-3 px-4 h-16 border-b border-spotify-gray">
         {open && (

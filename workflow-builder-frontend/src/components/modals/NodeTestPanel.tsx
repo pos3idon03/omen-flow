@@ -178,7 +178,7 @@ export default function NodeTestPanel({
       {/* Response area */}
       <div
         ref={responseRef}
-        className="flex-1 min-h-[160px] max-h-[240px] overflow-y-auto rounded-lg bg-spotify-gray/50 border border-spotify-gray p-3"
+        className="flex-1 min-h-[48px] max-h-[240px] overflow-y-auto rounded-lg bg-spotify-gray/50 border border-spotify-gray p-3"
       >
         {!response && !running && !error && (
           <p className="text-sm text-spotify-lightgray italic">Response will appear here...</p>

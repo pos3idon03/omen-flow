@@ -162,10 +162,10 @@ export default function RAGPage() {
                   </td>
                   <td className="py-3 px-4">
                     <div className="flex gap-2">
-                      <Button size="sm" variant="ghost" onClick={() => navigate(`/rag/${store.id}`)}>
+                      <Button size="sm" variant="ghost" aria-label={`Open ${store.name}`} onClick={() => navigate(`/rag/${store.id}`)}>
                         <ExternalLink size={12} />
                       </Button>
-                      <Button size="sm" variant="ghost" onClick={() => handleDelete(store.id)}>
+                      <Button size="sm" variant="ghost" aria-label={`Delete ${store.name}`} onClick={() => handleDelete(store.id)}>
                         <Trash2 size={12} />
                       </Button>
                     </div>

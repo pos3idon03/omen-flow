@@ -19,7 +19,8 @@ interface UIStore {
 let toastCounter = 0;
 
 export const useUIStore = create<UIStore>((set, get) => ({
-  sidebarOpen: true,
+  // In a narrower window the names would take the place of the canvas.
+  sidebarOpen: window.innerWidth >= 1280,
   toasts: [],
 
   toggleSidebar: () => set({ sidebarOpen: !get().sidebarOpen }),

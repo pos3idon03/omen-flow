@@ -286,6 +286,7 @@ export default function AgentDetailPage() {
                     <div className="flex items-center justify-center gap-4 mt-4">
                       <button
                         type="button"
+                        aria-label="Previous page"
                         onClick={() => loadTracesPage(tracesPage - 1)}
                         disabled={tracesPage === 0}
                         className="p-1 text-spotify-silver hover:text-spotify-white disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
@@ -297,6 +298,7 @@ export default function AgentDetailPage() {
                       </span>
                       <button
                         type="button"
+                        aria-label="Next page"
                         onClick={() => loadTracesPage(tracesPage + 1)}
                         disabled={tracesPage >= totalPages - 1}
                         className="p-1 text-spotify-silver hover:text-spotify-white disabled:opacity-30 disabled:cursor-not-allowed transition-colors"

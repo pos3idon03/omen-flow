@@ -8,10 +8,10 @@ interface TopBarProps {
 
 export default function TopBar({ title, subtitle, children }: TopBarProps) {
   return (
-    <header className="h-14 bg-spotify-darkgray border-b border-spotify-gray flex items-center px-6 gap-4 shrink-0">
+    <header className="min-h-14 bg-spotify-darkgray border-b border-spotify-gray flex flex-wrap items-center px-6 py-2 gap-x-4 gap-y-2 shrink-0">
       {title && (
-        <div className="flex items-baseline gap-3">
-          <h1 className="text-base font-bold text-spotify-white">{title}</h1>
+        <div className="flex min-w-0 max-w-full items-baseline gap-3">
+          <h1 className="truncate text-base font-bold text-spotify-white">{title}</h1>
           {subtitle && <span className="text-xs text-spotify-silver">{subtitle}</span>}
         </div>
       )}

@@ -250,7 +250,7 @@ export default function WorkflowNodeConfigTabs({
   return (
     <>
       <div className="flex flex-col h-full">
-        <div className="flex gap-2 border-b border-spotify-gray pb-3 mb-4 shrink-0">
+        <div className="flex flex-wrap gap-2 border-b border-spotify-gray pb-3 mb-4 shrink-0">
           {tabs.map((t) => (
             <button
               key={t.key}

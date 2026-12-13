@@ -195,6 +195,7 @@ export default function JobPositionsPage() {
                         <Button
                           size="sm"
                           variant="ghost"
+                          aria-label={`Open ${jp.name}`}
                           onClick={() => navigate(`/job-positions/${jp.id}`)}
                         >
                           <ExternalLink size={12} />
@@ -202,6 +203,7 @@ export default function JobPositionsPage() {
                         <Button
                           size="sm"
                           variant="ghost"
+                          aria-label={`Delete ${jp.name}`}
                           onClick={() => handleDelete(jp.id)}
                         >
                           <Trash2 size={12} />

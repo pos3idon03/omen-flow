@@ -205,6 +205,7 @@ export default function OfficePage() {
         )}
 
         <button
+          aria-label={panelOpen ? 'Hide the departments' : 'Show the departments'}
           onClick={() => setPanelOpen(!panelOpen)}
           className="absolute right-0 top-1/2 -translate-y-1/2 z-10 bg-spotify-gray hover:bg-spotify-lightgray text-spotify-white p-1 rounded-l-md transition-all"
           style={{ right: panelOpen ? '320px' : '0' }}
@@ -298,12 +299,14 @@ export default function OfficePage() {
                         {deptPositions.length}
                       </span>
                       <button
+                        aria-label={`Edit ${dept.name}`}
                         onClick={() => openEditForm(dept)}
                         className="text-spotify-silver hover:text-spotify-white p-1 transition-colors"
                       >
                         <Edit3 size={12} />
                       </button>
                       <button
+                        aria-label={`Delete ${dept.name}`}
                         onClick={() => handleDelete(dept.id)}
                         className="text-spotify-silver hover:text-red-400 p-1 transition-colors"
                       >

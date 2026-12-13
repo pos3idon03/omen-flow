@@ -260,115 +260,117 @@ export default function PlatformRolesTab() {
                 </button>
 
                 {!isCollapsed && (
-                  <table className="w-full text-sm">
-                    <thead>
-                      <tr className="border-b border-spotify-gray/30 text-left text-xs text-spotify-silver uppercase tracking-wider">
-                        <th className="px-4 py-2 font-medium">Username</th>
-                        <th className="px-4 py-2 font-medium">Email</th>
-                        <th className="px-4 py-2 font-medium">Registered</th>
-                        <th className="px-4 py-2 font-medium">Last Login</th>
-                        {isAdmin && <th className="px-4 py-2 font-medium text-right">Actions</th>}
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-spotify-gray/30">
-                      {sectionUsers.map((u) => (
-                        <tr
-                          key={u.id}
-                          className="hover:bg-spotify-gray/20 transition-colors"
-                        >
-                          <td className="px-4 py-2.5 text-spotify-white font-medium truncate">
-                            {u.username}
-                          </td>
-                          <td className="px-4 py-2.5 text-spotify-silver truncate">
-                            {u.email}
-                          </td>
-                          <td className="px-4 py-2.5 text-spotify-silver whitespace-nowrap">
-                            {formatDate(u.created_at)}
-                          </td>
-                          <td className="px-4 py-2.5 text-spotify-silver whitespace-nowrap">
-                            {formatDate(u.last_sign_in_at)}
-                          </td>
-                          {isAdmin && (
-                            <td className="px-4 py-2.5 text-right">
-                              <div className="flex items-center justify-end gap-2">
-                                {u.platform_role ? (
-                                  <>
-                                    <button
-                                      type="button"
-                                      onClick={() => openEdit(u)}
-                                      className="text-spotify-silver hover:text-spotify-white transition-colors"
-                                      title="Edit role"
-                                    >
-                                      <Edit2 size={15} />
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => void handleResetPassword(u)}
-                                      className="text-spotify-silver hover:text-spotify-yellow transition-colors"
-                                      title="Reset password"
-                                    >
-                                      <KeyRound size={15} />
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => void handleResetMfa(u)}
-                                      className="text-spotify-silver hover:text-spotify-orange transition-colors"
-                                      title="Reset MFA"
-                                    >
-                                      <ShieldOff size={15} />
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => void handleDelete(u)}
-                                      className="text-spotify-silver hover:text-spotify-red transition-colors"
-                                      title="Delete user"
-                                    >
-                                      <Trash2 size={15} />
-                                    </button>
-                                  </>
-                                ) : (
-                                  <>
-                                    <button
-                                      type="button"
-                                      onClick={() => openAssign(u)}
-                                      className="inline-flex items-center gap-1.5 text-xs text-spotify-green hover:text-spotify-green-light transition-colors"
-                                    >
-                                      <UserPlus size={14} />
-                                      Assign Role
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => void handleResetPassword(u)}
-                                      className="text-spotify-silver hover:text-spotify-yellow transition-colors"
-                                      title="Reset password"
-                                    >
-                                      <KeyRound size={15} />
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => void handleResetMfa(u)}
-                                      className="text-spotify-silver hover:text-spotify-orange transition-colors"
-                                      title="Reset MFA"
-                                    >
-                                      <ShieldOff size={15} />
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => void handleDelete(u)}
-                                      className="text-spotify-silver hover:text-spotify-red transition-colors"
-                                      title="Delete user"
-                                    >
-                                      <Trash2 size={15} />
-                                    </button>
-                                  </>
-                                )}
-                              </div>
-                            </td>
-                          )}
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr className="border-b border-spotify-gray/30 text-left text-xs text-spotify-silver uppercase tracking-wider">
+                          <th className="px-4 py-2 font-medium">Username</th>
+                          <th className="px-4 py-2 font-medium">Email</th>
+                          <th className="px-4 py-2 font-medium">Registered</th>
+                          <th className="px-4 py-2 font-medium">Last Login</th>
+                          {isAdmin && <th className="px-4 py-2 font-medium text-right">Actions</th>}
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody className="divide-y divide-spotify-gray/30">
+                        {sectionUsers.map((u) => (
+                          <tr
+                            key={u.id}
+                            className="hover:bg-spotify-gray/20 transition-colors"
+                          >
+                            <td className="px-4 py-2.5 text-spotify-white font-medium truncate">
+                              {u.username}
+                            </td>
+                            <td className="px-4 py-2.5 text-spotify-silver truncate">
+                              {u.email}
+                            </td>
+                            <td className="px-4 py-2.5 text-spotify-silver whitespace-nowrap">
+                              {formatDate(u.created_at)}
+                            </td>
+                            <td className="px-4 py-2.5 text-spotify-silver whitespace-nowrap">
+                              {formatDate(u.last_sign_in_at)}
+                            </td>
+                            {isAdmin && (
+                              <td className="px-4 py-2.5 text-right">
+                                <div className="flex items-center justify-end gap-2">
+                                  {u.platform_role ? (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => openEdit(u)}
+                                        className="text-spotify-silver hover:text-spotify-white transition-colors"
+                                        title="Edit role"
+                                      >
+                                        <Edit2 size={15} />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleResetPassword(u)}
+                                        className="text-spotify-silver hover:text-spotify-yellow transition-colors"
+                                        title="Reset password"
+                                      >
+                                        <KeyRound size={15} />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleResetMfa(u)}
+                                        className="text-spotify-silver hover:text-spotify-orange transition-colors"
+                                        title="Reset MFA"
+                                      >
+                                        <ShieldOff size={15} />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleDelete(u)}
+                                        className="text-spotify-silver hover:text-spotify-red transition-colors"
+                                        title="Delete user"
+                                      >
+                                        <Trash2 size={15} />
+                                      </button>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => openAssign(u)}
+                                        className="inline-flex items-center gap-1.5 text-xs text-spotify-green hover:text-spotify-green-light transition-colors"
+                                      >
+                                        <UserPlus size={14} />
+                                        Assign Role
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleResetPassword(u)}
+                                        className="text-spotify-silver hover:text-spotify-yellow transition-colors"
+                                        title="Reset password"
+                                      >
+                                        <KeyRound size={15} />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleResetMfa(u)}
+                                        className="text-spotify-silver hover:text-spotify-orange transition-colors"
+                                        title="Reset MFA"
+                                      >
+                                        <ShieldOff size={15} />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleDelete(u)}
+                                        className="text-spotify-silver hover:text-spotify-red transition-colors"
+                                        title="Delete user"
+                                      >
+                                        <Trash2 size={15} />
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
+                              </td>
+                            )}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 )}
               </div>
             );

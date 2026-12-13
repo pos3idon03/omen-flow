@@ -99,7 +99,7 @@ export default function FlowCanvas({ onNodeDoubleClick }: FlowCanvasProps) {
             return colors[nt] || '#1DB954';
           }}
           maskColor="rgba(18, 18, 18, 0.8)"
-          className="!bg-spotify-darkgray !border-spotify-gray !rounded-lg"
+          className="!bg-spotify-darkgray !border-spotify-gray !rounded-lg max-xl:hidden"
         />
       </ReactFlow>
     </div>

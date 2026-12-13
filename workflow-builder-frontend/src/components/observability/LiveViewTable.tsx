@@ -112,7 +112,8 @@ export default function LiveViewTable({ runs, loading, stoppingIds, onForceStop 
                 <th className="py-2 px-4">Running For</th>
                 <th className="py-2 px-4">Current Step</th>
                 <th className="py-2 px-4">Status</th>
-                {onForceStop && <th className="py-2 px-4">Actions</th>}
+                {/* Stays in sight when the table scrolls sideways. */}
+                {onForceStop && <th className="sticky right-0 bg-spotify-darkgray py-2 px-4">Actions</th>}
               </tr>
             </thead>
             <tbody>
@@ -123,8 +124,8 @@ export default function LiveViewTable({ runs, loading, stoppingIds, onForceStop 
                     key={run.thread_id}
                     className="border-b border-spotify-gray/50 hover:bg-spotify-gray/30 transition-colors"
                   >
-                    <td className="py-3 px-4">
-                      <span className="text-spotify-white font-medium">
+                    <td className="py-3 px-4 max-w-[18rem]">
+                      <span className="text-spotify-white font-medium [overflow-wrap:anywhere]">
                         {run.workflow_name || 'Unknown workflow'}
                       </span>
                     </td>
@@ -144,7 +145,7 @@ export default function LiveViewTable({ runs, loading, stoppingIds, onForceStop 
                       )}
                     </td>
                     {onForceStop && (
-                      <td className="py-3 px-4">
+                      <td className="sticky right-0 bg-spotify-darkgray py-3 px-4">
                         <button
                           onClick={() => onForceStop(run.thread_id)}
                           disabled={isStopping}
