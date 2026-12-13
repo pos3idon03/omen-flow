@@ -10,7 +10,9 @@ import {
   savePlannerMessage,
   createPlannerConversation,
 } from '../../api/agents';
+import { NO_LAST_EVENT } from '../../utils/failedRequest';
 import type {
+  AgentPlannerRequest,
   AgentPlannerStreamEvent,
   PlannerMessage,
   PlannerRecommendedTool,
@@ -33,6 +35,9 @@ interface PendingToolSelection {
   plannerAnalysis: Record<string, unknown>;
   recommendedTools: PlannerRecommendedTool[];
 }
+
+/** After one of these nothing more has to come. */
+const LAST_EVENTS = new Set<AgentPlannerStreamEvent['type']>(['awaiting_tool_selection', 'result', 'error', 'done']);
 
 export default function AgentPlannerChatPanel({
   initialIntent = '',
@@ -194,6 +199,25 @@ export default function AgentPlannerChatPanel({
     }
   }, [appendAssistant]);
 
+  const ask = useCallback((request: AgentPlannerRequest) => {
+    let isOver = false;
+    controllerRef.current = streamAgentPlanner(
+      request,
+      (event) => {
+        isOver ||= LAST_EVENTS.has(event.type);
+        handleEvent(event);
+      },
+      (err) => {
+        if (!isOver) appendAssistant(`Error: ${err.message}`);
+        setRunning(false);
+      },
+      () => {
+        if (!isOver) appendAssistant(NO_LAST_EVENT);
+        setRunning(false);
+      },
+    );
+  }, [appendAssistant, handleEvent]);
+
   const runPlanner = useCallback((intent: string) => {
     const trimmed = intent.trim();
     if (!trimmed || running) return;
@@ -212,18 +236,8 @@ export default function AgentPlannerChatPanel({
     persistMessage('user', trimmed);
     setInput('');
 
-    controllerRef.current = streamAgentPlanner(
-      { intent: trimmed, conversation_history: nextHistory, include_tool_recommendations: true },
-      handleEvent,
-      (err) => {
-        appendAssistant(`Error: ${err.message}`);
-        setRunning(false);
-      },
-      () => {
-        setRunning(false);
-      },
-    );
-  }, [appendAssistant, handleEvent, persistMessage, running]);
+    ask({ intent: trimmed, conversation_history: nextHistory, include_tool_recommendations: true });
+  }, [ask, persistMessage, running]);
 
   const runPlannerSynthesis = useCallback(() => {
     if (!toolSelection || running) return;
@@ -234,24 +248,14 @@ export default function AgentPlannerChatPanel({
     setPhase('');
     setPhaseLog([]);
 
-    controllerRef.current = streamAgentPlanner(
-      {
-        intent,
-        conversation_history: historyRef.current,
-        include_tool_recommendations: true,
-        planner_analysis: toolSelection.plannerAnalysis,
-        selected_tool_names: Array.from(selectedToolSet),
-      },
-      handleEvent,
-      (err) => {
-        appendAssistant(`Error: ${err.message}`);
-        setRunning(false);
-      },
-      () => {
-        setRunning(false);
-      },
-    );
-  }, [appendAssistant, handleEvent, running, selectedToolSet, toolSelection]);
+    ask({
+      intent,
+      conversation_history: historyRef.current,
+      include_tool_recommendations: true,
+      planner_analysis: toolSelection.plannerAnalysis,
+      selected_tool_names: Array.from(selectedToolSet),
+    });
+  }, [ask, running, selectedToolSet, toolSelection]);
 
   useEffect(() => {
     if (!initialIntent.trim() || autoStartedRef.current) return;
