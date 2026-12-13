@@ -61,13 +61,13 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: ${{ matrix.part }}/requirements.txt
+          cache-dependency-path: ${{ matrix.part }}/requirements*.txt
       - name: Libraries of the system, as in the Dockerfile
         if: matrix.part == 'workflow-builder-backend'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pandoc libpango-1.0-0 libpangocairo-1.0-0 libcairo2
-      - run: pip install -r requirements.txt
+          sudo apt-get install -y --no-install-recommends pandoc libpango-1.0-0 libpangoft2-1.0-0 libpangocairo-1.0-0 libcairo2
+      - run: pip install -r ${{ matrix.part == 'workflow-builder-backend' && 'requirements-dev.txt' || 'requirements.txt' }}
       - run: python -m pytest
 
   mcp-markitdown:
