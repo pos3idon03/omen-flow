@@ -49,6 +49,6 @@ markitdown[all]>=0.1.0
 prometheus-fastapi-instrumentator>=7.0.0
 agent-governance-toolkit[full]>=3.1.0,<4.0
 gitpython>=3.1.0
-weasyprint>=62.0
+weasyprint>=70.0
 pytest>=7.0.0
 pytest-asyncio>=0.23.0

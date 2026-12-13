@@ -3,14 +3,20 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import os
 import re
+import sys
 import tempfile
 import uuid
 from typing import Literal
 
+import httpx
+
 from app.dal import storage_dal
+from app.utils.image_upload import MARKDOWN_IMAGE_RE
 from app.utils.logger import get_logger
+from app.utils.url_validator import is_service_url_allowed
 
 logger = get_logger(__name__)
 
@@ -34,6 +40,11 @@ _SAFE_FILENAME_RE = re.compile(r"^[\w._-]+$", re.UNICODE)
 
 _PANDOC_TIMEOUT = int(os.environ.get("PANDOC_TIMEOUT", "60"))
 
+_IMAGE_TYPES = frozenset({"image/png", "image/jpeg", "image/gif", "image/webp"})
+_IMAGE_TIMEOUT = 15.0
+_MAX_IMAGES = 30
+_MAX_IMAGE_SIZE = 10 * 1024 * 1024
+
 
 def _sanitize_filename(name: str | None, fmt: ExportFormat) -> str:
     if not name or not name.strip():
@@ -48,56 +59,86 @@ def _sanitize_filename(name: str | None, fmt: ExportFormat) -> str:
     return name
 
 
-def _build_pandoc_args(
-    input_path: str,
-    output_path: str,
-    fmt: ExportFormat,
-    reference_doc: str | None = None,
-) -> list[str]:
-    args = ["pandoc", input_path, "-o", output_path]
-    if fmt == "html":
-        args.append("--standalone")
-    elif fmt == "pdf":
-        args.extend(["--pdf-engine=weasyprint"])
-    elif fmt == "docx" and reference_doc:
-        args.append(f"--reference-doc={reference_doc}")
-    return args
+async def _run(*command: str) -> None:
+    """Run one program to its end, or end it when it takes too long."""
+    proc = await asyncio.create_subprocess_exec(
+        *command, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        _, stderr = await asyncio.wait_for(proc.communicate(), timeout=_PANDOC_TIMEOUT)
+    except asyncio.TimeoutError:
+        raise RuntimeError("The document could not be made in time.") from None
+    finally:
+        if proc.returncode is None:
+            proc.kill()
+            await proc.wait()
+    if proc.returncode != 0:
+        # It can name files of this server and hold text of the document.
+        logger.error("Conversion failed: program=%s exit=%d chars=%d", command[0], proc.returncode, len(stderr))
+        raise RuntimeError("The document could not be made.")
+
+
+async def _download_image(client: httpx.AsyncClient, url: str) -> str | None:
+    """The image as a data URI. None when it may not be fetched or is none."""
+    if not is_service_url_allowed(url):
+        return None
+    try:
+        async with client.stream("GET", url) as response:
+            kind = response.headers.get("content-type", "").split(";")[0].strip().lower()
+            if response.status_code != 200 or kind not in _IMAGE_TYPES:
+                return None
+            data = b""
+            async for chunk in response.aiter_bytes():
+                data += chunk
+                if len(data) > _MAX_IMAGE_SIZE:
+                    return None
+    except httpx.HTTPError:
+        return None
+    return f"data:{kind};base64,{base64.b64encode(data).decode()}"
+
+
+async def _embed_images(markdown: str) -> str:
+    """Put the images of the text into it. One that cannot be had becomes a link: no presentation is made without its images."""
+    urls = list(dict.fromkeys(match.group(1) for match in MARKDOWN_IMAGE_RE.finditer(markdown)))[:_MAX_IMAGES]
+    async with httpx.AsyncClient(timeout=_IMAGE_TIMEOUT, follow_redirects=False) as client:
+        found = dict(zip(urls, await asyncio.gather(*(_download_image(client, url) for url in urls))))
+
+    def embed(match: re.Match[str]) -> str:
+        data = found.get(match.group(1))
+        return match.group(0).replace(f"({match.group(1)})", f"({data})") if data else match.group(0)[1:]
+
+    return MARKDOWN_IMAGE_RE.sub(embed, markdown)
 
 
 async def convert_markdown(
     markdown: str,
     fmt: ExportFormat,
-    filename: str | None = None,
     reference_doc: str | None = None,
 ) -> bytes:
     """Convert markdown content to the target format, returning raw bytes."""
     if not markdown.strip():
         raise ValueError("Markdown content cannot be empty")
-
-    safe_name = _sanitize_filename(filename, fmt)
+    if fmt != "html":  # a browser fetches the images of a page itself
+        markdown = await _embed_images(markdown)
 
     with tempfile.TemporaryDirectory() as tmp:
         input_path = os.path.join(tmp, "input.md")
-        output_path = os.path.join(tmp, safe_name)
+        output_path = os.path.join(tmp, f"output.{fmt}")
 
         with open(input_path, "w", encoding="utf-8") as f:
             f.write(markdown)
 
-        args = _build_pandoc_args(input_path, output_path, fmt, reference_doc)
-
-        proc = await asyncio.create_subprocess_exec(
-            *args,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        stdout, stderr = await asyncio.wait_for(
-            proc.communicate(), timeout=_PANDOC_TIMEOUT,
-        )
-
-        if proc.returncode != 0:
-            err = stderr.decode("utf-8", errors="replace").strip()
-            logger.error("Pandoc conversion failed (exit %d): %s", proc.returncode, err)
-            raise RuntimeError(f"Pandoc conversion failed: {err or 'unknown error'}")
+        # Whoever wrote the text, a person or a model: it opens no file of this server and no address.
+        # A PDF takes two steps, because Pandoc leaves its sandbox to make one.
+        page_path = os.path.join(tmp, "page.html")
+        pandoc = ["pandoc", "--sandbox", input_path, "-o", page_path if fmt == "pdf" else output_path]
+        if fmt in ("html", "pdf"):
+            pandoc.append("--standalone")
+        elif fmt == "docx" and reference_doc:
+            pandoc.append(f"--reference-doc={reference_doc}")
+        await _run(*pandoc)
+        if fmt == "pdf":
+            await _run(sys.executable, "-m", "weasyprint", "--allowed-protocols", "data", page_path, output_path)
 
         with open(output_path, "rb") as f:
             return f.read()
@@ -125,7 +166,7 @@ async def export_and_upload(
 ) -> dict[str, str]:
     """Convert markdown and upload result to storage, returning signed URL + filename."""
     safe_name = _sanitize_filename(filename, fmt)
-    file_bytes = await convert_markdown(markdown, fmt, safe_name, reference_doc)
+    file_bytes = await convert_markdown(markdown, fmt, reference_doc)
     content_type = _MIME_TYPES[fmt]
     folder = _STORAGE_FOLDERS[fmt]
 
