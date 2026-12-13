@@ -12,7 +12,6 @@ set -euo pipefail
 #   ./scripts/teardown.sh --builder    # tear down builder frontend app
 #   ./scripts/teardown.sh --chat       # tear down chat frontend app
 #   ./scripts/teardown.sh --phoenix    # tear down phoenix app
-#   ./scripts/teardown.sh --nango      # tear down nango app
 #   ./scripts/teardown.sh --list       # list services per app
 #   ./scripts/teardown.sh --delete-secrets  # also delete Koyeb secrets
 #
@@ -21,7 +20,6 @@ set -euo pipefail
 #   KOYEB_BUILDER_APP    — Builder frontend app    (default: omen-flow-builder)
 #   KOYEB_CHAT_APP       — Chat frontend app       (default: omen-flow-chat)
 #   KOYEB_PHOENIX_APP    — Phoenix observability   (default: omen-flow-phoenix)
-#   KOYEB_NANGO_APP      — Nango integrations      (default: omen-flow-nango)
 # =============================================================================
 
 RED='\033[0;31m'
@@ -39,7 +37,6 @@ KOYEB_APP="${KOYEB_APP:-omen-flow}"
 KOYEB_BUILDER_APP="${KOYEB_BUILDER_APP:-omen-flow-builder}"
 KOYEB_CHAT_APP="${KOYEB_CHAT_APP:-omen-flow-chat}"
 KOYEB_PHOENIX_APP="${KOYEB_PHOENIX_APP:-omen-flow-phoenix}"
-KOYEB_NANGO_APP="${KOYEB_NANGO_APP:-omen-flow-nango}"
 
 FORCE=false
 DELETE_SECRETS=false
@@ -52,9 +49,6 @@ BACKEND_SERVICES=(
   documents-reader
   redis
   mcp-drawio
-  mcp-firecrawl
-  mcp-playwright
-  mcp-mydata
   mcp-excel
   mcp-markitdown
   sandbox-service
@@ -63,7 +57,6 @@ BACKEND_SERVICES=(
 BUILDER_SERVICES=(workflow-builder-frontend)
 CHAT_SERVICES=(chat-frontend)
 PHOENIX_SERVICES=(phoenix)
-NANGO_SERVICES=(nango-server)
 
 # ---------------------------------------------------------------------------
 # Parse arguments
@@ -78,7 +71,6 @@ for arg in "$@"; do
     --builder)        TARGET="builder" ;;
     --chat)           TARGET="chat" ;;
     --phoenix)        TARGET="phoenix" ;;
-    --nango)          TARGET="nango" ;;
     *)                err "Unknown argument: $arg"; exit 1 ;;
   esac
 done
@@ -106,9 +98,6 @@ if [[ "$TARGET" == "list" ]]; then
   echo ""
   echo "Phoenix observability (app: $KOYEB_PHOENIX_APP):"
   for svc in "${PHOENIX_SERVICES[@]}"; do echo "  - $svc"; done
-  echo ""
-  echo "Nango integrations (app: $KOYEB_NANGO_APP):"
-  for svc in "${NANGO_SERVICES[@]}"; do echo "  - $svc"; done
   exit 0
 fi
 
@@ -125,7 +114,6 @@ case "$TARGET" in
     APP_SERVICES["$KOYEB_BUILDER_APP"]="${BUILDER_SERVICES[*]}"
     APP_SERVICES["$KOYEB_CHAT_APP"]="${CHAT_SERVICES[*]}"
     APP_SERVICES["$KOYEB_PHOENIX_APP"]="${PHOENIX_SERVICES[*]}"
-    APP_SERVICES["$KOYEB_NANGO_APP"]="${NANGO_SERVICES[*]}"
     ;;
   builder)
     APP_SERVICES["$KOYEB_BUILDER_APP"]="${BUILDER_SERVICES[*]}"
@@ -136,15 +124,11 @@ case "$TARGET" in
   phoenix)
     APP_SERVICES["$KOYEB_PHOENIX_APP"]="${PHOENIX_SERVICES[*]}"
     ;;
-  nango)
-    APP_SERVICES["$KOYEB_NANGO_APP"]="${NANGO_SERVICES[*]}"
-    ;;
   *)
     APP_SERVICES["$KOYEB_APP"]="${BACKEND_SERVICES[*]}"
     APP_SERVICES["$KOYEB_BUILDER_APP"]="${BUILDER_SERVICES[*]}"
     APP_SERVICES["$KOYEB_CHAT_APP"]="${CHAT_SERVICES[*]}"
     APP_SERVICES["$KOYEB_PHOENIX_APP"]="${PHOENIX_SERVICES[*]}"
-    APP_SERVICES["$KOYEB_NANGO_APP"]="${NANGO_SERVICES[*]}"
     ;;
 esac
 

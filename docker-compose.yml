@@ -171,6 +171,9 @@ services:
         VITE_API_URL: /api
         VITE_AUTH_URL: /auth
     container_name: chat-frontend
+    environment:
+      # As in workflow-builder-frontend.
+      VITE_SIGNUP_ENABLED: ${SIGNUP_ENABLED:-true}
     # On Windows, use http://127.0.0.1:3001 if localhost fails (IPv6 loopback vs Docker publish).
     ports:
       - "${CHAT_FRONTEND_PORT:-3001}:80"

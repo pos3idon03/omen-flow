@@ -76,6 +76,9 @@ read after them and win:
 | `auth-gateway/.env` | `auth-gateway` |
 | `workflow-builder-backend/.env` | backend and worker |
 
+To close sign-up on your own computer, set `SIGNUP_ENABLED=false` in both the root
+`.env`, which hides the form, and `auth-gateway/.env`, which refuses it.
+
 Deployment-wide values (ports, shared secrets) come from your shell or a root
 `.env` through Compose interpolation: `JWT_SECRET`, `ENCRYPTION_KEY`,
 `REDIS_PASSWORD`, `SANDBOX_API_KEY`, `SANDBOX_NETWORK`, `MOCK_USERS_JSON`, `APP_ENV`,
@@ -137,8 +140,6 @@ It then reaches nothing, and cannot install packages or call web addresses.
 - **No Supabase Auth.** Identity comes from the auth-gateway. Foreign keys to
   `auth.users` are dropped by `deploy/db/migrate.sh` so mock-user ids can be
   stored.
-- **No Nango.** Nango-backed integrations (Gmail, GitHub, ...) are not part of
-  the local stack.
 - `supabase-gateway` ignores API keys and runs every request as `service_role`.
   It is only reachable on the compose network; never publish its port.
 
@@ -172,8 +173,8 @@ password with **Forgot password**, which needs a mail server (`SMTP_*`). Without
 create the person with a password in the Supabase dashboard (Authentication, Users)
 and then give them a role on the Roles page.
 
-Public sign-up is closed. The sign-up page is still there, and answers that an
-administrator must add the person. `SIGNUP_ENABLED=true` in `.env` opens it.
+Public sign-up is closed, and the builder and the chat hide it.
+`SIGNUP_ENABLED=true` in `.env` opens it.
 
 ### 2. Settings
 
@@ -298,6 +299,10 @@ Make a backup first.
 git pull
 docker compose up -d --build
 ```
+
+Update the backend, the worker and both frontends together, as this command does:
+an older page cannot answer the approvals of a newer backend. People who have the
+builder or the chat open must reload the page.
 
 `db-migrate` applies new migrations. If `sandbox-service/Dockerfile.sandbox`
 changed, build `sandbox-base` again (step 3).

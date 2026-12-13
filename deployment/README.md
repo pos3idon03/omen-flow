@@ -1,12 +1,19 @@
 # Omen Flow — Koyeb Deployment Guide
 
+> [!WARNING]
+> These scripts are not maintained. For your own computer or a Linux server, use
+> [`deploy/README.md`](../deploy/README.md). Here, Redis has no password, the
+> backend gets no `SANDBOX_API_KEY`, and `schema_backend.sql` lacks tables that
+> the app needs: compare it with `workflow-builder-backend/migrations/`. An
+> existing database also needs migrations 078 and 079, applied by hand.
+
 This folder contains everything needed to deploy the Omen Flow platform to
-[Koyeb](https://www.koyeb.com) as **separate services spread across five Koyeb
+[Koyeb](https://www.koyeb.com) as **separate services spread across four Koyeb
 apps**, connected via Koyeb's private mesh network.
 
 ## Architecture Overview
 
-Production services are distributed across five Koyeb apps so that each
+Production services are distributed across four Koyeb apps so that each
 public-facing frontend gets its own unique URL.
 
 ```
@@ -24,11 +31,8 @@ Internet
   │            ├─ /auth/ ──► auth-gateway
   │            └─ /admin/ ─► auth-gateway
   │
-  ├─► omen-flow-phoenix  (Koyeb app)
-  │     └─ phoenix                    (public, observability UI)
-  │
-  └─► omen-flow-nango  (Koyeb app)
-        └─ nango-server               (public, integration platform UI)
+  └─► omen-flow-phoenix  (Koyeb app)
+        └─ phoenix                    (public, observability UI)
 
 omen-flow  (Koyeb app — backend + private services)
   │
@@ -43,9 +47,8 @@ omen-flow  (Koyeb app — backend + private services)
   │
   ├─ workflow-worker (ARQ)    ──► Redis, Neo4j, MCP services
   │
-  ├─ MCP tool servers (6 services, all private)
-  │   drawio, firecrawl, playwright,
-  │   mydata, excel, markitdown
+  ├─ MCP tool servers (3 services, all private)
+  │   drawio, excel, markitdown
   │
   ├─ documents-reader (OCR + PDF extraction)
   │
@@ -107,12 +110,6 @@ Backend and worker reference it via `redis://redis.omen-flow.internal:6379/0`.
 1. Provision a Postgres database (can reuse Supabase or separate)
 2. Set `CHECKPOINT_DB_URI` in your `.env.production`
 
-### Nango Postgres
-
-1. Provision a managed Postgres database (Koyeb Postgres, Neon, etc.)
-2. Set `NANGO_DB_HOST`, `NANGO_DB_PORT`, `NANGO_DB_USER`, `NANGO_DB_PASSWORD`,
-   `NANGO_DB_NAME`, and `RECORDS_DATABASE_URL` in your `.env.production`
-
 ## Deployment Steps
 
 ### 1. Prepare environment
@@ -162,23 +159,21 @@ export KOYEB_APP="omen-flow"
 export KOYEB_BUILDER_APP="omen-flow-builder"
 export KOYEB_CHAT_APP="omen-flow-chat"
 export KOYEB_PHOENIX_APP="omen-flow-phoenix"
-export KOYEB_NANGO_APP="omen-flow-nango"
 export KOYEB_REGION="fra"
 
 ./scripts/deploy.sh
 ```
 
-The script automatically creates all five Koyeb apps if they don't exist.
+The script automatically creates all four Koyeb apps if they don't exist.
 
 #### Deploy by group
 
 ```bash
 ./scripts/deploy.sh --backend         # backend app services only
-./scripts/deploy.sh --frontend        # all 4 frontend apps
+./scripts/deploy.sh --frontend        # all 3 frontend apps
 ./scripts/deploy.sh --builder         # workflow-builder-frontend only
 ./scripts/deploy.sh --chat            # chat-frontend only
 ./scripts/deploy.sh --phoenix         # phoenix only
-./scripts/deploy.sh --nango           # nango only
 ```
 
 #### Deploy a single service
@@ -214,48 +209,19 @@ The script creates a user in Supabase Auth and assigns the `SuperAdmin`
 platform role via direct DB insert. It reads credentials from
 `.env.production` automatically.
 
-### 6. Sync Nango Integrations to Production
-
-After deploying the Nango server, replicate all locally configured integrations
-(OAuth credentials, scopes, client IDs/secrets) to the production instance:
-
-```bash
-# Dry run — preview what would be synced:
-./scripts/sync-nango-integrations.sh --dry-run
-
-# Sync all integrations:
-./scripts/sync-nango-integrations.sh
-
-# Skip integrations that already exist on production:
-./scripts/sync-nango-integrations.sh --skip-existing
-
-# Overwrite existing integrations on production:
-./scripts/sync-nango-integrations.sh --force
-
-# Custom target URL:
-./scripts/sync-nango-integrations.sh --target-url https://my-nango.example.com
-```
-
-The script reads credentials directly from the local `nango-db` container
-(to avoid masked secrets from the API) and pushes them via the Nango REST API.
-Requires: local Nango running, `jq`, `curl`, `docker`, and a production
-`NANGO_SECRET_KEY` (from `--target-key`, env var, or `.env.production`).
-
-### 7. Verify
+### 6. Verify
 
 ```bash
 koyeb services list --app omen-flow
 koyeb services list --app omen-flow-builder
 koyeb services list --app omen-flow-chat
 koyeb services list --app omen-flow-phoenix
-koyeb services list --app omen-flow-nango
 ```
 
 Once healthy, your services will be available at:
 - Builder: `https://workflow-builder-frontend-<org>.koyeb.app`
 - Chat: `https://chat-frontend-<org>.koyeb.app`
 - Phoenix: `https://phoenix-<org>.koyeb.app`
-- Nango: `https://nango-server-<org>.koyeb.app`
 
 ## CI/CD — GitHub Actions
 
@@ -297,8 +263,7 @@ deployment/
     ├── schema_auth_gateway.sql              # Auth-gateway DB schema
     ├── schema_backend.sql                   # Backend DB schema
     ├── drop_all_tables.sql                  # Nuclear option — drops everything
-    ├── teardown.sh                          # Delete all services and apps
-    └── sync-nango-integrations.sh           # Sync integrations local → production
+    └── teardown.sh                          # Delete all services and apps
 ```
 
 ## Service Reference
@@ -308,21 +273,17 @@ deployment/
 | workflow-builder-frontend | omen-flow-builder | web | 80 | nano | public | — |
 | chat-frontend | omen-flow-chat | web | 80 | nano | public | — |
 | phoenix | omen-flow-phoenix | web | 6006 | small | public | — |
-| nango-server | omen-flow-nango | web | 3003 | small | public | — |
 | auth-gateway | omen-flow | web | 8100 | small | private | `/health` |
 | workflow-builder-backend | omen-flow | web | 8000 | medium | private | `/health` |
 | workflow-worker | omen-flow | worker | — | medium | — | — |
 | documents-reader | omen-flow | web | 8030 | large | private | `/health` |
 | redis | omen-flow | tcp | 6379 | nano | private | — |
 | mcp-drawio | omen-flow | web | 8018 | nano | private | — |
-| mcp-firecrawl | omen-flow | web | 3000 | nano | private | — |
-| mcp-playwright | omen-flow | web | 8021 | small | private | — |
-| mcp-mydata | omen-flow | web | 8022 | nano | private | — |
 | mcp-excel | omen-flow | web | 8023 | nano | private | `/health` |
 | mcp-markitdown | omen-flow | web | 8024 | nano | private | — |
 | sandbox-service | omen-flow | web | 8005 | small | private | `/health` |
 
-**Total: 16 services across 5 Koyeb apps**
+**Total: 12 services across 4 Koyeb apps**
 
 > **Local-only services:** `mcp-word` (8025), `mcp-powerpoint` (8026),
 > `mcp-pdf` (8027), and `gotenberg` are defined in `docker-compose.yml` for
@@ -384,9 +345,6 @@ http://<service-name>.<app-name>.internal:<port>
 ### Backend app mesh (omen-flow)
 
 - Backend -> DrawIO MCP: `http://mcp-drawio.omen-flow.internal:8018`
-- Backend -> Firecrawl MCP: `http://mcp-firecrawl.omen-flow.internal:3000`
-- Backend -> Playwright MCP: `http://mcp-playwright.omen-flow.internal:8021`
-- Backend -> MyData MCP: `http://mcp-mydata.omen-flow.internal:8022`
 - Backend -> Excel MCP: `http://mcp-excel.omen-flow.internal:8023`
 - Backend -> MarkItDown MCP: `http://mcp-markitdown.omen-flow.internal:8024`
 - Backend -> Documents Reader: `http://documents-reader.omen-flow.internal:8030`
@@ -429,8 +387,6 @@ Key groups:
 | Phoenix | `PHOENIX_ENABLED`, `PHOENIX_COLLECTOR_ENDPOINT`, `PHOENIX_SECRET` | backend, phoenix |
 | SMTP | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD` | auth-gateway |
 | TOTP 2FA | `TOTP_ENCRYPTION_KEY`, `TOTP_ISSUER_NAME` | auth-gateway |
-| Nango | `NANGO_DB_*`, `NANGO_SECRET_KEY`, `NANGO_SERVER_URL` | nango-server, backend |
-| Frontend | `VITE_NANGO_PUBLIC_URL`, `VITE_NANGO_CONNECT_URL` | frontends |
 | Koyeb | `KOYEB_APP`, `KOYEB_BUILDER_APP`, `KOYEB_CHAT_APP`, etc. | deploy.sh |
 
 ## Known Limitations
@@ -459,8 +415,7 @@ koyeb services update mcp-drawio --app omen-flow --git-no-deploy-on-push
 ### Teardown is single-app
 
 The `teardown.sh` script only targets the `KOYEB_APP` (backend) app. Frontend
-apps (`omen-flow-builder`, `omen-flow-chat`, `omen-flow-phoenix`,
-`omen-flow-nango`) must be deleted separately or via the Koyeb dashboard.
+apps (`omen-flow-builder`, `omen-flow-chat`, `omen-flow-phoenix`) must be deleted separately or via the Koyeb dashboard.
 
 ## Troubleshooting
 

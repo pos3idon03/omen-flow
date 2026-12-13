@@ -13,7 +13,6 @@ set -euo pipefail
 #   ./scripts/deploy.sh --builder         # deploy workflow-builder-frontend only
 #   ./scripts/deploy.sh --chat            # deploy chat-frontend only
 #   ./scripts/deploy.sh --phoenix         # deploy phoenix only
-#   ./scripts/deploy.sh --nango           # deploy nango only
 #   ./scripts/deploy.sh --skip-migrations # deploy without running DB migrations
 #
 # Required env vars (or set in shell before running):
@@ -22,7 +21,6 @@ set -euo pipefail
 #   KOYEB_BUILDER_APP    — Workflow builder frontend app (default: omen-flow-builder)
 #   KOYEB_CHAT_APP       — Chat frontend app (default: omen-flow-chat)
 #   KOYEB_PHOENIX_APP    — Phoenix observability app (default: omen-flow-phoenix)
-#   KOYEB_NANGO_APP      — Nango integrations app (default: omen-flow-nango)
 #   KOYEB_REGION         — Koyeb region slug (default: fra)
 # =============================================================================
 
@@ -34,7 +32,6 @@ KOYEB_APP="${KOYEB_APP:-omen-flow}"
 KOYEB_BUILDER_APP="${KOYEB_BUILDER_APP:-omen-flow-builder}"
 KOYEB_CHAT_APP="${KOYEB_CHAT_APP:-omen-flow-chat}"
 KOYEB_PHOENIX_APP="${KOYEB_PHOENIX_APP:-omen-flow-phoenix}"
-KOYEB_NANGO_APP="${KOYEB_NANGO_APP:-omen-flow-nango}"
 KOYEB_REGION="${KOYEB_REGION:-fra}"
 GIT_BRANCH="${GIT_BRANCH:-main}"
 SKIP_MIGRATIONS=false
@@ -57,9 +54,6 @@ BACKEND_SERVICES=(
   documents-reader
   redis
   mcp-drawio
-  mcp-firecrawl
-  mcp-playwright
-  mcp-mydata
   mcp-excel
   mcp-markitdown
   sandbox-service
@@ -68,9 +62,8 @@ BACKEND_SERVICES=(
 BUILDER_SERVICES=(workflow-builder-frontend)
 CHAT_SERVICES=(chat-frontend)
 PHOENIX_SERVICES=(phoenix)
-NANGO_SERVICES=(nango-server)
 
-FRONTEND_SERVICES=( "${BUILDER_SERVICES[@]}" "${CHAT_SERVICES[@]}" "${PHOENIX_SERVICES[@]}" "${NANGO_SERVICES[@]}" )
+FRONTEND_SERVICES=( "${BUILDER_SERVICES[@]}" "${CHAT_SERVICES[@]}" "${PHOENIX_SERVICES[@]}" )
 ALL_SERVICES=( "${BACKEND_SERVICES[@]}" "${FRONTEND_SERVICES[@]}" )
 
 # Track which app each service belongs to
@@ -195,9 +188,6 @@ deploy_workflow_builder_backend() {
     --env "GOVERNANCE_MAX_TOOL_ROUNDS=@GOVERNANCE_MAX_TOOL_ROUNDS" \
     --env "GOVERNANCE_MAX_EXECUTION_SECONDS=@GOVERNANCE_MAX_EXECUTION_SECONDS" \
     --env "DRAWIO_MCP_URL=http://mcp-drawio.${KOYEB_APP}.internal:8018" \
-    --env "FIRECRAWL_MCP_URL=http://mcp-firecrawl.${KOYEB_APP}.internal:3000" \
-    --env "PLAYWRIGHT_MCP_URL=http://mcp-playwright.${KOYEB_APP}.internal:8021" \
-    --env "MYDATA_MCP_URL=http://mcp-mydata.${KOYEB_APP}.internal:8022" \
     --env "EXCEL_MCP_URL=http://mcp-excel.${KOYEB_APP}.internal:8023" \
     --env "MARKITDOWN_MCP_URL=http://mcp-markitdown.${KOYEB_APP}.internal:8024" \
     --env "SANDBOX_SERVICE_URL=http://sandbox-service.${KOYEB_APP}.internal:8005" \
@@ -217,8 +207,6 @@ deploy_workflow_builder_backend() {
     --env "CODE_EXEC_DEFAULT_TIMEOUT=@CODE_EXEC_DEFAULT_TIMEOUT" \
     --env "CODE_EXEC_MAX_EXECUTIONS=@CODE_EXEC_MAX_EXECUTIONS" \
     --env "CODE_EXEC_ALLOWED_PACKAGES=@CODE_EXEC_ALLOWED_PACKAGES" \
-    --env "NANGO_SERVER_URL=@NANGO_SERVER_URL" \
-    --env "NANGO_SECRET_KEY=@NANGO_SECRET_KEY" \
     --env "MCP_INTERNAL_API_KEY=@MCP_INTERNAL_API_KEY" \
     --scale 1
 }
@@ -257,15 +245,10 @@ deploy_workflow_worker() {
     --env "PHOENIX_ENABLED=@PHOENIX_ENABLED" \
     --env "PHOENIX_COLLECTOR_ENDPOINT=@PHOENIX_COLLECTOR_ENDPOINT" \
     --env "DRAWIO_MCP_URL=http://mcp-drawio.${KOYEB_APP}.internal:8018" \
-    --env "FIRECRAWL_MCP_URL=http://mcp-firecrawl.${KOYEB_APP}.internal:3000" \
-    --env "PLAYWRIGHT_MCP_URL=http://mcp-playwright.${KOYEB_APP}.internal:8021" \
-    --env "MYDATA_MCP_URL=http://mcp-mydata.${KOYEB_APP}.internal:8022" \
     --env "EXCEL_MCP_URL=http://mcp-excel.${KOYEB_APP}.internal:8023" \
     --env "MARKITDOWN_MCP_URL=http://mcp-markitdown.${KOYEB_APP}.internal:8024" \
     --env "SANDBOX_SERVICE_URL=http://sandbox-service.${KOYEB_APP}.internal:8005" \
     --env "DOCUMENTS_READER_URL=http://documents-reader.${KOYEB_APP}.internal:8030" \
-    --env "NANGO_SERVER_URL=@NANGO_SERVER_URL" \
-    --env "NANGO_SECRET_KEY=@NANGO_SECRET_KEY" \
     --env "MCP_INTERNAL_API_KEY=@MCP_INTERNAL_API_KEY" \
     --env "GRAPH_LLM_CALL_TIMEOUT=@GRAPH_LLM_CALL_TIMEOUT" \
     --env "GRAPH_LLM_NUM_RETRIES=@GRAPH_LLM_NUM_RETRIES" \
@@ -318,32 +301,6 @@ deploy_redis() {
     --scale 1
 }
 
-deploy_nango_server() {
-  _CURRENT_APP="$KOYEB_NANGO_APP"
-  deploy_service nango-server \
-    --docker "nangohq/nango-server:hosted" \
-    --instance-type small \
-    --regions "$KOYEB_REGION" \
-    --ports "3003:http" \
-    --routes "/:3003" \
-    --env "NANGO_DB_HOST=@NANGO_DB_HOST" \
-    --env "NANGO_DB_PORT=@NANGO_DB_PORT" \
-    --env "NANGO_DB_USER=@NANGO_DB_USER" \
-    --env "NANGO_DB_PASSWORD=@NANGO_DB_PASSWORD" \
-    --env "NANGO_DB_NAME=@NANGO_DB_NAME" \
-    --env "NANGO_DB_SSL=true" \
-    --env "RECORDS_DATABASE_URL=@RECORDS_DATABASE_URL" \
-    --env "NANGO_ENCRYPTION_KEY=@NANGO_ENCRYPTION_KEY" \
-    --env "NANGO_SERVER_URL=@NANGO_SERVER_URL" \
-    --env "NANGO_DASHBOARD_USERNAME=@NANGO_DASHBOARD_USERNAME" \
-    --env "NANGO_DASHBOARD_PASSWORD=@NANGO_DASHBOARD_PASSWORD" \
-    --env "FLAG_SERVE_CONNECT_UI=true" \
-    --env "FLAG_AUTH_ENABLED=true" \
-    --env "NANGO_LOGS_ENABLED=false" \
-    --env "TELEMETRY=false" \
-    --scale 1
-}
-
 deploy_mcp_drawio() {
   _CURRENT_APP="$KOYEB_APP"
   deploy_service mcp-drawio \
@@ -356,54 +313,6 @@ deploy_mcp_drawio() {
     --regions "$KOYEB_REGION" \
     --ports "8018:http" \
     --routes "/:8018" \
-    --scale 1
-}
-
-deploy_mcp_firecrawl() {
-  _CURRENT_APP="$KOYEB_APP"
-  deploy_service mcp-firecrawl \
-    --git "github.com/$GITHUB_REPO" \
-    --git-branch "$GIT_BRANCH" \
-    --git-workdir firecrawl-mcp \
-    --git-builder docker \
-    --git-docker-dockerfile Dockerfile \
-    --instance-type nano \
-    --regions "$KOYEB_REGION" \
-    --ports "3000:http" \
-    --routes "/:3000" \
-    --env "CLOUD_SERVICE=true" \
-    --env "HOST=0.0.0.0" \
-    --env "PORT=3000" \
-    --scale 1
-}
-
-deploy_mcp_playwright() {
-  _CURRENT_APP="$KOYEB_APP"
-  deploy_service mcp-playwright \
-    --git "github.com/$GITHUB_REPO" \
-    --git-branch "$GIT_BRANCH" \
-    --git-workdir playwright-mcp \
-    --git-builder docker \
-    --git-docker-dockerfile Dockerfile \
-    --instance-type small \
-    --regions "$KOYEB_REGION" \
-    --ports "8021:http" \
-    --routes "/:8021" \
-    --scale 1
-}
-
-deploy_mcp_mydata() {
-  _CURRENT_APP="$KOYEB_APP"
-  deploy_service mcp-mydata \
-    --git "github.com/$GITHUB_REPO" \
-    --git-branch "$GIT_BRANCH" \
-    --git-workdir mydata-gov-mcp \
-    --git-builder docker \
-    --git-docker-dockerfile Dockerfile \
-    --instance-type nano \
-    --regions "$KOYEB_REGION" \
-    --ports "8022:http" \
-    --routes "/:8022" \
     --scale 1
 }
 
@@ -480,8 +389,6 @@ deploy_workflow_builder_frontend() {
     --routes "/:80" \
     --env "VITE_API_URL=/api" \
     --env "VITE_AUTH_URL=/auth" \
-    --env "VITE_NANGO_PUBLIC_URL=@VITE_NANGO_PUBLIC_URL" \
-    --env "VITE_NANGO_CONNECT_URL=@VITE_NANGO_CONNECT_URL" \
     --env "BACKEND_UPSTREAM=workflow-builder-backend.${KOYEB_APP}.internal:8000" \
     --env "AUTH_UPSTREAM=auth-gateway.${KOYEB_APP}.internal:8100" \
     --scale 1
@@ -501,8 +408,6 @@ deploy_chat_frontend() {
     --routes "/:80" \
     --env "VITE_API_URL=/api" \
     --env "VITE_AUTH_URL=/auth" \
-    --env "VITE_NANGO_PUBLIC_URL=@VITE_NANGO_PUBLIC_URL" \
-    --env "VITE_NANGO_CONNECT_URL=@VITE_NANGO_CONNECT_URL" \
     --env "BACKEND_UPSTREAM=workflow-builder-backend.${KOYEB_APP}.internal:8000" \
     --env "AUTH_UPSTREAM=auth-gateway.${KOYEB_APP}.internal:8100" \
     --scale 1
@@ -591,9 +496,6 @@ main() {
     echo ""
     echo "Phoenix observability (app: $KOYEB_PHOENIX_APP):"
     for svc in "${PHOENIX_SERVICES[@]}"; do echo "  - $svc"; done
-    echo ""
-    echo "Nango integrations (app: $KOYEB_NANGO_APP):"
-    for svc in "${NANGO_SERVICES[@]}"; do echo "  - $svc"; done
     exit 0
   fi
 
@@ -612,13 +514,11 @@ main() {
     ensure_app "$KOYEB_BUILDER_APP"
     ensure_app "$KOYEB_CHAT_APP"
     ensure_app "$KOYEB_PHOENIX_APP"
-    ensure_app "$KOYEB_NANGO_APP"
     info "Deploying all frontend services"
     echo ""
     deploy_group "builder" "${BUILDER_SERVICES[@]}"
     deploy_group "chat" "${CHAT_SERVICES[@]}"
     deploy_group "phoenix" "${PHOENIX_SERVICES[@]}"
-    deploy_group "nango" "${NANGO_SERVICES[@]}"
   elif [[ "${1:-}" == "--builder" ]]; then
     ensure_app "$KOYEB_BUILDER_APP"
     info "Deploying workflow-builder-frontend to app=$KOYEB_BUILDER_APP"
@@ -634,11 +534,6 @@ main() {
     info "Deploying phoenix to app=$KOYEB_PHOENIX_APP"
     echo ""
     deploy_group "phoenix" "${PHOENIX_SERVICES[@]}"
-  elif [[ "${1:-}" == "--nango" ]]; then
-    ensure_app "$KOYEB_NANGO_APP"
-    info "Deploying nango to app=$KOYEB_NANGO_APP"
-    echo ""
-    deploy_group "nango" "${NANGO_SERVICES[@]}"
   elif [[ $# -gt 0 ]]; then
     run_migrations
     for target in "$@"; do
@@ -658,7 +553,6 @@ main() {
     ensure_app "$KOYEB_BUILDER_APP"
     ensure_app "$KOYEB_CHAT_APP"
     ensure_app "$KOYEB_PHOENIX_APP"
-    ensure_app "$KOYEB_NANGO_APP"
 
     info "Deploying ${#BACKEND_SERVICES[@]} backend services to app=$KOYEB_APP"
     echo ""
@@ -676,17 +570,12 @@ main() {
     echo ""
     deploy_group "phoenix" "${PHOENIX_SERVICES[@]}"
 
-    info "Deploying nango to app=$KOYEB_NANGO_APP"
-    echo ""
-    deploy_group "nango" "${NANGO_SERVICES[@]}"
-
     echo ""
     ok "All services deployed. Verify with:"
     echo "  koyeb services list --app $KOYEB_APP"
     echo "  koyeb services list --app $KOYEB_BUILDER_APP"
     echo "  koyeb services list --app $KOYEB_CHAT_APP"
     echo "  koyeb services list --app $KOYEB_PHOENIX_APP"
-    echo "  koyeb services list --app $KOYEB_NANGO_APP"
   fi
 }
 

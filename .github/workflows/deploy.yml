@@ -23,9 +23,6 @@ on:
           - workflow-builder-frontend
           - chat-frontend
           - mcp-drawio
-          - mcp-firecrawl
-          - mcp-playwright
-          - mcp-mydata
           - mcp-markitdown
           - mcp-excel
           - mcp-word
@@ -34,7 +31,6 @@ on:
           - documents-reader
           - sandbox-service
           - phoenix
-          - nango-server
       skip_scans:
         description: "Skip vulnerability scans"
         required: false
@@ -46,7 +42,6 @@ env:
   KOYEB_BUILDER_APP: omen-flow-builder
   KOYEB_CHAT_APP: omen-flow-chat
   KOYEB_PHOENIX_APP: omen-flow-phoenix
-  KOYEB_NANGO_APP: omen-flow-nango
   IS_RELEASE: ${{ startsWith(github.ref, 'refs/tags/version-') }}
 
 jobs:
@@ -108,15 +103,6 @@ jobs:
             dockerfile: Dockerfile
           - service: mcp-drawio
             context: ./mcp-drawio
-            dockerfile: Dockerfile
-          - service: mcp-firecrawl
-            context: ./firecrawl-mcp
-            dockerfile: Dockerfile
-          - service: mcp-playwright
-            context: ./playwright-mcp
-            dockerfile: Dockerfile
-          - service: mcp-mydata
-            context: ./mydata-gov-mcp
             dockerfile: Dockerfile
           - service: mcp-markitdown
             context: ./mcp-markitdown
@@ -223,27 +209,6 @@ jobs:
           || github.event.inputs.service == 'all'
         run: koyeb service redeploy ${{ env.KOYEB_APP }}/mcp-drawio
 
-      - name: Deploy mcp-firecrawl
-        if: |
-          github.event_name == 'push'
-          || github.event.inputs.service == 'mcp-firecrawl'
-          || github.event.inputs.service == 'all'
-        run: koyeb service redeploy ${{ env.KOYEB_APP }}/mcp-firecrawl
-
-      - name: Deploy mcp-playwright
-        if: |
-          github.event_name == 'push'
-          || github.event.inputs.service == 'mcp-playwright'
-          || github.event.inputs.service == 'all'
-        run: koyeb service redeploy ${{ env.KOYEB_APP }}/mcp-playwright
-
-      - name: Deploy mcp-mydata
-        if: |
-          github.event_name == 'push'
-          || github.event.inputs.service == 'mcp-mydata'
-          || github.event.inputs.service == 'all'
-        run: koyeb service redeploy ${{ env.KOYEB_APP }}/mcp-mydata
-
       - name: Deploy mcp-markitdown
         if: |
           github.event_name == 'push'
@@ -334,17 +299,6 @@ jobs:
         run: koyeb service redeploy ${{ env.KOYEB_PHOENIX_APP }}/phoenix
 
       # ---------------------------------------------------------------
-      # Integrations (app: omen-flow-nango)
-      # ---------------------------------------------------------------
-
-      - name: Deploy nango-server
-        if: |
-          github.event_name == 'push'
-          || github.event.inputs.service == 'nango-server'
-          || github.event.inputs.service == 'all'
-        run: koyeb service redeploy ${{ env.KOYEB_NANGO_APP }}/nango-server
-
-      # ---------------------------------------------------------------
       # Summary
       # ---------------------------------------------------------------
 
@@ -362,6 +316,3 @@ jobs:
           echo ""
           echo "=== Phoenix (${KOYEB_PHOENIX_APP}) ==="
           koyeb services list --app ${{ env.KOYEB_PHOENIX_APP }} -o table || true
-          echo ""
-          echo "=== Nango (${KOYEB_NANGO_APP}) ==="
-          koyeb services list --app ${{ env.KOYEB_NANGO_APP }} -o table || true

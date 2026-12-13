@@ -78,6 +78,8 @@ services:
       args:
         VITE_API_URL: ${VITE_API_URL:-/api}
         VITE_AUTH_URL: ${VITE_AUTH_URL:-/auth}
+    environment:
+      VITE_SIGNUP_ENABLED: ${SIGNUP_ENABLED:-false}
     ports: !override
       - "127.0.0.1:${CHAT_FRONTEND_PORT:-3001}:80"
 
