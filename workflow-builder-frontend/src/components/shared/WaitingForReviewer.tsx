@@ -10,8 +10,10 @@ interface WaitingForReviewerProps {
   children?: ReactNode;
   /** False when the rest of the run cannot be shown here. */
   goesOnHere: boolean;
-  /** What the list of approvals says, once it was read. */
+  /** What is known about the question, once it was asked for. */
   state?: ReviewState;
+  /** Offers Leave also while everything is as it should be. */
+  canLeave?: boolean;
   stopping: boolean;
   onStop: () => void;
   /** Goes on here without the answer. The question stays open. */
@@ -21,6 +23,7 @@ interface WaitingForReviewerProps {
 function whatNow(goesOnHere: boolean, state?: ReviewState): string {
   if (!goesOnHere) return 'The rest cannot be shown here. Ask again after the answer.';
   if (state === 'answered') return 'The reviewer has answered. The rest appears here soon.';
+  if (state === 'expired') return 'The rest cannot be shown here any more. Leave this to go on.';
   if (state === 'missing') {
     return 'This question is not in your list of approvals. You can keep waiting, or leave it and go on here.';
   }
@@ -28,10 +31,11 @@ function whatNow(goesOnHere: boolean, state?: ReviewState): string {
 }
 
 export default function WaitingForReviewer({
-  children, goesOnHere, state, stopping, onStop, onLeave,
+  children, goesOnHere, state, canLeave, stopping, onStop, onLeave,
 }: WaitingForReviewerProps) {
   const cardRef = useFocusIfLost<HTMLDivElement>();
   const titleId = useId();
+  const isExpired = state === 'expired';
 
   return (
     <div
@@ -43,7 +47,7 @@ export default function WaitingForReviewer({
     >
       <p role="status" className="flex items-center gap-2 text-sm font-medium text-spotify-white">
         <Clock size={14} className="shrink-0 text-amber-500" />
-        <span id={titleId}>Waiting for a reviewer</span>
+        <span id={titleId}>{isExpired ? 'A reviewer has answered' : 'Waiting for a reviewer'}</span>
       </p>
       {children}
       <p role="status" className="text-xs text-spotify-silver">{whatNow(goesOnHere, state)}</p>
@@ -57,10 +61,12 @@ export default function WaitingForReviewer({
         >
           Open approvals <ExternalLink size={12} aria-hidden />
         </Link>
-        <Button size="sm" variant="secondary" onClick={onStop} disabled={stopping}>
-          <Square size={12} /> {stopping ? 'Stopping...' : 'Stop'}
-        </Button>
-        {(!goesOnHere || state === 'missing') && (
+        {!isExpired && (
+          <Button size="sm" variant="secondary" onClick={onStop} disabled={stopping}>
+            <Square size={12} /> {stopping ? 'Stopping...' : 'Stop'}
+          </Button>
+        )}
+        {(canLeave || !goesOnHere || isExpired || state === 'missing') && (
           <Button size="sm" variant="ghost" onClick={onLeave}>Leave</Button>
         )}
       </div>

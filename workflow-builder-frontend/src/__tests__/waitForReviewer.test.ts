@@ -1,12 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { waitForReviewer } from '../api/waitForReviewer';
 import { listApprovals } from '../api/approvals';
-import { followRun, type RunEvent } from '../api/runs';
+import { followRun, getRunStatus, type RunEvent } from '../api/runs';
 import { approvalRow, RUN_OF_ROW } from './approvalRow';
 import type { Approval } from '../types/approval';
 
 vi.mock('../api/approvals', () => ({ listApprovals: vi.fn() }));
-vi.mock('../api/runs', () => ({ followRun: vi.fn() }));
+vi.mock('../api/runs', () => ({ followRun: vi.fn(), getRunStatus: vi.fn() }));
 
 const seen = { onEvent: vi.fn(), onError: vi.fn(), onClosed: vi.fn(), onState: vi.fn() };
 let send: (event: RunEvent) => void;
@@ -100,11 +100,44 @@ describe('waitForReviewer', () => {
     expect(followed.signal.aborted).toBe(false);
   });
 
-  it('knows that it was answered', async () => {
-    list('done', { status: 'approved' });
-    waitForReviewer(RUN_OF_ROW, seen);
-    await pass(0);
-    expect(seen.onState).toHaveBeenLastCalledWith('answered');
+  describe('after the answer', () => {
+    const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+    const status = (value: string) => vi.mocked(getRunStatus).mockResolvedValue({ run_id: RUN_OF_ROW, status: value });
+
+    it.each([
+      ['is in the queue', 'pending', 5, 'answered'],
+      ['is at work', 'running', 200, 'answered'],
+      ['has just ended', 'done', 200, 'answered'],
+      ['is gone', 'pending', 61, 'expired'],
+    ])('knows whether the rest can still come: the run %s', async (_what, value, minutes, state) => {
+      status(value);
+      list('done', { status: 'approved', resolved_at: ago(minutes) });
+      waitForReviewer(RUN_OF_ROW, seen);
+      await pass(0);
+      expect(getRunStatus).toHaveBeenCalledWith(RUN_OF_ROW);
+      expect(seen.onState).toHaveBeenLastCalledWith(state);
+      expect(followed.signal.aborted).toBe(false);
+    });
+
+    it('says only that it was answered when the state cannot be asked for', async () => {
+      vi.mocked(getRunStatus).mockRejectedValue(new Error('offline'));
+      list('done', { status: 'rejected', resolved_at: ago(200) });
+      waitForReviewer(RUN_OF_ROW, seen);
+      await pass(0);
+      expect(seen.onState).toHaveBeenLastCalledWith('answered');
+    });
+
+    it('says nothing when the first event comes before the state', async () => {
+      let reply!: (value: Awaited<ReturnType<typeof getRunStatus>>) => void;
+      vi.mocked(getRunStatus).mockReturnValue(new Promise((r) => { reply = r; }));
+      list('done', { status: 'approved', resolved_at: ago(200) });
+      waitForReviewer(RUN_OF_ROW, seen);
+      await pass(0);
+      send({ type: 'chunk' });
+      reply({ run_id: RUN_OF_ROW, status: 'pending' });
+      await pass(0);
+      expect(seen.onState).not.toHaveBeenCalled();
+    });
   });
 
   it('goes on when the list cannot be read', async () => {

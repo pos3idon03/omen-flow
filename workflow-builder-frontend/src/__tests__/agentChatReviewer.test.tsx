@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import AgentChatPanel from '../components/agents/AgentChatPanel';
 import { getChatHistory, resumeAgentChat, streamAgentChat } from '../api/agents';
-import { followRun } from '../api/runs';
+import { followRun, getRunStatus } from '../api/runs';
 import { terminateThread } from '../api/execution';
 import { listApprovals } from '../api/approvals';
 import {
@@ -16,7 +16,7 @@ import type { AgentChatEvent } from '../types/agent';
 
 vi.mock('../api/execution', () => ({ uploadAttachment: vi.fn(), terminateThread: vi.fn() }));
 vi.mock('../api/approvals', () => ({ listApprovals: vi.fn() }));
-vi.mock('../api/runs', () => ({ followRun: vi.fn() }));
+vi.mock('../api/runs', () => ({ followRun: vi.fn(), getRunStatus: vi.fn() }));
 vi.mock('../api/agents', () => ({
   streamAgentChat: vi.fn(),
   resumeAgentChat: vi.fn(),
@@ -153,6 +153,23 @@ describe('AgentChatPanel with a reviewer', () => {
     expect(screen.queryByText('Waiting for a reviewer')).not.toBeInTheDocument();
     expect(followed.signal.aborted).toBe(true);
     expect(terminateThread).not.toHaveBeenCalled();
+  });
+
+  it('says that the rest is gone when it was answered long ago, and can be left', async () => {
+    vi.mocked(getRunStatus).mockResolvedValue({ run_id: RUN_OF_ROW, status: 'pending' });
+    vi.mocked(listApprovals).mockResolvedValue({
+      to_give: [], to_receive: [], done: [approvalRow({ status: 'approved', resolved_at: '2026-12-01T11:00:00Z' })],
+    });
+    const user = await start();
+    await asks((e) => chat(e), { resume_run_id: RUN_OF_ROW });
+    await act(async () => chatEnds());
+    expect(await screen.findByRole('group', { name: 'A reviewer has answered' })).toHaveTextContent('cannot be shown here any more');
+    expect(screen.queryByRole('button', { name: /stop/i })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Leave' }));
+    expect(screen.getByText(/^A reviewer has answered this\./)).toBeInTheDocument();
+    expect(screen.queryByText(/can still answer/)).not.toBeInTheDocument();
+    expect(followed.signal.aborted).toBe(true);
+    expect(screen.getByPlaceholderText('Type a message...')).toBeEnabled();
   });
 
   it('offers no way out while the question is in the list', async () => {

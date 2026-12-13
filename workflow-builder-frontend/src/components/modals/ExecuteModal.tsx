@@ -12,7 +12,9 @@ import { waitForReviewer, type ReviewState } from '../../api/waitForReviewer';
 import { useFocusAfterQuestion } from '../../hooks/useFocusAfterQuestion';
 import { useStop } from '../../hooks/useStop';
 import { followRun, resumeRun, startRun, terminateRun, type RunEvent, type StartRunResponse } from '../../api/runs';
-import { afterRefusal, isLastEvent, keptText, LEFT_QUESTION, questionOf, type Question } from '../../utils/runQuestions';
+import {
+  afterRefusal, ANSWERED_LONG_AGO, isLastEvent, keptText, LEFT_QUESTION, questionOf, type Question,
+} from '../../utils/runQuestions';
 import { isAboutTool, type ToolQuestion } from '../../utils/actionReview';
 import type { ApprovalDecision } from '../../types/approval';
 import type { Attachment } from '../../types/execution';
@@ -99,9 +101,9 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
 
   const leaveQuestion = () => {
     clearQuestion();
-    // The old conversation still waits for the answer.
+    // The old conversation still waits for the answer, or went on where nobody can see it.
     setThreadId('');
-    setNotice(`${LEFT_QUESTION} The next Run starts a new conversation.`);
+    setNotice(`${question?.state === 'expired' ? ANSWERED_LONG_AGO : LEFT_QUESTION} The next Run starts a new conversation.`);
   };
 
   const anyUploading = pendingFiles.some((p) => p.status === 'uploading');

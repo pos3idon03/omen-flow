@@ -1,11 +1,26 @@
 import { listApprovals } from './approvals';
-import { followRun, type RunEvent } from './runs';
+import { followRun, getRunStatus, type RunEvent } from './runs';
 import { closedReason } from '../utils/closedQuestion';
+import type { Approval } from '../types/approval';
 
 const CHECK_MS = 60_000;
 
-/** What the list of approvals says: still open, answered a moment ago, or not in it. */
-export type ReviewState = 'waiting' | 'answered' | 'missing';
+/** The server keeps the events of a run for an hour after the last one. */
+const KEPT_MS = 60 * 60_000;
+
+/**
+ * Whether a run that has no events still waits in the queue. Its status does not say it: `pending` is also
+ * a run whose events are gone. But they cannot be gone within the first hour after it was asked for.
+ */
+export function isStillQueued(askedAt?: number): boolean {
+  return askedAt != null && Date.now() - askedAt < KEPT_MS;
+}
+
+/**
+ * What the list of approvals says: still open, answered, or not in it.
+ * `expired`: answered, but the events of the run that went on are gone.
+ */
+export type ReviewState = 'waiting' | 'answered' | 'expired' | 'missing';
 
 interface ReviewerWatch {
   onEvent: (event: RunEvent) => void;
@@ -23,6 +38,13 @@ interface ReviewerWatch {
 export function waitForReviewer(runId: string, watch: ReviewerWatch): AbortController {
   let waiting = true;
 
+  const stateOf = async (row?: Approval): Promise<ReviewState> => {
+    if (!row) return 'missing';
+    if (row.status === 'pending') return 'waiting';
+    const run = await getRunStatus(runId).catch(() => null);
+    return run?.status === 'pending' && !isStillQueued(Date.parse(row.resolved_at ?? '')) ? 'expired' : 'answered';
+  };
+
   const check = async () => {
     if (!waiting || document.hidden) return;
     const lists = await listApprovals().catch(() => null);
@@ -33,7 +55,8 @@ export function waitForReviewer(runId: string, watch: ReviewerWatch): AbortContr
       controller.abort();
       watch.onClosed(closedReason(row));
     } else {
-      watch.onState(!row ? 'missing' : row.status === 'pending' ? 'waiting' : 'answered');
+      const state = await stateOf(row);
+      if (waiting) watch.onState(state);
     }
   };
   const look = () => void check();

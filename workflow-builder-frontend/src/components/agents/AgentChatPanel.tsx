@@ -14,7 +14,7 @@ import { waitForReviewer } from '../../api/waitForReviewer';
 import { useFocusAfterQuestion } from '../../hooks/useFocusAfterQuestion';
 import { useStop } from '../../hooks/useStop';
 import {
-  afterRefusal, isLastEvent, isQuestionOutdated, keptText, LEFT_QUESTION, questionOf, type Question,
+  afterRefusal, ANSWERED_LONG_AGO, isLastEvent, isQuestionOutdated, keptText, LEFT_QUESTION, questionOf, type Question,
 } from '../../utils/runQuestions';
 import { isAboutTool } from '../../utils/actionReview';
 import type { ApprovalDecision } from '../../types/approval';
@@ -611,7 +611,7 @@ export default function AgentChatPanel({
             onStop={handleStop}
             onLeave={() => {
               clearQuestion();
-              setNotice(LEFT_QUESTION);
+              setNotice(question?.state === 'expired' ? ANSWERED_LONG_AGO : LEFT_QUESTION);
             }}
           >
             <ActionReview

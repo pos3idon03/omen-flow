@@ -55,7 +55,7 @@ describe('afterRefusal', () => {
 });
 
 describe('keptText', () => {
-  it.each(['yes', ' Yes ', 'approve', 'APPROVED', 'true'])('drops %j when another question is shown', (text) => {
+  it.each(['yes', ' Yes ', 'approve', 'APPROVED', 'true', 'yes.', 'Approved!'])('drops %j when another question is shown', (text) => {
     expect(keptText(text, notShownBody(OPEN))).toBe('');
     expect(keptText(text, reviewerWaitsEvent)).toBe('');
   });

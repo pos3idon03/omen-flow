@@ -76,7 +76,8 @@ export function afterRefusal(current: Question | null, reason: unknown): Questio
  * it was not meant for that one, and later it would be a message of its own.
  */
 export function keptText(text: string, reason: unknown): string {
-  return /^(approved?|yes|true)$/i.test(text.trim()) && afterRefusal(null, reason) ? '' : text;
+  return /^(approved?|yes|true)[ .!,]*$/i.test(text.trim()) && afterRefusal(null, reason) ? '' : text;
 }
 
+export const ANSWERED_LONG_AGO = 'A reviewer has answered this. What came of it cannot be shown here any more.';
 export const LEFT_QUESTION = 'You left this question. A reviewer can still answer it under Approvals.';

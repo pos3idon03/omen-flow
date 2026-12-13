@@ -10,12 +10,12 @@ import {
   reviewerWaitsError, reviewerWaitsEvent, RUN_OF_ROW, TOO_LONG,
 } from './approvalRow';
 import { terminateThread } from '../api/execution';
-import { followRun, resumeRun, startRun, terminateRun } from '../api/runs';
+import { followRun, getRunStatus, resumeRun, startRun, terminateRun } from '../api/runs';
 
 vi.mock('../api/execution', () => ({ uploadAttachment: vi.fn(), terminateThread: vi.fn() }));
 vi.mock('../api/approvals', () => ({ listApprovals: vi.fn() }));
 vi.mock('../api/runs', () => ({
-  startRun: vi.fn(), resumeRun: vi.fn(), followRun: vi.fn(), terminateRun: vi.fn(),
+  startRun: vi.fn(), resumeRun: vi.fn(), followRun: vi.fn(), terminateRun: vi.fn(), getRunStatus: vi.fn(),
 }));
 
 type Event = { type: string; [key: string]: unknown };
@@ -134,6 +134,25 @@ describe('ExecuteModal', () => {
     await user.click(screen.getByRole('button', { name: /run/i }));
     expect(startRun).toHaveBeenLastCalledWith('wf', 'Go again', undefined, undefined);
     expect(screen.queryByText(sentence)).not.toBeInTheDocument();
+  });
+
+  it('says that the rest is gone when it was answered long ago, and starts anew after it was left', async () => {
+    vi.mocked(getRunStatus).mockResolvedValue({ run_id: RUN_OF_ROW, status: 'pending' });
+    vi.mocked(listApprovals).mockResolvedValue({
+      to_give: [], to_receive: [], done: [approvalRow({ status: 'approved', resolved_at: '2026-12-01T11:00:00Z' })],
+    });
+    const user = await start();
+    await tell({ type: 'interrupt', notification_channel: 'slack', resume_run_id: RUN_OF_ROW });
+    expect(await screen.findByRole('group', { name: 'A reviewer has answered' })).toHaveTextContent('cannot be shown here any more');
+    expect(screen.queryByRole('button', { name: /stop/i })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Leave' }));
+    expect(screen.getByText(
+      'A reviewer has answered this. What came of it cannot be shown here any more. The next Run starts a new conversation.',
+    )).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText('Message'), ' again');
+    await user.click(screen.getByRole('button', { name: /run/i }));
+    expect(startRun).toHaveBeenLastCalledWith('wf', 'Go again', undefined, undefined);
   });
 
   it('starts a new conversation after it was closed with an open question', async () => {
