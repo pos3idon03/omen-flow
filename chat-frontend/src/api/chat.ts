@@ -53,20 +53,6 @@ export async function terminateThread(threadId: string): Promise<TerminateRespon
   return data;
 }
 
-export async function refreshSignedUrl(params: {
-  storagePath?: string;
-  signedUrl?: string;
-}): Promise<string> {
-  const { data } = await apiClient.post<{ signed_url: string }>(
-    '/attachments/refresh-url',
-    {
-      storage_path: params.storagePath,
-      signed_url: params.signedUrl,
-    },
-  );
-  return data.signed_url;
-}
-
 export async function generateChatTitle(
   query: string,
   jobPositionId?: string,

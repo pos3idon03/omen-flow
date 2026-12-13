@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { VisibleText } from './ActionArguments';
+import ModelImage, { ImageLink, keepInlineImages } from './ModelImage';
+import ShownLink from './ShownLink';
 
 interface ChatMarkdownProps {
   content?: string;
@@ -95,47 +96,10 @@ const markdownComponents = {
       />
     );
   },
-  img: ({ src, alt }: { src?: string; alt?: string }) => (
-    <a href={src} target="_blank" rel="noopener noreferrer" className="block my-2">
-      <img
-        src={src}
-        alt={alt || 'Generated image'}
-        className="max-w-full rounded-lg border border-spotify-gray shadow-md"
-        loading="lazy"
-      />
-    </a>
-  ),
+  img: ModelImage,
 };
 
-/** The address as the browser will use it: a look-alike host shows its real name. */
-function realAddress(href?: string): string {
-  if (!href) return '';
-  try {
-    return new URL(href, window.location.href).href;
-  } catch {
-    return href;
-  }
-}
-
-function ShownLink({ href, children }: { href?: string; children?: ReactNode }) {
-  const address = realAddress(href);
-  if (!address) return <>{children}</>;
-  // A character in the text before it can turn the direction around: not in here.
-  const shown = <bdi dir="ltr"><VisibleText text={address} /></bdi>;
-  return (
-    <a href={href} target="_blank" rel="noopener noreferrer" className="break-all text-spotify-green underline hover:brightness-110">
-      {children === address ? shown : <>{children} ({shown})</>}
-    </a>
-  );
-}
-
-const untrustedComponents = {
-  ...markdownComponents,
-  a: ShownLink,
-  img: ({ src, alt }: { src?: string; alt?: string }) => (
-    <ShownLink href={src}>Image, not loaded{alt ? `: ${alt}` : ''}</ShownLink>
-  ),
-};
+const untrustedComponents = { ...markdownComponents, a: ShownLink, img: ImageLink };
 
 export default function ChatMarkdown({
   content,
@@ -150,7 +114,11 @@ export default function ChatMarkdown({
 
   return (
     <div className={containerClass}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={untrusted ? untrustedComponents : markdownComponents}>
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        urlTransform={untrusted ? undefined : keepInlineImages}
+        components={untrusted ? untrustedComponents : markdownComponents}
+      >
         {resolvedContent}
       </ReactMarkdown>
     </div>

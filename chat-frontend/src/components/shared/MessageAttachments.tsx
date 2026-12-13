@@ -1,8 +1,7 @@
 import { useState } from 'react';
 import { Paperclip, Image, FileSpreadsheet, Presentation, FileText, Mic, Download, Loader2 } from 'lucide-react';
 import type { Attachment } from '../../types/execution';
-import { refreshSignedUrl } from '../../api/chat';
-import { isSupabaseSignedUrl } from '../../utils/markdownLinks';
+import { isSignedAddress, refreshSignedUrl } from '../../api/storedFile';
 
 const TYPE_ICONS: Record<string, React.ElementType> = {
   image: Image,
@@ -25,7 +24,7 @@ function AttachmentChip({ att }: { att: Attachment }) {
   const [refreshing, setRefreshing] = useState(false);
   const Icon = TYPE_ICONS[att.file_type] || Paperclip;
 
-  const needsRefresh = att.file_url && isSupabaseSignedUrl(att.file_url);
+  const needsRefresh = att.file_url && isSignedAddress(att.file_url);
 
   const handleClick = async (e: React.MouseEvent) => {
     if (!needsRefresh) return;

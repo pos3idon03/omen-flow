@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback } from 'react';
+import { useState, useRef, useCallback, useMemo } from 'react';
 import {
   Camera,
   Check,
@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import * as authApi from '../../api/auth';
 import { useAuthStore } from '../../stores/authStore';
+import { usePicture } from '../../hooks/usePicture';
 
 const PRESET_AVATARS: { id: string; icon: typeof User; label: string; bg: string }[] = [
   { id: 'avatar:user', icon: User, label: 'Default', bg: 'bg-slate-500' },
@@ -57,11 +58,16 @@ function AvatarDisplay({ avatarUrl, displayName, username, size = 'lg' }: Avatar
   const iconSize = size === 'lg' ? 40 : 20;
   const textSize = size === 'lg' ? 'text-3xl' : 'text-sm';
   const fallbackName = displayName || username;
+  const find = useMemo(
+    () => (avatarUrl && !isPresetAvatar(avatarUrl) ? () => Promise.resolve(avatarUrl) : undefined),
+    [avatarUrl],
+  );
+  const { src } = usePicture(find);
 
-  if (avatarUrl && !isPresetAvatar(avatarUrl)) {
+  if (src) {
     return (
       <img
-        src={avatarUrl}
+        src={src}
         alt={fallbackName}
         className={`${dim} rounded-full object-cover ring-2 ring-spotify-gray`}
       />

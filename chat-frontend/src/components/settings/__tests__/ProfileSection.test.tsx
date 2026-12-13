@@ -203,4 +203,20 @@ describe('ProfileSection', () => {
       expect(screen.getByText('Remove current avatar')).toBeInTheDocument();
     }
   });
+
+  it('shows a photo from the storage of the gateway, and the first letters when it cannot be loaded', async () => {
+    mockUser.avatar_url = 'https://files.example/storage/v1/object/public/avatars/u1.png';
+    mockUser.display_name = 'Alice Smith';
+    URL.createObjectURL = () => 'blob:photo';
+    URL.revokeObjectURL = () => {};
+    const load = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(new Blob(['x'])));
+    const { unmount } = render(<ProfileSection />);
+    expect(await screen.findByRole('img', { name: 'Alice Smith' })).toHaveAttribute('src', 'blob:photo');
+    expect(load.mock.calls[0][0]).toBe(mockUser.avatar_url);
+    unmount();
+    load.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    render(<ProfileSection />);
+    expect(await screen.findByText('AS')).toBeInTheDocument();
+    load.mockRestore();
+  });
 });

@@ -3,11 +3,12 @@ import { vi, describe, it, expect, beforeEach } from 'vitest';
 import MessageAttachments, { truncateName } from '../MessageAttachments';
 import type { Attachment } from '../../../types/execution';
 
-vi.mock('../../../api/chat', () => ({
+vi.mock('../../../api/storedFile', async (original) => ({
+  ...(await original<typeof import('../../../api/storedFile')>()),
   refreshSignedUrl: vi.fn(),
 }));
 
-import { refreshSignedUrl } from '../../../api/chat';
+import { refreshSignedUrl } from '../../../api/storedFile';
 
 const makeAttachment = (overrides: Partial<Attachment> = {}): Attachment => ({
   file_url: 'https://storage.example.com/file.pdf',

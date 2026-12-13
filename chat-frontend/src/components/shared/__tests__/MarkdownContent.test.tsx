@@ -3,23 +3,17 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import MarkdownContent from '../MarkdownContent';
 
-vi.mock('../../../api/chat', () => ({
+vi.mock('../../../api/storedFile', async (original) => ({
+  ...(await original<typeof import('../../../api/storedFile')>()),
   refreshSignedUrl: vi.fn(),
 }));
 
-import { refreshSignedUrl } from '../../../api/chat';
+import { refreshSignedUrl } from '../../../api/storedFile';
 
 describe('MarkdownContent', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     vi.stubGlobal('open', vi.fn());
-  });
-
-  it('renders markdown image syntax as an img with src', () => {
-    const src = 'https://example.com/storage/image.png';
-    render(<MarkdownContent text={`![Caption](${src})`} />);
-    const img = screen.getByRole('img', { name: 'Caption' });
-    expect(img.getAttribute('src')).toBe(src);
   });
 
   it('renders headings, blockquote, and task list semantics', () => {

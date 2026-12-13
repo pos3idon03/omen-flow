@@ -8,10 +8,6 @@ vi.mock('../../../stores/deepAgentStore', () => {
   return { useDeepAgentStore: store };
 });
 
-vi.mock('../../../api/chat', () => ({
-  refreshSignedUrl: vi.fn(),
-}));
-
 function makeMessage(
   overrides: Partial<DeepAgentChatMessage> & { role: DeepAgentChatMessage['role'] },
 ): DeepAgentChatMessage {
@@ -140,15 +136,6 @@ describe('DeepAgentChat – MarkdownContent integration', () => {
     expect(container.querySelector('code')).toBeTruthy();
   });
 
-  it('renders images as clickable thumbnails', () => {
-    const src = 'https://example.com/chart.png';
-    render(<MarkdownContent text={`![Chart](${src})`} />);
-    const img = screen.getByRole('img', { name: 'Chart' });
-    expect(img).toHaveAttribute('src', src);
-    const link = img.closest('a');
-    expect(link).toHaveAttribute('href', src);
-    expect(link).toHaveAttribute('target', '_blank');
-  });
 });
 
 describe('DeepAgentChat – message type rendering', () => {

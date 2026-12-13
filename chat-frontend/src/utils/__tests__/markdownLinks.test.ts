@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { isDocumentUrl, isSupabaseSignedUrl, suggestedDownloadFilename } from '../markdownLinks';
+import { isSignedAddress } from '../../api/storedFile';
+import { isDocumentUrl, suggestedDownloadFilename } from '../markdownLinks';
 
 describe('markdownLinks', () => {
   describe('isDocumentUrl', () => {
@@ -20,10 +21,10 @@ describe('markdownLinks', () => {
     });
   });
 
-  describe('isSupabaseSignedUrl', () => {
+  describe('isSignedAddress', () => {
     it('returns true for Supabase signed storage URLs', () => {
       expect(
-        isSupabaseSignedUrl(
+        isSignedAddress(
           'https://abc.supabase.co/storage/v1/object/sign/attachments/pdf/file.pdf?token=eyJ...',
         ),
       ).toBe(true);
@@ -31,19 +32,19 @@ describe('markdownLinks', () => {
 
     it('returns false for public Supabase URLs', () => {
       expect(
-        isSupabaseSignedUrl(
+        isSignedAddress(
           'https://abc.supabase.co/storage/v1/object/public/attachments/file.pdf',
         ),
       ).toBe(false);
     });
 
     it('returns false for non-Supabase URLs', () => {
-      expect(isSupabaseSignedUrl('https://example.com/report.pdf')).toBe(false);
+      expect(isSignedAddress('https://example.com/report.pdf')).toBe(false);
     });
 
     it('returns false for undefined and empty', () => {
-      expect(isSupabaseSignedUrl(undefined)).toBe(false);
-      expect(isSupabaseSignedUrl('')).toBe(false);
+      expect(isSignedAddress(undefined)).toBe(false);
+      expect(isSignedAddress('')).toBe(false);
     });
   });
 
