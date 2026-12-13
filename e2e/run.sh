@@ -12,7 +12,8 @@ E2E_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(dirname "$E2E_DIR")"
 PROJECT="${E2E_PROJECT:-omen-e2e}"
 ARTIFACTS="$E2E_DIR/artifacts"
-KEEP=no COMMIT="" EXPORT="" STARTED=no
+EXPORT="$E2E_DIR/.source"  # the files of the commit that is tested
+KEEP=no COMMIT="" STARTED=no
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -51,12 +52,13 @@ finish() {
       remove
     fi
   fi
-  [ -n "$EXPORT" ] && [ "$KEEP" != yes ] && rm -rf "$EXPORT"
+  [ "$KEEP" = yes ] || rm -rf "$EXPORT"
   exit "$code"
 }
 
 if [ "$KEEP" = down ]; then
   remove
+  rm -rf "$EXPORT"
   exit
 fi
 
@@ -64,7 +66,8 @@ trap finish EXIT
 trap 'exit 130' INT TERM
 
 if [ -n "$COMMIT" ]; then
-  EXPORT="$(mktemp -d)"
+  rm -rf "$EXPORT"
+  mkdir "$EXPORT"
   git -C "$ROOT" archive "$COMMIT" | tar -x -C "$EXPORT"
   export E2E_SRC="$EXPORT"
   say "Testing $(git -C "$ROOT" log -1 --format='%h %s' "$COMMIT")"
