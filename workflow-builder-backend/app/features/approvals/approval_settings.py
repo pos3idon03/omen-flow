@@ -46,7 +46,7 @@ def _approval_blocks(config: dict[str, Any]) -> Iterator[dict[str, Any]]:
     yield from (c for c in candidates if isinstance(c, dict))
 
 
-def _guarded_skills(config: dict[str, Any]) -> set[str]:
+def guarded_skills(config: dict[str, Any]) -> set[str]:
     """The skills, or the names of tools, that these settings put a reviewer in front of."""
     guarded: set[str] = set()
     per_skill = config.get("skill_approval_configs")
@@ -67,7 +67,7 @@ def _is_uuid(value: str) -> bool:
 
 async def _refuse_provider_tools(config: dict[str, Any]) -> None:
     """The provider runs its own tools without telling us, so a guard on one would do nothing."""
-    guarded = _guarded_skills(config)
+    guarded = guarded_skills(config)
     if by_name := guarded & LIBRARY_TOOL_KEYS:
         raise ProviderToolGuardError(min(by_name))
     inline = [s for s in config.get("skills") or [] if isinstance(s, dict) and s.get("id") in guarded]

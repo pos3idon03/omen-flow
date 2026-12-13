@@ -7,6 +7,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.tools import ToolException
 
 from app.dal import tool_dal
+from app.features.approvals.without_reviewer import why_not_run
 from app.features.tools.loaders.mcp import (
     REMOTE_MCP_SERVERS,
     get_custom_tools,
@@ -79,6 +80,19 @@ async def get_tool_schema(
     raise WorkflowBuilderError(f"Tool '{tool_name}' not found on the MCP server", status_code=404)
 
 
+async def _refused(cfg: dict[str, Any], tool_name: str) -> str | None:
+    """Why this tool is not run here, or None. Agents know a tool of a bundled service with the service in its name."""
+    source = cfg.get("source_tool") or ""
+    service = source.replace("_toolkit", "")
+    if service not in REMOTE_MCP_SERVERS:
+        source = ""  # ``_get_mcp_tools`` takes the address of the entry, whatever source it names
+    elif not tool_name.startswith(f"{service}_"):
+        tool_name = f"{service}_{tool_name}"
+    return (await why_not_run([
+        {"tool_id": str(cfg["id"]), "source_tool": source, "tool_names": [tool_name]},
+    ]))(tool_name)
+
+
 async def invoke_mcp_tool(
     tool_id: str,
     tool_name: str,
@@ -90,6 +104,8 @@ async def invoke_mcp_tool(
 
     for t in tools:
         if t.name == tool_name:
+            if refused := await _refused(cfg, tool_name):
+                return {"success": False, "result": None, "error": refused}
             try:
                 result = await t.ainvoke(input_data)
                 return {"success": True, "result": result, "error": None}

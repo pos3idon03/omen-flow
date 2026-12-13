@@ -14,6 +14,7 @@ from langchain_core.messages import (
 
 from app.features.workflow.human_message import build_human_message
 
+from app.features.approvals.without_reviewer import why_not_run
 from app.features.tracing.tracing_projects import get_playground_project_name, project_scope
 from app.features.observability import activity_manager
 from app.features.settings.settings_manager import NON_CHAT_TYPES, get_fallback_llm_configs, get_system_llm_config
@@ -417,6 +418,9 @@ async def run_playground(
     regular_tools, library_tools = partition_tools(all_tools)
 
     tool_map = {t.name: t for t in regular_tools}
+    refused = await why_not_run([{
+        "tool_id": str(cfg["id"]), "source_tool": cfg.get("source_tool") or "", "tool_names": list(tool_map),
+    }])
 
     tools_summary = _build_tools_summary(all_tools)
 
@@ -568,8 +572,8 @@ async def run_playground(
                 tc_id = call.get("id", "")
 
                 tool = tool_map.get(tc_name)
-                if not tool:
-                    error_msg = f"Tool '{tc_name}' not found on the tool server"
+                error_msg = refused(tc_name) if tool else f"Tool '{tc_name}' not found on the tool server"
+                if error_msg:
                     steps.append({
                         "tool_name": tc_name,
                         "tool_args": tc_args,

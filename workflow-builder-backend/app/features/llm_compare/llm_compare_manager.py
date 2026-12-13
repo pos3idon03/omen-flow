@@ -10,11 +10,12 @@ from __future__ import annotations
 
 import json
 import uuid
-from typing import Any, AsyncIterator
+from typing import Any, AsyncIterator, Callable
 
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
 from app.dal import llm_dal, prompt_dal
+from app.features.approvals.without_reviewer import why_not_run
 from app.features.workflow.human_message import image_block
 from app.features.workflow.llm_provider import init_chat_llm_from_db
 from app.models.prompt import Prompt
@@ -124,8 +125,8 @@ def _build_human_message(
 # Tool loading helpers
 # ---------------------------------------------------------------------------
 
-async def _load_tools(tool_ids: list[str]) -> tuple[list[Any], dict[str, Any]]:
-    """Load tools by their IDs and return ``(tool_list, tool_map)``.
+async def _load_tools(tool_ids: list[str]) -> tuple[list[Any], dict[str, Any], Callable[[str], str | None]]:
+    """Load tools by their IDs and return ``(tool_list, tool_map, refused)``, the last from ``why_not_run``.
 
     Uses the same resolution pipeline as the agent factory.
     """
@@ -134,7 +135,7 @@ async def _load_tools(tool_ids: list[str]) -> tuple[list[Any], dict[str, Any]]:
         flatten_tools,
     )
 
-    raw_tools, _instructions, _meta, _name_map, _failed = (
+    raw_tools, _instructions, metadata, _name_map, _failed = (
         await get_tools_and_instructions_for_node(tool_ids)
     )
     tools = flatten_tools(raw_tools)
@@ -145,21 +146,26 @@ async def _load_tools(tool_ids: list[str]) -> tuple[list[Any], dict[str, Any]]:
         if name:
             tool_map[name] = t
 
-    return tools, tool_map
+    return tools, tool_map, await why_not_run(metadata)
 
 
 async def _execute_tool_calls_simple(
     tool_calls: list[dict[str, Any]],
     tool_map: dict[str, Any],
     thread_id: str,
+    refused: Callable[[str], str | None],
 ) -> list[Any]:
-    """Execute tool calls and return ToolMessage results."""
+    """Execute tool calls and return ToolMessage results, for a call that is refused only the reason."""
     from app.graph.nodes.agent_node.tool_execution import execute_tool_calls
 
     # There is no graph here, and the tools ask the config whose files they may use.
-    return await as_run(
-        {"configurable": {"thread_id": thread_id}}, execute_tool_calls(tool_calls, tool_map, "llm_compare"),
+    ran = await as_run(
+        {"configurable": {"thread_id": thread_id}},
+        execute_tool_calls([c for c in tool_calls if not refused(c["name"])], tool_map, "llm_compare"),
     )
+    return [*ran, *(
+        ToolMessage(content=why, tool_call_id=c["id"], name=c["name"]) for c in tool_calls if (why := refused(c["name"]))
+    )]
 
 
 # ---------------------------------------------------------------------------
@@ -195,7 +201,7 @@ async def stream_llm_compare(
         tools: list[Any] = []
         tool_map: dict[str, Any] = {}
         if tool_ids:
-            tools, tool_map = await _load_tools(tool_ids)
+            tools, tool_map, refused = await _load_tools(tool_ids)
             if tools:
                 llm = llm.bind_tools(tools)
 
@@ -244,7 +250,7 @@ async def stream_llm_compare(
 
                 messages.append(response)
                 tool_results = await _execute_tool_calls_simple(
-                    response.tool_calls, tool_map, thread_id,
+                    response.tool_calls, tool_map, thread_id, refused,
                 )
                 for tr in tool_results:
                     yield _sse_event({
