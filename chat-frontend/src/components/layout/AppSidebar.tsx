@@ -186,6 +186,9 @@ function SidebarContent({ open }: { open: boolean }) {
       <div className="px-3 py-3 border-t border-spotify-gray" ref={userMenuRef}>
         <div className="relative">
           <button
+            type="button"
+            aria-expanded={userMenuOpen}
+            aria-label={user ? `Account of ${user.username}` : 'Account'}
             onClick={() => setUserMenuOpen((prev) => !prev)}
             className={`flex items-center gap-2.5 w-full rounded-lg px-2 py-2 transition-colors
               hover:bg-spotify-gray/50 ${open ? '' : 'justify-center'}`}
@@ -255,16 +258,18 @@ export default function AppSidebar() {
         )}
         <aside
           className={`fixed inset-y-0 left-0 z-50 w-72 bg-white flex flex-col
-            border-r border-spotify-gray transition-transform duration-200
-            ${open ? 'translate-x-0' : '-translate-x-full'}`}
+            border-r border-spotify-gray transition-[transform,visibility] duration-200
+            ${open ? 'translate-x-0' : '-translate-x-full invisible'}`}
         >
           <div className="flex items-center justify-between px-4 h-14 border-b border-spotify-gray">
             <span className="font-display text-lg font-bold tracking-wider text-spotify-white">
               OMEN
             </span>
             <button
+              type="button"
+              aria-label="Close the menu"
               onClick={() => setSidebarOpen(false)}
-              className="text-spotify-silver hover:text-spotify-white transition-colors"
+              className="-mr-3 flex h-11 w-11 items-center justify-center rounded-lg text-spotify-silver hover:text-spotify-white transition-colors"
             >
               <X size={18} />
             </button>
@@ -287,7 +292,9 @@ export default function AppSidebar() {
           </span>
         )}
         <button
+          type="button"
           onClick={toggle}
+          aria-label={open ? 'Collapse the sidebar' : 'Expand the sidebar'}
           className="ml-auto p-1.5 rounded-lg text-spotify-lightgray hover:text-spotify-white
             hover:bg-spotify-gray/50 transition-colors"
         >
@@ -303,8 +310,10 @@ export function MobileSidebarToggle() {
   const setSidebarOpen = useUIStore((s) => s.setSidebarOpen);
   return (
     <button
+      type="button"
+      aria-label="Open the menu"
       onClick={() => setSidebarOpen(true)}
-      className="p-1.5 rounded-lg text-spotify-silver hover:text-spotify-white hover:bg-spotify-gray/50 transition-colors"
+      className="-my-1 flex h-11 w-11 items-center justify-center rounded-lg text-spotify-silver hover:text-spotify-white hover:bg-spotify-gray/50 transition-colors"
     >
       <Menu size={18} />
     </button>
