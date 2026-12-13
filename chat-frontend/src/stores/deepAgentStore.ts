@@ -62,6 +62,14 @@ export interface WaitingStep {
   threadId: string;
 }
 
+/** What the saved conversation says about its last run. */
+interface StoredState {
+  status: PlanStatus;
+  askedAt?: number;
+  /** It has an end that does not say of which run it is. */
+  hasEnd?: boolean;
+}
+
 interface DeepAgentState {
   messages: DeepAgentChatMessage[];
   currentPlan: DeepAgentPlan | null;
@@ -91,7 +99,7 @@ interface DeepAgentState {
   clear: () => void;
   loadConversation: (id: string) => Promise<void>;
   /** Shows how this run goes on, or how it ended. `stored` is what its conversation says. */
-  reconnectRun: (runId: string, stored?: { status: PlanStatus; askedAt?: number }) => Promise<void>;
+  reconnectRun: (runId: string, stored?: StoredState) => Promise<void>;
 }
 
 let _idCounter = 0;
@@ -379,12 +387,18 @@ export const useDeepAgentStore = create<DeepAgentState>((set, get) => ({
 
       const lastPlan = [...visible].reverse().find((m) => m.messageType === 'plan');
       const lastUserMsg = [...visible].reverse().find((m) => m.role === 'user');
-      // A run that has an end after it is over, whatever its conversation says.
-      const lastMark = [...hydrated].reverse().find((m) => m.metadata?.type === 'run_id' || m.messageType === 'execution_done');
-      const isOver = lastMark?.messageType === 'execution_done';
+      // An older plan can end after a newer one has begun: its end says nothing about the newer one.
+      const lastRunAt = hydrated.map((m) => m.metadata?.type === 'run_id').lastIndexOf(true);
+      const ends = hydrated.filter((m) => m.messageType === 'execution_done');
+      const namedEnd = activeRunId && ends.find((m) => m.metadata?.run_id === activeRunId);
+      const laterEnd = [...hydrated.slice(lastRunAt + 1)].reverse().find((m) => m.messageType === 'execution_done');
+      const isOfOlderRun = !!activeRunId && !namedEnd && !!laterEnd?.metadata?.run_id;
+      const end = namedEnd || (isOfOlderRun ? undefined : laterEnd);
+      const isOver = !!end && (!activeRunId || !!namedEnd);
       let status: PlanStatus = 'idle';
       // The server stores a plan that the person stopped as a failed one, too.
-      if (isOver) status = lastMark.metadata?.error ? 'error' : lastMark.role === 'system' ? 'stopped' : 'done';
+      if (end) status = end.metadata?.error ? 'error' : end.role === 'system' ? 'stopped' : 'done';
+      else if (isOfOlderRun) status = 'unknown';
       else if (conv.status === 'completed') status = 'done';
       else if (conv.status === 'failed') status = 'error';
       else if (conv.status === 'executing') status = 'unknown';
@@ -400,7 +414,7 @@ export const useDeepAgentStore = create<DeepAgentState>((set, get) => ({
         runId: runToAskFor,
       });
 
-      if (runToAskFor) await get().reconnectRun(runToAskFor, { status, askedAt });
+      if (runToAskFor) await get().reconnectRun(runToAskFor, { status, askedAt, hasEnd: !!end });
     } catch (err) {
       if (isHere()) set({ error: 'Failed to load conversation', planStatus: 'error' });
     }
@@ -418,13 +432,13 @@ export const useDeepAgentStore = create<DeepAgentState>((set, get) => ({
     const ended = ENDS[status?.status ?? ''];
     if (ended || last?.type === 'execution_paused') {
       set({ running: false, runId: ended ? null : runId, ...(ended ? { planStatus: ended } : {}) });
-      if (last) _handleExecuteEvent(last);
+      if (last && !(ended && stored.hasEnd)) _handleExecuteEvent(last);
     } else if (status?.status === 'running' || (status?.status === 'pending' && isStillQueued(stored.askedAt))) {
       set({ planStatus: 'executing', running: true, runId, streamingContent: '', waiting: waitingStep(last) });
       _subscribe(runId, status.last_event_id);
     } else {
       // Without an answer, what is stored can be older than this run.
-      const planStatus = status ? stored.status : 'unknown';
+      const planStatus = status || stored.hasEnd ? stored.status : 'unknown';
       set({ planStatus, running: false, runId: planStatus === 'unknown' ? runId : null });
     }
   },
@@ -718,6 +732,7 @@ function _handleExecuteEvent(event: DeepAgentSSEEvent): void {
         error: toStr(event.content || event.message) || 'Execution failed',
         planStatus: 'error',
         running: false,
+        runId: null,
       });
       break;
   }

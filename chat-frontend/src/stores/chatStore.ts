@@ -27,6 +27,7 @@ import { sameSession } from './session';
 import { isStillQueued } from '../api/waitForReviewer';
 import { isRefused } from '../utils/failedRequest';
 import { ANSWERED_LONG_AGO, LEFT_QUESTION } from '../utils/runQuestions';
+import { whyPlanStays } from '../utils/whyPlanStays';
 
 const PENDING_ROUTE_MATCH_STORAGE_KEY = 'chat-pending-route-match';
 
@@ -104,7 +105,7 @@ export interface ChatStore {
   loadingHistory: boolean;
   hasMore: Record<string, boolean>;
   /** A sentence about a conversation that is not part of it, for example why an answer was refused. */
-  notice: { conversationId: string; text: string; failed: boolean } | null;
+  notice: { conversationId: string; text: string; failed: boolean; planId?: string } | null;
   /** What was sent and not taken by the server: it goes back into the message box. */
   returned: { conversationId: string; text: string; attachments: Attachment[] } | null;
   /** The conversations whose run was asked to stop and has not said how it ended. */
@@ -757,6 +758,16 @@ export const useChatStore = create<ChatStore>((set, get) => {
       const turn: Turn = { convId, query: request, recordId: messageRecordId, attachments: preUploaded };
       void save(turn, { response: content, message_type: type });
     };
+    /** The message goes back into the box, with the reason. */
+    const giveBack = (reason: string, planId: string) => {
+      patch(convId, (c) => ({ messages: c.messages.filter((m) => m.id !== userMsg.id) }));
+      if (messageRecordId) void save({ convId, recordId: messageRecordId, attachments: preUploaded }, { message_type: 'withdrawn' });
+      endRun(convId);
+      set({
+        returned: { conversationId: convId, text: request, attachments: preUploaded ?? [] },
+        notice: { conversationId: convId, text: reason, failed: true, planId },
+      });
+    };
     const topic = text.trim() || documentContext || 'Chat';
     const uploads = !preUploaded && inputFiles.length > 0 ? inputFiles : undefined;
     nameConversation(convId, topic, selectedWorkflowId ?? undefined, topic.slice(0, 40));
@@ -767,7 +778,6 @@ export const useChatStore = create<ChatStore>((set, get) => {
     }
 
     if (selectedJobPositionId && positionMode === 'free_planning') {
-      endRun(convId);
       try {
         const { getJobPosition } = await import('../api/jobPositions');
         const pos = await getJobPosition(selectedJobPositionId);
@@ -785,8 +795,14 @@ export const useChatStore = create<ChatStore>((set, get) => {
         if (known && known !== plans.conversationId) await plans.loadConversation(known);
         else if (!known) plans.clear();
         if (!isHere()) return;
+        const reason = known && whyPlanStays(useDeepAgentStore.getState());
+        if (reason) {
+          giveBack(`${reason} This was not sent.`, known);
+          return;
+        }
         const planId = await plans.sendMessage(request, agentIds, 'free_planning');
         if (!isHere()) return;
+        endRun(convId);
         if (!planId) throw new Error(useDeepAgentStore.getState().error ?? 'The plan could not be started');
         patch(convId, () => ({ planId }));
         if (get().activeConversationId === convId) _navigate?.(`/deep-agent/${planId}`);

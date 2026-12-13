@@ -23,7 +23,9 @@ const message = (minutesAgo: number, over: Partial<DeepAgentMessage>): DeepAgent
 });
 const plan = (ago: number) => message(ago, { content: JSON.stringify(PLAN), message_type: 'plan' });
 const run = (ago: number, id = 'run-A') => message(ago, { role: 'system', content: id, metadata: { type: 'run_id', run_id: id } });
-const end = (ago: number) => message(ago, { content: 'All 1 steps completed.', message_type: 'execution_done', metadata: { step_count: 1, completed_count: 1 } });
+const end = (ago: number, run_id?: string, over: Partial<DeepAgentMessage> = {}) => message(ago, {
+  content: 'All 1 steps completed.', message_type: 'execution_done', metadata: { step_count: 1, completed_count: 1, run_id }, ...over,
+});
 const status = (value: string, last_event?: api.DeepAgentSSEEvent) =>
   vi.mocked(api.getDeepAgentRunStatus).mockResolvedValue({ run_id: 'run-A', status: value, last_event_id: '7-0', last_event });
 
@@ -100,6 +102,48 @@ describe('a plan after a reload', () => {
     expect(screen.getByText('Agent needs info')).toBeInTheDocument();
     await userEvent.type(screen.getByRole('textbox'), 'Athens{Enter}');
     expect(api.resumeDeepAgentRun).toHaveBeenCalledWith(PLAN, 'A', expect.anything(), 1, 'Athens', 'So far', undefined);
+  });
+});
+
+describe('a newer plan after a reload, when an older one has ended since', () => {
+  const both = (...ends: DeepAgentMessage[]) => [plan(100), run(99, 'run-old'), plan(50), run(49), ...ends];
+
+  it.each([['that names its run', 'run-old'], ['of older data', undefined]])('is followed while it is at work: an end %s', async (_what, id) => {
+    status('running');
+    await openPlan('completed', ...both(end(10, id)));
+    expect(screen.getByText('Executing...')).toBeInTheDocument();
+    expect(vi.mocked(api.subscribeDeepAgentRunEvents).mock.calls.map(([runId]) => runId)).toEqual(['run-A']);
+  });
+
+  it('shows its own end, without asking', async () => {
+    await openPlan('completed', ...both(end(20, 'run-A'), end(10, 'run-old', { role: 'system', content: 'Run was cancelled by user.' })));
+    expect(s().planStatus).toBe('done');
+    expect(api.getDeepAgentRunStatus).not.toHaveBeenCalled();
+  });
+
+  it('shows its own end also when that was saved before its run', async () => {
+    await openPlan('completed', plan(50), end(50, 'run-A'), run(49));
+    expect(s().planStatus).toBe('done');
+    expect(api.getDeepAgentRunStatus).not.toHaveBeenCalled();
+  });
+
+  it('is not done because the older one is, when its own end is not known', async () => {
+    status('pending');
+    await openPlan('completed', ...both(end(10, 'run-old')).map((m) => ({ ...m, created_at: new Date(Date.now() - 200 * MINUTE).toISOString() })));
+    expect(screen.getByText('Not known')).toBeInTheDocument();
+  });
+
+  it('shows an end of older data once, and takes how it ended from the server', async () => {
+    status('done', { type: 'done', summary: 'All 1 steps completed.', step_count: 1, completed_count: 1 });
+    await openPlan('completed', plan(50), run(49), end(10));
+    expect(screen.getAllByText('All 1 steps completed.')).toHaveLength(1);
+    expect(screen.getByText('Complete')).toBeInTheDocument();
+  });
+
+  it('uses an end of older data when the server does not answer', async () => {
+    vi.mocked(api.getDeepAgentRunStatus).mockRejectedValue(new Error('Network Error'));
+    await openPlan('executing', plan(50), run(49), end(10));
+    expect(screen.getByText('Complete')).toBeInTheDocument();
   });
 });
 

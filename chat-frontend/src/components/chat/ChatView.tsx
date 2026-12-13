@@ -1,4 +1,5 @@
 import { useRef } from 'react';
+import { Link } from 'react-router-dom';
 import { Loader2, MessageSquare } from 'lucide-react';
 import MessageList from './MessageList';
 import ChatInput from './ChatInput';
@@ -92,6 +93,17 @@ export default function ChatView() {
           className={`shrink-0 px-5 pt-3 text-sm break-words ${notice.failed ? 'text-spotify-red' : 'text-spotify-silver'}`}
         >
           {notice.text}
+          {notice.planId && (
+            <>
+              {' '}
+              <Link
+                to={`/deep-agent/${notice.planId}`}
+                className="font-medium text-spotify-green underline rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green"
+              >
+                Open the plan
+              </Link>
+            </>
+          )}
         </p>
       )}
 
