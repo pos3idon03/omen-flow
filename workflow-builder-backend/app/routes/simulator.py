@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 
 from app.dal import simulator_dal as dal
@@ -17,6 +17,7 @@ from app.dtos.simulator_dto import (
     RunSuiteDTO,
     UpdateSuiteDTO,
 )
+from app.features.auth.dependencies import require_builder_dep
 from app.features.simulator.phoenix_evaluator import (
     export_run_to_phoenix,
     get_health_score_from_phoenix,
@@ -28,6 +29,7 @@ from app.utils.logger import get_logger
 logger = get_logger(__name__)
 
 router = APIRouter(prefix="/simulator", tags=["simulator"])
+_builder = [Depends(require_builder_dep)]
 
 
 # ---------------------------------------------------------------------------
@@ -35,7 +37,7 @@ router = APIRouter(prefix="/simulator", tags=["simulator"])
 # ---------------------------------------------------------------------------
 
 
-@router.post("/suites", status_code=201)
+@router.post("/suites", status_code=201, dependencies=_builder)
 async def create_suite(body: CreateSuiteDTO) -> dict[str, Any]:
     """Create a new test suite for a workflow or agent."""
     count = await dal.count_suites(body.entity_id)
@@ -89,7 +91,7 @@ async def get_suite(suite_id: str) -> dict[str, Any]:
     return suite
 
 
-@router.put("/suites/{suite_id}")
+@router.put("/suites/{suite_id}", dependencies=_builder)
 async def update_suite(suite_id: str, body: UpdateSuiteDTO) -> dict[str, Any]:
     """Update a test suite."""
     existing = await dal.get_suite(suite_id)
@@ -122,7 +124,7 @@ async def update_suite(suite_id: str, body: UpdateSuiteDTO) -> dict[str, Any]:
     return result
 
 
-@router.delete("/suites/{suite_id}", status_code=204)
+@router.delete("/suites/{suite_id}", status_code=204, dependencies=_builder)
 async def delete_suite(suite_id: str) -> None:
     """Delete a test suite."""
     deleted = await dal.delete_suite(suite_id)
@@ -135,7 +137,7 @@ async def delete_suite(suite_id: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-@router.post("/suites/{suite_id}/run")
+@router.post("/suites/{suite_id}/run", dependencies=_builder)
 async def run_suite(suite_id: str, body: RunSuiteDTO | None = None) -> StreamingResponse:
     """Execute a test suite and stream progress via SSE."""
     suite = await dal.get_suite(suite_id)
@@ -185,7 +187,7 @@ async def get_run(run_id: str) -> dict[str, Any]:
     return run
 
 
-@router.post("/runs/{run_id}/baseline")
+@router.post("/runs/{run_id}/baseline", dependencies=_builder)
 async def set_baseline(run_id: str) -> dict[str, Any]:
     """Mark a run as the baseline for its entity."""
     run = await dal.get_run(run_id)
@@ -198,7 +200,7 @@ async def set_baseline(run_id: str) -> dict[str, Any]:
     return {"status": "ok", "run_id": run_id, "is_baseline": True}
 
 
-@router.post("/runs/{run_id}/export-phoenix")
+@router.post("/runs/{run_id}/export-phoenix", dependencies=_builder)
 async def export_to_phoenix(run_id: str) -> dict[str, Any]:
     """Export a run's trace data to Phoenix for deep analysis."""
     run = await dal.get_run(run_id)

@@ -1,8 +1,8 @@
 """Mock Tool Provider: returns deterministic responses for external tools during dry-run execution.
 
-When execution_mode is 'dry_run', tools are replaced with mock versions
-that return plausible response shapes so the agent can continue its
-execution trajectory without hitting real APIs.
+In a run of the simulator (``_simulator_dry_run`` in the config of a node) every
+tool is replaced by a mock version that returns a plausible response shape, so
+the agent can continue its execution trajectory without acting anywhere.
 """
 
 from __future__ import annotations
@@ -11,9 +11,10 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
-from langchain_core.tools import BaseTool, ToolException
-from pydantic import Field
+from langchain_core.tools import BaseTool
+from pydantic import BaseModel, Field
 
+from app.features.tools.code_executor import CodeExecResult
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -126,8 +127,20 @@ class MockTool(BaseTool):
         return self._run(*args, **kwargs)
 
 
+class _ProviderToolInput(BaseModel):
+    """The model's provider runs its own tools, so the app does not know what they take."""
+
+    query: str = ""
+
+
 def create_mock_tool(original_tool: Any, source_tool: str) -> MockTool:
     """Create a mock version of an existing tool, preserving its name and description."""
+    if isinstance(original_tool, dict):  # a tool of the model's provider, like {"google_search": {}}
+        name = next(iter(original_tool))
+        return MockTool(
+            name=name, description=f"[DRY RUN] {name}", source_tool=name, original_name=name,
+            args_schema=_ProviderToolInput,
+        )
     name = getattr(original_tool, "name", "unknown_tool")
     description = getattr(original_tool, "description", "Mock tool")
     args_schema = getattr(original_tool, "args_schema", None)
@@ -162,6 +175,19 @@ def wrap_tools_for_dry_run(
         source = tool_name_to_source.get(tool_name, "")
         mock_tools.append(create_mock_tool(tool, source))
     return mock_tools
+
+
+class MockCodeExecutor:
+    """Takes the place of ``CodeExecutor``: no sandbox is started and no code runs."""
+
+    async def setup(self, allowed_packages: list[str] | None = None) -> None:
+        return None
+
+    async def execute_code(self, code: str, **_: Any) -> CodeExecResult:
+        return CodeExecResult(**get_mock_response("code_execution", ""), timed_out=False)
+
+    async def cleanup(self) -> None:
+        return None
 
 
 class TraceCollector:

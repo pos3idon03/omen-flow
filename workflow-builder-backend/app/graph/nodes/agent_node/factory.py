@@ -22,6 +22,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langgraph.errors import GraphBubbleUp
 
 from app.features.observability import activity_manager
+from app.features.simulator.mock_tool_provider import wrap_tools_for_dry_run
 from app.features.tools.tool_manager import (
     get_library_tool_names,
     LIBRARY_TOOL_KEYS,
@@ -128,7 +129,8 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
     max_plan_steps = plan_config.get("max_plan_steps", 10)
     crew_config = config.get("crew_config") or {}
     debate_config = config.get("debate_config") or {}
-    code_exec_config = config.get("code_exec_config") or {}
+    dry_run = bool(config.get("_simulator_dry_run"))
+    code_exec_config = (config.get("code_exec_config") or {}) | {"_simulator_dry_run": dry_run}
     skill_approval_configs: dict[str, dict[str, Any]] = config.get("skill_approval_configs", {})
     strategy: str | None = config.get("strategy")
     if not strategy and execution_mode == "solo":
@@ -229,7 +231,15 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
         )
     )
 
-    if config.get("_simulator_dry_run", False):
+    def usable(tools: list[Any], source: str = "") -> list[Any]:
+        """These tools, or in a run of the simulator their mocks. No tool may reach the model another way."""
+        if not dry_run:
+            return tools
+        sources = {name: m.get("source_tool", "") for m in tool_metadata for name in m.get("tool_names", [])}
+        return wrap_tools_for_dry_run(tools, {getattr(t, "name", ""): source for t in tools} if source else sources)
+
+    all_tools = usable(all_tools)
+    if dry_run:
         failed_tool_sources = []
 
     guard_configs = build_guard_lookup(skill_approval_configs, tool_name_to_skill_id, tool_metadata)
@@ -650,7 +660,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                 create_knowledge_store_query_tool,
                 KNOWLEDGE_STORE_QUERY_INSTRUCTIONS,
             )
-            ks_tool = create_knowledge_store_query_tool(rag_runtime)
+            [ks_tool] = usable([create_knowledge_store_query_tool(rag_runtime)])
             run_tool_map[ks_tool.name] = ks_tool
             all_run_tools = list(run_tool_map.values())
             run_llm_with_tools, run_llm_followup, _, _ = _build_tool_bindings(
@@ -677,9 +687,9 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                     WORKFLOW_DOC_QUERY_INSTRUCTIONS,
                 )
                 _di_thread_id = doc_ingestion_data.get("thread_id")
-                wdq_tool = create_workflow_document_query_tool(
+                [wdq_tool] = usable([create_workflow_document_query_tool(
                     _di_store_id, _di_embed_model, thread_id=_di_thread_id,
-                )
+                )])
                 run_tool_map[wdq_tool.name] = wdq_tool
                 all_run_tools = list(run_tool_map.values())
                 run_llm_with_tools, run_llm_followup, _, _ = (
@@ -704,7 +714,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
         if not _doc_ingestion_active:
             document_ids = extract_document_ids(messages)
             if document_ids:
-                doc_tools = create_document_tools(notes_owner(state))
+                doc_tools = usable(create_document_tools(notes_owner(state)))
                 for dt in doc_tools:
                     run_tool_map[dt.name] = dt
                 all_run_tools = list(run_tool_map.values())
@@ -734,7 +744,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                 if not has_markitdown:
                     from app.features.tools.loaders.mcp import load_markitdown_toolkit
                     try:
-                        md_tools = await load_markitdown_toolkit({})
+                        md_tools = usable(await load_markitdown_toolkit({}) or [], "markitdown_toolkit")
                         if md_tools:
                             for mt in md_tools:
                                 run_tool_map[mt.name] = mt
@@ -1182,7 +1192,8 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
             await _publish_status("idle", "waiting for a reviewer")
             raise
         finally:
-            if document_ids and not paused:  # the rest of the run still reads them
+            # While paused, the rest of the run still reads them. A suite of the simulator runs again with them.
+            if document_ids and not paused and not dry_run:
                 if state.get("workflow_id") and not state.get("agent_id"):
                     clear_scratchpad_only(notes_owner(state))  # the run deletes them at its end
                 else:

@@ -30,6 +30,7 @@ from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
+from app.features.simulator.mock_tool_provider import MockCodeExecutor
 from app.features.tools.code_executor import CodeExecutor, CodeExecResult
 from app.features.workflow.agent_text import FAILED
 from app.utils.logger import get_logger
@@ -112,7 +113,7 @@ async def run_code_exec(
         else _CODE_EXEC_SYSTEM_ADDENDUM.lstrip()
     )
 
-    executor = CodeExecutor()
+    executor = MockCodeExecutor() if code_exec_config.get("_simulator_dry_run") else CodeExecutor()
     try:
         await executor.setup(allowed_packages=allowed_packages or None)
     except Exception as exc:
