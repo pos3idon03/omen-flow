@@ -74,6 +74,17 @@ class ResolvedOcrLlm:
     api_base: str = ""
 
 
+def _from_row(row: dict[str, Any]) -> ResolvedOcrLlm:
+    """The model of a saved configuration. Its key belongs to its address."""
+    vendor, name = row.get("vendor_name") or "", row.get("name") or ""
+    return ResolvedOcrLlm(
+        model=f"{vendor}/{name}" if vendor else name,
+        api_key=row.get("api_key") or "",
+        model_type=row.get("type") or "",
+        api_base=row.get("base_url") or "",
+    )
+
+
 async def resolve_llm_for_ocr(
     workflow_id: str | None = None,
     agent_id: str | None = None,
@@ -98,16 +109,9 @@ async def resolve_llm_for_ocr(
 
         ocr_row = await get_system_ocr_llm_config("primary")
         if ocr_row:
-            vendor = ocr_row.get("vendor_name", "")
-            name = ocr_row.get("name", "")
-            model = f"{vendor}/{name}" if vendor else name
-            logger.info("Using system OCR LLM: %s", model)
-            return ResolvedOcrLlm(
-                model=model,
-                api_key=ocr_row.get("api_key", ""),
-                model_type=ocr_row.get("type", ""),
-                api_base=ocr_row.get("api_base", ""),
-            )
+            resolved = _from_row(ocr_row)
+            logger.info("Using system OCR LLM: %s", resolved.model)
+            return resolved
     except Exception as exc:
         logger.warning("Failed to resolve system OCR LLM: %s", exc)
 
@@ -116,15 +120,7 @@ async def resolve_llm_for_ocr(
 
         row = await get_system_llm_config("primary")
         if row:
-            vendor = row.get("vendor_name", "")
-            name = row.get("name", "")
-            model = f"{vendor}/{name}" if vendor else name
-            return ResolvedOcrLlm(
-                model=model,
-                api_key=row.get("api_key", ""),
-                model_type=row.get("type", ""),
-                api_base=row.get("api_base", ""),
-            )
+            return _from_row(row)
     except Exception as exc:
         logger.warning("Failed to resolve system LLM for OCR: %s", exc)
 

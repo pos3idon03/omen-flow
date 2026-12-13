@@ -87,20 +87,25 @@ async def extract_text_with_llm_vision(
     filename: str,
     model: str,
     api_key: str,
+    api_base: str = "",
 ) -> str | None:
     """Extract text from an image using a specific vision-capable LLM.
 
     Unlike ``_ocr_with_llm_fallback`` (which reads model from env vars),
-    this accepts an explicit ``model`` and ``api_key`` so the caller can
-    route to whichever LLM the agent has configured.
+    this accepts an explicit ``model``, ``api_key`` and ``api_base`` so the
+    caller can route to whichever LLM the agent has configured.
     """
     try:
         import litellm
 
+        from app.features.workflow.llm_provider import check_model_address
+
+        check_model_address(model.split("/", 1)[0], api_base)
         data_uri = _encode_image_data_uri(file_bytes, filename)
         response = await litellm.acompletion(
             model=model,
             api_key=api_key or None,
+            api_base=api_base if "://" in api_base else None,  # for Vertex AI it can be a location
             messages=[
                 {
                     "role": "user",
@@ -157,7 +162,11 @@ async def extract_text_with_ocr_api(
 
     from app.features.workflow.llm_provider import check_model_address
 
-    base_url = (api_base or "https://api.mistral.ai").rstrip("/")
+    vendor = model.split("/", 1)[0]
+    if not api_base and vendor != "mistral":
+        logger.warning("The OCR model %s has no address, so it is not asked", model)
+        return None  # the address below is Mistral's, and the key is not
+    base_url = (api_base or "https://api.mistral.ai").rstrip("/").removesuffix("/v1")
     model_name = model.split("/", 1)[-1] if "/" in model else model
     url = f"{base_url}/v1/ocr"
 
@@ -176,7 +185,7 @@ async def extract_text_with_ocr_api(
     }
 
     try:
-        check_model_address(model.split("/", 1)[0], api_base)
+        check_model_address(vendor, api_base)
         async with httpx.AsyncClient(timeout=120) as client:
             resp = await client.post(url, json=payload, headers=headers)
             resp.raise_for_status()

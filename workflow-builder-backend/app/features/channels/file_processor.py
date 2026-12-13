@@ -200,7 +200,7 @@ async def _extract_single_image(
         )
 
     from app.features.channels.ocr_extractor import extract_text_with_llm_vision
-    return await extract_text_with_llm_vision(file_bytes, filename, model, api_key)
+    return await extract_text_with_llm_vision(file_bytes, filename, model, api_key, api_base=api_base)
 
 
 async def _process_pdf_llm_ocr(
