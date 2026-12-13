@@ -62,6 +62,7 @@ from app.utils.errors import (
 from app.utils.image_upload import extract_and_upload_images
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
+from app.utils.run_thread import FILES_OF, as_run
 
 logger = get_logger(__name__)
 
@@ -150,6 +151,13 @@ def _build_agent_run_config(thread_id: str, max_iterations: int) -> dict[str, An
     }
 
 
+async def _use_files_of_plan(run_config: dict[str, Any], thread_id: str, query: Any) -> None:
+    """Let an agent that began as a step of a plan work with the files of that plan, also when it goes on later."""
+    state = query if isinstance(query, dict) and FILES_OF in query else await pause_gate.state_of(thread_id)
+    if files_of := state.get(FILES_OF):
+        run_config["configurable"][FILES_OF] = files_of
+
+
 # ---------------------------------------------------------------------------
 # Message helpers
 # ---------------------------------------------------------------------------
@@ -195,6 +203,7 @@ def _build_initial_state(
         "next_nodes": [],
         "agent_id": agent_id,
         "waits_for": waits_for,
+        **({FILES_OF: f"{ownership.PLAN_THREAD}{waits_for['conversation_id']}"} if waits_for else {}),
         "requester_user_id": requester_user_id or "",
         "memory_context": memory_context,
         "soul_summary": soul_summary,
@@ -369,7 +378,7 @@ async def _agent_events(
 
     authoritative_output = last_text_only_output or last_llm_output
     if authoritative_output:
-        authoritative_output = await extract_and_upload_images(authoritative_output)
+        authoritative_output = await as_run(run_config, extract_and_upload_images(authoritative_output))
 
     final_text = ""
 
@@ -720,6 +729,7 @@ async def _run_agent_stream(
 
     await _save_message(agent_id, thread_id, "user", message, attachments=[a for a in (attachments or [])])
 
+    await _use_files_of_plan(run_config, thread_id, query)
     stream = _stream_graph_events(
         compiled,
         query,
@@ -811,6 +821,7 @@ async def _resume_agent_stream(
 
     answer = await pause_gate.app_resume(compiled, run_config, human_input, app, requester_user_id)
     await run_origin.hand_over_to_app(thread_id)
+    await _use_files_of_plan(run_config, thread_id, answer.query)
     if answer.note:
         yield _sse_event({"type": "chunk", "content": answer.note})
 
@@ -913,6 +924,7 @@ async def _resume_agent_to_stream(
 
     run_config = _build_agent_run_config(thread_id, config.get("max_iterations", 10))
     answer = await pause_gate.approval_answer(compiled, run_config, interrupt_id, human_input)
+    await _use_files_of_plan(run_config, thread_id, answer.query)
     await mark_begun(run_id, thread_id)
     await approval_resume.begin(approval_id, thread_id)
     held = thread_lock.current(thread_id)

@@ -97,7 +97,15 @@ async def test_a_file_stays_until_it_is_in_the_storage(give, stored, tmp_path, m
             await give("report.pdf")
         assert file.exists()
     assert await give("report.pdf") == "[report.pdf](https://storage.example/1)"
-    assert list(stored.values()) == [b"report"] and not file.exists()
+    assert list(stored.values()) == [b"report"]
+
+
+async def test_a_link_leaves_the_file_where_it_is(give, stored, tmp_path):
+    """The next step or message may go on with it."""
+    (tmp_path / "shared" / names.own_name("report.pdf")).write_bytes(b"report")
+    for _ in range(2):
+        assert (await give("report.pdf")).startswith("[report.pdf](")
+    assert list(stored.values()) == [b"report"] * 2
 
 
 @pytest.mark.parametrize("body", [

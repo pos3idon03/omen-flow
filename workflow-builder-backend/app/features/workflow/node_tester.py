@@ -21,6 +21,7 @@ from app.utils.errors import NodeNotFoundError, WorkflowBuilderError, text_for_p
 from app.utils.image_upload import extract_and_upload_images
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
+from app.utils.run_thread import as_run
 
 logger = get_logger(__name__)
 
@@ -160,7 +161,7 @@ async def run_agent_node_test_stream(
                         yield _sse_event({"type": "tool_result", "name": tool_name})
 
         if last_llm_output:
-            last_llm_output = await extract_and_upload_images(last_llm_output)
+            last_llm_output = await as_run(run_config, extract_and_upload_images(last_llm_output))
 
         final_text = ""
         if last_llm_output and getattr(last_llm_output, "content", None):

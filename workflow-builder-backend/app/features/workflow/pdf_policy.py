@@ -28,16 +28,6 @@ def resolve_pdf_ocr_mode_from_manifest(manifest: dict[str, Any]) -> str:
     return _DEFAULT_PDF_OCR_MODE
 
 
-async def resolve_pdf_ocr_mode_for_workflow(workflow_id: str) -> str:
-    """Resolve PDF OCR mode for a workflow ID using its manifest."""
-    from app.features.workflow.workflow_manager import get_manifest
-
-    manifest = await get_manifest(workflow_id)
-    mode = resolve_pdf_ocr_mode_from_manifest(manifest)
-    logger.info("Resolved PDF OCR mode for workflow %s: %s", workflow_id, mode)
-    return mode
-
-
 def _extract_llm_inner(llm_cfg: dict[str, Any] | None) -> dict[str, str] | None:
     """Extract ``{vendor_name, name}`` from an inline ``llm_config`` dict.
 

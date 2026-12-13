@@ -97,8 +97,8 @@ async def _wait_for_file(path: str, safe_name: str) -> None:
 async def _upload_and_get_link(filename: str, category: str) -> str:
     """Read a file of this run from the shared volume, upload to Supabase, return a markdown link.
 
-    It is gone from the volume then, except for the run's copy of an upload, which the
-    agent may go on changing. The upload itself is never touched.
+    The file stays: the next step or message may go on with it. ``shared_files.cleanup``
+    deletes it when nobody has changed it for a while.
     """
     safe_name = sanitize_for_mcp(filename)
     category = _resolve_category(safe_name, category)
@@ -109,7 +109,6 @@ async def _upload_and_get_link(filename: str, category: str) -> str:
     with open(path, "rb") as f:
         file_bytes = f.read()
 
-    keep = names.is_upload(safe_name)
     safe_name = names.shown_name(safe_name)
     content_type = _resolve_mime(safe_name)
     folder = f"agent-outputs/{category}"
@@ -123,13 +122,6 @@ async def _upload_and_get_link(filename: str, category: str) -> str:
 
     logger.info("Uploaded agent output '%s' → %s", safe_name, folder)
 
-    if keep:
-        return f"[{safe_name}]({signed_url})"
-    try:
-        os.unlink(path)
-        logger.info("Cleaned up shared-volume file '%s'", path)
-    except OSError as exc:
-        logger.warning("Failed to clean up shared-volume file '%s': %s", path, exc)
 
     return f"[{safe_name}]({signed_url})"
 

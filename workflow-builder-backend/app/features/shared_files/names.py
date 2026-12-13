@@ -5,7 +5,8 @@ exchange files through one flat folder, by name. So that two people never meet t
 
 - What a person uploads is written once, as ``<random>_<name>``, and never changed.
   The model is told this name.
-- What a run makes or changes is called ``<tag of its conversation>_<name>``. The tools
+- What a run makes or changes is called ``<tag of its conversation>_<name>``, and for a
+  step of a plan, which has a thread of its own, that of the plan's conversation. The tools
   add the tag to every name they are given and take it out of what they answer, so
   neither the model nor a reviewer sees it. An upload or a template that a run opens is
   copied to such a name first: what one conversation does to it, no other one sees.
@@ -24,7 +25,7 @@ from urllib.parse import quote, unquote, urlsplit
 from langchain_core.tools import ToolException
 
 from app.utils.config import get_shared_files_dir
-from app.utils.run_thread import current_thread
+from app.utils.run_thread import thread_of_files
 from app.utils.safe_filename import sanitize_filename, sanitize_for_mcp
 
 _RANDOM = re.compile(r"[0-9a-f]{32}(?=[_.])")
@@ -98,7 +99,7 @@ def _write(name: str, data: bytes, *, again: bool) -> None:
 
 
 def _tag() -> str:
-    return f"r{hashlib.sha256(current_thread().encode()).hexdigest()[:24]}"
+    return f"r{hashlib.sha256(thread_of_files().encode()).hexdigest()[:24]}"
 
 
 def _with_tag(name: str) -> str:
@@ -123,10 +124,6 @@ def own_name(name: str) -> str:
 
 def own_path(name: str) -> str:
     return _path(own_name(name))
-
-
-def is_upload(name: str) -> bool:
-    return bool(_RANDOM.match(name))
 
 
 def without_tag(value: Any) -> Any:

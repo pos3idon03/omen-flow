@@ -371,11 +371,6 @@ async def _upload_shared_file_to_storage(
             "Rehosted shared-volume file '%s' (%s, %d bytes) → %s",
             filename, content_type, len(file_bytes), result.get("path", ""),
         )
-        try:
-            os.unlink(filepath)
-            logger.info("Cleaned up shared-volume file '%s'", filepath)
-        except OSError as exc:
-            logger.warning("Failed to clean up shared-volume file '%s': %s", filepath, exc)
 
     return signed_url or None
 

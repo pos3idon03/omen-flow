@@ -22,7 +22,7 @@ import httpx
 
 from app.dal.database import db_manager
 from app.utils.logger import get_logger
-from app.utils.run_thread import current_thread, path_part
+from app.utils.run_thread import path_part, thread_of_files
 from app.utils.safe_filename import sanitize_for_mcp
 
 logger = get_logger(__name__)
@@ -225,7 +225,7 @@ def _build_storage_path(original_name: str, folder: str = "") -> str:
     name = re.sub(r"[^A-Za-z0-9._-]", "_", (_ascii(stem).strip("_.-") or "file") + _ascii(ext))
     first, _, rest = folder.partition("/")
     if first == MADE_BY_RUNS:
-        folder = "/".join(part for part in (first, path_part(current_thread()), rest) if part)
+        folder = "/".join(part for part in (first, path_part(thread_of_files()), rest) if part)
     unique_name = f"{uuid.uuid4().hex}_{name}"
     return f"{folder}/{unique_name}" if folder else unique_name
 

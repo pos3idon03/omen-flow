@@ -167,6 +167,7 @@ class WorkflowState(TypedDict):
     workflow_id: NotRequired[str]
     agent_id: NotRequired[str]  # set instead when a standalone agent runs in its own chat
     waits_for: NotRequired[dict[str, Any] | None]  # the plan step that this agent runs for, see waiting_steps
+    files_of: NotRequired[str]  # the thread whose files this agent works with, when it began as a step of a plan
     workflow_name: NotRequired[str]
     channel_id: NotRequired[str]
     channel_type: NotRequired[str]

@@ -1,9 +1,8 @@
 """Periodic cleanup of stale files on the shared-files Docker volume.
 
 The shared volume is used for temporary file exchange between the backend,
-MCP servers, and helper containers.  Files that have been uploaded to
-persistent storage (Supabase) are deleted inline, but this sweeper acts as
-a safety net for anything that slips through.
+MCP servers, and helper containers.  What has a link is in the storage too,
+but it stays here for the next step or message, until this sweeper takes it.
 
 A run that waits for a reviewer needs its files when it goes on, maybe days
 later. Nothing says which run made a file, so while any run waits all of them

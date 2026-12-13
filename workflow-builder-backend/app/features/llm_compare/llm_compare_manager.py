@@ -8,13 +8,11 @@ loop.
 
 from __future__ import annotations
 
-import asyncio
 import json
 import uuid
 from typing import Any, AsyncIterator
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
-from langchain_core.runnables.config import set_config_context
 
 from app.dal import llm_dal, prompt_dal
 from app.features.workflow.human_message import image_block
@@ -23,6 +21,7 @@ from app.models.prompt import Prompt
 from app.utils.errors import LLMConfigNotFoundError
 from app.utils.llm_compat.shared import has_tool_calls as _has_tool_calls
 from app.utils.logger import get_logger
+from app.utils.run_thread import as_run
 
 logger = get_logger(__name__)
 
@@ -158,10 +157,9 @@ async def _execute_tool_calls_simple(
     from app.graph.nodes.agent_node.tool_execution import execute_tool_calls
 
     # There is no graph here, and the tools ask the config whose files they may use.
-    with set_config_context({"configurable": {"thread_id": thread_id}}) as context:
-        return await asyncio.create_task(
-            execute_tool_calls(tool_calls, tool_map, "llm_compare"), context=context,
-        )
+    return await as_run(
+        {"configurable": {"thread_id": thread_id}}, execute_tool_calls(tool_calls, tool_map, "llm_compare"),
+    )
 
 
 # ---------------------------------------------------------------------------
