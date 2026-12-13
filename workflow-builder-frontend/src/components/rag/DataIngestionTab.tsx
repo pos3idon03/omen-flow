@@ -68,19 +68,18 @@ export default function DataIngestionTab({ store, onRefresh }: Props) {
         <div>
           <h3 className="text-lg font-semibold text-spotify-white mb-2">Upload Documents</h3>
           <p className="text-sm text-spotify-silver mb-4">
-            Drag and drop PDFs, Markdown files, or CSVs to build your knowledge graph.
+            Choose or drop PDFs, Markdown files, or CSVs to build your knowledge graph.
           </p>
 
-          <div
+          <label
             onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
             onDragLeave={() => setDragOver(false)}
             onDrop={handleDrop}
-            className={`border-2 border-dashed rounded-xl p-10 text-center transition-colors cursor-pointer ${
+            className={`relative block border-2 border-dashed rounded-xl p-10 text-center transition-colors cursor-pointer ${
               dragOver
                 ? 'border-spotify-green bg-spotify-green/5'
                 : 'border-spotify-gray hover:border-spotify-line'
-            }`}
-            onClick={() => document.getElementById('rag-file-input')?.click()}
+            } has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-spotify-green`}
           >
             {uploading ? (
               <div className="flex flex-col items-center gap-2">
@@ -98,15 +97,20 @@ export default function DataIngestionTab({ store, onRefresh }: Props) {
                 </p>
               </div>
             )}
+            {/* Not `hidden`: the keyboard and a screen reader use it. */}
             <input
-              id="rag-file-input"
               type="file"
               multiple
               accept=".pdf,.md,.csv,.txt,.xlsx,.xls,.pptx,.ppt,.docx,.doc,.jpeg,.jpg,.png,.gif,.webp"
-              className="hidden"
-              onChange={(e) => handleFiles(e.target.files)}
+              className="sr-only"
+              onChange={async (e) => {
+                const input = e.target;
+                await handleFiles(input.files);
+                input.value = ''; // the same file can be chosen again
+              }}
             />
-          </div>
+          </label>
+          <p role="status" className="sr-only">{uploading ? 'The files are being uploaded.' : ''}</p>
         </div>
       )}
 
