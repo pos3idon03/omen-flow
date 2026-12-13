@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import ConnectedAccounts from '../ConnectedAccounts';
+import { traces } from '../../../__tests__/traces';
 import {
   activateTrigger, deactivateTrigger, deleteTrigger, getTriggerStatus, type UserTriggerStatusItem,
 } from '../../../api/userTriggers';
@@ -54,6 +55,7 @@ describe('ConnectedAccounts', () => {
   });
 
   it('connects Slack with a bot token and a signing secret, and shows both addresses', async () => {
+    const left = traces();
     vi.mocked(activateTrigger).mockResolvedValue({ ...SLACK, channel_id: 'c1' });
     const { user } = await show();
     await user.click(slack().getByRole('button', { name: 'Connect' }));
@@ -73,7 +75,7 @@ describe('ConnectedAccounts', () => {
     expect(slack().getByRole('button', { name: 'Copy Event Subscriptions URL' })).toBeInTheDocument();
     expect(slack().getByRole('button', { name: 'Copy Interactivity URL' })).toBeInTheDocument();
     expect(document.body.innerHTML).not.toMatch(/xoxb-1|s3cret/);
-    expect(JSON.stringify(localStorage)).not.toMatch(/xoxb-1|s3cret/);
+    expect(left()).not.toMatch(/xoxb-1|s3cret/);
   });
 
   it('still shows the addresses after a reload, also while the bot is off', async () => {

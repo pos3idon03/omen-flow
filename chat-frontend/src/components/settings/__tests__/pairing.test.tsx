@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import ConnectedAccounts from '../ConnectedAccounts';
 import { getTriggerStatus, makePairingCode, type UserTriggerStatusItem } from '../../../api/userTriggers';
 import { useBotStore } from '../../../stores/botStore';
+import { traces } from '../../../__tests__/traces';
 
 vi.mock('../../../api/userTriggers', () => ({
   getTriggerStatus: vi.fn(), activateTrigger: vi.fn(), deactivateTrigger: vi.fn(), deleteTrigger: vi.fn(), makePairingCode: vi.fn(),
@@ -38,6 +39,7 @@ beforeEach(() => {
   sessionStorage.clear();
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
   delete (document as { visibilityState?: string }).visibilityState;
 });
@@ -63,10 +65,14 @@ describe('a personal bot that does not know its owner', () => {
     expect(screen.queryByRole('link')).not.toBeInTheDocument();
   });
 
-  it('keeps the code out of the address and the storage', async () => {
+  it('keeps the code out of the address, the storage and the log, also when a new one is refused', async () => {
+    const left = traces();
     answer(BOT);
     await show();
-    expect(window.location.href + JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage })).not.toContain('c0de');
+    vi.mocked(makePairingCode).mockRejectedValue(new Error('Not now.'));
+    await click('Get a new code');
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+    expect(left()).not.toContain('c0de');
     expect(JSON.stringify(useBotStore.getState())).not.toContain('c0de');
   });
 

@@ -19,6 +19,7 @@ __tests__/expiredSignIn.test.ts
 __tests__/formatApiErrorMessage.test.ts
 __tests__/sanitizeRedirect.test.ts
 __tests__/sse.test.ts
+__tests__/traces.ts
 __tests__/waitForReviewer.test.ts
 api/export.ts
 api/sse.ts
