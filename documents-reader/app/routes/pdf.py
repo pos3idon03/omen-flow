@@ -13,6 +13,7 @@ from app.dtos.pdf_dto import (
 )
 from app.features.pdf_store import (
     DocumentNotSavedError,
+    DocumentTooBigError,
     delete_document,
     get_metadata,
     get_pages,
@@ -67,6 +68,8 @@ async def upload_document(
         doc = store_document(file_bytes, filename, method=method)
     except DocumentNotSavedError as exc:
         raise HTTPException(status_code=507, detail=str(exc))
+    except DocumentTooBigError as exc:
+        raise HTTPException(status_code=413, detail=str(exc))
     except Exception as exc:
         raise HTTPException(
             status_code=422,

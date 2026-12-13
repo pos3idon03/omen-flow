@@ -33,6 +33,11 @@ _DOCUMENT_ID = re.compile(r"[0-9a-f]{32}")
 _VALID_PDF_METHODS = {"pymupdf", "paddleocr"}
 
 DOCX_PAGE_CHAR_LIMIT = 3000
+MAX_UNPACKED = 200 * 1024 * 1024  # bytes: a DOCX is a ZIP file, and a small one can hold gigabytes
+
+
+class DocumentTooBigError(RuntimeError):
+    """The document is small, but not what is packed in it."""
 
 
 class DocumentNotSavedError(RuntimeError):
@@ -95,7 +100,13 @@ def _extract_pages_docx(file_bytes: bytes) -> list[str]:
     can read them incrementally.
     """
     import io
+    import zipfile
+
     from docx import Document
+
+    with zipfile.ZipFile(io.BytesIO(file_bytes)) as packed:  # it unpacks no more than the sizes given there
+        if sum(entry.file_size for entry in packed.infolist()) > MAX_UNPACKED:
+            raise DocumentTooBigError("The document is too big when it is unpacked")
 
     doc = Document(io.BytesIO(file_bytes))
 
