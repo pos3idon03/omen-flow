@@ -139,7 +139,7 @@ async def _get_llm_with_fallback():
             llm = init_chat_llm_from_db(cfg, pii_guard_config=_ORCHESTRATOR_PII_GUARD)
             return llm, cfg
         except Exception as exc:
-            logger.warning("LLM init failed at %s priority: %s", priority, exc)
+            logger.warning("LLM init failed at %s priority: %s", priority, type(exc).__name__)
             last_exc = exc
     raise last_exc or RuntimeError("No LLM configured")
 
@@ -309,7 +309,7 @@ async def _detect_step_clarification(
                 "questions": parsed.get("questions", []),
             }
     except (json.JSONDecodeError, Exception) as exc:
-        logger.warning("Clarification detection LLM failed: %s", exc)
+        logger.warning("Clarification detection LLM failed: %s", type(exc).__name__)
         questions = [
             line.strip().lstrip("0123456789.*-) ")
             for line in raw_output.split("\n")
@@ -388,7 +388,7 @@ async def _update_conversation_status(
     except Exception as exc:
         logger.warning(
             "Failed to update deep-agent conversation status to %s: %s",
-            status, exc,
+            status, type(exc).__name__,
         )
 
 
@@ -562,7 +562,7 @@ async def stream_plan(
                 finished_at=datetime.now(UTC),
             )
         except Exception as exc:
-            logger.warning("Failed to log deep-agent plan activity: %s", exc)
+            logger.warning("Failed to log deep-agent plan activity: %s", type(exc).__name__)
 
         await activity_manager.log_event(
             thread_id=thread_id,
@@ -713,7 +713,7 @@ async def _run_step(
         except Exception as exc:
             logger.error(
                 "Deep agent step %d (%s) failed: %s",
-                step_num, agent_name, exc, exc_info=True,
+                step_num, agent_name, type(exc).__name__,
             )
             yield _sse_event({
                 "type": "step_error",
@@ -847,7 +847,7 @@ async def stream_execute(
     try:
         llm, llm_cfg = await _get_llm_with_fallback()
     except Exception as exc:
-        logger.warning("Could not init LLM for step summarization: %s", exc)
+        logger.warning("Could not init LLM for step summarization: %s", type(exc).__name__)
 
     step_summaries: list[str] = []
     accumulated_context = prior_context or (
@@ -931,7 +931,7 @@ async def stream_execute(
                         return
 
     except Exception as exc:
-        logger.error("Deep agent stream_execute failed: %s", exc, exc_info=True)
+        logger.error("Deep agent stream_execute failed: %s", type(exc).__name__)
         yield _sse_event({"type": "error", "content": PLAN_FAILED_MESSAGE})
         await activity_manager.log_event(
             thread_id=thread_id,
@@ -1427,7 +1427,7 @@ async def execute_plan_to_stream(
     try:
         llm, llm_cfg = await _get_llm_with_fallback()
     except Exception as exc:
-        logger.warning("Could not init LLM for step summarization: %s", exc)
+        logger.warning("Could not init LLM for step summarization: %s", type(exc).__name__)
 
     step_summaries: list[str] = []
     accumulated_context = prior_context or (

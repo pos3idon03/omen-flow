@@ -26,7 +26,7 @@ from app.features.workflow.pause_gate import AppAnswer, state_of
 from app.features.workflow.run_event_stream import set_run_owner
 from app.features.workflow.workflow_compiler import compile_workflow
 from app.routes.owned import may_follow, own_run, own_thread, sse_of_run
-from app.routes.refusal import Refusal
+from app.routes.refusal import NOT_QUEUED, Refusal
 from app.utils.errors import ConversationRefusedError, WorkflowBuilderError
 from app.utils.logger import get_logger
 
@@ -241,7 +241,8 @@ async def start_run(
     except ConversationRefusedError as exc:
         raise Refusal(exc)
     except Exception as exc:
-        raise HTTPException(status_code=503, detail=f"Queue unavailable: {exc}")
+        logger.error("Run not queued: %s", type(exc).__name__)
+        raise HTTPException(status_code=503, detail=NOT_QUEUED)
 
     return StartRunResponse(run_id=run_id, thread_id=thread_id, status="queued")
 
@@ -275,7 +276,8 @@ async def resume_run(
     except ConversationRefusedError as exc:
         raise Refusal(exc)
     except Exception as exc:
-        raise HTTPException(status_code=503, detail=f"Queue unavailable: {exc}")
+        logger.error("Run not queued: %s", type(exc).__name__)
+        raise HTTPException(status_code=503, detail=NOT_QUEUED)
 
     return StartRunResponse(run_id=run_id, thread_id=request.thread_id, status="queued")
 

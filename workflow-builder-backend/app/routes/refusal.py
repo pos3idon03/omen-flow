@@ -5,6 +5,8 @@ from fastapi.responses import JSONResponse
 
 from app.utils.errors import WorkflowBuilderError, code_of
 
+NOT_QUEUED = "This cannot be started right now. Please try again in a moment."
+
 
 class Refusal(HTTPException):
     """``exc`` as a response: ``detail`` is for people, and ``code``, when it has one, is for the screens."""

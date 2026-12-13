@@ -33,14 +33,12 @@ from app.features.auth.context import AuthContext
 from app.features.auth.dependencies import get_auth_context
 from app.features.workflow.run_event_stream import set_run_owner
 from app.routes.owned import may_follow, own_plan, own_run, sse_of_run
-from app.routes.refusal import Refusal
+from app.routes.refusal import NOT_QUEUED, Refusal
 from app.utils.errors import ConversationNotFoundError, ConversationRefusedError, text_for_people
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 router = APIRouter()
-
-NOT_QUEUED = "This cannot be started right now. Please try again in a moment."
 
 
 async def _owner_of_plan_to_run(
@@ -175,7 +173,7 @@ async def start_run(
     except ConversationRefusedError as exc:
         raise Refusal(exc)
     except Exception as exc:
-        logger.error("Failed to enqueue deep agent run: %s", exc, exc_info=True)
+        logger.error("Deep agent run not queued: %s", type(exc).__name__)
         raise HTTPException(status_code=503, detail=NOT_QUEUED)
 
     return StartDeepAgentRunResponse(run_id=run_id, status="queued")
@@ -208,7 +206,7 @@ async def resume_run(
     except ConversationRefusedError as exc:
         raise Refusal(exc)
     except Exception as exc:
-        logger.error("Failed to enqueue deep agent resume: %s", exc, exc_info=True)
+        logger.error("Deep agent resume not queued: %s", type(exc).__name__)
         raise HTTPException(status_code=503, detail=NOT_QUEUED)
 
     return StartDeepAgentRunResponse(run_id=run_id, status="queued")

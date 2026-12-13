@@ -476,8 +476,8 @@ async def run_evaluation(
         logger.info("Evaluation complete: eval_id=%s thread=%s", eval_id, thread_id)
         return result
     except Exception as exc:
-        logger.error("Evaluation failed: eval_id=%s error=%s", eval_id, exc)
-        return {"status": "error", "detail": str(exc)}
+        logger.error("Evaluation failed: eval_id=%s error=%s", eval_id, type(exc).__name__)
+        return {"status": "error", "detail": text_for_people(exc)}
 
 
 # An approved resume waits for the thread or the database by trying again. It may
@@ -703,8 +703,8 @@ async def run_memory_extraction(
         logger.info("Memory extraction complete: workflow=%s stored=%d", workflow_id, stored)
         return {"status": "completed", "memories_stored": stored}
     except Exception as exc:
-        logger.error("Memory extraction failed: workflow=%s error=%s", workflow_id, exc)
-        return {"status": "error", "detail": str(exc)}
+        logger.error("Memory extraction failed: workflow=%s error=%s", workflow_id, type(exc).__name__)
+        return {"status": "error", "detail": text_for_people(exc)}
 
 
 async def run_playground_memory_extraction(
@@ -748,9 +748,9 @@ async def run_playground_memory_extraction(
     except Exception as exc:
         logger.error(
             "Playground memory extraction failed: tool=%s error=%s",
-            tool_id, exc,
+            tool_id, type(exc).__name__,
         )
-        return {"status": "error", "detail": str(exc)}
+        return {"status": "error", "detail": text_for_people(exc)}
 
 
 async def run_memory_consolidation(
@@ -768,8 +768,8 @@ async def run_memory_consolidation(
         logger.info("Memory consolidation complete: workflow=%s result=%s", workflow_id, result)
         return result
     except Exception as exc:
-        logger.error("Memory consolidation failed: workflow=%s error=%s", workflow_id, exc)
-        return {"status": "error", "detail": str(exc)}
+        logger.error("Memory consolidation failed: workflow=%s error=%s", workflow_id, type(exc).__name__)
+        return {"status": "error", "detail": text_for_people(exc)}
 
 
 async def run_tool_memory_consolidation(
@@ -787,8 +787,8 @@ async def run_tool_memory_consolidation(
         logger.info("Tool memory consolidation complete: tool=%s result=%s", tool_id, result)
         return result
     except Exception as exc:
-        logger.error("Tool memory consolidation failed: tool=%s error=%s", tool_id, exc)
-        return {"status": "error", "detail": str(exc)}
+        logger.error("Tool memory consolidation failed: tool=%s error=%s", tool_id, type(exc).__name__)
+        return {"status": "error", "detail": text_for_people(exc)}
 
 
 async def _plan_status(run_id: str, answered_step: int | None) -> str | None:
