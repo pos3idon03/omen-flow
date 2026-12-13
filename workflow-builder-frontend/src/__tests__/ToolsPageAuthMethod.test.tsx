@@ -191,4 +191,41 @@ describe('ToolsPage – Auth Method', () => {
     const badges = screen.getAllByText('API Key');
     expect(badges.length).toBeGreaterThan(0);
   });
+
+  describe('the saved key of a server', () => {
+    const address = () => screen.getByLabelText('MCP Server URL');
+    const update = () => screen.getByRole('button', { name: 'Update' });
+    const sent = () => mockUpdateTool.mock.calls[0][1];
+    const open = async () => {
+      wrap(<ToolsPage />);
+      await userEvent.click(screen.getByTestId('category-custom'));
+      await userEvent.click(screen.getByRole('button', { name: 'Edit tool' }));
+    };
+
+    it('is kept with its address', async () => {
+      await open();
+      await userEvent.type(address(), '/');
+      await userEvent.click(update());
+      expect(sent()).not.toHaveProperty('api_key');
+    });
+
+    it('is asked for again when the address changes', async () => {
+      await open();
+      await userEvent.type(address(), '2');
+      expect(update()).toBeDisabled();
+      const key = screen.getByLabelText('Bearer Token');
+      expect(key).toHaveAccessibleDescription(/The saved key belongs to https:\/\/mcp\.example\.com\/mcp, so it is not sent/);
+      await userEvent.type(key, 'new-token');
+      await userEvent.click(update());
+      expect(sent()).toMatchObject({ url: 'https://mcp.example.com/mcp2', api_key: 'new-token' });
+    });
+
+    it('is removed when the new address needs none', async () => {
+      await open();
+      await userEvent.type(address(), '2');
+      await userEvent.selectOptions(screen.getByLabelText('Auth Method'), 'none');
+      await userEvent.click(update());
+      expect(sent()).toMatchObject({ auth_method: 'none', api_key: '' });
+    });
+  });
 });

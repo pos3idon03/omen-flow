@@ -1,7 +1,7 @@
 import type { LLMConfigResponse } from '../types/llm';
 
 /** As the server compares two addresses. Without one, the vendor's own address is used. */
-const asAddress = (url?: string | null) => (url ?? '').trim().replace(/\/+$/, '');
+export const asAddress = (url?: string | null) => (url ?? '').trim().replace(/\/+$/, '');
 
 /** Whether the key saved in `config` is also for this vendor at this address. */
 export function keyFits(config: LLMConfigResponse, vendorName: string, baseUrl: string): boolean {

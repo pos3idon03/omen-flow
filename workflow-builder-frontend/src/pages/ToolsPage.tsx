@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, useRef, useCallback } from 'react';
+import { asAddress } from '../utils/savedKey';
 import { useCanBuild } from '../hooks/useRole';
 import { useNavigate } from 'react-router-dom';
 import { useToolStore } from '../stores/toolStore';
@@ -138,6 +139,9 @@ export default function ToolsPage() {
 
   const isBuiltin = editing?.is_builtin ?? false;
   const isLibrary = isLibraryTool(editing);
+  /** A saved key is for the address that it was typed for. */
+  const keyStaysBehind = !isBuiltin && !!editing?.has_api_key && asAddress(url) !== asAddress(editing.url);
+  const needsKey = keyStaysBehind && authMethod !== 'none' && !apiKey.trim();
 
   useEffect(() => {
     fetchTools();
@@ -178,7 +182,8 @@ export default function ToolsPage() {
           : {
               name, description, instructions, url,
               auth_method: authMethod,
-              ...(apiKey ? { api_key: apiKey } : {}),
+              // Without a word about the key, the server keeps the saved one. An empty one removes it.
+              ...(authMethod === 'none' ? (keyStaysBehind ? { api_key: '' } : {}) : apiKey ? { api_key: apiKey } : {}),
               ...summaryField,
             };
         await updateTool(editing.id, payload);
@@ -431,14 +436,21 @@ export default function ToolsPage() {
           )}
 
           {!isBuiltin && authMethod !== 'none' && (
-            <div className="shrink-0">
+            <div className="shrink-0 space-y-2">
               <Input
                 label={authMethod === 'bearer' ? 'Bearer Token' : 'API Key'}
                 type="password"
-                placeholder={editing?.has_api_key ? '********' : authMethod === 'bearer' ? 'Enter bearer token' : 'Enter API key'}
+                placeholder={editing?.has_api_key && !needsKey ? '********' : authMethod === 'bearer' ? 'Enter bearer token' : 'Enter API key'}
                 value={apiKey}
                 onChange={(e) => setApiKey(e.target.value)}
+                aria-describedby="tool-key-reason"
               />
+              {needsKey && (
+                <p id="tool-key-reason" className="text-sm text-spotify-silver break-words">
+                  The saved key belongs to {editing?.url}, so it is not sent to another address. Enter the key for the
+                  new one, or choose the auth method None.
+                </p>
+              )}
             </div>
           )}
 
@@ -457,7 +469,7 @@ export default function ToolsPage() {
 
           <div className="flex justify-end gap-3 pt-2 shrink-0">
             <Button variant="secondary" onClick={() => setModalOpen(false)}>Cancel</Button>
-            <Button onClick={handleSave} disabled={(!isBuiltin && !name.trim()) || saving}>
+            <Button onClick={handleSave} disabled={(!isBuiltin && !name.trim()) || saving || needsKey}>
               {saving ? 'Saving...' : editing ? 'Update' : 'Create'}
             </Button>
           </div>
