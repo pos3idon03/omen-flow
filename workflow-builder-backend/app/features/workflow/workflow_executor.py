@@ -2020,12 +2020,18 @@ async def _dispatch_approval(
     The approval always waits in the app, so a Slack message that cannot be
     sent loses nothing. Questions for the sender ("chat") are not approvals.
     With ``may_be_partly_done`` or ``agent_not_loaded`` in ``interrupt`` both
-    begin with a text that says so. ``RunStoppedError`` when the user stopped the run.
+    begin with a text that says so, which is ``note`` in the metadata too.
+    ``RunStoppedError`` when the user stopped the run.
     """
     from app.features.agents import waiting_steps
     from app.features.approvals import approval_manager
     from app.features.approvals.approval_formatter import format_guard_description, slack_content
-    from app.features.channels.slack_approval import fits_in_section, send_approval_message, why_not_approved
+    from app.features.channels.slack_approval import (
+        fits_in_section,
+        send_approval_message,
+        slack_prompt,
+        why_not_approved,
+    )
 
     channel = pause_gate.channel_of(interrupt)
     if channel not in pause_gate.REVIEWER_CHANNELS:
@@ -2038,31 +2044,29 @@ async def _dispatch_approval(
         raise RunStoppedError()  # nobody is asked; the question ends as the thread is released
 
     node_name = interrupt.get("interrupt_node", "")
-    prompt = interrupt.get("interrupt_prompt", "")
     if not requested_by:
         logger.warning(
             "Creating approval without requester: workflow=%s thread=%s node=%s",
             workflow_id, thread_id, node_name,
         )
 
+    metadata = {**(interrupt.get("approval_metadata") or {}), "target_type": target_type}
+    if interrupt.get("may_be_partly_done"):
+        metadata["note"] = PARTLY_DONE_WARNING
+    elif interrupt.get("agent_not_loaded"):
+        metadata["note"] = AgentNotLoadedError().message
+
     # What the reviewer decides on. Whatever Slack has no room for must be in the app.
+    prompt = interrupt.get("interrupt_prompt", "")
     content = interrupt.get("interrupt_content")
     description = content or prompt
-    if content and not fits_in_section(prompt):
+    if content and not fits_in_section(slack_prompt(interrupt, metadata)):
         description = f"{prompt}\n\n{content}"
     if interrupt.get("interrupt_type") == "guard" and interrupt.get("tool_name"):
         description = format_guard_description(interrupt["tool_name"], interrupt.get("tool_args") or {})
+    if "note" in metadata:
+        description = f"{metadata['note']}\n\n{description}"
 
-    note = ""
-    if interrupt.get("may_be_partly_done"):
-        note = PARTLY_DONE_WARNING
-    elif interrupt.get("agent_not_loaded"):
-        note = AgentNotLoadedError().message
-    if note:
-        prompt = f"{note}\n\n{prompt}"
-        description = f"{note}\n\n{description}"
-
-    metadata = {**(interrupt.get("approval_metadata") or {}), "target_type": target_type}
     if user_message or user_attachments:
         metadata["original_input"] = {
             "query": user_message,
@@ -2099,7 +2103,7 @@ async def _dispatch_approval(
             approval_id=approval["id"],
             slack_bot_id=interrupt.get("slack_bot_id") or "",
             slack_channel_id=interrupt.get("slack_channel_id") or "",
-            prompt=prompt,
+            prompt=slack_prompt(interrupt, metadata),
             content=slack_content(interrupt)[0],
             no_approval=refusal.message if refusal else "",
         )

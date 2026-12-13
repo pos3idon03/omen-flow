@@ -278,3 +278,59 @@ async def test_a_refused_answer_is_not_accepted_when_the_reason_is_unknown(late,
     assert refused == [ApprovalOutOfDateError().message]
     assert (rows()[0]["status"], rows()[0]["metadata"]["closed_by"]) == ("superseded", "out_of_date")
     assert SEND not in team.ran
+
+
+# -- the warning of a repeated action ----------------------------------------------------------------------------------------
+
+PARTLY_DONE = workflow_executor.PARTLY_DONE_WARNING
+NOT_LOADED = "The agent could not be loaded, so nothing has run yet."
+
+
+async def ask_again(rows, **marks) -> dict:
+    """The approval that follows on an answered one, whose question is marked with ``marks``."""
+    [row] = rows("pending")
+    await approve(row)
+    row["metadata"] |= marks
+    return row
+
+
+async def test_the_warning_is_a_field_of_its_own_and_is_not_kept(run, rows, client, slack):
+    await run.start(SEND)
+    assert "note" not in rows()[0]["metadata"]
+    row = await ask_again(rows, resume_started_at="2026-12-13T00:00:00+00:00")
+    await workflow_executor.ask_reviewer_again(row["id"])
+    [again] = (await client.get("/approvals/categorised")).json()["to_give"]
+    assert again["metadata"]["note"] == PARTLY_DONE and again["description"].startswith(PARTLY_DONE)
+    assert slack.sent[-1].text.startswith(PARTLY_DONE)
+    row = await ask_again(rows)
+    await workflow_executor.ask_reviewer_again(row["id"], agent_not_loaded=True)
+    [third] = rows("pending")
+    assert third["metadata"]["note"] == PARTLY_DONE  # the action may still be partly done
+
+
+async def test_an_agent_that_could_not_be_loaded(run, rows):
+    await run.start(SEND)
+    row = await ask_again(rows)
+    await workflow_executor.ask_reviewer_again(row["id"], agent_not_loaded=True)
+    [again] = rows("pending")
+    assert again["metadata"]["note"] == NOT_LOADED
+    row = await ask_again(rows)
+    await workflow_executor.ask_reviewer_again(row["id"])
+    [third] = rows("pending")
+    assert "note" not in third["metadata"] and NOT_LOADED not in third["description"]
+
+
+async def test_slack_never_cuts_the_warning(dispatch, rows, slack):  # noqa: F811
+    """A prompt that only just fits is cut once the warning is above it. Then Slack may not approve it."""
+    room = slack_approval.MAX_SECTION_LENGTH - len(slack_approval.SHORTENED_NOTE)
+    await dispatch(interrupt_prompt="x" * room, may_be_partly_done=True)
+    [message] = slack.sent
+    assert sections(message)[0].startswith(PARTLY_DONE) and buttons(message) == ["workflow_reject"]
+    with pytest.raises(TooLongForSlackError):
+        approval_manager._ensure_shown_whole(rows()[0], "slack")
+
+
+async def test_a_warning_above_a_short_action_leaves_both_buttons(dispatch, slack):  # noqa: F811
+    await dispatch(may_be_partly_done=True)
+    assert sections(slack.sent[0])[0].startswith(PARTLY_DONE)
+    assert buttons(slack.sent[0]) == ["workflow_approve", "workflow_reject"]

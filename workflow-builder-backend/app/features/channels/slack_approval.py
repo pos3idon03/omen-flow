@@ -76,6 +76,12 @@ def _content_section(content: str) -> tuple[dict[str, Any], bool]:
     return _section(intro + text + outro + (SHORTENED_NOTE if was_cut else "")), was_cut
 
 
+def slack_prompt(asked: dict[str, Any], metadata: dict[str, Any] | None) -> str:
+    """The question as Slack shows it: below its note, which comes first so that it is never cut."""
+    parts = ((metadata or {}).get("note"), asked.get("interrupt_prompt"))
+    return "\n\n".join(part for part in parts if part)
+
+
 def why_not_approved(asked: dict[str, Any], metadata: dict[str, Any] | None) -> ActionTooLongError | None:
     """Why Slack may not approve this question. None when its message shows all of it.
 
@@ -84,7 +90,7 @@ def why_not_approved(asked: dict[str, Any], metadata: dict[str, Any] | None) -> 
     if is_too_long(metadata):
         return ActionTooLongError()
     content, is_cut = slack_content(asked)
-    if is_cut or _content_section(content or "")[1] or not fits_in_section(asked.get("interrupt_prompt") or ""):
+    if is_cut or _content_section(content or "")[1] or not fits_in_section(slack_prompt(asked, metadata)):
         return TooLongForSlackError()
     return None
 
