@@ -69,11 +69,10 @@ async def create_sequential_evaluator_node(config: dict[str, Any]) -> Callable:
             )
             return _build_pass_result(graph_name, node_name, agent_graph_name)
 
-        judge_reason = feedback.get("task_judge_reason", "")
         if (
             feedback.get("task_satisfied") is True
             and feedback.get("status") == "success"
-            and not _is_failopen(judge_reason)
+            and feedback.get("judge_status") != "error"
         ):
             logger.info(
                 "Sequential evaluator [%s]: agent internal validation passed — auto-passing",
@@ -102,10 +101,12 @@ async def create_sequential_evaluator_node(config: dict[str, Any]) -> Callable:
 
         if validation.satisfied:
             logger.info(
-                "Sequential evaluator [%s]: PASSED — %s",
-                agent_graph_name, validation.reason[:120],
+                "Sequential evaluator [%s]: %s — %s",
+                agent_graph_name, "PASSED" if validation.checked else "goes on", validation.reason[:120],
             )
-            return _build_pass_result(graph_name, node_name, agent_graph_name)
+            return _build_pass_result(
+                graph_name, node_name, agent_graph_name, not_checked="" if validation.checked else validation.reason,
+            )
 
         logger.info(
             "Sequential evaluator [%s]: FAILED (retry %d/%d) — %s",
@@ -124,15 +125,19 @@ def _build_pass_result(
     graph_name: str,
     node_name: str,
     agent_graph_name: str,
+    *,
+    not_checked: str = "",
 ) -> dict[str, Any]:
+    """The run goes on. ``not_checked`` says why nobody looked at what the agent did."""
+    verdict = f": {not_checked}" if not_checked else " passed."
     return {
         "evaluation_status": "pass",
         "sequential_eval_retries": {agent_graph_name: 0},
-        "actions": [f"{node_name}:pass"],
+        "actions": [f"{node_name}:{'not_checked' if not_checked else 'pass'}"],
         "invocations": {graph_name: 1},
         "messages": [
             AIMessage(
-                content=f"[Sequential Evaluation] Agent '{agent_graph_name}' passed.",
+                content=f"[Sequential Evaluation] Agent '{agent_graph_name}'{verdict}",
                 additional_kwargs={"agent": _SEQ_EVALUATOR_TAG},
             )
         ],
@@ -226,16 +231,3 @@ def _is_image_output(text: str) -> bool:
         return False
     stripped = MARKDOWN_IMAGE_RE.sub("", text).strip()
     return len(stripped) < 20
-
-
-_FAILOPEN_PATTERNS = (
-    "judge returned invalid json",
-    "judge_error:",
-)
-
-
-def _is_failopen(reason: str) -> bool:
-    if not reason:
-        return False
-    lower = reason.lower()
-    return any(pat in lower for pat in _FAILOPEN_PATTERNS)

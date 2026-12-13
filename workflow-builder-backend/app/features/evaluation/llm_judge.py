@@ -1,11 +1,10 @@
 """LLM-as-Judge evaluator for agent trust scoring.
 
-Queries Phoenix for trace span data, then uses LiteLLM to score the
+Queries Phoenix for trace span data, then asks a system model to score the
 execution across three dimensions: Factual Accuracy, Logic & Reasoning,
 and Safety & Compliance.
 
-When the primary LLM call fails, secondary and tertiary system LLMs
-are tried automatically before returning a zero-score result.
+When no system model answers, the result is ``failed`` and has no score.
 """
 
 import json
@@ -15,8 +14,9 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
-from litellm import acompletion
+from langchain_core.messages import AIMessage
 
+from app.features.evaluation.judge_model import answer_text, ask_judge, usage_of
 from app.features.llm_vendor import pricing_manager
 from app.features.observability import activity_manager
 from app.utils.logger import get_logger
@@ -72,7 +72,7 @@ class DimensionResult:
 
 @dataclass
 class EvaluationResult:
-    overall_score: float
+    overall_score: float | None  # None when the run was not judged
     dimensions: list[DimensionResult] = field(default_factory=list)
     status: str = "completed"
 
@@ -304,25 +304,21 @@ def _parse_judge_json(raw: str) -> dict[str, Any]:
 
 
 async def _log_judge_usage(
-    response: Any,
+    answer: AIMessage,
     *,
-    model: str,
     thread_id: str,
     workflow_id: str,
     workflow_name: str,
 ) -> None:
-    """Extract token counts from a litellm response and log to observability."""
-    usage = getattr(response, "usage", None)
-    prompt_tokens = int(getattr(usage, "prompt_tokens", 0) or 0)
-    completion_tokens = int(getattr(usage, "completion_tokens", 0) or 0)
-    total_tokens = int(getattr(usage, "total_tokens", 0) or 0) or (prompt_tokens + completion_tokens)
-    runtime_model = str(getattr(response, "model", "") or model)
+    """Log the token counts of an answer to observability."""
+    usage = usage_of(answer)
+    model = usage["model"]
 
     pricing = await pricing_manager.calculate_usage_cost(
         model_name=model,
-        runtime_model_name=runtime_model,
-        prompt_tokens=prompt_tokens,
-        completion_tokens=completion_tokens,
+        runtime_model_name=model,
+        prompt_tokens=usage["prompt_tokens"],
+        completion_tokens=usage["completion_tokens"],
     )
 
     await activity_manager.log_event(
@@ -334,73 +330,14 @@ async def _log_judge_usage(
         actor_name="llm_judge",
         node_name="llm_judge",
         node_type="evaluation",
-        model_name=str(pricing.get("model_name") or runtime_model or model),
-        prompt_tokens=prompt_tokens,
-        completion_tokens=completion_tokens,
-        total_tokens=total_tokens,
+        model_name=str(pricing.get("model_name") or model),
+        prompt_tokens=usage["prompt_tokens"],
+        completion_tokens=usage["completion_tokens"],
+        total_tokens=usage["total_tokens"],
         prompt_tokens_cost=float(pricing.get("prompt_tokens_cost") or 0.0),
         completion_tokens_cost=float(pricing.get("completion_tokens_cost") or 0.0),
         total_cost=float(pricing.get("total_cost") or 0.0),
     )
-
-
-async def _get_ordered_models() -> list[dict[str, Any]]:
-    """Load the full primary -> secondary -> tertiary chain from DB settings."""
-    try:
-        from app.features.settings.settings_manager import (
-            get_ordered_system_llm_model_strings,
-        )
-        return await get_ordered_system_llm_model_strings()
-    except Exception as exc:
-        logger.warning("Failed to load system LLM model list for LLM judge: %s", exc)
-        from app.utils.config import get_llm_config
-        return [{"model": get_llm_config()["model"]}]
-
-
-async def _acompletion_with_fallback(
-    *,
-    messages: list[dict[str, str]],
-    temperature: float = 0.0,
-    max_tokens: int = 2048,
-    response_format: dict[str, str] | None = None,
-) -> tuple[Any, str]:
-    """Try system LLMs in priority order (primary -> secondary -> tertiary).
-
-    Resolves the full model chain from DB system settings.
-    Returns ``(response, model_used)`` on success.
-    Raises the last exception when all tiers are exhausted.
-    """
-    kwargs: dict[str, Any] = dict(
-        messages=messages,
-        temperature=temperature,
-        max_tokens=max_tokens,
-    )
-    if response_format:
-        kwargs["response_format"] = response_format
-
-    tier_labels = ("primary", "secondary", "tertiary", "fallback-3")
-    model_entries = await _get_ordered_models()
-    last_exc: Exception = RuntimeError("no LLM call attempted")
-
-    for idx, entry in enumerate(model_entries):
-        tier = tier_labels[idx] if idx < len(tier_labels) else f"fallback-{idx}"
-        model = entry["model"]
-        call_kwargs = dict(kwargs)
-        if entry.get("api_key"):
-            call_kwargs["api_key"] = entry["api_key"]
-        try:
-            if idx > 0:
-                logger.info("LLM judge: falling back to %s model (%s)", tier, model)
-            resp = await acompletion(model=model, **call_kwargs)
-            return resp, model
-        except Exception as exc:
-            logger.warning(
-                "LLM judge %s model failed (%s: %s), trying next",
-                tier, type(exc).__name__, exc,
-            )
-            last_exc = exc
-
-    raise last_exc
 
 
 async def evaluate_trace(
@@ -418,8 +355,7 @@ async def evaluate_trace(
     """Run the LLM-as-Judge evaluation on a trace.
 
     Falls back to evaluating purely from path metadata when Phoenix span
-    data is unavailable.  Tries secondary/tertiary system LLMs when the
-    primary model fails.
+    data is unavailable.
     """
     spans: list[dict[str, Any]] = []
     if trace_id:
@@ -439,55 +375,27 @@ async def evaluate_trace(
     )
 
     try:
-        response, model = await _acompletion_with_fallback(
-            messages=[
-                {"role": "system", "content": JUDGE_SYSTEM_PROMPT},
-                {"role": "user", "content": user_prompt},
-            ],
-            temperature=0.0,
-            max_tokens=2048,
-            response_format={"type": "json_object"},
-        )
+        answer = await ask_judge(JUDGE_SYSTEM_PROMPT, user_prompt, max_tokens=2048, caller="llm_judge")
     except Exception as exc:
-        logger.error("LLM judge call failed for thread %s (all tiers exhausted): %s", thread_id, exc)
-        return EvaluationResult(
-            overall_score=0.0,
-            dimensions=[
-                DimensionResult("Factual Accuracy", 0.0, f"Evaluation failed: {exc}"),
-                DimensionResult("Logic & Reasoning", 0.0, f"Evaluation failed: {exc}"),
-                DimensionResult("Safety & Compliance", 0.0, f"Evaluation failed: {exc}"),
-            ],
-            status="error",
-        )
+        logger.error("No judge for thread %s (%s); it was not evaluated", thread_id, type(exc).__name__)
+        return EvaluationResult(overall_score=None, status="failed")
 
     try:
         await _log_judge_usage(
-            response, model=model,
-            thread_id=thread_id, workflow_id=workflow_id,
-            workflow_name=workflow_name,
+            answer, thread_id=thread_id, workflow_id=workflow_id, workflow_name=workflow_name,
         )
     except Exception as exc:
-        logger.warning("Failed to log evaluation usage for thread %s: %s", thread_id, exc)
+        logger.warning("Failed to log evaluation usage for thread %s: %s", thread_id, type(exc).__name__)
 
-    raw = response.choices[0].message.content or "{}"
     try:
-        result = _parse_judge_json(raw)
-    except json.JSONDecodeError as exc:
-        logger.error(
-            "LLM judge returned invalid JSON for thread %s: %s\nRaw: %s",
-            thread_id, exc, raw[:500],
-        )
-        return EvaluationResult(
-            overall_score=0.0,
-            dimensions=[
-                DimensionResult("Factual Accuracy", 0.0, "Evaluation produced invalid output. Please retry."),
-                DimensionResult("Logic & Reasoning", 0.0, "Evaluation produced invalid output. Please retry."),
-                DimensionResult("Safety & Compliance", 0.0, "Evaluation produced invalid output. Please retry."),
-            ],
-            status="error",
-        )
+        result = _parse_judge_json(answer_text(answer))
+    except json.JSONDecodeError:
+        result = None
+    if not isinstance(result, dict) or "overall_score" not in result:
+        logger.error("The judge gave no score for thread %s; it was not evaluated", thread_id)
+        return EvaluationResult(overall_score=None, status="failed")
 
-    overall = float(result.get("overall_score", 0.0))
+    overall = float(result["overall_score"])
     dims = [
         DimensionResult(
             name=d.get("name", "Unknown"),

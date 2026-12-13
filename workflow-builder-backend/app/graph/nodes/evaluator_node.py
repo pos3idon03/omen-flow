@@ -43,23 +43,9 @@ _GEMINI_ARTIFACT_RE = re.compile(
 )
 
 
-_FAILOPEN_JUDGE_PATTERNS = (
-    "judge returned invalid json",
-    "judge_error:",
-    "no task description or agent output",
-)
-
 _SKIPPED_JUDGE_REASONS = (
     "image_generation_output",
 )
-
-
-def _is_failopen_judge_reason(reason: str) -> bool:
-    """Return True when the task-judge reason indicates a fail-open shortcut."""
-    if not reason:
-        return False
-    lower = reason.lower()
-    return any(pat in lower for pat in _FAILOPEN_JUDGE_PATTERNS)
 
 
 def _is_skipped_judge_reason(reason: str) -> bool:
@@ -123,6 +109,7 @@ async def create_evaluator_node(config: dict[str, Any]) -> Callable:
 
         passed_indices: list[int] = []
         passed_reasons: list[str] = []
+        unchecked: set[int] = set()
         failed_indices: list[int] = []
         failed_contexts: list[str] = []
         rejections: dict[int, str] = {}
@@ -156,7 +143,6 @@ async def create_evaluator_node(config: dict[str, Any]) -> Callable:
                 agent_fb.get("task_satisfied") is True
                 and agent_fb.get("status") == "success"
                 and agent_judge_status == "evaluated"
-                and not _is_failopen_judge_reason(judge_reason)
                 and not _is_skipped_judge_reason(judge_reason)
             )
 
@@ -225,7 +211,12 @@ async def create_evaluator_node(config: dict[str, Any]) -> Callable:
             )
 
             if validation.satisfied:
-                logger.info("Evaluator: step %d PASSED — %s", step_idx, validation.reason[:120])
+                logger.info(
+                    "Evaluator: step %d %s — %s",
+                    step_idx, "PASSED" if validation.checked else "goes on", validation.reason[:120],
+                )
+                if not validation.checked:
+                    unchecked.add(step_idx)
                 passed_indices.append(step_idx)
                 passed_reasons.append(validation.reason)
             else:
@@ -272,16 +263,21 @@ async def create_evaluator_node(config: dict[str, Any]) -> Callable:
             return _build_batch_fail_result(
                 passed_indices, failed_indices, failed_contexts,
                 graph_name, node_name, already_completed,
-                plan_version=plan_version,
+                plan_version=plan_version, unchecked=unchecked,
             ) | {"plan": plan}
 
         return _build_batch_pass_result(
             passed_indices, plan, graph_name, node_name,
             already_completed, plan_version=plan_version,
-            reasons=passed_reasons,
+            reasons=passed_reasons, unchecked=unchecked,
         ) | {"plan": plan}
 
     return evaluator_node
+
+
+def _goes_on(node_name: str, indices: list[int], unchecked: set[int]) -> list[str]:
+    """The actions for the steps after which the run goes on."""
+    return [f"{node_name}:{'not_checked' if idx in unchecked else 'pass'}:step_{idx}" for idx in indices]
 
 
 def _build_batch_pass_result(
@@ -293,13 +289,14 @@ def _build_batch_pass_result(
     *,
     plan_version: int = 0,
     reasons: list[str],
+    unchecked: set[int] = frozenset(),
 ) -> dict[str, Any]:
     new_completed = sorted(already_completed | set(passed_indices))
     max_index = max(passed_indices) + 1 if passed_indices else len(plan)
 
     eval_msgs = [
         AIMessage(
-            content=f"[Evaluation] Step {idx + 1} passed. {reason}",
+            content=f"[Evaluation] Step {idx + 1}{'' if idx in unchecked else ' passed.'} {reason}",
             additional_kwargs={"agent": _EVALUATOR_AGENT_TAG},
         )
         for idx, reason in zip(passed_indices, reasons)
@@ -311,7 +308,7 @@ def _build_batch_pass_result(
         "completed_steps": make_completed_steps(plan_version, new_completed),
         "active_steps": make_active_steps(plan_version, []),
         "replan_context": "",
-        "actions": [f"{node_name}:pass:step_{idx}" for idx in passed_indices],
+        "actions": _goes_on(node_name, passed_indices, unchecked),
         "invocations": {graph_name: 1},
         "messages": eval_msgs,
     }
@@ -326,6 +323,7 @@ def _build_batch_fail_result(
     already_completed: set[int],
     *,
     plan_version: int = 0,
+    unchecked: set[int] = frozenset(),
 ) -> dict[str, Any]:
     new_completed = sorted(already_completed | set(passed_indices))
     combined_replan = "\n".join(failed_contexts)
@@ -333,7 +331,7 @@ def _build_batch_fail_result(
     eval_msgs: list[AIMessage] = []
     for idx in passed_indices:
         eval_msgs.append(AIMessage(
-            content=f"[Evaluation] Step {idx + 1} passed.",
+            content=f"[Evaluation] Step {idx + 1} {'was not checked' if idx in unchecked else 'passed'}.",
             additional_kwargs={"agent": _EVALUATOR_AGENT_TAG},
         ))
     for idx, ctx in zip(failed_indices, failed_contexts):
@@ -351,7 +349,7 @@ def _build_batch_fail_result(
         "active_steps": make_active_steps(plan_version, []),
         "replan_context": combined_replan,
         "actions": (
-            [f"{node_name}:pass:step_{idx}" for idx in passed_indices]
+            _goes_on(node_name, passed_indices, unchecked)
             + [f"{node_name}:fail:step_{idx}" for idx in failed_indices]
         ),
         "invocations": {graph_name: 1},

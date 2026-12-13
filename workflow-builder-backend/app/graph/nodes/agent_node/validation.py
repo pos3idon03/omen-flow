@@ -31,23 +31,6 @@ from app.features.evaluation.task_judge import TaskValidationResult
 
 _GROUNDING_METADATA_KEYS = ("grounding_metadata", "groundingMetadata")
 
-_FAILOPEN_JUDGE_MARKERS = (
-    "judge returned invalid json",
-    "judge_error:",
-)
-
-
-def _is_failopen_with_unused_tools(
-    reason: str,
-    tools_available: list[str],
-    tools_used: list[str],
-) -> bool:
-    """Detect a fail-open verdict where tools existed but none were called."""
-    if not reason or not tools_available or tools_used:
-        return False
-    lower = reason.lower()
-    return any(m in lower for m in _FAILOPEN_JUDGE_MARKERS)
-
 
 def _override_failopen_result(
     result: TaskValidationResult,
@@ -383,11 +366,9 @@ async def validate_and_retry(
             plan_context=plan_ctx,
         )
 
-        if result.satisfied and _is_failopen_with_unused_tools(
-            result.reason, tools_available, tools_used,
-        ):
+        if not result.checked and agent_output and tools_available and not tools_used:
             logger.warning(
-                "Agent '%s' task judge fail-opened (%s) but tools were "
+                "Agent '%s' was not checked (%s) but tools were "
                 "available and unused — treating as unsatisfied",
                 node_name, result.reason[:120],
             )
@@ -395,10 +376,10 @@ async def validate_and_retry(
                 result, scoped_instruction, tools_available,
             )
 
-        _judge_status = "error" if result.confidence == 0.0 else "evaluated"
+        _judge_status = "evaluated" if result.checked else "error"
 
         if result.satisfied:
-            await log_event(state, "task_validation_passed")
+            await log_event(state, "task_validation_passed" if result.checked else "task_validation_not_checked")
             return True, result.reason, current_messages, current_status, _judge_status, []
 
         if attempt >= max_retries:

@@ -1156,6 +1156,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                     next_step_hint="",
                     task_satisfied=task_satisfied,
                     task_judge_reason=task_judge_reason,
+                    judge_status=_judge_status,
                 )
             generated_files = extract_generated_files(new_messages)
             result: dict[str, Any] = {
