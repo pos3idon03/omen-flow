@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import * as api from '../api/deepAgent';
 import type { DeepAgentMessage } from '../api/deepAgent';
 import DeepAgentChat from '../components/deepAgent/DeepAgentChat';
+import { waitingPlan } from './waitingPlan';
 import { useDeepAgentStore } from '../stores/deepAgentStore';
 
 vi.mock('../api/deepAgent', () => ({
@@ -169,6 +170,7 @@ describe('a plan whose page is opened again', () => {
 
 it('a start on whose way the connection was lost does not say that it failed', async () => {
   useDeepAgentStore.setState({ conversationId: 'A', currentPlan: PLAN, planStatus: 'awaiting_approval' });
+  vi.mocked(api.getDeepAgentConversation).mockResolvedValue(waitingPlan(PLAN));
   vi.mocked(api.startDeepAgentRun).mockRejectedValue(Object.assign(new Error('Network Error'), { code: 'ERR_NETWORK' }));
   await s().approvePlan();
   expect(s().error).toMatch(/The server may have received this/);

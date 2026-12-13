@@ -18,6 +18,7 @@ import {
 } from '../api/deepAgent';
 import { isStillQueued } from '../api/waitForReviewer';
 import { isLost, LOST_REQUEST } from '../utils/failedRequest';
+import { approvalOf, isNote, isSamePlan, newestPlan, NOTE, plansOfRuns, SAVES_APPROVAL } from '../utils/storedPlan';
 import { useApprovalStore } from './approvalStore';
 import { sameSession } from './session';
 
@@ -46,6 +47,8 @@ export interface DeepAgentChatMessage {
   rawOutput?: string;
   metadata?: Record<string, unknown>;
   timestamp: string;
+  /** Of the end of a plan: the message with that plan, when it is known. */
+  planMessageId?: string;
 }
 
 interface PausedExecutionState {
@@ -211,7 +214,7 @@ export const useDeepAgentStore = create<DeepAgentState>((set, get) => ({
     _makePlan(intent, conversationId, agentIds, resolvedOrigin);
 
     try {
-      await saveDeepAgentMessage(conversationId, 'user', trimmed);
+      await _save(conversationId, 'user', trimmed);
     } catch {
       // non-critical
     }
@@ -219,16 +222,14 @@ export const useDeepAgentStore = create<DeepAgentState>((set, get) => ({
   },
 
   approvePlan: async () => {
-    const { currentPlan, conversationId, originalIntent } = get();
-    if (!currentPlan || !conversationId) return;
+    const { currentPlan, conversationId, originalIntent, origin, planStatus } = get();
+    if (!currentPlan || !conversationId || planStatus !== 'awaiting_approval') return;
 
-    set({ planStatus: 'executing', running: true, streamingContent: '', activeStep: null });
-    await _run(conversationId, 'Failed to start run', () => startDeepAgentRun(
-      currentPlan,
-      conversationId,
-      originalIntent,
-      get().origin || undefined,
-    ));
+    set({ planStatus: 'executing', running: true, streamingContent: '', activeStep: null, error: null });
+    await _run(conversationId, 'Failed to start run', async () => {
+      await _saveApproval(conversationId, currentPlan);
+      return startDeepAgentRun(currentPlan, conversationId, originalIntent, origin || undefined);
+    });
   },
 
   rejectPlan: (feedback: string) => {
@@ -256,7 +257,7 @@ export const useDeepAgentStore = create<DeepAgentState>((set, get) => ({
     _makePlan(intent, conversationId, undefined, get().origin || undefined);
 
     if (conversationId) {
-      saveDeepAgentMessage(conversationId, 'user', feedback, 'plan_feedback').catch(() => {});
+      _save(conversationId, 'user', feedback, 'plan_feedback').catch(() => {});
     }
   },
 
@@ -281,7 +282,7 @@ export const useDeepAgentStore = create<DeepAgentState>((set, get) => ({
       pausedExecution: null,
     }));
 
-    saveDeepAgentMessage(conversationId, 'user', answer).catch(() => {});
+    _save(conversationId, 'user', answer).catch(() => {});
     await _run(conversationId, 'Failed to resume run', () => resumeDeepAgentRun(
       currentPlan,
       conversationId,
@@ -299,9 +300,11 @@ export const useDeepAgentStore = create<DeepAgentState>((set, get) => ({
   },
 
   reset: () => {
-    const { runId } = get();
+    const { runId, planStatus, conversationId } = get();
     if (runId) {
       terminateDeepAgentRun(runId).catch(() => {});
+    } else if (conversationId && planStatus === 'awaiting_approval') {
+      _save(conversationId, 'system', 'Plan dismissed.', 'message', { type: NOTE.dismissed }).catch(() => {});
     }
     get().clear();
   },
@@ -320,9 +323,12 @@ export const useDeepAgentStore = create<DeepAgentState>((set, get) => ({
     try {
       const conv = await getDeepAgentConversation(id);
       if (!isHere()) return;
+      conv.messages ??= [];
+      const approval = approvalOf(conv);
+      const plansByRun = plansOfRuns(conv);
       let activeRunId: string | null = null;
       let askedAt: number | undefined;
-      const hydrated: DeepAgentChatMessage[] = (conv.messages || []).map((m) => {
+      const hydrated: DeepAgentChatMessage[] = conv.messages.map((m) => {
         let plan: DeepAgentPlan | undefined;
         let questions: string[] | undefined;
         let rawOutput: string | undefined;
@@ -345,7 +351,7 @@ export const useDeepAgentStore = create<DeepAgentState>((set, get) => ({
         }
 
         const meta = m.metadata as Record<string, unknown> | undefined;
-        if (meta?.type === 'run_id' && typeof meta.run_id === 'string') {
+        if (meta?.type === NOTE.run && typeof meta.run_id === 'string') {
           activeRunId = meta.run_id;
           askedAt = m.created_at ? Date.parse(m.created_at) : undefined;
         }
@@ -377,18 +383,27 @@ export const useDeepAgentStore = create<DeepAgentState>((set, get) => ({
           rawOutput,
           metadata: meta,
           timestamp: m.created_at || new Date().toISOString(),
+          ...(messageType === 'execution_done' ? { planMessageId: plansByRun.get(meta?.run_id) } : {}),
         };
       });
 
-      const visible = hydrated.filter((m) => {
-        const mt = m.metadata as Record<string, unknown> | undefined;
-        return !(mt?.type === 'run_id');
-      });
+      const visible = hydrated.filter((m) => !isNote(m));
 
       const lastPlan = [...visible].reverse().find((m) => m.messageType === 'plan');
+      if (approval) {
+        const status = { waiting: 'awaiting_approval', unknown: 'unknown', dropped: 'done' } as const;
+        set({
+          messages: visible,
+          currentPlan: lastPlan?.plan || null,
+          planStatus: status[approval],
+          originalIntent: visible.find((m) => m.role === 'user' && m.messageType === 'message')?.content || '',
+          origin: typeof lastPlan?.metadata?.origin === 'string' ? lastPlan.metadata.origin : null,
+        });
+        return;
+      }
       const lastUserMsg = [...visible].reverse().find((m) => m.role === 'user');
       // An older plan can end after a newer one has begun: its end says nothing about the newer one.
-      const lastRunAt = hydrated.map((m) => m.metadata?.type === 'run_id').lastIndexOf(true);
+      const lastRunAt = hydrated.map((m) => m.metadata?.type === NOTE.run).lastIndexOf(true);
       const ends = hydrated.filter((m) => m.messageType === 'execution_done');
       const namedEnd = activeRunId && ends.find((m) => m.metadata?.run_id === activeRunId);
       const laterEnd = [...hydrated.slice(lastRunAt + 1)].reverse().find((m) => m.messageType === 'execution_done');
@@ -416,7 +431,11 @@ export const useDeepAgentStore = create<DeepAgentState>((set, get) => ({
 
       if (runToAskFor) await get().reconnectRun(runToAskFor, { status, askedAt, hasEnd: !!end });
     } catch (err) {
-      if (isHere()) set({ error: 'Failed to load conversation', planStatus: 'error' });
+      if (!isHere()) return;
+      const isGone = (err as { status?: number }).status === 404;
+      set(isGone
+        ? { error: 'This plan does not exist any more.', planStatus: 'error', conversationId: null }
+        : { error: 'Failed to load conversation', planStatus: 'error' });
     }
   },
 
@@ -449,6 +468,52 @@ function _whileHere<A extends unknown[]>(isHere: () => boolean, act: (...args: A
   return (...args: A) => {
     if (isHere()) act(...args);
   };
+}
+
+/** Saves messages one after another, so that the server has them in the order in which they were sent. */
+let lastSave: Promise<unknown> = Promise.resolve();
+function _save(...message: Parameters<typeof saveDeepAgentMessage>): Promise<unknown> {
+  const isMine = sameSession();
+  const saving = lastSave.then(() => (isMine() ? saveDeepAgentMessage(...message) : undefined));
+  lastSave = saving.catch(() => {});
+  return saving;
+}
+
+/** The last plan that was made here, while it is not known to be saved. */
+let unsavedPlan: Parameters<typeof saveDeepAgentMessage> | null = null;
+
+function _savePlan(conversationId: string, plan: DeepAgentPlan): void {
+  const { origin } = useDeepAgentStore.getState();
+  const message: Parameters<typeof saveDeepAgentMessage> =
+    [conversationId, 'assistant', JSON.stringify(plan), 'plan', { ...SAVES_APPROVAL, ...(origin ? { origin } : {}) }];
+  unsavedPlan = message;
+  _save(...message).then(() => {
+    if (unsavedPlan === message) unsavedPlan = null;
+  }, () => {});
+}
+
+/** The plan still waits for an approval. */
+class NotStarted extends Error {}
+/** It does not wait any more: another page has approved or replaced it. */
+class NotWaiting extends Error {}
+
+/** Must come before the run: a plan that has no saved approval can be approved after a reload. */
+async function _saveApproval(conversationId: string, plan: DeepAgentPlan): Promise<void> {
+  const isMine = sameSession();
+  let isWaiting: boolean;
+  try {
+    await lastSave;
+    if (unsavedPlan?.[0] === conversationId) {
+      await _save(...unsavedPlan);
+      unsavedPlan = null;
+    }
+    const conv = await getDeepAgentConversation(conversationId);
+    isWaiting = approvalOf(conv) === 'waiting' && isSamePlan(newestPlan(conv), plan);
+    if (isWaiting && isMine()) await _save(conversationId, 'system', 'Plan approved.', 'message', { type: NOTE.approved });
+  } catch {
+    throw new NotStarted('Your approval could not be saved. Nothing was started. Please try again.');
+  }
+  if (!isWaiting || !isMine()) throw new NotWaiting();
 }
 
 /** Opens the one stream of the plan on the screen. */
@@ -498,12 +563,17 @@ async function _run(conversationId: string, failure: string, request: () => Prom
   try {
     const { run_id } = await request();
     if (!isMine()) return;
-    saveDeepAgentMessage(conversationId, 'system', run_id, 'message', { type: 'run_id', run_id })?.catch(() => {});
+    _save(conversationId, 'system', run_id, 'message', { type: NOTE.run, run_id }).catch(() => {});
     if (!isHere()) return;
     useDeepAgentStore.setState({ runId: run_id });
     _subscribe(run_id);
   } catch (err) {
     if (!isHere()) return;
+    if (err instanceof NotWaiting) return useDeepAgentStore.getState().loadConversation(conversationId);
+    if (err instanceof NotStarted) {
+      useDeepAgentStore.setState({ error: err.message, planStatus: 'awaiting_approval', running: false });
+      return;
+    }
     const error = isLost(err) ? LOST_REQUEST : err instanceof Error ? err.message : failure;
     useDeepAgentStore.setState({ error, planStatus: 'error', running: false });
   }
@@ -547,14 +617,7 @@ function _handlePlanEvent(event: DeepAgentSSEEvent, conversationId: string | nul
           planStatus: 'awaiting_approval',
         }));
 
-        if (conversationId) {
-          saveDeepAgentMessage(
-            conversationId,
-            'assistant',
-            JSON.stringify(event.plan),
-            'plan',
-          ).catch(() => {});
-        }
+        if (conversationId) _savePlan(conversationId, event.plan);
       }
       break;
 
@@ -574,7 +637,7 @@ function _handlePlanEvent(event: DeepAgentSSEEvent, conversationId: string | nul
       }));
 
       if (conversationId) {
-        saveDeepAgentMessage(
+        _save(
           conversationId,
           'assistant',
           JSON.stringify({ message: event.message, questions }),
@@ -597,6 +660,9 @@ function _handlePlanEvent(event: DeepAgentSSEEvent, conversationId: string | nul
       break;
   }
 }
+
+/** The run that is followed is always of this plan. */
+const newestPlanId = () => useDeepAgentStore.getState().messages.filter((m) => m.messageType === 'plan').pop()?.id;
 
 function _handleExecuteEvent(event: DeepAgentSSEEvent): void {
   const waiting = waitingStep(event);
@@ -698,6 +764,7 @@ function _handleExecuteEvent(event: DeepAgentSSEEvent): void {
           completed_count: event.completed_count,
         },
         timestamp: new Date().toISOString(),
+        planMessageId: newestPlanId(),
       };
       useDeepAgentStore.setState((s) => ({
         messages: [...s.messages, doneMsg],
@@ -716,6 +783,7 @@ function _handleExecuteEvent(event: DeepAgentSSEEvent): void {
         content: toStr(event.message) || 'Run was cancelled.',
         messageType: 'execution_done',
         timestamp: new Date().toISOString(),
+        planMessageId: newestPlanId(),
       };
       useDeepAgentStore.setState((s) => ({
         messages: [...s.messages, terminatedMsg],

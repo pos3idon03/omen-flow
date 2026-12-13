@@ -7,6 +7,7 @@ import { listApprovals } from '../api/approvals';
 import { getDeepAgentConversation, getDeepAgentRunStatus, terminateDeepAgentRun, type DeepAgentSSEEvent } from '../api/deepAgent';
 import { useDeepAgentStore } from '../stores/deepAgentStore';
 import { approvalRow } from './approvalRow';
+import { waitingPlan } from './waitingPlan';
 
 const READ_ONLY = { saveDeepAgentMessage: vi.fn().mockResolvedValue({}) };
 vi.mock('../api/approvals', () => ({ listApprovals: vi.fn(), resolveApproval: vi.fn() }));
@@ -51,7 +52,8 @@ function start() {
     });
     return new Response(stream);
   });
-  useDeepAgentStore.setState({ ...useDeepAgentStore.getInitialState(), currentPlan: PLAN, conversationId: 'c1' }, true);
+  vi.mocked(getDeepAgentConversation).mockResolvedValue(waitingPlan(PLAN));
+  useDeepAgentStore.setState({ ...useDeepAgentStore.getInitialState(), currentPlan: PLAN, planStatus: 'awaiting_approval', conversationId: 'c1' }, true);
 }
 
 async function execute() {

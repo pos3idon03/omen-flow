@@ -18,9 +18,11 @@ interface PlanCardProps {
   plan: DeepAgentPlan;
   /** Only the newest plan can be approved or changed. */
   isNewest: boolean;
+  /** Its place in the conversation. 0 when it is the only plan. */
+  number?: number;
 }
 
-export default function PlanCard({ plan, isNewest }: PlanCardProps) {
+export default function PlanCard({ plan, isNewest, number = 0 }: PlanCardProps) {
   const [showFeedback, setShowFeedback] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [expanded, setExpanded] = useState(true);
@@ -48,7 +50,7 @@ export default function PlanCard({ plan, isNewest }: PlanCardProps) {
         <div className="flex items-center gap-2">
           <Bot size={16} className="text-spotify-green" />
           <span className="text-sm font-medium text-spotify-white">
-            Execution Plan
+            {number > 0 ? `Execution Plan ${number}` : 'Execution Plan'}
           </span>
           <span className="text-xs text-spotify-lightgray">
             ({plan.steps.length} step{plan.steps.length !== 1 ? 's' : ''})

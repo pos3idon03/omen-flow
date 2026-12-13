@@ -1,5 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { useDeepAgentStore } from '../deepAgentStore';
+import { waitingPlan } from '../../__tests__/waitingPlan';
 
 const mockStreamDeepAgentPlan = vi.fn();
 const mockCreateConversation = vi.fn();
@@ -27,6 +28,7 @@ describe('deepAgentStore', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockTerminateRun.mockResolvedValue(undefined);
+    mockGetConversation.mockImplementation(async () => waitingPlan(useDeepAgentStore.getState().currentPlan!));
     useDeepAgentStore.getState().reset();
   });
 

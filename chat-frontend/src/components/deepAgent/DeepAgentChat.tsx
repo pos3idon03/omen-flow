@@ -39,7 +39,9 @@ export default function DeepAgentChat() {
   /** Whether the plan said so itself. One that cannot be followed any more did not. */
   const hasEnded = messages[messages.length - 1]?.messageType === 'execution_done';
 
-  const newestPlanId = messages.filter((m) => m.messageType === 'plan').pop()?.id;
+  const planIds = messages.filter((m) => m.messageType === 'plan').map((m) => m.id);
+  /** Their place in the conversation, when there are several. */
+  const planNumber = (id: string | undefined) => (planIds.length > 1 && id ? planIds.indexOf(id) + 1 : 0);
 
   const [notice, setNotice] = useState({ text: '', failed: false });
   const { stopping, stop, reset: forgetStop } = useStop({
@@ -139,7 +141,12 @@ export default function DeepAgentChat() {
       {/* Messages */}
       <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
         {messages.map((msg) => (
-          <MessageBubble key={msg.id} message={msg} isNewestPlan={msg.id === newestPlanId} />
+          <MessageBubble
+            key={msg.id}
+            message={msg}
+            isNewestPlan={msg.id === planIds[planIds.length - 1]}
+            planNumber={planNumber(msg.planMessageId ?? msg.id)}
+          />
         ))}
 
         {/* Step progress indicator during execution */}
@@ -260,7 +267,14 @@ export default function DeepAgentChat() {
   );
 }
 
-function MessageBubble({ message, isNewestPlan }: { message: DeepAgentChatMessage; isNewestPlan: boolean }) {
+interface MessageBubbleProps {
+  message: DeepAgentChatMessage;
+  isNewestPlan: boolean;
+  /** Of the plan that this is, or whose end this is. 0 without one, or when it is the only one. */
+  planNumber: number;
+}
+
+function MessageBubble({ message, isNewestPlan, planNumber }: MessageBubbleProps) {
   const [showRawOutput, setShowRawOutput] = useState(false);
 
   if (message.messageType === 'plan' && message.plan) {
@@ -271,7 +285,7 @@ function MessageBubble({ message, isNewestPlan }: { message: DeepAgentChatMessag
           <Bot size={14} className="text-spotify-green" />
         </div>
         <div className="min-w-0 flex-1">
-          <PlanCard plan={message.plan} isNewest={isNewestPlan} />
+          <PlanCard plan={message.plan} isNewest={isNewestPlan} number={planNumber} />
         </div>
       </div>
     );
@@ -349,6 +363,7 @@ function MessageBubble({ message, isNewestPlan }: { message: DeepAgentChatMessag
     return (
       <div className="flex items-start gap-2 py-1.5 px-3 rounded-lg bg-spotify-gray/30 text-xs text-spotify-silver">
         <div className={`shrink-0 w-2 h-2 mt-1 rounded-full ${allDone ? 'bg-spotify-green' : 'bg-amber-400'}`} />
+        {planNumber > 0 && <span className="shrink-0 font-medium">Plan {planNumber}:</span>}
         <MarkdownContent text={safeString(message.content)} />
       </div>
     );

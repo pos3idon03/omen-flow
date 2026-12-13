@@ -6,6 +6,7 @@ import type { DeepAgentConversation, DeepAgentSSEEvent } from '../api/deepAgent'
 import DeepAgentChat from '../components/deepAgent/DeepAgentChat';
 import { useAuthStore } from '../stores/authStore';
 import { useChatStore } from '../stores/chatStore';
+import { waitingPlan } from './waitingPlan';
 import { useDeepAgentStore } from '../stores/deepAgentStore';
 import DeepAgentPage from '../pages/DeepAgentPage';
 import ThreadsPage from '../pages/ThreadsPage';
@@ -29,6 +30,9 @@ const runOf = (id: string) => ({
   created_at: new Date().toISOString(),
 });
 const saves = () => vi.mocked(api.saveDeepAgentMessage).mock.calls.map(([conversation, , content]) => [conversation, content]);
+
+/** Whether the server has a run of plan A. */
+let isApproved: boolean;
 
 /** Each stream that was opened, with the conversation that was asked about. It goes on after an abort, as a late event does. */
 let streams: { id: string; send: (event: DeepAgentSSEEvent) => void; fail: (err: Error) => void; end: () => void; controller: AbortController }[];
@@ -56,12 +60,16 @@ beforeEach(() => {
   vi.mocked(api.subscribeDeepAgentRunEvents).mockImplementation((id, e, f, d) => open(id, e as never, f, d));
   vi.mocked(api.streamDeepAgentPlan).mockImplementation((_i, _h, e, f, d) => open('plan', e as never, f, d));
   vi.mocked(api.getDeepAgentRunStatus).mockResolvedValue({ run_id: 'run-A', status: 'running', last_event_id: '1-0' });
-  vi.mocked(api.getDeepAgentConversation).mockImplementation(async (id) => ({
+  isApproved = true;
+  vi.mocked(api.getDeepAgentConversation).mockImplementation(async (id) => (id === 'A' && !isApproved ? waitingPlan(PLAN) : {
     id, title: id, status: id === 'A' ? 'executing' : 'completed', messages: id === 'A' ? [runOf('run-A')] : [],
   }));
 });
 
-const onA = (over = {}) => useDeepAgentStore.setState({ conversationId: 'A', currentPlan: PLAN, planStatus: 'awaiting_approval', originalIntent: 'x', ...over });
+const onA = (over = {}) => {
+  isApproved = false;
+  useDeepAgentStore.setState({ conversationId: 'A', currentPlan: PLAN, planStatus: 'awaiting_approval', originalIntent: 'x', ...over });
+};
 const onlyB = () => expect(s()).toMatchObject({ conversationId: 'B', planStatus: 'done', running: false, runId: null, messages: [], error: null, waiting: null });
 
 describe('a plan that is not on the screen any more', () => {
@@ -219,7 +227,7 @@ describe('a plan that is on the screen', () => {
     onA();
     await s().approvePlan();
     streams[0].send({ type: 'step_clarification', step: 1, message: 'Which city?', questions: [] });
-    expect(saves()).toEqual([['A', 'run-A']]);
+    expect(saves()).toEqual([['A', 'Plan approved.'], ['A', 'run-A']]);
   });
 });
 
