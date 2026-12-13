@@ -19,7 +19,7 @@ Uses Supabase Auth for identity management and a dedicated `auth_gateway` schema
 | `MOCK_USERS_JSON` | JSON array of users when `AUTH_PROVIDER=mock` |
 | `SIGNUP_ENABLED` | `false` closes `/auth/signup` (default `true`) |
 | `FORWARDED_ALLOW_IPS` | Proxies whose `X-Forwarded-For` is believed, as addresses or ranges. Sign-in limits count per visitor only with it; an IPv6 visitor is a whole /64 network |
-| `CORS_ORIGINS` | Comma-separated origins. Empty, or a list with `*`, allows every site, without credentials |
+| `CORS_ORIGINS` | Other sites that may call the gateway from a browser, separated by commas. Empty (default): none, and the two apps need no entry, as they call through their own address. With `*` every site may, without credentials |
 
 ## Auth flow
 
@@ -44,6 +44,9 @@ With `AUTH_PROVIDER=mock` a sign-in ends only after its time. Not seen are chang
 password in the Supabase dashboard.
 
 ## Second factor
+
+`/auth/2fa/setup`, `/auth/2fa/regenerate-recovery-codes` and `DELETE /auth/2fa` ask for the password (`{"password": "..."}`), so
+a stolen token neither turns the second factor on nor off.
 
 Five wrong codes end a sign-in attempt, and the password is needed again. After ten within an hour the account takes no
 code until an hour has passed since the first of them. Nobody gets as far as a code without the password, so nobody else can

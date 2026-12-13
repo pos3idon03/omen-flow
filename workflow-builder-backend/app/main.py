@@ -78,12 +78,13 @@ app = FastAPI(
 
 
 def add_cors(app: FastAPI) -> None:
-    """Let the sites in ``CORS_ORIGINS`` call the API; every site when it is empty.
+    """Let the sites in ``CORS_ORIGINS`` call the API, and no other site when it is empty.
 
-    Credentials are allowed for listed sites only, as in the auth-gateway, and
-    never when ``*`` is in the list.
+    The two apps need no entry: they call through their own address. Credentials
+    are allowed for listed sites only, as in the auth-gateway, and never when
+    ``*``, which lets in every site, is in the list.
     """
-    origins = get_cors_origins() or ["*"]
+    origins = get_cors_origins()
     app.add_middleware(
         CORSMiddleware,
         allow_origins=origins,

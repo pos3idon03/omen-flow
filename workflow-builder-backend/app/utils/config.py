@@ -36,7 +36,7 @@ def get_env_bool(key: str, default: bool = False) -> bool:
 
 
 def get_cors_origins() -> list[str]:
-    """Sites that may call the API from a browser (comma-separated ``CORS_ORIGINS``)."""
+    """Other sites that may call the API from a browser (comma-separated ``CORS_ORIGINS``). Empty: none."""
     return [o.strip() for o in get_env("CORS_ORIGINS").split(",") if o.strip()]
 
 

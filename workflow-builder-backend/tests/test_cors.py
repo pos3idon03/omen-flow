@@ -18,12 +18,20 @@ async def _answer(origin: str) -> httpx.Headers:
         return (await client.get("/x", headers={"Origin": origin})).headers
 
 
-@pytest.mark.parametrize("value", [None, "", " , ", "*", f"{SITE}, *"])
-async def test_every_site_but_without_credentials(monkeypatch, value):
+@pytest.mark.parametrize("value", [None, "", " , "])
+async def test_without_a_list_no_other_site(monkeypatch, value):
+    """The secret and the passwords of an installation at home are public, and any website can be open beside it."""
     if value is None:
         monkeypatch.delenv("CORS_ORIGINS", raising=False)
     else:
         monkeypatch.setenv("CORS_ORIGINS", value)
+
+    assert "access-control-allow-origin" not in await _answer("https://anyone.example")
+
+
+@pytest.mark.parametrize("value", ["*", f"{SITE}, *"])
+async def test_every_site_but_without_credentials(monkeypatch, value):
+    monkeypatch.setenv("CORS_ORIGINS", value)
 
     headers = await _answer("https://anyone.example")
 

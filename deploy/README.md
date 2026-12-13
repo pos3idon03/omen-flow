@@ -111,6 +111,9 @@ reaches the app. Redis, `app-db` and `sandbox-service` publish no port.
 - **The app database:** `docker exec -it app-db psql -U omen`. To open port 5434 on
   `127.0.0.1` for a database program, use `deploy/compose.app-db-port.yml`. On a
   server, append it to `COMPOSE_FILE` ([why](#3-start)).
+- **A website of your own that calls the app:** no other website may call the gateway or the
+  backend from a browser. Name it in `CORS_ORIGINS` (separated by commas) in `auth-gateway/.env` and
+  `workflow-builder-backend/.env`. The builder and the chat need no entry. `*` lets in every website.
 - **`sandbox-service`** answers only calls with `SANDBOX_API_KEY`. The backend and the
   worker send it, and only they share a network with the service.
 

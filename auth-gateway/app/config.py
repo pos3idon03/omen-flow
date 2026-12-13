@@ -49,7 +49,7 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("SEED_ADMIN_PASSWORD", "seed_admin_password"),
     )
 
-    cors_origins: str = ""  # comma-separated; empty = allow all for dev
+    cors_origins: str = ""  # other sites that may call, comma-separated. Empty: none, as the apps call through their own address
 
     # SMTP for transactional emails (password reset)
     smtp_host: str = ""

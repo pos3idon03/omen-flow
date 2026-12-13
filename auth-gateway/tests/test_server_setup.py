@@ -24,11 +24,24 @@ async def test_mock_accounts_on_a_server_let_nobody_in(start):
 
 # -- CORS -----------------------------------------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("origins", ["", "*", f"{SITE}, *"])
+@pytest.mark.parametrize("origins", ["*", f"{SITE}, *"])
 async def test_credentials_are_never_allowed_for_every_site(start, origins):
     headers = (await start(CORS_ORIGINS=origins)("GET", "/health", headers={"Origin": "https://anyone.example"})).headers
     assert headers["access-control-allow-origin"] == "*"
     assert "access-control-allow-credentials" not in headers
+
+
+@pytest.mark.parametrize("origins", ["", " , "])
+async def test_without_a_list_no_other_site_may_call(start, origins):
+    """The secret and the passwords of an installation at home are public, and any website can be open beside it."""
+    call = start(CORS_ORIGINS=origins)
+    other = {"Origin": "https://anyone.example"}
+    ask = {"Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "content-type"}
+    asked = await call("OPTIONS", "/auth/login", headers=other | ask)
+    assert asked.status_code == 400 and "access-control-allow-origin" not in asked.headers
+    assert "access-control-allow-origin" not in (await call("GET", "/health", headers=other)).headers
+    of_the_app = await call("POST", "/auth/login", headers=other, json={"email": "admin@local", "password": "admin123"})
+    assert of_the_app.status_code == 200, "the apps send an Origin too, through their own address"
 
 
 async def test_listed_sites_may_send_credentials(start):
