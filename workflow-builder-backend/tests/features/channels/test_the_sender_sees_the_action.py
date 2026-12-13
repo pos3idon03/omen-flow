@@ -228,7 +228,7 @@ async def test_the_warning_comes_first(talk, run, fake_db):  # noqa: F811
     [record] = fake_db.rows("pending_interrupts")
     question = await _question(run, record["thread_id"])
     await interrupt_notify.show_action(
-        talk.channel, talk.kind, talk.key, record["id"], {**question, "may_be_partly_done": True}, talk.payload,
+        talk.channel, talk.kind, talk.key, record, {**question, "may_be_partly_done": True}, talk.payload,
     )
     assert shown(talk.posts[-1]).startswith(workflow_executor.PARTLY_DONE_WARNING)
     assert await talk.says("yes") == "resumed" and run.ran == APPROVED
@@ -248,3 +248,66 @@ async def test_a_guard_for_a_reviewer_stays_with_the_reviewer(talk, run, rows, m
     with pytest.raises(ReviewerRequiredError):
         await workflow_executor.resume_workflow("wf-1", rows()[0]["thread_id"], "yes")
     assert run.ran == []
+
+
+async def test_only_a_whole_action_counts_as_shown(talk, run, fake_db):  # noqa: F811
+    """The warning pushed the end of it out. A yes shows it again."""
+    size = 2750 if talk.kind == "slack" else 3750
+    text = await talk.starts(to="a", text="x" * 100, **{"p" * (size // 2): "x" * (size // 2 - 200)})
+    assert "too long" not in text
+    [record] = fake_db.rows("pending_interrupts")
+    record["interrupt_prompt"] = "from before"
+    question = await _question(run, record["thread_id"])
+    longer = {**question, "interrupt_prompt": question["interrupt_prompt"] + "y" * 3000}
+    await interrupt_notify.show_action(talk.channel, talk.kind, talk.key, record, longer, talk.payload)
+    assert "too long" in shown(talk.posts[-1]) and record["interrupt_prompt"] == "from before"
+    assert await talk.says("yes") == "refused" and run.ran == []
+
+
+async def test_the_warning_counts_for_the_answer_too(talk, run, monkeypatch):  # noqa: F811
+    """With it the action does not fit, so it was not shown whole."""
+    describe = workflow_executor.describe_pause
+    monkeypatch.setattr(workflow_executor, "describe_pause", lambda *a: {**describe(*a), "may_be_partly_done": True})
+    monkeypatch.setattr(workflow_executor, "PARTLY_DONE_WARNING", "w" * 3900)
+    text = await talk.starts(to="a")
+    assert text.endswith(TOO_LONG)
+    assert await talk.says("yes") == "refused" and talk.posts[-1]["text"] == TOO_LONG and run.ran == []
+
+
+NOT_SHOWN = (
+    'An action waits for your answer. It could not be shown here, so it cannot be approved here. Reply "no" to reject it.'
+)
+
+
+async def test_an_action_that_cannot_be_delivered_is_mentioned_once(talk, run, monkeypatch):  # noqa: F811
+    real = channel_replier.send_channel_message
+
+    async def refuses_the_action(channel, kind, key, text, *args, **kwargs):
+        return "Tool: " not in text and await real(channel, kind, key, text, *args, **kwargs)
+
+    monkeypatch.setattr(channel_replier, "send_channel_message", refuses_the_action)
+    run.plan = [("send_mail", {"to": "purple@example.com"})]
+    await channel_liaison_flow._execute_selected(
+        talk.channel, talk.channel["id"], talk.kind, talk.key, "wf-1", talk.payload, None,
+    )
+    assert [shown(post) for post in talk.posts] == [NOT_SHOWN]
+    assert await talk.says("yes") == "refused" and run.ran == [] and len(talk.posts) == 1
+    monkeypatch.setattr(channel_replier, "send_channel_message", real)
+    assert await talk.says("yes") == "refused" and "purple@example.com" in shown(talk.posts[-1])
+    assert await talk.says("yes") == "resumed" and run.ran == APPROVED
+
+
+async def test_an_action_that_cannot_be_delivered_can_be_rejected(talk, run, monkeypatch):  # noqa: F811
+    real = channel_replier.send_channel_message
+
+    async def refuses_the_action(channel, kind, key, text, *args, **kwargs):
+        return "Tool: " not in text and await real(channel, kind, key, text, *args, **kwargs)
+
+    await talk.starts(to="first")
+    monkeypatch.setattr(channel_replier, "send_channel_message", refuses_the_action)
+    run.plan = [("send_mail", {"to": "second"})]
+    await channel_liaison_flow._execute_selected(
+        talk.channel, talk.channel["id"], talk.kind, talk.key, "wf-1", talk.payload, None,
+    )
+    code = shown(talk.posts[-1]).partition('Reply "no ')[2].partition('"')[0]
+    assert code and await talk.says(f"no {code}") == "resumed" and run.ran == REJECTED

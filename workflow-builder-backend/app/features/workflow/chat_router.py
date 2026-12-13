@@ -10,7 +10,8 @@ import asyncio
 import json
 from typing import Any, AsyncIterator
 
-from app.features.workflow import workflow_executor
+from app.features.workflow import pause_gate, workflow_executor
+from app.features.workflow.checkpoint_pool import is_store_down
 from app.features.workflow.pause_gate import AppAnswer
 from app.features.workflow.workflows_liaison_internal import (
     CHAT_CHANNEL,
@@ -23,7 +24,7 @@ from app.features.workflow.workflows_liaison_internal import (
     to_liaison_refs,
 )
 from app.features.workflow.workflows_liaison_internal.types import RoutingContextInput
-from app.utils.errors import WorkflowBuilderError
+from app.utils.errors import NoQuestionError, QuestionUnknownError, WorkflowBuilderError, code_of
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -63,6 +64,19 @@ async def list_chat_trigger_workflows(
     return await fetch_candidate_workflows(CHAT_CHANNEL, allowed_workflow_ids)
 
 
+async def _workflow_that_asked(thread_id: str | None, allowed_workflow_ids: set[str] | None) -> tuple[str, str]:
+    """The id and the name of the workflow whose question an answer is for. The thread knows it, so no model is asked."""
+    state = await pause_gate.state_of(thread_id) if thread_id else {}
+    if not state and await is_store_down():
+        raise QuestionUnknownError()
+    workflow_id = state.get("workflow_id")
+    if not workflow_id:
+        raise NoQuestionError()
+    if allowed_workflow_ids is not None and str(workflow_id) not in allowed_workflow_ids:
+        raise WorkflowBuilderError("Not allowed to run this workflow", status_code=403)
+    return str(workflow_id), state.get("workflow_name") or "Unknown"
+
+
 async def route_and_execute(
     message: str,
     llm_config_id: str | None = None,
@@ -74,7 +88,17 @@ async def route_and_execute(
     conversation_history: list[dict[str, str]] | None = None,
     app: AppAnswer = AppAnswer(),
 ) -> dict[str, Any]:
-    """Pick the best workflow via liaison LLM, then execute (non-streaming)."""
+    """Pick the best workflow via liaison LLM, then execute (non-streaming).
+
+    An answer, which names its question in ``app``, goes to the workflow that asked, as it was typed.
+    """
+    if app.interrupt_id:
+        workflow_id, _ = await _workflow_that_asked(thread_id, allowed_execute_workflow_ids)
+        return await workflow_executor.execute_workflow(
+            workflow_id=workflow_id, message=message, thread_id=thread_id, attachments=attachments,
+            requester_user_id=requester_user_id, app=app,
+        )
+
     gate = needs_attachment_summary(
         attachments, attachment_summaries, document_context=None,
     )
@@ -108,8 +132,7 @@ async def route_and_execute(
             status_code=404,
         )
 
-    # An answer is passed on as it was typed: with more around it, a yes would be none.
-    enriched_message = message if app.interrupt_id else build_annotated_message(message, conversation_history)
+    enriched_message = build_annotated_message(message, conversation_history)
 
     return await workflow_executor.execute_workflow(
         workflow_id=result.primary_workflow_id,
@@ -144,7 +167,17 @@ async def route_and_execute_stream(
     conversation_history: list[dict[str, str]] | None = None,
     app: AppAnswer = AppAnswer(),
 ) -> AsyncIterator[str]:
-    """Pick the best workflow via liaison LLM, then stream execution via SSE."""
+    """Pick the best workflow via liaison LLM, then stream execution via SSE. Answers as in ``route_and_execute``."""
+    if app.interrupt_id:
+        try:
+            workflow_id, name = await _workflow_that_asked(thread_id, allowed_execute_workflow_ids)
+        except WorkflowBuilderError as exc:
+            yield f"data: {json.dumps({'type': 'error', 'message': exc.message, **code_of(exc)})}\n\n"
+            return
+        async for event in _run_routed(workflow_id, name, message, thread_id, attachments, requester_user_id, app):
+            yield event
+        return
+
     gate = needs_attachment_summary(
         attachments, attachment_summaries, document_context=None,
     )
@@ -194,15 +227,28 @@ async def route_and_execute_stream(
     )
 
     yield _routing_step_event("matched", f"Selected workflow: {matched_name}", 3, 3)
-    yield f"data: {json.dumps({'type': 'routed', 'workflow_id': matched_id, 'workflow_name': matched_name})}\n\n"
+    enriched_message = build_annotated_message(message, conversation_history)
+    async for event in _run_routed(
+        matched_id, matched_name, enriched_message, thread_id, attachments, requester_user_id, app,
+    ):
+        yield event
 
-    # An answer is passed on as it was typed: with more around it, a yes would be none.
-    enriched_message = message if app.interrupt_id else build_annotated_message(message, conversation_history)
 
+async def _run_routed(
+    workflow_id: str,
+    name: str,
+    message: str,
+    thread_id: str | None,
+    attachments: list[dict[str, Any]] | None,
+    requester_user_id: str | None,
+    app: AppAnswer,
+) -> AsyncIterator[str]:
+    """Say which workflow was chosen, then stream its run."""
+    yield f"data: {json.dumps({'type': 'routed', 'workflow_id': workflow_id, 'workflow_name': name})}\n\n"
     try:
         async for chunk in workflow_executor.execute_workflow_stream(
-            workflow_id=matched_id,
-            message=enriched_message,
+            workflow_id=workflow_id,
+            message=message,
             thread_id=thread_id,
             attachments=attachments,
             requester_user_id=requester_user_id,

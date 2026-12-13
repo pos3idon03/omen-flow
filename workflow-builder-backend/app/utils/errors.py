@@ -7,6 +7,7 @@ UNEXPECTED_MESSAGE = "Something went wrong. Please try again."
 
 # The question is gone: it was answered, stopped or replaced, or there was none. The screens compare this.
 NO_QUESTION_WAITING = "no_question_waiting"
+WAITING_FOR_REVIEWER = "waiting_for_reviewer"
 
 
 class WorkflowBuilderError(Exception):
@@ -89,6 +90,8 @@ class ConversationRefusedError(WorkflowBuilderError):
 
 class ReviewerRequiredError(ConversationRefusedError):
     """Someone tried to continue a run that only a reviewer may continue."""
+
+    code = WAITING_FOR_REVIEWER
 
     def __init__(self) -> None:
         super().__init__(

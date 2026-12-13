@@ -21,6 +21,8 @@ _APPROVAL_CHANNELS = {"slack", "approvals_page"}
 
 
 NO_PROMPT = "Please provide additional information."  # for a question without a text
+# Stored in the place of an action that could not be delivered, so that the sender is told once.
+NOT_DELIVERED = "An action waits for your answer. It could not be shown here, so it cannot be approved here."
 
 
 def question_id(thread_id: str, pause_id: str | None) -> str:
@@ -70,7 +72,7 @@ async def store_and_notify_trigger_interrupt(
         logger.info("Question not asked, its run was stopped: thread=%s", thread_id)
         return
     code = await sender_answers.code_beside_others(channel_id, sender_key, stored["id"])
-    delivered = await ask(channel, channel_type, sender_key, stored["id"], result, event_payload, code)
+    delivered = await ask(channel, channel_type, sender_key, stored, result, event_payload, code)
     if not delivered:
         logger.warning(
             "Question not delivered: channel=%s type=%s workflow=%s",
@@ -87,14 +89,14 @@ async def ask(
     channel: dict[str, Any],
     channel_type: str,
     sender_key: str,
-    record_id: str,
+    record: dict[str, Any],
     question: dict[str, Any],
     event_payload: dict[str, Any],
     code: str = "",
 ) -> bool:
-    """Send a question to the sender. ``code`` names it when more than one waits for them."""
+    """Send the question of ``record`` to the sender. ``code`` names it when more than one waits for them."""
     if sender_question.is_action(question):
-        return await show_action(channel, channel_type, sender_key, record_id, question, event_payload, code)
+        return await show_action(channel, channel_type, sender_key, record, question, event_payload, code)
     parts = (
         question.get("interrupt_prompt") or NO_PROMPT, question.get("interrupt_content"),
         code and f'Reply "{code}" followed by your answer.',
@@ -108,12 +110,15 @@ async def show_action(
     channel: dict[str, Any],
     channel_type: str,
     sender_key: str,
-    record_id: str,
+    record: dict[str, Any],
     question: dict[str, Any],
     event_payload: dict[str, Any],
     code: str = "",
 ) -> bool:
-    """Show the sender which action they are asked about. Only once that is stored can they approve it."""
+    """Show the sender which action they are asked about. Only once all of it was shown can they approve it.
+
+    When it cannot be delivered they are told so once, without its details.
+    """
     from app.features.workflow import workflow_executor
 
     message = sender_question.render(channel_type, question, workflow_executor.note_of(question), code)
@@ -121,11 +126,23 @@ async def show_action(
         channel, channel_type, sender_key, message.text, event_payload, blocks=message.blocks,
     )
     if delivered:
-        try:
-            await pending_interrupt_dal.set_prompt(record_id, message.action)
-        except Exception as exc:  # a yes shows it again
-            logger.error("Shown action not stored: question=%s error=%s", record_id, type(exc).__name__)
+        if not message.refusal:
+            await _remember(record["id"], message.action)
+    elif record.get("interrupt_prompt") != NOT_DELIVERED:
+        no = f"no {code}".strip()
+        if await channel_replier.send_channel_message(
+            channel, channel_type, sender_key, f'{NOT_DELIVERED} Reply "{no}" to reject it.', event_payload,
+        ):
+            await _remember(record["id"], NOT_DELIVERED)
     return delivered
+
+
+async def _remember(record_id: str, told: str) -> None:
+    """Store what the sender was told about an action."""
+    try:
+        await pending_interrupt_dal.set_prompt(record_id, told)
+    except Exception as exc:  # a yes shows it again
+        logger.error("Shown action not stored: question=%s error=%s", record_id, type(exc).__name__)
 
 
 def answer_to(record: dict[str, Any], answer: str) -> Callable[[list[WaitingPause]], WaitingPause]:
@@ -143,7 +160,9 @@ def answer_to(record: dict[str, Any], answer: str) -> Callable[[list[WaitingPaus
             raise ReviewerRequiredError() if any(map(needs_reviewer, pauses)) else NoQuestionError()
         question = workflow_executor.describe_pause(pause.id, pause.value)
         if sender_question.is_action(question) and is_approval(answer):
-            message = sender_question.render(record["channel_type"], question, code=record.get("code", ""))
+            message = sender_question.render(
+                record["channel_type"], question, workflow_executor.note_of(question), record.get("code", ""),
+            )
             if message.refusal:
                 raise message.refusal
             if record["interrupt_prompt"] != message.action:

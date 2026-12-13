@@ -18,7 +18,7 @@ from app.graph.state import WorkflowState
 from app.utils.errors import ReviewerRequiredError
 
 WAITING = "This is waiting for a reviewer's approval. It will continue once they answer."
-EVENT = {"type": "error", "message": WAITING}
+EVENT = {"type": "error", "message": WAITING, "code": "waiting_for_reviewer"}
 SEND = ("send_mail", {"to": "a@example.com"})
 DELETE = ("delete_record", {"id": "7"})
 

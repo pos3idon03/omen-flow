@@ -42,12 +42,13 @@ def test_which_refusals_mean_it():
         approval_manager.ApprovalAlreadyResolvedError({"status": "approved"}),
     ]
     other = [
-        errors.ReviewerRequiredError(), errors.ThreadBusyError(), errors.QuestionNotReadError(),
+        errors.ThreadBusyError(), errors.QuestionNotReadError(),
         errors.RunLockUnavailableError(), errors.QuestionUnknownError(), approval_manager.ApprovalNotQueuedError(),
         approval_manager.ApprovalNotAllowedError(), approval_manager.ApprovalNotFoundError("a"), ValueError("x"),
     ]
     assert [errors.code_of(e) for e in gone] == [{"code": CODE}] * len(gone)
     assert [errors.code_of(e) for e in other] == [{}] * len(other)
+    assert errors.code_of(errors.ReviewerRequiredError()) == {"code": "waiting_for_reviewer"}
 
 
 @pytest.mark.parametrize("why", ["answered", "out of date", "stopped"])
@@ -120,13 +121,14 @@ async def test_the_run_of_a_queued_answer(run, client, fake_redis, monkeypatch):
     assert fake_redis.events(run_id)[-1]["code"] == CODE
 
 
-async def test_other_refusals_have_no_code(run, client):
+async def test_other_refusals_do_not_have_this_code(run, client):
     run.plan = [SEND]
     await job()
     for path in ("/threads/t-1/resume", "/runs/resume", "/runs/start"):
         response = await client.post(path, json=BODY)
         assert response.status_code == 409 and response.json() == {
             "detail": "This is waiting for a reviewer's approval. It will continue once they answer.",
+            "code": "waiting_for_reviewer",
         }
     missing = await client.post("/approvals/00000000-0000-0000-0000-000000000009/resolve", json={"decision": "approved"})
     assert missing.status_code == 404 and "code" not in missing.json()

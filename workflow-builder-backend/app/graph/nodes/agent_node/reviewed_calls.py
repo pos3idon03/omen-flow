@@ -26,6 +26,8 @@ from app.utils.logger import get_logger
 logger = get_logger(__name__)
 
 _APPROVALS = frozenset({"approved", "approve", "yes", "true"})
+# "no", alone or before a comma or the like. In "no problem" and "No. 5 is right" it is none.
+_CLEAR_NO = re.compile(r"(no|reject|rejected)\s*($|[,:;!]|\.(?!\s*\d))", re.IGNORECASE)
 _STEP_LIMIT = 10_000  # the agent's own limit on tool rounds ends the run long before
 
 
@@ -68,7 +70,7 @@ def is_approval(answer: Any) -> bool:
 
 def is_clear_rejection(answer: Any) -> bool:
     """Whether ``answer`` says no, and is not just some text. A text that does not approve rejects too."""
-    return re.match(r"(no|reject|rejected)\b", str(answer).strip(), re.IGNORECASE) is not None
+    return _CLEAR_NO.match(str(answer).strip()) is not None
 
 
 def not_run(call: dict[str, Any], reason: str, **extra: Any) -> ToolMessage:

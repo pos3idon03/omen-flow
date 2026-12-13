@@ -56,7 +56,7 @@ def preview(**args) -> dict:
 
 
 def test_arguments_up_to_the_limit_are_whole():
-    args = {"a": "x" * (LIMIT - 10), "url": "https://example.com"[:10]}
+    args = {"a": "x" * (LIMIT - 14), "url": "https://example.com"[:10]}
     assert preview(**args) == {"type": "generic", "args": args}
 
 
@@ -68,7 +68,7 @@ def test_above_the_limit_they_are_cut_together_and_marked(args):
     shown = preview(**args)
     assert shown["too_long"] is True and list(shown["args"]) == list(args)
     kept = [v.removesuffix(f"\n{approval_formatter.SHORTENED}") for v in shown["args"].values()]
-    assert sum(map(len, kept)) == LIMIT
+    assert sum(map(len, kept)) + sum(map(len, args)) == LIMIT
     assert all(str(v).startswith(k) for v, k in zip(args.values(), kept))
     assert any(v.endswith(approval_formatter.SHORTENED) for v in shown["args"].values())
 
@@ -454,7 +454,7 @@ def test_a_name_that_only_contains_such_a_word_is_shown(name):
 @pytest.mark.parametrize("name", [
     "api_key", "apiKey", "APIKey", "API_KEY", "x-api-key", "apikey", "accessToken", "access-token", "ACCESS_TOKEN", "token",
     "password", "userPassword", "passwords", "client_secret", "secrets", "credentials", "cookies", "Authorization", "password2",
-    "accesstoken", "authtoken", "clientsecret",
+    "accesstoken", "authtoken", "clientsecret", "access_tokens", "refreshTokens",
 ])
 def test_a_name_with_such_a_word_is_masked(name):
     assert approval_formatter.mask_secrets({name: "v"}) == {name: "••••"}
@@ -490,3 +490,15 @@ async def test_an_approval_masked_before_this_change_is_refused_in_slack_too(run
     rows()[0]["interrupt_data"]["slack_tool_args"] = {"secretary_email": "••••"}
     await slack.click(slack_channel, f"{rows()[0]['id']}|approved")
     assert slack_api.responses[-1]["text"] == HIDDEN_IN_SLACK and rows()[0]["status"] == "pending"
+
+
+# -- names count too ---------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("args,too_long", [
+    ({"x" * (LIMIT - 1): "v"}, False), ({"x" * LIMIT: "v"}, True), ({"x" * 500_000: "v"}, True),
+    ({f"name{n}": "" for n in range(LIMIT // 4)}, True), ({"a": "x" * (LIMIT - 1)}, False), ({"a": "x" * LIMIT}, True),
+])
+def test_the_names_of_arguments_count(args, too_long):
+    shown = preview(**args)
+    assert shown.get("too_long", False) is too_long
+    assert sum(len(k) + len(v) for k, v in shown["args"].items()) <= LIMIT + 2 * len(f"\n{approval_formatter.SHORTENED}")

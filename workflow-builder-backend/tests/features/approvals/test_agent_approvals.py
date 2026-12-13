@@ -81,9 +81,9 @@ async def test_typing_and_the_old_buttons_approve_nothing(chat, team, rows):
     await chat()
     for text in ("yes", "approved"):
         await chat(text)
-        assert chat.events == [{"type": "error", "message": WAITING}]
+        assert chat.events == [{"type": "error", "message": WAITING, "code": "waiting_for_reviewer"}]
     await chat(path="/agents/a-1/chat/t-1/resume", decision="approved")
-    assert chat.events == [{"type": "error", "message": WAITING}]
+    assert chat.events == [{"type": "error", "message": WAITING, "code": "waiting_for_reviewer"}]
     assert team.ran == [] and len(rows()) == 1
 
 

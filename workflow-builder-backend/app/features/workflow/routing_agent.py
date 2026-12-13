@@ -259,7 +259,7 @@ async def _answer_what_waits(
         for one in waiting:
             if one.question:
                 await ask(
-                    channel, channel_type, sender_key, one.row["id"], one.question, event_payload, one.code,
+                    channel, channel_type, sender_key, one.row, one.question, event_payload, one.code,
                 )
             else:
                 await channel_replier.send_channel_message(
@@ -316,7 +316,9 @@ async def _resume_interrupt(
             await pending_interrupt_dal.reopen_interrupt(pending["id"])
         may_tell = await run_origin.flow_may_tell(thread_id) or not has_origin
         if may_tell and isinstance(exc, ActionNotShownError):
-            await show_action(channel, channel_type, sender_key, pending["id"], exc.question, event_payload, pending["code"])
+            await show_action(
+                channel, channel_type, sender_key, pending, exc.question, event_payload, pending["code"],
+            )
         elif may_tell:
             await channel_replier.send_channel_message(
                 channel, channel_type, sender_key, exc.message, event_payload,

@@ -21,7 +21,7 @@ TOOL_FAILURE = "tool_failure"  # the type of that question, and ``question`` in 
 SHORTENED = "… (shortened)"
 # Of one argument in a question that Slack or Telegram shows: no message has room for more.
 MAX_ARGUMENT_IN_MESSAGE = 4000
-# Of all arguments of an approval together, without their names. Nobody can approve an action with more.
+# Of all arguments of an approval together, with their names. Nobody can approve an action with more.
 MAX_ARGUMENTS_SHOWN = 50_000
 
 
@@ -34,12 +34,12 @@ def _is_clipped(text: Any) -> bool:
     return isinstance(text, str) and text.endswith(f"\n{SHORTENED}")
 
 
-# Whole words of a name, or two that follow each other. A plural counts too, except "tokens": those are mostly counted.
+# Whole words of a name, or two that follow each other. A plural counts too, but not "tokens" alone: "max_tokens" is a number.
 _SECRET_WORDS = frozenset({
     "token", "secret", "password", "passwd", "pwd", "passphrase", "apikey", "accesskey", "privatekey", "secretkey",
     "authorization", "credential", "cookie", "accesstoken", "authtoken", "refreshtoken", "clientsecret",
 })
-_PLURALS = frozenset(f"{word}s" for word in _SECRET_WORDS if not word.endswith("token"))
+_PLURALS = frozenset(f"{word}s" for word in _SECRET_WORDS) - {"tokens"}
 # The words of snake_case, kebab-case and camelCase, where "APIKey" is two.
 _WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")
 MASKED = "••••"
@@ -147,9 +147,12 @@ def slack_content(asked: dict[str, Any]) -> ChannelContent:
 def extract_content_preview(tool_name: str, tool_args: dict[str, Any]) -> dict[str, Any]:
     """The arguments as the app shows them, with ``too_long`` when they had to be cut (see ``is_too_long``)."""
     texts = {k: str(v) for k, v in tool_args.items()}
-    if sum(map(len, texts.values())) <= MAX_ARGUMENTS_SHOWN:
+    names = "".join(texts)
+    left = MAX_ARGUMENTS_SHOWN - len(names)
+    if sum(map(len, texts.values())) <= left:
         return {"type": "generic", "args": texts}
-    left = MAX_ARGUMENTS_SHOWN
+    if left < 0:
+        return {"type": "generic", "args": {clip_for_review(names, MAX_ARGUMENTS_SHOWN): ""}, "too_long": True}
     shown: dict[str, str] = {}
     for name, text in texts.items():
         shown[name] = clip_for_review(text, left)
