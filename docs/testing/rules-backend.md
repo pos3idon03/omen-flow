@@ -1,0 +1,233 @@
+# Rules of the servers, and the tests that prove them
+
+A name is that of a test file without `test_`, then of its tests without `test_`. Backend tests are in
+`workflow-builder-backend/tests/`, in the folder of their area. The others say so: `gateway` is `auth-gateway/tests/`,
+`reader` is `documents-reader/tests/`, `sandbox` is `sandbox-service/tests/`, `mcp` is `mcp-markitdown/tests/`. What a
+person sees on a screen is in [rules-frontend.md](rules-frontend.md), and what only the real stack can show is in
+[rules-e2e.md](rules-e2e.md).
+
+Run them with `python -m pytest` in the folder of a service. The backend also needs `requirements-dev.txt`. The backend
+test `the_list_of_rules` fails when a name in this list does not exist.
+
+## Approvals and questions
+
+| Rule | Test |
+| --- | --- |
+| Typed text never counts as the answer of a reviewer, whoever types it and wherever | `reviewer_required`: `a_typed_answer_is_refused`, `no_role_may_skip_the_reviewer`; `agent_approvals`: `typing_and_the_old_buttons_approve_nothing`; `every_way_to_run`: `typed_text_is_never_a_reviewers_answer` |
+| The same in Slack and Telegram | `reviewer_required`: `a_bot_thread_answers_no_question_of_a_reviewer`; `the_sender_knows_that_a_reviewer_is_asked`: `a_yes_meanwhile_is_no_answer_and_starts_nothing` |
+| Only members of the role, or an administrator, may answer | `answers_match_actions`: `only_the_right_people_may_answer`, `requests_without_a_role_are_listed_for_builders` |
+| Only four words approve where the person who asked may answer by typing: approved, approve, yes, true | `answer_words`: `no_other_word_approves`; `words_and_secrets`: `only_the_four_words_alone_approve` |
+| Approved by the shared Slack bot that asked, in its channel, and by no other bot or channel | `slack_approvals`: `personal_bot_cannot_approve`, `another_shared_bot_cannot_approve`, `a_click_from_another_slack_channel_is_refused`, `an_unsigned_click_is_refused` |
+| A guard or a step with a channel that nobody knows waits for a reviewer | `unknown_channels`: `a_stored_question_waits_for_a_reviewer`, `a_typed_yes_does_not_pass_it` |
+| An answer belongs to one question: an old message, an old id or an old job answers nothing newer | `answers_match_actions`: `an_old_message_cannot_approve_a_newer_action`, `the_graph_itself_refuses_a_pause_that_ended`; `the_question_that_was_shown`: `a_text_never_answers_another_question` |
+| One answer lets one call through, with the arguments that were shown | `each_call_is_asked`: `the_same_call_again_in_one_run_is_asked_again`, `arguments_that_differ_from_the_question_do_not_run`, `two_calls_in_one_turn_are_answered_one_by_one` |
+| The first answer wins, in Slack or in the app, also when both come at once | `slack_approvals`: `second_click_changes_nothing`, `an_answer_in_the_app_wins_over_a_later_click`, `answers_that_both_saw_it_pending_queue_one_resume` |
+| It also wins when its step failed afterwards | `an_answered_question_takes_no_second_answer`: `the_worker_refuses_the_second_one` |
+| An approved action never runs twice: not after an error, a crash, a repeated job, or typed text | `every_way_to_run`: `an_approved_action_whose_step_failed_never_runs_again`, `an_approved_action_that_was_cut_off_never_runs_again`; `typed_text_after_a_crash`: `an_action_that_ran_is_not_repeated`; `the_graph_repeats_no_action`; `resume_restarts`: `a_retried_resume_is_recorded_as_failed_and_not_run` |
+| The process may die between any two steps of an approval: the answer is kept, and nothing runs twice | `answers_match_actions`: `a_crash_before_queueing_is_repaired`, `a_restart_before_the_resume_began_continues`, `a_restart_after_the_resume_began_is_recorded`; `a_failed_action_ends_the_request`: `killed_while_the_action_ran`, `killed_before_the_answer_was_stored`, `killed_after_the_step_failed` |
+| An answer that was lost with the queue or the database is found and carried out | `failed_and_lost_answers`: `a_queued_answer_whose_job_is_gone_is_queued_again`; `answers_match_actions`: `a_lost_queue_reply_keeps_the_decision`, `a_lost_database_reply_is_repaired` |
+| A question that nobody was asked is asked within a minute | `nobody_asked`: `a_question_without_an_approval_is_asked_once`, `a_failure_to_ask_is_tried_again` |
+| After a failed action nothing else of that moment can be approved | `a_failed_action_ends_the_request`: `nobody_is_asked_about_the_other_one`, `the_answer_is_refused_and_says_why` |
+| Who reviews sees the whole action. What is cut can be rejected, never approved: in the app, in Slack, by typing, in the worker | `only_what_is_shown`: `it_cannot_be_approved_in_the_app`, `slack_cannot_approve_what_it_cuts`, `it_cannot_be_approved_by_typing`, `the_worker_refuses_it_too`; `words_and_secrets`: `what_is_cut_says_so_and_can_not_be_approved` |
+| A value of an argument cannot pretend to be another argument or hide characters | `answers_match_actions`: `a_value_cannot_pretend_to_be_another_argument`; `words_and_secrets`: `each_argument_is_one_line_and_nothing_in_it_is_invisible` |
+| Secrets are masked in channels, each by name. A masked object or list cannot be approved there | `only_what_is_shown`: `a_name_with_such_a_word_is_masked`, `slack_cannot_approve_what_it_hides`; `words_and_secrets`: `a_secret_is_never_shown_and_never_left_out_silently` |
+| Text of a person or a model does nothing in Slack: no mention, no link, no layout | `slack_approvals`: `outside_text_is_escaped_and_not_parsed`; `slack_restarts`: `replies_are_escaped` |
+| Any text reaches its reviewer: emoji, other scripts, HTML, NUL, 40,000 characters | `odd_texts`: `in_an_action`, `in_a_request` |
+| When an action may be partly done, the next question and every stop say so | `failed_and_lost_answers`: `a_kept_rejection_is_used_again_and_the_text_is_not`; `a_stopped_run_never_acts`: `the_next_run_and_the_user_are_told_what_may_be_partly_done`; `a_stop_tells_the_sender_too` |
+| While the store of the questions is down nothing is answered, lost or called gone | `compiled_without_a_store`: `the_question_stands_and_can_be_answered_afterwards`; `the_question_that_was_shown`: `a_store_that_is_down_does_not_end_the_question`; `last_gaps_of_stop`: `an_answer_is_refused_for_now_while_the_store_is_down` |
+| An answer that the graph refuses leaves an end in the activity log | `a_refused_answer_leaves_an_end`: `an_approval`, `an_approved_tool_that_is_gone` |
+| Every tool of a guarded skill asks, except the app's own on a list of exact names | `tools_that_do_not_ask`: `the_listed_tools_do_not_ask_and_only_from_their_own_source`, `without_knowing_the_source_a_listed_name_asks` |
+| A changed, removed or unreadable guard never opens the gate for what already waits | `waiting_question_decides`: `the_answer_counts_when_the_guard_was_removed`, `a_tool_that_could_not_be_loaded_keeps_the_question` |
+| Agents ask in every mode: workflow, own chat, plan, deep agent and its subagents | `agent_approvals`: `a_guarded_call_makes_an_approval_and_the_chat_says_it_waits`; `plans_ask`: `a_guarded_step_stops_the_plan_and_says_why`; `deep_mode_asks`: `a_subagent_asks_too` |
+| The answer about a tool that keeps failing is advice and lets nothing through | `each_call_is_asked`: `the_answer_about_a_failing_tool_is_guidance_and_grants_nothing` |
+| The server does not start with a version of LangGraph that it was not checked with | `failed_and_lost_answers`: `neither_program_starts_with_another_library`, `the_library_versions_are_pinned` |
+| Old rows, and requests of older apps without the new fields, approve nothing by accident | `only_what_is_shown`: `an_old_row_without_any_of_the_new_fields`; `the_question_that_was_shown`: `any_other_text_is_no_answer_to_an_unseen_action` |
+
+## Who may do what
+
+The decision for every route of the app is the table in `who_may_use_each_route`. It is compared with the routes that the
+app really has, so a new route without a decision fails there.
+
+| Rule | Test |
+| --- | --- |
+| Every route has one decision: public, anyone, own, builder or admin | `who_may_use_each_route`: `every_route_has_a_decision_and_every_decision_a_route`, `no_route_is_in_the_table_twice` |
+| A lower role is refused and changes nothing, and the right one is let in | `who_may_use_each_route`: `a_lower_role_is_refused_and_changes_nothing`, `the_role_of_the_table_is_let_in` |
+| Without a valid sign-in there is nothing but the public routes | `who_may_use_each_route`: `without_a_valid_sign_in_there_is_nothing`; `removed_routes`: `public_prefixes_hold_no_removed_routes` |
+| What counts for everybody is changed by Builders only | `who_may_change_workflows`: `only_builders_change_or_run_tools_prompts_and_grants`; `who_may_use_each_route`: `what_changes_something_is_not_for_anyone` |
+| Only an Admin changes who reviews | `who_may_change_workflows`: `a_builder_cannot_change_reviewers`, `an_admin_can` |
+| A run, a conversation, a plan and a thread belong to who started them. Others get the answer for an id that does not exist | `conversation_owners`: `others_get_the_answer_for_an_id_that_does_not_exist`, `others_do_not_find_a_plan`, `others_do_not_find_a_run`, `nothing_starts_on_the_thread_of_somebody_else`, `two_people_never_both_get_a_thread` |
+| An Admin finds them, and does not become their owner | `conversation_owners`: `the_owner_and_administrators_may`, `an_admin_who_writes_in_a_conversation_does_not_take_it` |
+| While nobody can tell whom something belongs to, nobody gets it | `conversation_owners`: `nothing_is_given_away_while_the_store_is_down` |
+| Below a Builder an agent needs a grant, also in a plan | `who_may_use_an_agent`: `an_agent_without_a_grant_does_not_start`, `a_plan_offers_no_agent_to_somebody_without_a_grant` |
+| Only Builders read memories and what people write to bots | `who_may_read_the_memories`: `a_viewer_can_neither_read_nor_change_them`; `who_reads_bot_messages`: `only_builders_read_the_messages_of_bots` |
+| An id that is none is not found, and no route breaks | `ids_that_are_none`: `none_of_them_breaks` |
+| The same name twice is a conflict with a sentence, without the text of the database | `names_that_exist_once`: `the_same_name_twice_is_refused`, `an_agent_is_granted_once` |
+| A refusal has a code beside its sentence | `codes_of_refusals`: `each_has_its_code`, `a_route_passes_on_every_code` |
+| Routes of removed features are gone | `removed_routes`: `removed_get_routes_are_gone`, `removed_post_routes_are_gone` |
+
+## Runs, stop and restart
+
+| Rule | Test |
+| --- | --- |
+| A conversation has one run at a time, whichever process works on it | `one_run_at_a_time`: `the_holder_is_alone_and_frees_the_thread`, `only_the_owner_releases`, `a_run_that_lost_the_thread_is_stopped` |
+| A crashed run blocks its conversation for a minute at most | `one_run_at_a_time`: `a_crashed_run_blocks_for_a_minute_at_most` |
+| Without Redis nothing runs, and nobody is told otherwise | `one_run_at_a_time`: `without_redis_nothing_runs`; `a_stopped_run_never_acts`: `without_redis_no_route_claims_success` |
+| After "stopped" nothing of that run acts, asks or answers | `a_stopped_run_never_acts`: `an_answer_in_preparation_does_not_survive_the_stop`, `a_queued_answer_is_not_taken_for_a_new_request`, `no_message_goes_to_the_reviewer_of_a_run_that_was_just_stopped`; `stop_ends_the_question` |
+| A stop says how it ended, as a value that the screens compare | `outcome_of_a_stop`: `the_values_are_fixed`, `every_route_passes_every_outcome_on` |
+| A stop leaves newer runs and questions alone | `a_stopped_run_never_acts`: `stopping_an_old_answer_leaves_a_newer_question_alone` |
+| A worker that shuts down, or a reader that leaves, loses no question and no answer | `stop_and_shutdown`; `agent_approvals`: `a_client_that_leaves_while_the_agent_asks_loses_nothing` |
+| Two that write about the same answer or plan at once: no mark is lost | `two_writers_lose_no_mark`: `the_start_keeps_the_mark_of_another`, `a_stop_of_a_plan_is_not_lost_to_another_writer` |
+| Each run ends on record once: done, stopped, failed, at its limit | `unfinished_runs`: `the_limit_is_recorded_whatever_the_app_called`, `a_cancel_after_the_end_adds_no_second_one`; `run_ids`: `an_end_on_record_is_not_recorded_again` |
+| The screen that follows a run hears that its question was closed, and no end that is none | `closed_questions_reach_the_screen`: `a_stop_is_told_once`, `a_run_at_work_is_not_called_ended` |
+| A request gets an answer of its own, never an earlier one | `no_old_answer`: `each_request_without_a_plan_gets_an_answer_of_its_own` |
+| A condition chooses the next step. A name that a model made up leads nowhere | `where_a_run_goes_next`: `a_word_in_the_last_message`, `the_supervisor_can_only_name_its_own_agents` |
+| A tool that is slow, down or answers nonsense holds up no other, and the agent is told | `tools_that_fail`: `one_that_fails_or_hangs_holds_up_no_other`, `whatever_it_answers_is_a_text`, `a_long_answer_says_that_it_was_cut` |
+| A log that is down does not make a done action look undone | `tools_that_fail`: `a_log_that_is_down_does_not_make_a_done_action_fail`; `history_failures` |
+| A workflow whose tool was deleted still runs | `missing_tools`: `agent_node_runs_when_its_only_tool_is_gone` |
+| A long text that was made to keep the worker busy is read at once | `patterns`: `a_long_text_is_read_at_once`; `unfinished_runs`: `a_long_message_is_read_at_once` |
+| A queue that is full or down is refused with a sentence | `a_queue_that_is_down`: `it_is_not_described`; `answers_match_actions`: `a_full_queue_opens_the_request_again` |
+| With the guard for personal data the model gets none of it, also beside a picture | `personal_data_stays_here`: `the_model_never_gets_it`, `one_that_looks_like_two_kinds_leaves_no_rest`, `also_with_a_picture_and_after_tools_were_bound` |
+
+## Plans
+
+| Rule | Test |
+| --- | --- |
+| Every step runs once, with its own task, and gets the results that it needs | `every_step_of_a_plan`: `independent_steps_of_one_agent_all_run`, `a_step_waits_for_all_it_needs_and_gets_the_result_of_each`, `a_step_gets_nothing_that_was_for_another_step` |
+| Only a step that ran is called done | `every_step_of_a_plan`: `an_agent_that_cannot_start_does_not_pass_with_its_last_result` |
+| A new plan says which open steps it replaces. The app guesses nothing | `a_new_plan_names_what_it_replaces`: `two_answers_that_do_not_say_it_leave_the_open_steps_as_they_were`, `the_words_of_a_step_decide_nothing` |
+| What was not carried out is named by the app at the end | `what_was_not_carried_out`: `the_app_names_the_open_steps`, `so_does_a_channel` |
+| A plan that waits for a reviewer goes on after the answer, also hours later | `plans_ask`: `the_answer_ends_the_step_and_the_plan_goes_on`, `a_plan_that_still_waits_after_hours_goes_on` |
+| A stopped plan stays stopped, and takes no answer | `a_stopped_plan_stays_stopped`: `a_stop_while_the_step_asks_ends_the_plan`, `an_answer_to_a_stopped_plan_is_refused` |
+| A job that goes on with a plan is repeated only when nothing of it had begun | `plan_resume_tries`: `cut_off_before_it_began_it_runs_again`, `cut_off_after_it_began_it_is_only_recorded` |
+| Every request begins a plan of its own | `follow_up_requests`: `a_follow_up_request_does_all_its_steps` |
+
+## Slack, Telegram and pairing
+
+| Rule | Test |
+| --- | --- |
+| Only Slack can call the webhook of a Slack bot: signed, within five minutes, over the bytes that came | `slack_events`: `unsigned_request_is_rejected`, `bad_signature_is_401`, `verification_uses_the_raw_bytes`; `slack_client`: `signature_edges` |
+| Only Telegram can call that of a Telegram bot | `telegram_proves_itself`: `a_call_without_the_secret_is_refused` |
+| A key of one kind of bot does not work for the other, nor one of a bot that is off | `slack_events`: `telegram_key_does_not_work_on_the_slack_route`, `inactive_channel_is_404` |
+| The same event twice starts one run. One that could not be queued is taken the next time | `slack_events`: `mention_delivered_twice_starts_one_run`, `queue_failure_releases_the_key_and_returns_503`; `telegram`: `an_update_that_comes_twice_is_one_message` |
+| A body that is too large is refused before it is read | `slack_events`: `oversized_body_is_refused_before_it_is_read` |
+| A personal bot knows its owner by a code that works once, for a time, in a private chat | `pairing`: `a_code_works_once`, `an_old_code_does_not_work`, `a_code_counts_only_in_a_private_chat`, `wrong_codes_are_limited` |
+| It answers nobody else | `pairing`: `a_stranger_gets_one_sentence_and_starts_nothing`, `a_queued_message_of_a_stranger_starts_nothing` |
+| It starts only what its owner may run at that moment, and nothing when the gateway cannot say | `what_a_personal_bot_may_start`: `only_what_the_owner_may_run_is_offered`, `a_right_that_is_gone_between_the_offer_and_the_yes`, `nothing_is_offered_when_the_gateway_cannot_be_asked`; `owner_rights`: `without_a_clear_answer_nobody_may_do_anything` |
+| In a group only who asked can answer. Who cannot be told apart starts and answers nothing | `telegram_groups`: `another_member_answers_nothing`, `who_does_not_write_as_themselves_starts_and_answers_nothing` |
+| With more than one open question an answer names its own by a code | `one_yes_for_one_action`: `a_bare_yes_never_approves_what_was_shown_with_a_code`, `a_yes_with_a_code_approves_exactly_that_one` |
+| The sender sees the whole action before a yes can count | `the_sender_sees_the_action`: `the_question_shows_the_tool_and_all_arguments`, `what_does_not_fit_cannot_be_approved_there` |
+| A result goes to the conversation that asked, once, wherever the answer was given | `run_origin`: `two_jobs_at_once_send_one_result`, `a_run_of_the_app_sends_nothing`; `own_conversation`: `the_result_of_another_persons_request_stays_in_the_app` |
+| Every request from a channel ends with a text, and it holds no note of the app | `every_request_is_answered`: `a_run_with_notes_alone_says_that_it_is_done`; `only_replies_reach_a_channel`: `notes_of_the_agents_are_marked`, `a_failure_is_told_without_its_text` |
+| A long text arrives whole and in order | `messages_files_addresses`: `the_parts_are_the_whole_text`, `slack_gets_all_of_it`, `telegram_gets_all_of_it` |
+| One sender cannot use up the limit of a channel | `slack_restarts`: `one_sender_cannot_use_up_the_channel_limit` |
+| A new token that does not work leaves the connection that works | `slack_activation`: `bad_replacement_token_keeps_the_working_connection`, `database_failure_deletes_the_new_bots_webhook_for_a_different_bot` |
+
+## Secrets and keys
+
+| Rule | Test |
+| --- | --- |
+| Tokens and signing secrets are stored encrypted and are never in an answer | `channel_secrets`: `token_is_encrypted_and_never_returned`, `reads_and_activate_never_return_the_token`, `422_does_not_echo_the_token_on_channels` |
+| Nor in a log, with the address of a webhook | `channel_secrets`: `webhook_path_secret_is_masked_in_logs`, `failed_send_does_not_log_the_token`; `slack_activation`: `activation_logs_do_not_hold_secrets` |
+| A saved key goes only to the address that it was saved for | `llm_routes`: `a_new_address_needs_the_key_again`, `a_key_is_not_copied_to_another_address`; `key_of_an_agents_model`: `the_key_of_a_model_found_by_its_name_is_not_used_elsewhere`; `key_of_the_ocr_model`: `the_key_of_another_vendor_never_goes_to_mistral`; `where_the_judges_ask`: `each_key_goes_only_to_its_own_address` |
+| An address that somebody entered never gets a key of the server | `the_servers_own_key`: `a_chat_model`, `models_of_the_knowledge_stores_and_the_connection_test` |
+| The key of an MCP server is in no error, answer or log | `keys_in_errors`: `loading_does_not_show_it`, `a_run_does_not_show_it` |
+| What people write is not in the logs of the worker, nor is the text of an exception | `worker_logs`: `start_and_success_lines_hide_the_message`; `no_exception_text_in_the_logs`: `a_job_that_fails` |
+| Without a good `ENCRYPTION_KEY` nothing is stored in the clear | `what_the_server_setup_promises`: `without_a_good_key_nothing_is_stored_in_the_clear`, `another_key_does_not_open_it` |
+| The history of a tool holds no key and no address | `versions_of_prompts`: `the_history_of_a_tool_holds_no_key_and_no_address` |
+
+## Addresses
+
+| Rule | Test |
+| --- | --- |
+| No address of a private network, however it is written, when it is saved, tested or used | `addresses_people_enter`: `private_addresses_are_refused`, `a_model_saved_before_is_not_used`, `a_tool_is_not_saved_tested_or_used_with_it`; `messages_files_addresses`: `no_writing_of_a_private_address_is_let_through` |
+| Nor after a redirect, in the API and in the worker | `addresses_people_enter`: `a_redirect_does_not_lead_there_either`, `the_worker_has_the_guard_too` |
+| `ALLOWED_PRIVATE_HOSTS` opens what it names, never a service of the app | `addresses_people_enter`: `named_hosts_are_let_through`, `the_services_of_the_app_cannot_be_named`, `every_service_of_the_compose_file_is_known` |
+| A `response_url` leads to Slack only | `slack_client`: `post_response_refuses_other_hosts`, `post_response_does_not_follow_redirects` |
+| A search that would leave the own search engine is not sent | `searxng_queries`: `a_query_that_leads_elsewhere_is_refused` |
+| An exported document opens no file of the server and no inner address | `a_document_holds_only_the_text`: `no_way_to_write_it_opens_a_file_of_the_server`, `no_address_of_the_own_network_is_asked` |
+
+## Documents, files and knowledge bases
+
+| Rule | Test |
+| --- | --- |
+| Other kinds of files, and one byte above the limit, are refused | `files_of_people`: `the_largest_file`, `other_kinds_are_refused`; `knowledge_bases`: `the_largest_file`; reader `files_people_send`: `the_size_of_a_file`, `other_kinds_are_not_opened` |
+| A small file that unpacks to gigabytes is refused | reader `files_people_send`: `a_zip_bomb_is_not_unpacked` |
+| An empty, broken or locked file is refused and not kept | reader `files_people_send`: `what_cannot_be_read_is_refused_and_not_kept` |
+| A name never leaves its folder, and any script can be stored | `messages_files_addresses`: `a_file_name_stays_in_its_folder_and_can_be_written`; `files_of_people`: `any_name_is_stored_in_the_folder_and_nowhere_else`, `nothing_outside_the_shared_folder_is_given`; `attached_files`: `a_shared_file_stays_in_the_shared_folder` |
+| The files of a message stay until its run ends, also while it waits, then they go | `files_stay_until_the_end`: `a_file_is_readable_after_the_answer`, `a_stop_while_it_waits_deletes_the_file`; reader `documents_are_kept`: `a_file_is_readable_after_a_restart` |
+| What an agent notes about a file stays in its chat | `notes_stay_in_their_chat`: `another_chat_does_not_read_them` |
+| A document is deleted only through its own knowledge base | `knowledge_bases`: `a_document_is_deleted_only_through_its_own_store` |
+| Reading in always ends, and can be started again after a fault | `knowledge_bases`: `cutting_into_parts_always_ends`, `when_it_could_not_be_queued_it_can_be_tried_again`, `a_fault_ends_it_and_it_can_be_tried_again` |
+| A file that an agent made stays until the storage has it | `files_of_people`: `a_file_stays_until_it_is_in_the_storage` |
+| Every change of a prompt is kept. The name of a version is no option of git | `versions_of_prompts`: `a_change_is_taken_back_and_that_is_a_version_too`, `another_name_is_not_found_and_changes_nothing` |
+
+## Sandbox and MCP servers
+
+| Rule | Test |
+| --- | --- |
+| The sandbox answers only with its key. Without one set it answers nobody | sandbox `routes`: `missing_or_wrong_key_is_refused`, `without_a_configured_key_everything_is_refused` |
+| A container has no rights, no way to the app and no key | sandbox `what_a_sandbox_may`: `a_container_has_no_rights_and_no_way_out`, `it_cannot_gain_rights`; sandbox `routes`: `right_key_starts_a_container_that_never_sees_it` |
+| Each conversation has a container of its own, which goes after its time | `sandbox_sessions`: `a_conversation_does_not_see_the_files_of_another`; sandbox `what_a_sandbox_may`: `an_unused_sandbox_is_removed_after_its_time` |
+| There are never more containers than allowed | sandbox `session_limit`: `many_at_the_same_moment_stay_within_the_limit` |
+| Files are written and read in the workspace only | sandbox `paths`: `path_outside_the_workspace_is_refused` |
+| A bundled MCP server asks for the key. All five have the same check | mcp `key`: `every_server_has_the_same_check_and_uses_it`, `without_the_key_nothing_comes_through`, `the_host_header_cannot_pretend_to_be_the_health_check` |
+| It starts at once, and ends when its program does not answer | mcp `start`: `a_server_that_answers_is_used`, `a_server_that_never_answers_ends_the_proxy` |
+
+## Schedules
+
+| Rule | Test |
+| --- | --- |
+| A schedule keeps its time of day. Being late does not add up | `when_a_schedule_runs`: `every_day_stays_at_its_time` |
+| Times are UTC, for a start in any time zone, and summer time moves nothing | `when_a_schedule_runs`: `the_same_moment_in_any_time_zone_is_the_same_schedule`, `summer_time_moves_no_run` |
+| No run before the start or from the end on | `when_a_schedule_runs`: `no_run_comes_before_the_start`, `nothing_runs_from_the_end_on` |
+| After a long stop one run makes up for all | `when_a_schedule_runs`: `after_a_long_stop_one_run_makes_up_for_all` |
+| One due time is one run, also with two schedulers | `true_end`: `two_schedulers_queue_a_due_time_once`, `a_due_time_that_could_not_be_marked_is_queued_once` |
+| A run that had begun is never repeated | `scheduled_runs`: `one_that_had_begun_is_recorded_and_the_next_one_runs`, `after_a_crash_nothing_is_repeated` |
+| A broken schedule, or a slow repair, holds up no other | `when_a_schedule_runs`: `one_broken_schedule_holds_up_no_other`; `true_end`: `repairs_do_not_hold_up_schedules_and_survive_errors` |
+| Nobody can know the ids of a scheduled run beforehand | `run_ids`: `the_ids_do_not_follow_from_the_schedule` |
+
+## Simulator and judges
+
+| Rule | Test |
+| --- | --- |
+| A simulation never acts: every tool is a stand-in, code does not run, nothing is stored | `a_simulation_never_acts`: `the_tools_are_mocks`, `code_is_not_run`, `files_are_not_stored` |
+| When no judge answered, nothing counts as checked | `where_the_judges_ask`: `an_answer_without_a_verdict_is_not_a_pass`, `a_trust_report_without_a_judge_has_no_score` |
+
+## Sign-in, accounts and the gateway
+
+| Rule | Test |
+| --- | --- |
+| A wrong password and an unknown person get the same answer | gateway `sign_in`: `a_wrong_password_and_an_unknown_person_get_the_same_answer` |
+| The password alone is not enough with a second factor | gateway `two_factor`: `the_password_alone_gives_no_token`; `which_token_signs_in`: `the_password_alone_is_not_enough_with_a_second_factor` |
+| The same for the gateway's own routes. **Broken today**, marked as a known fault | gateway `two_factor`: `the_challenge_cannot_be_exchanged_for_an_access_token`, `the_challenge_is_no_access_token` |
+| A new setup does not switch the second factor off, and a number counts once. **Broken today**, marked as known faults | gateway `two_factor`: `a_new_setup_does_not_switch_it_off`, `a_number_counts_once` |
+| A recovery code counts once, and only for its owner | gateway `two_factor`: `a_recovery_code_counts_once`, `a_recovery_code_of_somebody_else_does_not_count` |
+| A link for a new password works once, for fifteen minutes, and nobody learns who has an account | gateway `password_reset`: `a_link_works_once`, `a_link_lasts_fifteen_minutes`, `the_answer_does_not_say_who_has_an_account` |
+| Tries are limited: sign-in, codes, links | gateway `password_reset`: `each_has_its_limit`; gateway `two_factor`: `codes_cannot_be_tried_out`; gateway `server_setup`: `a_visitor_has_one_limit` |
+| People and roles are for administrators, and a changed role counts from the next look on | gateway `sign_in`: `people_and_roles_are_for_administrators`, `a_role_counts_from_the_next_look_on` |
+| Closed sign-up creates no account | gateway `signup`: `closed_sign_up_creates_no_account` |
+| The route for the rights of a person asks for its own key, and does not exist without one | gateway `user_rights`: `a_wrong_or_missing_key_is_refused`, `without_a_key_there_is_no_such_route` |
+| A picture is an image that runs nothing | gateway `profile`: `only_images_that_run_nothing`, `the_size_of_a_picture` |
+
+## Clean-up
+
+| Rule | Test |
+| --- | --- |
+| Records of a finished plan go after 30 days. What could still refuse or continue something stays | `old_records_of_plans`: `the_records_of_a_finished_plan_go_after_30_days`, `a_plan_that_waits_for_a_reviewer_stays_and_can_be_answered` |
+| Where a run came from is forgotten after its time | `run_origin`: `old_origins_are_removed` |
+| Files in the shared folder go after their time, the history of prompts stays | `old_files_go`: `exactly_after_its_time`, `the_history_stays_and_empty_folders_go` |
+| Files of the documents-reader are kept for seven days at most | reader `documents_are_kept`: `a_file_is_kept_for_seven_days` |
+| A fault does not end a clean-up for good | `old_files_go`: `a_fault_does_not_end_the_clean_up`; reader `documents_are_kept`: `the_cleanup_goes_on_after_an_error` |
+
+## What a server needs to start
+
+| Rule | Test |
+| --- | --- |
+| At home only the gateway, the backend and the two apps are open to the network | `what_the_server_setup_promises`: `at_home_only_the_four_are_open_to_the_network`, `redis_the_databases_and_the_sandbox_publish_nothing` |
+| On a server nothing is, except for its own proxy | `what_the_server_setup_promises`: `a_server_publishes_the_four_for_its_proxy_and_nothing_else` |
+| A server does not start with a public secret, or without one | `what_the_server_setup_promises`: `a_server_does_not_start_with_a_public_secret`; gateway `first_accounts`: `a_known_secret_is_refused_with_real_accounts`, `what_is_missing_is_named` |
+| A server has no mock people, and the first administrator has a password of their own | `what_the_server_setup_promises`: `a_server_has_no_mock_people_and_asks_everybody_to_sign_in`; gateway `first_accounts`: `without_a_password_of_your_own_there_is_no_account` |
+| Only the listed sites may call the API with a sign-in | `cors`; gateway `server_setup`: `credentials_are_never_allowed_for_every_site` |
+| Redis may come later than the backend, and asks for a password | `redis_comes_later`: `the_queue_turns_on_when_redis_answers`; `redis_settings`: `password_comes_from_its_own_variable` |
+
+The migrations have tests of their own, which need Postgres: `workflow-builder-backend/tests/migrations/`.
