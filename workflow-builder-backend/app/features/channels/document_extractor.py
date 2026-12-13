@@ -97,7 +97,7 @@ def extract_excel_content(file_bytes: bytes, filename: str) -> str:
 
         return "\n".join(parts)
     except Exception as e:
-        logger.error("Excel extraction failed for %s: %s", filename, e)
+        logger.error("Excel extraction failed: %s", type(e).__name__)
         return f"[Could not extract content from {filename}: {e}]"
 
 
@@ -174,7 +174,7 @@ def extract_powerpoint_text(file_bytes: bytes, filename: str) -> str:
 
         return "\n".join(parts)
     except Exception as e:
-        logger.error("PowerPoint extraction failed for %s: %s", filename, e)
+        logger.error("PowerPoint extraction failed: %s", type(e).__name__)
         return f"[Could not extract content from {filename}: {e}]"
 
 
@@ -211,7 +211,7 @@ def extract_pdf_text(file_bytes: bytes, filename: str) -> str:
         doc.close()
         return "\n".join(parts)
     except Exception as e:
-        logger.error("PDF extraction failed for %s: %s", filename, e)
+        logger.error("PDF extraction failed: %s", type(e).__name__)
         return f"[Could not extract content from {filename}: {e}]"
 
 
@@ -257,7 +257,7 @@ def extract_docx_text(file_bytes: bytes, filename: str) -> str:
 
         return "\n".join(parts)
     except Exception as e:
-        logger.error("Word document extraction failed for %s: %s", filename, e)
+        logger.error("Word document extraction failed: %s", type(e).__name__)
         return f"[Could not extract content from {filename}: {e}]"
 
 

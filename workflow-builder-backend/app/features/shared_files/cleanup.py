@@ -61,9 +61,9 @@ def cleanup_stale_files(
                 if os.stat(filepath).st_mtime < cutoff:
                     os.unlink(filepath)
                     deleted += 1
-                    logger.debug("Deleted stale shared file: %s", filepath)
+                    logger.debug("Deleted a stale shared file")
             except OSError as exc:
-                logger.warning("Could not delete '%s': %s", filepath, exc)
+                logger.warning("Could not delete a stale shared file: %s", type(exc).__name__)
 
     for dirpath, dirnames, filenames in os.walk(root, topdown=False):
         rel = os.path.relpath(dirpath, root)
@@ -101,4 +101,4 @@ async def shared_files_cleanup_loop() -> None:
                     "Shared-files cleanup: deleted %d stale file(s)", count,
                 )
         except Exception as exc:
-            logger.error("Shared-files cleanup cycle failed: %s", exc)
+            logger.error("Shared-files cleanup cycle failed: %s", type(exc).__name__)

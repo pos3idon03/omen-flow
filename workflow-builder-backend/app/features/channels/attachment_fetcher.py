@@ -99,7 +99,7 @@ async def fetch_telegram_attachments(
                 if guessed and guessed in ALLOWED_MIMES:
                     mime_type = guessed
                 else:
-                    logger.debug("Skipping unsupported Telegram attachment: %s (%s)", filename, mime_type)
+                    logger.debug("Skipping unsupported Telegram attachment: %s", mime_type)
                     continue
 
             try:
@@ -107,7 +107,7 @@ async def fetch_telegram_attachments(
                 get_resp.raise_for_status()
                 file_path = get_resp.json().get("result", {}).get("file_path", "")
                 if not file_path:
-                    logger.warning("Telegram getFile returned no file_path for %s", filename)
+                    logger.warning("Telegram getFile returned no file_path")
                     continue
 
                 dl_resp = await client.get(f"{base_file}/{file_path}")
@@ -116,12 +116,9 @@ async def fetch_telegram_attachments(
 
                 payload = await process_file(file_bytes, filename, mime_type, folder=folder)
                 results.append(payload.model_dump())
-                logger.info("Processed Telegram attachment: %s (%s)", filename, mime_type)
+                logger.info("Processed Telegram attachment: %s", mime_type)
             except Exception as exc:
                 # httpx errors embed the request URL, which holds the bot token.
-                logger.warning(
-                    "Failed to process Telegram attachment %s: %s",
-                    filename, type(exc).__name__,
-                )
+                logger.warning("Failed to process a Telegram attachment: %s", type(exc).__name__)
 
     return results

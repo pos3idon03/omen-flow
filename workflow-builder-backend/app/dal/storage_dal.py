@@ -113,11 +113,10 @@ async def _create_signed_url_rest(storage_path: str, expiry: int) -> str:
                     return f"{supabase_url}/storage/v1{signed_path}"
                 return signed_path
         logger.warning(
-            "REST signed-URL creation failed (%d): %s",
-            resp.status_code, resp.text[:200],
+            "REST signed-URL creation failed: status=%d", resp.status_code,
         )
     except Exception as exc:
-        logger.warning("REST signed-URL request error: %s", exc)
+        logger.warning("REST signed-URL request error: %s", type(exc).__name__)
     return ""
 
 
@@ -139,8 +138,7 @@ async def _create_signed_url_with_retry(
             )
         if not signed_url:
             logger.warning(
-                "create_signed_url returned empty (attempt %d/%d) for %s",
-                attempt, _SIGN_RETRIES, storage_path,
+                "create_signed_url returned empty (attempt %d/%d)", attempt, _SIGN_RETRIES,
             )
             await asyncio.sleep(_SIGN_RETRY_DELAY * attempt)
             continue
@@ -150,27 +148,22 @@ async def _create_signed_url_with_retry(
 
         last_url = signed_url
         logger.warning(
-            "Signed URL failed verification (attempt %d/%d) for %s",
-            attempt, _SIGN_RETRIES, storage_path,
+            "Signed URL failed verification (attempt %d/%d)", attempt, _SIGN_RETRIES,
         )
         await asyncio.sleep(_SIGN_RETRY_DELAY * attempt)
 
     logger.warning(
-        "SDK signing failed after %d attempts for %s; trying REST API fallback",
-        _SIGN_RETRIES, storage_path,
+        "SDK signing failed after %d attempts; trying REST API fallback", _SIGN_RETRIES,
     )
     rest_url = await _create_signed_url_rest(storage_path, expiry)
     if rest_url and await _verify_signed_url(rest_url):
         return rest_url
 
     if rest_url:
-        logger.warning("REST fallback URL also failed verification for %s", storage_path)
+        logger.warning("REST fallback URL also failed verification")
 
     if last_url:
-        logger.error(
-            "All signed-URL strategies failed for %s; returning last URL as fallback",
-            storage_path,
-        )
+        logger.error("All signed-URL strategies failed; returning last URL as fallback")
         return last_url
 
     raise RuntimeError(
@@ -204,7 +197,7 @@ async def _verify_signed_url(url: str) -> bool:
         )
         return False
     except Exception as exc:
-        logger.debug("Signed URL verification request failed: %s", exc)
+        logger.debug("Signed URL verification request failed: %s", type(exc).__name__)
         return False
 
 
@@ -266,17 +259,14 @@ async def _upload_with_retry(
             return
         except Exception as exc:
             if attempt > 1 and _is_duplicate_error(exc):
-                logger.info(
-                    "Upload retry got 409 Duplicate for %s — file already stored, treating as success",
-                    original_name,
-                )
+                logger.info("Upload retry got 409 Duplicate — file already stored, treating as success")
                 return
             last_exc = exc
             if attempt < _UPLOAD_MAX_RETRIES:
                 delay = _UPLOAD_RETRY_DELAY * attempt
                 logger.warning(
-                    "Storage upload attempt %d/%d failed for %s: %s — retrying in %.1fs",
-                    attempt, _UPLOAD_MAX_RETRIES, original_name, exc, delay,
+                    "Storage upload attempt %d/%d failed: %s — retrying in %.1fs",
+                    attempt, _UPLOAD_MAX_RETRIES, type(exc).__name__, delay,
                 )
                 await asyncio.sleep(delay)
     raise last_exc  # type: ignore[misc]
@@ -298,7 +288,7 @@ async def upload_file(
     storage_path = _build_storage_path(original_name, folder)
 
     await _upload_with_retry(storage_path, file_bytes, content_type, original_name)
-    logger.info("Uploaded %s to %s/%s", original_name, BUCKET_NAME, storage_path)
+    logger.info("Uploaded a file to %s", BUCKET_NAME)
 
     signed_url = await _create_signed_url_with_retry(storage_path)
 
@@ -343,7 +333,7 @@ async def list_files(folder: str) -> list[dict[str, Any]]:
             )
         return result if isinstance(result, list) else []
     except Exception as exc:
-        logger.debug("list_files('%s') failed: %s", folder, exc)
+        logger.debug("list_files failed: %s", type(exc).__name__)
         return []
 
 
@@ -361,4 +351,4 @@ async def delete_file(path: str) -> None:
         await asyncio.to_thread(
             lambda: db_manager.client.storage.from_(BUCKET_NAME).remove([path]),
         )
-    logger.info("Deleted %s/%s", BUCKET_NAME, path)
+    logger.info("Deleted a file of %s", BUCKET_NAME)

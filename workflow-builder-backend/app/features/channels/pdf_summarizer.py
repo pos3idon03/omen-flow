@@ -110,8 +110,8 @@ async def _summarize_batch(
         return f"--- {page_label} (summary) ---\n{summary}"
     except Exception as exc:
         logger.warning(
-            "LLM summarization failed for %s %s, using truncated fallback: %s",
-            filename, page_label, exc,
+            "LLM summarization failed for %s of a PDF, using truncated fallback: %s",
+            page_label, type(exc).__name__,
         )
         truncated = batch_text[:_BATCH_FALLBACK_CHARS]
         return (
@@ -132,7 +132,7 @@ async def summarize_pdf_batches(file_bytes: bytes, filename: str) -> str:
     try:
         pages = _extract_all_pages(file_bytes)
     except Exception as exc:
-        logger.error("PyMuPDF extraction failed for %s: %s", filename, exc)
+        logger.error("PyMuPDF extraction failed: %s", type(exc).__name__)
         return f"[Could not extract content from {filename}: {exc}]"
 
     total_chars = sum(len(p) for p in pages)
@@ -140,15 +140,15 @@ async def summarize_pdf_batches(file_bytes: bytes, filename: str) -> str:
 
     if total_chars <= MAX_PDF_CHARS:
         logger.info(
-            "PDF '%s' (%d pages, %d chars) under threshold – returning raw text",
-            filename, total_pages, total_chars,
+            "PDF (%d pages, %d chars) under threshold – returning raw text",
+            total_pages, total_chars,
         )
         return extract_pdf_text(file_bytes, filename)
 
     batches = _group_pages_into_batches(pages)
     logger.info(
-        "PDF '%s': %d pages, %d chars -> %d batches for summarization",
-        filename, total_pages, total_chars, len(batches),
+        "PDF: %d pages, %d chars -> %d batches for summarization",
+        total_pages, total_chars, len(batches),
     )
 
     llm = await _get_summary_llm()
@@ -164,7 +164,7 @@ async def summarize_pdf_batches(file_bytes: bytes, filename: str) -> str:
 
     elapsed = time.monotonic() - t0
     logger.info(
-        "PDF '%s' batch-summarized: %d -> %d chars (%d batches, %.1fs)",
-        filename, total_chars, len(result), len(batches), elapsed,
+        "PDF batch-summarized: %d -> %d chars (%d batches, %.1fs)",
+        total_chars, len(result), len(batches), elapsed,
     )
     return result

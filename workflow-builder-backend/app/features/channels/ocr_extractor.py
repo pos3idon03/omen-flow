@@ -46,7 +46,7 @@ async def _ocr_via_documents_reader(file_bytes: bytes, filename: str) -> str | N
     """POST the image to documents-reader /ocr/image and return extracted text."""
     reader_url = get_documents_reader_url()
     if not reader_url:
-        logger.warning("DOCUMENTS_READER_URL not set; skipping remote OCR for %s", filename)
+        logger.warning("DOCUMENTS_READER_URL not set; skipping remote OCR")
         return None
 
     import httpx
@@ -66,12 +66,11 @@ async def _ocr_via_documents_reader(file_bytes: bytes, filename: str) -> str | N
             text = (data.get("extracted_text") or "").strip()
             if text:
                 logger.info(
-                    "documents-reader OCR extracted %d chars from %s",
-                    len(text), filename,
+                    "documents-reader OCR extracted %d chars", len(text),
                 )
             return text or None
     except Exception as exc:
-        logger.warning("documents-reader OCR failed for %s: %s", filename, exc)
+        logger.warning("documents-reader OCR failed: %s", type(exc).__name__)
         return None
 
 
@@ -126,13 +125,12 @@ async def extract_text_with_llm_vision(
 
         if text:
             logger.info(
-                "LLM vision OCR (%s) extracted %d chars from %s",
-                model, len(text), filename,
+                "LLM vision OCR (%s) extracted %d chars", model, len(text),
             )
         return text or None
 
     except Exception as exc:
-        logger.warning("LLM vision OCR failed for %s (%s): %s", filename, model, exc)
+        logger.warning("LLM vision OCR failed (%s): %s", model, type(exc).__name__)
         return None
 
 
@@ -203,13 +201,12 @@ async def extract_text_with_ocr_api(
 
         if text:
             logger.info(
-                "OCR API (%s) extracted %d chars from %s",
-                model, len(text), filename,
+                "OCR API (%s) extracted %d chars", model, len(text),
             )
         return text or None
 
     except Exception as exc:
-        logger.warning("OCR API extraction failed for %s (%s): %s", filename, model, exc)
+        logger.warning("OCR API extraction failed (%s): %s", model, type(exc).__name__)
         return None
 
 
@@ -223,7 +220,7 @@ async def _ocr_with_llm_fallback(file_bytes: bytes, filename: str) -> str | None
     if not model:
         model = os.getenv("OCR_LLM_MODEL", "")
     if not model:
-        logger.info("No OCR fallback model configured; skipping LLM OCR for %s", filename)
+        logger.info("No OCR fallback model configured; skipping LLM OCR")
         return None
 
     return await extract_text_with_llm_vision(file_bytes, filename, model, api_key="")

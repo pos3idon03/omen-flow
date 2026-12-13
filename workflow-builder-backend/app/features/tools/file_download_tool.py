@@ -57,8 +57,8 @@ def _resolve_category(filename: str, requested_category: str) -> str:
     for cat, extensions in CATEGORY_EXTENSIONS.items():
         if ext in extensions:
             logger.warning(
-                "File '%s' (ext '%s') routed to category '%s' but belongs to '%s'; auto-correcting.",
-                filename, ext, requested_category, cat,
+                "A file with ext '%s' was routed to category '%s' but belongs to '%s'; auto-correcting.",
+                ext, requested_category, cat,
             )
             return cat
 
@@ -80,12 +80,11 @@ async def _wait_for_file(path: str, safe_name: str) -> None:
     for attempt in range(1, max_retries + 1):
         wait = backoff_base * (2 ** (attempt - 1))
         logger.warning(
-            "File '%s' not found yet (attempt %d/%d), retrying in %.1fs",
-            safe_name, attempt, max_retries, wait,
+            "A file is not there yet (attempt %d/%d), retrying in %.1fs", attempt, max_retries, wait,
         )
         await asyncio.sleep(wait)
         if os.path.isfile(path):
-            logger.info("File '%s' appeared after %d wait(s)", safe_name, attempt)
+            logger.info("A file appeared after %d wait(s)", attempt)
             return
 
     raise FileNotFoundError(
@@ -120,8 +119,7 @@ async def _upload_and_get_link(filename: str, category: str) -> str:
     if not signed_url:
         raise RuntimeError(f"Supabase returned no signed URL for '{safe_name}'")
 
-    logger.info("Uploaded agent output '%s' → %s", safe_name, folder)
-
+    logger.info("Uploaded agent output → %s", folder)
 
     return f"[{safe_name}]({signed_url})"
 

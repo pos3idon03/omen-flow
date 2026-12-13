@@ -28,10 +28,8 @@ async def transcribe_audio(file_bytes: bytes, filename: str) -> str:
             file=file_obj,
         )
         text = getattr(response, "text", "")
-        logger.info(
-            "Transcribed %s: %d chars", filename, len(text),
-        )
+        logger.info("Transcribed a voice message: %d chars", len(text))
         return text
     except Exception as e:
-        logger.error("Voice transcription failed for %s: %s", filename, e)
+        logger.error("Voice transcription failed: %s", type(e).__name__)
         return f"[Transcription failed for {filename}: {e}]"
