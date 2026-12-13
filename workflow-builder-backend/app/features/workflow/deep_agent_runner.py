@@ -32,8 +32,9 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage
 from langgraph.errors import GraphBubbleUp
 
-from app.features.workflow.agent_text import FAILED
+from app.features.workflow.agent_text import failed_text
 from app.utils.logger import get_logger
+from app.utils.model_errors import name_for_logs
 
 logger = get_logger(__name__)
 
@@ -365,10 +366,10 @@ async def run_deep_agent(
     except Exception as exc:
         logger.error(
             "Agent '%s': failed to build deep agent: %s",
-            node_name, type(exc).__name__,
+            node_name, name_for_logs(exc),
         )
         return (
-            [AIMessage(content=FAILED)],
+            [AIMessage(content=failed_text(exc))],
             f"failure:build_error:{type(exc).__name__}",
             [],
         )
@@ -411,10 +412,10 @@ async def run_deep_agent(
     except Exception as exc:
         logger.error(
             "Agent '%s': deep agent execution failed: %s",
-            node_name, type(exc).__name__,
+            node_name, name_for_logs(exc),
         )
         return (
-            [AIMessage(content=FAILED)],
+            [AIMessage(content=failed_text(exc))],
             f"failure:{type(exc).__name__}",
             [],
         )

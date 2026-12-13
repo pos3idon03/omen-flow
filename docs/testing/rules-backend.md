@@ -110,6 +110,7 @@ app really has, so a new route without a decision fails there.
 | A stopped plan stays stopped, and takes no answer | `a_stopped_plan_stays_stopped`: `a_stop_while_the_step_asks_ends_the_plan`, `an_answer_to_a_stopped_plan_is_refused` |
 | A job that goes on with a plan is repeated only when nothing of it had begun | `plan_resume_tries`: `cut_off_before_it_began_it_runs_again`, `cut_off_after_it_began_it_is_only_recorded` |
 | Every request begins a plan of its own | `follow_up_requests`: `a_follow_up_request_does_all_its_steps` |
+| The planner of agents knows a tool by its name and by its source, so a tool that was ticked is in the prompt | `the_planner_knows_a_tool_by_both_names`: `what_the_model_recommends_gets_the_name_of_the_app`, `the_tool_that_was_ticked_is_in_the_prompt` |
 
 ## Slack, Telegram and pairing
 
@@ -146,6 +147,8 @@ app really has, so a new route without a decision fails there.
 | The history of a tool holds no key and no address | `versions_of_prompts`: `the_history_of_a_tool_holds_no_key_and_no_address` |
 | The key of an MCP server goes only to the address that it was saved for | `key_of_an_mcp_server`: `a_new_address_does_not_get_the_saved_key` |
 | The text of an unexpected error is in no answer of a route. What the MCP server of a builder says is, without keys | `texts_of_errors`: `the_text_of_an_unexpected_error_is_in_no_answer`; `versions_of_prompts`: `another_name_is_not_found_and_changes_nothing` |
+| When a model cannot be used, people read why in a sentence of our own, in the app and in channels, and the log holds the kind and the status code. No word of the provider, its address or its key is in either | `why_a_model_failed`: `each_kind_has_its_sentence`, `the_planner_tells_it_and_logs_the_kind`, `slack_and_telegram_are_told_too`; `only_replies_reach_a_channel`: `an_agent_says_why_the_provider_refused`, `a_supervisor_whose_provider_refuses` |
+| Only the error of a model call is taken for one, not that of a tool or the database, also when it came while a refusal was handled | `why_a_model_failed`: `anything_else_stays_the_general_sentence`, `what_failed_while_a_refusal_was_handled_is_not_the_refusal` |
 
 ## Addresses
 
@@ -198,6 +201,7 @@ app really has, so a new route without a decision fails there.
 | A document is deleted only through its own knowledge base | `knowledge_bases`: `a_document_is_deleted_only_through_its_own_store` |
 | Reading in always ends, and can be started again after a fault | `knowledge_bases`: `cutting_into_parts_always_ends`, `when_it_could_not_be_queued_it_can_be_tried_again`, `a_fault_ends_it_and_it_can_be_tried_again` |
 | A file that an agent made stays until the storage has it | `files_of_people`: `a_file_stays_until_it_is_in_the_storage` |
+| An installation without a file storage says so at once, to the person and to the agent, which gets no link. A file that a real storage does not have is something else | `no_file_storage`: `the_person_reads_that_there_is_none`, `the_agent_is_told_and_gets_no_link`, `so_is_the_one_that_exports_from_its_sandbox`, `a_file_that_a_real_storage_does_not_have_is_none_of_that` |
 | Every change of a prompt is kept. The name of a version is no option of git | `versions_of_prompts`: `a_change_is_taken_back_and_that_is_a_version_too`, `another_name_is_not_found_and_changes_nothing` |
 | What the sandbox exports lies below its conversation, and never in the shared folder | `sandbox_sessions`: `an_export_goes_to_its_conversation_and_not_into_the_shared_folder` |
 

@@ -22,6 +22,7 @@ from app.utils.errors import NodeNotFoundError, WorkflowBuilderError, text_for_p
 from app.utils.image_upload import extract_and_upload_images
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
+from app.utils.model_errors import name_for_logs
 from app.utils.run_thread import as_run
 
 logger = get_logger(__name__)
@@ -198,7 +199,7 @@ async def run_agent_node_test_stream(
         yield _sse_event({"type": "terminated", "message": "Client disconnected"})
         return
     except Exception as exc:
-        logger.error("Agent test execution failed: %s", type(exc).__name__)
+        logger.error("Agent test execution failed: %s", name_for_logs(exc))
         yield _sse_event({"type": "error", "message": text_for_people(exc)})
 
 

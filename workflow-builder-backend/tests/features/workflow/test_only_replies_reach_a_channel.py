@@ -4,6 +4,7 @@ import json
 
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
+from litellm.exceptions import APIError
 
 from app.features.agents import agent_planner_manager, deep_agent_orchestrator
 from app.features.queue import worker
@@ -20,6 +21,7 @@ from app.graph.nodes import (
 from app.graph.nodes.agent_node import tool_recovery_middleware, validation
 from app.graph.nodes.transformer_node import create_transformer_node
 from app.utils.errors import LLMConnectionError, NoQuestionError
+from app.utils.model_errors import SENTENCES
 from tests.features.approvals.agent_kit import agent_config, asks, call, one_agent
 from tests.features.approvals.conftest import agents, answer, flow, rows, run, team, work  # noqa: F401
 from tests.features.approvals.test_follow_up_requests import boss  # noqa: F401
@@ -253,6 +255,24 @@ async def test_a_failure_is_told_without_its_text(
     assert not any(SECRET in line for line in logged)
 
 
+@pytest.mark.parametrize("mode,config,decisions", [
+    ("solo", {}, 0), ("plan_execute", {}, 1), ("crew", {"crew_config": CREW}, 1), ("debate", {"debate_config": DEBATE}, 0),
+])
+async def test_an_agent_says_why_the_provider_refused(
+    from_slack, team, decides, monkeypatch, caplog, mode, config, decisions,  # noqa: F811
+):
+    limit = APIError(403, f"Key limit exceeded (weekly limit). {SECRET}", "openrouter", "x")
+
+    def refuses(*args, **kwargs):
+        raise limit
+
+    monkeypatch.setattr(type(team.model), "_generate", refuses)
+    decides(*[limit] * decisions)
+    assert await from_slack(mode, **config) == [SENTENCES["spending limit"]]
+    logged = [r.getMessage() for r in caplog.records if r.name.startswith("app.graph")]
+    assert any("APIError (spending limit, 403)" in line for line in logged) and not any(SECRET in line for line in logged)
+
+
 async def test_a_perspective_that_fails_does_not_give_its_reason_to_the_others(team, breaks):  # noqa: F811
     team.says("one")
     messages, arguments = await debate_agent._run_perspective_round(
@@ -305,6 +325,14 @@ async def test_a_supervisor_that_cannot_plan(boss, from_slack, monkeypatch, capl
     [text] = await from_slack()
     assert text == "This request could not be planned because of an error. Please try again."
     assert not any(SECRET in r.getMessage() for r in caplog.records if r.name.startswith("app.graph"))
+
+
+async def test_a_supervisor_whose_provider_refuses(boss, from_slack, monkeypatch):  # noqa: F811
+    def refuses(self, messages):
+        raise APIError(403, f"Key limit exceeded (weekly limit). {SECRET}", "openrouter", "x")
+
+    monkeypatch.setattr(type(boss), "ainvoke", refuses)
+    assert await from_slack() == [SENTENCES["spending limit"]]
 
 
 # -- and in the app ---------------------------------------------------------------------------------------------------------

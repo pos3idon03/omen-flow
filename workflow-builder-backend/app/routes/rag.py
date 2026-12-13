@@ -37,6 +37,8 @@ from app.features.rag.model_resolver import resolve_rag_embedding_model, resolve
 from app.features.rag.rag_query import hybrid_search
 from app.features.rag.rag_evaluator import evaluate_rag
 from app.routes.owned import own_store
+from app.routes.refusal import Refusal
+from app.utils.errors import WorkflowBuilderError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -128,6 +130,8 @@ async def upload_document(store_id: str, file: UploadFile = File(...)):
         return _to_doc_response(doc)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    except WorkflowBuilderError as e:
+        raise Refusal(e)
     except Exception as e:
         logger.error("Document upload failed: %s", type(e).__name__)
         raise HTTPException(status_code=500, detail="The document could not be stored.")

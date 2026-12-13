@@ -20,6 +20,7 @@ from langchain_core.tools import StructuredTool
 
 from app.dal import storage_dal
 from app.utils.config import sandbox_has_network
+from app.utils.errors import NoFileStorageError
 from app.utils.logger import get_logger
 from app.utils.run_thread import current_thread
 from app.utils.safe_filename import sanitize_for_mcp
@@ -278,6 +279,8 @@ def create_sandbox_tools(
             logger.info("Exported a sandbox file (%d bytes) → agent-outputs/sandbox", file_size)
             return f"[{safe_name}]({signed_url})"
 
+        except NoFileStorageError as exc:
+            return exc.for_agent
         except httpx.HTTPStatusError as exc:
             logger.error("Sandbox export error: %s", exc.response.status_code)
             return f"Sandbox export error: {exc.response.status_code}"

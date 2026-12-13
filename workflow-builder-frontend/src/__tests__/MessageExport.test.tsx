@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import MessageExportMenu from '../components/shared/MessageExportMenu';
+import { useUIStore } from '../stores/uiStore';
 
 const mockExportMessage = vi.fn();
 
@@ -94,6 +95,20 @@ describe('MessageExportMenu', () => {
 
     await waitFor(() => {
       expect(screen.queryByText('Word')).not.toBeInTheDocument();
+    });
+  });
+
+  it('says why a message could not be exported', async () => {
+    const user = userEvent.setup();
+    useUIStore.setState({ toasts: [] });
+    mockExportMessage.mockRejectedValue(new Error('The file storage is full.'));
+
+    render(<MessageExportMenu markdown="# Test" />);
+    await user.click(screen.getByTitle('Export message'));
+    await user.click(screen.getByText('PDF'));
+
+    await waitFor(() => {
+      expect(useUIStore.getState().toasts).toMatchObject([{ message: 'The file storage is full.', type: 'error' }]);
     });
   });
 });

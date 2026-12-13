@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import ThreadsPage from '../pages/ThreadsPage';
@@ -65,9 +65,14 @@ describe('the address of a conversation', () => {
   });
 
   it('that is not of this person leads back to the list', async () => {
+    // The list can be there before the conversations of this person are known.
+    history.listConversations.mockImplementation(async () => {
+      await new Promise((done) => setTimeout(done, 100));
+      return [saved('c1', 'First'), saved('c2', 'Second')];
+    });
     open('/threads/somebody-elses');
     expect(await screen.findByText('Workflow of c1')).toBeInTheDocument();
-    expect(address()).toBe('/threads');
+    await waitFor(() => expect(address()).toBe('/threads'));
     expect(history.fetchMessages).not.toHaveBeenCalled();
   });
 });

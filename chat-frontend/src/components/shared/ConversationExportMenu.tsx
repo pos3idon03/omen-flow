@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { Download, FileText, Globe, FileType, Presentation, Loader2 } from 'lucide-react';
 import { exportConversation, type ExportFormat } from '../../api/export';
+import { useUIStore } from '../../stores/uiStore';
 
 interface ConversationExportMenuProps {
   messages: { role: string; content: string }[];
@@ -14,6 +15,7 @@ const FORMAT_OPTIONS: { format: ExportFormat; label: string; icon: typeof FileTe
 ];
 
 export default function ConversationExportMenu({ messages }: ConversationExportMenuProps) {
+  const addToast = useUIStore((s) => s.addToast);
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState<ExportFormat | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -39,8 +41,8 @@ export default function ConversationExportMenu({ messages }: ConversationExportM
       if (exportable.length === 0) return;
       const result = await exportConversation({ messages: exportable, format });
       window.open(result.signed_url, '_blank', 'noopener,noreferrer');
-    } catch {
-      /* axios interceptor handles error */
+    } catch (err) {
+      addToast((err as Error).message, 'error');
     } finally {
       setLoading(null);
       setOpen(false);

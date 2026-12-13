@@ -8,7 +8,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from pydantic import BaseModel
 
 from app.features.observability import activity_manager
-from app.features.workflow.agent_text import CLOSING, NOT_PLANNED, limit_note, note
+from app.features.workflow.agent_text import CLOSING, NOT_PLANNED, failed_text, limit_note, note
 from app.features.workflow.llm_provider import build_llm_from_config_row, resolve_llm_config
 from app.features.workflow.prompt_builder import build_date_context
 from app.features.workflow.soul_context import append_memory_context, append_relevant_company_context
@@ -29,6 +29,7 @@ from app.models.prompt import prompt_of
 from app.utils.llm_compat import detect_vendor, get_normalizer, get_invoke_strategy
 from app.utils.llm_compat.transient_errors import is_transient_llm_error
 from app.utils.logger import get_logger
+from app.utils.model_errors import name_for_logs
 
 from .planning import (
     NO_STEPS,
@@ -276,7 +277,7 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
 
         decision: BaseModel | None = None
         decision_raw_msg: AIMessage | None = None
-        _routing_failed = False
+        _routing_error: Exception | None = None
 
         _transient_failures = 0
         _parse_failures = 0
@@ -331,9 +332,9 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
 
                         logger.error(
                             "Supervisor '%s' planning transient error persisted after %d attempts: %s",
-                            node_name, _transient_failures, type(e).__name__,
+                            node_name, _transient_failures, name_for_logs(e),
                         )
-                        _routing_failed = True
+                        _routing_error = e
                         usage = await activity_manager.extract_usage_details(
                             e if hasattr(e, "usage_metadata") or hasattr(e, "response_metadata") else None,
                             configured_vendor_name,
@@ -396,9 +397,9 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
 
                 logger.error(
                     "Supervisor '%s' planning failed after retry: %s",
-                    node_name, type(e).__name__,
+                    node_name, name_for_logs(e),
                 )
-                _routing_failed = True
+                _routing_error = e
                 usage = await activity_manager.extract_usage_details(
                     e if hasattr(e, "usage_metadata") or hasattr(e, "response_metadata") else None,
                     configured_vendor_name,
@@ -418,12 +419,15 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
                 )
                 break
 
-        keep_open = keep_open or (_routing_failed and _asked_again)
-        if _routing_failed and not keep_open:
+        keep_open = keep_open or (_routing_error is not None and _asked_again)
+        if _routing_error and not keep_open:
             await _log_supervisor_event(state, "supervisor_routed")
             return _finish(
                 state, my_count,
-                AIMessage(content=NOT_PLANNED, additional_kwargs={"agent": node_name, "node_type": CLOSING}),
+                AIMessage(
+                    content=failed_text(_routing_error, NOT_PLANNED),
+                    additional_kwargs={"agent": node_name, "node_type": CLOSING},
+                ),
                 "failure:planning_error",
             )
 

@@ -64,6 +64,7 @@ from app.utils.errors import (
 from app.utils.image_upload import extract_and_upload_images
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
+from app.utils.model_errors import name_for_logs
 from app.utils.run_thread import FILES_OF, as_run
 
 logger = get_logger(__name__)
@@ -480,7 +481,7 @@ async def _stream_graph_events(
     except (ApprovalOutOfDateError, ConversationRefusedError):
         raise
     except Exception as exc:
-        logger.error("Standalone agent execution failed: %s", type(exc).__name__)
+        logger.error("Standalone agent execution failed: %s", name_for_logs(exc))
         unknown = {"may_wait": True} if isinstance(exc, QuestionUnknownError) else {}
         action_note, _ = await stop.end_failed_step(options["thread_id"])
         yield _sse_event({"type": "error", "message": _with_note(text_for_people(exc), action_note), **unknown})
@@ -960,7 +961,7 @@ async def _resume_agent_to_stream(
         await approval_resume.unmark_started(approval_id)
         raise exc if isinstance(exc, ApprovalOutOfDateError) else ApprovalOutOfDateError() from None
     except Exception as exc:
-        logger.error("Agent resume failed: agent=%s thread=%s error=%s", agent_id, thread_id, type(exc).__name__)
+        logger.error("Agent resume failed: agent=%s thread=%s error=%s", agent_id, thread_id, name_for_logs(exc))
         action_note, _ = await stop.end_failed_step(thread_id)
         said = _with_note(text_for_people(exc), action_note)
         await held.release()

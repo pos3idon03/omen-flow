@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Bot, Loader2, Send, User, Wrench } from 'lucide-react';
+import { Bot, ClipboardCheck, Loader2, Send, User, Wrench } from 'lucide-react';
 import Button from '../shared/Button';
 import { useKeptText } from '../../hooks/useKeptText';
 import ChatMarkdown from '../shared/ChatMarkdown';
@@ -11,6 +11,7 @@ import {
   savePlannerMessage,
   createPlannerConversation,
 } from '../../api/agents';
+import { parsePlannedPrompt, type PlannedPrompt } from '../../utils/parsePlannedPrompt';
 import { NO_LAST_EVENT } from '../../utils/failedRequest';
 import type {
   AgentPlannerRequest,
@@ -25,11 +26,14 @@ interface AgentPlannerChatPanelProps {
   initialIntent?: string;
   conversationId: string | null;
   onConversationCreated?: (id: string) => void;
+  onUsePrompt?: (prompt: PlannedPrompt) => void;
 }
 
 interface ChatLine {
   role: 'user' | 'assistant';
   content: string;
+  /** The tools that the person ticked for this answer. Not known in an older conversation. */
+  tools?: string[];
 }
 
 interface PendingToolSelection {
@@ -45,6 +49,7 @@ export default function AgentPlannerChatPanel({
   initialIntent = '',
   conversationId,
   onConversationCreated,
+  onUsePrompt,
 }: AgentPlannerChatPanelProps) {
   const [messages, setMessages] = useState<ChatLine[]>([]);
   const [input, setInput] = useState(initialIntent);
@@ -145,8 +150,8 @@ export default function AgentPlannerChatPanel({
     }
   }, [onConversationCreated]);
 
-  const appendAssistant = useCallback((content: string) => {
-    setMessages((prev) => [...prev, { role: 'assistant' as const, content }]);
+  const appendAssistant = useCallback((content: string, tools?: string[]) => {
+    setMessages((prev) => [...prev, { role: 'assistant' as const, content, tools }]);
     setHistory((prev) => {
       const next: PlannerMessage[] = [...prev, { role: 'assistant', content }];
       historyRef.current = next;
@@ -194,7 +199,7 @@ export default function AgentPlannerChatPanel({
     }
     if (event.type === 'result' && event.content) {
       setToolSelection(null);
-      appendAssistant(event.content);
+      appendAssistant(event.content, event.recommended_tools?.map((t) => t.name));
       if (event.recommended_tools?.length) {
         setRecommendedTools(event.recommended_tools);
       }
@@ -324,7 +329,9 @@ export default function AgentPlannerChatPanel({
             <Loader2 size={16} className="animate-spin text-spotify-lightgray" />
           </div>
         )}
-        {messages.map((msg, idx) => (
+        {messages.map((msg, idx) => {
+          const planned = onUsePrompt && msg.role === 'assistant' ? parsePlannedPrompt(msg.content) : null;
+          return (
           <div key={idx} className={`flex gap-2 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
             {msg.role === 'assistant' && <Bot size={14} className="text-spotify-green mt-0.5 shrink-0" />}
             <div
@@ -338,7 +345,17 @@ export default function AgentPlannerChatPanel({
                 <>
                   <ChatMarkdown content={msg.content} className="max-w-none break-words text-sm leading-relaxed" />
                   {msg.content.trim() && (
-                    <div className="mt-1.5">
+                    <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                      {planned && (
+                        <Button
+                          size="sm"
+                          type="button"
+                          onClick={() => onUsePrompt?.({ ...planned, tools: msg.tools ?? planned.tools })}
+                        >
+                          <ClipboardCheck size={12} />
+                          Use this prompt
+                        </Button>
+                      )}
                       <MessageExportMenu markdown={msg.content} />
                     </div>
                   )}
@@ -349,7 +366,8 @@ export default function AgentPlannerChatPanel({
             </div>
             {msg.role === 'user' && <User size={14} className="text-spotify-silver mt-0.5" />}
           </div>
-        ))}
+          );
+        })}
 
         {phaseLog.length > 0 && (
           <div className="rounded-lg border border-spotify-gray/40 bg-spotify-gray/30 p-2">

@@ -44,6 +44,7 @@ from app.features.workflow.prompt_builder import build_date_context
 from app.features.observability import activity_manager
 from app.utils.errors import RunStoppedError, code_of, text_for_people
 from app.utils.logger import get_logger
+from app.utils.model_errors import name_for_logs
 from app.utils.run_thread import as_run
 
 logger = get_logger(__name__)
@@ -555,7 +556,7 @@ async def stream_plan(
         end = "workflow_completed"
 
     except Exception as exc:
-        logger.error("Deep agent plan generation failed: %s", type(exc).__name__)
+        logger.error("Deep agent plan generation failed: %s", name_for_logs(exc))
         end = "workflow_error"
         yield _sse_event({"type": "error", "content": text_for_people(exc), **code_of(exc)})
 
@@ -927,7 +928,7 @@ async def _execute(run: _Execution) -> AsyncIterator[dict[str, Any]]:
                         return
 
     except Exception as exc:
-        logger.error("Deep agent plan failed: %s", type(exc).__name__)
+        logger.error("Deep agent plan failed: %s", name_for_logs(exc))
         reason = text_for_people(exc)
         await _record_failed_execution(*whom, reason)
         run.result = {"status": "error", "detail": reason}

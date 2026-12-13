@@ -37,6 +37,7 @@ from app.utils.errors import (
     ThreadBusyError,
 )
 from app.utils.logger import get_logger
+from app.utils.model_errors import name_for_logs, sentence_about
 
 logger = get_logger(__name__)
 
@@ -322,12 +323,12 @@ async def _resume_interrupt(
         # stays closed, as before; the sender is told to ask again, but not
         # when the run had asked its reviewer: it goes on after that answer.
         logger.error(
-            "Failed to resume workflow %s: %s", pending["workflow_id"], type(exc).__name__,
+            "Failed to resume workflow %s: %s", pending["workflow_id"], name_for_logs(exc),
         )
         may_tell = await run_origin.flow_may_tell(thread_id) or not has_origin
         if may_tell and not await run_origin.asks_reviewer(thread_id):
             await channel_replier.send_channel_message(
-                channel, channel_type, RESUME_FAILED_MESSAGE, event_payload,
+                channel, channel_type, sentence_about(exc) or RESUME_FAILED_MESSAGE, event_payload,
             )
         return {"status": "resume_error", "detail": type(exc).__name__}
     except asyncio.CancelledError:

@@ -14,9 +14,11 @@ from app.features.agents.agent_planner_prompt import (
     SYNTHESIS_SYSTEM_PROMPT,
 )
 from app.features.agents.tool_catalogue import (
+    app_name,
     build_tool_catalogue,
     filter_catalogue_by_names,
     format_catalogue_for_prompt,
+    with_app_names,
 )
 from app.features.settings.settings_manager import get_system_llm_config
 from app.features.tracing.tracing_projects import (
@@ -26,6 +28,7 @@ from app.features.tracing.tracing_projects import (
 from app.features.workflow.llm_provider import init_chat_llm_from_db
 from app.utils.errors import text_for_people
 from app.utils.logger import get_logger
+from app.utils.model_errors import name_for_logs
 
 logger = get_logger(__name__)
 
@@ -166,7 +169,6 @@ async def stream_agent_planner(
         return
 
     history_text = _build_history_text(conversation_history)
-    names_set = set(selected_tool_names or [])
 
     try:
         llm_config = await get_system_llm_config("primary")
@@ -176,6 +178,9 @@ async def stream_agent_planner(
             # --- Synthesis-only leg (after user tool selection) ---
             if planner_analysis is not None:
                 catalogue = await build_tool_catalogue()
+                # A page that was open before can still send the other name of a tool.
+                planner_analysis = with_app_names(planner_analysis, catalogue)
+                names_set = {app_name(name, catalogue) for name in selected_tool_names or []}
                 filtered = filter_catalogue_by_names(catalogue, names_set)
                 catalogue_text = format_catalogue_for_prompt(filtered)
                 analysis_for_llm = _filter_analysis_for_synthesis(
@@ -224,7 +229,7 @@ async def stream_agent_planner(
                 analysis_raw = await _invoke_llm(llm, analysis_system, analysis_user)
 
                 try:
-                    analysis = _parse_analysis_json(analysis_raw)
+                    analysis = with_app_names(_parse_analysis_json(analysis_raw), catalogue)
                 except (json.JSONDecodeError, ValueError) as exc:
                     logger.warning(
                         "Analysis phase returned non-JSON, attempting recovery: %s",
@@ -271,7 +276,7 @@ async def stream_agent_planner(
                     })
 
     except Exception as exc:
-        logger.error("Agent planner failed: %s", type(exc).__name__)
+        logger.error("Agent planner failed: %s", name_for_logs(exc))
         yield _sse_event({"type": "error", "content": text_for_people(exc)})
 
     yield _sse_event({"type": "done"})
@@ -311,7 +316,7 @@ async def _stream_legacy_planner(
             yield _sse_event({"type": "phase_done", "phase": "prompt_generator"})
             yield _sse_event({"type": "result", "content": markdown})
     except Exception as exc:
-        logger.error("Agent planner failed: %s", type(exc).__name__)
+        logger.error("Agent planner failed: %s", name_for_logs(exc))
         yield _sse_event({"type": "error", "content": text_for_people(exc)})
 
     yield _sse_event({"type": "done"})

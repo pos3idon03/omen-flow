@@ -13,6 +13,8 @@ from app.features.export.export_service import (
     assemble_conversation_markdown,
     export_and_upload,
 )
+from app.routes.refusal import Refusal
+from app.utils.errors import WorkflowBuilderError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -30,6 +32,8 @@ async def export_message(body: ExportMessageRequest, ctx: AuthContext = Depends(
             ctx=ctx,
         )
         return ExportResponse(**result)
+    except WorkflowBuilderError as exc:
+        raise Refusal(exc)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except RuntimeError as exc:
@@ -54,6 +58,8 @@ async def export_conversation(body: ExportConversationRequest, ctx: AuthContext 
             ctx=ctx,
         )
         return ExportResponse(**result)
+    except WorkflowBuilderError as exc:
+        raise Refusal(exc)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except RuntimeError as exc:
