@@ -85,7 +85,7 @@ async def get_tools_and_instructions_for_node(
 
     for cfg in configs:
         skill_id = str(cfg.get("id", ""))
-        source = cfg.get("source_tool", "")
+        source = cfg.get("source_tool") or ""  # NULL for a server that somebody added by its address
         tool = await _load_tool_from_config(cfg)
         tool_names = _names_of(tool) if tool else []
         if tool:
@@ -116,7 +116,7 @@ async def get_tools_and_instructions_for_node(
             "description": cfg.get("description", ""),
             "instructions": instr,
             "reference": reference_text,
-            "source_tool": cfg.get("source_tool", ""),
+            "source_tool": source,
             "tool_names": tool_names,
         })
 
