@@ -13,6 +13,7 @@ MEMBERS_TABLE = "operational_role_members"
 # How far the answer got (see ``approval_resume``). Each is written by another process.
 _MARKS = ("resume_queued_at", "resume_started_at", "resume_given_up_at")
 _TRIES = 5
+_PAGE_SIZE = 1000  # PostgREST gives no more rows at once
 _DONE = ["approved", "rejected", "superseded"]
 
 
@@ -196,13 +197,15 @@ async def list_resolved(resolved_after: str, limit: int) -> list[dict[str, Any]]
 
 async def list_all_pending_thread_ids() -> set[str]:
     """Return thread_ids that have at least one pending approval."""
-    result = (
-        db_manager.table(TABLE)
-        .select("thread_id")
-        .eq("status", "pending")
-        .execute()
-    )
-    return {str(row["thread_id"]) for row in result.data if row.get("thread_id")}
+    threads: set[str] = set()
+    last: str | None = None
+    while True:  # one request gives at most ``_PAGE_SIZE`` of them
+        query = db_manager.table(TABLE).select("id,thread_id").eq("status", "pending").order("id").limit(_PAGE_SIZE)
+        page = (query.gt("id", last) if last else query).execute().data
+        threads.update(str(row["thread_id"]) for row in page if row.get("thread_id"))
+        if len(page) < _PAGE_SIZE:
+            return threads
+        last = page[-1]["id"]
 
 
 async def list_pending_for_roles(role_ids: list[str]) -> list[dict[str, Any]]:

@@ -20,6 +20,7 @@ import psycopg
 from app.dal import approval_dal, logger_activity_dal
 from app.features.workflow import checkpoint_pool, pause_gate, thread_lock
 from app.features.workflow.run_event_stream import was_thread_stopped
+from app.utils import run_records
 from app.utils.errors import ThreadBusyError
 from app.utils.logger import get_logger
 
@@ -32,7 +33,6 @@ SETTLED_AFTER = timedelta(minutes=1)  # a start is logged a moment before its ru
 
 Read = Callable[[str, int], Awaitable[list[dict[str, Any]]]]  # records after a time, oldest first
 
-_STARTS = ["workflow_started", "workflow_resumed", "trigger_started"]
 _CHECKPOINTS_DOWN = (OSError, psycopg.OperationalError)  # includes TimeoutError
 
 
@@ -64,7 +64,7 @@ class _Walk:
 
 async def _read_starts(after: str, limit: int) -> list[dict[str, Any]]:
     return await logger_activity_dal.list_activities(
-        start_date=after, event_types=_STARTS, limit=limit, ascending=True,
+        start_date=after, event_types=list(run_records.STARTS), limit=limit, ascending=True,
     )
 
 
@@ -82,7 +82,7 @@ _WALKS = new_walks()
 async def _is_stopped(thread_id: str) -> bool:
     """Whether the thread was stopped and has not run since. A late error record changes nothing about that."""
     last = await logger_activity_dal.list_activities(
-        thread_id=thread_id, event_types=[*_STARTS, "workflow_terminated"], limit=1,
+        thread_id=thread_id, event_types=[*run_records.STARTS, "workflow_terminated"], limit=1,
     )
     return bool(last) and last[0]["event_type"] == "workflow_terminated"
 

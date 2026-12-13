@@ -139,6 +139,9 @@ def _is_match(actual: Any, value: Any) -> bool:
     raise FakeDBError(f"fake_db .is_() got unsupported value {value!r}")
 
 
+MAX_ROWS = 1000  # PostgREST leaves the rest out and says nothing
+
+
 class FakeQuery:
     def __init__(self, store: "FakeDB", table: str) -> None:
         self._store = store
@@ -340,7 +343,7 @@ class FakeQuery:
                 selected = selected[self._range[0]: self._range[1] + 1]
             if self._limit is not None:
                 selected = selected[: self._limit]
-            result = [self._project(r) for r in selected]
+            result = [self._project(r) for r in selected[:MAX_ROWS]]
 
         if self._single == "single":
             if len(result) != 1:

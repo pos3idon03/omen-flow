@@ -1,9 +1,10 @@
 """Data access layer for workflow observability events."""
 
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Callable
 
 from app.dal.database import db_manager
+from app.utils import run_records
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -41,7 +42,7 @@ def _apply_filters(
             query = query.gte("created_at", start_date)
         if end_date:
             query = query.lte("created_at", _end_of_day(end_date))
-    else:
+    elif not thread_id:  # one thread is short, and whoever asks about it means all of it
         query = query.gte("created_at", _default_start_date())
     if workflow_id:
         query = query.eq("workflow_id", workflow_id)
@@ -82,65 +83,58 @@ async def create_activity(data: dict[str, Any]) -> dict[str, Any]:
     return result.data[0]
 
 
-_LIFECYCLE_EVENT_TYPES = [
-    "workflow_started",
-    "workflow_resumed",
-    "stream_chunk",
-    "workflow_completed",
-    "workflow_interrupted",
-    "workflow_error",
-    "workflow_terminated",
-]
-
 _LIVE_LOOKBACK_HOURS = 24
+_THREADS_PER_REQUEST = 50  # they are part of the address
 
 
-async def list_live_run_activities(
-    *,
-    lookback_hours: int = _LIVE_LOOKBACK_HOURS,
-) -> list[dict[str, Any]]:
-    """Fetch recent lifecycle events for determining live workflow runs."""
-    since = (datetime.now(timezone.utc) - timedelta(hours=lookback_hours)).isoformat()
-    query = (
-        db_manager.table(TABLE)
-        .select("thread_id,workflow_id,workflow_name,event_type,node_name,error_payload,started_at,created_at")
-        .gte("created_at", since)
-        .in_("event_type", _LIFECYCLE_EVENT_TYPES)
-        .order("created_at", desc=False)
-    )
-    result = query.execute()
-    return result.data or []
+def _hours_ago(hours: int) -> str:
+    return (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
 
 
-async def _fetch_all_pages(
-    *,
-    start_date: str | None = None,
-    end_date: str | None = None,
-    workflow_id: str | None = None,
-    thread_id: str | None = None,
-    event_types: list[str] | None = None,
-    ascending: bool = False,
-) -> list[dict[str, Any]]:
-    """Paginate through PostgREST to retrieve all matching rows."""
-    all_rows: list[dict[str, Any]] = []
-    page_offset = 0
+def _all_pages(query: Callable[[], Any]) -> list[dict[str, Any]]:
+    """Every row of what ``query`` builds, which has an order. PostgREST gives only the first ones of it at a time."""
+    rows: list[dict[str, Any]] = []
     while True:
-        query = _build_filtered_query(
-            start_date=start_date,
-            end_date=end_date,
-            workflow_id=workflow_id,
-            thread_id=thread_id,
-            event_types=event_types,
-            ascending=ascending,
-        )
-        query = query.range(page_offset, page_offset + _PAGE_SIZE - 1)
-        result = query.execute()
-        rows = result.data or []
-        all_rows.extend(rows)
-        if len(rows) < _PAGE_SIZE:
-            break
-        page_offset += _PAGE_SIZE
-    return all_rows
+        page = query().range(len(rows), len(rows) + _PAGE_SIZE - 1).execute().data or []
+        rows.extend(page)
+        if len(page) < _PAGE_SIZE:
+            return rows
+
+
+async def list_last_run_records(*, lookback_hours: int = _LIVE_LOOKBACK_HOURS) -> list[dict[str, Any]]:
+    """The newest record of a run's life for each thread that has one since then, the newest first."""
+    since = _hours_ago(lookback_hours)
+    records = _all_pages(lambda: (
+        db_manager.table(TABLE)
+        .select("id,thread_id,workflow_id,workflow_name,event_type,error_payload,started_at,created_at")
+        .gte("created_at", since)
+        .in_("event_type", run_records.LIFE)
+        .order("created_at", desc=True)
+        .order("id")
+    ))
+    newest: dict[str, dict[str, Any]] = {}
+    for record in records:
+        newest.setdefault(record["thread_id"], record)
+    return list(newest.values())
+
+
+async def last_nodes(thread_ids: list[str], *, lookback_hours: int = _LIVE_LOOKBACK_HOURS) -> dict[str, str]:
+    """The node that began last on each of these threads. One where none did since then is left out."""
+    since = _hours_ago(lookback_hours)
+    last: dict[str, str] = {}
+    for start in range(0, len(thread_ids), _THREADS_PER_REQUEST):
+        some = thread_ids[start:start + _THREADS_PER_REQUEST]
+        for record in _all_pages(lambda: (
+            db_manager.table(TABLE)
+            .select("id,thread_id,node_name")
+            .in_("thread_id", some)
+            .gte("created_at", since)
+            .eq("event_type", "node_started")
+            .order("created_at", desc=True)
+            .order("id")
+        )):
+            last.setdefault(record["thread_id"], record["node_name"])
+    return last
 
 
 async def list_activities(
@@ -154,8 +148,8 @@ async def list_activities(
     offset: int = 0,
     ascending: bool = False,
 ) -> list[dict[str, Any]]:
-    if limit is not None:
-        query = _build_filtered_query(
+    def query() -> Any:
+        return _build_filtered_query(
             start_date=start_date,
             end_date=end_date,
             workflow_id=workflow_id,
@@ -163,15 +157,7 @@ async def list_activities(
             event_types=event_types,
             ascending=ascending,
         )
-        query = query.range(offset, offset + limit - 1)
-        result = query.execute()
-        return result.data or []
 
-    return await _fetch_all_pages(
-        start_date=start_date,
-        end_date=end_date,
-        workflow_id=workflow_id,
-        thread_id=thread_id,
-        event_types=event_types,
-        ascending=ascending,
-    )
+    if limit is not None:
+        return query().range(offset, offset + limit - 1).execute().data or []
+    return _all_pages(query)

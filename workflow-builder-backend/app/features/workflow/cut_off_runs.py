@@ -5,13 +5,12 @@ from datetime import UTC, datetime
 from app.dal import logger_activity_dal, workflow_dal
 from app.features.observability import activity_manager
 from app.features.workflow import pause_gate
+from app.utils import run_records
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-_STARTS = {"workflow_started", "workflow_resumed"}
-_ENDS = {"workflow_completed", "workflow_terminated"}
-_OPEN_ENDS = {"workflow_error", "workflow_interrupted"}
+_WENT_ON = {*run_records.STARTS, *run_records.FINAL}
 
 
 class RecordsUnreadableError(Exception):
@@ -26,7 +25,7 @@ async def _recorded_since(thread_id: str, since: datetime) -> set[str]:
     """
     try:
         events = await logger_activity_dal.list_activities(
-            thread_id=thread_id, event_types=[*_STARTS, *_ENDS, *_OPEN_ENDS], limit=50,
+            thread_id=thread_id, event_types=list(run_records.LIFE), limit=50,
         )
     except Exception as exc:
         logger.error("Records of a thread not read: thread=%s error=%s", thread_id, type(exc).__name__)
@@ -34,14 +33,14 @@ async def _recorded_since(thread_id: str, since: datetime) -> set[str]:
     found = set()
     for event in events:
         at = datetime.fromisoformat(event.get("started_at") or event["created_at"])
-        if at > since or (at == since and event["event_type"] not in _STARTS):
+        if at > since or (at == since and event["event_type"] not in run_records.STARTS):
             found.add(event["event_type"])
     return found
 
 
 async def went_on(thread_id: str, since: datetime) -> bool:
     """Whether the thread has another run, or is completed or stopped, since the run that began then."""
-    return not (_STARTS | _ENDS).isdisjoint(await _recorded_since(thread_id, since))
+    return not _WENT_ON.isdisjoint(await _recorded_since(thread_id, since))
 
 
 async def end_of_cut_off_run(thread_id: str, since: datetime | None, stopped: bool = False) -> str | None:
@@ -50,7 +49,7 @@ async def end_of_cut_off_run(thread_id: str, since: datetime | None, stopped: bo
     None: nothing, because its thread went on or the run has an end on record.
     """
     recorded = await _recorded_since(thread_id, since) if since else set()
-    if recorded & (_STARTS | _ENDS):
+    if recorded & _WENT_ON:
         return None
     if stopped:
         return "workflow_terminated"

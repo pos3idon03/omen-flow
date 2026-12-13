@@ -43,13 +43,11 @@ from app.features.workflow.run_event_stream import (
     was_stopped,
     was_thread_stopped,
 )
+from app.utils import run_records
 from app.utils.errors import OUT_OF_DATE_MESSAGE, RunLockUnavailableError, ThreadBusyError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
-
-_FINAL = ["workflow_completed", "workflow_terminated"]
-_LIFECYCLE = ["trigger_started", "workflow_started", "workflow_resumed", "workflow_interrupted", "workflow_error", *_FINAL]
 
 
 class Outcome(Enum):
@@ -270,7 +268,7 @@ async def _hold_and_end(thread_id: str, owner: str) -> Outcome:
         if not waited and not await _last_record(thread_id):  # an agent's chat, which records only its questions
             return Outcome.OVER
         last = await _end(thread_id, owner)
-        return Outcome.ENDED if waited or last not in _FINAL else Outcome.OVER
+        return Outcome.ENDED if waited or last not in run_records.FINAL else Outcome.OVER
 
     try:
         try:
@@ -472,7 +470,7 @@ async def _record_and_tell(thread_id: str, run_id: str | None, note: str = "") -
 
 
 async def _last_record(thread_id: str) -> dict[str, Any]:
-    records = await logger_activity_dal.list_activities(thread_id=thread_id, event_types=_LIFECYCLE, limit=1)
+    records = await logger_activity_dal.list_activities(thread_id=thread_id, event_types=list(run_records.LIFE), limit=1)
     return records[0] if records else {}
 
 
@@ -486,7 +484,7 @@ async def record_stop(thread_id: str, *, dismiss: bool = False, **fields: Any) -
     last = await _last_record(thread_id)
     if not dismiss and activity_manager.reason_of(last) == activity_manager.STEP_LIMIT:
         return "workflow_completed"
-    if last.get("event_type") not in _FINAL:
+    if last.get("event_type") not in run_records.FINAL:
         await activity_manager.log_event(**{
             "workflow_id": last.get("workflow_id"), "workflow_name": last.get("workflow_name") or "",
             "thread_id": thread_id, "source": "workflow" if last else "agent_testing",

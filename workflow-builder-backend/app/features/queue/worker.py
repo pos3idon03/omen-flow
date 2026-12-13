@@ -27,6 +27,7 @@ from app.utils.errors import (
     code_of,
     text_for_people,
 )
+from app.utils import run_records
 from app.utils.logger import get_logger
 from app.utils.url_validator import guard_redirects
 
@@ -328,8 +329,7 @@ async def _record_failed_start(
 
     try:
         if not await logger_activity_dal.list_activities(
-            thread_id=thread_id, limit=1,
-            event_types=["workflow_error", "workflow_completed", "workflow_interrupted", "workflow_terminated"],
+            thread_id=thread_id, limit=1, event_types=list(run_records.ENDS),
         ):
             await cut_off_runs.record_interrupted_resume(
                 run_id, workflow_id, thread_id, message,

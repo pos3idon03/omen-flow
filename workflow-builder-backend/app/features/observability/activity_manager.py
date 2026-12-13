@@ -39,6 +39,7 @@ from app.dtos.observability_dto import (
 )
 from app.utils.context_window_resolver import get_context_window
 from app.features.llm_vendor import pricing_manager
+from app.utils import run_records
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -959,9 +960,6 @@ async def list_agent_traces(
 # Live runs
 # ---------------------------------------------------------------------------
 
-_TERMINAL_EVENTS = {"workflow_completed", "workflow_terminated"}
-_RUNNING_EVENTS = {"workflow_started", "workflow_resumed", "stream_chunk"}
-
 
 def reason_of(record: dict[str, Any]) -> str:
     """The ``reason`` that ``log_event`` stored."""
@@ -980,53 +978,25 @@ def _map_run_status(latest_event_type: str, thread_id: str, pending_thread_ids: 
 
 async def get_live_runs() -> LiveRunsResponse:
     """Return workflows that are currently running or waiting for action."""
-    rows = await logger_activity_dal.list_live_run_activities()
-
-    grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    for row in rows:
-        tid = str(row.get("thread_id", "") or "")
-        if tid:
-            grouped[tid].append(row)
-
+    open_runs = [
+        record for record in await logger_activity_dal.list_last_run_records()
+        if record["event_type"] not in run_records.FINAL and (record.get("workflow_id") or record.get("workflow_name"))
+    ]
     pending_thread_ids = await approval_dal.list_all_pending_thread_ids()
+    nodes = await logger_activity_dal.last_nodes([record["thread_id"] for record in open_runs])
 
-    items: list[LiveRunItem] = []
-    for tid, thread_rows in grouped.items():
-        latest = thread_rows[-1]
-        latest_event = str(latest.get("event_type", ""))
-
-        if latest_event in _TERMINAL_EVENTS:
-            continue
-
-        first = thread_rows[0]
-        workflow_id = str(first.get("workflow_id", "") or "")
-        workflow_name = str(first.get("workflow_name", "") or "")
-
-        if not workflow_id and not workflow_name:
-            continue
-
-        started_at_raw = first.get("started_at") or first.get("created_at")
-        started_at = _coerce_datetime(started_at_raw) if started_at_raw else None
-
-        current_step = ""
-        for r in reversed(thread_rows):
-            node = str(r.get("node_name", "") or "")
-            if node:
-                current_step = node
-                break
-
-        status = _map_run_status(latest_event, tid, pending_thread_ids)
-
-        items.append(LiveRunItem(
-            thread_id=tid,
-            workflow_id=workflow_id,
-            workflow_name=workflow_name,
-            started_at=started_at,
-            current_step=current_step,
-            status=status,
-            reason=reason_of(latest),
-        ))
-
+    items = [
+        LiveRunItem(
+            thread_id=record["thread_id"],
+            workflow_id=str(record.get("workflow_id") or ""),
+            workflow_name=record.get("workflow_name") or "",
+            started_at=_coerce_datetime(record.get("started_at") or record["created_at"]),
+            current_step=nodes.get(record["thread_id"], ""),
+            status=_map_run_status(record["event_type"], record["thread_id"], pending_thread_ids),
+            reason=reason_of(record),
+        )
+        for record in open_runs
+    ]
     items.sort(key=lambda i: i.started_at or datetime.min.replace(tzinfo=UTC), reverse=True)
     return LiveRunsResponse(data=items)
 
