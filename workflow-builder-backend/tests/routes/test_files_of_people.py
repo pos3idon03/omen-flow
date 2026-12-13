@@ -4,7 +4,7 @@ import pytest
 
 from app.dal import storage_dal
 from app.features.channels import file_processor
-from app.routes import downloads
+from app.features.tools import file_download_tool
 
 MB = 1024 * 1024
 PDF = "application/pdf"
@@ -21,8 +21,7 @@ def stored(monkeypatch, tmp_path):
 
     (tmp_path / "shared").mkdir()
     monkeypatch.setattr(storage_dal, "upload_file", upload)
-    for module in (file_processor, downloads):
-        monkeypatch.setattr(module, "SHARED_VOLUME_DIR", str(tmp_path / "shared"))
+    monkeypatch.setattr(file_processor, "SHARED_VOLUME_DIR", str(tmp_path / "shared"))
     return files
 
 
@@ -65,29 +64,36 @@ async def test_the_storage_is_down(upload, monkeypatch):
     assert response.status_code == 500 and "eyJhbGciOi" not in response.text
 
 
-# -- fetching a file that an agent made ------------------------------------------------------------------------------------------------
+# -- a file that an agent made, which its tool puts in the storage ------------------------------------------------------------------------
 
-@pytest.mark.parametrize("path", [
-    "pdf/..%2F..%2Fsecret.pdf", "pdf/%2Fetc%2Fpasswd", "pdf/secret.pdf", "pdf/..", "pdf/a.pdf%00.txt", "pdf/report.xlsx", "other/report.pdf",
-])
-async def test_nothing_outside_the_shared_folder_is_given(client, stored, tmp_path, path):
+@pytest.fixture
+def give(monkeypatch, tmp_path):
+    monkeypatch.setattr(file_download_tool, "SHARED_DIR", str(tmp_path / "shared"))
+    monkeypatch.setenv("DOWNLOAD_FILE_WAIT_RETRIES", "0")
+    tools = {tool.name: tool for tool in file_download_tool.create_file_download_tools()}
+    return lambda name: tools["get_pdf_download_link"].ainvoke({"filename": name})
+
+
+@pytest.mark.parametrize("name", ["../secret.pdf", "../../secret.pdf", "..\\secret.pdf", "/etc/passwd", "secret.pdf", "..", ""])
+async def test_nothing_outside_the_shared_folder_is_given(give, stored, tmp_path, name):
     (tmp_path / "secret.pdf").write_bytes(b"secret")
-    (tmp_path / "shared" / "report.xlsx").write_bytes(b"table")
-    assert (await client.get(f"/downloads/{path}")).status_code in (400, 404, 422) and stored == {}
-    assert (tmp_path / "secret.pdf").exists()
+    with pytest.raises((FileNotFoundError, ValueError)):
+        await give(name)
+    assert stored == {} and (tmp_path / "secret.pdf").exists()
 
 
-async def test_a_file_stays_until_it_is_in_the_storage(client, stored, tmp_path, monkeypatch):
-    file = tmp_path / "shared" / "report.PDF"
+async def test_a_file_stays_until_it_is_in_the_storage(give, stored, tmp_path, monkeypatch):
+    file = tmp_path / "shared" / "report.pdf"
     file.write_bytes(b"report")
     with monkeypatch.context() as patch:
         async def down(*args, **kwargs):
-            raise ConnectionError("service_role key eyJhbGciOi")
+            raise ConnectionError
 
         patch.setattr(storage_dal, "upload_file", down)
-        response = await client.get("/downloads/pdf/report.PDF")
-        assert response.status_code == 500 and "eyJhbGciOi" not in response.text and file.exists()
-    assert (await client.get("/downloads/pdf/report.PDF")).json()["filename"] == "report.PDF"
+        with pytest.raises(ConnectionError):
+            await give("report.pdf")
+        assert file.exists()
+    assert await give("report.pdf") == "[report.pdf](https://storage.example/1)"
     assert list(stored.values()) == [b"report"] and not file.exists()
 
 

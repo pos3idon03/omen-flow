@@ -77,7 +77,6 @@ TABLE = {
         POST /agents/planner/stream
         GET /agents
         GET /agents/{agent_id}
-        GET /downloads/{file_type}/{filename}
         GET /operational-roles
         GET /operational-roles/{role_id}
         GET /agent-access

@@ -28,7 +28,6 @@ from app.routes.settings import router as settings_router
 from app.routes.templates import router as templates_router
 from app.routes.agents import router as agents_router
 from app.routes.deep_agent import router as deep_agent_router
-from app.routes.downloads import router as downloads_router
 from app.routes.operational_roles import router as operational_roles_router
 from app.routes.agent_access import router as agent_access_router
 from app.routes.approvals import router as approvals_router
@@ -156,12 +155,6 @@ def register_routers(app: FastAPI) -> None:
         deep_agent_router,
         prefix="/deep-agent",
         tags=["Deep Agent Orchestrator"],
-        dependencies=_p,
-    )
-    app.include_router(
-        downloads_router,
-        prefix="/downloads",
-        tags=["Downloads"],
         dependencies=_p,
     )
     app.include_router(

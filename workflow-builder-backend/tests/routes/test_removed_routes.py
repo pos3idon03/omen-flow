@@ -15,6 +15,7 @@ from app.features.auth.middleware import _PUBLIC_PREFIXES, _is_public_path
         "/workflows/w1/scenarios",
         "/workflows/w1/accuracy/runs",
         "/workflows/w1/accuracy/runs/r1",
+        "/downloads/pdf/report.xlsx",
     ],
 )
 async def test_removed_get_routes_are_gone(client, path):
