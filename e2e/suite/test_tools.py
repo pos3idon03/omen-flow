@@ -77,6 +77,24 @@ print('open:', open_doors)
     assert "No such file" in results(note)[1]
 
 
+def test_the_sandbox_has_no_network_and_draws_a_picture(workshop, as_user):
+    """As it is installed: nothing to install later, so the libraries have to be there."""
+    note = tag()
+    code = """
+import os, numpy, scipy, docx, pypdf, pandas
+import matplotlib.pyplot as plt
+pandas.DataFrame({"sales": [1, 3, 2]}).plot(title="Sales")
+plt.savefig("sales.png")
+print("picture:", open("sales.png", "rb").read(4), "networks:", os.listdir("/sys/class/net"))
+"""
+    model_says(
+        note, call("sandbox_write_file", path="draw.py", content=code),
+        call("sandbox_run_command", command="python3 draw.py", timeout=60), text("Drawn."),
+    )
+    as_user.start(workshop.workflow(skills=[workshop.sandbox]), f"Draw {note}").finished(limit=90)
+    assert "picture: b'\\x89PNG' networks: ['lo']" in results(note)[1]
+
+
 def test_one_more_conversation_than_there_are_sandboxes_still_gets_one():
     """It replaces the one that was used longest ago. Before, the service did not answer anybody after that."""
     said = python_in("workflow-worker", """

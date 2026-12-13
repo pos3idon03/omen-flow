@@ -23,13 +23,13 @@ class Person:
     def email(self) -> str:
         return f"{self.name}@e2e.example"
 
-    def token(self, valid_for: timedelta = timedelta(hours=1)) -> str:
-        """What the gateway gives this person when they sign in. Signing in itself is tested in test_sign_in.py."""
+    def token(self, valid_for: timedelta = timedelta(hours=1), signed_in: timedelta = timedelta()) -> str:
+        """What the gateway gives this person, who signed in ``signed_in`` ago. Signing in itself: test_sign_in.py."""
         now = datetime.now(UTC)
         claims: dict[str, Any] = {
             "sub": self.id, "username": self.name, "email": self.email, "platform_role": self.role,
             "workflow_access": [{"workflow_id": w, "access_level": "Executor"} for w in self.workflows],
-            "display_name": "", "avatar_url": "",
+            "display_name": "", "avatar_url": "", "auth_time": (now - signed_in).timestamp(),
             "iat": int((now + min(valid_for, timedelta())).timestamp()), "exp": int((now + valid_for).timestamp()),
         }
         return jwt.encode(claims, SETTINGS["JWT_SECRET"], algorithm="HS256")

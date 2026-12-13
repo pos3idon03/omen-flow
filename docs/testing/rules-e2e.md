@@ -8,7 +8,9 @@ agent does outside is counted by a stand-in, so "nothing happens" means that no 
 | Rule | Test |
 | --- | --- |
 | Sign in, be refused with a wrong password, sign out, in both apps | `test_sign_in`: `a_person_signs_in_and_out` |
-| An expired sign-in leads to the sign-in page | `test_sign_in`: `an_expired_sign_in_asks_to_sign_in_again` |
+| A sign-in ends a week after the password, and then leads to the sign-in page | `test_sign_in`: `a_sign_in_ends_a_week_after_the_password` |
+| Who comes back within the week is still signed in, with a token of 15 minutes that wins no time | `test_sign_in`: `who_comes_back_within_the_week_is_still_signed_in_and_wins_no_time` |
+| The backend takes no token after its minutes | `test_sign_in`: `the_backend_takes_no_token_after_its_minutes` |
 | Without a sign-in the API gives nothing | `test_sign_in`: `who_is_not_signed_in_gets_nothing_from_the_api` |
 | A Viewer starts only the workflows of their roles, and sees only these in the chat | `test_roles`: `a_viewer_starts_only_the_workflows_he_was_given`, `the_chat_offers_a_viewer_only_his_workflows` |
 | A Viewer builds nothing, over the API and on screen | `test_roles`: `a_viewer_builds_nothing`, `the_builder_app_shows_a_viewer_no_button_to_build` |
@@ -55,6 +57,7 @@ agent does outside is counted by a stand-in, so "nothing happens" means that no 
 | Each conversation has a sandbox of its own | `test_tools`: `the_sandbox_runs_code_and_keeps_its_files_for_itself` |
 | One more conversation than there are sandboxes still gets one | `test_tools`: `one_more_conversation_than_there_are_sandboxes_still_gets_one` |
 | Code in the sandbox does not reach the services of the app | `test_tools`: `code_in_the_sandbox_does_not_reach_the_app` |
+| The sandbox has no network, and the libraries for tables, pictures and documents | `test_tools`: `the_sandbox_has_no_network_and_draws_a_picture` |
 | The sandbox refuses a call without its key | `test_tools`: `the_sandbox_refuses_who_does_not_have_its_key` |
 | A server that somebody adds is tested and used, and its key is never shown | `test_tools`: `a_server_added_on_screen_is_tested_and_used_and_its_key_stays_secret`, `a_wrong_key_is_told_and_not_shown` |
 | An address inside the network of the app is refused | `test_tools`: `an_address_inside_the_network_is_refused` |

@@ -3,6 +3,8 @@
 import re
 from datetime import timedelta
 
+import httpx
+import jwt
 import pytest
 from playwright.sync_api import Page, expect
 
@@ -10,6 +12,7 @@ from app import Api
 from people import KNOWN
 from stack import BUILDER, CHAT
 
+TOKEN = {CHAT: "chat-auth-token", BUILDER: "wf-auth-token"}
 SITES = [pytest.param(CHAT, id="chat"), pytest.param(BUILDER, id="builder")]
 
 
@@ -37,15 +40,38 @@ def test_a_person_signs_in_and_out(screen, site):
     expect(page).to_have_url(f"{site}/signin")
 
 
-@pytest.mark.parametrize("site", SITES)
-def test_an_expired_sign_in_asks_to_sign_in_again(screen, site):
-    page = screen(None, site)
-    page.evaluate(
-        "([key, token]) => localStorage.setItem(key, token)",
-        [{CHAT: "chat-auth-token", BUILDER: "wf-auth-token"}[site], KNOWN["bea"].token(timedelta(minutes=-5))],
-    )
+def come_back(page: Page, site: str, token: str) -> None:
+    """Open the app again with what this browser kept."""
+    page.evaluate("([key, token]) => localStorage.setItem(key, token)", [TOKEN[site], token])
     page.goto("/approvals")
+
+
+@pytest.mark.parametrize("site", SITES)
+def test_a_sign_in_ends_a_week_after_the_password(screen, site):
+    page = screen(None, site)
+    come_back(page, site, KNOWN["bea"].token(signed_in=timedelta(days=7, minutes=5)))
     expect(page).to_have_url(f"{site}/signin")
+
+
+@pytest.mark.parametrize("site", SITES)
+def test_who_comes_back_within_the_week_is_still_signed_in_and_wins_no_time(screen, site):
+    """Their token lasts only for minutes. The new one keeps the time of the password."""
+    page = screen(None, site)
+    old = KNOWN["bea"].token(timedelta(minutes=-5), signed_in=timedelta(days=6))
+    with page.expect_response(lambda r: r.url.endswith("/auth/me") and r.ok):
+        come_back(page, site, old)
+    page.wait_for_function("([key, old]) => ![null, old].includes(localStorage.getItem(key))", arg=[TOKEN[site], old])
+    expect(page).to_have_url(f"{site}/approvals")
+
+    new = page.evaluate("key => localStorage.getItem(key)", TOKEN[site])
+    old, new = (jwt.decode(token, options={"verify_signature": False}) for token in (old, new))
+    assert new["auth_time"] == old["auth_time"] and new["exp"] - new["iat"] == 15 * 60
+
+
+def test_the_backend_takes_no_token_after_its_minutes():
+    for late in (KNOWN["bea"].token(timedelta(minutes=-5)), KNOWN["bea"].token(timedelta(seconds=-30))):
+        answer = httpx.get(f"{BUILDER}/api/workflows", headers={"Authorization": f"Bearer {late}"})
+        assert answer.status_code == 401
 
 
 def test_who_is_not_signed_in_gets_nothing_from_the_api():
