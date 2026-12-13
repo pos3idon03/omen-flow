@@ -5,7 +5,6 @@ from pydantic import ValidationError
 
 from app.features.workflow import pause_gate, workflow_executor
 from app.graph.nodes.agent_node.tool_execution import build_guard_data
-from app.graph.nodes.supervisor_node import guards
 from app.models.nodes import ApprovalConfig, HumanNode
 from app.utils.errors import ReviewerRequiredError
 from tests.features.approvals import conftest as approvals
@@ -31,12 +30,9 @@ def test_a_question_of_a_person_step_stays_with_the_sender():
 
 
 @pytest.mark.parametrize("channel", [*UNKNOWN, None, ""])
-def test_the_question_itself_names_the_approvals_page(monkeypatch, channel):
-    asked = []
-    monkeypatch.setattr("langgraph.types.interrupt", asked.append)
-    guards.request_gate_approval("All done.", "Boss", {"notification_channel": channel})
-    asked.append(build_guard_data("send_mail", {}, "Mailer", {"notification_channel": channel}))
-    assert [a["notification_channel"] for a in asked] == ["approvals_page"] * 2
+def test_the_question_itself_names_the_approvals_page(channel):
+    asked = build_guard_data("send_mail", {}, "Mailer", {"notification_channel": channel})
+    assert asked["notification_channel"] == "approvals_page"
 
 
 async def test_a_typed_yes_does_not_pass_it(run, monkeypatch):  # noqa: F811

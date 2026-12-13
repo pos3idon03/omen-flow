@@ -375,8 +375,8 @@ async def test_a_shutdown_after_which_the_reviewer_is_asked_again(
 async def test_a_cut_off_action_is_told_to_telegram(steps, telegram_channel, answer, origins, monkeypatch):  # noqa: F811
     told = []
 
-    async def send(channel, channel_type, sender_key, text, payload):
-        told.append((channel_type, sender_key, text))
+    async def send(channel, channel_type, text, payload):
+        told.append((channel_type, payload["chat_id"], text))
         return True
 
     monkeypatch.setattr(channel_replier, "send_channel_message", send)

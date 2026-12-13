@@ -214,7 +214,7 @@ async def test_a_bot_question_stays_open_while_the_run_works(run, fake_db, store
 
     sent = []
 
-    async def send(channel, kind, key, text, payload, **k):
+    async def send(channel, kind, text, payload, **k):
         sent.append(text)
         return True
 

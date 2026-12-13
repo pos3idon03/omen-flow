@@ -63,8 +63,8 @@ async def test_a_retry_replies_once_and_touches_no_pending_row(slack, fake_redis
 async def test_a_retry_of_a_telegram_job_replies_too(fake_db, telegram_channel, monkeypatch):
     sent = []
 
-    async def record(channel, channel_type, key, text, payload=None):
-        sent.append((channel_type, key, text))
+    async def record(channel, channel_type, text, payload=None):
+        sent.append((channel_type, payload["chat_id"], text))
         return True
 
     monkeypatch.setattr(channel_replier, "send_channel_message", record)
@@ -79,7 +79,7 @@ async def test_the_time_limit_stops_the_run_and_says_so(slack, fake_redis, slack
         await asyncio.sleep(5)
 
     monkeypatch.setattr(routing_agent, "route_incoming_message", slow)
-    monkeypatch.setattr(worker, "_TRIGGER_RUN_TIMEOUT", 0.05)
+    monkeypatch.setattr(worker, "_RUN_LIMIT", 0.05)
     await slack.dm(ts="3.5", text="hello")
     job = fake_redis.jobs[0]
     result = await worker.run_routed_trigger({"job_try": 1}, *job.args, **job.kwargs)
@@ -88,7 +88,7 @@ async def test_the_time_limit_stops_the_run_and_says_so(slack, fake_redis, slack
 
 
 def test_the_limit_is_below_arqs_job_timeout():
-    assert worker._TRIGGER_RUN_TIMEOUT < worker._WORKFLOW_TIMEOUT
+    assert worker._RUN_LIMIT < worker._WORKFLOW_TIMEOUT
 
 
 async def test_an_inner_timeout_error_is_not_the_time_limit(slack, fake_redis, slack_channel, monkeypatch):
@@ -278,8 +278,8 @@ def test_the_sender_limit_defaults_to_8_per_window():
 async def test_telegram_has_the_sender_limit_and_the_notice_too(client, telegram_channel, fake_redis, monkeypatch):
     sent = []
 
-    async def record(channel, channel_type, key, text, payload=None):
-        sent.append((channel_type, key, text))
+    async def record(channel, channel_type, text, payload=None):
+        sent.append((channel_type, payload["chat_id"], text))
         return True
 
     monkeypatch.setattr(channel_replier, "send_channel_message", record)
@@ -299,13 +299,13 @@ async def test_telegram_has_the_sender_limit_and_the_notice_too(client, telegram
     ("a & b &amp; <c>", "a &amp; b &amp;amp; &lt;c&gt;"),
 ])
 async def test_replies_are_escaped(slack_channel, slack_api, text, expected):
-    assert await channel_replier.send_channel_message(slack_channel, "slack", "k", text, PAYLOAD)
+    assert await channel_replier.send_channel_message(slack_channel, "slack", text, PAYLOAD)
     assert slack_api.posts[0]["text"] == expected
 
 
 async def test_a_long_text_of_ampersands_is_never_cut_inside_an_entity(slack_channel, slack_api):
     text = "&" * 9000
-    assert await channel_replier.send_channel_message(slack_channel, "slack", "k", text, PAYLOAD)
+    assert await channel_replier.send_channel_message(slack_channel, "slack", text, PAYLOAD)
     parts = [p["text"] for p in slack_api.posts]
     assert len(parts) > 1
     assert all(len(p) <= slack_client.MAX_TEXT_LENGTH for p in parts)
@@ -448,7 +448,7 @@ async def test_a_human_node_asks_with_its_content_and_the_answer_resumes_the_run
 async def test_a_telegram_trigger_prompt_includes_the_content_too(telegram_channel, fake_db, monkeypatch):
     sent = []
 
-    async def record(channel, channel_type, key, text, payload=None):
+    async def record(channel, channel_type, text, payload=None):
         sent.append(text)
         return True
 

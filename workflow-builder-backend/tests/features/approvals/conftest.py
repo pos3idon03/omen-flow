@@ -12,7 +12,7 @@ from app.features.workflow import agent_tester, checkpoint_pool, pause_gate, sto
 from app.graph.nodes import evaluator_node, sequential_evaluator_node
 from app.graph.nodes.agent_node.reviewed_calls import answer_call
 from app.graph.nodes.agent_node.tool_execution import build_guard_data
-from app.graph.nodes.supervisor_node.guards import request_gate_approval
+from app.graph.nodes.human_node import create_human_node
 from app.graph.state import WorkflowState
 from tests.features.approvals.agent_kit import Team, agent_config, one_agent
 
@@ -22,7 +22,7 @@ IN_SLACK = {"notification_channel": "slack", "slack_bot_id": "chan-sl-1", "slack
 class Run:
     """One workflow whose supervisor asks before each tool in ``plan``, in order.
 
-    ``"gate"`` in the plan asks to review the output instead. ``ran`` lists what
+    ``"review"`` in the plan asks a person to review the output instead. ``ran`` lists what
     was let through, so a test can see which action an answer reached.
     """
 
@@ -46,7 +46,7 @@ class Run:
             if "agent" in self.before:
                 await self.before["agent"]()
             step = sum(a.startswith("boss:") for a in state["actions"])
-            if step >= len(self.plan) or self.plan[step] == "gate":
+            if step >= len(self.plan) or self.plan[step] == "review":
                 return {"actions": ["agent:done"]}
             tool, args = self.plan[step]
             return {"actions": [f"agent:{tool}"]}
@@ -54,7 +54,7 @@ class Run:
         async def ask(state):
             """How the agent's call was answered. None when it made none."""
             step = sum(a.startswith("boss:") for a in state["actions"])
-            if step >= len(self.plan) or self.plan[step] == "gate":
+            if step >= len(self.plan) or self.plan[step] == "review":
                 return None
             tool, args = self.plan[step]
             call = {"name": tool, "args": args, "id": f"c{step}"}
@@ -68,8 +68,9 @@ class Run:
                 self.fail_early = False
                 raise RuntimeError("purple elephant")
             result = await ask(state)
-            if result is None and "gate" in self.plan:
-                self.ran.append(f"gate:{request_gate_approval('The summary', 'boss', IN_SLACK)}")
+            if result is None and "review" in self.plan:
+                person = await create_human_node({"node_name": "boss", **IN_SLACK})
+                self.ran.append(f"review:{(await person(state))['messages'][0].content}")
                 return {"actions": ["end"]}
             if result is None:
                 return {"actions": ["end"]}

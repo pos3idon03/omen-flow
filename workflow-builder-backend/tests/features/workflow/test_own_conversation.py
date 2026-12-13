@@ -536,7 +536,7 @@ async def test_a_run_that_waits_is_not_to_be_asked_for_again(first_run, asked, a
 
 
 async def test_nor_after_our_time_limit(first_run, asked, rows, said, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(worker, "_TRIGGER_RUN_TIMEOUT", 0.2)
+    monkeypatch.setattr(worker, "_RUN_LIMIT", 0.2)
     assert (await first_run(REVIEWER))["status"] == "timeout"
     assert len(rows("pending")) == 1 and await said() == []
 

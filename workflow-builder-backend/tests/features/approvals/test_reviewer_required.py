@@ -124,7 +124,7 @@ async def test_a_bot_thread_answers_no_question_of_a_reviewer(run, fake_db, slac
     await run.start(SEND, DELETE)
     before, approvals, sent = await run.snapshot(), json.dumps(fake_db.rows("approvals")), []
 
-    async def send(channel, kind, key, text, payload, **k):
+    async def send(channel, kind, text, payload, **k):
         sent.append(text)
         return True
 

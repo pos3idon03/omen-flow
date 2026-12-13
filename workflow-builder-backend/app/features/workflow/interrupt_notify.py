@@ -74,7 +74,7 @@ async def store_and_notify_trigger_interrupt(
         logger.info("Question not asked, its run was stopped: thread=%s", thread_id)
         return
     code = await sender_answers.code_beside_others(channel_id, sender_key, stored["id"])
-    delivered = await ask(channel, channel_type, sender_key, stored, result, event_payload, code)
+    delivered = await ask(channel, channel_type, stored, result, event_payload, code)
     if not delivered:
         logger.warning(
             "Question not delivered: channel=%s type=%s workflow=%s",
@@ -90,7 +90,6 @@ async def store_and_notify_trigger_interrupt(
 async def ask(
     channel: dict[str, Any],
     channel_type: str,
-    sender_key: str,
     record: dict[str, Any],
     question: dict[str, Any],
     event_payload: dict[str, Any],
@@ -98,20 +97,19 @@ async def ask(
 ) -> bool:
     """Send the question of ``record`` to the sender. ``code`` names it when more than one waits for them."""
     if sender_question.is_action(question):
-        return await show_action(channel, channel_type, sender_key, record, question, event_payload, code)
+        return await show_action(channel, channel_type, record, question, event_payload, code)
     parts = (
         question.get("interrupt_prompt") or NO_PROMPT, question.get("interrupt_content"),
         code and f'Reply "{code}" followed by your answer.',
     )
     return await channel_replier.send_channel_message(
-        channel, channel_type, sender_key, "\n\n".join(part for part in parts if part), event_payload,
+        channel, channel_type, "\n\n".join(part for part in parts if part), event_payload,
     )
 
 
 async def show_action(
     channel: dict[str, Any],
     channel_type: str,
-    sender_key: str,
     record: dict[str, Any],
     question: dict[str, Any],
     event_payload: dict[str, Any],
@@ -125,7 +123,7 @@ async def show_action(
 
     message = sender_question.render(channel_type, question, workflow_executor.note_of(question), code)
     delivered = await channel_replier.send_channel_message(
-        channel, channel_type, sender_key, message.text, event_payload, blocks=message.blocks,
+        channel, channel_type, message.text, event_payload, blocks=message.blocks,
     )
     if delivered:
         if not message.refusal:
@@ -133,7 +131,7 @@ async def show_action(
     elif record.get("interrupt_prompt") != NOT_DELIVERED:
         no = f"no {code}".strip()
         if await channel_replier.send_channel_message(
-            channel, channel_type, sender_key, f'{NOT_DELIVERED} Reply "{no}" to reject it.', event_payload,
+            channel, channel_type, f'{NOT_DELIVERED} Reply "{no}" to reject it.', event_payload,
         ):
             await _remember(record["id"], NOT_DELIVERED)
     return delivered

@@ -169,15 +169,6 @@ async def test_any_other_text_is_no_answer_to_an_unseen_action(run, client, monk
     assert (await says(client, "/runs/start", text, interrupt_id=await run.pause_id()))[0] == 200
 
 
-async def test_the_gate_of_a_supervisor_is_shown_first_too(run, client, monkeypatch):
-    for_the_sender(monkeypatch)
-    await start(run, "gate")
-    status, body = await says(client, "/threads/t-1/resume", "approved")
-    assert is_refused(status, body) and body["question"]["interrupt_content"] == "The summary"
-    await says(client, "/threads/t-1/resume", "approved", interrupt_id=await run.pause_id())
-    assert run.ran == ["gate:approved"]
-
-
 async def test_what_is_too_long_is_shown_but_never_approved(run, client, monkeypatch):
     for_the_sender(monkeypatch)
     await start(run, HUGE)

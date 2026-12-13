@@ -97,7 +97,6 @@ def _describe_pending(pending: dict[str, Any], rights: AuthContext, code: str) -
 async def show_pending(
     channel: dict[str, Any],
     channel_type: str,
-    sender_key: str,
     pending: dict[str, Any],
     event_payload: dict[str, Any],
     rights: AuthContext,
@@ -118,7 +117,7 @@ async def show_pending(
     if code:  # before it is sent: a yes must not count when this fails
         await remember()
     delivered = await channel_replier.send_channel_message(
-        channel, channel_type, sender_key, _describe_pending(pending, rights, code), event_payload,
+        channel, channel_type, _describe_pending(pending, rights, code), event_payload,
     )
     if delivered and not code:
         await remember()
@@ -126,10 +125,10 @@ async def show_pending(
 
 
 async def refuse(
-    channel: dict[str, Any], channel_type: str, sender_key: str, event_payload: dict[str, Any],
+    channel: dict[str, Any], channel_type: str, event_payload: dict[str, Any],
 ) -> dict[str, Any]:
     """Tell the sender that they may not run the workflow (any more)."""
-    await channel_replier.send_channel_message(channel, channel_type, sender_key, NOT_ALLOWED_MESSAGE, event_payload)
+    await channel_replier.send_channel_message(channel, channel_type, NOT_ALLOWED_MESSAGE, event_payload)
     return {"status": "not_allowed"}
 
 
@@ -161,7 +160,7 @@ async def _execute_selected(
     )
     thread_id, run_id = workflow_executor.new_trigger_thread_id(), workflow_executor.new_graph_run_id()
     await ownership.record(thread_id, trigger_user_id)
-    has_origin = bool(sender_key) and await _record_origin(
+    has_origin = await _record_origin(
         channel, channel_id, channel_type, sender_key, workflow_id, event_payload, thread_id, run_id,
     )
     try:
@@ -180,7 +179,7 @@ async def _execute_selected(
         if has_origin:
             await run_origin.flow_may_tell(thread_id)
         raise
-    if result.get("interrupted") and sender_key:
+    if result.get("interrupted"):
         from app.features.workflow.interrupt_notify import (
             store_and_notify_trigger_interrupt,
         )
@@ -192,10 +191,9 @@ async def _execute_selected(
     else:
         if has_origin:
             await run_origin.clear_origin(thread_id)
-        if sender_key:
-            await channel_replier.send_channel_message(
-                channel, channel_type, sender_key, run_origin.reply_of(result) or NOTHING_TO_SHOW, event_payload,
-            )
+        await channel_replier.send_channel_message(
+            channel, channel_type, run_origin.reply_of(result) or NOTHING_TO_SHOW, event_payload,
+        )
     return {
         "workflow_id": workflow_id,
         "response": result.get("response", ""),
@@ -281,7 +279,7 @@ async def propose_route_and_persist(
 
     text = _format_confirm_message(matched, alts)
     await channel_replier.send_channel_message(
-        channel, channel_type, sender_key, text, event_payload,
+        channel, channel_type, text, event_payload,
     )
     return {
         "status": "pending_confirmation",
@@ -314,8 +312,7 @@ async def handle_pending_selection(
         summary = message.strip()
         if not summary:
             await channel_replier.send_channel_message(
-                channel, channel_type, sender_key,
-                "Please send a short description of what the attachment contains.",
+                channel, channel_type, "Please send a short description of what the attachment contains.",
                 event_payload,
             )
             return {"status": "awaiting_attachment_summary"}
@@ -369,9 +366,9 @@ async def handle_pending_selection(
 
         if reply in {"yes", "y", "ok", "accept", "sure", "go"}:
             if payload.get(_WITH_CODE) and not by_code:
-                if await show_pending(channel, channel_type, sender_key, pending, event_payload, rights):
+                if await show_pending(channel, channel_type, pending, event_payload, rights):
                     return {"status": "awaiting_confirm"}
-                return await refuse(channel, channel_type, sender_key, event_payload)
+                return await refuse(channel, channel_type, event_payload)
             primary = payload.get("primary") or {}
             wf_id = primary.get("id")
             if not wf_id:
@@ -381,7 +378,7 @@ async def handle_pending_selection(
             if not await pending_route_selection_dal.claim_pending(pending["id"]):
                 return {"status": "already_handled"}
             if not rights.can_run_workflow(str(wf_id)):
-                return await refuse(channel, channel_type, sender_key, event_payload)
+                return await refuse(channel, channel_type, event_payload)
             exec_result = await _execute_selected(
                 channel, channel_id, channel_type, sender_key, str(wf_id),
                 payload.get("event_payload") or event_payload,
@@ -400,8 +397,7 @@ async def handle_pending_selection(
                 if not await pending_route_selection_dal.claim_pending(pending["id"]):
                     return {"status": "already_handled"}
                 await channel_replier.send_channel_message(
-                    channel, channel_type, sender_key,
-                    "No alternative workflows were suggested. Send a new message to try again.",
+                    channel, channel_type, "No alternative workflows were suggested. Send a new message to try again.",
                     event_payload,
                 )
                 return {"status": "rejected_no_alternatives"}
@@ -413,13 +409,12 @@ async def handle_pending_selection(
                 return {"status": "already_handled"}
             pick_text = _format_pick_message(alts, rights)
             await channel_replier.send_channel_message(
-                channel, channel_type, sender_key, pick_text, event_payload,
+                channel, channel_type, pick_text, event_payload,
             )
             return {"status": "awaiting_pick"}
 
         await channel_replier.send_channel_message(
-            channel, channel_type, sender_key,
-            "Reply YES to run the suggested workflow, NO for alternatives, or CLARIFY: …",
+            channel, channel_type, "Reply YES to run the suggested workflow, NO for alternatives, or CLARIFY: …",
             event_payload,
         )
         return {"status": "awaiting_confirm"}
@@ -439,8 +434,7 @@ async def handle_pending_selection(
                     break
         if not wid:
             await channel_replier.send_channel_message(
-                channel, channel_type, sender_key,
-                "Send 1, 2, or 3 to pick a workflow from the list.",
+                channel, channel_type, "Send 1, 2, or 3 to pick a workflow from the list.",
                 event_payload,
             )
             return {"status": "awaiting_pick"}
@@ -448,7 +442,7 @@ async def handle_pending_selection(
         if not await pending_route_selection_dal.claim_pending(pending["id"]):
             return {"status": "already_handled"}
         if not rights.can_run_workflow(wid):
-            return await refuse(channel, channel_type, sender_key, event_payload)
+            return await refuse(channel, channel_type, event_payload)
         exec_result = await _execute_selected(
             channel, channel_id, channel_type, sender_key, wid,
             payload.get("event_payload") or event_payload,
@@ -488,6 +482,6 @@ async def start_attachment_summary_gate(
         "resolved": False,
     })
     await channel_replier.send_channel_message(
-        channel, channel_type, sender_key, _ask_for_summary(attachments), event_payload,
+        channel, channel_type, _ask_for_summary(attachments), event_payload,
     )
     return {"status": "awaiting_attachment_summary", "pending_id": row["id"]}

@@ -392,11 +392,6 @@ class DatabaseConnectionError(WorkflowBuilderError):
         super().__init__(f"Database connection failed: {detail}", status_code=503)
 
 
-class TriggerNotFoundError(WorkflowBuilderError):
-    def __init__(self, identifier: str):
-        super().__init__(f"Trigger '{identifier}' not found", status_code=404)
-
-
 class TriggerActivationError(WorkflowBuilderError):
     def __init__(self, detail: str):
         super().__init__(f"Trigger activation failed: {detail}", status_code=400)

@@ -137,5 +137,4 @@ async def _tell_stranger(channel: dict[str, Any], channel_type: str, event_paylo
 
 
 async def _say(channel: dict[str, Any], channel_type: str, text: str, event_payload: dict[str, Any]) -> None:
-    key = channel_replier.extract_sender_key(channel_type, event_payload)
-    await channel_replier.send_channel_message(channel, channel_type, key, text, event_payload)
+    await channel_replier.send_channel_message(channel, channel_type, text, event_payload)

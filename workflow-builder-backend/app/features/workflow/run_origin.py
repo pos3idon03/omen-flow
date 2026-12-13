@@ -413,7 +413,7 @@ async def _send(origin: dict[str, Any], texts: list[str]) -> None:
             return
         for text in texts:
             sent = await channel_replier.send_channel_message(
-                channel, origin["channel_type"], origin["sender_key"], text, origin["event_payload"],
+                channel, origin["channel_type"], text, origin["event_payload"],
             )
             if not sent:
                 break

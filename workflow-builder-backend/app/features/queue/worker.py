@@ -124,8 +124,7 @@ async def _tell_sender(
     try:
         channel = await trigger_channel_dal.get_channel(channel_id)
         if channel:
-            key = channel_replier.extract_sender_key(channel_type, event_payload)
-            await channel_replier.send_channel_message(channel, channel_type, key, text, event_payload)
+            await channel_replier.send_channel_message(channel, channel_type, text, event_payload)
     except Exception as exc:
         logger.error("Trigger notice not sent: channel=%s error=%s", channel_id, type(exc).__name__)
 
@@ -216,7 +215,7 @@ async def run_routed_trigger(
         return {"status": "restarted"}
 
     try:
-        async with asyncio.timeout(_TRIGGER_RUN_TIMEOUT) as limit:
+        async with asyncio.timeout(_RUN_LIMIT) as limit:
             result = await routing_agent.route_incoming_message(
                 channel_id, channel_type, message, sender_info, event_payload,
                 attachments=attachments, expects_pending=expects_pending,
@@ -999,7 +998,6 @@ def trigger_run_limit(job_timeout: int) -> float:
     return max(job_timeout - 30, job_timeout / 2, 1) if job_timeout > 1 else 1
 
 
-_TRIGGER_RUN_TIMEOUT = trigger_run_limit(_WORKFLOW_TIMEOUT)
 _RUN_LIMIT = trigger_run_limit(_WORKFLOW_TIMEOUT)
 _RAG_TIMEOUT = int(os.environ.get("RAG_JOB_TIMEOUT", "14400"))  # 4 hours default
 _DEEP_AGENT_TIMEOUT = int(os.environ.get("DEEP_AGENT_JOB_TIMEOUT", "1800"))  # 30 min

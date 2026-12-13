@@ -23,7 +23,7 @@ def sent(monkeypatch):
     """What the bots say: (text, payload of the message it answers)."""
     said = []
 
-    async def send(channel, channel_type, key, text, payload=None, **_):
+    async def send(channel, channel_type, text, payload=None, **_):
         said.append((text, payload))
         return True
 

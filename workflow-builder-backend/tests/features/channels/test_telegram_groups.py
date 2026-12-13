@@ -152,12 +152,8 @@ async def test_the_key_of_a_sender(telegram, fake_redis, new_requests, chat, key
     {"chat_id": "-100", "chat_type": "channel", "from_id": "42"}, {"chat_type": "private", "from_id": "42"},
     {"chat_id": "-4001", "chat_type": "group", "from": "alice"},
 ])
-async def test_without_a_sender_nothing_runs(telegram, run, new_requests, monkeypatch, payload):  # noqa: F811
+async def test_without_a_sender_nothing_runs(telegram, run, new_requests, payload):  # noqa: F811
     """A workflow would start without a confirmation."""
-    async def started(*args, **kwargs):
-        raise AssertionError("started")
-
-    monkeypatch.setattr(routing_agent, "_route_without_sender_hitl", started)
     assert extract_sender_key("telegram", payload) == ""
     out = await routing_agent.route_incoming_message(telegram.channel["id"], "telegram", "yes", {}, payload)
     assert out["status"] == "no_sender" and new_requests == []

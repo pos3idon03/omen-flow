@@ -242,7 +242,7 @@ def test_trigger_services():
 
 async def test_reply_is_posted_to_the_chat(telegram_api, telegram_channel):
     sent = await channel_replier.send_channel_message(
-        telegram_channel, "telegram", "1001", "done", {"chat_id": "1001", "message_id": "7"},
+        telegram_channel, "telegram", "done", {"chat_id": "1001", "message_id": "7"},
     )
     assert sent is True
     url, body = telegram_api.posts[0]
@@ -253,13 +253,13 @@ async def test_reply_is_posted_to_the_chat(telegram_api, telegram_channel):
 async def test_reply_failure_returns_false(telegram_api, telegram_channel):
     telegram_api.post_body = {"ok": False, "description": "chat not found"}
     assert await channel_replier.send_channel_message(
-        telegram_channel, "telegram", "1001", "done", {"chat_id": "1001"},
+        telegram_channel, "telegram", "done", {"chat_id": "1001"},
     ) is False
 
 
 async def test_reply_on_unsupported_channel_returns_false(telegram_api):
     assert await channel_replier.send_channel_message(
-        {"config": {}}, "gmail", "x", "done", None,
+        {"config": {}}, "gmail", "done", None,
     ) is False
     assert telegram_api.posts == []
 

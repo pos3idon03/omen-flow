@@ -64,7 +64,7 @@ async def _refuse_not_a_person(channel: dict[str, Any], event_payload: dict[str,
         await rate_limit_notice.tell_sender(channel, "telegram", event_payload)
         return {"status": "rate_limited", "channel_id": channel["id"]}
     await channel_replier.send_channel_message(
-        channel, "telegram", event_payload["chat_id"], WRITE_AS_YOURSELF, event_payload,
+        channel, "telegram", WRITE_AS_YOURSELF, event_payload,
     )
     return {"status": "ignored", "detail": "not written by a person"}
 

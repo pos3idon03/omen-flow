@@ -21,8 +21,8 @@ TELEGRAM_PAYLOAD = {"chat_id": "1001", "chat_type": "private", "from": "alice", 
 def sent(monkeypatch) -> list:
     out: list = []
 
-    async def record(channel, channel_type, recipient_key, text, event_payload=None):
-        out.append((channel_type, recipient_key, text))
+    async def record(channel, channel_type, text, event_payload=None):
+        out.append((channel_type, channel_replier.extract_sender_key(channel_type, event_payload), text))
         return True
 
     monkeypatch.setattr(channel_replier, "send_channel_message", record)

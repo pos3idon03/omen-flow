@@ -42,7 +42,6 @@ def extract_sender_key(channel_type: str, event_payload: dict[str, Any]) -> str:
 async def send_channel_message(
     channel: dict[str, Any],
     channel_type: str,
-    recipient_key: str,
     text: str,
     event_payload: dict[str, Any] | None = None,
     *,
@@ -63,8 +62,8 @@ async def send_channel_message(
         return False
     except Exception as exc:
         logger.error(
-            "channel_replier failed: type=%s, recipient=%s, error=%s",
-            channel_type, recipient_key, type(exc).__name__,
+            "channel_replier failed: type=%s, channel=%s, error=%s",
+            channel_type, channel.get("id"), type(exc).__name__,
         )
         return False
 

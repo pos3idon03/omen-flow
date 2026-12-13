@@ -215,14 +215,3 @@ def format_failure_metadata(asked: dict[str, Any]) -> dict[str, Any]:
     return {
         "question": TOOL_FAILURE, "tool_name": asked.get("tool_name"), "failure": asked.get("interrupt_prompt") or "",
     }
-
-
-def format_gate_metadata(node_name: str) -> dict[str, Any]:
-    """Build structured metadata for a supervisor gate approval."""
-    return {
-        "agent_name": node_name,
-        "action_type": "gate",
-        "tool_name": None,
-        "tool_display_name": None,
-        "content_preview": {"type": "review"},
-    }

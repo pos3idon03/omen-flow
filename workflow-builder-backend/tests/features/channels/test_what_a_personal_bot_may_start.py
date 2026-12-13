@@ -61,7 +61,7 @@ def bot(request, fake_db, fake_redis, gateway, telegram_channel, slack_channel, 
         })
     it = Bot(kind, row, fake_db)
 
-    async def send(channel, channel_type, key, text, payload=None, **_):
+    async def send(channel, channel_type, text, payload=None, **_):
         it.said.append(text)
         return True
 
@@ -80,7 +80,6 @@ def bot(request, fake_db, fake_redis, gateway, telegram_channel, slack_channel, 
 
     monkeypatch.setattr(channel_replier, "send_channel_message", send)
     monkeypatch.setattr(channel_liaison_flow, "route_with_liaison_llm", choose)
-    monkeypatch.setattr(routing_agent, "route_with_liaison_llm", choose)
     monkeypatch.setattr(channel_liaison_flow.workflow_executor, "execute_from_trigger", start)
     monkeypatch.setattr(channel_liaison_flow.workflow_executor, "resume_workflow", resume)
     return it
@@ -297,19 +296,13 @@ async def test_a_file_with_its_description_is_offered_by_the_rights_of_now(bot, 
 
 # -- a message that names no sender, so that nobody can be asked ---------------------------------------------------------------
 
-@pytest.mark.parametrize("left,status,started", [(["wf-2"], "routed", [("wf-2", ANN)]), ([], "not_allowed", [])])
-async def test_a_start_without_a_question_is_checked_after_the_choice(bot, may, monkeypatch, left, status, started):
-    choose = routing_agent.route_with_liaison_llm
-
-    async def slowly(**kwargs):
-        chosen = await choose(**kwargs)
-        may(*left)  # while the model was thinking
-        return chosen
-
-    monkeypatch.setattr(routing_agent, "route_with_liaison_llm", slowly)
+async def test_without_a_sender_nothing_is_offered_or_started(bot, may):
     may("wf-2")
-    result = await routing_agent._route_without_sender_hitl(bot.row, bot.row["id"], bot.kind, "pay", {}, {}, None)
-    assert (result["status"], bot.started, bot.offered) == (status, started, [["wf-2"]])
+    unknown = {"chat_id": "", "slack_channel": "", "slack_user_id": ANN}
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(routing_agent.pairing, "may_write", lambda *_: True)
+        result = await routing_agent.route_incoming_message(bot.row["id"], bot.kind, "pay", {}, unknown)
+    assert result == {"status": "no_sender"} and bot.started == [] and bot.offered == []
 
 
 # -- what does not change ---------------------------------------------------------------------------------------------------

@@ -816,12 +816,11 @@ async def stream_execute(
         Caller context for observability naming.
     """
     from app.features.agents import waiting_steps
-    from app.features.workflow.agent_tester import run_standalone_agent_stream
     from app.features.workflow.run_event_stream import mark_plan_begun
 
     run_id = uuid.uuid4().hex  # nobody is told it, so nobody can stop it
     workflow_name = _resolve_workflow_name(origin)
-    thread_id = f"deep-agent-exec-{conversation_id}"
+    thread_id = waiting_steps.plan_thread(conversation_id)
 
     steps = plan.get("steps", [])
     if not steps:
@@ -1278,6 +1277,8 @@ async def _record_failed_execution(
     run_id: str, conversation_id: str, user_id: str, workflow_name: str, error: str,
 ) -> None:
     """Show a failed run to the app: its stream, the conversation and Live Runs. Its questions are closed."""
+    from app.features.agents import waiting_steps
+
     await end_run(run_id, error)
     await _persist_message(
         conversation_id, "system",
@@ -1287,7 +1288,7 @@ async def _record_failed_execution(
     )
     await _update_conversation_status(conversation_id, user_id, "failed")
     await activity_manager.log_event(
-        thread_id=f"deep-agent-exec-{conversation_id}",
+        thread_id=waiting_steps.plan_thread(conversation_id),
         workflow_name=workflow_name,
         source="deep_agent_orchestrator",
         event_type="workflow_error",
@@ -1304,10 +1305,11 @@ async def _record_stopped_execution(
     conversation has a newer plan, it and Live Runs show that one and stay as they
     are; only a ``note`` is still added.
     """
+    from app.features.agents import waiting_steps
     from app.features.workflow import stop
     from app.features.workflow.run_event_stream import has_newer_plan
 
-    thread_id = f"deep-agent-exec-{conversation_id}"
+    thread_id = waiting_steps.plan_thread(conversation_id)
     newer = await has_newer_plan(thread_id, run_id)
     told = await _is_stop_told(run_id)
     if not told:

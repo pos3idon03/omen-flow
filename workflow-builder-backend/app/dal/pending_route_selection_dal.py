@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from typing import Any, Optional
+from typing import Any
 
 from app.dal.database import db_manager
 from app.utils.logger import get_logger
@@ -59,29 +59,6 @@ def _is_expired(row: dict[str, Any]) -> bool:
         return datetime.fromisoformat(str(row.get("expires_at")).replace("Z", "+00:00")) <= datetime.now(UTC)
     except (TypeError, ValueError):  # it has none, or none that can be read
         return False
-
-
-async def resolve_pending(pending_id: str) -> Optional[dict[str, Any]]:
-    result = (
-        db_manager.table(TABLE)
-        .update({"resolved": True})
-        .eq("id", pending_id)
-        .execute()
-    )
-    return result.data[0] if result.data else None
-
-
-async def update_pending(
-    pending_id: str,
-    data: dict[str, Any],
-) -> Optional[dict[str, Any]]:
-    result = (
-        db_manager.table(TABLE)
-        .update(data)
-        .eq("id", pending_id)
-        .execute()
-    )
-    return result.data[0] if result.data else None
 
 
 async def claim_pending(pending_id: str) -> bool:

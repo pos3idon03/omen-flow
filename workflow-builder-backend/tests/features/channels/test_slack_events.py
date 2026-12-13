@@ -528,7 +528,7 @@ async def test_a_second_run_of_the_same_job_runs_nothing_twice(slack, fake_redis
 
 async def test_reply_goes_to_the_original_thread(slack_channel, slack_api):
     payload = {"slack_channel": "C1", "thread_ts": "1.0", "ts": "1.5", "slack_user_id": "U9", "text": "x", "is_dm": False}
-    ok = await channel_replier.send_channel_message(slack_channel, "slack", "C1:1.0:U9", "hello", payload)
+    ok = await channel_replier.send_channel_message(slack_channel, "slack", "hello", payload)
     assert ok is True
     assert slack_api.posts == [{"channel": "C1", "text": "hello", "thread_ts": "1.0"}]
     assert slack_api.requests[0].headers["authorization"] == "Bearer xoxb-test-token"
@@ -541,17 +541,17 @@ async def test_reply_failure_is_logged_with_the_code_only(slack_channel, slack_a
     monkeypatch.setattr(slack_client, "post_message", refuse)
     caplog.set_level(logging.INFO)
     payload = {"slack_channel": "C1", "thread_ts": "1.0", "ts": "1.0", "slack_user_id": "U9", "text": "x", "is_dm": False}
-    ok = await channel_replier.send_channel_message(slack_channel, "slack", "C1:1.0:U9", "hello", payload)
+    ok = await channel_replier.send_channel_message(slack_channel, "slack", "hello", payload)
     assert ok is False
     assert "channel_not_found" in caplog.text
     assert "xoxb-test-token" not in caplog.text
 
 
 async def test_reply_without_a_payload_or_a_token_is_false(slack_channel, slack_api):
-    assert await channel_replier.send_channel_message(slack_channel, "slack", "k", "hi", None) is False
+    assert await channel_replier.send_channel_message(slack_channel, "slack", "hi", None) is False
     bare = {**slack_channel, "config": {}}
     payload = {"slack_channel": "C1", "thread_ts": "1.0"}
-    assert await channel_replier.send_channel_message(bare, "slack", "k", "hi", payload) is False
+    assert await channel_replier.send_channel_message(bare, "slack", "hi", payload) is False
     assert slack_api.posts == []
 
 

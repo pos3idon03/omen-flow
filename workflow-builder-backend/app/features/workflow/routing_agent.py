@@ -16,7 +16,6 @@ from app.features.auth import owner_rights
 from app.features.workflow import run_origin, sender_answers, workflow_executor
 from app.features.workflow.agent_text import NOTHING_TO_SHOW
 from app.features.workflow.channel_liaison_flow import (
-    _execute_selected,
     handle_pending_selection,
     propose_route_and_persist,
     refuse,
@@ -24,13 +23,7 @@ from app.features.workflow.channel_liaison_flow import (
     start_attachment_summary_gate,
 )
 from app.features.workflow.interrupt_notify import ask, show_action, store_and_notify_trigger_interrupt
-from app.features.workflow.workflows_liaison_internal import (
-    fetch_candidate_workflows,
-    liaison_result_to_matches,
-    needs_attachment_summary,
-    route_with_liaison_llm,
-    to_liaison_refs,
-)
+from app.features.workflow.workflows_liaison_internal import needs_attachment_summary
 from app.features.channels import channel_replier, pairing, telegram_mention
 from app.utils.errors import (
     ActionNotShownError,
@@ -82,9 +75,8 @@ async def route_incoming_message(
         return {"status": "ignored"}
 
     sender_key = channel_replier.extract_sender_key(channel_type, event_payload)
-    if channel_type == "telegram" and not sender_key:
-        # Without a key a workflow would start without a confirmation.
-        logger.warning("Telegram message without a sender, nothing is run: channel=%s", channel_id)
+    if not sender_key:  # nobody could confirm the workflow
+        logger.warning("Message without a sender, nothing is run: channel=%s", channel_id)
         return {"status": "no_sender"}
 
     ask_again = False
@@ -98,23 +90,21 @@ async def route_incoming_message(
             message = cleaned
         event_payload = {**{k: v for k, v in event_payload.items() if k != "has_mention"}, "text": message}
 
-    if sender_key:
-        answered = await _answer_what_waits(
-            channel, channel_id, channel_type, sender_key, message, sender_info, event_payload, ask_again=ask_again,
-        )
-        if answered is not None:
-            return answered
+    answered = await _answer_what_waits(
+        channel, channel_id, channel_type, sender_key, message, sender_info, event_payload, ask_again=ask_again,
+    )
+    if answered is not None:
+        return answered
 
     if expects_pending:
         # Accepted only for an open question, and neither check found one.
-        if sender_key:
-            await channel_replier.send_channel_message(
-                channel, channel_type, sender_key, QUESTION_CLOSED_MESSAGE, event_payload,
-            )
+        await channel_replier.send_channel_message(
+            channel, channel_type, QUESTION_CLOSED_MESSAGE, event_payload,
+        )
         return {"status": "no_longer_open"}
 
     att = attachments or []
-    if att and needs_attachment_summary(att, None).needs_context and sender_key:
+    if att and needs_attachment_summary(att, None).needs_context:
         gate = await start_attachment_summary_gate(
             channel, channel_id, channel_type, sender_key,
             message, event_payload, att,
@@ -129,17 +119,10 @@ async def route_incoming_message(
         await _create_log(
             channel_id, channel_type, message, sender_info, [], [],
         )
-        if sender_key:
-            await channel_replier.send_channel_message(
-                channel, channel_type, sender_key, NO_MODEL_MESSAGE, event_payload,
-            )
-        return {"status": "no_match", "matched": [], "detail": "channel_llm_not_configured"}
-
-    if not sender_key:
-        return await _route_without_sender_hitl(
-            channel, channel_id, channel_type, message, sender_info,
-            event_payload, attachments,
+        await channel_replier.send_channel_message(
+            channel, channel_type, NO_MODEL_MESSAGE, event_payload,
         )
+        return {"status": "no_match", "matched": [], "detail": "channel_llm_not_configured"}
 
     proposal = await propose_route_and_persist(
         channel=channel,
@@ -157,73 +140,21 @@ async def route_incoming_message(
     await _maybe_log_hitl(
         channel_id, channel_type, message, sender_info, proposal,
     )
-    await _tell_no_route(channel, channel_type, sender_key, event_payload, proposal)
+    await _tell_no_route(channel, channel_type, event_payload, proposal)
     return proposal
 
 
 async def _tell_no_route(
     channel: dict[str, Any],
     channel_type: str,
-    sender_key: str,
     event_payload: dict[str, Any],
     result: dict[str, Any],
 ) -> None:
     """Say so when no workflow matched, instead of staying silent."""
     if result.get("status") in {"no_match", "no_workflows"}:
         await channel_replier.send_channel_message(
-            channel, channel_type, sender_key, NO_WORKFLOW_MESSAGE, event_payload,
+            channel, channel_type, NO_WORKFLOW_MESSAGE, event_payload,
         )
-
-
-async def _route_without_sender_hitl(
-    channel: dict[str, Any],
-    channel_id: str,
-    channel_type: str,
-    message: str,
-    sender_info: dict[str, Any],
-    event_payload: dict[str, Any],
-    attachments: list[dict[str, Any]] | None,
-) -> dict[str, Any]:
-    """When no stable sender key exists, pick one workflow and execute immediately."""
-    rights = await owner_rights.of_channel(channel)
-    workflows = await fetch_candidate_workflows(channel_type, rights.runnable_workflow_ids())
-    if not workflows:
-        await _create_log(channel_id, channel_type, message, sender_info, [], [])
-        return {"status": "no_workflows", "matched": []}
-
-    refs = to_liaison_refs(workflows)
-    llm_cfg = channel.get("llm_config_id")
-    result = await route_with_liaison_llm(
-        channel=channel_type,
-        user_message=message,
-        workflows=refs,
-        llm_config_id=str(llm_cfg) if llm_cfg else None,
-        attachment_summaries=None,
-        routing_context=None,
-        activity_source="routing",
-        activity_actor="routing_agent",
-    )
-    matched, _alts = liaison_result_to_matches(workflows, result)
-    if not matched:
-        await _create_log(channel_id, channel_type, message, sender_info, [], [])
-        return {"status": "no_match", "matched": []}
-
-    wf_id = matched["id"]
-    if not (await owner_rights.of_channel(channel)).can_run_workflow(wf_id):  # gone while the model was choosing
-        await _create_log(channel_id, channel_type, message, sender_info, [], [])
-        return {"status": "not_allowed", "matched": []}
-    exec_result = await _execute_selected(
-        channel, channel_id, channel_type, "",
-        wf_id, event_payload, attachments,
-    )
-    out = {
-        "status": "routed",
-        "matched": [wf_id],
-        "results_count": 1,
-        "execution": exec_result,
-    }
-    await _maybe_log_hitl(channel_id, channel_type, message, sender_info, out)
-    return out
 
 
 async def _maybe_log_hitl(
@@ -277,13 +208,13 @@ async def _answer_what_waits(
         for one in waiting:
             code = one.code if with_codes else ""
             if not one.question:
-                shown |= await show_pending(channel, channel_type, sender_key, one.row, event_payload, rights, code)
+                shown |= await show_pending(channel, channel_type, one.row, event_payload, rights, code)
             elif rights.can_run_workflow(one.row["workflow_id"]):
-                await ask(channel, channel_type, sender_key, one.row, one.question, event_payload, code)
+                await ask(channel, channel_type, one.row, one.question, event_payload, code)
                 shown = True
             else:
                 await pending_interrupt_dal.claim_interrupt(one.row["id"])
-        return {"status": status} if shown else await refuse(channel, channel_type, sender_key, event_payload)
+        return {"status": status} if shown else await refuse(channel, channel_type, event_payload)
 
     try:
         waiting = await sender_answers.waiting_for(channel_id, sender_key)
@@ -292,7 +223,7 @@ async def _answer_what_waits(
         # All stays open: the sender can answer again.
         logger.error("Question of the sender not checked: channel=%s error=%s", channel_id, type(exc).__name__)
         await channel_replier.send_channel_message(
-            channel, channel_type, sender_key, QuestionNotReadError().message, event_payload,
+            channel, channel_type, QuestionNotReadError().message, event_payload,
         )
         return {"status": "refused"}
     if not waiting:
@@ -316,7 +247,7 @@ async def _answer_what_waits(
     if hitl is not None:
         if hitl.get("status") == "routed":
             await _maybe_log_hitl(channel_id, channel_type, message, sender_info, hitl)
-        await _tell_no_route(channel, channel_type, sender_key, event_payload, hitl)
+        await _tell_no_route(channel, channel_type, event_payload, hitl)
     return hitl
 
 
@@ -337,7 +268,7 @@ async def _resume_interrupt(
     if not await pending_interrupt_dal.claim_interrupt(pending["id"]):
         return {"status": "already_handled"}
     if not rights.can_run_workflow(pending["workflow_id"]):
-        return await refuse(channel, channel_type, sender_key, event_payload)
+        return await refuse(channel, channel_type, event_payload)
 
     logger.info(
         "Resuming interrupted workflow %s (thread=%s) for sender=%s",
@@ -358,11 +289,11 @@ async def _resume_interrupt(
         may_tell = await run_origin.flow_may_tell(thread_id) or not has_origin
         if may_tell and isinstance(exc, ActionNotShownError):
             await show_action(
-                channel, channel_type, sender_key, pending, exc.question, event_payload, pending["code"],
+                channel, channel_type, pending, exc.question, event_payload, pending["code"],
             )
         elif may_tell:
             await channel_replier.send_channel_message(
-                channel, channel_type, sender_key, exc.message, event_payload,
+                channel, channel_type, exc.message, event_payload,
             )
         waiting = isinstance(exc, ReviewerRequiredError)
         return {"status": "waiting_for_reviewer" if waiting else "refused"}
@@ -376,14 +307,14 @@ async def _resume_interrupt(
         may_tell = await run_origin.flow_may_tell(thread_id) or not has_origin
         if may_tell and not await run_origin.asks_reviewer(thread_id):
             await channel_replier.send_channel_message(
-                channel, channel_type, sender_key, RESUME_FAILED_MESSAGE, event_payload,
+                channel, channel_type, RESUME_FAILED_MESSAGE, event_payload,
             )
         return {"status": "resume_error", "detail": type(exc).__name__}
     except asyncio.CancelledError:
         await run_origin.flow_may_tell(thread_id)
         raise
 
-    if result.get("interrupted") and sender_key:
+    if result.get("interrupted"):
         await store_and_notify_trigger_interrupt(
             channel, channel_id, channel_type, sender_key,
             pending["workflow_id"], result, event_payload,
@@ -391,7 +322,7 @@ async def _resume_interrupt(
     else:
         await run_origin.clear_origin(thread_id)
         await channel_replier.send_channel_message(
-            channel, channel_type, sender_key, run_origin.reply_of(result) or NOTHING_TO_SHOW, event_payload,
+            channel, channel_type, run_origin.reply_of(result) or NOTHING_TO_SHOW, event_payload,
         )
 
     await _create_log(

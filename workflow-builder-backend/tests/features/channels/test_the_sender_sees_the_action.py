@@ -229,7 +229,7 @@ async def test_the_warning_comes_first(talk, run, fake_db):  # noqa: F811
     [record] = fake_db.rows("pending_interrupts")
     question = await _question(run, record["thread_id"])
     await interrupt_notify.show_action(
-        talk.channel, talk.kind, talk.key, record, {**question, "may_be_partly_done": True}, talk.payload,
+        talk.channel, talk.kind, record, {**question, "may_be_partly_done": True}, talk.payload,
     )
     assert shown(talk.posts[-1]).startswith(workflow_executor.PARTLY_DONE_WARNING)
     assert await talk.says("yes") == "resumed" and run.ran == APPROVED
@@ -260,7 +260,7 @@ async def test_only_a_whole_action_counts_as_shown(talk, run, fake_db):  # noqa:
     record["interrupt_prompt"] = "from before"
     question = await _question(run, record["thread_id"])
     longer = {**question, "interrupt_prompt": question["interrupt_prompt"] + "y" * 3000}
-    await interrupt_notify.show_action(talk.channel, talk.kind, talk.key, record, longer, talk.payload)
+    await interrupt_notify.show_action(talk.channel, talk.kind, record, longer, talk.payload)
     assert "too long" in shown(talk.posts[-1]) and record["interrupt_prompt"] == "from before"
     assert await talk.says("yes") == "refused" and run.ran == []
 
@@ -283,8 +283,8 @@ NOT_SHOWN = (
 async def test_an_action_that_cannot_be_delivered_is_mentioned_once(talk, run, monkeypatch):  # noqa: F811
     real = channel_replier.send_channel_message
 
-    async def refuses_the_action(channel, kind, key, text, *args, **kwargs):
-        return "Tool: " not in text and await real(channel, kind, key, text, *args, **kwargs)
+    async def refuses_the_action(channel, kind, text, *args, **kwargs):
+        return "Tool: " not in text and await real(channel, kind, text, *args, **kwargs)
 
     monkeypatch.setattr(channel_replier, "send_channel_message", refuses_the_action)
     run.plan = [("send_mail", {"to": "purple@example.com"})]
@@ -301,8 +301,8 @@ async def test_an_action_that_cannot_be_delivered_is_mentioned_once(talk, run, m
 async def test_an_action_that_cannot_be_delivered_can_be_rejected(talk, run, monkeypatch):  # noqa: F811
     real = channel_replier.send_channel_message
 
-    async def refuses_the_action(channel, kind, key, text, *args, **kwargs):
-        return "Tool: " not in text and await real(channel, kind, key, text, *args, **kwargs)
+    async def refuses_the_action(channel, kind, text, *args, **kwargs):
+        return "Tool: " not in text and await real(channel, kind, text, *args, **kwargs)
 
     await talk.starts(to="first")
     monkeypatch.setattr(channel_replier, "send_channel_message", refuses_the_action)

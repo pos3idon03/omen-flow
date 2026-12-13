@@ -303,34 +303,6 @@ async def enqueue_deep_agent_resume(
     return {"job_id": job.job_id, "run_id": run_id}
 
 
-async def enqueue_memory_extraction(
-    workflow_id: str,
-    thread_id: str,
-    node_outputs: list[dict[str, Any]],
-    user_message: str = "",
-) -> dict[str, Any]:
-    """Enqueue a memory extraction job for a completed workflow run."""
-    pool = redis_manager.arq_pool
-    job = await pool.enqueue_job(
-        "run_memory_extraction", workflow_id, thread_id, node_outputs, user_message,
-    )
-    logger.info("Enqueued memory extraction: job=%s workflow=%s", job.job_id, workflow_id)
-    return {"job_id": job.job_id, "workflow_id": workflow_id}
-
-
-async def enqueue_memory_consolidation(
-    workflow_id: str,
-    org_id: str,
-) -> dict[str, Any]:
-    """Enqueue a memory consolidation job for a workflow."""
-    pool = redis_manager.arq_pool
-    job = await pool.enqueue_job(
-        "run_memory_consolidation", workflow_id, org_id,
-    )
-    logger.info("Enqueued memory consolidation: job=%s workflow=%s", job.job_id, workflow_id)
-    return {"job_id": job.job_id, "workflow_id": workflow_id}
-
-
 async def get_queue_stats() -> dict[str, Any]:
     """Aggregate stats for the monitoring endpoint."""
     bp_stats = await backpressure.get_backpressure_stats()

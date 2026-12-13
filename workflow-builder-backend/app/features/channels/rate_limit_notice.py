@@ -17,7 +17,6 @@ async def tell_sender(channel: dict[str, Any], channel_type: str, event_payload:
         subject = rate_limiter.limit_subject(channel_type, event_payload)
         if not subject or not await rate_limiter.claim_notice(str(channel["id"]), subject):
             return
-        key = channel_replier.extract_sender_key(channel_type, event_payload)
-        await channel_replier.send_channel_message(channel, channel_type, key, MESSAGE, event_payload)
+        await channel_replier.send_channel_message(channel, channel_type, MESSAGE, event_payload)
     except Exception as exc:
         logger.warning("Rate limit notice not sent: channel=%s error=%s", channel.get("id"), type(exc).__name__)

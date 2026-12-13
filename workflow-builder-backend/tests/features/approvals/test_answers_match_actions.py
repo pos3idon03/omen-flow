@@ -40,7 +40,7 @@ def buttons(message) -> list[str]:
 
 @pytest.mark.parametrize("second,allowed", [
     (DELETE, "guard_approved:delete_record"),  # the same agent asks again
-    ("gate", "gate:approved"),  # the next pause is at another place
+    ("review", "review:approved"),  # the next pause is at another place
 ])
 @pytest.mark.parametrize("nested", [False, True])
 async def test_an_old_message_cannot_approve_a_newer_action(run, work, slack, slack_channel, slack_api, rows, second, allowed, nested):
