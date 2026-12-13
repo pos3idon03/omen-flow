@@ -1,8 +1,6 @@
 import apiClient from './client';
 import type {
   CompileResponse,
-  ExecuteRequest,
-  ExecuteResponse,
   TerminateResponse,
   UploadResponse,
 } from '../types/execution';
@@ -11,17 +9,6 @@ export async function compileWorkflow(
   workflowId: string
 ): Promise<CompileResponse> {
   const { data } = await apiClient.post(`/workflows/${workflowId}/compile`);
-  return data;
-}
-
-export async function executeWorkflow(
-  workflowId: string,
-  req: ExecuteRequest
-): Promise<ExecuteResponse> {
-  const { data } = await apiClient.post(
-    `/workflows/${workflowId}/execute`,
-    req
-  );
   return data;
 }
 

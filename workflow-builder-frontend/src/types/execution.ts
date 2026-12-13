@@ -24,25 +24,6 @@ export interface UploadResponse {
   attachment: Attachment;
 }
 
-export interface ExecuteRequest {
-  message: string;
-  thread_id?: string;
-  attachments?: Attachment[];
-}
-
-export interface NodeOutput {
-  node: string;
-  output: string;
-}
-
-export interface ExecuteResponse {
-  thread_id: string;
-  workflow_id: string;
-  response: string;
-  node_outputs: NodeOutput[];
-  steps_executed: number;
-}
-
 export interface ThreadHistoryResponse {
   thread_id: string;
   messages: unknown[];
