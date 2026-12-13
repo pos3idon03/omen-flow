@@ -1,3 +1,4 @@
+import { uploadAttachment } from '../../api/chat';
 import { useChatStore } from '../chatStore';
 import type { Attachment } from '../../types/execution';
 import type { Conversation } from '../../types/chat';
