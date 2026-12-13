@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import TypeVar
 
 E2E = Path(__file__).resolve().parents[1]
+SOURCE = Path(os.environ.get("E2E_SRC") or E2E.parent)  # what the app was built from
 PROJECT = os.environ.get("E2E_PROJECT", "omen-e2e")
 BUILDER = f"http://127.0.0.1:{os.environ.get('E2E_BUILDER_PORT', '24000')}"
 CHAT = f"http://127.0.0.1:{os.environ.get('E2E_CHAT_PORT', '24001')}"
