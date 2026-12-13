@@ -360,6 +360,8 @@ changed, build `sandbox-base` again (step 3).
 | `neo4j` volume | Graph RAG, with the `graph` profile |
 | The Supabase project | Accounts and roles. See its own backup settings |
 
+The app deletes its internal record of a finished plan from `checkpoint-db` after 30 days without activity; those of plans that wait, were stopped or asked the user a question stay.
+
 `app-db`, `checkpoint-db` and Redis belong together, so stop the app while you copy
 them:
 

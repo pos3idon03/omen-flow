@@ -19,6 +19,7 @@ from app.utils.encryption import encrypt_value  # noqa: E402
 from app.dal.database import db_manager  # noqa: E402
 from app.features.channels.telegram_header import header_secret  # noqa: E402
 from app.features.queue.redis_pool import redis_manager  # noqa: E402
+from app.features.workflow import finished_plans  # noqa: E402
 from app.main import app  # noqa: E402
 from tests.fakes import FakeDB, FakeRedisHandle  # noqa: E402
 
@@ -27,6 +28,15 @@ from tests.fakes import FakeDB, FakeRedisHandle  # noqa: E402
 def no_dns(monkeypatch: pytest.MonkeyPatch) -> None:
     """No test asks a name server. A name nobody knows is not refused."""
     monkeypatch.setattr("app.utils.url_validator._resolve_host", lambda host: [])
+
+
+@pytest.fixture(autouse=True)
+def no_old_records(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The repair cycle finds no store to clean, except in the tests of that: the stores of the tests know no SQL."""
+    async def none() -> None:
+        return None
+
+    monkeypatch.setattr(finished_plans, "get_async_postgres_saver", none)
 
 
 @pytest.fixture
