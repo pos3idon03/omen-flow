@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { MessageSquare, Plus, Trash2, Loader2 } from 'lucide-react';
 import { listChatThreads, deleteChatThread } from '../../api/agents';
+import { useUIStore } from '../../stores/uiStore';
 import type { AgentThreadSummary } from '../../types/agent';
 
 interface AgentChatSidebarProps {
@@ -20,6 +21,7 @@ export default function AgentChatSidebar({
 }: AgentChatSidebarProps) {
   const [threads, setThreads] = useState<AgentThreadSummary[]>([]);
   const [loading, setLoading] = useState(true);
+  const addToast = useUIStore((s) => s.addToast);
 
   const load = useCallback(async () => {
     try {
@@ -44,8 +46,8 @@ export default function AgentChatSidebar({
       if (activeThreadId === threadId) {
         onNewChat();
       }
-    } catch {
-      /* best effort */
+    } catch (err) {
+      addToast((err as Error).message, 'error');
     }
   };
 
@@ -82,8 +84,10 @@ export default function AgentChatSidebar({
             <MessageSquare size={14} className="shrink-0" />
             <span className="flex-1 truncate">{t.last_message}</span>
             <button
+              type="button"
+              aria-label={`Delete conversation: ${t.last_message}`}
               onClick={(e) => handleDelete(t.thread_id, e)}
-              className="opacity-0 group-hover:opacity-100 text-spotify-lightgray
+              className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-spotify-lightgray
                 hover:text-spotify-red transition-opacity"
             >
               <Trash2 size={12} />

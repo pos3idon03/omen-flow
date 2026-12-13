@@ -17,7 +17,7 @@ import {
   afterRefusal, ANSWERED_LONG_AGO, isLastEvent, isQuestionOutdated, keptText, LEFT_QUESTION, questionOf, type Question,
 } from '../../utils/runQuestions';
 import { isAboutTool } from '../../utils/actionReview';
-import { isLost, isNotTaken, LOST_REQUEST, NO_LAST_EVENT } from '../../utils/failedRequest';
+import { isConversationGone, isLost, isNotTaken, isTurnedAway, LOST_REQUEST, NO_LAST_EVENT } from '../../utils/failedRequest';
 import type { ApprovalDecision } from '../../types/approval';
 import type { AgentChatEvent, AgentChatMessage } from '../../types/agent';
 import type { Attachment } from '../../types/execution';
@@ -113,6 +113,8 @@ export default function AgentChatPanel({
   const [streamingToolCalls, setStreamingToolCalls] = useState<string[]>([]);
   const [streamingThinking, setStreamingThinking] = useState<ThinkingEntry[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
+  const [isNotLoaded, setNotLoaded] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const loadingId = useId();
   const [error, setError] = useState('');
   const [question, setQuestion] = useState<Question | null>(null);
@@ -167,6 +169,16 @@ export default function AgentChatPanel({
     setStreamingThinking([]);
   }, []);
 
+  const onThreadChangeRef = useRef(onThreadChange);
+  onThreadChangeRef.current = onThreadChange;
+  /** The server does not continue this thread. What is on the screen stays, and the next message begins a new one. */
+  const leaveThread = useCallback(() => {
+    shownThreadRef.current = null;
+    runThreadRef.current = null;
+    setThreadId(null);
+    onThreadChangeRef.current?.(null);
+  }, []);
+
   const clearQuestion = useCallback(() => {
     stopFollowing();
     reset();
@@ -177,6 +189,7 @@ export default function AgentChatPanel({
   useEffect(() => {
     if (selectedThreadId === undefined) return;
     setThreadId(selectedThreadId);
+    setNotLoaded(false);
     if (!selectedThreadId) {
       // A new chat keeps its first message, and the error of it.
       if (shownThreadRef.current === null) return;
@@ -203,6 +216,9 @@ export default function AgentChatPanel({
         if (!loading) return;
         setMessages([]);
         setError(err.message || 'The conversation could not be loaded.');
+        if (isConversationGone(err)) return leaveThread();
+        shownThreadRef.current = undefined;
+        setNotLoaded(true);
       })
       .finally(() => {
         if (!loading) return;
@@ -216,7 +232,7 @@ export default function AgentChatPanel({
       // It is not on the screen, so it is loaded when it is selected again.
       if (shownThreadRef.current === selectedThreadId) shownThreadRef.current = undefined;
     };
-  }, [selectedThreadId, agentId, running, clearStreaming, clearQuestion]);
+  }, [selectedThreadId, agentId, running, attempt, clearStreaming, clearQuestion, leaveThread]);
 
   const scrollToBottom = useCallback(() => {
     if (scrollRef.current) {
@@ -279,8 +295,11 @@ export default function AgentChatPanel({
       const next = afterRefusal(open, reason);
       if (next) show(next);
       setError(isLost(reason) ? LOST_REQUEST : reason.message || 'Agent execution failed');
+      if (!isConversationGone(reason)) return;
+      setError(`${reason.message} Send your text again to begin a new one.`);
+      leaveThread();
     },
-    [show],
+    [show, leaveThread],
   );
 
   const handleEvent = useCallback(
@@ -402,7 +421,7 @@ export default function AgentChatPanel({
     const sentId = `temp-${Date.now()}`;
     // The server did not store it: back in the box, to be sent again or not.
     const takeBack = (reason: unknown) => {
-      if (!isQuestionOutdated(reason)) return;
+      if (!isQuestionOutdated(reason) && !isTurnedAway(reason)) return;
       setMessages((prev) => prev.filter((m) => m.id !== sentId));
       setMessage((prev) => prev || keptText(userMsg, reason));
       setAttachments((prev) => (prev.length > 0 ? prev : sentAttachments));
@@ -458,7 +477,7 @@ export default function AgentChatPanel({
       listen(
         (...handlers) => resumeAgentChat(agentId, threadId, decision, feedback, ...handlers, question?.id),
         // Only a refused request has certainly not taken the answer.
-        (reason) => refuse(reason, isNotTaken(reason) ? question : null),
+        (reason) => refuse(reason, isNotTaken(reason) && !isConversationGone(reason) ? question : null),
       );
     },
     [agentId, threadId, running, question, listen, refuse, clearStreaming, reset],
@@ -637,6 +656,9 @@ export default function AgentChatPanel({
             <AlertCircle size={14} className="text-red-400 shrink-0 mt-0.5" />
             <p className="text-xs text-red-400">{error}</p>
           </div>
+        )}
+        {error && isNotLoaded && (
+          <Button size="sm" variant="secondary" onClick={() => setAttempt((n) => n + 1)}>Try again</Button>
         )}
       </div>
 

@@ -12,7 +12,7 @@ import { waitForReviewer, type ReviewState } from '../../api/waitForReviewer';
 import { useFocusAfterQuestion } from '../../hooks/useFocusAfterQuestion';
 import { useStop } from '../../hooks/useStop';
 import { followRun, resumeRun, startRun, terminateRun, type RunEvent, type StartRunResponse } from '../../api/runs';
-import { isLost, LOST_REQUEST } from '../../utils/failedRequest';
+import { isConversationGone, isLost, LOST_REQUEST } from '../../utils/failedRequest';
 import {
   afterRefusal, ANSWERED_LONG_AGO, isLastEvent, keptText, LEFT_QUESTION, questionOf, type Question,
 } from '../../utils/runQuestions';
@@ -253,8 +253,12 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
     } catch (err) {
       if (startRef.current !== starting) return;
       setError(isLost(err) ? LOST_REQUEST : (err as Error).message || 'Failed to start run');
-      refuse(err, question);
+      const isGone = isConversationGone(err);
+      refuse(err, isGone ? null : question);
       setRunning(false);
+      if (!isGone) return;
+      setThreadId('');
+      setError(`${(err as Error).message} The next Run starts a new conversation.`);
     }
   };
 
