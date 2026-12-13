@@ -9,7 +9,7 @@ import pytest
 from app.features.channels import channel_manager
 from app.features.channels.channel_secrets import get_secret
 from app.utils.encryption import encrypt_value
-from tests.conftest import telegram_headers
+from tests.conftest import telegram_headers, telegram_update_ids
 
 TG_BAD = "bad:token"
 
@@ -988,7 +988,7 @@ async def test_slack_outage_codes_are_not_blamed_on_the_token(client, fake_db, s
 # -- third review: a changed Telegram bot never inherits the old key ---------------
 
 def _tg_update(text="hi"):
-    return {"update_id": 1, "message": {
+    return {"update_id": next(telegram_update_ids), "message": {
         "message_id": 7, "from": {"id": 42, "is_bot": False, "username": "a"},
         "chat": {"id": 1001, "type": "private"}, "text": text,
     }}

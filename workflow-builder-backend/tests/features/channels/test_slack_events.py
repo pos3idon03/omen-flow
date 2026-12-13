@@ -14,7 +14,7 @@ from app.features.channels.channel_secrets import get_secret
 from app.features.queue import worker
 from app.features.queue.redis_pool import redis_manager
 from app.features.workflow import channel_liaison_flow, interrupt_notify
-from tests.conftest import sign_slack
+from tests.conftest import sign_slack, telegram_update_ids
 
 HINT = "Please reply in the thread under my question so I know which request you mean."
 
@@ -80,7 +80,7 @@ async def test_telegram_key_does_not_work_on_the_slack_route(client, telegram_ch
 
 
 async def test_slack_key_does_not_work_on_the_telegram_route(client, slack_channel, fake_redis):
-    update = {"update_id": 1, "message": {"message_id": 7, "from": {"id": 42, "username": "a"}, "chat": {"id": 1001, "type": "private"}, "text": "hi"}}
+    update = {"update_id": next(telegram_update_ids), "message": {"message_id": 7, "from": {"id": 42, "username": "a"}, "chat": {"id": 1001, "type": "private"}, "text": "hi"}}
     r = await client.post(f"/webhooks/telegram/{slack_channel['event_key']}", json=update)
     assert r.status_code == 200
     assert fake_redis.jobs == []

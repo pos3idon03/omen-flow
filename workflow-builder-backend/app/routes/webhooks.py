@@ -4,13 +4,17 @@ from fastapi import APIRouter, HTTPException, Request
 
 from app.dal import trigger_channel_dal
 from app.dtos.execution_dto import QueueStatusResponse
-from app.features.channels import telegram_header
+from app.features.channels import event_dedup, telegram_header
 from app.features.channels.webhook_handler import handle_telegram_webhook
 from app.features.queue import queue_manager
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 router = APIRouter()
+
+# As for Slack: a crash between claiming and queueing must not lose the message for long.
+CLAIM_TTL_SECONDS = 60
+HANDLED_TTL_SECONDS = 3600
 
 
 # ---------------------------------------------------------------------------
@@ -28,7 +32,18 @@ async def telegram_webhook(webhook_secret: str, request: Request):
     if not telegram_header.is_valid(channel, request.headers.get(telegram_header.NAME, "")):
         logger.warning("Telegram update refused, its secret is missing or wrong: channel=%s", channel["id"])
         raise HTTPException(status_code=401, detail="Invalid secret token")
-    return await handle_telegram_webhook(channel, await request.json())
+    update = await request.json()
+    # Telegram sends an update again when the answer was lost or took too long.
+    key = f"telegram:{channel['id']}:{update.get('update_id')}"
+    if not await event_dedup.claim(key, CLAIM_TTL_SECONDS):
+        return {"status": "ignored", "detail": "this update came before"}
+    try:
+        answer = await handle_telegram_webhook(channel, update)
+    except Exception:
+        await event_dedup.release(key)
+        raise
+    await event_dedup.extend(key, HANDLED_TTL_SECONDS)
+    return answer
 
 
 # ---------------------------------------------------------------------------

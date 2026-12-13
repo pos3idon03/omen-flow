@@ -4,6 +4,7 @@ Environment is set before ``app`` is imported so modules that read it at
 import time (e.g. WEBHOOK_BASE_URL) see the test values.
 """
 
+import itertools
 import os
 
 from cryptography.fernet import Fernet
@@ -77,6 +78,9 @@ def as_role(monkeypatch: pytest.MonkeyPatch):
         )
 
     return use
+
+
+telegram_update_ids = itertools.count(1)  # Telegram gives every update a number of its own
 
 
 def telegram_headers(event_key: str) -> dict[str, str]:

@@ -17,7 +17,7 @@ from tests.features.approvals.conftest import rows, run, work  # noqa: F401
 from tests.features.channels.test_one_yes_for_one_action import waiting
 from tests.features.channels.test_slack_events import pending_row
 from tests.features.channels.test_the_sender_sees_the_action import APPROVED, REJECTED
-from tests.conftest import telegram_headers
+from tests.conftest import telegram_headers, telegram_update_ids
 
 AS_YOURSELF = "Please write as yourself, not as a channel or anonymous admin."
 ALICE = {"id": 42, "is_bot": False, "first_name": "Alice", "username": "alice", "language_code": "en"}
@@ -54,7 +54,7 @@ def update(chat: dict, sender: dict | None, text: str | None, **more) -> dict:
     names = [word.strip(",.!:") for word in (text or "").split() if word.startswith("@")]
     if names:
         message["entities"] = [{"type": "mention", "offset": text.index(n), "length": len(n)} for n in names]
-    return {"update_id": 1, "message": message}
+    return {"update_id": next(telegram_update_ids), "message": message}
 
 
 @pytest.fixture
@@ -232,8 +232,8 @@ async def test_a_file_of_an_anonymous_admin_is_not_even_fetched(telegram, fake_d
 async def test_these_replies_fall_under_the_rate_limit(telegram, monkeypatch, fake_redis):
     monkeypatch.setattr(rate_limiter, "_RATE_LIMIT_PER_SENDER", 2)
     more = dict(NOT_A_PERSON["as a channel"])
-    body = update(SUPERGROUP, more.pop("from"), "News!", **more)
-    assert [await telegram(body) for _ in range(5)] == ["ignored"] * 2 + ["rate_limited"] * 3
+    sender = more.pop("from")
+    assert [await telegram(update(SUPERGROUP, sender, "News!", **more)) for _ in range(5)] == ["ignored"] * 2 + ["rate_limited"] * 3
     assert [post["text"] for post in telegram.posts][:2] == [AS_YOURSELF] * 2 and len(telegram.posts) == 3
     assert await telegram(update(SUPERGROUP, ALICE, "hi")) == "rate_limited", "the limit is that of the chat"
 

@@ -11,7 +11,7 @@ from app.graph.nodes.agent_node.triggers import build_trigger_reply_instructions
 from app.utils.encryption import encrypt_value
 from app.models.enums import TriggerService
 from app.features.workflow import workflow_compiler
-from tests.conftest import telegram_headers
+from tests.conftest import telegram_headers, telegram_update_ids
 
 
 def telegram_update(text: str = "", *, is_bot: bool = False, **extra: Any) -> dict:
@@ -22,7 +22,7 @@ def telegram_update(text: str = "", *, is_bot: bool = False, **extra: Any) -> di
         "text": text,
         **extra,
     }
-    return {"update_id": 1, "message": message}
+    return {"update_id": next(telegram_update_ids), "message": message}
 
 
 class FakeTelegramAPI:
@@ -307,3 +307,34 @@ async def test_workflow_with_removed_trigger_service_lists_and_registers(fake_db
     monkeypatch.setattr(workflow_dal, "list_workflows", list_rows)
     listed = await workflow_manager.list_workflows()
     assert listed[0]["triggers"] == [{"trigger_service": "gmail"}]
+
+
+# -- an update that Telegram sends again, because it got no answer in time ---------------------------------------
+
+
+async def test_an_update_that_comes_twice_is_one_message(client, telegram_channel, fake_redis):
+    update = telegram_update("hi")
+    for _ in range(2):
+        response = await client.post("/webhooks/telegram/secret1", json=update, headers=telegram_headers("secret1"))
+        assert response.status_code == 200
+    assert len(fake_redis.jobs) == 1
+    await client.post("/webhooks/telegram/secret1", json=telegram_update("hi"), headers=telegram_headers("secret1"))
+    assert len(fake_redis.jobs) == 2
+
+
+async def test_an_update_that_could_not_be_queued_is_taken_the_next_time(
+    client, telegram_channel, fake_redis, monkeypatch,
+):
+    from app.routes import webhooks
+
+    update, works = telegram_update("hi"), webhooks.handle_telegram_webhook
+
+    async def fails(*_):
+        raise RuntimeError("the queue is gone")
+
+    monkeypatch.setattr(webhooks, "handle_telegram_webhook", fails)
+    with pytest.raises(RuntimeError):
+        await client.post("/webhooks/telegram/secret1", json=update, headers=telegram_headers("secret1"))
+    monkeypatch.setattr(webhooks, "handle_telegram_webhook", works)
+    await client.post("/webhooks/telegram/secret1", json=update, headers=telegram_headers("secret1"))
+    assert len(fake_redis.jobs) == 1

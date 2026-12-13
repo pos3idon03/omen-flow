@@ -13,7 +13,7 @@ from app.features.queue import rate_limiter, worker
 from app.features.workflow import channel_liaison_flow, interrupt_notify, pause_gate, routing_agent
 from app.graph.nodes import human_node
 from tests.features.channels.test_slack_events import pending_confirm, pending_row, routed, work  # noqa: F401
-from tests.conftest import telegram_headers
+from tests.conftest import telegram_headers, telegram_update_ids
 
 RESTARTED = "I was restarted while working on this, so it may not have finished. Please ask again."
 TOO_LONG = "That took too long, so I stopped. Please try again or ask for something smaller."
@@ -285,8 +285,9 @@ async def test_telegram_has_the_sender_limit_and_the_notice_too(client, telegram
 
     monkeypatch.setattr(channel_replier, "send_channel_message", record)
     monkeypatch.setattr(rate_limiter, "_RATE_LIMIT_PER_SENDER", 2)
-    update = {"update_id": 1, "message": {"message_id": 7, "from": {"id": 42, "username": "a"}, "chat": {"id": 1001, "type": "private"}, "text": "hi"}}
+    message = {"message_id": 7, "from": {"id": 42, "username": "a"}, "chat": {"id": 1001, "type": "private"}, "text": "hi"}
     for _ in range(4):
+        update = {"update_id": next(telegram_update_ids), "message": message}
         await client.post(f"/webhooks/telegram/{telegram_channel['event_key']}", json=update, headers=telegram_headers("secret1"))
     assert len(fake_redis.jobs) == 2
     assert sent == [("telegram", "1001", SLOW_DOWN)]
