@@ -3,6 +3,7 @@ import { AUTH_TOKEN_KEY } from '../constants/auth';
 import type { TokenUser } from '../api/auth';
 import * as authApi from '../api/auth';
 import { useChatStore } from './chatStore';
+import { useBotStore } from './botStore';
 import { useWorkflowStore } from './workflowStore';
 import { useApprovalStore } from './approvalStore';
 import { useDeepAgentStore } from './deepAgentStore';
@@ -39,6 +40,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     useChatStore.getState().clearAll();
     useWorkflowStore.getState().reset();
     useApprovalStore.getState().reset();
+    useBotStore.getState().reset();
   },
 
   hydrateFromStorage: async () => {

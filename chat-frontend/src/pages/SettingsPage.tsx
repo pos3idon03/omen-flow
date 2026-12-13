@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { useUIStore } from '../stores/uiStore';
 import SettingsSidebar, { MobileSettingsTabs, type SettingsSection } from '../components/settings/SettingsSidebar';
 import ProfileSection from '../components/settings/ProfileSection';
@@ -34,7 +35,13 @@ function SectionContent({ section }: { section: SettingsSection }) {
 }
 
 export default function SettingsPage() {
-  const [activeSection, setActiveSection] = useState<SettingsSection>('profile');
+  const { state } = useLocation();
+  const asked: SettingsSection | undefined = state?.section;
+  const [activeSection, setActiveSection] = useState<SettingsSection>(asked ?? 'profile');
+  // A link to one section can be pressed while another is open here.
+  useEffect(() => {
+    if (asked) setActiveSection(asked);
+  }, [asked, state]);
   const [collapsed, setCollapsed] = useState(false);
   const isMobile = useUIStore((s) => s.isMobile);
 

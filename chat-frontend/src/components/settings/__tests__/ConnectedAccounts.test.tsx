@@ -7,19 +7,20 @@ import {
 } from '../../../api/userTriggers';
 
 vi.mock('../../../api/userTriggers', () => ({
-  getTriggerStatus: vi.fn(), activateTrigger: vi.fn(), deactivateTrigger: vi.fn(), deleteTrigger: vi.fn(),
+  getTriggerStatus: vi.fn(), activateTrigger: vi.fn(), deactivateTrigger: vi.fn(), deleteTrigger: vi.fn(), makePairingCode: vi.fn(),
 }));
 
 /** The fields of `UserTriggerStatusItem` in the backend's `user_trigger_dto.py`, for a service without a bot. */
 const none = (service: string): UserTriggerStatusItem => ({
   service, is_active: false, channel_id: null, connected: false, bot_name: null, team_name: null, setup_urls: null,
+  needs_pairing: false, pairing_code: null, pairing_expires_at: null, pairing_url: null,
 });
 const URLS = {
   events: 'https://omen.example/webhooks/slack/k1/events',
   interactivity: 'https://omen.example/webhooks/slack/k1/interactivity',
 };
 const SLACK: UserTriggerStatusItem = {
-  service: 'slack', is_active: true, channel_id: 'c1', connected: true, bot_name: 'omen', team_name: 'Acme', setup_urls: URLS,
+  ...none('slack'), is_active: true, channel_id: 'c1', connected: true, bot_name: 'omen', team_name: 'Acme', setup_urls: URLS,
 };
 const TELEGRAM: UserTriggerStatusItem = { ...none('telegram'), is_active: true, channel_id: 'c2', connected: true };
 

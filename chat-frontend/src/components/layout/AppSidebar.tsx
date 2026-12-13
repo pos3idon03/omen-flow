@@ -12,10 +12,12 @@ import {
   ChevronRight,
   X,
   Menu,
+  Link2,
 } from 'lucide-react';
 import { useChatStore } from '../../stores/chatStore';
 import { useApprovalStore } from '../../stores/approvalStore';
 import { useAuthStore } from '../../stores/authStore';
+import { useBotStore } from '../../stores/botStore';
 import { useUIStore } from '../../stores/uiStore';
 import { listJobPositions } from '../../api/jobPositions';
 import { getJobIcon, getIconColorHex } from '../../utils/jobIcons';
@@ -42,6 +44,14 @@ function SidebarContent({ open }: { open: boolean }) {
   const user = useAuthStore((s) => s.user);
   const clearSession = useAuthStore((s) => s.clearSession);
   const addToast = useUIStore((s) => s.addToast);
+
+  const waitingBots = useBotStore((s) => s.waiting);
+  const fetchBots = useBotStore((s) => s.fetch);
+  const hasRole = !!user?.platform_role;
+
+  useEffect(() => {
+    if (hasRole) void fetchBots();
+  }, [hasRole, fetchBots]);
 
   const [jobPositions, setJobPositions] = useState<JobPosition[]>([]);
   const [loadingPositions, setLoadingPositions] = useState(false);
@@ -181,6 +191,29 @@ function SidebarContent({ open }: { open: boolean }) {
 
       {/* Spacer */}
       <div className="flex-1" />
+
+      {/* A bot that answers nobody yet */}
+      {waitingBots.length > 0 && (
+        <div className="px-2 pb-2">
+          {waitingBots.map((service) => {
+            const hint = `Finish connecting your ${service === 'slack' ? 'Slack' : 'Telegram'} bot`;
+            return (
+              <button
+                key={service}
+                type="button"
+                aria-label={hint}
+                title={open ? undefined : hint}
+                onClick={() => navigate('/settings', { state: { section: 'accounts' } })}
+                className={`${LINK_BASE} ${LINK_INACTIVE} relative min-h-[44px] w-full text-left`}
+              >
+                <Link2 size={18} className="shrink-0" />
+                {open && <span className="flex-1">{hint}</span>}
+                <span className={`h-2 w-2 shrink-0 rounded-full bg-spotify-red ${open ? '' : 'absolute right-1 top-1'}`} />
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* User area */}
       <div className="px-3 py-3 border-t border-spotify-gray" ref={userMenuRef}>

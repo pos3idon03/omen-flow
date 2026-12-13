@@ -2,7 +2,17 @@ import apiClient from './client';
 
 export type BotService = 'telegram' | 'slack';
 
-export interface UserTriggerStatusItem {
+export interface Pairing {
+  /** The bot does not know its owner yet, so it answers nobody. */
+  needs_pairing: boolean;
+  /** A secret that works once. Whoever sends it to the bot is its owner then. Null when none works now. */
+  pairing_code: string | null;
+  pairing_expires_at: string | null;
+  /** Telegram only: opens the bot with the code. */
+  pairing_url: string | null;
+}
+
+export interface UserTriggerStatusItem extends Pairing {
   service: string;
   is_active: boolean;
   channel_id: string | null;
@@ -31,6 +41,12 @@ export async function activateTrigger(
   secrets: BotSecrets,
 ): Promise<UserTriggerStatusItem> {
   const { data } = await apiClient.post<UserTriggerStatusItem>(`/user-triggers/${service}/activate`, secrets);
+  return data;
+}
+
+/** Makes a new code. The one before does not work any more. */
+export async function makePairingCode(service: BotService): Promise<Pairing> {
+  const { data } = await apiClient.post<Pairing>(`/user-triggers/${service}/pairing-code`);
   return data;
 }
 

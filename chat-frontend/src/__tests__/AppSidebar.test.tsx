@@ -26,6 +26,7 @@ vi.mock('../api/jobPositions', () => ({
   getJobPosition: vi.fn(),
 }));
 
+vi.mock('../api/userTriggers', () => ({ getTriggerStatus: vi.fn().mockResolvedValue({ triggers: [] }) }));
 vi.mock('../api/approvals', () => ({
   listApprovals: vi.fn().mockResolvedValue({ to_give: [], to_receive: [], done: [] }),
   resolveApproval: vi.fn(),

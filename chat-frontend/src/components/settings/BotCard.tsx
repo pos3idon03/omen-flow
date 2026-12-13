@@ -1,10 +1,12 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { CheckCircle2, Loader2 } from 'lucide-react';
+import { CheckCircle2, CircleDashed, Loader2 } from 'lucide-react';
 import type { BotSecrets, BotService, UserTriggerStatusItem } from '../../api/userTriggers';
+import { waitsForOwner } from '../../stores/botStore';
 import BrandIcon from '../shared/BrandIcon';
 import Button from '../shared/Button';
 import CopyField from '../shared/CopyField';
 import Input from '../shared/Input';
+import PairOwner from './PairOwner';
 
 interface SecretField {
   key: keyof BotSecrets;
@@ -55,12 +57,21 @@ interface BotCardProps {
   onActivate: (secrets: BotSecrets) => Promise<void>;
   onDeactivate: () => Promise<void>;
   onDisconnect: () => Promise<void>;
+  onNewCode: () => Promise<void>;
 }
 
 function Status({ bot }: { bot: UserTriggerStatusItem }) {
   const who = bot.bot_name && bot.team_name ? ` as @${bot.bot_name} in ${bot.team_name}` : '';
   if (!bot.connected) return <>Not connected</>;
   if (!bot.is_active) return <>{who ? `Switched off. It was connected${who}.` : 'Switched off'}</>;
+  if (waitsForOwner(bot)) {
+    return (
+      <>
+        <CircleDashed size={16} className="shrink-0" aria-hidden />
+        <span className="font-medium text-spotify-white">One step left</span>
+      </>
+    );
+  }
   return (
     <>
       <CheckCircle2 size={16} className="shrink-0 text-spotify-green" aria-hidden />
@@ -70,7 +81,7 @@ function Status({ bot }: { bot: UserTriggerStatusItem }) {
 }
 
 /** One service with the person's own bot: what it is, and the form or the buttons that change it. */
-export default function BotCard({ service, bot, onActivate, onDeactivate, onDisconnect }: BotCardProps) {
+export default function BotCard({ service, bot, onActivate, onDeactivate, onDisconnect, onNewCode }: BotCardProps) {
   const { label, about, secrets } = SERVICES[service];
   const id = useId();
   const [view, setView] = useState<'bot' | 'form' | 'disconnect'>('bot');
@@ -175,6 +186,8 @@ export default function BotCard({ service, bot, onActivate, onDeactivate, onDisc
           />
         </div>
       )}
+
+      {bot.connected && bot.is_active && view === 'bot' && <PairOwner bot={bot} label={label} onNewCode={onNewCode} />}
 
       {view === 'form' && (
         <form
