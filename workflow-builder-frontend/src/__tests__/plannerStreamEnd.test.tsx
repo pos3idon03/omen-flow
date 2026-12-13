@@ -1,8 +1,9 @@
+import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import AgentPlannerChatPanel from '../components/agents/AgentPlannerChatPanel';
-import { streamAgentPlanner } from '../api/agents';
+import { savePlannerMessage, streamAgentPlanner } from '../api/agents';
 import type { AgentPlannerStreamEvent } from '../types/agent';
 
 vi.mock('../api/agents', () => ({
@@ -14,6 +15,12 @@ const NOT_KNOWN = /The connection ended before the server said how this ended/;
 const CHOOSE: AgentPlannerStreamEvent = {
   type: 'awaiting_tool_selection', message: 'Pick tools', planner_analysis: {}, recommended_tools: [{ name: 'Alpha', reason: 'r' }],
 };
+/** As the page does: it takes the conversation that the panel makes. */
+function Page() {
+  const [id, setId] = useState<string | null>(null);
+  return <AgentPlannerChatPanel initialIntent="Build an agent" conversationId={id} onConversationCreated={setId} />;
+}
+
 let send: (event: AgentPlannerStreamEvent) => void;
 let fail: (err: Error) => void;
 let end: () => void;
@@ -23,7 +30,7 @@ beforeEach(() => {
     [send, fail, end] = [onEvent, onError, onDone];
     return new AbortController();
   });
-  render(<AgentPlannerChatPanel initialIntent="Build an agent" conversationId={null} />);
+  render(<Page />);
 });
 
 const gets = (...events: AgentPlannerStreamEvent[]) => act(async () => {
@@ -43,7 +50,14 @@ describe('a stream of the planner', () => {
     expect(screen.queryByText(NOT_KNOWN)).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Generate prompt' }));
     await gets({ type: 'phase_start', phase: 'synthesis' });
-    expect(screen.getByText(NOT_KNOWN)).toBeInTheDocument();
+    // Below the choice, where the person looks. It is no answer of the planner, so it is not saved as one.
+    const note = screen.getByRole('alert');
+    expect(note).toHaveTextContent(NOT_KNOWN);
+    const choice = screen.getByRole('button', { name: 'Generate prompt' });
+    expect(choice.compareDocumentPosition(note)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(vi.mocked(savePlannerMessage).mock.calls.flat().join()).not.toMatch(NOT_KNOWN);
+    await userEvent.click(choice);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it.each([

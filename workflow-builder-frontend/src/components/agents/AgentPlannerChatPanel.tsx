@@ -55,6 +55,8 @@ export default function AgentPlannerChatPanel({
   const [analysis, setAnalysis] = useState<PlannerAnalysis | null>(null);
   const [toolSelection, setToolSelection] = useState<PendingToolSelection | null>(null);
   const [selectedToolSet, setSelectedToolSet] = useState<Set<string>>(new Set());
+  /** Why the last request gave nothing. It is no answer, so it is not saved and not sent to the planner. */
+  const [problem, setProblem] = useState<{ text: string; conversationId: string | null } | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const controllerRef = useRef<AbortController | null>(null);
   const autoStartedRef = useRef(false);
@@ -84,7 +86,7 @@ export default function AgentPlannerChatPanel({
 
   useEffect(() => {
     scrollToBottom();
-  }, [messages, phaseLog, scrollToBottom, toolSelection]);
+  }, [messages, phaseLog, problem, scrollToBottom, toolSelection]);
 
   useEffect(() => {
     if (!conversationId) {
@@ -150,6 +152,10 @@ export default function AgentPlannerChatPanel({
     persistMessage('assistant', content);
   }, [persistMessage]);
 
+  const fail = useCallback((text: string) => {
+    setProblem({ text, conversationId: activeConvIdRef.current });
+  }, []);
+
   const handleEvent = useCallback((event: AgentPlannerStreamEvent) => {
     if (event.type === 'phase_start') {
       setPhase(event.phase || '');
@@ -195,12 +201,13 @@ export default function AgentPlannerChatPanel({
       return;
     }
     if (event.type === 'error') {
-      appendAssistant(`Error: ${event.content || 'Planner failed'}`);
+      fail(event.content || 'The planner failed.');
     }
-  }, [appendAssistant]);
+  }, [appendAssistant, fail]);
 
   const ask = useCallback((request: AgentPlannerRequest) => {
     let isOver = false;
+    setProblem(null);
     controllerRef.current = streamAgentPlanner(
       request,
       (event) => {
@@ -208,15 +215,15 @@ export default function AgentPlannerChatPanel({
         handleEvent(event);
       },
       (err) => {
-        if (!isOver) appendAssistant(`Error: ${err.message}`);
+        if (!isOver) fail(err.message);
         setRunning(false);
       },
       () => {
-        if (!isOver) appendAssistant(NO_LAST_EVENT);
+        if (!isOver) fail(NO_LAST_EVENT);
         setRunning(false);
       },
     );
-  }, [appendAssistant, handleEvent]);
+  }, [fail, handleEvent]);
 
   const runPlanner = useCallback((intent: string) => {
     const trimmed = intent.trim();
@@ -448,6 +455,10 @@ export default function AgentPlannerChatPanel({
               ))}
             </div>
           </div>
+        )}
+
+        {problem && (!problem.conversationId || problem.conversationId === conversationId) && (
+          <p role="alert" className="text-sm text-spotify-red break-words">{problem.text}</p>
         )}
       </div>
 
