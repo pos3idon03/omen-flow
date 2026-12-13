@@ -199,6 +199,51 @@ def reader(monkeypatch: pytest.MonkeyPatch) -> FakeReader:
     return fake
 
 
+class FakeGateway:
+    """The auth-gateway. ``users`` holds the role and the access of each, by id; ``trouble`` is answered or raised instead."""
+
+    key = "made-up-service-key"
+
+    def __init__(self) -> None:
+        self.users: dict[str, tuple[str | None, dict[str, str]]] = {}
+        self.trouble: httpx.Response | Exception | None = None
+        self.requests: list[httpx.Request] = []
+        self.asked: list[str] = []  # the ids of the users
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        from urllib.parse import unquote
+
+        self.requests.append(request)
+        if isinstance(self.trouble, Exception):
+            raise self.trouble
+        if self.trouble is not None:
+            return self.trouble
+        nothing, internal, users, user, rights = request.url.raw_path.decode().split("/")
+        assert (request.method, nothing, internal, users, rights) == ("GET", "", "internal", "users", "rights")
+        if request.headers.get("X-Service-Key") != self.key:
+            return httpx.Response(403, json={"detail": "Not allowed"})
+        self.asked.append(unquote(user))
+        role, access = self.users.get(unquote(user), (None, {}))
+        return httpx.Response(200, json={
+            "platform_role": role,
+            "workflow_access": [{"workflow_id": wf, "access_level": level} for wf, level in access.items()],
+        })
+
+
+@pytest.fixture
+def gateway(monkeypatch: pytest.MonkeyPatch) -> FakeGateway:
+    """Sign-in is enforced, and the gateway, which knows nobody yet, can be asked."""
+    from app.features.auth import owner_rights
+
+    fake = FakeGateway()
+    monkeypatch.setenv("ENFORCE_AUTH", "true")
+    monkeypatch.setenv("AUTH_SERVICE_KEY", fake.key)
+    monkeypatch.setattr(
+        owner_rights, "_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(fake.handle)),
+    )
+    return fake
+
+
 SLACK_SIGNING_SECRET = "slack-signing-secret"
 SLACK_RESPONSE_URL = "https://hooks.slack.com/actions/T1/123/responsekey9"
 

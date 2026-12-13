@@ -161,6 +161,11 @@ def get_documents_reader_url() -> str:
     return get_env("DOCUMENTS_READER_URL", "http://documents-reader:8030").rstrip("/")
 
 
+def get_auth_gateway_url() -> str:
+    """Address of the auth-gateway, as this process reaches it. The compose service by default."""
+    return get_env("AUTH_GATEWAY_URL", "http://auth-gateway:8100").rstrip("/")
+
+
 def get_markitdown_shared_dir() -> str:
     """Path where the MarkItDown MCP container mounts the shared-files volume.
 

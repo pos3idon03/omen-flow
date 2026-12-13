@@ -59,20 +59,6 @@ def _visible_workflow_ids(ctx: AuthContext) -> set[str] | None:
     }
 
 
-def _executor_workflow_ids(ctx: AuthContext) -> set[str] | None:
-    """Workflows the user may execute from chat.
-
-    Builder/Admin/SuperAdmin can execute any workflow.
-    """
-    if ctx.unrestricted or ctx._has_full_workflow_access():
-        return None
-    return {
-        str(x["workflow_id"])
-        for x in ctx.workflow_access
-        if str(x.get("access_level")) == "Executor"
-    }
-
-
 async def _scope_to_job_position(
     acl_ids: set[str] | None,
     job_position_id: str | None,
@@ -183,7 +169,7 @@ async def route_chat_message(
             llm_config_id=body.llm_config_id,
             thread_id=thread_id,
             attachments=attachments,
-            allowed_execute_workflow_ids=_executor_workflow_ids(ctx),
+            allowed_execute_workflow_ids=ctx.runnable_workflow_ids(),
             requester_user_id=ctx.user_id,
             app=AppAnswer(body.interrupt_id, ctx.can_manage_roles()),
             attachment_summaries=summaries,
@@ -210,7 +196,7 @@ async def route_chat_message_stream(
             llm_config_id=body.llm_config_id,
             thread_id=thread_id,
             attachments=attachments,
-            allowed_execute_workflow_ids=_executor_workflow_ids(ctx),
+            allowed_execute_workflow_ids=ctx.runnable_workflow_ids(),
             requester_user_id=ctx.user_id,
             app=AppAnswer(body.interrupt_id, ctx.can_manage_roles()),
             attachment_summaries=body.attachment_summaries,

@@ -12,12 +12,14 @@ import uuid
 from typing import Any
 
 from app.dal import trigger_channel_dal, routing_log_dal, pending_interrupt_dal
+from app.features.auth import owner_rights
 from app.features.workflow import run_origin, sender_answers, workflow_executor
 from app.features.workflow.agent_text import NOTHING_TO_SHOW
 from app.features.workflow.channel_liaison_flow import (
     _execute_selected,
     handle_pending_selection,
     propose_route_and_persist,
+    refuse,
     show_pending,
     start_attachment_summary_gate,
 )
@@ -149,6 +151,7 @@ async def route_incoming_message(
         attachments=attachments,
         attachment_summary=None,
         routing_context=None,
+        rights=await owner_rights.of_channel(channel),
     )
 
     await _maybe_log_hitl(
@@ -182,7 +185,8 @@ async def _route_without_sender_hitl(
     attachments: list[dict[str, Any]] | None,
 ) -> dict[str, Any]:
     """When no stable sender key exists, pick one workflow and execute immediately."""
-    workflows = await fetch_candidate_workflows(channel_type, None)
+    rights = await owner_rights.of_channel(channel)
+    workflows = await fetch_candidate_workflows(channel_type, rights.runnable_workflow_ids())
     if not workflows:
         await _create_log(channel_id, channel_type, message, sender_info, [], [])
         return {"status": "no_workflows", "matched": []}
@@ -205,6 +209,9 @@ async def _route_without_sender_hitl(
         return {"status": "no_match", "matched": []}
 
     wf_id = matched["id"]
+    if not (await owner_rights.of_channel(channel)).can_run_workflow(wf_id):  # gone while the model was choosing
+        await _create_log(channel_id, channel_type, message, sender_info, [], [])
+        return {"status": "not_allowed", "matched": []}
     exec_result = await _execute_selected(
         channel, channel_id, channel_type, "",
         wf_id, event_payload, attachments,
@@ -264,13 +271,19 @@ async def _answer_what_waits(
     With ``ask_again`` nobody can tell what ``message`` says, so it answers nothing.
     Returns None when nothing waits (caller continues to normal routing).
     """
-    async def show_all(with_codes: bool) -> None:
+    async def show_all(status: str, *, with_codes: bool) -> dict[str, Any]:
+        """Without what the owner of the bot may not run any more: that is closed."""
+        rights, shown = await owner_rights.of_channel(channel), False
         for one in waiting:
             code = one.code if with_codes else ""
-            if one.question:
+            if not one.question:
+                shown |= await show_pending(channel, channel_type, sender_key, one.row, event_payload, rights, code)
+            elif rights.can_run_workflow(one.row["workflow_id"]):
                 await ask(channel, channel_type, sender_key, one.row, one.question, event_payload, code)
+                shown = True
             else:
-                await show_pending(channel, channel_type, sender_key, one.row, event_payload, code)
+                await pending_interrupt_dal.claim_interrupt(one.row["id"])
+        return {"status": status} if shown else await refuse(channel, channel_type, sender_key, event_payload)
 
     try:
         waiting = await sender_answers.waiting_for(channel_id, sender_key)
@@ -286,13 +299,11 @@ async def _answer_what_waits(
         return None
 
     if ask_again:
-        await show_all(with_codes=len(waiting) > 1)
-        return {"status": "asked_again"}
+        return await show_all("asked_again", with_codes=len(waiting) > 1)
 
     chosen, answer, by_code = sender_answers.choose(message, waiting, asked_before)
     if chosen is None:
-        await show_all(with_codes=True)
-        return {"status": "asked_which"}
+        return await show_all("asked_which", with_codes=True)
 
     if chosen.question:
         record = {**chosen.row, "code": chosen.code if len(waiting) > 1 else "", "by_code": by_code}
@@ -320,10 +331,13 @@ async def _resume_interrupt(
     event_payload: dict[str, Any],
 ) -> dict[str, Any]:
     """Resume the workflow that asked the question of this record with the sender's answer, and return the result."""
+    rights = await owner_rights.of_channel(channel)  # first: the question stays open when nobody can tell
     # Take the question before acting: a second reply that arrives during the
     # resume finds it already taken and resumes nothing.
     if not await pending_interrupt_dal.claim_interrupt(pending["id"]):
         return {"status": "already_handled"}
+    if not rights.can_run_workflow(pending["workflow_id"]):
+        return await refuse(channel, channel_type, sender_key, event_payload)
 
     logger.info(
         "Resuming interrupted workflow %s (thread=%s) for sender=%s",

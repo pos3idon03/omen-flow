@@ -239,6 +239,13 @@ class QuestionNotReadError(ConversationRefusedError):
         )
 
 
+class RightsNotCheckedError(ConversationRefusedError):
+    """Nobody can tell what the owner of a personal bot may do, so it does nothing."""
+
+    def __init__(self) -> None:
+        super().__init__("I can't check what you may run right now, so please try again in a moment.", status_code=503)
+
+
 class ConversationNotFoundError(ConversationRefusedError):
     """It does not exist, or the caller may not know that it does."""
 

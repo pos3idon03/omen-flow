@@ -87,6 +87,12 @@ class AuthContext:
             return True
         return self.can_execute_workflow(workflow_id)
 
+    def runnable_workflow_ids(self) -> set[str] | None:
+        """The workflows for which ``can_run_workflow`` is true. None for all of them."""
+        if self.unrestricted or self._has_full_workflow_access():
+            return None
+        return {str(w["workflow_id"]) for w in self.workflow_access if self.can_run_workflow(str(w["workflow_id"]))}
+
     def can_monitor_workflow(self, workflow_id: str) -> bool:
         if self.unrestricted or self._has_full_workflow_access():
             return True

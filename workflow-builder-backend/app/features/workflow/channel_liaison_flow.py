@@ -7,7 +7,8 @@ import uuid
 from typing import Any
 
 from app.dal import pending_route_selection_dal
-from app.features.auth import ownership
+from app.features.auth import owner_rights, ownership
+from app.features.auth.context import AuthContext
 from app.features.channels import channel_replier
 from app.features.workflow import run_origin, workflow_executor
 from app.features.workflow.agent_text import NOTHING_TO_SHOW
@@ -28,6 +29,8 @@ STATE_ATTACHMENT = "awaiting_attachment_summary"
 STATE_CONFIRM = "awaiting_confirm"
 STATE_PICK = "awaiting_pick"
 _WITH_CODE = "shown_with_code"  # in the payload of a row
+
+NOT_ALLOWED_MESSAGE = "You are no longer allowed to run this workflow, so nothing was done."
 
 
 def _format_confirm_message(primary: dict[str, str], alts: list[dict[str, str]], code: str = "") -> str:
@@ -51,9 +54,12 @@ def _format_confirm_message(primary: dict[str, str], alts: list[dict[str, str]],
     return "\n".join(line for line in lines if line is not None)
 
 
-def _format_pick_message(alternatives: list[dict[str, str]], code: str = "") -> str:
+def _format_pick_message(alternatives: list[dict[str, str]], rights: AuthContext, code: str = "") -> str:
+    """Without what ``rights`` do not allow. The others keep their number: the sender may answer an older message."""
     lines = ["Pick a workflow by number:"]
     for i, a in enumerate(alternatives[:3], start=1):
+        if not rights.can_run_workflow(a.get("id", "")):
+            continue
         desc = (a.get("description") or "").strip()
         short = (desc[:120] + "…") if len(desc) > 120 else desc
         lines.append(f"{i}) {a['name']}" + (f" — {short}" if short else ""))
@@ -62,15 +68,30 @@ def _format_pick_message(alternatives: list[dict[str, str]], code: str = "") -> 
     return "\n".join(lines)
 
 
-def _describe_pending(pending: dict[str, Any], code: str) -> str:
+def _allowed(workflows: list[dict[str, str]] | None, rights: AuthContext) -> list[dict[str, str]]:
+    return [one for one in workflows or [] if rights.can_run_workflow(one.get("id", ""))]
+
+
+def _may_be_shown(pending: dict[str, Any], rights: AuthContext) -> bool:
+    payload = pending.get("payload") or {}
+    if pending["state"] == STATE_PICK:
+        return bool(_allowed((payload.get("alternatives") or [])[:3], rights))
+    if pending["state"] == STATE_CONFIRM:
+        return rights.can_run_workflow((payload.get("primary") or {}).get("id", ""))
+    return True
+
+
+def _describe_pending(pending: dict[str, Any], rights: AuthContext, code: str) -> str:
     """What a pending row asks the sender, who has to name it with ``code`` if there is one."""
     payload = pending.get("payload") or {}
     if pending["state"] == STATE_ATTACHMENT:
         how = f'\n\nReply "{code}" followed by the description.' if code else ""
         return _ask_for_summary(payload.get("attachments")) + how
     if pending["state"] == STATE_PICK:
-        return _format_pick_message(payload.get("alternatives") or [], code)
-    return _format_confirm_message({"name": "", **(payload.get("primary") or {})}, payload.get("alternatives") or [], code)
+        return _format_pick_message(payload.get("alternatives") or [], rights, code)
+    return _format_confirm_message(
+        {"name": "", **(payload.get("primary") or {})}, _allowed(payload.get("alternatives"), rights), code,
+    )
 
 
 async def show_pending(
@@ -79,9 +100,17 @@ async def show_pending(
     sender_key: str,
     pending: dict[str, Any],
     event_payload: dict[str, Any],
+    rights: AuthContext,
     code: str = "",
-) -> None:
-    """Send a pending row to the sender again, and store whether it was shown with a ``code``."""
+) -> bool:
+    """Send a pending row to the sender again, and store whether it was shown with a ``code``.
+
+    False when ``rights`` allow nothing of it any more. Then it is closed instead.
+    """
+    if not _may_be_shown(pending, rights):
+        await pending_route_selection_dal.claim_pending(pending["id"])
+        return False
+
     async def remember() -> None:
         payload = {**(pending.get("payload") or {}), _WITH_CODE: bool(code)}
         await pending_route_selection_dal.update_pending_if_open(pending["id"], pending["state"], {"payload": payload})
@@ -89,10 +118,19 @@ async def show_pending(
     if code:  # before it is sent: a yes must not count when this fails
         await remember()
     delivered = await channel_replier.send_channel_message(
-        channel, channel_type, sender_key, _describe_pending(pending, code), event_payload,
+        channel, channel_type, sender_key, _describe_pending(pending, rights, code), event_payload,
     )
     if delivered and not code:
         await remember()
+    return True
+
+
+async def refuse(
+    channel: dict[str, Any], channel_type: str, sender_key: str, event_payload: dict[str, Any],
+) -> dict[str, Any]:
+    """Tell the sender that they may not run the workflow (any more)."""
+    await channel_replier.send_channel_message(channel, channel_type, sender_key, NOT_ALLOWED_MESSAGE, event_payload)
+    return {"status": "not_allowed"}
 
 
 def _ask_for_summary(attachments: list[dict[str, Any]] | None) -> str:
@@ -200,9 +238,10 @@ async def propose_route_and_persist(
     attachments: list[dict[str, Any]] | None,
     attachment_summary: str | None,
     routing_context: RoutingContextInput | None,
+    rights: AuthContext,
 ) -> dict[str, Any]:
-    """Run liaison LLM, persist awaiting_confirm, notify user. Returns status dict."""
-    workflows = await fetch_candidate_workflows(channel_type, None)
+    """Run liaison LLM over what ``rights`` allow, persist awaiting_confirm, notify user. Returns status dict."""
+    workflows = await fetch_candidate_workflows(channel_type, rights.runnable_workflow_ids())
     if not workflows:
         return {"status": "no_workflows", "matched": []}
 
@@ -265,7 +304,9 @@ async def handle_pending_selection(
     """Consume or advance this liaison row of the sender with their ``message``. None for an unknown state.
 
     A yes to a proposal that was shown with a code counts only ``by_code``: it may be meant for something else.
+    When the rights of the owner cannot be checked, the row stays open for another try.
     """
+    rights = await owner_rights.of_channel(channel)
     state = pending["state"]
     payload = pending.get("payload") or {}
 
@@ -294,6 +335,7 @@ async def handle_pending_selection(
             attachments=att if isinstance(att, list) else None,
             attachment_summary=summary,
             routing_context=None,
+            rights=rights,
         )
 
     if state == STATE_CONFIRM:
@@ -322,12 +364,14 @@ async def handle_pending_selection(
                 attachments=payload.get("attachments"),
                 attachment_summary=str(payload.get("attachment_summary") or ""),
                 routing_context=rc,
+                rights=rights,
             )
 
         if reply in {"yes", "y", "ok", "accept", "sure", "go"}:
             if payload.get(_WITH_CODE) and not by_code:
-                await show_pending(channel, channel_type, sender_key, pending, event_payload)
-                return {"status": "awaiting_confirm"}
+                if await show_pending(channel, channel_type, sender_key, pending, event_payload, rights):
+                    return {"status": "awaiting_confirm"}
+                return await refuse(channel, channel_type, sender_key, event_payload)
             primary = payload.get("primary") or {}
             wf_id = primary.get("id")
             if not wf_id:
@@ -336,6 +380,8 @@ async def handle_pending_selection(
                 return {"status": "error", "detail": "missing primary workflow"}
             if not await pending_route_selection_dal.claim_pending(pending["id"]):
                 return {"status": "already_handled"}
+            if not rights.can_run_workflow(str(wf_id)):
+                return await refuse(channel, channel_type, sender_key, event_payload)
             exec_result = await _execute_selected(
                 channel, channel_id, channel_type, sender_key, str(wf_id),
                 payload.get("event_payload") or event_payload,
@@ -349,7 +395,7 @@ async def handle_pending_selection(
             }
 
         if reply in {"no", "n", "reject", "cancel"}:
-            alts = payload.get("alternatives") or []
+            alts = _allowed(payload.get("alternatives"), rights)
             if not alts:
                 if not await pending_route_selection_dal.claim_pending(pending["id"]):
                     return {"status": "already_handled"}
@@ -365,7 +411,7 @@ async def handle_pending_selection(
                 {"state": STATE_PICK, "payload": {**payload, "alternatives": alts}},
             ):
                 return {"status": "already_handled"}
-            pick_text = _format_pick_message(alts)
+            pick_text = _format_pick_message(alts, rights)
             await channel_replier.send_channel_message(
                 channel, channel_type, sender_key, pick_text, event_payload,
             )
@@ -401,6 +447,8 @@ async def handle_pending_selection(
 
         if not await pending_route_selection_dal.claim_pending(pending["id"]):
             return {"status": "already_handled"}
+        if not rights.can_run_workflow(wid):
+            return await refuse(channel, channel_type, sender_key, event_payload)
         exec_result = await _execute_selected(
             channel, channel_id, channel_type, sender_key, wid,
             payload.get("event_payload") or event_payload,

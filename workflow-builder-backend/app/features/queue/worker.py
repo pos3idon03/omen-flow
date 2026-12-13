@@ -19,6 +19,7 @@ from app.utils.errors import (
     AgentNotLoadedError,
     ApprovalOutOfDateError,
     ConversationRefusedError,
+    RightsNotCheckedError,
     RunLockUnavailableError,
     RunStoppedError,
     ThreadBusyError,
@@ -228,6 +229,9 @@ async def run_routed_trigger(
         return {"status": result.get("status"), "matched": result.get("matched")}
     except asyncio.CancelledError:
         raise
+    except RightsNotCheckedError as exc:  # before anything was started or answered
+        await _tell_sender(channel_id, channel_type, event_payload, exc.message)
+        return {"status": "refused"}
     except RunStoppedError as exc:
         if not exc.sender_told:
             await _tell_sender(channel_id, channel_type, event_payload, exc.message)
