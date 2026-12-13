@@ -150,6 +150,7 @@ app really has, so a new route without a decision fails there.
 | A `response_url` leads to Slack only | `slack_client`: `post_response_refuses_other_hosts`, `post_response_does_not_follow_redirects` |
 | A search that would leave the own search engine is not sent | `searxng_queries`: `a_query_that_leads_elsewhere_is_refused` |
 | An exported document opens no file of the server and no inner address | `a_document_holds_only_the_text`: `no_way_to_write_it_opens_a_file_of_the_server`, `no_address_of_the_own_network_is_asked` |
+| An exported document holds only images that the reader of the export may see. Nothing asks another server, neither when it is made nor when it is opened | `a_document_holds_only_the_text`: `an_image_from_elsewhere_becomes_a_link`, `html_in_the_text_loads_nothing`, `the_own_images_are_in_it`, `an_image_of_somebody_else_is_not`, `only_images_of_the_known_kinds` |
 | A name that leads into the own network only after it was checked is not reached. Only for MCP servers and pictures: a model can still be one | `addresses_people_enter`: `a_name_that_changes_after_the_check_leads_nowhere`, `it_connects_to_the_address_that_was_checked` |
 
 ## Documents, files and knowledge bases
@@ -166,11 +167,15 @@ app really has, so a new route without a decision fails there.
 | A request attaches only the caller's own uploads, on every route, also for administrators | `whose_file_it_is`: `no_route_takes_a_file_of_somebody_else`, `no_way_to_name_it_is_taken` |
 | A new address is given for the own uploads and for files of conversations that the caller may read | `whose_file_it_is`: `an_upload_gets_a_new_address_for_its_owner_and_administrators`, `a_file_of_a_run_gets_one_for_those_who_may_read_the_conversation`, `any_other_path_is_not_there` |
 | A run opens, changes, links and deletes only files of its own conversation | `whose_file_it_is`: `runs_that_use_one_name_do_not_meet`, `the_link_tool_gives_no_file_of_another_run`, `each_conversation_changes_a_copy_of_its_own`, `every_argument_that_names_a_file_is_known` |
+| The steps of a plan, and the agents of a workflow, find each other's files by name. Other plans and conversations do not | `files_of_a_plan`: `a_step_goes_on_with_the_file_of_the_one_before`, `so_does_the_plan_after_an_answer_of_the_person`, `other_plans_have_files_of_their_own`, `the_chat_of_a_step_keeps_the_files_of_the_plan`, `agents_of_one_workflow_share_theirs` |
+| A link leaves the file where it is, so that the next step or message can go on with it | `files_of_people`: `a_link_leaves_the_file_where_it_is` |
+| An exported document belongs to the person who exported it | `whose_an_export_is`: `only_who_exported_it_gets_a_new_address` |
 | The file that a reviewer approved is the file that is used | `whose_file_it_is`: `what_was_approved_cannot_be_exchanged_meanwhile`, `a_job_that_is_tried_again_does_not_undo_a_change` |
 | A path or a name typed into a message opens no file of somebody else | `whose_file_it_is`: `a_path_typed_into_a_message_gives_only_the_own_file`, `a_name_typed_into_a_message_gives_nothing`, `a_bot_reads_what_was_sent_to_it` |
 | Arguments that worked in one conversation are no examples for another | `whose_file_it_is`: `the_arguments_of_one_conversation_are_no_examples_for_another` |
 | The log holds no name and no text of an attached file | `whose_file_it_is`: `the_log_holds_no_name_and_no_text_of_a_file` |
 | A knowledge base of a conversation is only for those who may read that, on every route and in the list | `stores_of_conversations`: `every_route_is_closed_to_others`, `the_list_and_the_store_itself`, `a_request_does_not_move_a_store_to_another_conversation`, `a_question_is_changed_only_through_its_own_store` |
+| Nobody connects the files of a conversation to an agent or a workflow, and no other conversation reads them | `stores_that_cannot_be_connected`: `nobody_connects_the_files_of_a_conversation`, `a_node_reads_only_the_files_of_the_conversation_that_runs`, `so_does_an_agent` |
 | An error of a knowledge base does not tell the text of the exception | `stores_of_conversations`: `the_text_of_an_error_is_not_told`, `nor_that_of_an_evaluation` |
 | A document is deleted only through its own knowledge base | `knowledge_bases`: `a_document_is_deleted_only_through_its_own_store` |
 | Reading in always ends, and can be started again after a fault | `knowledge_bases`: `cutting_into_parts_always_ends`, `when_it_could_not_be_queued_it_can_be_tried_again`, `a_fault_ends_it_and_it_can_be_tried_again` |
