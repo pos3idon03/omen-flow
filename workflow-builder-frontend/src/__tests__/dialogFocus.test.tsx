@@ -1,15 +1,15 @@
 import { useState } from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import Modal from '../components/shared/Modal';
 
-function Page({ onClose = () => {}, escapeCloses }: { onClose?: () => void; escapeCloses?: boolean }) {
+function Page({ onClose = () => {}, typed }: { onClose?: () => void; typed?: boolean }) {
   const [open, setOpen] = useState(false);
   return (
     <>
       <button onClick={() => setOpen(true)}>Open</button>
-      <Modal open={open} onClose={() => { onClose(); setOpen(false); }} title="Settings" escapeCloses={escapeCloses}>
+      <Modal open={open} onClose={() => { onClose(); setOpen(false); }} title="Settings" hasUnsavedInput={typed}>
         <input aria-label="First" />
         <button>Last</button>
       </Modal>
@@ -18,6 +18,8 @@ function Page({ onClose = () => {}, escapeCloses }: { onClose?: () => void; esca
 }
 
 describe('a dialog holds the keyboard', () => {
+  afterEach(() => vi.restoreAllMocks());
+
   it('Tab and Shift+Tab go round inside it', async () => {
     const user = userEvent.setup();
     render(<Page />);
@@ -63,14 +65,58 @@ describe('a dialog holds the keyboard', () => {
     expect(screen.getByRole('button', { name: 'Open' })).toHaveFocus();
   });
 
-  it('Escape does not close it where closing would lose what was typed', async () => {
+  describe('with something typed that would be lost', () => {
+    const open = async (onClose = vi.fn()) => {
+      const user = userEvent.setup();
+      render(<Page onClose={onClose} typed />);
+      await user.click(screen.getByRole('button', { name: 'Open' }));
+      return { user, onClose };
+    };
+
+    it('Escape asks first, and a no keeps the dialog', async () => {
+      const ask = vi.spyOn(window, 'confirm').mockReturnValue(false);
+      const { user, onClose } = await open();
+      await user.keyboard('{Escape}');
+      expect(ask).toHaveBeenCalledTimes(1);
+      expect(onClose).not.toHaveBeenCalled();
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+    });
+
+    it('Escape asks first, and a yes closes it', async () => {
+      vi.spyOn(window, 'confirm').mockReturnValue(true);
+      const { user, onClose } = await open();
+      await user.keyboard('{Escape}');
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('a click outside asks in the same way', async () => {
+      const ask = vi.spyOn(window, 'confirm').mockReturnValue(false);
+      const { user, onClose } = await open();
+      await user.click(screen.getByRole('dialog').parentElement!);
+      expect(ask).toHaveBeenCalledTimes(1);
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it('the Close button closes at once', async () => {
+      const ask = vi.spyOn(window, 'confirm');
+      const { user, onClose } = await open();
+      await user.click(screen.getByRole('button', { name: 'Close' }));
+      expect(ask).not.toHaveBeenCalled();
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('without anything typed Escape and a click outside close without asking', async () => {
+    const ask = vi.spyOn(window, 'confirm');
     const user = userEvent.setup();
     const onClose = vi.fn();
-    render(<Page onClose={onClose} escapeCloses={false} />);
+    render(<Page onClose={onClose} />);
     await user.click(screen.getByRole('button', { name: 'Open' }));
     await user.keyboard('{Escape}');
-    expect(onClose).not.toHaveBeenCalled();
-    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Open' }));
+    await user.click(screen.getByRole('dialog').parentElement!);
+    expect(ask).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledTimes(2);
   });
 
   it('only the dialog on top answers Escape', async () => {

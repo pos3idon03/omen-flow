@@ -342,7 +342,15 @@ export default function LLMConfigsPage() {
         )}
       </div>
 
-      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title={editingConfig ? 'Edit LLM Config' : 'Create LLM Config'}>
+      <Modal
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        title={editingConfig ? 'Edit LLM Config' : 'Create LLM Config'}
+        hasUnsavedInput={
+          !!apiKey || modelName !== (editingConfig?.name ?? '') || baseUrl !== (editingConfig?.base_url ?? '')
+          || notes !== (editingConfig?.notes ?? '')
+        }
+      >
         <div className="space-y-4">
           {!hasVendorCatalog && (
             <div className="rounded-lg border border-spotify-gray bg-spotify-gray/30 p-4">

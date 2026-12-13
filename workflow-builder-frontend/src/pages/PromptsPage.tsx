@@ -192,7 +192,15 @@ export default function PromptsPage() {
         )}
       </div>
 
-      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title={editing ? 'Edit Prompt' : 'Create Prompt'}>
+      <Modal
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        title={editing ? 'Edit Prompt' : 'Create Prompt'}
+        hasUnsavedInput={
+          name !== (editing?.name ?? '') || role !== (editing?.role ?? '') || task !== (editing?.task ?? '')
+          || constraints !== (editing?.constraints ?? '') || structure !== (editing?.structure ?? '')
+        }
+      >
         <div className="space-y-4">
           <Input
             label="Name"

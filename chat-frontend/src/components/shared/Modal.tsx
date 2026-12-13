@@ -2,22 +2,31 @@ import React, { useId, useRef } from 'react';
 import { X } from 'lucide-react';
 import { useDialog } from '../../hooks/useDialog';
 
+/** What is asked when a person leaves a form with Escape or a click outside, with something typed in it. */
+const DISCARD = 'Close without saving? What you typed will be lost.';
+
 interface ModalProps {
   open: boolean;
   onClose: () => void;
   title: string;
   children: React.ReactNode;
   wide?: boolean;
-  /** False where Escape would lose what was typed. */
-  escapeCloses?: boolean;
+  /**
+   * Something was typed that Escape or a click outside would throw away: both then ask first. Close and Cancel,
+   * which say plainly what they do, close at once.
+   */
+  hasUnsavedInput?: boolean;
 }
 
-export default function Modal({ open, onClose, title, children, wide, escapeCloses }: ModalProps) {
+export default function Modal({ open, onClose, title, children, wide, hasUnsavedInput }: ModalProps) {
   const overlayRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
 
-  useDialog(panelRef, open, onClose, escapeCloses);
+  const closeUnlessTyped = () => {
+    if (!hasUnsavedInput || window.confirm(DISCARD)) onClose();
+  };
+  useDialog(panelRef, open, closeUnlessTyped);
 
   if (!open) return null;
 
@@ -26,7 +35,7 @@ export default function Modal({ open, onClose, title, children, wide, escapeClos
       ref={overlayRef}
       className="fixed inset-0 z-50 flex items-end md:items-center justify-center bg-black/60 backdrop-blur-sm"
       onClick={(e) => {
-        if (e.target === overlayRef.current) onClose();
+        if (e.target === overlayRef.current) closeUnlessTyped();
       }}
     >
       <div

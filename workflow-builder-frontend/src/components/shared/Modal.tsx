@@ -4,6 +4,9 @@ import { useDialog } from '../../hooks/useDialog';
 
 type ModalSize = 'default' | 'wide' | 'large';
 
+/** What is asked when a person leaves a form with Escape or a click outside, with something typed in it. */
+const DISCARD = 'Close without saving? What you typed will be lost.';
+
 interface ModalProps {
   open: boolean;
   onClose: () => void;
@@ -11,8 +14,11 @@ interface ModalProps {
   children: React.ReactNode;
   wide?: boolean;
   size?: ModalSize;
-  /** False where Escape would lose what was typed. */
-  escapeCloses?: boolean;
+  /**
+   * Something was typed that Escape or a click outside would throw away: both then ask first. Close and Cancel,
+   * which say plainly what they do, close at once.
+   */
+  hasUnsavedInput?: boolean;
 }
 
 function widthClasses(size: ModalSize): string {
@@ -30,13 +36,16 @@ function contentMinHeight(size: ModalSize): string {
   return size === 'large' ? 'min-h-[75vh]' : '';
 }
 
-export default function Modal({ open, onClose, title, children, wide, size: sizeProp, escapeCloses }: ModalProps) {
+export default function Modal({ open, onClose, title, children, wide, size: sizeProp, hasUnsavedInput }: ModalProps) {
   const overlayRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const effectiveSize: ModalSize = sizeProp ?? (wide ? 'wide' : 'default');
 
-  useDialog(panelRef, open, onClose, escapeCloses);
+  const closeUnlessTyped = () => {
+    if (!hasUnsavedInput || window.confirm(DISCARD)) onClose();
+  };
+  useDialog(panelRef, open, closeUnlessTyped);
 
   if (!open) return null;
 
@@ -45,7 +54,7 @@ export default function Modal({ open, onClose, title, children, wide, size: size
       ref={overlayRef}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
       onClick={(e) => {
-        if (e.target === overlayRef.current) onClose();
+        if (e.target === overlayRef.current) closeUnlessTyped();
       }}
     >
       <div

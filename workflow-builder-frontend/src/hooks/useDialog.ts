@@ -8,18 +8,15 @@ const open: symbol[] = [];
 
 /**
  * Keyboard rules of a dialog. The focus goes in when it opens and back to what had it before. Tab stays inside.
- * Escape closes it, unless `escapeCloses` is false (closing would lose what was typed). The panel needs tabIndex -1.
+ * Escape calls `onEscape`. The panel needs tabIndex -1.
  */
 export function useDialog(
   panel: RefObject<HTMLElement>,
   isOpen: boolean,
-  onClose: () => void,
-  escapeCloses = true,
+  onEscape: () => void,
 ) {
-  const close = useRef(onClose);
-  close.current = onClose;
-  const escapes = useRef(escapeCloses);
-  escapes.current = escapeCloses;
+  const escape = useRef(onEscape);
+  escape.current = onEscape;
 
   // Read while rendering: a field with autoFocus has the focus by the time an effect runs, and is not what to go back to.
   const opener = useRef<HTMLElement | null>(null);
@@ -45,7 +42,7 @@ export function useDialog(
     const onKey = (e: KeyboardEvent) => {
       if (open[open.length - 1] !== id || !panel.current) return;
       if (e.key === 'Escape') {
-        if (escapes.current) close.current();
+        escape.current();
         return;
       }
       if (e.key !== 'Tab') return;

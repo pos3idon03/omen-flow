@@ -161,7 +161,12 @@ export default function AddChannelModal({
   const submitLabel = isEdit ? 'Save Changes' : createdId ? 'Try again' : 'Add Channel';
 
   return (
-    <Modal open={open} onClose={close} title={isEdit ? 'Edit Channel' : 'Add Channel'}>
+    <Modal
+      open={open}
+      onClose={close}
+      title={isEdit ? 'Edit Channel' : 'Add Channel'}
+      hasUnsavedInput={name !== (existingChannel?.name ?? '') || Object.keys(typed).length > 0}
+    >
       <form onSubmit={handleSubmit}>
         <div className="space-y-4">
           {isEdit ? (

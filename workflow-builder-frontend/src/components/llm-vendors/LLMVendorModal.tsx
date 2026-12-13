@@ -61,7 +61,16 @@ export default function LLMVendorModal({
   };
 
   return (
-    <Modal open={open} onClose={onClose} title={vendor ? 'Edit LLM Vendor' : 'Create LLM Vendor'}>
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={vendor ? 'Edit LLM Vendor' : 'Create LLM Vendor'}
+      hasUnsavedInput={
+        form.vendor_name !== (vendor?.vendor_name ?? '') || form.model_name !== (vendor?.model_name ?? '')
+        || form.input_cost_per_million_tokens !== (vendor?.input_cost_per_million_tokens ?? 0)
+        || form.output_cost_per_million_tokens !== (vendor?.output_cost_per_million_tokens ?? 0)
+      }
+    >
       <div className="space-y-4">
         <Select
           label="Vendor"

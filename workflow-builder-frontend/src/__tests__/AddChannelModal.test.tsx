@@ -144,6 +144,7 @@ describe('AddChannelModal', () => {
     ['Cancel', (user: ReturnType<typeof userEvent.setup>) => user.click(screen.getByRole('button', { name: 'Cancel' }))],
     ['Escape', (user: ReturnType<typeof userEvent.setup>) => user.keyboard('{Escape}')],
   ])('forgets the secrets on %s', async (_how, leave) => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true); // what was typed is only given up when the person says so
     const user = userEvent.setup();
     const left = traces();
     show();
@@ -153,6 +154,17 @@ describe('AddChannelModal', () => {
     expect(onClose).toHaveBeenCalled();
     expect(screen.getByLabelText('Bot token')).toHaveValue('');
     expect(screen.getByLabelText('Signing secret')).toHaveValue('');
+  });
+
+  it('keeps the typed secrets, and the dialog, when Escape is answered with "no"', async () => {
+    const ask = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const user = userEvent.setup();
+    show();
+    await fillSlack(user);
+    await user.keyboard('{Escape}');
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('Bot token')).toHaveValue('xoxb-typed');
   });
 
   it('forgets the secrets after saving changes', async () => {

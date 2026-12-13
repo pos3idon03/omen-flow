@@ -353,6 +353,7 @@ export default function AgentsPage() {
         open={createOpen}
         onClose={() => setCreateOpen(false)}
         title="Create Agent"
+        hasUnsavedInput={!!(newName.trim() || newDesc.trim() || plannerIntent.trim())}
       >
         <div className="flex flex-col gap-4">
           <Input

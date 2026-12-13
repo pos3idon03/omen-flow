@@ -177,7 +177,12 @@ export default function LLMConfigModal({
   const hasVendorCatalog = vendorOptions.length > 0;
 
   return (
-    <Modal open={open} onClose={onClose} title="LLM Configuration">
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="LLM Configuration"
+      hasUnsavedInput={mode === 'create' && (!!apiKey || !!notes.trim())}
+    >
       <div className="flex gap-2 mb-4">
         <button
           type="button"

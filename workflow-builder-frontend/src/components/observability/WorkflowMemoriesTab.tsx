@@ -398,7 +398,7 @@ export default function WorkflowMemoriesTab({ workflowId }: Props) {
           open
           onClose={() => setEditModal({ open: false, memory: null, content: '', memoryType: 'lesson' })}
           title="Edit Memory"
-          escapeCloses={editModal.content === editModal.memory?.content}
+          hasUnsavedInput={editModal.content !== editModal.memory?.content}
         >
           <div className="space-y-4">
 
@@ -471,7 +471,7 @@ export default function WorkflowMemoriesTab({ workflowId }: Props) {
           open
           onClose={() => setCreateModal({ open: false, content: '', memoryType: 'lesson', scope: 'workflow', pinned: true })}
           title="Add Memory"
-          escapeCloses={!createModal.content.trim()}
+          hasUnsavedInput={!!createModal.content.trim()}
         >
           <div className="space-y-4">
 

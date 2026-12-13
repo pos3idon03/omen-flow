@@ -362,7 +362,16 @@ export default function ToolsPage() {
         </div>
       </div>
 
-      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title={editing ? 'Edit Tool' : 'Create Tool'} size="large">
+      <Modal
+      open={modalOpen}
+      onClose={() => setModalOpen(false)}
+      title={editing ? 'Edit Tool' : 'Create Tool'}
+      size="large"
+      hasUnsavedInput={
+        name !== (editing?.name ?? '') || description !== (editing?.description ?? '')
+        || instructions !== (editing?.instructions ?? '') || url !== (editing?.url ?? '') || !!apiKey
+      }
+    >
         <div className="flex flex-col flex-1 min-h-0 gap-4">
           {isBuiltin && (
             <div className={`flex items-center gap-2 p-3 rounded-lg shrink-0 ${

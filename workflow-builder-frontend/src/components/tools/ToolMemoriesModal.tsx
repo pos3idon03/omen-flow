@@ -375,7 +375,7 @@ export default function ToolMemoriesModal({ open, onClose, toolId, toolName }: P
           open
           onClose={() => setEditState({ open: false, memory: null, content: '', memoryType: 'lesson' })}
           title="Edit Memory"
-          escapeCloses={editState.content === editState.memory?.content}
+          hasUnsavedInput={editState.content !== editState.memory?.content}
         >
           <div className="space-y-4">
             <div className="space-y-3">
@@ -435,7 +435,7 @@ export default function ToolMemoriesModal({ open, onClose, toolId, toolName }: P
           open
           onClose={() => setCreateState({ open: false, content: '', memoryType: 'lesson', pinned: true })}
           title="Add Memory"
-          escapeCloses={!createState.content.trim()}
+          hasUnsavedInput={!!createState.content.trim()}
         >
           <div className="space-y-4">
             <div className="space-y-3">

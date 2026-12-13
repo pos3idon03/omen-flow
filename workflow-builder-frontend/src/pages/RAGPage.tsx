@@ -193,7 +193,12 @@ export default function RAGPage() {
         )}
       </div>
 
-      <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Create Knowledge Base">
+      <Modal
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        title="Create Knowledge Base"
+        hasUnsavedInput={!!(name.trim() || description.trim())}
+      >
         <div className="space-y-4">
           {/* Mode selector */}
           <div>
