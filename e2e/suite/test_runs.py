@@ -163,7 +163,8 @@ def test_an_error_of_the_model_is_told(chat):
     model_says(c.word, {"status": 401})
     c.ask(c.names[0])
     expect(c.page.get_by_label("Message")).to_be_enabled(timeout=SLOW)
-    expect(c.page.get_by_text("Error")).to_be_visible()
+    expect(c.page.get_by_text("the API key of this model is missing, wrong or not allowed")).to_be_visible()
+    expect(c.page.get_by_text("The stand-in refuses")).to_have_count(0)
 
 
 def test_a_busy_model_is_asked_again(chat):
