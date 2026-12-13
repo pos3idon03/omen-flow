@@ -2,7 +2,6 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { useDeepAgentStore } from '../deepAgentStore';
 
 const mockStreamDeepAgentPlan = vi.fn();
-const mockStreamDeepAgentExecute = vi.fn();
 const mockCreateConversation = vi.fn();
 const mockSaveMessage = vi.fn();
 const mockGetConversation = vi.fn();
@@ -14,7 +13,6 @@ const mockResumeRun = vi.fn();
 
 vi.mock('../../api/deepAgent', () => ({
   streamDeepAgentPlan: (...args: unknown[]) => mockStreamDeepAgentPlan(...args),
-  streamDeepAgentExecute: (...args: unknown[]) => mockStreamDeepAgentExecute(...args),
   createDeepAgentConversation: (...args: unknown[]) => mockCreateConversation(...args),
   saveDeepAgentMessage: (...args: unknown[]) => mockSaveMessage(...args),
   getDeepAgentConversation: (...args: unknown[]) => mockGetConversation(...args),
@@ -77,7 +75,7 @@ describe('deepAgentStore', () => {
 
   it('approvePlan does nothing without a plan', () => {
     useDeepAgentStore.getState().approvePlan();
-    expect(mockStreamDeepAgentExecute).not.toHaveBeenCalled();
+    expect(mockStartDeepAgentRun).not.toHaveBeenCalled();
   });
 
   it('approvePlan starts execution when plan exists', async () => {

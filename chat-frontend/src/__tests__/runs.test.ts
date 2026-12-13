@@ -84,14 +84,12 @@ describe('subscribeRunEvents', () => {
     await vi.waitFor(() => expect(doneFn).toHaveBeenCalled());
   });
 
-  it('calls onError on non-200 response', async () => {
-    fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response('', { status: 503 }),
-    );
+  it('calls onError when the server refuses', async () => {
+    fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('', { status: 404 }));
     const errorFn = vi.fn();
     subscribeRunEvents('run-1', () => {}, errorFn, () => {});
     await vi.waitFor(() => expect(errorFn).toHaveBeenCalled());
-    expect(errorFn.mock.calls[0][0].message).toContain('503');
+    expect(errorFn.mock.calls[0][0].message).toContain('404');
   });
 });
 

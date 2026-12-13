@@ -76,9 +76,15 @@ describe('the end of a plan', () => {
     expect(screen.queryByText('Complete')).not.toBeInTheDocument();
   });
 
-  it('is not known when the stream ends without a word', async () => {
+  it('is not known when the stream ends without a word each time', async () => {
     await execute();
-    await act(async () => { connections[0].close(); await new Promise((r) => setTimeout(r)); });
+    vi.useFakeTimers();
+    for (let i = 0; i < 6; i++) {
+      connections[i].close();
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+    }
+    vi.useRealTimers();
+    expect(connections).toHaveLength(6);
     expect(screen.queryByText('Complete')).not.toBeInTheDocument();
     expect(screen.getByText(/before the server said how this plan ended/)).toBeInTheDocument();
   });

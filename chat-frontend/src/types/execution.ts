@@ -68,7 +68,6 @@ export interface SSEEvent extends QuestionFields {
     | 'done'
     | 'terminated'
     | 'error'
-    | 'routed'
     | 'interrupt'
     | 'guard_pending'
     | 'thinking'

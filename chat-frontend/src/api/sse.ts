@@ -1,4 +1,5 @@
 import { getAuthHeaders, refusal } from './client';
+import { isRefused } from '../utils/failedRequest';
 
 export const API_URL: string = import.meta.env.VITE_API_URL || 'http://localhost:8000';
 
@@ -59,5 +60,106 @@ export function streamPost<E>(
       if (err.name !== 'AbortError') onError(err);
     });
 
+  return controller;
+}
+
+/** One connection to a stream that the server keeps. It begins after the event `lastEventId`, or at the start. */
+export function getEvents<E>(
+  path: string,
+  onEvent: (event: E, id?: string) => void,
+  onError: (err: Error) => void,
+  onDone: () => void,
+  lastEventId?: string,
+): AbortController {
+  const controller = new AbortController();
+  const headers = getAuthHeaders();
+  if (lastEventId) headers['Last-Event-ID'] = lastEventId;
+
+  fetch(`${API_URL}${path}`, { method: 'GET', headers, signal: controller.signal })
+    .then(async (response) => {
+      if (!response.ok) throw await refusal(response, 'Event stream failed');
+      await readEvents(response, onEvent);
+      onDone();
+    })
+    .catch((err) => {
+      if (err.name !== 'AbortError') onError(err);
+    });
+
+  return controller;
+}
+
+const MAX_RECONNECTS = 5;
+
+interface Followed<E> {
+  onEvent: (event: E) => void;
+  /** The stream cannot be read any more. */
+  onError: (err: Error) => void;
+  /** The stream has ended. Without a last event nobody knows how. */
+  onDone: () => void;
+  isLast: (event: E) => boolean;
+  lastEventId?: string;
+  /** Says that the connection was lost for good. */
+  lost?: string;
+  /** Whether it only waits for a person now. That can take days, so it is never given up. */
+  isWaiting?: () => boolean;
+  retryMs?: number;
+  onReconnect?: () => void;
+}
+
+/**
+ * Shows a stream until its last event. The server closes a quiet one after a while, and a connection can
+ * drop: then this connects again, a few times without an event between.
+ */
+export function followEvents<E>(path: string, followed: Followed<E>): AbortController {
+  const { onEvent, onError, onDone, isLast, lost, isWaiting = () => false, retryMs = 2_000, onReconnect } = followed;
+  const controller = new AbortController();
+  let cursor = followed.lastEventId;
+  let attempts = 0;
+  let over = false;
+
+  const again = (giveUp: () => void) => {
+    if (controller.signal.aborted) return;
+    if (over) onDone();
+    else if (isWaiting()) setTimeout(reconnect, retryMs);
+    else if (attempts === MAX_RECONNECTS) giveUp();
+    else {
+      setTimeout(reconnect, retryMs * 2 ** attempts);
+      attempts += 1;
+    }
+  };
+
+  function reconnect() {
+    if (controller.signal.aborted) return;
+    connect();
+    onReconnect?.();
+  }
+
+  function connect() {
+    const connection = getEvents<E>(
+      path,
+      (event, id) => {
+        if (controller.signal.aborted) return;
+        attempts = 0;
+        if (id) cursor = id;
+        over = isLast(event);
+        try {
+          onEvent(event);
+        } catch (err) {
+          // A fault of the page. To read it again would not help.
+          controller.abort();
+          onError(err as Error);
+        }
+      },
+      (err) => {
+        if (isRefused(err) && !controller.signal.aborted) onError(err);
+        else again(() => onError(new Error(lost)));
+      },
+      () => again(onDone),
+      cursor,
+    );
+    controller.signal.addEventListener('abort', () => connection.abort(), { once: true });
+  }
+
+  connect();
   return controller;
 }
