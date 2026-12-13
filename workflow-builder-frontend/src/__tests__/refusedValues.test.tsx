@@ -63,6 +63,8 @@ describe('a name that is taken is told at its form, which stays open', () => {
     await press('New Vendor');
     await userEvent.selectOptions(screen.getByLabelText('Vendor'), 'openai');
     await userEvent.type(screen.getByLabelText('Model'), 'gpt-4o');
+    await userEvent.type(screen.getByLabelText('Input Cost / 1M Tokens'), '1');
+    await userEvent.type(screen.getByLabelText('Output Cost / 1M Tokens'), '2');
     await press('Create');
     await showsAtForm(TAKEN);
     expect(screen.getByLabelText('Model')).toHaveValue('gpt-4o');

@@ -4,11 +4,12 @@ from fastapi import APIRouter, Depends, HTTPException, Response, status
 
 from app.dtos.llm_vendor_dto import (
     CreateLLMVendorRequest,
+    LLMVendorPriceResponse,
     LLMVendorResponse,
     UpdateLLMVendorRequest,
 )
 from app.features.auth.dependencies import require_builder_dep
-from app.features.llm_vendor import vendor_manager
+from app.features.llm_vendor import pricing_manager, vendor_manager
 from app.utils.errors import WorkflowBuilderError
 
 router = APIRouter()
@@ -30,6 +31,16 @@ async def create_llm_vendor(request: CreateLLMVendorRequest):
 async def list_llm_vendors():
     """List all LLM vendor pricing entries."""
     return await vendor_manager.list_vendors()
+
+
+# Before /vendors/{vendor_id}, which would take "price" for an id.
+@router.get("/vendors/price", response_model=LLMVendorPriceResponse, dependencies=_BUILDER)
+def get_catalog_price(vendor_name: str, model_name: str):
+    """Return the price of a model in LiteLLM's catalog, to fill in the form. Null when it is not known."""
+    try:
+        return pricing_manager.get_catalog_price(vendor_name, model_name)
+    except WorkflowBuilderError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
 
 
 @router.get("/vendors/{vendor_id}", response_model=LLMVendorResponse)

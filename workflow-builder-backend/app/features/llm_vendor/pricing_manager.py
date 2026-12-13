@@ -8,9 +8,25 @@ DB entry exists.
 from functools import lru_cache
 
 from app.dal import llm_vendor_dal
+from app.dtos.llm_vendor_dto import LLMVendorPriceResponse
+from app.features.llm_vendor.vendor_manager import (
+    _normalize_required_text,
+    _normalize_vendor_name,
+)
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
+
+# Other names that LiteLLM's catalog has for the same vendor, next to "<vendor>-<kind of model>".
+_OTHER_CATALOG_NAMES: dict[str, tuple[str, ...]] = {
+    "ai21_chat": ("ai21",),
+    "azure": ("azure_text",),
+    "bedrock": ("bedrock_converse",),
+    "cohere": ("cohere_chat",),
+    "cohere_chat": ("cohere",),
+    "ollama_chat": ("ollama",),
+    "openai": ("text-completion-openai",),
+}
 
 
 async def calculate_usage_cost(
@@ -89,6 +105,9 @@ def _litellm_rates(vendor: str, model: str) -> tuple[float, float]:
     """
     import litellm
 
+    if costs := _catalog_costs(vendor, model):
+        return tuple((cost or 0.0) * 1_000_000 for cost in costs)
+    # An estimate, also from other vendors: better than a run that seems free. The form saves a price, so it gets none.
     candidates = [
         f"{vendor}/{model}" if vendor else model,
         model,
@@ -103,6 +122,43 @@ def _litellm_rates(vendor: str, model: str) -> tuple[float, float]:
         except Exception:
             continue
     return (0.0, 0.0)
+
+
+def get_catalog_price(vendor_name: str, model_name: str) -> LLMVendorPriceResponse:
+    """The price that LiteLLM's catalog has for this model at this vendor, and never that of another vendor."""
+    costs = _catalog_costs(_normalize_vendor_name(vendor_name), _normalize_required_text(model_name, "model_name"))
+    # Rounded to the step of the form, which also removes the noise of floats.
+    input_rate, output_rate = (None if cost is None else round(cost * 1_000_000, 6) for cost in costs or (None, None))
+    return LLMVendorPriceResponse(input_cost_per_million_tokens=input_rate, output_cost_per_million_tokens=output_rate)
+
+
+def _catalog_costs(vendor: str, model: str) -> tuple[float | None, float | None] | None:
+    """The input and output cost per token of this model at this vendor, or None when no price is known.
+
+    Reads the catalog itself: ``litellm.get_model_info`` gives 0 for a price that is missing, and
+    asks the server of Ollama.
+    """
+    import litellm
+
+    names = (vendor, *_OTHER_CATALOG_NAMES.get(vendor, ()))
+    # Some names have capitals. A copy, because LiteLLM renews the catalog from a thread of its own.
+    catalog = {name.lower(): entry for name, entry in litellm.model_cost.copy().items()}
+
+    free = None
+    for key in (*(f"{name}/{model}" for name in names), model):
+        entry = catalog.get(key, {})
+        provider = entry.get("litellm_provider") or ""
+        if provider not in names and not provider.startswith(f"{vendor}-"):
+            continue
+        costs = entry.get("input_cost_per_token"), entry.get("output_cost_per_token")
+        # Without a cost for tokens it is free, unless it is paid per image, second, query...
+        paid_otherwise = not any(costs) and any("cost" in name and cost for name, cost in entry.items())
+        if costs == (None, None) or paid_otherwise:
+            continue
+        if any(costs):
+            return costs
+        free = costs  # unless the vendor has it at a price under its other name
+    return free
 
 
 def _parse_runtime_model_name(runtime_model_name: str) -> tuple[str, str]:

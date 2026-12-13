@@ -64,6 +64,19 @@ class UpdateLLMVendorRequest(BaseModel):
     )
 
 
+class LLMVendorPriceResponse(BaseModel):
+    """The price of a model in LiteLLM's catalog. ``None`` is a price that is not known, 0 is a free model."""
+
+    input_cost_per_million_tokens: float | None = Field(
+        description="Cost in USD per 1,000,000 input (prompt) tokens, or null when it is not known.",
+        examples=[2.50],
+    )
+    output_cost_per_million_tokens: float | None = Field(
+        description="Cost in USD per 1,000,000 output (completion) tokens, or null when it is not known.",
+        examples=[10.00],
+    )
+
+
 class LLMVendorResponse(BaseModel):
     """Full representation of an LLM vendor pricing record."""
 

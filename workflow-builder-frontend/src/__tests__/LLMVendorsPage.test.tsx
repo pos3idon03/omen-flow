@@ -7,6 +7,10 @@ import { useLLMVendorsStore } from '../stores/llmVendorsStore';
 import { useUIStore } from '../stores/uiStore';
 import { asRole } from './asRole';
 
+vi.mock('../api/llmVendors', () => ({
+  getLLMVendorPrice: () => Promise.resolve({ input_cost_per_million_tokens: null, output_cost_per_million_tokens: null }),
+}));
+
 const mockFetchVendors = vi.fn().mockResolvedValue(undefined);
 const mockCreateVendor = vi.fn().mockResolvedValue(undefined);
 const mockUpdateVendor = vi.fn().mockResolvedValue(undefined);
