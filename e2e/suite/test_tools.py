@@ -48,7 +48,8 @@ def test_the_sandbox_runs_code_and_keeps_its_files_for_itself(workshop, as_user)
     at_work.finished()
 
     assert f"{first} 42" in results(first)[1] and results(first)[2] == first
-    assert results(second) == ["end\n\n[exit code: 0]"]
+    [looked] = results(second)  # after the note that the sandbox is new, nothing but the end
+    assert looked.endswith("]\nend\n\n[exit code: 0]")
 
 
 def test_code_in_the_sandbox_does_not_reach_the_app(workshop, as_user):
