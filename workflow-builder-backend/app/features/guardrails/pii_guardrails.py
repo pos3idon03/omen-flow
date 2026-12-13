@@ -201,6 +201,9 @@ def apply_strategy(
     result_parts: list[str] = []
     prev_end = 0
     for match in matches:
+        if match.start < prev_end:  # the same digits as another kind: they are replaced once, and whole
+            prev_end = max(prev_end, match.end)
+            continue
         result_parts.append(text[prev_end:match.start])
         if strategy == PIIStrategy.REDACT:
             result_parts.append(f"[REDACTED_{match.pii_type.value.upper()}]")
@@ -217,21 +220,30 @@ def apply_strategy(
 # ---------------------------------------------------------------------------
 
 
-def _scan_message_content(
-    content: str,
-    pii_types: list[PIIType],
-    strategy: PIIStrategy,
-    whitelisted_emails: list[str] | None = None,
-) -> str:
-    """Detect PII in *content* and apply the strategy, returning cleaned text."""
-    matches = detect_pii(content, pii_types, whitelisted_emails)
+def _scan_text(text: str, config: PIIGuardConfig) -> str:
+    """Detect PII in *text* and apply the strategy, returning cleaned text."""
+    matches = detect_pii(text, config.pii_types, config.whitelisted_emails)
     if not matches:
-        return content
+        return text
     logger.warning(
         "PII detected: %s",
         ", ".join(f"{m.pii_type.value}" for m in matches),
     )
-    return apply_strategy(content, matches, strategy)
+    return apply_strategy(text, matches, config.strategy)
+
+
+def _scan_message(msg: BaseMessage, config: PIIGuardConfig) -> BaseMessage:
+    """*msg*, or a copy without PII. With an image the content is a list, whose texts are scanned."""
+    if isinstance(msg.content, str):
+        cleaned: Any = _scan_text(msg.content, config)
+    else:
+        cleaned = [
+            _scan_text(part, config) if isinstance(part, str)
+            else {**part, "text": _scan_text(part["text"], config)} if isinstance(part.get("text"), str)
+            else part
+            for part in msg.content
+        ]
+    return msg if cleaned == msg.content else msg.model_copy(update={"content": cleaned})
 
 
 def _sanitize_input_messages(
@@ -239,20 +251,7 @@ def _sanitize_input_messages(
     config: PIIGuardConfig,
 ) -> list[BaseMessage]:
     """Return a copy of *messages* with PII removed from human messages."""
-    sanitized: list[BaseMessage] = []
-    for msg in messages:
-        if isinstance(msg, HumanMessage) and isinstance(msg.content, str):
-            cleaned = _scan_message_content(
-                msg.content, config.pii_types, config.strategy,
-                config.whitelisted_emails,
-            )
-            if cleaned != msg.content:
-                msg = HumanMessage(
-                    content=cleaned,
-                    additional_kwargs=msg.additional_kwargs,
-                )
-        sanitized.append(msg)
-    return sanitized
+    return [_scan_message(msg, config) if isinstance(msg, HumanMessage) else msg for msg in messages]
 
 
 def _sanitize_output(
@@ -260,18 +259,7 @@ def _sanitize_output(
     config: PIIGuardConfig,
 ) -> BaseMessage:
     """Return *response* with PII removed from AI messages."""
-    if isinstance(response, AIMessage) and isinstance(response.content, str):
-        cleaned = _scan_message_content(
-            response.content, config.pii_types, config.strategy,
-            config.whitelisted_emails,
-        )
-        if cleaned != response.content:
-            response = AIMessage(
-                content=cleaned,
-                additional_kwargs=response.additional_kwargs,
-                tool_calls=getattr(response, "tool_calls", []),
-            )
-    return response
+    return _scan_message(response, config) if isinstance(response, AIMessage) else response
 
 
 # ---------------------------------------------------------------------------
