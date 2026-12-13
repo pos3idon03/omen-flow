@@ -371,7 +371,7 @@ describe('LLMComparePage', () => {
     render(<LLMComparePage />);
 
     expect(screen.getByText('web_search')).toBeInTheDocument();
-    expect(screen.getByText('completed')).toBeInTheDocument();
+    expect(screen.getByText('answered')).toBeInTheDocument();
   });
 
   it('does not wait for an answer any more after a refusal', () => {

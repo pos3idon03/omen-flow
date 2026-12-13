@@ -908,7 +908,7 @@ function ToolPlaygroundModal({
                         {step.error && (
                           <div>
                             <span className="text-[11px] text-red-400 uppercase">Error</span>
-                            <pre className="text-xs text-red-300 bg-red-500/10 rounded p-2 mt-0.5 overflow-x-auto">
+                            <pre className="text-xs text-red-300 bg-red-500/10 rounded p-2 mt-0.5 whitespace-pre-wrap break-words">
                               {step.error}
                             </pre>
                           </div>
