@@ -71,32 +71,52 @@ async def waiting_for(channel_id: str, sender_key: str) -> list[Waiting]:
 
 
 async def code_beside_others(channel_id: str, sender_key: str, record_id: str) -> str:
-    """The code for a question that is asked now. Empty when nothing else waits for the sender, or nobody can tell."""
+    """The code for a question that is asked now. Empty when nothing else waits for the sender."""
     try:
         others = [
             row["id"] for row in await pending_interrupt_dal.list_open_for_sender(channel_id, sender_key)
             if row["id"] != record_id and await run_origin.question_of(row)
         ]
         others += [r["id"] for r in await pending_route_selection_dal.list_active_for_sender(channel_id, sender_key)]
-    except Exception as exc:  # the answer is checked anyway
+    except Exception as exc:  # something else may wait
         logger.warning("Other questions of the sender not read: error=%s", type(exc).__name__)
-        return ""
+        return codes([record_id])[record_id]
     return codes([record_id, *others])[record_id] if others else ""
 
 
-def choose(message: str, waiting: list[Waiting]) -> tuple[Waiting | None, str]:
-    """The one that ``message`` answers, and the answer without the code. None when the sender has to say which."""
+async def ids_asked_before(message: str, channel_id: str, sender_key: str) -> list[str]:
+    """The ids of what the sender was asked last, open or not. Only for a ``message`` that may begin with a code."""
+    if not _CODED.fullmatch(message.strip()):
+        return []
+    return [
+        *await pending_interrupt_dal.list_newest_ids(channel_id, sender_key),
+        *await pending_route_selection_dal.list_newest_ids(channel_id, sender_key),
+    ]
+
+
+def choose(
+    message: str, waiting: list[Waiting], asked_before: list[str] | None = None,
+) -> tuple[Waiting | None, str, bool]:
+    """The one that ``message`` answers, the answer without the code, and whether it had one.
+
+    None when the sender has to say which. Also when the code is that of something in ``asked_before`` that is closed.
+    """
     named = _CODED.fullmatch(message.strip())
     verb, rest = ((named["verb"] or "").lower(), named["rest"]) if named else ("", "")
     has_more = bool(rest.strip(" \t\n.!,"))
     fitting = [one for one in waiting if named and one.has_code(named["code"])]
     if len(fitting) == 1:
         if verb in _NOES:
-            return fitting[0], f"no{rest}" if has_more else "no"
+            return fitting[0], f"no{rest}" if has_more else "no", True
         if verb and not has_more:
-            return fitting[0], "yes"
+            return fitting[0], "yes", True
         if not verb and has_more:
-            return fitting[0], rest.strip().lstrip(":,").strip()
-    if len(waiting) == 1 and not (verb and not has_more and waiting[0].question and is_action(waiting[0].question)):
-        return waiting[0], message
-    return None, ""
+            return fitting[0], rest.strip().lstrip(":,").strip(), True
+    if len(waiting) > 1:
+        return None, "", False
+    [one] = waiting
+    if named and not fitting:
+        was_closed = any(_hex(row_id).startswith(named["code"].upper()) for row_id in asked_before or [])
+        if was_closed or (verb and not has_more and one.question and is_action(one.question)):
+            return None, "", False
+    return one, message, False

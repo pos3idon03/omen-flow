@@ -109,6 +109,7 @@ async def test_nothing_hidden_is_not_mentioned(talk):
 @pytest.mark.parametrize("args", [
     {"body": {"token_transfer": {"amount": 9999, "to": "evil"}}}, {"token": ["evil"]}, {"token": '{"to": "evil"}'},
     {"body": '{"token": {"to": "evil"}}'}, {"token": " [1"},
+    {"body": '{"to":"evil","amount":9999,"to":"ok","amount":1,"token":"x"}'}, {"body": {"a": ['{"to": "evil", "to": "ok", "token": "x"}']}},
 ])
 async def test_a_hidden_object_or_list_counts_as_not_shown(talk, run, args):  # noqa: F811
     text = await talk.starts(url="https://x", **args)

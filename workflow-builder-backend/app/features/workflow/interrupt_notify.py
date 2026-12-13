@@ -23,6 +23,8 @@ _APPROVAL_CHANNELS = {"slack", "approvals_page"}
 NO_PROMPT = "Please provide additional information."  # for a question without a text
 # Stored in the place of an action that could not be delivered, so that the sender is told once.
 NOT_DELIVERED = "An action waits for your answer. It could not be shown here, so it cannot be approved here."
+# Stored before an action that was shown with a code: a yes without it may be meant for another one.
+WITH_CODE = "Shown with a code.\n"
 
 
 def question_id(thread_id: str, pause_id: str | None) -> str:
@@ -127,7 +129,7 @@ async def show_action(
     )
     if delivered:
         if not message.refusal:
-            await _remember(record["id"], message.action)
+            await _remember(record["id"], f"{WITH_CODE}{message.action}" if code else message.action)
     elif record.get("interrupt_prompt") != NOT_DELIVERED:
         no = f"no {code}".strip()
         if await channel_replier.send_channel_message(
@@ -149,7 +151,8 @@ def answer_to(record: dict[str, Any], answer: str) -> Callable[[list[WaitingPaus
     """Finds, among the pauses a run waits at, the one that the sender was asked about with ``record``.
 
     It refuses an ``answer`` that would approve an action that the sender was not shown, or not in full.
-    The record has a ``code`` when more than one question waits for the sender.
+    The record has a ``code`` when more than one question waits for the sender, and says whether the
+    answer is ``by_code``. Without one it does not approve an action that was shown with a code.
     """
     from app.features.workflow import workflow_executor
     from app.graph.nodes.agent_node.reviewed_calls import is_approval
@@ -165,7 +168,10 @@ def answer_to(record: dict[str, Any], answer: str) -> Callable[[list[WaitingPaus
             )
             if message.refusal:
                 raise message.refusal
-            if record["interrupt_prompt"] != message.action:
+            shown = record["interrupt_prompt"]
+            if record.get("by_code"):
+                shown = shown.removeprefix(WITH_CODE)
+            if shown != message.action:
                 raise ActionNotShownError(question)
         return pause
 

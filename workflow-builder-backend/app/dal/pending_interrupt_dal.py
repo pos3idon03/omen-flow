@@ -30,6 +30,20 @@ async def list_open_for_sender(channel_id: str, sender_key: str) -> list[dict[st
     return result.data or []
 
 
+async def list_newest_ids(channel_id: str, sender_key: str, limit: int = 20) -> list[str]:
+    """The ids of the newest rows of this sender, open or not."""
+    result = (
+        db_manager.table(TABLE)
+        .select("id")
+        .eq("channel_id", channel_id)
+        .eq("sender_key", sender_key)
+        .order("created_at", desc=True)
+        .limit(limit)
+        .execute()
+    )
+    return [row["id"] for row in result.data or []]
+
+
 async def is_open(interrupt_id: str) -> bool:
     result = db_manager.table(TABLE).select("id").eq("id", interrupt_id).eq("resolved", False).execute()
     return bool(result.data)

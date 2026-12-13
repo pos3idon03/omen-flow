@@ -40,6 +40,20 @@ async def list_active_for_sender(channel_id: str, sender_key: str) -> list[dict[
     return [row for row in result.data or [] if not _is_expired(row)]
 
 
+async def list_newest_ids(channel_id: str, sender_key: str, limit: int = 20) -> list[str]:
+    """The ids of the newest rows of this sender, open or not."""
+    result = (
+        db_manager.table(TABLE)
+        .select("id")
+        .eq("channel_id", channel_id)
+        .eq("sender_key", sender_key)
+        .order("created_at", desc=True)
+        .limit(limit)
+        .execute()
+    )
+    return [row["id"] for row in result.data or []]
+
+
 def _is_expired(row: dict[str, Any]) -> bool:
     try:
         return datetime.fromisoformat(str(row.get("expires_at")).replace("Z", "+00:00")) <= datetime.now(UTC)

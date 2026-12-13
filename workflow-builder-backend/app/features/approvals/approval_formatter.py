@@ -34,12 +34,10 @@ def _is_clipped(text: Any) -> bool:
     return isinstance(text, str) and text.endswith(f"\n{SHORTENED}")
 
 
-# Whole words of a name, or two that follow each other. A plural counts too, but not "tokens" alone: "max_tokens" is a number.
-_SECRET_WORDS = frozenset({
-    "token", "secret", "password", "passwd", "pwd", "passphrase", "apikey", "accesskey", "privatekey", "secretkey",
-    "authorization", "credential", "cookie", "accesstoken", "authtoken", "refreshtoken", "clientsecret",
-})
-_PLURALS = frozenset(f"{word}s" for word in _SECRET_WORDS) - {"tokens"}
+# The words of a name, or two that follow each other, that mean a secret. Also in the plural.
+_SECRET_WORDS = frozenset({"passphrase", "accesskey", "privatekey", "secretkey", "authorization", "credential"})
+# Here the end of the word is enough: "dbpassword", "bearertoken".
+_SECRET_ENDINGS = ("password", "passwd", "pwd", "secret", "token", "cookie", "apikey")
 # The words of snake_case, kebab-case and camelCase, where "APIKey" is two.
 _WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")
 MASKED = "••••"
@@ -50,7 +48,7 @@ class Hidden:
     """What ``mask_secrets`` has hidden."""
 
     names: list[str] = field(default_factory=list)
-    has_group: bool = False  # an object or a list: nobody can tell how much it says
+    has_group: bool = False  # an object or a list, or text was written anew: nobody can tell how much is not shown
 
 
 def mask_secrets(value: Any, hidden: Hidden | None = None) -> Any:
@@ -60,7 +58,7 @@ def mask_secrets(value: Any, hidden: Hidden | None = None) -> Any:
     """
     hidden = Hidden() if hidden is None else hidden
     if isinstance(value, dict):
-        return {k: _mask(str(k), v, hidden) if _names_a_secret(str(k)) else mask_secrets(v, hidden) for k, v in value.items()}
+        return {k: _mask(str(k), v, hidden) if _names_a_secret(str(k), v) else mask_secrets(v, hidden) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
         return [mask_secrets(v, hidden) for v in value]
     if _looks_like_json(value):
@@ -69,7 +67,10 @@ def mask_secrets(value: Any, hidden: Hidden | None = None) -> Any:
         except (ValueError, RecursionError):
             return value
         masked = mask_secrets(parsed, hidden)
-        return value if masked == parsed else json.dumps(masked, ensure_ascii=False)
+        if masked == parsed:
+            return value
+        hidden.has_group = True  # written anew, it can say something else than the text that runs
+        return json.dumps(masked, ensure_ascii=False)
     return value
 
 
@@ -86,10 +87,13 @@ def _mask(name: str, value: Any, hidden: Hidden) -> str:
     return MASKED
 
 
-def _names_a_secret(name: str) -> bool:
+def _names_a_secret(name: str, value: Any) -> bool:
     words = [word.lower() for word in _WORD.findall(name)]
-    pairs = [first + second for first, second in zip(words, words[1:])]
-    return any(word in _SECRET_WORDS or word in _PLURALS for word in words + pairs)
+    words += [first + second for first, second in zip(words, words[1:])]
+    if isinstance(value, (int, float)):  # "max_tokens" is an amount
+        words = [word for word in words if not word.endswith("tokens")]
+    singular = [word.removesuffix("s") for word in words]
+    return any(word in _SECRET_WORDS or word.endswith(_SECRET_ENDINGS) for word in singular)
 
 
 # Drawn as nothing or as a space although they are letters or marks: what Unicode lets a program leave out.

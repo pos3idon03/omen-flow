@@ -244,6 +244,7 @@ async def _answer_what_waits(
     """
     try:
         waiting = await sender_answers.waiting_for(channel_id, sender_key)
+        asked_before = await sender_answers.ids_asked_before(message, channel_id, sender_key) if waiting else []
     except Exception as exc:
         # All stays open: the sender can answer again.
         logger.error("Question of the sender not checked: channel=%s error=%s", channel_id, type(exc).__name__)
@@ -254,7 +255,7 @@ async def _answer_what_waits(
     if not waiting:
         return None
 
-    chosen, answer = sender_answers.choose(message, waiting)
+    chosen, answer, by_code = sender_answers.choose(message, waiting, asked_before)
     if chosen is None:
         for one in waiting:
             if one.question:
@@ -268,7 +269,7 @@ async def _answer_what_waits(
         return {"status": "asked_which"}
 
     if chosen.question:
-        record = {**chosen.row, "code": chosen.code if len(waiting) > 1 else ""}
+        record = {**chosen.row, "code": chosen.code if len(waiting) > 1 else "", "by_code": by_code}
         return await _resume_interrupt(
             channel, channel_id, channel_type, sender_key, record, answer, sender_info, event_payload,
         )

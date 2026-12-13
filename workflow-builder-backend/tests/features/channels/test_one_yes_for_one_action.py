@@ -73,7 +73,7 @@ async def test_the_codes_differ_and_each_action_is_shown_in_full(talk, two):
 async def test_a_yes_with_a_code_approves_exactly_that_one(talk, run, two, name, left):  # noqa: F811
     assert await talk.says(f"Yes {two[name].lower()}!") == "resumed"
     assert run.ran == APPROVED and await waiting(run) == {left}
-    assert await talk.says("yes") == "resumed" and await waiting(run) == set()
+    assert await talk.says(f"yes {two[left]}") == "resumed" and await waiting(run) == set()
 
 
 @pytest.mark.parametrize("name,left", [("first", "second"), ("second", "first")])
@@ -114,7 +114,47 @@ async def test_a_question_that_ended_in_another_way_does_not_count(talk, run, cl
         state = await run.compiled.aget_state({"configurable": {"thread_id": thread}})
         if state.interrupts and state.interrupts[0].value["tool_args"]["to"] == "first":
             assert (await client.post(f"/threads/{thread}/terminate")).json()["terminated"]
+    await yes_is_asked_again(talk, run, "second")
+
+
+async def yes_is_asked_again(talk, run, name):  # noqa: F811
+    """The one that is left was shown with a code. A bare yes may be meant for the other one."""
+    before = len(talk.posts)
+    assert await talk.says("yes") == "refused" and run.ran == [] and await waiting(run) == {name}
+    assert len(talk.posts) == before + 1
+    text = shown(talk.posts[-1])
+    assert f'"to": "{name}"' in text and text.endswith(ONE)
     assert await talk.says("yes") == "resumed" and run.ran == APPROVED
+
+
+async def test_a_bare_yes_never_approves_what_was_shown_with_a_code(talk, run, fake_db):  # noqa: F811
+    """The first one was shown with "yes", and is answered in the app while the sender types it."""
+    await talk.starts(to="first")
+    await talk.starts(to="second")
+    row = next(r for r in fake_db.rows("pending_interrupts") if '"first"' in r["interrupt_prompt"])
+    await pending_interrupt_dal.resolve_for_thread(row["thread_id"])
+    state = await run.compiled.aget_state({"configurable": {"thread_id": row["thread_id"]}})
+    await pause_gate.end_questions(row["thread_id"])
+    assert state.interrupts
+    await yes_is_asked_again(talk, run, "second")
+
+
+async def test_a_code_is_shown_when_nobody_can_tell_what_else_waits(talk, run, monkeypatch):  # noqa: F811
+    async def down(*args):
+        raise ConnectionError("down")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pending_interrupt_dal, "list_open_for_sender", down)
+        text = await talk.starts(to="a")
+    assert await talk.says(f"yes {code_in(text)}") == "resumed" and run.ran == APPROVED
+
+
+@pytest.mark.parametrize("answer", ["{} yes", "{}: something", "no {}: reason", "yes {}", "no {}", "{}"])
+async def test_a_code_of_something_closed_answers_nothing_else(talk, run, two, answer):  # noqa: F811
+    await talk.says(f"yes {two['first']}")
+    run.ran.clear()
+    assert await talk.says(answer.format(two["first"])) == "asked_which"
+    assert run.ran == [] and await waiting(run) == {"second"} and '"to": "second"' in shown(talk.posts[-1])
 
 
 async def test_what_cannot_be_approved_there_says_how_to_reject_it(talk, run):  # noqa: F811
@@ -189,7 +229,16 @@ async def test_a_yes_is_not_taken_for_the_proposal_either(talk, run, proposal): 
     assert "Suggested workflow: Invoices" in suggestion and "Refunds" in suggestion and "Reply YES" not in suggestion
     assert code_in(action) != code_in(suggestion)
     assert await talk.says(f"yes {code_in(suggestion)}") == "routed" and started == ["wf-7"] and run.ran == []
-    assert await talk.says("yes") == "resumed" and run.ran == APPROVED
+    await yes_is_asked_again(talk, run, "first")
+
+
+async def test_a_code_of_a_proposal_that_is_closed_answers_nothing_else(talk, run, proposal):  # noqa: F811
+    await talk.starts(to="first")
+    proposal()
+    await talk.says("yes")
+    code = code_in(shown(talk.posts[-1]))
+    assert await talk.says(f"yes {code}") == "routed"
+    assert await talk.says(f"no {code}: not this one") == "asked_which" and run.ran == []
 
 
 async def test_every_step_of_a_proposal_can_be_answered_beside_a_question(talk, run, proposal):  # noqa: F811
@@ -244,6 +293,7 @@ async def test_a_question_that_takes_a_text_says_how_to_answer_it(talk, sender_q
     codes = [re.search(r'^Which color\?\n\nReply "([0-9A-F]+)" followed by your answer\.$', shown(p))[1] for p in talk.posts]
     mine = next(code for code in codes if other.replace("-", "").upper().startswith(code))
     assert await talk.says(f"{mine} light blue") == "resumed" and seen == [("t-1", "light blue")]
+    assert await talk.says(f"{mine} dark blue") == "asked_which" and len(seen) == 1, "that one is answered"
     assert await talk.says("yes 100") == "resumed" and seen[-1] == ("t-2", "yes 100"), "one is left: as it was typed"
 
 
@@ -256,6 +306,6 @@ def test_codes_are_as_short_as_they_can_be_and_never_shared():
 
 def test_a_code_that_fits_two_questions_is_unknown():
     both = [sender_answers.Waiting({"id": i}, {"interrupt_type": "input"}, "") for i in ("4f2a", "4f2b")]
-    assert sender_answers.choose("yes 4F2", both) == (None, "")
-    assert sender_answers.choose("yes 4F2A", both) == (both[0], "yes")
-    assert sender_answers.choose("rejected 4f2b: wrong address", both) == (both[1], "no: wrong address")
+    assert sender_answers.choose("yes 4F2", both) == (None, "", False)
+    assert sender_answers.choose("yes 4F2A", both) == (both[0], "yes", True)
+    assert sender_answers.choose("rejected 4f2b: wrong address", both) == (both[1], "no: wrong address", True)

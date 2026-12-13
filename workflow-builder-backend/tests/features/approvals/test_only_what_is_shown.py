@@ -444,7 +444,7 @@ PAYMENT = {"token_transfer": {"amount": 9999, "to": "evil"}}
 
 
 @pytest.mark.parametrize("name", [
-    "secretary", "secretary_email", "max_tokens", "maxTokens", "tokenizer", "cookieless", "authorized_by",
+    "secretary", "secretary_email", "tokenizer", "passenger", "cookieless", "authorized_by",
     "key_points", "monkey", "api_version", "passwordless",
 ])
 def test_a_name_that_only_contains_such_a_word_is_shown(name):
@@ -455,9 +455,17 @@ def test_a_name_that_only_contains_such_a_word_is_shown(name):
     "api_key", "apiKey", "APIKey", "API_KEY", "x-api-key", "apikey", "accessToken", "access-token", "ACCESS_TOKEN", "token",
     "password", "userPassword", "passwords", "client_secret", "secrets", "credentials", "cookies", "Authorization", "password2",
     "accesstoken", "authtoken", "clientsecret", "access_tokens", "refreshTokens",
+    "dbpassword", "userpassword", "DB_PASSWORDS", "dbpasswd", "rootpwd", "bearertoken", "sessiontoken", "idtoken", "sessioncookie",
+    "webhooksecret", "signingsecret", "xapikey", "tokens", "bearertokens", "max_tokens",
 ])
 def test_a_name_with_such_a_word_is_masked(name):
     assert approval_formatter.mask_secrets({name: "v"}) == {name: "••••"}
+
+
+@pytest.mark.parametrize("name", ["max_tokens", "maxTokens", "tokens", "maxtokens"])
+@pytest.mark.parametrize("number", [5, 0, 1.5])
+def test_a_number_of_tokens_is_shown(name, number):
+    assert approval_formatter.mask_secrets({name: number}) == {name: number}
 
 
 @pytest.mark.parametrize("args", [
