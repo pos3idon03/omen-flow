@@ -15,6 +15,16 @@ export default function TwoFactorSection() {
   // After 'closed' the focus goes to the button that takes the place of the form.
   const [passwordForm, setPasswordForm] = useState<'unused' | 'open' | 'closed'>('unused');
   const [showRecoveryCodes, setShowRecoveryCodes] = useState(false);
+  const codeId = useId();
+  const codeRef = useRef<HTMLInputElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const stepBefore = useRef(step);
+
+  // What had the focus goes away with its step. On the title of the next one, a screen reader says where the person is.
+  useEffect(() => {
+    if (stepBefore.current !== 'loading') titleRef.current?.focus();
+    stepBefore.current = step;
+  }, [step]);
 
   useEffect(() => {
     loadStatus();
@@ -55,6 +65,7 @@ export default function TwoFactorSection() {
       setTotpSecret('');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Verification failed');
+      codeRef.current?.focus();
     } finally {
       setLoading(false);
     }
@@ -76,7 +87,9 @@ export default function TwoFactorSection() {
       <div className="space-y-3">
         <div className="flex items-center gap-2">
           <span className="inline-block w-2 h-2 rounded-full bg-green-400" />
-          <span className="text-sm text-spotify-white">Two-factor authentication is enabled</span>
+          <h3 ref={titleRef} tabIndex={-1} className="rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green text-sm text-spotify-white">
+            Two-factor authentication is enabled
+          </h3>
         </div>
         <p className="text-xs text-spotify-lightgray">
           Authenticator app configured &middot; {recoveryCodesRemaining} recovery codes remaining
@@ -107,6 +120,9 @@ export default function TwoFactorSection() {
   if (step === 'show-qr') {
     return (
       <div className="space-y-4">
+        <h3 ref={titleRef} tabIndex={-1} className="rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green text-sm font-medium text-spotify-white">
+          Scan the QR code
+        </h3>
         <p className="text-sm text-spotify-silver">
           Scan the QR code with your authenticator app (e.g. Google Authenticator, Authy).
         </p>
@@ -156,14 +172,22 @@ export default function TwoFactorSection() {
   if (step === 'verify-code') {
     return (
       <form onSubmit={handleVerify} className="space-y-3">
+        <h3 ref={titleRef} tabIndex={-1} className="rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green text-sm font-medium text-spotify-white">
+          Confirm with a code
+        </h3>
         <p className="text-sm text-spotify-silver">
           Enter the 6-digit code from your authenticator app to confirm setup.
         </p>
         <div>
-          <label className="block text-xs text-spotify-silver mb-1">Verification Code</label>
+          <label htmlFor={codeId} className="block text-xs text-spotify-silver mb-1">Verification Code</label>
           <input
+            ref={codeRef}
+            id={codeId}
             type="text"
             inputMode="numeric"
+            autoComplete="one-time-code"
+            aria-invalid={!!error}
+            aria-describedby={error ? `${codeId}-error` : undefined}
             maxLength={6}
             value={code}
             onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
@@ -172,7 +196,7 @@ export default function TwoFactorSection() {
             required
           />
         </div>
-        {error && <p role="alert" className="text-xs text-spotify-red">{error}</p>}
+        {error && <p id={`${codeId}-error`} role="alert" className="text-xs text-spotify-red">{error}</p>}
         <div className="flex gap-2">
           <button
             type="submit"
