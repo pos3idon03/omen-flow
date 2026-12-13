@@ -10,10 +10,8 @@ from app.dtos.deep_agent_orchestrator_dto import (
     CreateDeepAgentConversationRequest,
     DeepAgentConversationListResponse,
     DeepAgentConversationResponse,
-    DeepAgentExecuteRequest,
     DeepAgentMessageResponse,
     DeepAgentPlanRequest,
-    DeepAgentResumeRequest,
     DeepAgentRunStatusResponse,
     DeepAgentTerminateResponse,
     ResumeDeepAgentRunRequest,
@@ -23,11 +21,7 @@ from app.dtos.deep_agent_orchestrator_dto import (
     UpdateDeepAgentConversationRequest,
 )
 from app.features.agents.agent_access_manager import ensure_may_use
-from app.features.agents.deep_agent_orchestrator import (
-    stream_execute,
-    stream_plan,
-    stream_resume_execute,
-)
+from app.features.agents.deep_agent_orchestrator import stream_plan
 from app.features.auth import ownership
 from app.features.auth.context import AuthContext
 from app.features.auth.dependencies import get_auth_context
@@ -42,8 +36,7 @@ router = APIRouter()
 
 
 async def _owner_of_plan_to_run(
-    request: DeepAgentExecuteRequest | DeepAgentResumeRequest | StartDeepAgentRunRequest | ResumeDeepAgentRunRequest,
-    ctx: AuthContext,
+    request: StartDeepAgentRunRequest | ResumeDeepAgentRunRequest, ctx: AuthContext,
 ) -> str:
     """Whom the plan is run for. The client sends the plan, so it may name any agent."""
     owner = await ownership.require_plan(request.conversation_id, ctx)
@@ -52,7 +45,7 @@ async def _owner_of_plan_to_run(
 
 
 # ---------------------------------------------------------------------------
-# Plan / Execute streaming
+# Plan streaming
 # ---------------------------------------------------------------------------
 
 
@@ -84,63 +77,6 @@ async def plan_stream(
         raise Refusal(exc)
     except Exception as exc:
         logger.error("Deep agent plan stream error: %s", type(exc).__name__)
-        raise HTTPException(status_code=500, detail=text_for_people(exc))
-
-
-@router.post("/execute/stream")
-async def execute_stream(
-    request: DeepAgentExecuteRequest,
-    ctx: AuthContext = Depends(get_auth_context),
-):
-    """SSE endpoint: execute an approved plan step-by-step."""
-    try:
-        owner = await _owner_of_plan_to_run(request, ctx)
-        stream = stream_execute(
-            plan=request.plan.model_dump(),
-            conversation_id=request.conversation_id,
-            user_id=owner,
-            original_intent=request.original_intent,
-            origin=request.origin,
-        )
-        return StreamingResponse(
-            stream,
-            media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
-        )
-    except ConversationRefusedError as exc:
-        raise Refusal(exc)
-    except Exception as exc:
-        logger.error("Deep agent execute stream error: %s", type(exc).__name__)
-        raise HTTPException(status_code=500, detail=text_for_people(exc))
-
-
-@router.post("/execute/resume/stream")
-async def resume_execute_stream(
-    request: DeepAgentResumeRequest,
-    ctx: AuthContext = Depends(get_auth_context),
-):
-    """SSE endpoint: resume plan execution after a step clarification."""
-    try:
-        owner = await _owner_of_plan_to_run(request, ctx)
-        stream = stream_resume_execute(
-            plan=request.plan.model_dump(),
-            conversation_id=request.conversation_id,
-            user_id=owner,
-            original_intent=request.original_intent,
-            resume_from_step=request.resume_from_step,
-            user_answer=request.user_answer,
-            prior_context=request.prior_context,
-            origin=request.origin,
-        )
-        return StreamingResponse(
-            stream,
-            media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
-        )
-    except ConversationRefusedError as exc:
-        raise Refusal(exc)
-    except Exception as exc:
-        logger.error("Deep agent resume stream error: %s", type(exc).__name__)
         raise HTTPException(status_code=500, detail=text_for_people(exc))
 
 

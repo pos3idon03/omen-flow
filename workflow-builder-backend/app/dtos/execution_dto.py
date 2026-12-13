@@ -77,25 +77,6 @@ class ExecuteWorkflowResponse(BaseModel):
     )
 
 
-class ResumeWorkflowRequest(AnswerRequest):
-    """Resume a workflow that was interrupted at a human-in-the-loop node."""
-
-    workflow_id: str = Field(
-        ...,
-        description="ID of the workflow to resume",
-        examples=["a1b2c3d4-e5f6-7890-abcd-ef1234567890"],
-    )
-    input: str = Field(
-        ...,
-        description="Human response to the interrupt prompt",
-        examples=["Yes, approve the refund"],
-    )
-    attachments: list[AttachmentPayload] = Field(
-        default_factory=list,
-        description="Processed attachment metadata from the upload endpoint",
-    )
-
-
 class PendingInterruptRecord(BaseModel):
     """Internal model representing a persisted pending interrupt."""
 

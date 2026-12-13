@@ -1038,9 +1038,9 @@ async def force_stop_run(thread_id: str) -> ForceStopResponse:
     logged when that could not be found out. A plan whose run nobody knows is
     logged but not called stopped.
     """
-    from app.features.workflow import stop, workflow_executor
+    from app.features.workflow import stop
 
-    outcome = await workflow_executor.stop_thread(thread_id)
+    outcome = await stop.stop_thread(thread_id)
     if outcome is not stop.Outcome.FAILED:
         await stop.record_stop(thread_id, dismiss=True)
     stopped = outcome not in (stop.Outcome.FAILED, stop.Outcome.UNKNOWN)

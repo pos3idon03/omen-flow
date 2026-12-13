@@ -8,10 +8,11 @@ The orchestrator works in three phases:
    summary and the full detailed output.  If an agent asks for clarification
    mid-execution, the plan pauses and a ``step_clarification`` event is emitted.
    If it needs a reviewer, the plan waits for the answer (see ``waiting_steps``).
-3. **Resumption** -- after the user answers, ``stream_resume_execute`` picks up
+3. **Resumption** -- after the user answers, ``resume_execute_to_stream`` picks up
    from the paused step and continues the remaining plan.
 
-Both phases stream SSE events so the chat frontend can render progress in real time.
+The worker runs a plan. Its events go to the Redis Stream of the run, which the chat
+frontend reads to render progress in real time.
 All traces are grouped under a single parent span in Phoenix for end-to-end visibility.
 """
 
@@ -20,7 +21,6 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-import uuid
 from contextlib import aclosing, contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -41,14 +41,13 @@ from app.features.settings.settings_manager import get_system_llm_config
 from app.features.workflow.llm_provider import init_chat_llm_from_db
 from app.features.workflow.prompt_builder import build_date_context
 from app.features.observability import activity_manager
-from app.utils.errors import ConversationRefusedError, QuestionNotReadError, RunStoppedError, code_of, text_for_people
+from app.utils.errors import RunStoppedError, code_of, text_for_people
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-# What the direct stream says about an error. The log has its own text, which can hold anything.
+# What the app is told of an error. Its own text can hold anything.
 STEP_FAILED_MESSAGE = "This step failed. Please try again."
-PLAN_FAILED_MESSAGE = "The plan could not be finished. Please try again."
 
 # Internal orchestration only: do not apply global PII guardrails.
 # Each downstream standalone agent applies its own per-agent pii_guard_config.
@@ -599,12 +598,7 @@ class _Went:
 
 @dataclass
 class _Execution:
-    """One run of a plan.
-
-    With ``on_worker`` it can outlive the request that started it: the user can
-    stop it, a step can wait for a reviewer, and the conversation shows how it
-    goes. Otherwise it is only streamed, and ends with its request.
-    """
+    """One run of a plan."""
 
     run_id: str
     plan: dict[str, Any]
@@ -614,7 +608,6 @@ class _Execution:
     origin: str | None
     start_from_step: int
     context: str  # what the next step is told of those before it
-    on_worker: bool = False
     step_response: str | None = None  # of the first step, when it has been done already
     completed: int = 0
     begun_id: str | None = None  # the mark of the job, when the run had begun before it
@@ -706,8 +699,7 @@ async def _run_step(run: _Execution, step: dict[str, Any]) -> AsyncIterator[dict
     )
     timed_out = False
     step_timeout = _get_step_timeout()
-    # A stream that ends with its request has no answer that could continue it.
-    waits = {"waits_for": run.waits_for(step)} if run.on_worker else {"can_wait": False}
+    waits_for = run.waits_for(step)
 
     with step_span_ctx:
         try:
@@ -719,7 +711,7 @@ async def _run_step(run: _Execution, step: dict[str, Any]) -> AsyncIterator[dict
                 timeout_seconds=step_timeout,
                 source_override="deep_agent_orchestrator",
                 workflow_name_override=run.workflow_name,
-                **waits,
+                waits_for=waits_for,
             )) as chunks:
                 async for chunk in chunks:
                     if not chunk.startswith("data: "):
@@ -743,8 +735,9 @@ async def _run_step(run: _Execution, step: dict[str, Any]) -> AsyncIterator[dict
                         question = event
                     elif event_type == "error":
                         went_wrong, may_wait = True, bool(event.get("may_wait"))
-                        said = event.get("message", "Agent error") if run.on_worker else STEP_FAILED_MESSAGE
-                        yield {"type": "step_error", "step": step_num, "content": said}
+                        yield {
+                            "type": "step_error", "step": step_num, "content": event.get("message", "Agent error"),
+                        }
                     elif event_type == "terminated":
                         timed_out = True
 
@@ -762,17 +755,16 @@ async def _run_step(run: _Execution, step: dict[str, Any]) -> AsyncIterator[dict
             went_wrong = True
             yield {"type": "step_error", "step": step_num, "content": STEP_FAILED_MESSAGE}
 
-    if run.on_worker:
-        if question:
-            run.went.failed = await waiting_steps.begin_waiting(waits["waits_for"], question)
-            run.went.waiting = not run.went.failed
-            return
-        if may_wait:
-            run.went.failed = waiting_steps.NOT_KNOWN
-            return
-        if timed_out or went_wrong:
-            # The plan goes on. The agent may have asked all the same, just before it was cut off.
-            await waiting_steps.close_questions(run.run_id, "plan_went_on", waiting_steps.WENT_ON)
+    if question:
+        run.went.failed = await waiting_steps.begin_waiting(waits_for, question)
+        run.went.waiting = not run.went.failed
+        return
+    if may_wait:
+        run.went.failed = waiting_steps.NOT_KNOWN
+        return
+    if timed_out or went_wrong:
+        # The plan goes on. The agent may have asked all the same, just before it was cut off.
+        await waiting_steps.close_questions(run.run_id, "plan_went_on", waiting_steps.WENT_ON)
 
     if timed_out:
         partial = "".join(step_text_parts) or "".join(thinking_parts) or ""
@@ -831,14 +823,14 @@ async def _report_step(
 
 
 async def _execute(run: _Execution) -> AsyncIterator[dict[str, Any]]:
-    """Execute an approved plan step by step, and tell the app. ``run.result`` is what a job returns.
+    """Execute an approved plan step by step, and tell the app. ``run.result`` is what its job returns.
 
     All agent calls trace under a single parent span in the
     ``main-agentic-input`` Phoenix project. Each step emits ``step_done`` with
     both a summary and the full ``raw_output``.
 
     If an agent asks the user something, the plan pauses with ``execution_paused``.
-    On the worker the events of a step are sent as it works, not told here: a stop cuts them off with it.
+    The events of a step are sent as it works, not told here: a stop cuts them off with it.
     """
     from app.features.agents import waiting_steps
     from app.features.workflow.run_event_stream import add_plan_run, mark_plan_begun, run_until_stopped, was_stopped
@@ -851,13 +843,12 @@ async def _execute(run: _Execution) -> AsyncIterator[dict[str, Any]]:
         return
 
     whom = (run.run_id, run.conversation_id, run.user_id, run.workflow_name)
-    if run.on_worker:
-        if await was_stopped(run.run_id):  # maybe long ago: the conversation may have a newer plan
-            run.result = dict(_STOPPED) if await _is_stop_told(run.run_id) else await _end_stopped(*whom)
-            return
-        await add_plan_run(run.thread_id, run.run_id)
-        await mark_plan_begun(run.thread_id, run.run_id)
-        await _update_conversation_status(run.conversation_id, run.user_id, "executing")
+    if await was_stopped(run.run_id):  # maybe long ago: the conversation may have a newer plan
+        run.result = dict(_STOPPED) if await _is_stop_told(run.run_id) else await _end_stopped(*whom)
+        return
+    await add_plan_run(run.thread_id, run.run_id)
+    await mark_plan_begun(run.thread_id, run.run_id)
+    await _update_conversation_status(run.conversation_id, run.user_id, "executing")
     await run.record("workflow_started", actor_name="deep_agent_executor", started_at=datetime.now(UTC))
 
     run.tracer = _get_tracer()
@@ -867,8 +858,6 @@ async def _execute(run: _Execution) -> AsyncIterator[dict[str, Any]]:
         logger.warning("Could not init LLM for step summarization: %s", type(exc).__name__)
 
     try:
-        if not run.on_worker:
-            await mark_plan_begun(run.thread_id, run.run_id)
         with project_scope(get_main_agentic_input_project_name()):
             exec_span_ctx = (
                 run.tracer.start_as_current_span(
@@ -880,7 +869,7 @@ async def _execute(run: _Execution) -> AsyncIterator[dict[str, Any]]:
                         "deep_agent.phase": "execution",
                         "deep_agent.total_steps": len(steps),
                         "deep_agent.start_from_step": run.start_from_step,
-                        **({"deep_agent.run_id": run.run_id} if run.on_worker else {}),
+                        "deep_agent.run_id": run.run_id,
                     },
                 )
                 if run.tracer
@@ -895,16 +884,11 @@ async def _execute(run: _Execution) -> AsyncIterator[dict[str, Any]]:
                         continue
 
                     run.went = _Went()
-                    if run.on_worker:
-                        try:
-                            await run_until_stopped(run.run_id, _run_step_to_stream(run, step))
-                        except RunStoppedError:
-                            run.result = await _end_stopped(*whom)
-                            return
-                    else:
-                        async with aclosing(_run_step(run, step)) as events:
-                            async for event in events:
-                                yield event
+                    try:
+                        await run_until_stopped(run.run_id, _run_step_to_stream(run, step))
+                    except RunStoppedError:
+                        run.result = await _end_stopped(*whom)
+                        return
 
                     went = run.went
                     if went.failed:
@@ -923,14 +907,12 @@ async def _execute(run: _Execution) -> AsyncIterator[dict[str, Any]]:
                         f"\nResult from step {step_num} ({agent_name}): "
                         f"{went.raw_result[:4000]}\n"
                     )
-                    if run.on_worker:
-                        await _persist_step_result(run.conversation_id, step_num, agent_name, went)
+                    await _persist_step_result(run.conversation_id, step_num, agent_name, went)
                     if went.summary:
                         run.completed += 1
 
                     if went.clarification:
-                        if run.on_worker:
-                            await waiting_steps.close_questions(run.run_id)  # the answer starts a run of its own
+                        await waiting_steps.close_questions(run.run_id)  # the answer starts a run of its own
                         # Another run that paused here may have been stopped: the answer is not for that one.
                         await waiting_steps.begin_pause(
                             run.run_id, run.plan, run.conversation_id, run.user_id, run.origin, step_num,
@@ -941,7 +923,7 @@ async def _execute(run: _Execution) -> AsyncIterator[dict[str, Any]]:
                             "remaining_steps": [s for s in steps if s.get("step_number", 0) > step_num],
                             "accumulated_context": run.context,
                         }
-                        if run.on_worker and await was_stopped(run.run_id):  # nobody reads the flag after this
+                        if await was_stopped(run.run_id):  # nobody reads the flag after this
                             run.result = await _end_stopped(*whom)
                             return
                         await run.record_end("workflow_interrupted")
@@ -950,14 +932,9 @@ async def _execute(run: _Execution) -> AsyncIterator[dict[str, Any]]:
 
     except Exception as exc:
         logger.error("Deep agent plan failed: %s", type(exc).__name__)
-        if run.on_worker:
-            reason = text_for_people(exc)
-            await _record_failed_execution(*whom, reason)
-            run.result = {"status": "error", "detail": reason}
-        else:
-            yield {"type": "error", "content": PLAN_FAILED_MESSAGE}
-            await run.record_end("workflow_error")
-            yield {"type": "done", "summary": ""}
+        reason = text_for_people(exc)
+        await _record_failed_execution(*whom, reason)
+        run.result = {"status": "error", "detail": reason}
         return
 
     total_steps = len(steps)
@@ -967,13 +944,8 @@ async def _execute(run: _Execution) -> AsyncIterator[dict[str, Any]]:
         else f"Completed {run.completed} of {total_steps} steps."
     )
     counts = {"step_count": total_steps, "completed_count": run.completed}
-    done = {"type": "done", "summary": completion_note, **counts}
-    if not run.on_worker:
-        await run.record_end("workflow_completed")
-        yield done
-        return
     await waiting_steps.close_questions(run.run_id)
-    yield done
+    yield {"type": "done", "summary": completion_note, **counts}
     await _persist_message(
         run.conversation_id, "assistant", completion_note, "execution_done", {**counts, "run_id": run.run_id},
     )
@@ -982,94 +954,8 @@ async def _execute(run: _Execution) -> AsyncIterator[dict[str, Any]]:
     run.result = {"status": "completed", "summary": completion_note}
 
 
-async def stream_execute(
-    plan: dict[str, Any],
-    conversation_id: str,
-    user_id: str,
-    original_intent: str = "",
-    start_from_step: int = 1,
-    prior_context: str = "",
-    origin: str | None = None,
-) -> AsyncIterator[str]:
-    """Execute an approved plan and stream its progress as SSE (see ``_execute``).
-
-    After ``step_clarification`` the stream stops. The frontend should call
-    ``stream_resume_execute`` with the user's answer to continue.
-
-    Parameters
-    ----------
-    start_from_step : int
-        1-based step number to start (or resume) from.
-    prior_context : str
-        Accumulated context from previous steps when resuming.
-    origin : str | None
-        Caller context for observability naming.
-    """
-    run = _Execution(
-        run_id=uuid.uuid4().hex,  # nobody is told it, so nobody can stop it
-        plan=plan,
-        conversation_id=conversation_id,
-        user_id=user_id,
-        original_intent=original_intent,
-        origin=origin,
-        start_from_step=start_from_step,
-        context=_first_context(prior_context, original_intent),
-    )
-    async with aclosing(_execute(run)) as events:
-        async for event in events:
-            yield _sse_event(event)
-
-
 def _first_context(prior_context: str, original_intent: str) -> str:
     return prior_context or (f"Original request: {original_intent}\n" if original_intent else "")
-
-
-async def stream_resume_execute(
-    plan: dict[str, Any],
-    conversation_id: str,
-    user_id: str,
-    original_intent: str,
-    resume_from_step: int,
-    user_answer: str,
-    prior_context: str = "",
-    origin: str | None = None,
-) -> AsyncIterator[str]:
-    """Resume execution after a step asked for clarification.
-
-    Re-runs the paused step with the user's answer appended to the
-    accumulated context, then continues with remaining steps. An answer to a
-    plan that the user stopped is refused.
-    """
-    from app.features.agents import waiting_steps
-
-    try:
-        await waiting_steps.take_pause(uuid.uuid4().hex, plan, conversation_id, resume_from_step)
-    except ConversationRefusedError as exc:
-        refused, code = exc.message, code_of(exc)
-    except Exception as exc:
-        logger.error("Question of a plan not checked: conversation=%s error=%s", conversation_id, type(exc).__name__)
-        refused, code = QuestionNotReadError().message, {}
-    else:
-        refused = ""
-    if refused:
-        yield _sse_event({"type": "error", "content": refused, **code})
-        yield _sse_event({"type": "done", "summary": ""})
-        return
-
-    enriched_context = prior_context
-    if user_answer:
-        enriched_context += f"\nUser provided additional information: {user_answer}\n"
-
-    async for event_str in stream_execute(
-        plan=plan,
-        conversation_id=conversation_id,
-        user_id=user_id,
-        original_intent=original_intent,
-        start_from_step=resume_from_step,
-        prior_context=enriched_context,
-        origin=origin,
-    ):
-        yield event_str
 
 
 # ---------------------------------------------------------------------------
@@ -1259,7 +1145,6 @@ async def execute_plan_to_stream(
         origin=origin,
         start_from_step=start_from_step,
         context=_first_context(prior_context, original_intent),
-        on_worker=True,
         step_response=step_response,
         completed=completed_before,
         begun_id=begun_id,

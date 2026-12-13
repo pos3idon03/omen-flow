@@ -1,18 +1,15 @@
-"""Chat endpoints: auto-route messages to workflows, list available workflows, and chat history CRUD."""
+"""Chat endpoints: find the workflow for a message, list available workflows, and chat history CRUD."""
 
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import StreamingResponse
 
-from app.features.auth import ownership
 from app.features.auth.context import AuthContext
 from app.features.auth.dependencies import get_auth_context
 from app.dal import job_position_dal, workflow_dal
 from app.dtos.chat_dto import (
     ChatRouteMatchRequest,
     ChatRouteMatchResponse,
-    ChatRouteRequest,
     ChatWorkflowSummary,
     GenerateTitleRequest,
     GenerateTitleResponse,
@@ -29,14 +26,10 @@ from app.dtos.chat_history_dto import (
     UpdateConversationRequest,
     UpdateMessageRequest,
 )
-from app.dtos.execution_dto import ExecuteWorkflowResponse, ResumeWorkflowRequest
 from app.features.workflow import chat_router
 from app.features.workflow import chat_history
 from app.features.workflow import chat_title_generator
-from app.features.workflow.workflow_executor import new_thread_id
-from app.features.workflow.pause_gate import AppAnswer
 from app.features.workflow.workflows_liaison_internal.types import RoutingContextInput
-from app.routes.owned import own_thread
 from app.routes.refusal import Refusal
 from app.utils.errors import WorkflowBuilderError
 from app.utils.logger import get_logger
@@ -147,96 +140,6 @@ async def match_chat_workflow(
             matched_workflow=WorkflowMatch(**matched) if matched else None,
             alternatives=[WorkflowMatch(**a) for a in result.get("alternatives", [])],
             available_workflows=[WorkflowMatch(**w) for w in result.get("available_workflows", [])],
-        )
-    except WorkflowBuilderError as e:
-        raise Refusal(e)
-
-
-@router.post("/route", response_model=ExecuteWorkflowResponse)
-async def route_chat_message(
-    body: ChatRouteRequest,
-    ctx: AuthContext = Depends(get_auth_context),
-):
-    """Auto-route a message to the best workflow and execute it."""
-    try:
-        attachments = [a.model_dump() for a in body.attachments] if body.attachments else None
-        summaries = body.attachment_summaries
-        conv_history = [h.model_dump() for h in body.conversation_history] if body.conversation_history else None
-        thread_id = body.thread_id or new_thread_id()
-        await ownership.claim(thread_id, ctx)
-        result = await chat_router.route_and_execute(
-            message=body.message,
-            llm_config_id=body.llm_config_id,
-            thread_id=thread_id,
-            attachments=attachments,
-            allowed_execute_workflow_ids=ctx.runnable_workflow_ids(),
-            requester_user_id=ctx.user_id,
-            app=AppAnswer(body.interrupt_id, ctx.can_manage_roles()),
-            attachment_summaries=summaries,
-            conversation_history=conv_history,
-        )
-        return ExecuteWorkflowResponse(**result)
-    except WorkflowBuilderError as e:
-        raise Refusal(e)
-
-
-@router.post("/route/stream")
-async def route_chat_message_stream(
-    body: ChatRouteRequest,
-    ctx: AuthContext = Depends(get_auth_context),
-):
-    """Auto-route a message and stream the workflow execution via SSE."""
-    try:
-        attachments = [a.model_dump() for a in body.attachments] if body.attachments else None
-        conv_history = [h.model_dump() for h in body.conversation_history] if body.conversation_history else None
-        thread_id = body.thread_id or new_thread_id()
-        await ownership.claim(thread_id, ctx)
-        stream = chat_router.route_and_execute_stream(
-            message=body.message,
-            llm_config_id=body.llm_config_id,
-            thread_id=thread_id,
-            attachments=attachments,
-            allowed_execute_workflow_ids=ctx.runnable_workflow_ids(),
-            requester_user_id=ctx.user_id,
-            app=AppAnswer(body.interrupt_id, ctx.can_manage_roles()),
-            attachment_summaries=body.attachment_summaries,
-            conversation_history=conv_history,
-        )
-        return StreamingResponse(
-            stream,
-            media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
-        )
-    except WorkflowBuilderError as e:
-        raise Refusal(e)
-
-
-@router.post("/threads/{thread_id}/resume/stream", dependencies=[Depends(own_thread)])
-async def resume_chat_stream(
-    thread_id: str,
-    body: ResumeWorkflowRequest,
-    ctx: AuthContext = Depends(get_auth_context),
-):
-    """Resume an interrupted workflow from the chat UI with SSE streaming."""
-    try:
-        if not ctx.can_run_workflow(body.workflow_id):
-            raise HTTPException(
-                status_code=403,
-                detail="Not allowed to interact with this workflow",
-            )
-        attachments = [a.model_dump() for a in body.attachments] if body.attachments else None
-        stream = chat_router.resume_and_stream(
-            workflow_id=body.workflow_id,
-            thread_id=thread_id,
-            human_input=body.input,
-            attachments=attachments,
-            requester_user_id=ctx.user_id,
-            app=AppAnswer(body.interrupt_id, ctx.can_manage_roles()),
-        )
-        return StreamingResponse(
-            stream,
-            media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
         )
     except WorkflowBuilderError as e:
         raise Refusal(e)

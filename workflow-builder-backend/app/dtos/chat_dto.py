@@ -1,11 +1,8 @@
 """Request/Response DTOs for the chat routing endpoints."""
 
-from typing import Any, Optional
+from typing import Optional
 
 from pydantic import BaseModel, Field
-
-from app.dtos.answer_dto import AnswerRequest
-from app.dtos.attachment_dto import AttachmentPayload
 
 
 class ConversationHistoryEntry(BaseModel):
@@ -20,39 +17,6 @@ class ConversationHistoryEntry(BaseModel):
         ...,
         description="Plain-text or markdown message body",
         examples=["What is our refund policy?"],
-    )
-
-
-class ChatRouteRequest(AnswerRequest):
-    """Request body for POST /chat/route — auto-route a message to the best workflow."""
-
-    message: str = Field(
-        ...,
-        description="User chat message",
-        examples=["I need help with my order"],
-    )
-    llm_config_id: Optional[str] = Field(
-        None,
-        description="LLM config to use for routing decisions",
-        examples=["cfg_gpt4o"],
-    )
-    thread_id: Optional[str] = Field(
-        None,
-        description="Thread ID for conversation continuity; auto-generated if omitted",
-        examples=["thr_abc123"],
-    )
-    attachments: list[AttachmentPayload] = Field(
-        default_factory=list,
-        description="Processed attachment metadata from the upload endpoint",
-    )
-    attachment_summaries: Optional[str] = Field(
-        None,
-        description="User description of attachment content (required when attachments are present)",
-        examples=["A PDF invoice from January 2025"],
-    )
-    conversation_history: list[ConversationHistoryEntry] = Field(
-        default_factory=list,
-        description="Previous messages for multi-turn context; each entry has role + content",
     )
 
 

@@ -38,10 +38,7 @@ from app.features.workflow.run_event_stream import (
 )
 from app.features.workflow.workflow_executor import (
     _hold,
-    _iter_with_heartbeat,
-    _KEEPALIVE_SENTINEL,
     _is_expected_interrupt_error,
-    _refusals_as_events,
     _typed_turn,
     _until_stopped,
     _with_note,
@@ -77,17 +74,59 @@ def _sse_event(data: dict[str, Any]) -> str:
     return f"data: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
+async def _refusals_as_events(events: AsyncIterator[str]) -> AsyncIterator[str]:
+    """A stream has no status code to refuse with, so the reason is its last event."""
+    try:
+        async with aclosing(events):
+            async for event in events:
+                yield event
+    except (ConversationRefusedError, ApprovalOutOfDateError) as exc:
+        yield _sse_event({"type": "error", "message": exc.message, **code_of(exc)})
+
+
+_KEEPALIVE_SENTINEL = object()
+_HEARTBEAT_INTERVAL_S = 15
+
+
+async def _iter_with_heartbeat(
+    aiterable: Any, interval: float = _HEARTBEAT_INTERVAL_S,
+) -> AsyncIterator[Any]:
+    """Wrap an async iterable, yielding ``_KEEPALIVE_SENTINEL`` during idle gaps.
+
+    Prevents SSE connections from timing out when a graph node (e.g. deep-agent
+    ``ainvoke``) blocks for minutes without producing ``astream`` updates.
+    """
+    aiter = aiterable.__aiter__()
+    fut: asyncio.Future | None = None
+    try:
+        while True:
+            fut = asyncio.ensure_future(aiter.__anext__())
+            while True:
+                done, _ = await asyncio.wait({fut}, timeout=interval)
+                if done:
+                    try:
+                        event = fut.result()
+                    except StopAsyncIteration:
+                        return
+                    yield event
+                    break
+                yield _KEEPALIVE_SENTINEL
+    finally:
+        # Without this the graph would go on with its step after the reader left.
+        if fut and not fut.done():
+            fut.cancel()
+            await asyncio.wait({fut})
+        await aiter.aclose()
+
+
 # ---------------------------------------------------------------------------
 # Graph compilation helpers
 # ---------------------------------------------------------------------------
 
 
-async def _compile_agent_graph(agent_callable: Any, can_wait: bool = True) -> Any:
-    """Build and compile the agent graph with its checkpointer.
-
-    Without ``can_wait`` it has none: nothing could go on after an answer, so guarded tools are refused.
-    """
-    checkpointer = await get_async_postgres_saver() if can_wait else None
+async def _compile_agent_graph(agent_callable: Any) -> Any:
+    """Build and compile the agent graph with its checkpointer."""
+    checkpointer = await get_async_postgres_saver()
 
     graph = StateGraph(WorkflowState)
     graph.add_node("agent", agent_callable)
@@ -95,7 +134,7 @@ async def _compile_agent_graph(agent_callable: Any, can_wait: bool = True) -> An
     graph.add_edge("agent", END)
 
     compiled = graph.compile(checkpointer=checkpointer)
-    if can_wait and not checkpointer:
+    if not checkpointer:
         logger.warning(
             "Agent graph compiled without checkpointer. Guarded tools are refused "
             "until CHECKPOINT_DB_URI is set, because the agent cannot wait for a reviewer."
@@ -529,7 +568,6 @@ async def run_standalone_agent_stream(
     source_override: str | None = None,
     workflow_name_override: str | None = None,
     waits_for: dict[str, Any] | None = None,
-    can_wait: bool = True,
     app: pause_gate.AppAnswer = pause_gate.AppAnswer(),
 ) -> AsyncIterator[str]:
     """Run a standalone agent with persistent chat and stream the response via SSE.
@@ -551,7 +589,6 @@ async def run_standalone_agent_stream(
     default ``agent_testing``.
 
     ``waits_for`` is the plan step this run belongs to (see ``waiting_steps``).
-    Without ``can_wait`` no reviewer can be asked, and guarded tools are refused.
     ``app`` says which question the message answers (see ``pause_gate.app_answer``).
     """
     agent_row = await agent_dal.get_agent(agent_id)
@@ -566,7 +603,7 @@ async def run_standalone_agent_stream(
             async with aclosing(_run_agent_stream(
                 agent_row, agent_id, message, thread_id, attachments, requester_user_id,
                 project_name_override, timeout_seconds, source_override, workflow_name_override,
-                waits_for, can_wait, app,
+                waits_for, app,
             )) as run:
                 async for event in run:
                     yield event
@@ -588,7 +625,6 @@ async def _run_agent_stream(
     source_override: str | None,
     workflow_name_override: str | None,
     waits_for: dict[str, Any] | None,
-    can_wait: bool,
     app: pause_gate.AppAnswer,
 ) -> AsyncIterator[str]:
     from app.features.channels.file_processor import needs_processing, process_raw_attachment
@@ -627,7 +663,7 @@ async def _run_agent_stream(
         logger.error("Failed to build standalone agent callable: %s", type(exc).__name__)
         raise WorkflowBuilderError(f"The agent could not be started. {text_for_people(exc)}", status_code=400)
 
-    compiled = await _compile_agent_graph(agent_callable, can_wait=can_wait)
+    compiled = await _compile_agent_graph(agent_callable)
     has_checkpointer = getattr(compiled, "checkpointer", None) is not None
 
     project_name = project_name_override or get_agent_testing_project_name(agent_name, agent_id)

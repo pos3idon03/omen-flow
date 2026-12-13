@@ -33,7 +33,6 @@ from app.features.workflow.agent_text import (
 from app.features.workflow.human_message import build_human_message
 from app.features.workflow.memory_retriever import retrieve_relevant_memories
 from app.features.workflow.run_event_stream import (
-    KEEPALIVE_EVENT_TYPE,
     is_cancellation_requested,
     queued_on,
     was_stopped,
@@ -133,7 +132,6 @@ async def _dispatch_memory_extraction(
     except Exception as exc:
         logger.warning("Memory extraction dispatch failed (non-fatal): %s", type(exc).__name__)
 
-_active_run_tasks: dict[str, asyncio.Task] = {}
 _compiled_cache: dict[str, tuple[Any, dict[str, Any], str]] = {}
 
 
@@ -286,9 +284,7 @@ class _Run:
     steps: int = 0
     files: list[dict[str, Any]] = field(default_factory=list)
     trace_id: str | None = None
-    tried_again: bool = False  # after an error
     ending: bool = False  # it is known whether it asks: what goes wrong from here on is no error of the run
-    done: bool = False  # with all that follows the response
     interrupt: dict[str, Any] | None = None  # the question that it ended with
     question: dict[str, Any] | None = None  # the same as an event has it, with what its approval adds
 
@@ -429,16 +425,6 @@ async def _typed_turn(thread_id: str, run_id: str | None = None) -> AsyncIterato
             raise
 
 
-async def _refusals_as_events(events: AsyncIterator[str]) -> AsyncIterator[str]:
-    """A stream has no status code to refuse with, so the reason is its last event."""
-    try:
-        async with aclosing(events):
-            async for event in events:
-                yield event
-    except (ConversationRefusedError, ApprovalOutOfDateError) as exc:
-        yield _sse_event({"type": "error", "message": exc.message, **code_of(exc)})
-
-
 def _with_note(response: str, note: str) -> str:
     return "\n\n".join(text for text in (response, note) if text)
 
@@ -503,66 +489,12 @@ def _result_for_channel(run: _Run, agent_response: str) -> dict[str, Any]:
     return _result(run, agent_response=agent_response) | name
 
 
-async def execute_workflow_stream(
-    workflow_id: str,
-    message: str,
-    thread_id: str | None = None,
-    attachments: list[dict[str, Any]] | None = None,
-    requester_user_id: str | None = None,
-    app: pause_gate.AppAnswer = pause_gate.AppAnswer(),
-) -> AsyncIterator[str]:
-    """Execute a workflow with SSE streaming. The message counts as in ``execute_workflow``."""
-    thread_id = thread_id or new_thread_id()
-
-    async def begin() -> _Run:
-        files = await _ensure_attachments_processed(attachments, workflow_id)
-        run = await _load(workflow_id, thread_id, message, files, requester_user_id)
-        await _take_message(run, app)
-        return run
-
-    async with aclosing(_stream_turn(thread_id, begin)) as events:
-        async for event in events:
-            yield event
-
-
-async def _stream_turn(thread_id: str, begin: Callable[[], Awaitable[_Run]]) -> AsyncIterator[str]:
-    """One message from a person whose run, which ``begin`` makes, is sent as SSE."""
-
-    async def events() -> AsyncIterator[str]:
-        async with _typed_turn(thread_id):
-            run = await begin()
-            await _keep_documents(run.attachments, thread_id)
-            async with aclosing(_stream_graph(run)) as sent:
-                async for event in sent:
-                    yield event
-
-    async with aclosing(_refusals_as_events(events())) as stream:
-        async for event in stream:
-            yield event
-
-
-async def stop_thread(thread_id: str) -> Any:
-    """``stop.stop_thread``, also ending the run at once when it streams from this process. Returns the ``Outcome``."""
-    from app.features.workflow import stop
-
-    outcome = await stop.stop_thread(thread_id)  # first, so a run that is cancelled ends its question
-    task = _active_run_tasks.pop(thread_id, None)
-    if task and not task.done():
-        task.cancel()
-        try:
-            await task
-        except asyncio.CancelledError:
-            pass
-        if outcome is not stop.Outcome.FAILED:
-            await stop.record_stop(thread_id)
-            outcome = stop.Outcome.ENDED
-    logger.info("Thread stopped: thread_id=%s outcome=%s", thread_id, outcome.name)
-    return outcome
-
-
 async def terminate_workflow(thread_id: str) -> dict[str, Any]:
     """Stop the run on the given thread, at work or waiting for an answer, which then counts no more."""
-    outcome = await stop_thread(thread_id)
+    from app.features.workflow import stop
+
+    outcome = await stop.stop_thread(thread_id)
+    logger.info("Thread stopped: thread_id=%s outcome=%s", thread_id, outcome.name)
     return {
         "terminated": outcome.stopped, "thread_id": thread_id, "message": outcome.message, "outcome": outcome.code,
     }
@@ -937,18 +869,16 @@ async def resume_workflow(
     attachments: list[dict[str, Any]] | None = None,
     requester_user_id: str | None = None,
     *,
-    channel_question: dict[str, Any] | None = None,
-    app: pause_gate.AppAnswer = pause_gate.AppAnswer(),
+    channel_question: dict[str, Any],
 ) -> dict[str, Any]:
-    """Answer the question a workflow waits with. ``NoQuestionError`` when it asked nothing.
+    """Answer in a channel the question a workflow waits with. ``NoQuestionError`` when it asked nothing.
 
-    ``app`` says which question was shown (see ``pause_gate.app_answer``).
     ``channel_question`` is the record of the question that the sender answers in a channel (see
     ``interrupt_notify.answer_to``). ``agent_response`` is as in ``execute_from_trigger``.
     """
     async with _typed_turn(thread_id):
         return await _resume_workflow(
-            workflow_id, thread_id, human_input, attachments, requester_user_id, channel_question, app,
+            workflow_id, thread_id, human_input, attachments, requester_user_id, channel_question,
         )
 
 
@@ -958,20 +888,16 @@ async def _resume_workflow(
     human_input: str,
     attachments: list[dict[str, Any]] | None,
     requester_user_id: str | None,
-    channel_question: dict[str, Any] | None,
-    app: pause_gate.AppAnswer,
+    channel_question: dict[str, Any],
 ) -> dict[str, Any]:
     from app.features.workflow.interrupt_notify import answer_to
 
     run = await _load(workflow_id, thread_id, human_input, attachments, requester_user_id, source="chat")
-    if channel_question:
-        answer = await pause_gate.typed_resume(
-            run.compiled, run.config, _build_resume_value(human_input, attachments),
-            answer_to(channel_question, human_input),
-        )
-        run.query, run.note = answer.query, answer.note
-    else:
-        await _take_answer(run, app)
+    answer = await pause_gate.typed_resume(
+        run.compiled, run.config, _build_resume_value(human_input, attachments),
+        answer_to(channel_question, human_input),
+    )
+    run.query, run.note = answer.query, answer.note
     await run.record("workflow_resumed")
     await _run_to_end(run, _DIRECT)
     return _result_for_channel(
@@ -979,65 +905,9 @@ async def _resume_workflow(
     )
 
 
-async def resume_workflow_stream(
-    workflow_id: str,
-    thread_id: str,
-    human_input: str,
-    attachments: list[dict[str, Any]] | None = None,
-    requester_user_id: str | None = None,
-    app: pause_gate.AppAnswer = pause_gate.AppAnswer(),
-) -> AsyncIterator[str]:
-    """``resume_workflow`` with SSE streaming."""
-
-    async def begin() -> _Run:
-        run = await _load(workflow_id, thread_id, human_input, attachments, requester_user_id)
-        await _take_answer(run, app)
-        await run.record("workflow_resumed", source="chat")
-        return run
-
-    async with aclosing(_stream_turn(thread_id, begin)) as events:
-        async for event in events:
-            yield event
-
-
 # ---------------------------------------------------------------------------
 # Internal graph helpers
 # ---------------------------------------------------------------------------
-
-
-_KEEPALIVE_SENTINEL = object()
-_HEARTBEAT_INTERVAL_S = 15
-
-
-async def _iter_with_heartbeat(
-    aiterable: Any, interval: float = _HEARTBEAT_INTERVAL_S,
-) -> AsyncIterator[Any]:
-    """Wrap an async iterable, yielding ``_KEEPALIVE_SENTINEL`` during idle gaps.
-
-    Prevents SSE connections from timing out when a graph node (e.g. deep-agent
-    ``ainvoke``) blocks for minutes without producing ``astream`` updates.
-    """
-    aiter = aiterable.__aiter__()
-    fut: asyncio.Future | None = None
-    try:
-        while True:
-            fut = asyncio.ensure_future(aiter.__anext__())
-            while True:
-                done, _ = await asyncio.wait({fut}, timeout=interval)
-                if done:
-                    try:
-                        event = fut.result()
-                    except StopAsyncIteration:
-                        return
-                    yield event
-                    break
-                yield _KEEPALIVE_SENTINEL
-    finally:
-        # Without this the graph would go on with its step after the reader left.
-        if fut and not fut.done():
-            fut.cancel()
-            await asyncio.wait({fut})
-        await aiter.aclose()
 
 
 async def _read_aloud(run: _Run, node: str, data: Any) -> list[dict[str, Any]]:
@@ -1062,15 +932,6 @@ async def _read_aloud(run: _Run, node: str, data: Any) -> list[dict[str, Any]]:
     run.outputs.append(output)
     await run.record("stream_chunk", started_at=None, node_name=node, node_type="stream")
     return [*events, _chunk(output)]
-
-
-async def _read_briefly(run: _Run, node: str, data: Any) -> list[dict[str, Any]]:
-    """Only what a step said, if also as a thought. Its files are not told."""
-    said = _last_said(data.get("messages") or []) if isinstance(data, dict) else None
-    text = _text_of(said) if said else ""
-    output = {"node": node, **({"response": text} if text else {})}
-    run.outputs.append(output)
-    return [_chunk(output)]
 
 
 async def _read_quietly(run: _Run, node: str, data: Any) -> list[dict[str, Any]]:
@@ -1108,21 +969,14 @@ class _Way:
     """In what the ways to run a graph differ. All else is the same for each of them."""
 
     read: _Read  # makes the events of a step from what it returned
-    read_again: _Read | None = None  # the same after an error, with which the run goes on once. None: it does not
-    keepalive: bool = False  # an event for each time in which nothing happens
+    tries_again: bool = False  # goes on once after an error in a step
     evaluates: bool = True
     shows_files: bool = False  # the approval has the files that came with the message
-    ends_apart: bool = False  # an error at the end is no error of a step: it is raised as it is
-    drops_cut_off_retry: bool = False  # what came after an error is left out when that came to the step limit
     marks_end: bool = False  # the end is recorded in one go with the question, and on the run of the job too
 
 
-_SSE = _Way(read=_read_aloud, read_again=_read_briefly, keepalive=True)
 _QUEUE = _Way(read=_read_aloud)
-_DIRECT = _Way(
-    read=_read_quietly, read_again=_read_quietly, evaluates=False, shows_files=True, ends_apart=True,
-    drops_cut_off_retry=True,
-)
+_DIRECT = _Way(read=_read_quietly, tries_again=True, evaluates=False, shows_files=True)
 _DIRECT_MARKED = replace(_DIRECT, marks_end=True)
 
 
@@ -1146,21 +1000,12 @@ async def _events(run: _Run, way: _Way) -> AsyncIterator[dict[str, Any]]:
     """
     from app.features.workflow import stop
 
-    async def attempt(query: Any, read: _Read) -> AsyncIterator[dict[str, Any]]:
-        async with aclosing(_steps(run, way, query, read)) as events:
-            async for event in events:
-                yield event
-        if not way.ends_apart:
-            async with aclosing(_end(run, way)) as events:
-                async for event in events:
-                    yield event
-
     thread_lock.current(run.thread_id)  # without a hold nothing may begin: this is no error of a step
     if run.note:
         yield {"type": "chunk", "node": "__system__", "content": run.note}
     error: Exception | None = None
     try:
-        async with aclosing(attempt(run.query, way.read)) as events:
+        async with aclosing(_steps(run, way, run.query)) as events:
             async for event in events:
                 yield event
     except UnknownInterruptError:
@@ -1168,7 +1013,7 @@ async def _events(run: _Run, way: _Way) -> AsyncIterator[dict[str, Any]]:
     except (ApprovalOutOfDateError, ConversationRefusedError, RunStoppedError):
         raise
     except Exception as exc:
-        if not way.read_again:
+        if not way.tries_again:
             raise
         note, may_repeat = await stop.end_failed_step(run.thread_id)
         if not may_repeat or not reviewer_questions.has_checkpointer(run.compiled):
@@ -1179,10 +1024,9 @@ async def _events(run: _Run, way: _Way) -> AsyncIterator[dict[str, Any]]:
         logger.warning(
             "Run failed, going on from its last checkpoint: thread=%s error=%s", run.thread_id, type(error).__name__,
         )
-        run.tried_again = True
         outputs, steps = len(run.outputs), run.steps
         try:
-            async with aclosing(attempt(None, way.read_again)) as events:
+            async with aclosing(_steps(run, way, None)) as events:
                 async for event in events:
                     yield event
         except RunStoppedError:
@@ -1193,30 +1037,26 @@ async def _events(run: _Run, way: _Way) -> AsyncIterator[dict[str, Any]]:
                 run.thread_id, type(exc).__name__, type(error).__name__,
             )
             raise _FailedError(error) from exc
-        if way.drops_cut_off_retry and _CUT_OFF in run.outputs:
+        if _CUT_OFF in run.outputs:  # then only that is told of the second time
             del run.outputs[outputs:-1]
             run.steps = steps
 
-    if way.ends_apart:
-        async with aclosing(_end(run, way)) as events:
-            async for event in events:
-                yield event
+    async with aclosing(_end(run, way)) as events:
+        async for event in events:
+            yield event
 
 
-async def _steps(run: _Run, way: _Way, query: Any, read: _Read) -> AsyncIterator[dict[str, Any]]:
+async def _steps(run: _Run, way: _Way, query: Any) -> AsyncIterator[dict[str, Any]]:
     """The events of the graph until it is over, asks something or comes to its step limit."""
     held = thread_lock.current(run.thread_id)
     with project_scope(run.project):
         run.trace_id = run.trace_id or _get_current_trace_id()
         steps = held.steps(run.compiled.astream(query, config=run.config, stream_mode="updates"))
         try:
-            async with aclosing(_iter_with_heartbeat(steps) if way.keepalive else steps) as chunks:
+            async with aclosing(steps) as chunks:
                 async for chunk in chunks:
-                    if chunk is _KEEPALIVE_SENTINEL:
-                        yield {"type": KEEPALIVE_EVENT_TYPE}
-                        continue
                     for node, data in chunk.items():
-                        for event in await read(run, node, data):
+                        for event in await way.read(run, node, data):
                             yield event
         except GraphRecursionError:
             logger.warning("Graph hit its step limit: thread=%s", run.thread_id)
@@ -1272,7 +1112,6 @@ async def _end(run: _Run, way: _Way) -> AsyncIterator[dict[str, Any]]:
     await _dispatch_memory_extraction(
         run.workflow_id, run.thread_id, run.outputs, user_message=run.message, tool_map=run.tool_map,
     )
-    run.done = True
 
 
 async def _mark_end(run: _Run) -> None:
@@ -1353,43 +1192,6 @@ async def _run_to_end(run: _Run, way: _Way) -> None:
         raise
     finally:
         await _cleanup_ephemeral_stores(run.compiled, run.config)
-
-
-async def _stream_graph(run: _Run) -> AsyncIterator[str]:
-    """``_events`` as SSE, with the thread first and the end last, also of a run that failed or was stopped."""
-    thread_id = run.thread_id
-    terminated = _sse_event({"type": "terminated", "thread_id": thread_id})
-    yield _sse_event({"type": "thread_id", "thread_id": thread_id})
-
-    held = thread_lock.current(thread_id)
-    _active_run_tasks[thread_id] = task = asyncio.current_task()
-    try:
-        async with aclosing(_events(run, _SSE)) as events:
-            async for event in events:
-                yield ": keepalive\n\n" if event["type"] == KEEPALIVE_EVENT_TYPE else _sse_event(event)
-    except asyncio.CancelledError:
-        if not run.tried_again:  # after that nothing is recorded or told
-            await run.record_end("workflow_terminated")
-            yield terminated
-        raise
-    except RunStoppedError:
-        await held.release()  # which records it
-        yield terminated
-    except _FailedError as failed:
-        logger.error("Run failed: thread=%s error=%s", thread_id, type(failed.cause).__name__)
-        await run.record_end("workflow_error")
-        await held.release()
-        said = _with_note(f"Workflow error: {text_for_people(failed.cause)}", failed.note)
-        yield _sse_event({"type": "done", "response": said})
-    finally:
-        if _active_run_tasks.get(thread_id) is task:  # or the next run has begun
-            del _active_run_tasks[thread_id]
-        await _cleanup_ephemeral_stores(run.compiled, run.config)
-        if run.outputs and not run.done:
-            try:
-                await asyncio.shield(_evaluate(run))
-            except (asyncio.CancelledError, Exception) as exc:
-                logger.warning("Run that did not finish not evaluated: thread=%s error=%s", thread_id, type(exc).__name__)
 
 
 def _for_channel(messages: list[Any], response: Any) -> dict[str, str]:
@@ -1526,7 +1328,7 @@ async def resume_workflow_to_stream(
 
     With ``approval_id`` the answer is for the pause ``interrupt_id`` only;
     ``ApprovalOutOfDateError`` is raised, and nothing runs, when that has ended.
-    Without it the answer was typed, and counts as in ``resume_workflow``;
+    Without it the answer was typed, and answers the question of the thread;
     ``interrupt_id`` and ``is_admin`` are as in ``pause_gate.AppAnswer`` then.
     """
     turn = _hold(thread_id, run_id) if approval_id else _typed_turn(thread_id, run_id)
@@ -1662,7 +1464,3 @@ def _extract_final_response(node_outputs: list[dict[str, Any]]) -> str:
 
 def _open_steps_in(node_outputs: list[dict[str, Any]]) -> str:
     return not_carried_out([task for output in node_outputs for task in output.get("not_carried_out", ())])
-
-
-def _sse_event(data: dict[str, Any]) -> str:
-    return f"data: {json.dumps(data)}\n\n"

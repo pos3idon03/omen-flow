@@ -32,6 +32,14 @@ async def test_removed_get_routes_are_gone(client, path):
         "/workflows/w1/scenarios",
         "/workflows/w1/accuracy/run",
         "/workflows/w1/accuracy/runs/r1/baseline",
+        "/workflows/w1/execute/stream",
+        "/threads/t-1/resume",
+        "/threads/t-1/resume/stream",
+        "/chat/route",
+        "/chat/route/stream",
+        "/chat/threads/t-1/resume/stream",
+        "/deep-agent/execute/stream",
+        "/deep-agent/execute/resume/stream",
     ],
 )
 async def test_removed_post_routes_are_gone(client, path):

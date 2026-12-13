@@ -92,64 +92,6 @@ class DeepAgentPlan(BaseModel):
     )
 
 
-# ── Execution request ──────────────────────────────────────────
-
-class DeepAgentExecuteRequest(BaseModel):
-    """Execute a previously approved plan."""
-
-    plan: DeepAgentPlan = Field(
-        ...,
-        description="The approved plan to execute",
-    )
-    conversation_id: str = Field(
-        ...,
-        description="Conversation this execution belongs to",
-    )
-    original_intent: str = Field(
-        "",
-        description="The original user intent (passed to each agent)",
-    )
-    origin: Optional[str] = Field(
-        None,
-        description="Caller context: 'deep_agent' or 'free_planning'.",
-    )
-
-
-class DeepAgentResumeRequest(BaseModel):
-    """Resume execution after a step requested clarification."""
-
-    plan: DeepAgentPlan = Field(
-        ...,
-        description="The full plan being executed",
-    )
-    conversation_id: str = Field(
-        ...,
-        description="Conversation this execution belongs to",
-    )
-    original_intent: str = Field(
-        "",
-        description="The original user intent",
-    )
-    resume_from_step: int = Field(
-        ...,
-        ge=1,
-        description="1-based step number to resume from",
-    )
-    user_answer: str = Field(
-        ...,
-        min_length=1,
-        description="User's response to the clarification questions",
-    )
-    prior_context: str = Field(
-        "",
-        description="Accumulated context from previous steps",
-    )
-    origin: Optional[str] = Field(
-        None,
-        description="Caller context: 'deep_agent' or 'free_planning'.",
-    )
-
-
 # ── Queue-based run DTOs ───────────────────────────────────────
 
 class StartDeepAgentRunRequest(BaseModel):

@@ -12,7 +12,6 @@ from app.dtos.execution_dto import (
     CompileWorkflowResponse,
     ExecuteWorkflowRequest,
     ExecuteWorkflowResponse,
-    ResumeWorkflowRequest,
     ResumeRunRequest,
     RunStatusResponse,
     StartRunRequest,
@@ -77,99 +76,6 @@ async def execute_workflow(
             app=AppAnswer(request.interrupt_id, ctx.can_manage_roles()),
         )
         return ExecuteWorkflowResponse(**result)
-    except WorkflowBuilderError as e:
-        raise Refusal(e)
-
-
-@router.post("/workflows/{workflow_id}/execute/stream")
-async def execute_workflow_stream(
-    workflow_id: str,
-    request: ExecuteWorkflowRequest,
-    ctx: AuthContext = Depends(get_auth_context),
-):
-    """Stream workflow execution results as server-sent events."""
-    try:
-        if not ctx.can_run_workflow(workflow_id):
-            raise HTTPException(
-                status_code=403,
-                detail="Not allowed to run this workflow",
-            )
-        attachments = [a.model_dump() for a in request.attachments] if request.attachments else None
-        thread_id = request.thread_id or workflow_executor.new_thread_id()
-        await ownership.claim(thread_id, ctx)
-        stream = workflow_executor.execute_workflow_stream(
-            workflow_id=workflow_id,
-            message=request.message,
-            thread_id=thread_id,
-            attachments=attachments,
-            requester_user_id=ctx.user_id,
-            app=AppAnswer(request.interrupt_id, ctx.can_manage_roles()),
-        )
-        return StreamingResponse(
-            stream,
-            media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
-        )
-    except WorkflowBuilderError as e:
-        raise Refusal(e)
-
-
-@router.post(
-    "/threads/{thread_id}/resume", response_model=ExecuteWorkflowResponse, dependencies=[Depends(own_thread)],
-)
-async def resume_workflow(
-    thread_id: str,
-    request: ResumeWorkflowRequest,
-    ctx: AuthContext = Depends(get_auth_context),
-):
-    """Resume an interrupted workflow with the human's response."""
-    try:
-        if not ctx.can_run_workflow(request.workflow_id):
-            raise HTTPException(
-                status_code=403,
-                detail="Not allowed to run this workflow",
-            )
-        attachments = [a.model_dump() for a in request.attachments] if request.attachments else None
-        result = await workflow_executor.resume_workflow(
-            workflow_id=request.workflow_id,
-            thread_id=thread_id,
-            human_input=request.input,
-            attachments=attachments,
-            requester_user_id=ctx.user_id,
-            app=AppAnswer(request.interrupt_id, ctx.can_manage_roles()),
-        )
-        return ExecuteWorkflowResponse(**result)
-    except WorkflowBuilderError as e:
-        raise Refusal(e)
-
-
-@router.post("/threads/{thread_id}/resume/stream", dependencies=[Depends(own_thread)])
-async def resume_workflow_stream(
-    thread_id: str,
-    request: ResumeWorkflowRequest,
-    ctx: AuthContext = Depends(get_auth_context),
-):
-    """Resume an interrupted workflow with SSE streaming."""
-    try:
-        if not ctx.can_run_workflow(request.workflow_id):
-            raise HTTPException(
-                status_code=403,
-                detail="Not allowed to run this workflow",
-            )
-        attachments = [a.model_dump() for a in request.attachments] if request.attachments else None
-        stream = workflow_executor.resume_workflow_stream(
-            workflow_id=request.workflow_id,
-            thread_id=thread_id,
-            human_input=request.input,
-            attachments=attachments,
-            requester_user_id=ctx.user_id,
-            app=AppAnswer(request.interrupt_id, ctx.can_manage_roles()),
-        )
-        return StreamingResponse(
-            stream,
-            media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
-        )
     except WorkflowBuilderError as e:
         raise Refusal(e)
 
