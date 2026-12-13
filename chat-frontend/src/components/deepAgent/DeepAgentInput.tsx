@@ -47,6 +47,7 @@ export default function DeepAgentInput() {
           onInput={handleInput}
           onKeyDown={handleKeyDown}
           placeholder="Ask anything — I'll plan and execute across your agents..."
+          aria-label="Message"
           rows={1}
           disabled={running}
           className="w-full resize-none min-h-[40px] max-h-[120px] py-2 px-1
@@ -56,6 +57,8 @@ export default function DeepAgentInput() {
         <div className="flex items-center justify-end pt-1">
           {text.trim() && (
             <button
+              type="button"
+              aria-label="Send"
               onClick={handleSend}
               disabled={!canSend}
               className="shrink-0 w-9 h-9 flex items-center justify-center rounded-full

@@ -16,10 +16,11 @@ function safeString(value: unknown): string {
 
 interface PlanCardProps {
   plan: DeepAgentPlan;
-  interactive?: boolean;
+  /** Only the newest plan can be approved or changed. */
+  isNewest: boolean;
 }
 
-export default function PlanCard({ plan, interactive = true }: PlanCardProps) {
+export default function PlanCard({ plan, isNewest }: PlanCardProps) {
   const [showFeedback, setShowFeedback] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [expanded, setExpanded] = useState(true);
@@ -27,7 +28,7 @@ export default function PlanCard({ plan, interactive = true }: PlanCardProps) {
   const rejectPlan = useDeepAgentStore((s) => s.rejectPlan);
   const planStatus = useDeepAgentStore((s) => s.planStatus);
 
-  const isActive = interactive && planStatus === 'awaiting_approval';
+  const isActive = isNewest && planStatus === 'awaiting_approval';
 
   const handleReject = () => {
     if (feedback.trim()) {

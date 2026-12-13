@@ -226,6 +226,8 @@ export default function ThreadsPage() {
       <div className="flex h-full flex-col overflow-hidden">
         <div className="flex items-center gap-3 px-4 py-3 border-b border-spotify-gray bg-white shrink-0">
           <button
+            type="button"
+            aria-label="Back to the threads"
             onClick={() => {
               setActiveDeepAgentId(null);
               navigate('/threads');
@@ -233,7 +235,7 @@ export default function ThreadsPage() {
             className="p-1.5 rounded-lg text-spotify-silver hover:text-spotify-white
               hover:bg-spotify-gray/50 transition-colors"
           >
-            <ArrowLeft size={18} />
+            <ArrowLeft size={18} aria-hidden />
           </button>
           {isDeepAgentDetail && <Bot size={16} className="text-spotify-green shrink-0" />}
           {activeTitle && (

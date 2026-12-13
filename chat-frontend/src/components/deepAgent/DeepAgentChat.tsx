@@ -39,6 +39,8 @@ export default function DeepAgentChat() {
   /** Whether the plan said so itself. One that cannot be followed any more did not. */
   const hasEnded = messages[messages.length - 1]?.messageType === 'execution_done';
 
+  const newestPlanId = messages.filter((m) => m.messageType === 'plan').pop()?.id;
+
   const [notice, setNotice] = useState({ text: '', failed: false });
   const { stopping, stop, reset: forgetStop } = useStop({
     isWaiting: () => !!waiting,
@@ -137,7 +139,7 @@ export default function DeepAgentChat() {
       {/* Messages */}
       <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
         {messages.map((msg) => (
-          <MessageBubble key={msg.id} message={msg} />
+          <MessageBubble key={msg.id} message={msg} isNewestPlan={msg.id === newestPlanId} />
         ))}
 
         {/* Step progress indicator during execution */}
@@ -203,8 +205,8 @@ export default function DeepAgentChat() {
 
         {/* Error display */}
         {error && (
-          <div className="flex items-start gap-2 p-3 rounded-lg bg-red-500/10 border border-red-500/20">
-            <AlertCircle size={16} className="text-red-400 shrink-0 mt-0.5" />
+          <div role="alert" className="flex items-start gap-2 p-3 rounded-lg bg-red-500/10 border border-red-500/20">
+            <AlertCircle size={16} className="text-red-400 shrink-0 mt-0.5" aria-hidden />
             <p className="text-xs text-red-400">{error}</p>
           </div>
         )}
@@ -228,6 +230,7 @@ export default function DeepAgentChat() {
                     ? 'Provide the requested information to continue execution...'
                     : 'Ask a follow-up or start a new task...'
               }
+              aria-label="Message"
               rows={1}
               className="w-full resize-none min-h-[36px] max-h-[100px] py-1 px-1
                 bg-transparent text-spotify-white placeholder-spotify-lightgray
@@ -236,6 +239,8 @@ export default function DeepAgentChat() {
             {inputText.trim() && (
               <div className="flex justify-end pt-1">
                 <button
+                  type="button"
+                  aria-label="Send"
                   onClick={handleSend}
                   disabled={!canSend}
                   className="shrink-0 w-8 h-8 flex items-center justify-center rounded-full
@@ -244,7 +249,7 @@ export default function DeepAgentChat() {
                     disabled:opacity-50 disabled:pointer-events-none
                     transition-opacity duration-200"
                 >
-                  <Send size={14} />
+                  <Send size={14} aria-hidden />
                 </button>
               </div>
             )}
@@ -255,7 +260,7 @@ export default function DeepAgentChat() {
   );
 }
 
-function MessageBubble({ message }: { message: DeepAgentChatMessage }) {
+function MessageBubble({ message, isNewestPlan }: { message: DeepAgentChatMessage; isNewestPlan: boolean }) {
   const [showRawOutput, setShowRawOutput] = useState(false);
 
   if (message.messageType === 'plan' && message.plan) {
@@ -266,7 +271,7 @@ function MessageBubble({ message }: { message: DeepAgentChatMessage }) {
           <Bot size={14} className="text-spotify-green" />
         </div>
         <div className="min-w-0 flex-1">
-          <PlanCard plan={message.plan} />
+          <PlanCard plan={message.plan} isNewest={isNewestPlan} />
         </div>
       </div>
     );
