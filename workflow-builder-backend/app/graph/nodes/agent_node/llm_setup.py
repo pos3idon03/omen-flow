@@ -73,7 +73,7 @@ async def build_llm(
                 llm_config.get("base_url")
                 or (llm_config.get("llm") or {}).get("base_url")
             )
-            check_model_address(llm_config.get("vendor_name"), api_base)
+            check_model_address(cfg_name, api_base)
             logger.info(
                 "Agent LLM '%s' is an OpenAI image model — using "
                 "OpenAIImageChatWrapper (Images API) instead of chat completions",

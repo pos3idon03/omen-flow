@@ -15,7 +15,7 @@ from app.dtos.exchange_dto import (
 )
 from app.features.approvals.approval_settings import validate_approval_settings
 from app.features.rag.conversation_stores import check_connection
-from app.features.workflow.llm_provider import validate_model_address
+from app.features.workflow.llm_provider import check_keys_of_config, validate_model_address
 from app.models.prompt import prompt_of
 from app.utils.errors import AddressNotAllowedError, KeyForAnotherAddressError, WorkflowBuilderError
 from app.utils.logger import get_logger
@@ -85,6 +85,9 @@ async def _check_configs(raw: dict[str, Any]) -> None:
         prompt_of(item.get("config") or {})
         await validate_approval_settings(item.get("config") or {})
         await check_connection(item.get("config") or {})
+        llm_config = (item.get("config") or {}).get("llm_config")
+        if isinstance(llm_config, dict):
+            check_keys_of_config(llm_config)
 
 
 async def _import_single_workflow(

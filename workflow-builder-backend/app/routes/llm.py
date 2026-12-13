@@ -18,6 +18,7 @@ from app.features.llm_compare.llm_compare_manager import stream_llm_compare
 from app.features.llm_vendor.vendor_manager import _normalize_vendor_name
 from app.features.workflow.llm_provider import (
     check_model_address,
+    check_model_key,
     key_fits,
     key_for,
     test_connection,
@@ -93,8 +94,9 @@ async def create_llm_config(request: CreateLLMConfigRequest):
             request.copy_credentials_from_config_id, vendor_name, request.base_url,
         )
         resolved_api_key = copied_key if copied_key else (request.api_key or "").strip()
+        check_model_key(resolved_api_key)
 
-        check_model_address(vendor_name, request.base_url)
+        check_model_address(f"{vendor_name}/{model_name}", request.base_url)
 
         data = {
             "id": str(uuid.uuid4()),
@@ -144,13 +146,14 @@ async def update_llm_config(config_id: str, request: UpdateLLMConfigRequest):
         updates["name"] = next_model_name
 
         base_url = updates.get("base_url", existing.get("base_url"))
-        check_model_address(next_vendor_name, base_url)
+        check_model_address(f"{next_vendor_name}/{next_model_name}", base_url)
         copied_key = await _resolve_copied_credentials(copy_from_id, next_vendor_name, base_url)
         if copied_key:
             updates["api_key"] = copied_key
         else:
             _ensure_key_stays(existing, next_vendor_name, base_url, updates.get("api_key"))
             updates["api_key"] = (updates.get("api_key", existing.get("api_key")) or "").strip()
+        check_model_key(updates["api_key"])
         await _ensure_catalog_pair_exists(next_vendor_name, next_model_name)
 
         row = await llm_dal.update_llm_config(config_id, updates)
@@ -182,8 +185,8 @@ async def test_llm_connection(config_id: str):
         row = await llm_dal.get_llm_config(config_id)
         if not row:
             raise LLMConfigNotFoundError(config_id)
-        check_model_address(row.get("vendor_name"), row.get("base_url"))
         llm_test_config = _row_to_llm_config(row)
+        check_model_address(llm_test_config["model"], row.get("base_url"))
         if row.get("type") == "embedding":
             result = await test_embedding_connection(llm_test_config)
         elif row.get("type") == "image_generation":
