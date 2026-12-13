@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import EvaluationTrendChart from '../components/observability/EvaluationTrendChart';
 import type { DailyEvaluationScore } from '../types/observability';
@@ -31,11 +31,37 @@ describe('EvaluationTrendChart', () => {
     expect(container.innerHTML).toBe('');
   });
 
-  it('renders legend labels', () => {
-    render(<EvaluationTrendChart data={mockData} />);
-    expect(screen.getByText('Overall')).toBeInTheDocument();
-    expect(screen.getByText('Factual Accuracy')).toBeInTheDocument();
-    expect(screen.getByText('Logic & Reasoning')).toBeInTheDocument();
-    expect(screen.getByText('Safety & Compliance')).toBeInTheDocument();
+  describe('once it has a size', () => {
+    // A chart draws nothing until the browser has measured it.
+    class Measured {
+      constructor(private told: ResizeObserverCallback) {}
+      observe() {
+        this.told([{ contentRect: { width: 600, height: 250 } } as ResizeObserverEntry], this as never);
+      }
+      unobserve() {}
+      disconnect() {}
+    }
+    const zone = process.env.TZ;
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      if (zone === undefined) delete process.env.TZ;
+      else process.env.TZ = zone;
+    });
+
+    it('names its four lines', () => {
+      vi.stubGlobal('ResizeObserver', Measured);
+      render(<EvaluationTrendChart data={mockData} />);
+      for (const name of ['Overall', 'Factual Accuracy', 'Logic & Reasoning', 'Safety & Compliance']) {
+        expect(screen.getByText(name)).toBeInTheDocument();
+      }
+    });
+
+    it.each(['America/Los_Angeles', 'Pacific/Auckland'])('shows the days that the server has counted, also in %s', (tz) => {
+      process.env.TZ = tz;
+      vi.stubGlobal('ResizeObserver', Measured);
+      render(<EvaluationTrendChart data={mockData} />);
+      expect(screen.getByText('Apr 1')).toBeInTheDocument();
+      expect(screen.getByText('Apr 2')).toBeInTheDocument();
+    });
   });
 });

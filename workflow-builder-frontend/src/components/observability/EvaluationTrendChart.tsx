@@ -9,6 +9,7 @@ import {
   Legend,
 } from 'recharts';
 import type { DailyEvaluationScore } from '../../types/observability';
+import { chartDay } from '../../utils/chartDay';
 
 interface Props {
   data: DailyEvaluationScore[];
@@ -21,16 +22,11 @@ const LINES = [
   { key: 'avg_safety_compliance', name: 'Safety & Compliance', color: '#8B5CF6' },
 ] as const;
 
-function formatDate(dateStr: string): string {
-  const d = new Date(dateStr);
-  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-}
-
 function EvalTrendTooltip({ active, payload, label }: any) {
   if (!active || !payload?.length) return null;
   return (
     <div className="bg-[#282828] border border-[#404040] rounded-lg p-3 text-xs">
-      <p className="text-white font-medium mb-2">{formatDate(String(label))}</p>
+      <p className="text-white font-medium mb-2">{chartDay(String(label))}</p>
       {payload.map((entry: any) => (
         <p key={entry.name} className="text-[#b3b3b3]" style={{ color: entry.color }}>
           {entry.name}: {(entry.value * 100).toFixed(0)}%
@@ -53,7 +49,7 @@ export default function EvaluationTrendChart({ data }: Props) {
           <CartesianGrid strokeDasharray="3 3" stroke="#333" vertical={false} />
           <XAxis
             dataKey="date"
-            tickFormatter={formatDate}
+            tickFormatter={chartDay}
             tick={{ fill: '#a7a7a7', fontSize: 11 }}
             stroke="#333"
           />

@@ -16,6 +16,7 @@ import EvaluationTrendChart from '../components/observability/EvaluationTrendCha
 import WorkflowMemoriesTab from '../components/observability/WorkflowMemoriesTab';
 import * as observabilityApi from '../api/observability';
 import type { WorkflowDetail, TraceSummary } from '../types/observability';
+import { chartDay } from '../utils/chartDay';
 
 type TabId = 'runs' | 'memories';
 
@@ -49,16 +50,11 @@ function formatDuration(ms: number | null): string {
   return `${minutes}m ${remaining}s`;
 }
 
-function formatDate(dateStr: string): string {
-  const d = new Date(dateStr);
-  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-}
-
 function DailyRunsTooltip({ active, payload, label }: any) {
   if (!active || !payload?.length) return null;
   return (
     <div className="bg-[#282828] border border-[#404040] rounded-lg p-3 text-xs">
-      <p className="text-white font-medium mb-1">{formatDate(String(label))}</p>
+      <p className="text-white font-medium mb-1">{chartDay(String(label))}</p>
       <p className="text-[#b3b3b3]">Runs: {payload[0]?.value ?? 0}</p>
     </div>
   );
@@ -241,7 +237,7 @@ export default function WorkflowDetailPage() {
                     <CartesianGrid strokeDasharray="3 3" stroke="#333" vertical={false} />
                     <XAxis
                       dataKey="date"
-                      tickFormatter={formatDate}
+                      tickFormatter={chartDay}
                       tick={{ fill: '#a7a7a7', fontSize: 11 }}
                       stroke="#333"
                     />
