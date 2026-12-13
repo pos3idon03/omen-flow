@@ -70,6 +70,7 @@ Run the tests of an app with `npm test` in its folder.
 | A Viewer reads job positions, vendors, knowledge bases, settings, templates, departments and the instructions of a tool, also at an address typed by hand; one sentence says who may change them, and nothing is sent when a field is left | - | `viewerPages` |
 | What only a Builder may read (the tools of an MCP server, memories) is not offered to a Viewer and not asked for | - | `viewerPages` |
 | The password is asked for before two-factor authentication is turned on or off; a wrong one is told at the field, and it is gone after use and after Cancel | `twoFactorPassword` | `twoFactorPassword` |
+| While two-factor authentication is turned on, the focus goes to the title of each new step, not when the page is opened; a wrong code is told at its field | `twoFactorPassword` | `twoFactorPassword` |
 | A second factor that is active already is told when another one is set up | `secondFactorActive` | `secondFactorActive` |
 | Codes and tokens are not in the address, the storage or the log, and are not shown again | `components/settings/__tests__/pairing`, `components/settings/__tests__/ConnectedAccounts` | `AddChannelModal` |
 | A personal bot answers nobody until its owner has sent the code; an expired code goes away | `components/settings/__tests__/pairing`, `botHint` | - |
