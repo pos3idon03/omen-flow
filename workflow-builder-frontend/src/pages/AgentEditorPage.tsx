@@ -34,10 +34,12 @@ export default function AgentEditorPage() {
 
   useEffect(() => {
     if (!id) return;
+    let left = false;
     setLoading(true);
     agentApi
       .getAgent(id)
       .then((a) => {
+        if (left) return;
         setAgent(a);
         setName(a.name);
         setDescription(a.description);
@@ -45,10 +47,12 @@ export default function AgentEditorPage() {
         setDepartmentId(a.department_id || '');
       })
       .catch((err) => {
+        if (left) return;
         addToast((err as Error).message, 'error');
         navigate('/agents');
       })
-      .finally(() => setLoading(false));
+      .finally(() => { if (!left) setLoading(false); });
+    return () => { left = true; };
   }, [id, addToast, navigate]);
 
   const handleSave = useCallback(async () => {

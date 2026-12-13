@@ -48,10 +48,12 @@ export default function JobPositionEditorPage() {
 
   useEffect(() => {
     if (!id) return;
+    let left = false;
     setLoading(true);
     jobPositionApi
       .getJobPosition(id)
       .then((jp) => {
+        if (left) return;
         setPosition(jp);
         setName(jp.name);
         setDescription(jp.description);
@@ -62,10 +64,12 @@ export default function JobPositionEditorPage() {
         setAllocatedAgentIds(jp.agents.map((a) => a.id));
       })
       .catch((err) => {
+        if (left) return;
         addToast((err as Error).message, 'error');
         navigate('/job-positions');
       })
-      .finally(() => setLoading(false));
+      .finally(() => { if (!left) setLoading(false); });
+    return () => { left = true; };
   }, [id, addToast, navigate]);
 
   const handleSave = useCallback(async () => {

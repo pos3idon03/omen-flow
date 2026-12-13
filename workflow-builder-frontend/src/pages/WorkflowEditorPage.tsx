@@ -28,7 +28,7 @@ export default function WorkflowEditorPage() {
   const navigate = useNavigate();
   const currentWorkflow = useWorkflowStore((s) => s.currentWorkflow);
   const fetchWorkflow = useWorkflowStore((s) => s.fetchWorkflow);
-  const loading = useWorkflowStore((s) => s.loading);
+  const error = useWorkflowStore((s) => s.error);
   const addToast = useUIStore((s) => s.addToast);
   const canBuild = useCanBuild();
 
@@ -187,8 +187,10 @@ export default function WorkflowEditorPage() {
     }
   };
 
-  if (loading && !currentWorkflow) {
-    return (
+  if (!currentWorkflow) {
+    return error ? (
+      <div role="alert" className="flex items-center justify-center h-full text-spotify-silver">{error}</div>
+    ) : (
       <div className="flex items-center justify-center h-full">
         <Loader2 className="animate-spin text-spotify-green" size={32} />
       </div>
@@ -197,7 +199,7 @@ export default function WorkflowEditorPage() {
 
   return (
     <ReactFlowProvider>
-      <TopBar title={currentWorkflow?.name || 'Workflow Editor'}>
+      <TopBar title={currentWorkflow.name || 'Workflow Editor'}>
         <div className="flex items-center gap-2">
           {compiled && (
             <span className="flex items-center gap-1 text-xs text-spotify-green">
@@ -243,8 +245,8 @@ export default function WorkflowEditorPage() {
         }}
         mode="create"
         nodeType={nodeModalType}
-        workflowName={currentWorkflow?.name}
-        workflowNodes={currentWorkflow?.nodes}
+        workflowName={currentWorkflow.name}
+        workflowNodes={currentWorkflow.nodes}
         preFill={nodeModalPreFill}
         onSave={handleNodeSave}
       />

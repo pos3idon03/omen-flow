@@ -22,7 +22,7 @@ export default function WorkflowNodeEditorPage() {
 
   const currentWorkflow = useWorkflowStore((s) => s.currentWorkflow);
   const fetchWorkflow = useWorkflowStore((s) => s.fetchWorkflow);
-  const loading = useWorkflowStore((s) => s.loading);
+  const error = useWorkflowStore((s) => s.error);
 
   const [node, setNode] = useState<NodeResponse | null>(null);
   const [name, setName] = useState('');
@@ -37,13 +37,11 @@ export default function WorkflowNodeEditorPage() {
 
   useEffect(() => {
     if (!workflowId) return;
-    if (!currentWorkflow || currentWorkflow.id !== workflowId) {
-      fetchWorkflow(workflowId);
-    }
-  }, [workflowId, currentWorkflow, fetchWorkflow]);
+    if (useWorkflowStore.getState().currentWorkflow?.id !== workflowId) fetchWorkflow(workflowId);
+  }, [workflowId, fetchWorkflow]);
 
   useEffect(() => {
-    if (!currentWorkflow || !nodeId) return;
+    if (!currentWorkflow || currentWorkflow.id !== workflowId || !nodeId) return;
     const found = currentWorkflow.nodes.find((n) => n.id === nodeId);
     if (!found) {
       addToast('Node not found', 'error');
@@ -111,12 +109,16 @@ export default function WorkflowNodeEditorPage() {
     };
   }, [dragging]);
 
-  if ((loading && !currentWorkflow) || !node) {
+  if (!currentWorkflow || !node) {
     return (
       <>
         <TopBar title="Node Editor" />
         <div className="flex items-center justify-center h-64">
-          <Loader2 className="animate-spin text-spotify-green" size={32} />
+          {error ? (
+            <p role="alert" className="text-spotify-silver">{error}</p>
+          ) : (
+            <Loader2 className="animate-spin text-spotify-green" size={32} />
+          )}
         </div>
       </>
     );
