@@ -1,10 +1,19 @@
 """A suite of the simulator runs an agent and stores what it answered."""
 
+from langgraph.checkpoint.memory import MemorySaver
+
 from app.features.simulator.suite_runner import run_suite_inline
+from app.features.workflow import agent_tester
 from tests.features.approvals.agent_kit import Team, agent_config
 
 
 async def test_an_agent_suite_runs_the_agent(fake_db, monkeypatch):
+    saver = MemorySaver()
+
+    async def give():
+        return saver
+
+    monkeypatch.setattr(agent_tester, "get_async_postgres_saver", give)  # the answer is read from there
     team = Team()
     team.install(monkeypatch)
     team.says("Hello there.")
