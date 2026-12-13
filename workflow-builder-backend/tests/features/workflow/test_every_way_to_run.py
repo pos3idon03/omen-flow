@@ -209,12 +209,12 @@ def story(run, fake_db, fake_redis, reader, monkeypatch, work):  # noqa: F811
     return Story(run, fake_db, fake_redis, reader, monkeypatch, work)
 
 
-def agree(case: str, lines: list[str]) -> None:
+def agree(case: str, lines: list[str], golden: Path = GOLDEN) -> None:
     """Compare with the golden file, or write to it."""
-    known = json.loads(GOLDEN.read_text()) if GOLDEN.exists() else {}
     assert SECRET not in str(lines)
+    known = json.loads(golden.read_text()) if golden.exists() else {}
     if os.environ.get("WRITE_GOLDEN"):
-        GOLDEN.write_text(json.dumps(dict(sorted({**known, case: lines}.items())), indent=1, ensure_ascii=False) + "\n")
+        golden.write_text(json.dumps(dict(sorted({**known, case: lines}.items())), indent=1, ensure_ascii=False) + "\n")
     else:
         assert lines == known[case]
 

@@ -1,0 +1,242 @@
+"""What the app, the conversation and the log get from a plan: streamed in its request, or run by the worker.
+
+Like ``test_every_way_to_run``: ``every_way_to_run_a_plan.json`` was written by the code from before both had one
+loop. The agent is a script here. Plans whose agents really ask and act are in ``approvals/test_plans_ask.py``.
+"""
+
+import asyncio
+import json
+from contextlib import contextmanager
+from pathlib import Path
+
+import pytest
+
+from app.features.agents import deep_agent_orchestrator, waiting_steps
+from app.features.workflow import agent_tester, pause_gate, run_event_stream
+from app.utils.errors import WorkflowBuilderError
+from tests.features.workflow import test_every_way_to_run as runs
+
+GOLDEN = Path(__file__).with_name("every_way_to_run_a_plan.json")
+PLAN = {"steps": [
+    {"step_number": n, "agent_id": f"a-{n}", "agent_name": name, "description": f"do {n}", "expected_input": given}
+    for n, name, given in ((1, "Ann", "look"), (2, "Bob", ""), (3, "Cleo", "note"))
+]}
+ASKS = "Before I go on I need more information.\n1. Which address should I send the mail to?\n2. What is the subject of it?"
+LONG = "word " * 60
+BROKEN = RuntimeError(runs.SECRET)
+WAYS = ("stream", "worker")
+
+
+def ends(text: str) -> list:
+    return [{"type": "chunk", "content": text}, {"type": "done", "response": text}]
+
+
+class PlanStory:
+    """One plan, what its agents do, and everything that comes out."""
+
+    def __init__(self, fake_db, fake_redis, monkeypatch) -> None:
+        self.db, self.redis, self.patch = fake_db, fake_redis, monkeypatch
+        self.agents: list[list] = []  # what the agent of each step sends, raises or waits at
+        self.given: list[str] = []
+        self.spans: list[str] = []
+        self.told: list[str] = []
+        fake_db.seed("deep_agent_conversations", {"id": "conv-1", "user_id": "u", "status": "planning"})
+        monkeypatch.setattr(run_event_stream, "STOP_CHECK_SECONDS", 0.01)
+        monkeypatch.setattr(agent_tester, "run_standalone_agent_stream", self._agent)
+        monkeypatch.setattr(deep_agent_orchestrator, "_get_tracer", lambda: self)
+        monkeypatch.setattr(deep_agent_orchestrator, "_get_llm_with_fallback", self._no_model)
+
+    async def _no_model(self):
+        raise RuntimeError(runs.SECRET)
+
+    @contextmanager
+    def start_as_current_span(self, name, attributes):
+        self.spans.append(f"span {name} {json.dumps(attributes)}")
+        yield
+
+    async def _agent(self, **given):
+        self.given.append(f"agent {json.dumps(given, sort_keys=True)}")
+        for part in self.agents.pop(0):
+            if isinstance(part, BaseException):
+                raise part
+            if isinstance(part, dict):
+                yield f"data: {json.dumps(part)}\n\n"
+            elif isinstance(part, str):
+                yield part
+            else:
+                await part()
+
+    async def go(self, way: str, agents: list[list], plan=None, answer: str | None = None, **more) -> None:
+        self.agents = agents
+        given = {"plan": plan or PLAN, "conversation_id": "conv-1", "user_id": "u", "original_intent": "Do it all", **more}
+        if answer is not None:
+            given |= {"resume_from_step": 2, "user_answer": answer}
+        do = deep_agent_orchestrator
+        try:
+            if way == "stream":
+                async for event in (do.stream_execute if answer is None else do.stream_resume_execute)(**given):
+                    self.told.append(f"event {event[6:].strip()}")
+            else:
+                run = do.execute_plan_to_stream if answer is None else do.resume_execute_to_stream
+                self.told.append(f"result {json.dumps(await run(run_id='r1' if answer is None else 'r2', **given))}")
+        except BaseException as exc:
+            self.told.append(f"raised {type(exc).__name__} {exc}")
+            if isinstance(exc, asyncio.CancelledError):
+                raise
+
+    async def outcome(self) -> list[str]:
+        lines = list(self.told)
+        for run_id in ("r1", "r2"):
+            lines += [f"run:{run_id} {json.dumps(event)}" for event in self.redis.events(run_id)]
+        for row in self.db.rows("logger_activity"):
+            kept = {k: v for k, v in row.items() if v and k not in ("id", "created_at", "thread_id", "event_type", "source")}
+            lines.append(f"log {row['event_type']} of {row['source']} on {row['thread_id']} {json.dumps(kept)}")
+        for row in self.db.rows("deep_agent_messages"):
+            kept = {k: row.get(k) for k in ("role", "message_type", "content", "metadata")}
+            lines.append(f"message {json.dumps(kept)}")
+        lines.append(f"conversation {self.db.rows('deep_agent_conversations')[0]['status']}")
+        lines += self.given + self.spans
+        lines.append(f"open step {await pause_gate.open_step('r1')}")
+        lines.append(f"begun {await run_event_stream.begun_thread('r1')}")
+        return runs.tidy(lines)
+
+
+@pytest.fixture
+def story(fake_db, fake_redis, monkeypatch):
+    return PlanStory(fake_db, fake_redis, monkeypatch)
+
+
+CALLS = [
+    ": keepalive\n\n", "data: not json\n\n", {"type": "thread_id", "thread_id": "t-9"},
+    {"type": "thinking", "content": "hm"}, {"type": "tool_call", "name": "search"},
+    {"type": "tool_result", "name": "search", "content": "found"}, {"type": "tool_call"}, *ends("Found it."),
+]
+DONE = ends("Done.")
+AGENTS = {
+    "all done": [CALLS, ends("Sent."), ends("Noted.")],
+    "only the end says it": [[{"type": "done", "response": "At the end."}], DONE, DONE],
+    "only thoughts": [[{"type": "thinking", "content": "I thought "}, {"type": "thinking", "content": "so."}], DONE, DONE],
+    "says nothing": [[], DONE, DONE],
+    "agent error": [[{"type": "chunk", "content": "Half"}, {"type": "error", "message": "Its own words."}], DONE, DONE],
+    "agent error without words": [[{"type": "error"}], DONE, DONE],
+    "agent raises": [[{"type": "chunk", "content": "Half"}, BROKEN], DONE, DONE],
+    "agent raises a sentence": [[WorkflowBuilderError(runs.SENTENCE)], DONE, DONE],
+    "too long, with much": [[{"type": "chunk", "content": LONG}, {"type": "terminated"}], DONE, DONE],
+    "too long, with little": [[{"type": "thinking", "content": "Half"}, asyncio.TimeoutError()], DONE, DONE],
+    "too long, with nothing": [[{"type": "terminated"}], DONE, DONE],
+    "only says what it will do": [ends("I will now send the mail."), DONE, DONE],
+    "asks the user": [DONE, ends(ASKS)],
+    "every step fails": [[BROKEN], [BROKEN], [BROKEN]],
+}
+
+
+@pytest.mark.parametrize("way", WAYS)
+@pytest.mark.parametrize("name", AGENTS)
+async def test_a_plan(story, name, way):
+    await story.go(way, [list(step) for step in AGENTS[name]])
+    agree(f"{name}, {way}", await story.outcome())
+
+
+@pytest.mark.parametrize("way", WAYS)
+async def test_a_plan_without_steps(story, way):
+    await story.go(way, [], {"steps": []})
+    agree(f"no steps, {way}", await story.outcome())
+
+
+@pytest.mark.parametrize("way", WAYS)
+async def test_no_steps_left(story, way):
+    await story.go(way, [], start_from_step=9, origin="orbit", prior_context="Before.")
+    agree(f"no steps left, {way}", await story.outcome())
+
+
+@pytest.mark.parametrize("error", [BROKEN, WorkflowBuilderError(runs.SENTENCE)])
+@pytest.mark.parametrize("way", WAYS)
+async def test_the_plan_itself_fails(story, monkeypatch, way, error):
+    async def fail(*args):
+        raise error
+
+    monkeypatch.setattr(deep_agent_orchestrator, "_detect_step_clarification", fail)
+    await story.go(way, [DONE])
+    agree(f"plan fails with {type(error).__name__}, {way}", await story.outcome())
+
+
+@pytest.mark.parametrize("way", WAYS)
+async def test_the_users_answer(story, way):
+    await story.go(way, [DONE, ends(ASKS)])
+    await story.go(way, [ends("Sent."), ends("Noted.")], answer="to a@example.com", prior_context="Looked.")
+    agree(f"user answers, {way}", await story.outcome())
+
+
+@pytest.mark.parametrize("way", WAYS)
+async def test_an_answer_to_a_stopped_plan(story, way):
+    await story.go("worker", [DONE, ends(ASKS)])
+    await run_event_stream.request_cancellation("r1")
+    await waiting_steps.stop_if_paused("r1")
+    await story.go(way, [], answer="to a@example.com")
+    agree(f"answer to a stopped plan, {way}", await story.outcome())
+
+
+@pytest.mark.parametrize("way", WAYS)
+async def test_an_answer_that_cannot_be_checked(story, monkeypatch, way):
+    async def fail(*args):
+        raise BROKEN
+
+    monkeypatch.setattr(waiting_steps, "take_pause", fail)
+    if way == "stream":
+        await story.go(way, [], answer="yes")
+        agree(f"answer not checked, {way}", await story.outcome())
+    else:  # its job deals with it
+        with pytest.raises(RuntimeError):
+            await deep_agent_orchestrator.resume_execute_to_stream("r2", PLAN, "conv-1", "u", "", 2, "yes")
+
+
+async def test_after_a_reviewers_answer(story):
+    """The first step was done before this: only its result is told."""
+    await story.go("worker", [ends("Noted.")], answer="", step_response="Sent.", completed_before=1, begun_id="job-1")
+    agree("step was done, worker", await story.outcome())
+
+
+@pytest.mark.parametrize("asked", [
+    {"type": "interrupt", "notification_channel": "chat", "agent_id": "a-1", "thread_id": "t-9"},
+    {"type": "interrupt", "notification_channel": "approvals_page", "agent_id": "a-1", "thread_id": "t-9"},
+    {"type": "interrupt", "notification_channel": "approvals_page", "agent_id": "a-1", "thread_id": "t-9", "resume_run_id": "r9"},
+    {"type": "error", "message": "Not known.", "may_wait": True},
+], ids=["sender", "nobody asked", "reviewer", "not known"])
+@pytest.mark.parametrize("way", WAYS)
+async def test_a_step_that_asks(story, way, asked, request):
+    await story.go(way, [[asked], DONE, DONE])
+    agree(f"asks {request.node.callspec.id}", await story.outcome())
+
+
+@pytest.mark.parametrize("when", ["before", "during", "at the question", "shutdown"])
+async def test_a_worker_that_is_stopped(story, when):
+    async def stop():
+        await run_event_stream.request_cancellation("r1")
+        await asyncio.sleep(5 if when == "during" else 0)
+
+    async def killed():
+        task.cancel()
+        await asyncio.sleep(5)
+
+    if when == "before":
+        await stop()
+    step = {"during": [stop], "at the question": [stop, *ends(ASKS)], "shutdown": [killed]}.get(when, DONE)
+    task = asyncio.create_task(story.go("worker", [step, DONE, DONE]))
+    await asyncio.wait({task}, timeout=4)
+    assert task.done()
+    agree(f"stopped {when}, worker", await story.outcome())
+
+
+async def test_a_stream_that_is_cut_off(story):
+    async def killed():
+        task.cancel()
+        await asyncio.sleep(5)
+
+    task = asyncio.create_task(story.go("stream", [[*CALLS[:5], killed]]))
+    await asyncio.wait({task}, timeout=4)
+    assert task.done()
+    agree("cut off, stream", await story.outcome())
+
+
+def agree(case: str, lines: list[str]) -> None:
+    runs.agree(case, lines, GOLDEN)
