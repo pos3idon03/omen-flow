@@ -56,6 +56,7 @@ export default function PositionChatPage() {
 
   useEffect(() => {
     if (!positionId) return;
+    let left = false;
     startFreshChat();
     setSelectedJobPositionId(positionId);
     setMode('auto');
@@ -65,12 +66,14 @@ export default function PositionChatPage() {
       getJobPosition(positionId).catch(() => null),
       listWorkflows(positionId).catch(() => []),
     ]).then(([pos, wfs]) => {
+      if (left) return;
       setPosition(pos);
       setScopedWorkflows(wfs);
       setLoading(false);
     });
 
     return () => {
+      left = true;
       setSelectedJobPositionId(null);
       setSelectedWorkflowId(null);
       setSelectedAgentId(null);
