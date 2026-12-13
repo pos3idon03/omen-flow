@@ -20,6 +20,12 @@ function safeString(value: unknown): string {
   }
 }
 
+/** How many steps of a plan worked, and how many it has, as its end says. Old ends do not. */
+function stepsOf(message?: DeepAgentChatMessage): { count?: number; total?: number } {
+  const { completed_count, step_count } = (message?.metadata ?? {}) as { completed_count?: number; step_count?: number };
+  return { count: completed_count, total: step_count };
+}
+
 export default function DeepAgentChat() {
   const messages = useDeepAgentStore((s) => s.messages);
   const planStatus = useDeepAgentStore((s) => s.planStatus);
@@ -37,7 +43,11 @@ export default function DeepAgentChat() {
   const leaveWaiting = useDeepAgentStore((s) => s.leaveWaiting);
 
   /** Whether the plan said so itself. One that cannot be followed any more did not. */
-  const hasEnded = messages[messages.length - 1]?.messageType === 'execution_done';
+  const last = messages[messages.length - 1];
+  const hasEnded = last?.messageType === 'execution_done';
+  /** The plan went on after a step that failed, so it can end without all of them. */
+  const { count = 0, total = 0 } = stepsOf(last);
+  const isIncomplete = hasEnded && count < total;
 
   const planIds = messages.filter((m) => m.messageType === 'plan').map((m) => m.id);
   /** Their place in the conversation, when there are several. */
@@ -120,7 +130,7 @@ export default function DeepAgentChat() {
               {planStatus === 'awaiting_clarification' && 'Needs clarification'}
               {planStatus === 'awaiting_step_clarification' && 'Agent needs info'}
               {planStatus === 'executing' && (waiting ? 'Waiting for a reviewer' : 'Executing...')}
-              {planStatus === 'done' && (hasEnded ? 'Complete' : 'Ended')}
+              {planStatus === 'done' && (isIncomplete ? 'Not complete' : hasEnded ? 'Complete' : 'Ended')}
               {planStatus === 'stopped' && 'Stopped'}
               {planStatus === 'left' && 'Waiting for a reviewer'}
               {planStatus === 'unknown' && 'Not known'}
@@ -365,8 +375,7 @@ function MessageBubble({ message, isNewestPlan, planNumber }: MessageBubbleProps
   }
 
   if (message.messageType === 'execution_done') {
-    const count = message.metadata?.completed_count as number | undefined;
-    const total = message.metadata?.step_count as number | undefined;
+    const { count, total } = stepsOf(message);
     const allDone = count != null && total != null && count >= total;
     return (
       <div className="flex items-start gap-2 py-1.5 px-3 rounded-lg bg-spotify-gray/30 text-xs text-spotify-silver">
@@ -407,7 +416,11 @@ function MessageBubble({ message, isNewestPlan, planNumber }: MessageBubbleProps
       }`}>
         {message.messageType === 'step_result' && message.metadata?.step != null && (
           <div className="text-[10px] mb-1 font-medium flex items-center gap-1.5">
-            <span className="text-spotify-green">Step {String(message.metadata.step)} result</span>
+            {message.metadata.error === true ? (
+              <span className="text-spotify-red">Step {String(message.metadata.step)} failed</span>
+            ) : (
+              <span className="text-spotify-green">Step {String(message.metadata.step)} result</span>
+            )}
             {message.metadata?.timed_out === true && (
               <span className="text-amber-400">(partial — timed out)</span>
             )}

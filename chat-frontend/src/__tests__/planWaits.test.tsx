@@ -103,6 +103,36 @@ describe('the end of a plan', () => {
     expect(screen.getByText(badge)).toBeInTheDocument();
   });
 
+  it('after a step that failed: the step is shown as failed, the plan goes on and is not called complete', async () => {
+    await execute();
+    await connections[0].push({ type: 'step_start', step: 1 });
+    await connections[0].push({ type: 'step_error', step: 1, content: 'The mail server said no.' });
+    expect(screen.getByText('Step 1 failed')).toBeInTheDocument();
+    expect(screen.queryByText('Step 1 result')).not.toBeInTheDocument();
+    expect(screen.getByText('Executing plan...')).toBeInTheDocument();
+    await connections[0].push({ type: 'step_done', step: 2, result: 'Sent.' });
+    expect(screen.getByText('Step 2 result')).toBeInTheDocument();
+    await connections[0].push({ type: 'done', summary: 'Completed 1 of 2 steps.', step_count: 2, completed_count: 1 });
+    expect(screen.getByText('Not complete')).toBeInTheDocument();
+    expect(screen.getByText('Completed 1 of 2 steps.')).toBeInTheDocument();
+  });
+
+  it('after a step that failed is the same after a reload', async () => {
+    vi.mocked(getDeepAgentConversation).mockResolvedValue({
+      id: 'c1', title: 't', status: 'completed',
+      messages: [
+        { id: 'm1', conversation_id: 'c1', role: 'system', content: 'Step 1 error: The mail server said no.', message_type: 'step_result', metadata: { step: 1, error: true } },
+        { id: 'm2', conversation_id: 'c1', role: 'assistant', content: 'Sent.', message_type: 'step_result', metadata: { step: 2 } },
+        { id: 'm3', conversation_id: 'c1', role: 'assistant', content: 'Completed 1 of 2 steps.', message_type: 'execution_done', metadata: { step_count: 2, completed_count: 1 } },
+      ],
+    });
+    render(<MemoryRouter><DeepAgentChat /></MemoryRouter>);
+    await act(() => useDeepAgentStore.getState().loadConversation('c1'));
+    expect(screen.getByText('Step 1 failed')).toBeInTheDocument();
+    expect(screen.getByText('Step 2 result')).toBeInTheDocument();
+    expect(screen.getByText('Not complete')).toBeInTheDocument();
+  });
+
   it('can be asked for while a step is at work', async () => {
     const user = await execute();
     vi.mocked(terminateDeepAgentRun).mockResolvedValue({ terminated: false, run_id: 'run-1', outcome: 'failed', message: 'I could not find out.' });
