@@ -9,10 +9,10 @@ from langgraph.types import Send, interrupt
 
 from app.features.queue import worker
 from app.features.workflow import pause_gate, workflow_executor
-from app.graph.nodes.agent_node import reviewed_calls
+from app.graph.nodes.agent_node import factory, reviewed_calls
 from app.graph.state import WorkflowState
 from app.utils.errors import NoQuestionError
-from tests.features.approvals.agent_kit import asks, call
+from tests.features.approvals.agent_kit import agent_config, asks, call
 from tests.features.approvals.test_a_stopped_run_never_acts import MAIL, PARTLY, SEND, for_the_sender, typed
 from tests.features.approvals.test_agent_approvals import chat  # noqa: F401
 from tests.features.approvals.test_nobody_asked import statuses
@@ -120,6 +120,24 @@ async def test_an_agents_chat_does_not_repeat_it(chat, team, answer, fake_db, cr
     assert types[-1] == ("done" if "message" in body else "error")
     saved = [r["content"] for r in fake_db.rows("agent_chat_history") if PARTLY in r["content"]]
     assert len(saved) == 1 and "send_mail" in saved[0]
+
+
+@pytest.mark.parametrize("mode", ["solo", "deep_agent"])
+async def test_a_step_that_failed_after_the_agent_was_done_is_not_repeated(
+    chat, team, answer, fake_db, monkeypatch, mode,  # noqa: F811
+):
+    fake_db.rows("standalone_agents")[0]["config"] = agent_config(mode)
+    team.says(asks(call("send_mail", "c1", **MAIL)), "All right.", "More.", "Even more.")
+    await chat()
+
+    async def fail(*args, **kwargs):
+        raise RuntimeError("purple elephant")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(factory, "build_agent_feedback", fail)
+        assert (await answer())[0]["status"] == "error" and team.ran == [SEND]
+    assert (await chat(message="no, stop", thread_id="t-1"))[-1] == "done"
+    assert team.ran == [SEND] and PARTLY in str(chat.events)
 
 
 async def test_a_plan_does_not_repeat_it(plan, chat, team, rows, answer, crash):  # noqa: F811
