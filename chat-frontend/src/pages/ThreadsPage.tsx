@@ -231,7 +231,7 @@ export default function ThreadsPage() {
   if (hasDetail) {
     return (
       <div className="flex h-full flex-col overflow-hidden">
-        <div className="flex items-center gap-3 px-4 py-3 border-b border-spotify-gray bg-white shrink-0">
+        <div className="flex items-center gap-3 px-4 py-3 low:py-0.5 border-b border-spotify-gray bg-white shrink-0">
           <button
             type="button"
             aria-label="Back to the threads"
@@ -239,8 +239,8 @@ export default function ThreadsPage() {
               setActiveDeepAgentId(null);
               navigate('/threads');
             }}
-            className="p-1.5 rounded-lg text-spotify-silver hover:text-spotify-white
-              hover:bg-spotify-gray/50 transition-colors"
+            className="flex items-center justify-center p-1.5 rounded-lg text-spotify-silver hover:text-spotify-white
+              hover:bg-spotify-gray/50 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green"
           >
             <ArrowLeft size={18} aria-hidden />
           </button>
@@ -258,7 +258,7 @@ export default function ThreadsPage() {
 
   return (
     <div className="h-full flex flex-col bg-white overflow-hidden">
-      <div className="px-4 py-3 border-b border-spotify-gray shrink-0 space-y-3">
+      <div className="px-4 py-3 border-b border-spotify-gray shrink-0 space-y-3 low:space-y-2">
         <h1 className="text-lg font-bold text-spotify-white">Threads</h1>
         <div className="relative">
           <Search
@@ -269,6 +269,7 @@ export default function ThreadsPage() {
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
+            aria-label="Search the threads"
             placeholder="Search across all columns..."
             className="spotify-input w-full pl-9 text-sm"
           />

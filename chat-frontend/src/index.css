@@ -110,3 +110,26 @@
     animation: slideUp 0.35s ease-out both;
   }
 }
+
+/* For fingers: a phone in both directions and a tablet, not only a narrow window.
+   `:root` makes these stronger than one utility class. */
+@media (pointer: coarse), (max-width: 767px) {
+  :root button:not([role='switch']),
+  :root nav a,
+  :root select,
+  :root textarea,
+  :root input:not([type='checkbox'], [type='radio'], [type='hidden']) {
+    min-height: 44px;
+  }
+
+  :root button:not([role='switch']) {
+    min-width: 44px;
+  }
+
+  /* iOS zooms into a field with smaller text. */
+  :root select,
+  :root textarea,
+  :root input:not([type='checkbox'], [type='radio'], [type='hidden']) {
+    font-size: 16px;
+  }
+}

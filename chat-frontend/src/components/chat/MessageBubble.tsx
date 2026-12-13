@@ -50,7 +50,7 @@ export default function MessageBubble({ message }: MessageBubbleProps) {
         )}
       </div>
 
-      <div className={`max-w-[70%] rounded-2xl px-4 py-3 ${bubbleBg}`}>
+      <div className={`min-w-0 max-w-[85%] md:max-w-[70%] rounded-2xl px-4 py-3 ${bubbleBg}`}>
         {message.attachments && message.attachments.length > 0 && (
           <MessageAttachments attachments={message.attachments} />
         )}

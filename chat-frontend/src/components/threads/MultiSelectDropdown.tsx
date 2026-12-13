@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import { ChevronDown, X } from 'lucide-react';
+import { ChevronDown } from 'lucide-react';
 
 interface MultiSelectDropdownProps {
   label: string;
@@ -28,40 +28,43 @@ export default function MultiSelectDropdown({ label, options, selected, onChange
     }
   };
 
-  const clearAll = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    onChange([]);
-  };
-
   return (
-    <div ref={ref} className="relative">
+    <div ref={ref} className="relative flex-1 md:flex-none">
       <button
         type="button"
+        aria-expanded={open}
         onClick={() => setOpen(!open)}
         className="flex items-center gap-1.5 px-3 py-1.5 text-xs border border-spotify-gray rounded-lg
-          bg-white hover:bg-spotify-darkgray text-spotify-silver transition-colors min-w-[120px]"
+          bg-white hover:bg-spotify-darkgray text-spotify-silver transition-colors w-full md:min-w-[120px] justify-between
+          focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green"
       >
         <span className="truncate">
           {selected.length === 0
             ? label
             : `${label} (${selected.length})`}
         </span>
-        {selected.length > 0 ? (
-          <X size={12} className="shrink-0 text-spotify-lightgray hover:text-spotify-red" onClick={clearAll} />
-        ) : (
-          <ChevronDown size={12} className="shrink-0" />
-        )}
+        <ChevronDown size={12} className="shrink-0" aria-hidden />
       </button>
 
       {open && (
         <div className="absolute z-50 mt-1 w-56 bg-white border border-spotify-gray rounded-lg shadow-lg max-h-60 overflow-y-auto">
+          {selected.length > 0 && (
+            <button
+              type="button"
+              onClick={() => onChange([])}
+              className="w-full px-3 py-2 text-left text-xs font-medium text-spotify-green hover:bg-spotify-darkgray
+                focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-spotify-green"
+            >
+              Clear
+            </button>
+          )}
           {options.length === 0 && (
             <div className="px-3 py-2 text-xs text-spotify-lightgray">No options</div>
           )}
           {options.map((opt) => (
             <label
               key={opt}
-              className="flex items-center gap-2 px-3 py-2 text-xs text-spotify-white hover:bg-spotify-darkgray cursor-pointer"
+              className="flex min-h-[44px] md:min-h-0 items-center gap-2 px-3 py-2 text-xs text-spotify-white hover:bg-spotify-darkgray cursor-pointer"
             >
               <input
                 type="checkbox"

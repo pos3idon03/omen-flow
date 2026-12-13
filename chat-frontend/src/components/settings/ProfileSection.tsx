@@ -215,25 +215,33 @@ export default function ProfileSection() {
           />
           <button
             type="button"
+            aria-label="Change the avatar"
+            aria-expanded={showAvatarPicker}
             onClick={() => {
               clearMessages();
               setShowAvatarPicker(!showAvatarPicker);
             }}
-            className="absolute inset-0 rounded-full bg-black/40 opacity-0 group-hover:opacity-100
+            className="absolute inset-0 rounded-full bg-black/40 opacity-0 group-hover:opacity-100 focus-visible:opacity-100
                        flex items-center justify-center transition-opacity duration-200 cursor-pointer"
           >
             <Camera size={24} className="text-white" />
           </button>
+          {/* Nothing is hovered on a phone. */}
+          <span className="pointer-events-none absolute bottom-0 right-0 flex h-8 w-8 items-center justify-center rounded-full
+            border-2 border-white bg-spotify-green text-white group-hover:opacity-0" aria-hidden>
+            <Camera size={14} />
+          </span>
         </div>
 
-        <div className="flex-1 pt-1">
+        <div className="w-full min-w-0 flex-1 pt-1">
           {editingName ? (
             <div className="flex items-center gap-2">
               <input
                 type="text"
+                aria-label="Display name"
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
-                className="spotify-input text-base flex-1"
+                className="spotify-input text-base flex-1 min-w-0"
                 placeholder="Enter display name"
                 maxLength={100}
                 autoFocus
@@ -247,20 +255,22 @@ export default function ProfileSection() {
               />
               <button
                 type="button"
+                aria-label="Save the display name"
                 onClick={handleSaveDisplayName}
                 disabled={saving}
-                className="p-2 rounded-lg bg-spotify-green text-white hover:bg-spotify-green-light
+                className="flex items-center justify-center p-2 rounded-lg bg-spotify-green text-white hover:bg-spotify-green-light
                            disabled:opacity-50 transition-colors"
               >
                 {saving ? <Loader2 size={16} className="animate-spin" /> : <Check size={16} />}
               </button>
               <button
                 type="button"
+                aria-label="Cancel"
                 onClick={() => {
                   setDisplayName(user.display_name || '');
                   setEditingName(false);
                 }}
-                className="p-2 rounded-lg bg-spotify-gray text-spotify-silver hover:text-spotify-white
+                className="flex items-center justify-center p-2 rounded-lg bg-spotify-gray text-spotify-silver hover:text-spotify-white
                            transition-colors"
               >
                 <X size={16} />
@@ -268,22 +278,23 @@ export default function ProfileSection() {
             </div>
           ) : (
             <div className="flex items-center gap-2">
-              <h2 className="text-lg font-semibold text-spotify-white">
+              <h2 className="min-w-0 break-words text-lg font-semibold text-spotify-white">
                 {displayName || user.username}
               </h2>
               <button
                 type="button"
+                aria-label="Change the display name"
                 onClick={() => {
                   clearMessages();
                   setEditingName(true);
                 }}
-                className="p-1 rounded text-spotify-lightgray hover:text-spotify-white transition-colors"
+                className="flex items-center justify-center p-1 rounded text-spotify-lightgray hover:text-spotify-white transition-colors"
               >
                 <Pencil size={14} />
               </button>
             </div>
           )}
-          <p className="text-sm text-spotify-lightgray mt-0.5">{user.email}</p>
+          <p className="text-sm text-spotify-lightgray mt-0.5 break-words">{user.email}</p>
           {displayName && displayName !== user.username && (
             <p className="text-xs text-spotify-silver mt-0.5">@{user.username}</p>
           )}
@@ -309,8 +320,9 @@ export default function ProfileSection() {
             <h3 className="text-sm font-medium text-spotify-white">Choose an avatar</h3>
             <button
               type="button"
+              aria-label="Close"
               onClick={() => setShowAvatarPicker(false)}
-              className="p-1 rounded text-spotify-lightgray hover:text-spotify-white transition-colors"
+              className="flex items-center justify-center p-1 rounded text-spotify-lightgray hover:text-spotify-white transition-colors"
             >
               <X size={16} />
             </button>
@@ -359,7 +371,7 @@ export default function ProfileSection() {
           </div>
 
           {/* Upload section */}
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
@@ -442,9 +454,9 @@ function ProfileRow({
   return (
     <div className="flex flex-col gap-0.5 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-0">
       <span className="text-xs text-spotify-silver sm:w-32 sm:shrink-0">{label}</span>
-      <div className="flex items-center gap-2 sm:flex-1">
+      <div className="flex min-w-0 items-center gap-2 sm:flex-1">
         <span
-          className={`text-sm flex-1 ${muted ? 'text-spotify-lightgray italic' : 'text-spotify-white'}`}
+          className={`text-sm flex-1 min-w-0 break-words ${muted ? 'text-spotify-lightgray italic' : 'text-spotify-white'}`}
         >
           {value}
         </span>

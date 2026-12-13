@@ -55,9 +55,9 @@ export default function ChatView() {
 
   if (isWelcome && hasJobPosition) {
     return (
-      <div className="flex-1 flex flex-col items-center bg-white px-4">
+      <div className="flex-1 min-h-0 flex flex-col items-center overflow-y-auto bg-white px-4">
         <div className="flex-1" />
-        <div className="animate-fadeIn text-center mb-4">
+        <div className="animate-fadeIn shrink-0 text-center mb-4">
           {displayName && (
             <h1 className="text-xl font-semibold text-spotify-silver mb-1">
               Hi {displayName}
@@ -67,7 +67,7 @@ export default function ChatView() {
             Where should we start?
           </p>
         </div>
-        <div className="w-full max-w-[720px] animate-fadeIn" style={{ animationDelay: '0.15s' }}>
+        <div className="w-full max-w-[720px] shrink-0 animate-fadeIn" style={{ animationDelay: '0.15s' }}>
           <ChatInput disabled={!canSend} />
         </div>
         <div className="flex-1" />
@@ -97,7 +97,7 @@ export default function ChatView() {
       <MessageList>{question && !running && <InterruptPrompt key={question.id} message={question} />}</MessageList>
 
       {proposal && !running && (
-        <div className="shrink-0 border-t border-spotify-gray">
+        <div className="min-h-[96px] max-h-[60%] overflow-y-auto border-t border-spotify-gray">
           <WorkflowConfirmation pending={proposal} />
         </div>
       )}

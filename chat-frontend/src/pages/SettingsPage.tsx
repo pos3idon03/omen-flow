@@ -46,7 +46,7 @@ export default function SettingsPage() {
   const isMobile = useUIStore((s) => s.isMobile);
 
   return (
-    <div className="h-full flex flex-col md:flex-row overflow-hidden">
+    <div className={`h-full flex ${isMobile ? 'flex-col' : 'flex-row'} overflow-hidden`}>
       <SettingsSidebar
         activeSection={activeSection}
         onSelect={setActiveSection}
@@ -58,7 +58,7 @@ export default function SettingsPage() {
         <MobileSettingsTabs activeSection={activeSection} onSelect={setActiveSection} />
       )}
 
-      <main className="flex-1 flex flex-col overflow-hidden">
+      <main className="flex-1 min-w-0 flex flex-col overflow-hidden">
         <div className="shrink-0 px-4 md:px-6 pt-4 md:pt-6 pb-3 md:pb-4">
           <h1 className="text-lg md:text-xl font-bold text-spotify-white mb-1">
             {SECTION_TITLES[activeSection]}

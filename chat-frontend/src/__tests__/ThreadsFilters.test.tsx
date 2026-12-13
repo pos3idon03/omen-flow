@@ -1,5 +1,6 @@
 import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 import { describe, expect, it, vi } from 'vitest';
 import ThreadsFilters, { getEmptyFilters } from '../components/threads/ThreadsFilters';
@@ -80,5 +81,14 @@ describe('ThreadsFilters component', () => {
       />,
     );
     expect(screen.getByText('Job Role (1)')).toBeInTheDocument();
+  });
+
+  it('takes one filter away with a button of its own', async () => {
+    const onChange = vi.fn();
+    const filters = { ...getEmptyFilters(), jobRoles: ['Analyst'], types: ['Agent'] };
+    render(<ThreadsFilters threads={mockThreads} filters={filters} onChange={onChange} />);
+    screen.getByRole('button', { name: 'Job Role (1)' }).focus();
+    await userEvent.keyboard('{Enter}{Tab}{Enter}');
+    expect(onChange.mock.calls).toEqual([[{ ...filters, jobRoles: [] }]]);
   });
 });

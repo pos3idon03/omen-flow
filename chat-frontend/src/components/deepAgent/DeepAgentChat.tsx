@@ -109,7 +109,7 @@ export default function DeepAgentChat() {
   return (
     <div className="flex flex-col h-full">
       {/* Header */}
-      <div className="flex items-center justify-between px-4 py-3 border-b border-spotify-gray">
+      <div className="flex items-center justify-between px-4 py-3 low:py-0.5 border-b border-spotify-gray">
         <div className="flex items-center gap-2">
           <Bot size={18} className="text-spotify-green" />
           <span className="text-sm font-medium text-spotify-white">Deep Agent</span>
@@ -229,7 +229,7 @@ export default function DeepAgentChat() {
 
       {/* Input for follow-up after completion or error */}
       {showInput && (
-        <div className="px-4 pb-4 pt-2 border-t border-spotify-gray">
+        <div className="px-4 pb-4 pt-2 low:pb-2 border-t border-spotify-gray">
           <div className="rounded-2xl border border-spotify-gray bg-spotify-darkgray px-4 py-3
             has-[textarea:focus-visible]:ring-2 has-[textarea:focus-visible]:ring-spotify-green">
             <textarea
@@ -307,7 +307,7 @@ function MessageBubble({ message, isNewestPlan, planNumber }: MessageBubbleProps
           <Bot size={14} className="text-amber-400" />
         </div>
         <div className="min-w-0 max-w-[80%] rounded-xl px-4 py-3 bg-amber-500/10 border border-amber-500/20">
-          <p className="text-sm text-spotify-silver mb-2">{safeString(message.content)}</p>
+          <p className="text-sm text-spotify-silver mb-2 break-words">{safeString(message.content)}</p>
           {message.questions && message.questions.length > 0 && (
             <ul className="space-y-1.5">
               {message.questions.map((q, i) => (
@@ -319,7 +319,7 @@ function MessageBubble({ message, isNewestPlan, planNumber }: MessageBubbleProps
                     flex items-center justify-center text-[10px] text-amber-400 font-medium mt-0.5">
                     {i + 1}
                   </span>
-                  {safeString(q)}
+                  <span className="min-w-0 break-words">{safeString(q)}</span>
                 </li>
               ))}
             </ul>
@@ -342,7 +342,7 @@ function MessageBubble({ message, isNewestPlan, planNumber }: MessageBubbleProps
               Step {String(message.metadata.step)} — {String(message.metadata.agent_name || 'Agent')} needs more information
             </div>
           )}
-          <p className="text-sm text-spotify-silver mb-2">{safeString(message.content)}</p>
+          <p className="text-sm text-spotify-silver mb-2 break-words">{safeString(message.content)}</p>
           {message.questions && message.questions.length > 0 && (
             <ul className="space-y-1.5">
               {message.questions.map((q, i) => (
@@ -354,7 +354,7 @@ function MessageBubble({ message, isNewestPlan, planNumber }: MessageBubbleProps
                     flex items-center justify-center text-[10px] text-amber-400 font-medium mt-0.5">
                     {i + 1}
                   </span>
-                  {safeString(q)}
+                  <span className="min-w-0 break-words">{safeString(q)}</span>
                 </li>
               ))}
             </ul>
@@ -372,7 +372,7 @@ function MessageBubble({ message, isNewestPlan, planNumber }: MessageBubbleProps
       <div className="flex items-start gap-2 py-1.5 px-3 rounded-lg bg-spotify-gray/30 text-xs text-spotify-silver">
         <div className={`shrink-0 w-2 h-2 mt-1 rounded-full ${allDone ? 'bg-spotify-green' : 'bg-amber-400'}`} />
         {planNumber > 0 && <span className="shrink-0 font-medium">Plan {planNumber}:</span>}
-        <MarkdownContent text={safeString(message.content)} />
+        <MarkdownContent text={safeString(message.content)} className="min-w-0 flex-1 break-words text-sm" />
       </div>
     );
   }

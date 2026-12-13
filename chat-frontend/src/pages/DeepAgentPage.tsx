@@ -15,7 +15,7 @@ export default function DeepAgentPage() {
 
   return (
     <div className="flex h-full overflow-hidden">
-      <div className="flex-1 flex flex-col">
+      <div className="flex-1 min-w-0 flex flex-col">
         <DeepAgentChat />
       </div>
     </div>

@@ -8,9 +8,9 @@ interface AuthLayoutProps {
 
 export default function AuthLayout({ title, subtitle, children }: AuthLayoutProps) {
   return (
-    <div className="min-h-screen flex flex-col md:flex-row">
+    <div className="min-h-dvh flex flex-col md:flex-row">
       {/* Left branded panel */}
-      <div className="relative md:w-1/2 flex flex-col items-center justify-center overflow-hidden bg-gradient-to-br from-[#7C3AED] to-[#8B5CF6] px-8 py-16 md:py-0">
+      <div className="relative md:w-1/2 flex flex-col items-center justify-center overflow-hidden bg-gradient-to-br from-[#7C3AED] to-[#8B5CF6] px-8 py-10 md:py-0">
         {/* Decorative elements */}
         <div className="absolute top-12 left-16 h-3 w-3 rounded-full border border-white/40" />
         <div className="absolute top-10 right-24 text-white/30 text-2xl font-light select-none">+</div>
@@ -40,7 +40,7 @@ export default function AuthLayout({ title, subtitle, children }: AuthLayoutProp
       </div>
 
       {/* Right form panel */}
-      <div className="md:w-1/2 flex items-center justify-center bg-white px-6 py-12 md:py-0">
+      <div className="md:w-1/2 flex items-center justify-center bg-white px-6 py-8">
         <div className="w-full max-w-md">
           {children}
         </div>

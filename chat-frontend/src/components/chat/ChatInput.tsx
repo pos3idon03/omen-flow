@@ -138,11 +138,12 @@ export default function ChatInput({ disabled = false, question }: ChatInputProps
   };
 
   return (
-    <div className="px-4 pb-4 pt-2 bg-spotify-black">
-      <div className="rounded-2xl border border-spotify-gray bg-spotify-darkgray shadow-lg px-4 py-3
+    <div className="px-4 pb-4 pt-2 low:pb-2 bg-spotify-black">
+      <div className="rounded-2xl border border-spotify-gray bg-spotify-darkgray shadow-lg px-4 py-3 low:py-1
+        flat:flex flat:flex-wrap flat:items-center flat:gap-3
         has-[textarea:focus-visible]:ring-2 has-[textarea:focus-visible]:ring-spotify-green">
         {hasAttachments && (
-          <div className="mb-3 space-y-2">
+          <div className="mb-3 flat:mb-0 flat:w-full space-y-2">
             <div className="flex flex-wrap gap-2">
               {pendingFiles.map((pending, idx) => {
                 const kind = classifyFile(pending.file);
@@ -162,11 +163,13 @@ export default function ChatInput({ disabled = false, question }: ChatInputProps
                     <StatusIcon status={pending.status} />
                     <button
                       type="button"
+                      aria-label={`Remove ${pending.file.name}`}
                       onClick={(e) => {
                         e.stopPropagation();
                         handleRemoveFile(idx);
                       }}
-                      className="ml-auto hover:text-spotify-white transition-colors"
+                      className="ml-auto flex shrink-0 items-center justify-center rounded-full hover:text-spotify-white transition-colors
+                        focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green"
                     >
                       <X size={12} />
                     </button>
@@ -187,12 +190,12 @@ export default function ChatInput({ disabled = false, question }: ChatInputProps
           aria-label="Message"
           rows={1}
           disabled={busy}
-          className="w-full resize-none min-h-[40px] max-h-[160px] py-2 px-1
+          className="w-full flat:w-0 flat:flex-1 resize-none min-h-[40px] max-h-[min(160px,25dvh)] py-2 px-1
             bg-transparent text-spotify-white placeholder-spotify-lightgray
             focus:outline-none text-sm"
         />
 
-        <div className="flex items-center justify-between pt-1">
+        <div className="flex items-center justify-between gap-1 pt-1 flat:pt-0">
           <div className="flex items-center gap-1">
             <AttachmentBar
               files={pendingFiles.map((p) => p.file)}

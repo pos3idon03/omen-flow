@@ -48,7 +48,7 @@ export default function Modal({ open, onClose, title, children, wide }: ModalPro
         aria-labelledby={titleId}
         tabIndex={-1}
         className={`bg-spotify-darkgray shadow-2xl border border-spotify-gray flex flex-col focus:outline-none
-          w-full rounded-t-xl md:rounded-xl max-h-[85vh] md:max-h-[90vh]
+          w-full rounded-t-xl md:rounded-xl max-h-[85dvh] md:max-h-[90dvh]
           md:mx-4 ${wide ? 'md:max-w-[800px]' : 'md:max-w-[520px]'}`}
       >
         <div className="flex items-center justify-between px-4 md:px-6 py-3 md:py-4 border-b border-spotify-gray">

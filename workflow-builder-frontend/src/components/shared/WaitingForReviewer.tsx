@@ -57,7 +57,7 @@ export default function WaitingForReviewer({
           to="/approvals"
           target="_blank"
           aria-label="Open approvals (new tab)"
-          className="inline-flex items-center gap-1.5 text-sm font-medium text-spotify-green hover:underline"
+          className="inline-flex items-center gap-1.5 [@media(pointer:coarse)]:min-h-[44px] text-sm font-medium text-spotify-green hover:underline"
         >
           Open approvals <ExternalLink size={12} aria-hidden />
         </Link>

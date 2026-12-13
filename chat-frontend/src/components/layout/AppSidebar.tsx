@@ -100,112 +100,113 @@ function SidebarContent({ open }: { open: boolean }) {
 
   return (
     <>
-      {/* Section 1: Navigation */}
-      <nav className="px-2 space-y-0.5">
-        {NAV_ITEMS.map(({ to, label, icon: Icon, end, badge }) => (
-          <NavLink
-            key={to}
-            to={to}
-            end={end}
-            onClick={closeOnPhone}
-            className={({ isActive }) =>
-              `${LINK_BASE} ${isActive ? LINK_ACTIVE : LINK_INACTIVE}`
-            }
-          >
-            <Icon size={18} className="shrink-0" />
-            {open && (
-              <>
-                <span className="flex-1 truncate">{label}</span>
-                {badge && toGiveCount > 0 && (
-                  <span className="ml-auto inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-bold bg-spotify-red text-white">
-                    {toGiveCount}
-                  </span>
-                )}
-              </>
-            )}
-            {!open && badge && toGiveCount > 0 && (
-              <span className="absolute top-0.5 right-0.5 w-2 h-2 rounded-full bg-spotify-red" />
-            )}
-          </NavLink>
-        ))}
-      </nav>
+      {/* In a low window this scrolls, and the account below stays in reach. */}
+      <div className="min-h-0 flex-1 overflow-y-auto pt-1 pb-2">
+        {/* Section 1: Navigation */}
+        <nav className="px-2 space-y-0.5">
+          {NAV_ITEMS.map(({ to, label, icon: Icon, end, badge }) => (
+            <NavLink
+              key={to}
+              to={to}
+              end={end}
+              onClick={closeOnPhone}
+              className={({ isActive }) =>
+                `${LINK_BASE} ${isActive ? LINK_ACTIVE : LINK_INACTIVE}`
+              }
+            >
+              <Icon size={18} className="shrink-0" />
+              {open && (
+                <>
+                  <span className="flex-1 truncate">{label}</span>
+                  {badge && toGiveCount > 0 && (
+                    <span className="ml-auto inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-bold bg-spotify-red text-white">
+                      {toGiveCount}
+                    </span>
+                  )}
+                </>
+              )}
+              {!open && badge && toGiveCount > 0 && (
+                <span className="absolute top-0.5 right-0.5 w-2 h-2 rounded-full bg-spotify-red" />
+              )}
+            </NavLink>
+          ))}
+        </nav>
 
-      {/* Section 2: Positions */}
-      <div className="mt-4 px-2">
-        {open && (
-          <h3 className="px-3 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-spotify-lightgray">
-            Positions
-          </h3>
-        )}
-        {loadingPositions ? (
-          <div className="flex justify-center py-3">
-            <Loader2 size={16} className="animate-spin text-spotify-lightgray" />
-          </div>
-        ) : (
-          <div className="space-y-0.5">
-            {jobPositions.map((jp) => {
-              const isActive = positionId === jp.id;
-              const JpIcon = getJobIcon(jp.icon);
-              return (
-                <button
-                  key={jp.id}
-                  onClick={() => goTo(`/position/${jp.id}`)}
-                  title={jp.name}
-                  className={`${LINK_BASE} w-full text-left ${
-                    isActive ? LINK_ACTIVE : LINK_INACTIVE
-                  }`}
-                >
-                  <div
-                    className="w-7 h-7 rounded-full flex items-center justify-center shrink-0"
-                    style={{ backgroundColor: getIconColorHex(jp.icon_color) }}
-                  >
-                    <JpIcon size={14} className="text-white" />
-                  </div>
-                  {open && <span className="flex-1 truncate">{jp.name}</span>}
-                </button>
-              );
-            })}
-            {jobPositions.length === 0 && open && (
-              <p className="px-3 py-2 text-xs text-spotify-lightgray">
-                No positions available
-              </p>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* Section 3: Running Threads */}
-      {runningConvs.length > 0 && (
+        {/* Section 2: Positions */}
         <div className="mt-4 px-2">
           {open && (
             <h3 className="px-3 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-spotify-lightgray">
-              Running Threads
+              Positions
             </h3>
           )}
-          <div className="space-y-0.5">
-            {runningConvs.map((conv) => (
-              <button
-                key={conv.id}
-                onClick={() => handleRunningThreadClick(conv.id)}
-                title={conv.title}
-                className={`${LINK_BASE} w-full text-left text-spotify-silver hover:text-spotify-white hover:bg-spotify-gray/50`}
-              >
-                <Loader2 size={14} className="shrink-0 animate-spin text-spotify-green" />
-                {open && (
-                  <span className="flex-1 truncate text-xs">{conv.title}</span>
-                )}
-              </button>
-            ))}
-          </div>
+          {loadingPositions ? (
+            <div className="flex justify-center py-3">
+              <Loader2 size={16} className="animate-spin text-spotify-lightgray" />
+            </div>
+          ) : (
+            <div className="space-y-0.5">
+              {jobPositions.map((jp) => {
+                const isActive = positionId === jp.id;
+                const JpIcon = getJobIcon(jp.icon);
+                return (
+                  <button
+                    key={jp.id}
+                    onClick={() => goTo(`/position/${jp.id}`)}
+                    title={jp.name}
+                    className={`${LINK_BASE} w-full text-left ${
+                      isActive ? LINK_ACTIVE : LINK_INACTIVE
+                    }`}
+                  >
+                    <div
+                      className="w-7 h-7 rounded-full flex items-center justify-center shrink-0"
+                      style={{ backgroundColor: getIconColorHex(jp.icon_color) }}
+                    >
+                      <JpIcon size={14} className="text-white" />
+                    </div>
+                    {open && <span className="flex-1 truncate">{jp.name}</span>}
+                  </button>
+                );
+              })}
+              {jobPositions.length === 0 && open && (
+                <p className="px-3 py-2 text-xs text-spotify-lightgray">
+                  No positions available
+                </p>
+              )}
+            </div>
+          )}
         </div>
-      )}
 
-      {/* Spacer */}
-      <div className="flex-1" />
+        {/* Section 3: Running Threads */}
+        {runningConvs.length > 0 && (
+          <div className="mt-4 px-2">
+            {open && (
+              <h3 className="px-3 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-spotify-lightgray">
+                Running Threads
+              </h3>
+            )}
+            <div className="space-y-0.5">
+              {runningConvs.map((conv) => (
+                <button
+                  key={conv.id}
+                  onClick={() => handleRunningThreadClick(conv.id)}
+                  title={conv.title}
+                  className={`${LINK_BASE} w-full text-left text-spotify-silver hover:text-spotify-white hover:bg-spotify-gray/50`}
+                >
+                  <Loader2 size={14} className="shrink-0 animate-spin text-spotify-green" />
+                  {open && (
+                    <span className="flex-1 truncate text-xs">{conv.title}</span>
+                  )}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+      </div>
 
       {/* A bot that answers nobody yet */}
       {waitingBots.length > 0 && (
-        <div className="px-2 pb-2">
+        <div className="shrink-0 px-2 pb-2">
           {waitingBots.map((service) => {
             const hint = `Finish connecting your ${service === 'slack' ? 'Slack' : 'Telegram'} bot`;
             return (
@@ -227,7 +228,7 @@ function SidebarContent({ open }: { open: boolean }) {
       )}
 
       {/* User area */}
-      <div className="px-3 py-3 border-t border-spotify-gray" ref={userMenuRef}>
+      <div className="shrink-0 px-3 py-3 border-t border-spotify-gray" ref={userMenuRef}>
         <div className="relative">
           <button
             type="button"
@@ -305,7 +306,7 @@ export default function AppSidebar() {
             border-r border-spotify-gray transition-[transform,visibility] duration-200
             ${open ? 'translate-x-0' : '-translate-x-full invisible'}`}
         >
-          <div className="flex items-center justify-between px-4 h-14 border-b border-spotify-gray">
+          <div className="flex items-center justify-between px-4 h-14 shrink-0 border-b border-spotify-gray">
             <span className="font-display text-lg font-bold tracking-wider text-spotify-white">
               OMEN
             </span>
@@ -339,7 +340,7 @@ export default function AppSidebar() {
           type="button"
           onClick={toggle}
           aria-label={open ? 'Collapse the sidebar' : 'Expand the sidebar'}
-          className="ml-auto p-1.5 rounded-lg text-spotify-lightgray hover:text-spotify-white
+          className="ml-auto flex items-center justify-center p-1.5 rounded-lg text-spotify-lightgray hover:text-spotify-white
             hover:bg-spotify-gray/50 transition-colors"
         >
           {open ? <ChevronLeft size={16} /> : <ChevronRight size={16} />}

@@ -6,7 +6,8 @@ export interface Toast {
   type: 'success' | 'error' | 'info';
 }
 
-const MOBILE_QUERY = '(max-width: 767px)';
+/** Also a phone on its side and an upright tablet: the menus would leave too little there. */
+const MOBILE_QUERY = '(max-width: 767px), (pointer: coarse) and (max-width: 1023px)';
 
 interface UIStore {
   sidebarOpen: boolean;

@@ -15,7 +15,7 @@ export default function AuthGuard() {
 
   if (unreachable) {
     return (
-      <div role="alert" className="flex h-screen flex-col items-center justify-center gap-4 bg-spotify-black px-4 text-center text-sm text-spotify-silver">
+      <div role="alert" className="flex h-dvh flex-col items-center justify-center gap-4 bg-spotify-black px-4 text-center text-sm text-spotify-silver">
         <p>The server could not be asked who you are. You are still signed in.</p>
         <Button size="sm" onClick={() => void useAuthStore.getState().hydrateFromStorage()}>Try again</Button>
       </div>
@@ -24,7 +24,7 @@ export default function AuthGuard() {
 
   if (!hydrated) {
     return (
-      <div className="flex h-screen items-center justify-center bg-spotify-black text-spotify-silver text-sm">
+      <div className="flex h-dvh items-center justify-center bg-spotify-black text-spotify-silver text-sm">
         Loading…
       </div>
     );
