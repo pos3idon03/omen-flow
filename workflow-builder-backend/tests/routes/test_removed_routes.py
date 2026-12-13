@@ -12,6 +12,9 @@ from app.features.auth.middleware import _PUBLIC_PREFIXES, _is_public_path
         "/user-oauth/status",
         "/tools/nango/auth/status",
         "/tools/nango/auth/health",
+        "/workflows/w1/scenarios",
+        "/workflows/w1/accuracy/runs",
+        "/workflows/w1/accuracy/runs/r1",
     ],
 )
 async def test_removed_get_routes_are_gone(client, path):
@@ -26,6 +29,9 @@ async def test_removed_get_routes_are_gone(client, path):
         "/tools/nango/auth/verify",
         "/tools/nango/auth/refresh-all",
         "/slack/interactivity",
+        "/workflows/w1/scenarios",
+        "/workflows/w1/accuracy/run",
+        "/workflows/w1/accuracy/runs/r1/baseline",
     ],
 )
 async def test_removed_post_routes_are_gone(client, path):

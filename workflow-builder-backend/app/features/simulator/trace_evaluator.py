@@ -378,9 +378,9 @@ async def _evaluate_language(
 
     try:
         from litellm import acompletion
-        from app.features.workflow_accuracy.accuracy_judge import _get_ordered_models
+        from app.features.settings.settings_manager import get_ordered_system_llm_model_strings
 
-        models = await _get_ordered_models()
+        models = await get_ordered_system_llm_model_strings()
         model = models[0]["model"] if models else "gpt-4o-mini"
         api_key = models[0].get("api_key") if models else None
 
