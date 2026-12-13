@@ -1,6 +1,6 @@
 import { useApprovalStore } from '../../stores/approvalStore';
 import type { WaitingStep } from '../../stores/deepAgentStore';
-import { whoAnswers } from '../../utils/approvalOfRun';
+import { whoAnswers } from '../../utils/approvalText';
 import ActionReview from '../shared/ActionReview';
 import WaitingForReviewer from '../shared/WaitingForReviewer';
 

@@ -4,7 +4,7 @@ import { Bot, Clock, MessageSquare, Paperclip, Users, Workflow } from 'lucide-re
 import type { Approval, ApprovalDecision, OriginalInput } from '../../types/approval';
 import { useApprovalStore } from '../../stores/approvalStore';
 import { useChatStore } from '../../stores/chatStore';
-import { whoAnswers } from '../../utils/approvalOfRun';
+import { descriptionOf, whoAnswers } from '../../utils/approvalText';
 import { closedReason } from '../../utils/closedQuestion';
 import { VisibleText } from '../shared/ActionArguments';
 import ActionReview from '../shared/ActionReview';
@@ -99,11 +99,7 @@ function ApprovalDetail({ approval, onClose, readOnly }: { approval: Approval; o
 /** The text about a request, for what `ActionReview` does not show in its own way. */
 function Description({ approval }: { approval: Approval }) {
   const { metadata } = approval;
-  // The server puts the warning before the description too, and it has a place of its own here.
-  const before = metadata?.note ? `${metadata.note}\n\n` : '';
-  const text = before && approval.description.startsWith(before)
-    ? approval.description.slice(before.length)
-    : approval.description;
+  const text = descriptionOf(approval);
   if (!text) return <p className="text-sm text-spotify-silver">No description.</p>;
   if (metadata?.action_type === 'guard') {
     return <p className="whitespace-pre-wrap break-words text-sm text-spotify-white"><VisibleText text={text} /></p>;

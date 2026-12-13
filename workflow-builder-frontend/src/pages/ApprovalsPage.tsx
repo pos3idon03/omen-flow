@@ -8,6 +8,7 @@ import TopBar from '../components/layout/TopBar';
 import Button from '../components/shared/Button';
 import { useUIStore } from '../stores/uiStore';
 import { isToolFailure } from '../utils/actionReview';
+import { descriptionOf, whoAnswers } from '../utils/approvalText';
 import { closedReason } from '../utils/closedQuestion';
 import type { Approval, ApprovalDecision, ApprovalLists, ApprovalStatus } from '../types/approval';
 
@@ -29,21 +30,10 @@ function when(iso: string | null): string {
   return iso ? new Date(iso).toLocaleString() : '';
 }
 
-function whoAnswers(approval: Approval): string {
-  if (approval.operational_role_name) return `A member of ${approval.operational_role_name} answers this.`;
-  return approval.operational_role_id
-    ? 'A member of the chosen role answers this.'
-    : 'Anyone with the Builder role can answer this.';
-}
-
 /** The text about a request, for what `ActionReview` does not show in its own way. */
 function Description({ approval }: { approval: Approval }) {
   const { metadata } = approval;
-  // The server puts the warning before the description too, and it has a place of its own here.
-  const before = metadata?.note ? `${metadata.note}\n\n` : '';
-  const text = before && approval.description.startsWith(before)
-    ? approval.description.slice(before.length)
-    : approval.description;
+  const text = descriptionOf(approval);
   if (!text) return null;
   if (metadata?.action_type === 'guard') {
     return <p className="whitespace-pre-wrap break-words text-sm text-spotify-white"><VisibleText text={text} /></p>;
