@@ -184,7 +184,7 @@ app really has, so a new route without a decision fails there.
 | The file that a reviewer approved is the file that is used | `whose_file_it_is`: `what_was_approved_cannot_be_exchanged_meanwhile`, `a_job_that_is_tried_again_does_not_undo_a_change` |
 | A path or a name typed into a message opens no file of somebody else | `whose_file_it_is`: `a_path_typed_into_a_message_gives_only_the_own_file`, `a_name_typed_into_a_message_gives_nothing`, `a_bot_reads_what_was_sent_to_it` |
 | Arguments that worked in one conversation are no examples for another | `whose_file_it_is`: `the_arguments_of_one_conversation_are_no_examples_for_another` |
-| The log of the whole backend holds no name and no text of an attached file | `whose_file_it_is`: `the_log_holds_no_name_and_no_text_of_a_file` |
+| While an attached file is stored and read, no log of the app holds its name or text | `whose_file_it_is`: `the_log_holds_no_name_and_no_text_of_a_file` |
 | A knowledge base of a conversation is only for those who may read that, on every route and in the list | `stores_of_conversations`: `every_route_is_closed_to_others`, `the_list_and_the_store_itself`, `a_request_does_not_move_a_store_to_another_conversation`, `a_question_is_changed_only_through_its_own_store` |
 | Nobody connects the files of a conversation to an agent or a workflow, and no other conversation reads them | `stores_that_cannot_be_connected`: `nobody_connects_the_files_of_a_conversation`, `a_node_reads_only_the_files_of_the_conversation_that_runs`, `so_does_an_agent` |
 | An error of a knowledge base does not tell the text of the exception | `stores_of_conversations`: `the_text_of_an_error_is_not_told`, `nor_that_of_an_evaluation` |
