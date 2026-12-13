@@ -2648,7 +2648,7 @@ async def _run_graph_to_stream(
         return {"status": "error", "thread_id": thread_id, "error": said, "cut_off": action_note}
 
 
-_EVALUATOR_NODES = ("_seq_eval_", "_eval_")  # their notes are no answers
+_EVALUATOR_NODES = ("_seq_eval_", "_evaluator")  # how the names of their nodes begin: their notes are no answers
 
 
 def extract_agent_response(node_outputs: list[dict[str, Any]]) -> str:
