@@ -1,7 +1,7 @@
-"""What the app, the conversation and the log get from a plan: streamed in its request, or run by the worker.
+"""What the app, the conversation and the log get from a plan that the worker runs.
 
-Like ``test_every_way_to_run``: ``every_way_to_run_a_plan.json`` was written by the code from before both had one
-loop. The agent is a script here. Plans whose agents really ask and act are in ``approvals/test_plans_ask.py``.
+Like ``test_every_way_to_run``: ``every_way_to_run_a_plan.json`` was written by the code from before it shared one
+loop with a stream that is gone now. The agent is a script here. Plans whose agents really ask and act are in ``approvals/test_plans_ask.py``.
 """
 
 import asyncio
@@ -24,7 +24,6 @@ PLAN = {"steps": [
 ASKS = "Before I go on I need more information.\n1. Which address should I send the mail to?\n2. What is the subject of it?"
 LONG = "word " * 60
 BROKEN = RuntimeError(runs.SECRET)
-WAYS = ("stream", "worker")
 
 
 def ends(text: str) -> list:
@@ -66,19 +65,15 @@ class PlanStory:
             else:
                 await part()
 
-    async def go(self, way: str, agents: list[list], plan=None, answer: str | None = None, **more) -> None:
+    async def go(self, agents: list[list], plan=None, answer: str | None = None, **more) -> None:
         self.agents = agents
         given = {"plan": plan or PLAN, "conversation_id": "conv-1", "user_id": "u", "original_intent": "Do it all", **more}
         if answer is not None:
             given |= {"resume_from_step": 2, "user_answer": answer}
         do = deep_agent_orchestrator
         try:
-            if way == "stream":
-                async for event in (do.stream_execute if answer is None else do.stream_resume_execute)(**given):
-                    self.told.append(f"event {event[6:].strip()}")
-            else:
-                run = do.execute_plan_to_stream if answer is None else do.resume_execute_to_stream
-                self.told.append(f"result {json.dumps(await run(run_id='r1' if answer is None else 'r2', **given))}")
+            run = do.execute_plan_to_stream if answer is None else do.resume_execute_to_stream
+            self.told.append(f"result {json.dumps(await run(run_id='r1' if answer is None else 'r2', **given))}")
         except BaseException as exc:
             self.told.append(f"raised {type(exc).__name__} {exc}".replace(runs.SECRET, "<its text>"))
             if isinstance(exc, asyncio.CancelledError):
@@ -130,69 +125,58 @@ AGENTS = {
 }
 
 
-@pytest.mark.parametrize("way", WAYS)
 @pytest.mark.parametrize("name", AGENTS)
-async def test_a_plan(story, name, way):
-    await story.go(way, [list(step) for step in AGENTS[name]])
-    agree(f"{name}, {way}", await story.outcome())
+async def test_a_plan(story, name):
+    await story.go([list(step) for step in AGENTS[name]])
+    agree(f"{name}, worker", await story.outcome())
 
 
-@pytest.mark.parametrize("way", WAYS)
-async def test_a_plan_without_steps(story, way):
-    await story.go(way, [], {"steps": []})
-    agree(f"no steps, {way}", await story.outcome())
+async def test_a_plan_without_steps(story):
+    await story.go([], {"steps": []})
+    agree("no steps, worker", await story.outcome())
 
 
-@pytest.mark.parametrize("way", WAYS)
-async def test_no_steps_left(story, way):
-    await story.go(way, [], start_from_step=9, origin="orbit", prior_context="Before.")
-    agree(f"no steps left, {way}", await story.outcome())
+async def test_no_steps_left(story):
+    await story.go([], start_from_step=9, origin="orbit", prior_context="Before.")
+    agree("no steps left, worker", await story.outcome())
 
 
 @pytest.mark.parametrize("error", [BROKEN, WorkflowBuilderError(runs.SENTENCE)])
-@pytest.mark.parametrize("way", WAYS)
-async def test_the_plan_itself_fails(story, monkeypatch, way, error):
+async def test_the_plan_itself_fails(story, monkeypatch, error):
     async def fail(*args):
         raise error
 
     monkeypatch.setattr(deep_agent_orchestrator, "_detect_step_clarification", fail)
-    await story.go(way, [DONE])
-    agree(f"plan fails with {type(error).__name__}, {way}", await story.outcome())
+    await story.go([DONE])
+    agree(f"plan fails with {type(error).__name__}, worker", await story.outcome())
 
 
-@pytest.mark.parametrize("way", WAYS)
-async def test_the_users_answer(story, way):
-    await story.go(way, [DONE, ends(ASKS)])
-    await story.go(way, [ends("Sent."), ends("Noted.")], answer="to a@example.com", prior_context="Looked.")
-    agree(f"user answers, {way}", await story.outcome())
+async def test_the_users_answer(story):
+    await story.go([DONE, ends(ASKS)])
+    await story.go([ends("Sent."), ends("Noted.")], answer="to a@example.com", prior_context="Looked.")
+    agree("user answers, worker", await story.outcome())
 
 
-@pytest.mark.parametrize("way", WAYS)
-async def test_an_answer_to_a_stopped_plan(story, way):
-    await story.go("worker", [DONE, ends(ASKS)])
+async def test_an_answer_to_a_stopped_plan(story):
+    await story.go([DONE, ends(ASKS)])
     await run_event_stream.request_cancellation("r1")
     await waiting_steps.stop_if_paused("r1")
-    await story.go(way, [], answer="to a@example.com")
-    agree(f"answer to a stopped plan, {way}", await story.outcome())
+    await story.go([], answer="to a@example.com")
+    agree("answer to a stopped plan, worker", await story.outcome())
 
 
-@pytest.mark.parametrize("way", WAYS)
-async def test_an_answer_that_cannot_be_checked(story, monkeypatch, way):
+async def test_an_answer_that_cannot_be_checked(story, monkeypatch):
     async def fail(*args):
         raise BROKEN
 
     monkeypatch.setattr(waiting_steps, "take_pause", fail)
-    if way == "stream":
-        await story.go(way, [], answer="yes")
-        agree(f"answer not checked, {way}", await story.outcome())
-    else:  # its job deals with it
-        with pytest.raises(RuntimeError):
-            await deep_agent_orchestrator.resume_execute_to_stream("r2", PLAN, "conv-1", "u", "", 2, "yes")
+    with pytest.raises(RuntimeError):  # its job deals with it
+        await deep_agent_orchestrator.resume_execute_to_stream("r2", PLAN, "conv-1", "u", "", 2, "yes")
 
 
 async def test_after_a_reviewers_answer(story):
     """The first step was done before this: only its result is told."""
-    await story.go("worker", [ends("Noted.")], answer="", step_response="Sent.", completed_before=1, begun_id="job-1")
+    await story.go([ends("Noted.")], answer="", step_response="Sent.", completed_before=1, begun_id="job-1")
     agree("step was done, worker", await story.outcome())
 
 
@@ -202,10 +186,9 @@ async def test_after_a_reviewers_answer(story):
     {"type": "interrupt", "notification_channel": "approvals_page", "agent_id": "a-1", "thread_id": "t-9", "resume_run_id": "r9"},
     {"type": "error", "message": "Not known.", "may_wait": True},
 ], ids=["sender", "nobody asked", "reviewer", "not known"])
-@pytest.mark.parametrize("way", WAYS)
-async def test_a_step_that_asks(story, way, asked, request):
-    await story.go(way, [[asked], DONE, DONE])
-    agree(f"asks {request.node.callspec.id}", await story.outcome())
+async def test_a_step_that_asks(story, asked, request):
+    await story.go([[asked], DONE, DONE])
+    agree(f"asks worker-{request.node.callspec.id}", await story.outcome())
 
 
 @pytest.mark.parametrize("when", ["before", "during", "at the question", "shutdown"])
@@ -221,21 +204,10 @@ async def test_a_worker_that_is_stopped(story, when):
     if when == "before":
         await stop()
     step = {"during": [stop], "at the question": [stop, *ends(ASKS)], "shutdown": [killed]}.get(when, DONE)
-    task = asyncio.create_task(story.go("worker", [step, DONE, DONE]))
+    task = asyncio.create_task(story.go([step, DONE, DONE]))
     await asyncio.wait({task}, timeout=4)
     assert task.done()
     agree(f"stopped {when}, worker", await story.outcome())
-
-
-async def test_a_stream_that_is_cut_off(story):
-    async def killed():
-        task.cancel()
-        await asyncio.sleep(5)
-
-    task = asyncio.create_task(story.go("stream", [[*CALLS[:5], killed]]))
-    await asyncio.wait({task}, timeout=4)
-    assert task.done()
-    agree("cut off, stream", await story.outcome())
 
 
 @pytest.mark.parametrize("kind", ["step_start", "tool_call", "step_done", "step_clarification", "execution_paused", "done"])
@@ -250,7 +222,7 @@ async def test_a_worker_that_cannot_tell_an_event(story, monkeypatch, kind):
         return await real(run_id, event)
 
     monkeypatch.setattr(run_event_stream, "publish_event", publish)
-    await story.go("worker", [CALLS, ends(ASKS) if kind in ("step_clarification", "execution_paused") else DONE, DONE])
+    await story.go([CALLS, ends(ASKS) if kind in ("step_clarification", "execution_paused") else DONE, DONE])
     assert failed
     agree(f"cannot tell {kind}, worker", await story.outcome())
 

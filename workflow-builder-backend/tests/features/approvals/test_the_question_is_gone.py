@@ -7,7 +7,7 @@ import pytest
 from app.dtos.deep_agent_orchestrator_dto import ResumeDeepAgentRunRequest
 from app.features.agents import waiting_steps
 from app.features.approvals import approval_manager
-from app.features.workflow import pause_gate, reviewer_questions, workflow_executor
+from app.features.workflow import pause_gate, reviewer_questions
 from app.features.workflow.run_event_stream import request_cancellation
 from app.utils import errors
 from tests.features.approvals.agent_kit import asks, call
@@ -65,17 +65,9 @@ async def test_an_approval(run, rows, client, why):
         assert is_gone(await client.post(f"/approvals/{rows()[0]['id']}/resolve", json={"decision": "approved"}))
 
 
-@pytest.mark.parametrize("path", ["/threads/t-1/resume", "/runs/resume"])
-async def test_an_answer_to_nothing(run, client, path):
+async def test_an_answer_to_nothing(run, client):
     await job()
-    assert is_gone(await client.post(path, json=BODY))
-
-
-async def test_an_answer_to_nothing_on_a_stream(run, client):
-    await job()
-    for path in ("/threads/t-1/resume/stream", "/chat/threads/t-1/resume/stream"):
-        last = last_event(await client.post(path, json=BODY))
-        assert (last["type"], last["code"]) == ("error", CODE) and last["message"]
+    assert is_gone(await client.post("/runs/resume", json=BODY))
 
 
 async def test_the_buttons_of_an_agents_chat(chat, team):  # noqa: F811
@@ -85,18 +77,14 @@ async def test_the_buttons_of_an_agents_chat(chat, team):  # noqa: F811
     assert chat.events[-1]["code"] == CODE
 
 
-@pytest.mark.parametrize("path", ["/workflows/wf-1/execute", "/threads/t-1/resume", "/runs/start", "/runs/resume", "/chat/route"])
+@pytest.mark.parametrize("path", ["/workflows/wf-1/execute", "/runs/start", "/runs/resume"])
 async def test_a_question_that_was_ended_because_nobody_can_be_asked(run, client, monkeypatch, path):
     async def ended(thread_id):
         return True
 
-    async def routed(**kwargs):
-        return await workflow_executor.execute_workflow("wf-1", "x", thread_id="t-1")
-
     run.plan = [SEND]
     await job()
     monkeypatch.setattr(reviewer_questions, "repair_question", ended)
-    monkeypatch.setattr("app.features.workflow.chat_router.route_and_execute", routed)
     assert is_gone(await client.post(path, json=BODY))
 
 
@@ -105,9 +93,6 @@ async def test_a_plan_that_was_stopped_while_it_asked(plan, client):  # noqa: F8
     await waiting_steps.begin_pause("r1", as_sent, "conv-1", "u", None, 1)
     await pause_gate.set_plan_run("r1", stopped=True)
     assert is_gone(await client.post("/deep-agent/runs/resume", json=PLAN_ANSWER))
-    response = await client.post("/deep-agent/execute/resume/stream", json=PLAN_ANSWER)
-    refused = json.loads(response.text.split("data: ")[1])
-    assert (refused["type"], refused["code"]) == ("error", CODE) and refused["content"]
 
 
 async def test_the_run_of_a_queued_answer(run, client, fake_redis, monkeypatch):
@@ -124,7 +109,7 @@ async def test_the_run_of_a_queued_answer(run, client, fake_redis, monkeypatch):
 async def test_other_refusals_do_not_have_this_code(run, client):
     run.plan = [SEND]
     await job()
-    for path in ("/threads/t-1/resume", "/runs/resume", "/runs/start"):
+    for path in ("/workflows/wf-1/execute", "/runs/resume", "/runs/start"):
         response = await client.post(path, json=BODY)
         assert response.status_code == 409 and response.json() == {
             "detail": "This is waiting for a reviewer's approval. It will continue once they answer.",

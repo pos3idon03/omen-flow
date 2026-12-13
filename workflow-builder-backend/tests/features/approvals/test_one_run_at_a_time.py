@@ -9,7 +9,7 @@ from arq import Retry
 from langgraph.graph import END, START, StateGraph
 
 from app.features.queue import worker
-from app.features.workflow import agent_tester, thread_lock, workflow_executor
+from app.features.workflow import agent_tester, run_event_stream, thread_lock, workflow_executor
 from app.graph.state import WorkflowState
 from app.utils.errors import RunLockLostError, RunLockUnavailableError, ThreadBusyError
 from tests.features.approvals.test_stopped_runs import BUSY, SEND, Gate, collect, reached, type_execute, type_job
@@ -113,17 +113,17 @@ async def test_the_routes_say_the_run_is_still_working(run, store, client, fake_
     start = {"message": "approved", "thread_id": "t-1"}
     for path, body in (
         ("/workflows/wf-1/execute", start), ("/runs/start", {**start, "workflow_id": "wf-1"}),
-        ("/threads/t-1/resume", answer), ("/runs/resume", {**answer, "thread_id": "t-1"}),
+        ("/runs/resume", {**answer, "thread_id": "t-1"}),
     ):
         r = await client.post(path, json=body)
         assert (r.status_code, r.json()["detail"]) == (409, BUSY), path
     assert fake_redis.jobs == [] and run.texts == []
 
 
-@pytest.mark.parametrize("stop", ["stop button", "client gone"])
+@pytest.mark.parametrize("stop", ["stop button", "shutdown"])
 async def test_cancelling_frees_the_thread(run, store, stop):
     run.plan, run.before["boss"] = [SEND], Gate()
-    task = asyncio.create_task(collect(workflow_executor.execute_workflow_stream("wf-1", "go", thread_id="t-1")))
+    task = asyncio.create_task(type_execute("go"))
     await reached(run.before["boss"])
     if stop == "stop button":
         await workflow_executor.terminate_workflow("t-1")
@@ -135,15 +135,6 @@ async def test_cancelling_frees_the_thread(run, store, stop):
     assert (await type_execute("again"))["interrupted"]
 
 
-async def test_a_reader_that_leaves_between_two_events_frees_the_thread(run, store):
-    run.plan = [SEND]
-    stream = workflow_executor.execute_workflow_stream("wf-1", "go", thread_id="t-1")
-    await anext(stream)
-    assert KEY in store.store
-    await stream.aclose()
-    assert KEY not in store.store
-
-
 async def test_a_worker_shutdown_frees_the_thread(run, store):
     run.plan, run.before["agent"] = [SEND], Gate()
     job = asyncio.create_task(type_job("go"))
@@ -153,33 +144,20 @@ async def test_a_worker_shutdown_frees_the_thread(run, store):
     assert KEY not in store.store
 
 
-async def test_the_next_message_may_follow_the_last_event_at_once(run, store, fake_redis):
+async def test_the_next_message_may_follow_the_last_event_at_once(run, store, fake_redis, monkeypatch):
     """The app sends it as soon as it sees ``done`` or ``interrupt``."""
-    held = []
-    async for event in workflow_executor.execute_workflow_stream("wf-1", "go", thread_id="t-1"):
-        if '"done"' in event:
-            held.append(KEY in store.store)
+    real, held = run_event_stream.publish_event, []
+
+    async def publish(run_id, event):
+        if event["type"] in ("done", "interrupt"):
+            held.append((event["type"], KEY in store.store))
+        return await real(run_id, event)
+
+    monkeypatch.setattr(run_event_stream, "publish_event", publish)
+    await type_job("go")
     run.plan = [SEND]
-    async for event in workflow_executor.execute_workflow_stream("wf-1", "go", thread_id="t-2"):
-        if '"interrupt"' in event:
-            held.append("thread_run:t-2" in store.store)
-    assert held == [False, False]
-
-
-async def test_a_finishing_run_leaves_the_next_one_alone(run, store):
-    """The first stream is read to its last event, but not to its end, when the next message comes."""
-    first = workflow_executor.execute_workflow_stream("wf-1", "go", thread_id="t-1")
-    async for event in first:
-        if '"done"' in event:
-            break
-    run.before["agent"] = Gate()
-    second = asyncio.create_task(collect(workflow_executor.execute_workflow_stream("wf-1", "go", thread_id="t-1")))
-    await reached(run.before["agent"])
-    await first.aclose()
-    assert KEY in store.store
-    assert (await workflow_executor.terminate_workflow("t-1"))["terminated"]
-    await asyncio.gather(second, return_exceptions=True)
-    assert KEY not in store.store
+    await type_job("and now")
+    assert held == [("done", False), ("interrupt", False)]
 
 
 @pytest.mark.parametrize("trouble", ["busy", "redis down"])

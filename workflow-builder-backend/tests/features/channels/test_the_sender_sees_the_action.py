@@ -254,7 +254,7 @@ async def test_a_guard_for_a_reviewer_stays_with_the_reviewer(talk, run, rows, m
     )
     assert [shown(post) for post in talk.posts] == [run_origin.WAITS_MESSAGE] and len(rows("pending")) == 1
     with pytest.raises(ReviewerRequiredError):
-        await workflow_executor.resume_workflow("wf-1", rows()[0]["thread_id"], "yes")
+        await workflow_executor.resume_workflow_to_stream("r1", "wf-1", rows()[0]["thread_id"], "yes")
     assert run.ran == []
 
 

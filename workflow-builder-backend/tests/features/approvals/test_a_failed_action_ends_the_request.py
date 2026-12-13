@@ -21,6 +21,7 @@ from tests.features.approvals.test_agent_approvals import chat  # noqa: F401
 from tests.features.approvals.test_nobody_asked import first_pass, statuses  # noqa: F401
 from tests.features.approvals.test_plans_ask import plan, three_steps  # noqa: F401
 from tests.features.approvals.test_stop_and_shutdown import Gate, job, reached, shut_down
+from tests.features.approvals.test_stopped_runs import type_answer
 from tests.features.approvals.test_typed_text_after_a_crash import RAN, crash, send_text  # noqa: F401
 
 TOOLS = ("send_mail", "delete_record")
@@ -139,7 +140,7 @@ async def test_the_answer_is_refused_and_says_why(two, rows, work, client, slack
 
 async def test_typed_text_closes_it_too(two, rows, other_waits):
     with pytest.raises(NoQuestionError, match=PARTLY):
-        await workflow_executor.resume_workflow("wf-1", "t-1", "no, stop")
+        await type_answer("no, stop")
     assert len(two.ran) == 1 and statuses(rows) == ["approved", "superseded"]
 
 
@@ -231,24 +232,19 @@ async def test_the_plan_says_it(plan, team, answer, crash):  # noqa: F811
 # -- nothing goes on by itself ------------------------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("way", ["execute", "stream", "job", "resume", "resume stream", "resume job"])
+@pytest.mark.parametrize("way", ["execute", "job", "resume job"])
 async def test_what_the_sender_approved_runs_once(run, monkeypatch, fake_redis, way):
     """Its step fails, and the run would go on from the checkpoint by itself."""
     for_the_sender(monkeypatch)
     run.plan = [("send_mail", MAIL)]
     await job()
     run.fail_late = True
-    app = {"app": pause_gate.AppAnswer(await run.pause_id())}
-    if way in ("execute", "resume"):
-        go = getattr(workflow_executor, f"{way}_workflow")
-        args = ("wf-1", "yes", "t-1") if way == "execute" else ("wf-1", "t-1", "yes")
+    if way == "execute":
         with pytest.raises(WorkflowExecutionError) as failed:
-            await go(*args, **app)
+            await workflow_executor.execute_workflow(
+                "wf-1", "yes", "t-1", app=pause_gate.AppAnswer(await run.pause_id()),
+            )
         said = failed.value.message
-    elif way in ("stream", "resume stream"):
-        go = getattr(workflow_executor, "execute_workflow_stream" if way == "stream" else "resume_workflow_stream")
-        args = ("wf-1", "yes", "t-1") if way == "stream" else ("wf-1", "t-1", "yes")
-        said = [e async for e in go(*args, **app)][-1]
     else:
         assert (await typed("execute" if way == "job" else "resume"))["status"] == "error"
         said = fake_redis.events("r2")[-1]["message"]
@@ -259,10 +255,9 @@ async def test_what_the_sender_approved_runs_once(run, monkeypatch, fake_redis, 
     assert run.ran == []
 
 
-@pytest.mark.parametrize("way", ["execute", "stream"])
-async def test_a_run_without_an_approved_action_still_goes_on_by_itself(run, rows, fake_redis, way):
+async def test_a_run_without_an_approved_action_still_goes_on_by_itself(run, rows, fake_redis):
     run.plan, run.fail_early = [("send_mail", MAIL)], True
-    await send_text(way, fake_redis, "go")
+    await send_text("execute", fake_redis, "go")
     assert statuses(rows) == ["pending"] and not run.fail_early
 
 

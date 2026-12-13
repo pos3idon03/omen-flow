@@ -1,12 +1,10 @@
 """What was still missing for plans: half stored pauses, a store that is down, and plans of one conversation."""
 
-import json
-
 import pytest
 
 from app.features.agents import deep_agent_orchestrator, waiting_steps
 from app.features.queue import worker
-from app.features.workflow import agent_tester, checkpoint_pool, pause_gate, stop
+from app.features.workflow import agent_tester, checkpoint_pool, pause_gate, run_event_stream, stop
 from tests.features.approvals.agent_kit import asks, call
 from tests.features.approvals.test_a_stopped_plan_stays_stopped import (  # noqa: F401 (fixtures)
     ASKS, BY_RUN, REQUEST, STOPPED, answer_plan, messages, paused, run_plan_job, start_plan,
@@ -17,12 +15,6 @@ from tests.features.approvals.test_plans_ask import PLAN, plan, three_steps  # n
 ANSWER = {**REQUEST, "resume_from_step": 2, "user_answer": "The first one", "prior_context": "Looked."}
 NOT_READ = "I could not check the question you answered, so your answer was not used. Please try again in a moment."
 NOT_QUEUED = "This cannot be started right now. Please try again in a moment."
-
-
-async def stream(client, path: str, body: dict) -> list[dict]:
-    response = await client.post(f"/deep-agent/{path}", json=body)
-    assert response.status_code == 200
-    return [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
 
 
 def live(fake_db) -> list[str]:
@@ -71,7 +63,6 @@ async def test_an_answer_is_refused_for_now_while_the_store_is_down(
     store_down()
     response = await answer_plan(client)
     assert response.status_code == 503 and response.json()["detail"] == NOT_READ
-    assert [e.get("content") for e in await stream(client, "execute/resume/stream", ANSWER)] == [NOT_READ, None]
     assert fake_redis.jobs == [] and len(team.model.seen) == seen
 
 
@@ -82,7 +73,7 @@ async def test_without_a_store_an_answer_still_counts(paused, plan, client, stor
     assert (await answer_plan(client)).status_code == 200
 
 
-async def test_the_direct_stream_says_so_when_the_store_cannot_be_read(paused, team, client, monkeypatch):  # noqa: F811
+async def test_the_route_says_so_when_the_store_cannot_be_read(paused, team, client, fake_redis, monkeypatch):  # noqa: F811
     await paused()
     seen = len(team.model.seen)
 
@@ -90,9 +81,9 @@ async def test_the_direct_stream_says_so_when_the_store_cannot_be_read(paused, t
         raise ConnectionError("purple elephant")
 
     monkeypatch.setattr(pause_gate, "pause_run", fail)
-    events = await stream(client, "execute/resume/stream", ANSWER)
-    assert [e["type"] for e in events] == ["error", "done"] and events[0]["content"] == NOT_READ
-    assert len(team.model.seen) == seen
+    response = await answer_plan(client)
+    assert response.status_code == 503 and "purple elephant" not in response.text
+    assert fake_redis.jobs == [] and len(team.model.seen) == seen
 
 
 @pytest.mark.parametrize("path,body", [("runs/start", REQUEST), ("runs/resume", ANSWER)])
@@ -106,7 +97,7 @@ async def test_a_queue_that_is_down_is_not_described(paused, client, fake_redis,
 
 
 @pytest.mark.parametrize("where", ["the plan", "its step", "its agent"])
-async def test_the_direct_stream_does_not_describe_an_error(paused, client, monkeypatch, where):  # noqa: F811
+async def test_a_plan_does_not_describe_an_error(paused, client, fake_redis, monkeypatch, where):  # noqa: F811
     async def fail(*args, **kwargs):
         raise ConnectionError("purple elephant")
         yield
@@ -116,34 +107,41 @@ async def test_the_direct_stream_does_not_describe_an_error(paused, client, monk
     else:
         name = "run_standalone_agent_stream" if where == "its step" else "_agent_events"
         monkeypatch.setattr(agent_tester, name, fail)
-    events = await stream(client, "execute/stream", REQUEST)
-    told = [e["content"] for e in events if e["type"] in ("error", "step_error")]
-    assert told and "purple elephant" not in str(events)
+    run_id = await start_plan(client)
+    await run_plan_job(fake_redis)
+    told = [e for e in fake_redis.events(run_id) if e["type"] in ("error", "step_error")]
+    assert told and "purple elephant" not in str(fake_redis.events(run_id))
 
 
-# -- 4: the direct stream -------------------------------------------------------------------------------------------------------
+# -- 4: a plan after a stopped one ----------------------------------------------------------------------------------------------
 
-async def test_a_plan_streamed_after_a_stopped_one_can_be_answered(paused, plan, team, client):  # noqa: F811
+async def test_a_plan_after_a_stopped_one_can_be_answered(paused, plan, team, client, fake_redis):  # noqa: F811
     """Both pause at the same step of the same plan."""
     await paused()
     assert (await press(client, BY_RUN))[0]
     assert (await answer_plan(client)).json()["detail"] == STOPPED
     team.model.script[:] = ["Looked.", ASKS, "Sent it.", "Noted."]
-    assert (await stream(client, "execute/stream", REQUEST))[-1]["type"] == "execution_paused"
-    events = await stream(client, "execute/resume/stream", ANSWER)
-    assert events[-1]["type"] == "done" and not any(e["type"] == "error" for e in events)
+    await start_plan(client)
+    assert (await run_plan_job(fake_redis))["status"] == "paused"
+    assert (await answer_plan(client)).status_code == 200
+    assert (await run_plan_job(fake_redis))["status"] == "completed"
 
 
-async def test_the_pause_is_stored_before_the_stream_says_so(paused, team, client):  # noqa: F811
+async def test_the_pause_is_stored_before_the_app_is_told(paused, team, client, fake_redis, monkeypatch):  # noqa: F811
     """The answer may come at once."""
     await paused()
     assert (await press(client, BY_RUN))[0]
     team.model.script[:] = ["Looked.", ASKS]
-    async for event in deep_agent_orchestrator.stream_execute(PLAN, "conv-1", "u", "Do it all"):
-        if "execution_paused" in event:
-            await waiting_steps.asker_of(PLAN, "conv-1", 2)  # raises for a stopped plan
-            return
-    raise AssertionError("the plan did not pause")
+    real, askers = run_event_stream.publish_event, []
+
+    async def publish(run_id, event):
+        if event["type"] == "execution_paused":
+            askers.append(await waiting_steps.asker_of(PLAN, "conv-1", 2))  # raises for a stopped plan
+        return await real(run_id, event)
+
+    monkeypatch.setattr(run_event_stream, "publish_event", publish)
+    await worker.run_deep_agent_execute({}, "r2", PLAN, "conv-1", "u", "Do it all")
+    assert askers == ["r2"]
 
 
 # -- 5: a newer plan ------------------------------------------------------------------------------------------------------------
@@ -158,16 +156,13 @@ def newer(paused, plan, team, fake_redis, client):  # noqa: F811
             assert (await worker.run_deep_agent_execute({}, "r2", PLAN, "conv-1", "u", "other"))["status"] == "waiting"
             return
         team.model.script[:] = ["A.", "B.", "C."]
-        if how == "streamed":
-            assert (await stream(client, "execute/stream", REQUEST))[-1]["type"] == "done"
-        else:
-            await start_plan(client)
-            assert (await run_plan_job(fake_redis))["status"] == "completed"
+        await start_plan(client)
+        assert (await run_plan_job(fake_redis))["status"] == "completed"
 
     return go
 
 
-@pytest.mark.parametrize("how", ["completed", "waits", "streamed"])
+@pytest.mark.parametrize("how", ["completed", "waits"])
 async def test_stopping_an_older_plan_leaves_the_newer_one_alone(newer, plan, client, fake_db, how):  # noqa: F811
     await newer(how)
     before = plan.status(), live(fake_db), messages(fake_db)

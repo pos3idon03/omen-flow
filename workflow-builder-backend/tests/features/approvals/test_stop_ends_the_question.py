@@ -417,12 +417,12 @@ async def test_a_route_that_cannot_find_the_question_says_so(run, rows, client, 
 
 
 async def test_a_run_at_work_is_cancelled_even_when_its_thread_cannot_be_read(run, client, monkeypatch):
-    from tests.features.approvals.test_stopped_runs import type_stream
+    from tests.features.approvals.test_stopped_runs import type_execute
 
     run.before["agent"] = Gate()
-    stream = asyncio.create_task(type_stream("go"))
+    task = asyncio.create_task(type_execute("go"))
     await reached(run.before["agent"])
     monkeypatch.setattr(pause_gate, "waits", down)
     assert await stop(client, "/threads/t-1/terminate")
-    await asyncio.gather(stream, return_exceptions=True)
-    assert stream.done()
+    await asyncio.wait({task}, timeout=3)
+    assert task.done()

@@ -514,15 +514,6 @@ async def test_a_question_only_the_chat_could_answer_fails_the_plan(plan, team, 
     assert "own chat" in plan.events()[-1]["content"] and plan.status() == "failed"
 
 
-async def test_a_plan_without_a_run_refuses_guarded_tools(plan, team, rows, client):
-    """The older stream ends with the request, so nothing could go on after an answer."""
-    team.says("Looked.", asks(call("send_mail", "c1", to="a@example.com")), "I could not send it.", "Noted.")
-    body = {"plan": {"type": "plan", "reasoning": "", **PLAN}, "conversation_id": "conv-1", "original_intent": "go"}
-    response = await client.post("/deep-agent/execute/stream", json=body)
-    assert response.status_code == 200 and team.ran == [] and rows() == []
-    assert "cannot wait" in str(team.model.seen) and '"type": "done"' in response.text
-
-
 def test_the_jobs_text_is_hidden():
     assert ":run_deep_agent_resume" in worker._HideTriggerArguments._JOBS
 

@@ -49,14 +49,6 @@ async def send_text(way: str, fake_redis, text: str = "no, stop") -> str:
     """What the sender reads after typing this."""
     if way == "execute":
         return (await workflow_executor.execute_workflow("wf-1", text, thread_id="t-1"))["response"]
-    if way == "stream":
-        return "".join([e async for e in workflow_executor.execute_workflow_stream("wf-1", text, "t-1")])
-    if way == "resume":
-        with pytest.raises(NoQuestionError) as refused:
-            await workflow_executor.resume_workflow("wf-1", "t-1", text)
-        return refused.value.message
-    if way == "resume stream":
-        return "".join([e async for e in workflow_executor.resume_workflow_stream("wf-1", "t-1", text)])
     if way == "job":
         await worker.run_user_workflow({"job_try": 1}, "r9", "wf-1", text, "t-1")
     else:
@@ -65,7 +57,7 @@ async def send_text(way: str, fake_redis, text: str = "no, stop") -> str:
 
 
 @pytest.mark.parametrize("nested", [False, True])
-@pytest.mark.parametrize("way", ["execute", "stream", "job", "resume", "resume stream", "resume job"])
+@pytest.mark.parametrize("way", ["execute", "job", "resume job"])
 async def test_an_action_that_ran_is_not_repeated(run, rows, answer, cut_off, fake_redis, nested, way):
     if nested:
         run.nest()

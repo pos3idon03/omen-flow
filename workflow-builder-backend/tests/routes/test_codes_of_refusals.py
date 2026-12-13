@@ -1,10 +1,9 @@
 """A refusal carries a code beside its sentence, so that no screen compares the sentence."""
 
-import json
-
 import pytest
 
 from app.features.auth import ownership
+from app.features.queue import worker
 from app.features.workflow import workflow_executor
 from app.utils import errors
 from tests.features.auth.test_conversation_owners import (  # noqa: F401
@@ -74,13 +73,11 @@ async def test_a_plan_that_is_deleted_meanwhile(client, fake_db, as_role, monkey
 
 
 @pytest.mark.parametrize("kind", CODES)
-async def test_the_event_of_a_stream_has_it_too(client, fake_db, fake_redis, as_role, monkeypatch, kind):
+async def test_the_event_of_a_run_has_it_too(fake_db, fake_redis, monkeypatch, kind):
     async def refuse(*_, **__):
         raise kind()
 
     monkeypatch.setattr(workflow_executor, "_get_or_compile", refuse)
-    as_role("Builder", "ann")
-    own(fake_db, "t-1", "ann")
-    response = await client.post(f"/workflows/{WF}/execute/stream", json={"message": "hi", "thread_id": "t-1"})
-    last = [json.loads(x[6:]) for x in response.text.splitlines() if x.startswith("data: ")][-1]
+    await worker.run_user_workflow({"job_try": 1}, "r1", WF, "hi", "t-1")
+    last = fake_redis.events("r1")[-1]
     assert (last["type"], last["message"], last["code"]) == ("error", kind().message, CODES[kind])

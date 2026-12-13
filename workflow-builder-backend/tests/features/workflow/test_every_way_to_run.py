@@ -19,9 +19,12 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Send, interrupt
 
 from app.features.approvals import approval_manager, approval_resume
+from app.features.channels import sender_question
 from app.features.observability import activity_manager
 from app.features.queue import worker
-from app.features.workflow import pause_gate, reviewer_questions, run_event_stream, thread_lock, workflow_executor
+from app.features.workflow import (
+    interrupt_notify, pause_gate, reviewer_questions, run_event_stream, thread_lock, workflow_executor,
+)
 from app.graph.nodes.agent_node.reviewed_calls import answer_call
 from app.graph.nodes.agent_node.tool_execution import build_guard_data
 from app.graph.state import WorkflowState
@@ -36,8 +39,8 @@ SECRET = "purple elephant"
 SENTENCE = "This model is switched off."
 REVIEWER, SENDER = "approvals_page", "chat"
 PARTLY = "may already be partly done"
-STARTS = ("execute", "scheduled", "stream", "queue", "trigger")
-TYPED = ("execute", "scheduled", "stream", "queue", "resume", "resume stream", "queued resume")
+STARTS = ("execute", "scheduled", "queue", "trigger")
+TYPED = ("execute", "scheduled", "queue", "resume", "queued resume")  # "resume" is an answer in a channel
 ANSWERS = (*TYPED, "approval")
 
 
@@ -119,15 +122,14 @@ class Story:
         """Send ``text`` that way, to the end. Whatever comes back is in ``told``, also when this is cancelled."""
         asked = await self.question() if shown and way != "approval" else None
         app, by = pause_gate.AppAnswer(asked), {"attachments": attachments, "requester_user_id": "u-1"}
+        asked_in_slack = await self._record_of(asked)
         do = workflow_executor
         calls = {
             "execute": lambda: do.execute_workflow("wf-1", text, "t-1", app=app, **by),
             "scheduled": lambda: do.execute_workflow("wf-1", text, "t-1", app=app, run_id="r1", **by),
-            "stream": lambda: self._collect(do.execute_workflow_stream("wf-1", text, "t-1", app=app, **by)),
             "queue": lambda: do.execute_workflow_to_stream("r1", "wf-1", text, "t-1", app=app, **by),
             "trigger": lambda: do.execute_from_trigger("wf-1", "slack", {"text": text}, thread_id="t-1", **by),
-            "resume": lambda: do.resume_workflow("wf-1", "t-1", text, app=app, **by),
-            "resume stream": lambda: self._collect(do.resume_workflow_stream("wf-1", "t-1", text, app=app, **by)),
+            "resume": lambda: do.resume_workflow("wf-1", "t-1", text, channel_question=asked_in_slack, **by),
             "queued resume": lambda: do.resume_workflow_to_stream("r1", "wf-1", "t-1", text, interrupt_id=asked, **by),
             "approval": self._approve if text == "approved" else lambda: self._approve("rejected"),
         }
@@ -139,9 +141,13 @@ class Story:
         except Exception as exc:
             self._tell("raised", [type(exc).__name__, str(exc), getattr(exc, "status_code", None)])
 
-    async def _collect(self, stream) -> None:
-        async for event in stream:
-            self._tell("event", json.loads(event[6:]) if event.startswith("data: ") else event)
+    async def _record_of(self, pause_id: str | None) -> dict:
+        """What is stored of a question that was sent to Slack."""
+        record = {"id": interrupt_notify.question_id("t-1", pause_id or ""), "thread_id": "t-1", "channel_type": "slack"}
+        if pause := next((p for p in await pause_gate.open_pauses("t-1") if p.id == pause_id), None):
+            shown = reviewer_questions.describe_pause(pause.id, pause.value)
+            record["interrupt_prompt"] = sender_question.render("slack", shown, reviewer_questions.note_of(shown), "").action
+        return record
 
     async def _approve(self, decision: str = "approved"):
         [row] = [r for r in self.db.rows("approvals") if r["status"] == "pending"]
@@ -156,10 +162,7 @@ class Story:
         await reached(gate)
         if how == "shutdown":
             task.cancel()
-        elif how == "stop":
-            self.told.append(f"stop {json.dumps(await workflow_executor.terminate_workflow('t-1'))}")
-        else:  # the run is in another process
-            workflow_executor._active_run_tasks.clear()
+        else:
             self.told.append(f"stop {json.dumps(await workflow_executor.terminate_workflow('t-1'))}")
         if go_on:
             gate.go.set()
@@ -504,16 +507,6 @@ async def stopped_before_it_began(story, way):
     await story.stopped_at(gate, task, "elsewhere", go_on=True)
 
 
-async def reader_left(story, way):
-    """The browser closes the stream after its first event."""
-    story.compile(LAST, ("ask", story.asks(REVIEWER)))
-    stream = workflow_executor.execute_workflow_stream("wf-1", "go", "t-1", requester_user_id="u-1")
-    async for event in stream:
-        if '"chunk"' in event:
-            break
-    await stream.aclose()
-
-
 FROM_THE_START = {
     "full run": full_run, "ends with a thought": ends_with_a_thought, "says nothing": says_nothing,
     "open steps": open_steps, "asks a reviewer": asks_a_reviewer, "asks the sender": asks_the_sender,
@@ -547,34 +540,6 @@ FROM_THE_START = {
 async def test_a_run_from_its_start(story, name, way):
     await FROM_THE_START[name](story, way)
     agree(f"{name}, {way}", await story.outcome())
-
-
-async def test_a_reader_that_leaves(story):
-    await reader_left(story, "stream")
-    agree("reader left, stream", await story.outcome())
-
-
-@pytest.mark.parametrize("failed", [False, True])
-async def test_a_stream_is_kept_alive_while_a_step_works(story, failed):
-    """Also while it works for the second time."""
-    gate, errors = Gate(), [broken()] if failed else []
-
-    async def step(state):
-        if errors:
-            raise errors.pop()
-        return await waits_at(gate)(state)
-
-    real = workflow_executor._iter_with_heartbeat
-    story.patch.setattr(workflow_executor, "_iter_with_heartbeat", lambda steps: real(steps, 0.01))
-    story.compile(LAST, ("slow", step))
-    task = asyncio.create_task(story.go("stream"))
-    await reached(gate)
-    await asyncio.sleep(0.05)
-    gate.go.set()
-    await task
-    kept = json.dumps(": keepalive\n\n")
-    told = [line for line in story.told if line != f"event {kept}"]
-    assert len(story.told) - len(told) >= 2 and [json.loads(t[6:])["type"] for t in told[:-1]] == ["thread_id", "chunk", "chunk", "done"]
 
 
 # -- an answer -----------------------------------------------------------------------------------------------------------------------

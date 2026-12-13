@@ -12,8 +12,6 @@ CHAT = [
     (f"/agents/{HIDDEN}/chat/t-1/resume", {"decision": "approved"}),
 ]
 PLANS = [
-    ("/deep-agent/execute/stream", {**ON_PLAN, **TWO_STEPS}),
-    ("/deep-agent/execute/resume/stream", {**RESUME_PLAN, **TWO_STEPS}),
     ("/deep-agent/runs/start", {**ON_PLAN, **TWO_STEPS}),
     ("/deep-agent/runs/resume", {**RESUME_PLAN, **TWO_STEPS}),
 ]

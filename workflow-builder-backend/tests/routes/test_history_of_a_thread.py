@@ -28,7 +28,7 @@ async def test_a_question_and_its_answer_are_in_it(client, boss, team):  # noqa:
     boss.plans = ["Which one?", ["one"]]
     team.says("Done with the blue one.")
     await workflow_executor.execute_workflow("wf-1", "go", thread_id="t-1")
-    await workflow_executor.resume_workflow("wf-1", "t-1", "blue")
+    await workflow_executor.resume_workflow_to_stream("r1", "wf-1", "t-1", "blue")
     said, last = await history(client)
     assert said[:3] == [("user", "go"), ("assistant", "Which one?"), ("user", "blue")]
     assert len(said) == 4 and said[-1] == ("assistant", last) and last

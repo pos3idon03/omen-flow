@@ -169,10 +169,7 @@ async def test_an_answer_to_a_stopped_plan_is_refused(
     fake_redis.redis.pass_time(hours)
     response = await answer_plan(client)
     assert response.status_code == 409 and response.json()["detail"] == STOPPED
-    stream = await client.post("/deep-agent/execute/resume/stream", json={
-        **REQUEST, "resume_from_step": 2, "user_answer": "x", "prior_context": "",
-    })
-    assert STOPPED in stream.text and len(team.model.seen) == seen
+    assert fake_redis.jobs == [] and len(team.model.seen) == seen
     team.model.script[:] = ["A.", "B.", "C."]
     await start_plan(client)
     assert (await run_plan_job(fake_redis))["status"] == "completed"

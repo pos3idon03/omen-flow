@@ -3,13 +3,14 @@
 import pytest
 from pydantic import ValidationError
 
-from app.features.workflow import pause_gate, workflow_executor
+from app.features.workflow import pause_gate
 from app.graph.nodes.agent_node.tool_execution import build_guard_data
 from app.models.nodes import ApprovalConfig, HumanNode
 from app.utils.errors import ReviewerRequiredError
 from tests.features.approvals import conftest as approvals
 from tests.features.approvals.conftest import run, work  # noqa: F401
 from tests.features.approvals.test_slack_approvals import AGENT, NODE, WF, importable, save_everywhere, saved  # noqa: F401
+from tests.features.approvals.test_stopped_runs import type_answer
 
 UNKNOWN = ["email", "Slack", " approvals_page", "trigger", 7, ["slack"]]
 
@@ -40,7 +41,7 @@ async def test_a_typed_yes_does_not_pass_it(run, monkeypatch):  # noqa: F811
     out = await run.start(("send_mail", {"to": "first"}))
     assert out["notification_channel"] == "approvals_page"
     with pytest.raises(ReviewerRequiredError):
-        await workflow_executor.resume_workflow("wf-1", "t-1", "yes")
+        await type_answer("yes")
     assert run.ran == []
 
 

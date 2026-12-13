@@ -11,7 +11,7 @@ from app.features.auth import ownership
 from app.features.observability import activity_manager
 from app.features.queue import worker
 from app.features.workflow import (
-    agent_tester, chat_router, pause_gate, run_event_stream, stop, workflow_executor,
+    agent_tester, pause_gate, run_event_stream, stop, workflow_executor,
 )
 from app.routes import agents, deep_agent
 
@@ -24,18 +24,12 @@ RESUME_PLAN = {**ON_PLAN, "resume_from_step": 1, "user_answer": "blue"}
 
 START = [
     (f"/workflows/{WF}/execute", {"message": "hi"}),
-    (f"/workflows/{WF}/execute/stream", {"message": "hi"}),
     ("/runs/start", {"workflow_id": WF, "message": "hi"}),
     (f"/agents/{AGENT}/chat/stream", {"message": "hi"}),
-    ("/chat/route", {"message": "hi"}),
-    ("/chat/route/stream", {"message": "hi"}),
 ]
 USE = [
-    ("POST", "/threads/{}/resume", {"workflow_id": WF, "input": "blue"}),
-    ("POST", "/threads/{}/resume/stream", {"workflow_id": WF, "input": "blue"}),
     ("POST", "/threads/{}/terminate", None),
     ("GET", "/threads/{}/history", None),
-    ("POST", "/chat/threads/{}/resume/stream", {"workflow_id": WF, "input": "blue"}),
     ("POST", "/runs/resume", {"workflow_id": WF, "input": "blue", "thread_id": "{}"}),
     ("POST", f"/agents/{AGENT}/chat/{{}}/resume", {"decision": "approved"}),
     ("GET", f"/agents/{AGENT}/chat/{{}}/history", None),
@@ -43,8 +37,6 @@ USE = [
     ("GET", "/evaluations/{}", None),
 ]
 PLANS = [
-    ("POST", "/deep-agent/execute/stream", ON_PLAN),
-    ("POST", "/deep-agent/execute/resume/stream", RESUME_PLAN),
     ("POST", "/deep-agent/runs/start", ON_PLAN),
     ("POST", "/deep-agent/runs/resume", RESUME_PLAN),
     ("POST", "/deep-agent/plan/stream", {"intent": "go", "conversation_id": CONV}),
@@ -81,17 +73,10 @@ def began(fake_db, fake_redis, monkeypatch):
 
         monkeypatch.setattr(owner, name, call)
 
-    for name in ("execute_workflow", "resume_workflow"):
-        answers(name, workflow_executor)
-    answers("route_and_execute", chat_router)
-    for name in ("execute_workflow_stream", "resume_workflow_stream"):
-        streams(name, workflow_executor)
-    for name in ("route_and_execute_stream", "resume_and_stream"):
-        streams(name, chat_router)
+    answers("execute_workflow", workflow_executor)
     for name in ("run_standalone_agent_stream", "resume_standalone_agent_stream"):
         streams(name, agents)
-    for name in ("stream_plan", "stream_execute", "stream_resume_execute"):
-        streams(name, deep_agent)
+    streams("stream_plan", deep_agent)
 
     for name in ("stop_thread", "stop_run", "stop_plan"):
         async def stopped(id, name=name):

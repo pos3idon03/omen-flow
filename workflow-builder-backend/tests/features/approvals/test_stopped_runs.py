@@ -52,12 +52,10 @@ async def stop_by_step_limit(run, monkeypatch) -> None:
 async def stop_by_button(run, monkeypatch) -> None:
     """Stop is pressed while the step before the question is still working."""
     run.plan, run.before["boss"] = [SEND], Gate()
-    stream = asyncio.create_task(collect(
-        workflow_executor.execute_workflow_stream("wf-1", "go", thread_id="t-1"),
-    ))
+    task = asyncio.create_task(type_execute("go"))
     await reached(run.before["boss"])
     assert (await workflow_executor.terminate_workflow("t-1"))["terminated"]
-    await asyncio.gather(stream, return_exceptions=True)
+    await asyncio.gather(task, return_exceptions=True)
     run.before.pop("boss").go.set()
     await asyncio.sleep(0.05)
     state = await run.state()
@@ -71,16 +69,17 @@ async def type_execute(text):
     return await workflow_executor.execute_workflow("wf-1", text, thread_id="t-1")
 
 
-async def type_stream(text):
-    return await collect(workflow_executor.execute_workflow_stream("wf-1", text, thread_id="t-1"))
-
-
 async def type_job(text):
     return await worker.run_user_workflow({"job_try": 1}, "r1", "wf-1", text, "t-1")
 
 
+async def type_answer(text):
+    """As the job of ``/runs/resume`` does. A refusal is raised."""
+    return await workflow_executor.resume_workflow_to_stream("r9", "wf-1", "t-1", text)
+
+
 @pytest.mark.parametrize("stop", STOPS)
-@pytest.mark.parametrize("send", [type_execute, type_stream, type_job])
+@pytest.mark.parametrize("send", [type_execute, type_job])
 async def test_typed_text_after_a_stop_is_a_new_request(run, fake_db, monkeypatch, stop, send):
     await STOPS[stop](run, monkeypatch)
     run.texts.clear()
@@ -90,24 +89,17 @@ async def test_typed_text_after_a_stop_is_a_new_request(run, fake_db, monkeypatc
 
 
 @pytest.mark.parametrize("stop", STOPS)
-async def test_resume_routes_refuse_a_stopped_run(run, fake_db, fake_redis, client, monkeypatch, stop):
+async def test_the_resume_route_refuses_a_stopped_run(run, fake_db, fake_redis, client, monkeypatch, stop):
     await STOPS[stop](run, monkeypatch)
     before = await run.snapshot()
-    body = {"workflow_id": "wf-1", "input": "approved"}
-    for path, extra in (("/threads/t-1/resume", {}), ("/runs/resume", {"thread_id": "t-1"})):
-        r = await client.post(path, json={**body, **extra})
-        assert (r.status_code, r.json().get("detail")) == (409, NO_QUESTION)
-    for path in ("/threads/t-1/resume/stream", "/chat/threads/t-1/resume/stream"):
-        r = await client.post(path, json=body)
-        assert [json.loads(x[6:]) for x in r.text.splitlines() if x.startswith("data: ")] == [
-            {"type": "error", "message": NO_QUESTION, "code": "no_question_waiting"},
-        ]
+    r = await client.post("/runs/resume", json={"workflow_id": "wf-1", "input": "approved", "thread_id": "t-1"})
+    assert (r.status_code, r.json()) == (409, {"detail": NO_QUESTION, "code": "no_question_waiting"})
     assert await run.snapshot() == before and run.ran == [] and fake_redis.jobs == []
 
 
 async def test_a_finished_run_has_no_question_either(run, client):
     await run.start()
-    r = await client.post("/threads/t-1/resume", json={"workflow_id": "wf-1", "input": "approved"})
+    r = await client.post("/runs/resume", json={"workflow_id": "wf-1", "input": "approved", "thread_id": "t-1"})
     assert (r.status_code, r.json()["detail"]) == (409, NO_QUESTION)
 
 
@@ -119,7 +111,7 @@ async def test_a_run_at_its_step_limit_does_not_claim_to_ask(run, fake_db, monke
     assert fake_db.rows("approvals") == []
 
 
-@pytest.mark.parametrize("second", [type_execute, type_stream, type_job])
+@pytest.mark.parametrize("second", [type_execute, type_job])
 async def test_a_second_request_never_answers_for_the_reviewer(run, fake_db, fake_redis, second):
     run.plan, run.before["agent"] = [SEND], Gate()
     first = asyncio.create_task(type_execute("go"))
@@ -161,10 +153,10 @@ async def test_stop_while_a_human_step_writes_its_question(run, fake_db, monkeyp
     builder.add_edge("ask", "act")
     builder.add_edge("act", END)
     run.compiled = builder.compile(checkpointer=run.compiled.checkpointer)
-    stream = asyncio.create_task(type_stream("go"))
+    task = asyncio.create_task(type_execute("go"))
     await reached(gate)
     await workflow_executor.terminate_workflow("t-1")
-    await asyncio.gather(stream, return_exceptions=True)
+    await asyncio.gather(task, return_exceptions=True)
     gate.go.set()
     await asyncio.sleep(0.05)
     out = await type_execute("approved")
@@ -184,10 +176,9 @@ async def test_stop_in_the_worker_just_as_the_run_asks_ends_the_question(run, fa
     assert "pending" not in [a["status"] for a in fake_db.rows("approvals")]
 
 
-async def test_a_stream_that_recovers_still_asks_the_reviewer(run, fake_db):
+async def test_a_run_that_recovers_still_asks_the_reviewer(run, fake_db):
     run.plan, run.fail_early = [SEND], True
-    events = await type_stream("go")
-    assert events[-1]["type"] == "interrupt" and len(fake_db.rows("approvals")) == 1
+    assert (await type_execute("go"))["interrupted"] and len(fake_db.rows("approvals")) == 1
 
 
 def test_no_resume_is_built_without_a_pause_id():

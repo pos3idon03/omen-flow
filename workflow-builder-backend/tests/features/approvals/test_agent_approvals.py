@@ -326,3 +326,24 @@ async def test_an_approval_without_a_target_type_is_a_workflows(run, rows, work,
     await client.post(f"/approvals/{rows()[0]['id']}/resolve", json={"decision": "approved"})
     await work()
     assert run.ran == ["guard_approved:send_mail"]
+
+
+async def test_a_chat_is_kept_alive_while_a_tool_works(agents, team, monkeypatch):
+    real, gate = agent_tester._iter_with_heartbeat, Gate()
+    monkeypatch.setattr(agent_tester, "_iter_with_heartbeat", lambda steps: real(steps, 0.01))
+    team.during["create_note"] = gate
+    team.says(asks(call("create_note", "c1", text="hi")), "Done.")
+    told: list[str] = []
+
+    async def read():
+        async for event in agent_tester.run_standalone_agent_stream("a-1", "go", "t-1"):
+            told.append(event)
+
+    task = asyncio.create_task(read())
+    await reached(gate)
+    before = len(told)
+    await asyncio.sleep(0.05)
+    assert told[before:].count(": keepalive\n\n") >= 2
+    gate.go.set()
+    await task
+    assert '"type": "done"' in told[-1]

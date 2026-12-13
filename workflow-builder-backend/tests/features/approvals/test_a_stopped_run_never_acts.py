@@ -4,7 +4,6 @@ A route that cannot do that says so. A stop never touches another run.
 """
 
 import asyncio
-import json
 
 import pytest
 
@@ -19,7 +18,7 @@ from tests.features.approvals.test_agent_approvals import chat  # noqa: F401
 from tests.features.approvals.test_nobody_asked import down, first_pass, statuses  # noqa: F401
 from tests.features.approvals.test_plans_ask import PLAN, plan, three_steps  # noqa: F401
 from tests.features.approvals.test_scheduled_runs import SEND, scheduled  # noqa: F401
-from tests.features.approvals.test_stop_and_shutdown import Gate, collect, ended, job, reached, shut_down, slow
+from tests.features.approvals.test_stop_and_shutdown import Gate, ended, job, reached, shut_down, slow
 from tests.features.approvals.test_stop_ends_the_question import DELETE, approve, kinds
 
 THREAD_ROUTES = {"thread": "/threads/{}/terminate", "live": "/observability/live-runs/{}/force-stop"}
@@ -107,27 +106,18 @@ async def test_an_answer_in_preparation_does_not_survive_the_stop(run, rows, wor
     assert run.ran == []
 
 
-@pytest.mark.parametrize("send_it", ["execute", "stream", "resume", "resume stream"])
-async def test_an_answer_in_preparation_on_the_older_routes(run, client, monkeypatch, send_it):
+async def test_an_answer_in_preparation_on_the_direct_route(run, client, monkeypatch):
     for_the_sender(monkeypatch)
     run.plan = [SEND]
     await job()
     gate = slow(monkeypatch, workflow_executor, "_get_or_compile")
-    path = "/workflows/wf-1/execute" if "resume" not in send_it else "/threads/t-1/resume"
-    body = {
-        "message": "approved", "thread_id": "t-1", "workflow_id": "wf-1", "input": "approved",
-        "interrupt_id": await run.pause_id(),
-    }
-    task = asyncio.create_task(client.post(path + ("/stream" if "stream" in send_it else ""), json=body))
+    body = {"message": "approved", "thread_id": "t-1", "interrupt_id": await run.pause_id()}
+    task = asyncio.create_task(client.post("/workflows/wf-1/execute", json=body))
     await reached(gate)
     assert (await press(client, "/runs/r1/terminate"))[0]
     gate.go.set()
     reply = await ended(task)
-    if "stream" in send_it:
-        [last] = [json.loads(x[6:]) for x in reply.text.splitlines() if x.startswith("data: ")][-1:]
-        assert last["type"] == "error" and "stopped" in last["message"]
-    else:
-        assert reply.status_code == 409 and "stopped" in reply.json()["detail"]
+    assert reply.status_code == 409 and "stopped" in reply.json()["detail"]
     assert run.ran == [] and not (await run.state()).interrupts
     await starts_normally(run)
 
@@ -325,7 +315,7 @@ async def test_without_redis_no_route_claims_success(run, rows, client, fake_db,
 # -- 7: a new message in preparation ------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("route", THREAD_ROUTES)
-@pytest.mark.parametrize("sent_by", ["job", "execute", "stream"])
+@pytest.mark.parametrize("sent_by", ["job", "execute"])
 async def test_a_new_message_in_preparation_is_stopped_with_its_thread(run, rows, client, fake_db, monkeypatch, route, sent_by):
     await job()
     run.plan, run.texts = [SEND], []
@@ -333,15 +323,12 @@ async def test_a_new_message_in_preparation_is_stopped_with_its_thread(run, rows
     task = asyncio.create_task({
         "job": lambda: typed("execute", "new"),
         "execute": lambda: workflow_executor.execute_workflow("wf-1", "new", thread_id="t-1"),
-        "stream": lambda: collect(workflow_executor.execute_workflow_stream("wf-1", "new", thread_id="t-1")),
     }[sent_by]())
     await reached(gate)
     assert (await press(client, THREAD_ROUTES[route].format("t-1")))[0]
     gate.go.set()
     await asyncio.wait({task}, timeout=3)
     assert task.done() and run.texts == [] and rows() == []
-    if sent_by == "stream":
-        assert task.result()[-1]["type"] == "terminated"
     await starts_normally(run)
 
 
@@ -360,7 +347,7 @@ async def test_stopping_the_run_before_leaves_a_new_message_alone(run, client, f
 # -- every kind of run at work ------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("route", THREAD_ROUTES)
-@pytest.mark.parametrize("kind", ["job", "execute", "stream", "resume", "scheduled", "trigger"])
+@pytest.mark.parametrize("kind", ["job", "execute", "resume", "scheduled", "trigger"])
 async def test_a_run_at_work_is_stopped_whatever_started_it(
     run, rows, client, scheduled, fake_db, monkeypatch, route, kind,  # noqa: F811
 ):
@@ -370,19 +357,16 @@ async def test_a_run_at_work_is_stopped_whatever_started_it(
         for_the_sender(monkeypatch)
         run.plan = [SEND]
         await job()
-    shown = pause_gate.AppAnswer(await question_on_screen())
     run.plan, run.before["act" if kind == "resume" else "agent"] = [SEND, DELETE], gate
     start = {
-        "job": job, "resume": lambda: workflow_executor.resume_workflow("wf-1", "t-1", "approved", app=shown),
+        "job": job, "resume": lambda: typed("resume"),
         "execute": lambda: workflow_executor.execute_workflow("wf-1", "go", thread_id="t-1"),
-        "stream": lambda: collect(workflow_executor.execute_workflow_stream("wf-1", "go", thread_id="t-1")),
         "trigger": lambda: workflow_executor.execute_from_trigger("wf-1", "slack", {"text": "go"}),
         "scheduled": (await scheduled.due()) if kind == "scheduled" else None,
     }[kind]()
     task = asyncio.ensure_future(start)
     await reached(gate)
     thread = next(iter(thread_lock._held))
-    workflow_executor._active_run_tasks.clear()  # as if another process had the run
     assert (await press(client, THREAD_ROUTES[route].format(thread)))[0]
     await asyncio.wait({task}, timeout=3)
     assert task.done(), "it went on"

@@ -40,8 +40,8 @@ NOTHING_TO_SHOW = "There is no text to show."
 GOES_ON = "One step was not approved. The run continues."
 IN_APP = "This conversation was continued in the app."
 NOT_READ = "I could not check the question you answered, so your answer was not used. Please try again in a moment."
-NEW_REQUEST = ["queue", "execute", "execute/stream"]
-TYPED_ANSWER = [*NEW_REQUEST, "queued resume", "resume", "resume/stream"]
+NEW_REQUEST = ["queue", "execute"]
+TYPED_ANSWER = [*NEW_REQUEST, "queued resume"]
 
 
 @pytest.fixture
@@ -58,13 +58,8 @@ def app(client, fake_redis, fake_db):
             queued = [j for j in fake_redis.jobs if j.name == job.__name__][-1]
             await job({"job_try": 1}, *queued.args, **queued.kwargs)
             return
-        if way.startswith("execute"):
-            path, body = f"/workflows/{WF}/{way}", {"message": text, "thread_id": thread}
-        else:
-            path, body = f"/threads/{thread}/{way}", {"workflow_id": WF, "input": text}
-        response = await client.post(path, json=body)
+        response = await client.post(f"/workflows/{WF}/execute", json={"message": text, "thread_id": thread})
         assert response.status_code == 200, response.text
-        assert '"type": "error"' not in response.text
 
     return send
 

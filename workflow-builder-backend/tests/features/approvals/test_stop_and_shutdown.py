@@ -2,7 +2,6 @@
 
 import asyncio
 import gc
-import json
 import time
 
 import pytest
@@ -18,7 +17,7 @@ from app.features.workflow import agent_tester, reviewer_questions, run_event_st
 from app.features.workflow.run_event_stream import request_cancellation
 from app.graph.state import WorkflowState
 from app.utils.errors import ApprovalOutOfDateError, ReviewerRequiredError
-from tests.features.approvals.test_stopped_runs import SEND, Gate, collect, reached, type_execute, type_job, type_stream
+from tests.features.approvals.test_stopped_runs import SEND, Gate, collect, reached, type_execute, type_job
 
 KEY = "thread_run:t-1"
 
@@ -425,7 +424,7 @@ def test_our_limits_end_a_job_before_arq_does():
 # -- between the question and its approval -------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("where,name", [(reviewer_questions, "check_interrupt"), (approval_manager, "create_approval")])
-@pytest.mark.parametrize("send", [type_stream, type_execute, type_job])
+@pytest.mark.parametrize("send", [type_execute, type_job])
 async def test_a_run_cut_off_while_it_asks_still_gets_its_approval(run, rows, fake_redis, slack_api, monkeypatch, where, name, send):
     run.plan, gate = [SEND], slow(monkeypatch, where, name)
     task = asyncio.create_task(send("go"))
@@ -437,17 +436,6 @@ async def test_a_run_cut_off_while_it_asks_still_gets_its_approval(run, rows, fa
     await asyncio.wait({task}, timeout=2)
     assert [r["status"] for r in rows()] == ["pending"] and len(slack_api.posts) == 1
     assert KEY not in fake_redis.redis.store
-
-
-async def test_a_reader_that_leaves_at_the_last_step_still_leaves_an_approval(run, rows):
-    """The question is stored before the reader has the event that comes with it."""
-    run.plan = [SEND]
-    stream = workflow_executor.execute_workflow_stream("wf-1", "go", thread_id="t-1")
-    async for event in stream:
-        if event.startswith("data: ") and json.loads(event[6:]).get("node") == "__interrupt__":
-            break
-    await stream.aclose()
-    assert (await run.state()).interrupts and [r["status"] for r in rows()] == ["pending"]
 
 
 async def test_a_trigger_run_stores_the_approval_before_it_lets_go(run, rows, fake_redis, monkeypatch):
@@ -463,7 +451,7 @@ async def test_a_trigger_run_stores_the_approval_before_it_lets_go(run, rows, fa
     assert thread_lock._held == {}
 
 
-@pytest.mark.parametrize("send", [type_execute, type_stream, type_job])
+@pytest.mark.parametrize("send", [type_execute, type_job])
 async def test_the_gate_repairs_a_question_without_an_approval(run, rows, slack_api, client, send):
     run.plan = [SEND]
     user = "7a5b0f0e-3c53-4c8e-9a59-0d6b6f1f0c11"

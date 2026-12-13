@@ -54,8 +54,8 @@ async def test_a_plan_that_fails(fake_db, fake_redis, monkeypatch, caplog, broke
     if broken == "plan":
         monkeypatch.setattr(deep_agent_orchestrator, "_run_step", fails_at_once)
     plan = {"steps": [{"step_number": 1, "agent_id": "a-1", "agent_name": "Mailer", "description": "send"}]}
-    events = [e async for e in deep_agent_orchestrator.stream_execute(plan, "conv-1", "u", "go")]
-    assert "ValueError" in caplog.text and "purple-elephant" not in caplog.text + "".join(events)
+    result = await deep_agent_orchestrator.execute_plan_to_stream("r1", plan, "conv-1", "u", "go")
+    assert "ValueError" in caplog.text and "purple-elephant" not in caplog.text + str(result) + str(fake_redis.events("r1"))
 
 
 async def fails_at_once(*args, **kwargs):

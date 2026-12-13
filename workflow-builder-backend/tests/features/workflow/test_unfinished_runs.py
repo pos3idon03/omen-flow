@@ -236,9 +236,7 @@ async def live() -> list[tuple[str, str]]:
     return [(item.status, item.reason) for item in (await activity_manager.get_live_runs()).data]
 
 
-@pytest.mark.parametrize("way", [
-    "queue", "execute", "execute/stream", "queued resume", "resume", "resume/stream",
-])
+@pytest.mark.parametrize("way", ["queue", "execute", "queued resume"])
 async def test_the_limit_is_recorded_whatever_the_app_called(run, app, limited, ends, rows, fake_db, fake_redis, way):  # noqa: F811
     limited(2)
     if "resume" in way:
@@ -258,13 +256,11 @@ async def test_the_person_still_gets_the_text_in_the_app(run, client, fake_db, f
     limited(2)
     chain(run, *SAYS)
     fake_db.seed("workflows", {"id": WF, "name": "Mailer"})
-    for way in ("execute", "execute/stream"):
-        shown = (await client.post(f"/workflows/{WF}/{way}", json={"message": "go", "thread_id": f"t-{way}"})).text
-        assert "maximum complexity" in shown and "draft 0" in shown and "went wrong" not in shown
+    shown = (await client.post(f"/workflows/{WF}/execute", json={"message": "go", "thread_id": "t-1"})).text
+    assert "maximum complexity" in shown and "draft 0" in shown and "went wrong" not in shown
 
 
-@pytest.mark.parametrize("way", ["execute", "execute/stream"])
-async def test_the_limit_is_recorded_also_when_a_step_was_repeated(run, steps, app, limited, ends, way):  # noqa: F811
+async def test_the_limit_is_recorded_also_when_a_step_was_repeated(run, steps, app, limited, ends):  # noqa: F811
     """The step failed once, so the run went on from its last checkpoint."""
     failed = []
 
@@ -275,7 +271,7 @@ async def test_the_limit_is_recorded_also_when_a_step_was_repeated(run, steps, a
 
     limited(1)
     run.compiled, steps.plan, steps.begins = steps.compiled, [], fail_once
-    await app(way, "t-1", "go")
+    await app("execute", "t-1", "go")
     assert failed and ends() == [("workflow_error", LIMIT)]
 
 

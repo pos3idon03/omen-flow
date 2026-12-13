@@ -10,14 +10,13 @@ from langgraph.types import interrupt
 
 from app.features.auth.context import AuthContext
 from app.features.queue import worker
-from app.features.workflow import chat_router, pause_gate
-from app.features.workflow.workflows_liaison_internal.types import LiaisonRouteResult
+from app.features.workflow import pause_gate
 from app.graph.state import WorkflowState
-from app.utils.errors import QuestionUnknownError, ReviewerRequiredError
+from app.utils.errors import ReviewerRequiredError
 from tests.features.approvals.agent_kit import asks, call
 from tests.features.approvals.test_a_stopped_run_never_acts import for_the_sender, run_job
 from tests.features.approvals.test_agent_approvals import USER, chat  # noqa: F401
-from tests.features.approvals.test_only_what_is_shown import HUGE, TOO_LONG, last_event
+from tests.features.approvals.test_only_what_is_shown import HUGE, TOO_LONG
 from tests.features.approvals.test_scheduled_runs import SEND
 
 READ_IT = "This action waits for your answer. Read it first, then answer again."
@@ -27,26 +26,9 @@ SECRET = ("send_mail", {"to": "purple-elephant@example.com"})
 DELETE = ("delete_record", {"id": "7"})
 APPROVED, REJECTED = "guard_approved:send_mail", "guard_rejected:send_mail"
 
-PLAIN = ["/workflows/wf-1/execute", "/threads/t-1/resume", "/chat/route"]
-QUEUED = ["/runs/start", "/runs/resume"]
-STREAMS = [
-    "/workflows/wf-1/execute/stream", "/threads/t-1/resume/stream", "/chat/threads/t-1/resume/stream",
-    "/chat/route/stream",
-]
+ROUTES = ["/workflows/wf-1/execute", "/runs/start", "/runs/resume"]
+QUEUED = ROUTES[1:]
 AGENT = ["/agents/a-1/chat/stream", "/agents/a-1/chat/t-1/resume"]
-
-
-@pytest.fixture(autouse=True)
-def routed(monkeypatch):
-    """The chat's router finds the one workflow there is."""
-    async def workflows(*args):
-        return [{"id": "wf-1", "name": "Mailer"}]
-
-    async def route(**kwargs):
-        return LiaisonRouteResult(primary_workflow_id="wf-1")
-
-    monkeypatch.setattr(chat_router, "fetch_candidate_workflows", workflows)
-    monkeypatch.setattr(chat_router, "route_with_liaison_llm", route)
 
 
 def is_user(monkeypatch, user_id: str = USER, role: str | None = "Builder") -> None:
@@ -61,11 +43,7 @@ async def start(run, *plan, text: str = "go") -> dict:
 
 
 async def says(client, path: str, text: str, **more):
-    """The refusal as one shape for every route: its status, or "event", and its fields without the text's name."""
     body = {"workflow_id": "wf-1", "thread_id": "t-1", "message": text, "input": text, **more}
-    if path.endswith("/stream"):
-        last = last_event(await client.post(path, json=body))
-        return "event", {"detail": last.get("message"), **{k: v for k, v in last.items() if k != "message"}}
     try:
         response = await client.post(path, json=body)
     except Exception as exc:  # "wf-1" is no UUID, so a finished run does not fit the response model
@@ -75,13 +53,13 @@ async def says(client, path: str, text: str, **more):
 
 
 def is_refused(status, body) -> bool:
-    return status in (409, "event") and body.get("code") == "question_not_shown" and body["detail"] == READ_IT
+    return status == 409 and body.get("code") == "question_not_shown" and body["detail"] == READ_IT
 
 
 # -- a guard ---------------------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("more", [{}, {"interrupt_id": None}, {"interrupt_id": ""}, {"interrupt_id": "old"}])
-@pytest.mark.parametrize("path", PLAIN + QUEUED + STREAMS)
+@pytest.mark.parametrize("path", ROUTES)
 async def test_without_the_id_of_the_open_question_nothing_is_approved(
     run, client, fake_redis, monkeypatch, path, more,
 ):
@@ -97,7 +75,7 @@ async def test_without_the_id_of_the_open_question_nothing_is_approved(
     assert run.ran == [] and await run.snapshot() == before and len(fake_redis.jobs) == jobs
 
 
-@pytest.mark.parametrize("path", PLAIN + QUEUED + STREAMS)
+@pytest.mark.parametrize("path", ROUTES)
 async def test_the_id_that_was_shown_approves_it(run, client, fake_redis, monkeypatch, path):
     for_the_sender(monkeypatch)
     await start(run, SEND)
@@ -107,7 +85,7 @@ async def test_the_id_that_was_shown_approves_it(run, client, fake_redis, monkey
     assert run.ran == [APPROVED]
 
 
-@pytest.mark.parametrize("path", PLAIN + QUEUED + STREAMS)
+@pytest.mark.parametrize("path", ROUTES)
 async def test_an_old_id_never_approves_the_next_action(run, client, fake_redis, monkeypatch, path):
     for_the_sender(monkeypatch)
     await start(run, SEND, DELETE)
@@ -148,7 +126,7 @@ async def test_a_job_from_before_this_change_approves_nothing(run, fake_redis, m
 
 
 @pytest.mark.parametrize("text", ["no", " No, shorter please", "rejected", "Reject: wrong address", "No.", "no!", "no. Wrong address"])
-@pytest.mark.parametrize("path", PLAIN + QUEUED + STREAMS)
+@pytest.mark.parametrize("path", ROUTES)
 async def test_a_clear_no_needs_no_id(run, client, fake_redis, monkeypatch, path, text):
     for_the_sender(monkeypatch)
     await start(run, SEND)
@@ -177,21 +155,12 @@ async def test_what_is_too_long_is_shown_but_never_approved(run, client, monkeyp
     assert (status, body) == (409, {"detail": TOO_LONG}) and run.ran == []
 
 
-async def test_the_conversation_so_far_does_not_hide_an_approval(run, client, monkeypatch):
-    """The chat adds it to a message for the workflow that it finds. An answer is passed on as it was typed."""
-    for_the_sender(monkeypatch)
-    await start(run, SEND)
-    history = [{"role": "user", "content": "go"}]
-    await says(client, "/chat/route", "yes", conversation_history=history, interrupt_id=await run.pause_id())
-    assert run.ran == [APPROVED]
-
-
 # -- who is told -------------------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("user_id,role,told", [
     (USER, "Builder", True), (OTHER, "Admin", True), (OTHER, "SuperAdmin", True), (OTHER, "Builder", False),
 ])
-@pytest.mark.parametrize("path", PLAIN + QUEUED + STREAMS)
+@pytest.mark.parametrize("path", ROUTES)
 async def test_only_the_starter_and_an_administrator_are_told_the_action(
     run, client, monkeypatch, caplog, path, user_id, role, told,
 ):
@@ -255,7 +224,7 @@ def human(run):
     return answers
 
 
-@pytest.mark.parametrize("path", PLAIN + QUEUED + STREAMS)
+@pytest.mark.parametrize("path", ROUTES)
 @pytest.mark.parametrize("names_it", [False, True])
 async def test_a_text_question_needs_no_id(run, human, client, fake_redis, path, names_it):
     await start(run)
@@ -266,7 +235,7 @@ async def test_a_text_question_needs_no_id(run, human, client, fake_redis, path,
     assert human[-1] == "yes" and (await run.state()).interrupts[0].value["type"] == "clarification"
 
 
-@pytest.mark.parametrize("path", PLAIN + QUEUED + STREAMS)
+@pytest.mark.parametrize("path", ROUTES)
 async def test_a_text_never_answers_another_question(run, human, client, fake_redis, path):
     await start(run)
     first = await run.pause_id()
@@ -277,7 +246,7 @@ async def test_a_text_never_answers_another_question(run, human, client, fake_re
     assert human == [] and (await run.state()).interrupts
 
 
-@pytest.mark.parametrize("path", PLAIN + STREAMS + ["/runs/resume", "/runs/start"])
+@pytest.mark.parametrize("path", ROUTES)
 async def test_an_answer_to_a_question_that_is_gone_is_no_new_request(run, client, fake_redis, monkeypatch, path):
     for_the_sender(monkeypatch)
     await start(run, SEND)
@@ -285,7 +254,7 @@ async def test_an_answer_to_a_question_that_is_gone_is_no_new_request(run, clien
     await run.replace_pause()
     run.texts.clear()
     status, body = await says(client, path, "yes", interrupt_id=first)
-    assert body == {"detail": NOTHING_ASKED, "code": "no_question_waiting", **({"type": "error"} if status == "event" else {})}
+    assert body == {"detail": NOTHING_ASKED, "code": "no_question_waiting"}
     assert run.texts == [] and [j for j in fake_redis.jobs if j.name.startswith("run_user")] == []
 
 
@@ -350,13 +319,13 @@ async def test_another_user_is_not_told_what_an_agent_asks(client, chat, asked_i
 
 # -- questions for a reviewer ----------------------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("path", PLAIN + QUEUED + STREAMS)
+@pytest.mark.parametrize("path", ROUTES)
 @pytest.mark.parametrize("more", ["its own", "old", None])
 async def test_a_question_for_a_reviewer_stays_with_the_reviewer(run, client, path, more):
     await start(run, SEND)
     shown = await run.pause_id() if more == "its own" else more
     status, body = await says(client, path, "yes", interrupt_id=shown)
-    assert status in (409, "event") and body["detail"] == ReviewerRequiredError().message and "question" not in body
+    assert status == 409 and body["detail"] == ReviewerRequiredError().message and "question" not in body
     assert run.ran == [] and pause_gate.REVIEWER_CHANNELS
 
 
@@ -380,76 +349,27 @@ async def test_a_question_for_a_reviewer_beside_one_for_the_sender(run, client, 
     run.compiled = builder.compile(checkpointer=MemorySaver())
     await start(run)
     ids = {i.value["prompt"]: i.id for i in (await run.state()).interrupts}
-    for path in ("/threads/t-1/resume", "/runs/resume"):
+    for path in ROUTES:
         for shown in (None, "old", ids["a_reviewer"]):
             status, body = await says(client, path, "yes", interrupt_id=shown)
             assert status == 409 and body.get("question", {}).get("interrupt_prompt") != "a_reviewer"
     assert said_yes == []
-    await says(client, "/threads/t-1/resume", "yes", interrupt_id=ids["sender"])
+    await says(client, ROUTES[0], "yes", interrupt_id=ids["sender"])
     assert said_yes == ["sender:yes"]
 
 
-@pytest.mark.parametrize("path", PLAIN + QUEUED + STREAMS)
+@pytest.mark.parametrize("path", ROUTES)
 async def test_the_refusal_for_a_reviewers_question_has_a_code(run, client, path):
     await start(run, SEND)
     _, body = await says(client, path, "yes")
     assert body["code"] == "waiting_for_reviewer" and body["detail"] == ReviewerRequiredError().message
 
 
-# -- the chat that finds a workflow ------------------------------------------------------------------------------------------------
-
-ROUTED = ["/chat/route", "/chat/route/stream"]
-
-
-@pytest.fixture
-def no_router(monkeypatch):
-    async def asked(*args, **kwargs):
-        raise AssertionError("an answer needs no model to find its workflow")
-
-    monkeypatch.setattr(chat_router, "fetch_candidate_workflows", asked)
-    monkeypatch.setattr(chat_router, "route_with_liaison_llm", asked)
-
-
-@pytest.mark.parametrize("path", ROUTED)
-async def test_an_answer_goes_to_the_workflow_that_asked(run, client, monkeypatch, no_router, path):
-    for_the_sender(monkeypatch)
-    await start(run, SEND)
-    await says(client, path, "yes", interrupt_id=await run.pause_id())
-    assert run.ran == [APPROVED]
-
-
-async def test_the_stream_still_names_the_workflow(run, client, monkeypatch, no_router):
-    for_the_sender(monkeypatch)
-    await start(run, SEND)
-    body = {"message": "yes", "thread_id": "t-1", "interrupt_id": await run.pause_id()}
-    response = await client.post("/chat/route/stream", json=body)
-    first = json.loads(response.text.splitlines()[0][6:])
-    assert first == {"type": "routed", "workflow_id": "wf-1", "workflow_name": "Mailer"}
-
-
-@pytest.mark.parametrize("thread", ["t-1", "t-unknown", None])
-@pytest.mark.parametrize("path", ROUTED)
-async def test_an_answer_to_a_thread_without_a_workflow_finds_no_question(run, client, no_router, path, thread):
-    status, body = await says(client, path, "yes", interrupt_id="old", thread_id=thread)
-    assert status in (409, "event") and (body["detail"], body["code"]) == (NOTHING_ASKED, "no_question_waiting")
-
-
-@pytest.mark.parametrize("path", ROUTED)
-async def test_an_answer_needs_the_right_to_run_the_workflow(run, client, monkeypatch, no_router, path):
+@pytest.mark.parametrize("path", ROUTES)
+async def test_an_answer_needs_the_right_to_run_the_workflow(run, client, monkeypatch, path):
     for_the_sender(monkeypatch)
     await start(run, SEND)
     is_user(monkeypatch, USER, "Viewer")
     status, body = await says(client, path, "yes", interrupt_id=await run.pause_id())
-    assert status in (403, "event") and body["detail"] == "Not allowed to run this workflow" and "question" not in body
+    assert status == 403 and body == {"detail": "Not allowed to run this workflow"}
     assert run.ran == []
-
-
-@pytest.mark.parametrize("path", ROUTED)
-async def test_a_store_that_is_down_does_not_end_the_question(client, fake_db, monkeypatch, no_router, path):
-    """The screens drop a question that has ended."""
-    async def down():
-        return True
-
-    monkeypatch.setattr(chat_router, "is_store_down", down)
-    status, body = await says(client, path, "yes", interrupt_id="old")
-    assert status in (503, "event") and body["detail"] == QuestionUnknownError().message and "code" not in body

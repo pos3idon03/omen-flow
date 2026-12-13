@@ -46,7 +46,7 @@ async def test_a_step_that_failed_before_asking_asks_again(run, rows, work, slac
 
 
 @pytest.mark.parametrize("nested", [False, True])
-@pytest.mark.parametrize("way", ["execute", "resume", "stream", "job"])
+@pytest.mark.parametrize("way", ["execute", "job"])
 async def test_a_kept_rejection_is_used_again_and_the_text_is_not(run, rows, work, slack, slack_channel, fake_redis, nested, way):
     if nested:
         run.nest()
@@ -58,10 +58,6 @@ async def test_a_kept_rejection_is_used_again_and_the_text_is_not(run, rows, wor
 
     if way == "execute":
         said = (await workflow_executor.execute_workflow("wf-1", "no, stop", thread_id="t-1"))["response"]
-    elif way == "resume":
-        said = (await workflow_executor.resume_workflow("wf-1", "t-1", "no, stop"))["response"]
-    elif way == "stream":
-        said = "".join([e async for e in workflow_executor.resume_workflow_stream("wf-1", "t-1", "no, stop")])
     else:
         from app.features.queue import worker
 

@@ -107,30 +107,18 @@ async def test_it_cannot_be_approved_in_slack(run, rows, work, slack, slack_chan
     assert run.ran == ["guard_rejected:send_mail"]
 
 
-@pytest.mark.parametrize("path", ["/workflows/wf-1/execute", "/threads/t-1/resume", "/runs/start", "/runs/resume"])
+@pytest.mark.parametrize("path", ["/workflows/wf-1/execute", "/runs/start", "/runs/resume"])
 async def test_it_cannot_be_approved_by_typing(run, client, fake_redis, monkeypatch, path):
     for_the_sender(monkeypatch)
     run.plan = [HUGE]
     await job()
-    refused = await client.post(path, json={**BODY, "interrupt_id": await run.pause_id()})
-    assert (refused.status_code, refused.json()) == (409, {"detail": TOO_LONG})
+    for text in ("approved", " YES "):
+        refused = await client.post(path, json={
+            **BODY, "message": text, "input": text, "interrupt_id": await run.pause_id(),
+        })
+        assert (refused.status_code, refused.json()) == (409, {"detail": TOO_LONG})
     assert run.ran == [] and (await run.state()).interrupts
     assert [j for j in fake_redis.jobs if j.name.startswith("run_user")] == []
-
-
-@pytest.mark.parametrize("path", [
-    "/workflows/wf-1/execute/stream", "/threads/t-1/resume/stream", "/chat/threads/t-1/resume/stream",
-])
-async def test_it_cannot_be_approved_by_typing_on_a_stream(run, client, monkeypatch, path):
-    for_the_sender(monkeypatch)
-    run.plan = [HUGE]
-    await job()
-    for text in ("approved", " YES "):
-        last = last_event(await client.post(path, json={
-            **BODY, "message": text, "input": text, "interrupt_id": await run.pause_id(),
-        }))
-        assert last == {"type": "error", "message": TOO_LONG}
-    assert run.ran == [] and (await run.state()).interrupts
 
 
 @pytest.mark.parametrize("kind", ["execute", "resume"])

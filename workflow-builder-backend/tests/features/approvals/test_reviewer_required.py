@@ -14,6 +14,7 @@ from app.features.workflow import agent_tester, pause_gate, routing_agent, workf
 from app.graph.nodes import human_node
 from app.graph.state import WorkflowState
 from app.utils.errors import ReviewerRequiredError
+from tests.features.approvals.test_stopped_runs import type_answer
 
 WAITING = "This is waiting for a reviewer's approval. It will continue once they answer."
 EVENT = {"type": "error", "message": WAITING, "code": "waiting_for_reviewer"}
@@ -57,15 +58,11 @@ def agent(run, fake_db, monkeypatch):
 
 ANSWER = {"workflow_id": "wf-1", "input": "yes"}
 JSON_ROUTES = {
-    "resume": ("/threads/t-1/resume", ANSWER),
     "runs/resume": ("/runs/resume", {**ANSWER, "thread_id": "t-1"}),
     "execute": ("/workflows/wf-1/execute", {"message": "yes", "thread_id": "t-1"}),
     "runs/start": ("/runs/start", {"workflow_id": "wf-1", "message": "yes", "thread_id": "t-1"}),
 }
 STREAM_ROUTES = {
-    "resume": ("/threads/t-1/resume/stream", ANSWER),
-    "chat": ("/chat/threads/t-1/resume/stream", ANSWER),
-    "execute": ("/workflows/wf-1/execute/stream", {"message": "yes", "thread_id": "t-1"}),
     "agent": ("/agents/a-1/chat/stream", {"message": "yes", "thread_id": "t-1"}),
     "agent resume": ("/agents/a-1/chat/t-1/resume", {"decision": "approved"}),
 }
@@ -104,7 +101,7 @@ async def test_a_typed_answer_is_refused_in_a_stream(agent, unchanged, client, n
 @pytest.mark.parametrize("role", ["Builder", "Admin", "SuperAdmin"])
 async def test_no_role_may_skip_the_reviewer(unchanged, client, fake_db, monkeypatch, role):
     user(monkeypatch, fake_db, role)
-    path, body = JSON_ROUTES["resume"]
+    path, body = JSON_ROUTES["runs/resume"]
     assert (await client.post(path, json=body)).status_code == 409
 
 
@@ -141,7 +138,7 @@ async def test_a_bot_thread_answers_no_question_of_a_reviewer(run, fake_db, slac
 async def test_a_missing_row_does_not_open_the_gate(run, fake_db, client):
     await run.start(SEND)
     fake_db.tables["approvals"].clear()
-    path, body = JSON_ROUTES["resume"]
+    path, body = JSON_ROUTES["runs/resume"]
     assert (await client.post(path, json=body)).status_code == 409 and run.ran == []
 
 
@@ -160,7 +157,7 @@ async def test_naming_another_workflow_does_not_replace_the_pause(unchanged, run
         return stranger, {"id": workflow_id, "name": "Other", "nodes": []}
 
     monkeypatch.setattr(workflow_executor, "_get_or_compile", get_compiled)
-    for name in ("execute", "runs/start", "resume"):
+    for name in JSON_ROUTES:
         path, body = JSON_ROUTES[name]
         assert (await client.post(path, json=body)).status_code == 409
     with pytest.raises(ReviewerRequiredError):  # also without the check at the door
@@ -184,8 +181,8 @@ async def test_an_unreadable_checkpoint_does_not_open_the_gate(run, monkeypatch,
     assert await run.snapshot() == before and run.ran == [] and fake_redis.jobs == []
 
 
-@pytest.mark.parametrize("stream", [False, True])
-async def test_the_agent_gets_every_file_before_the_run_waits(run, monkeypatch, stream):
+@pytest.mark.parametrize("queued", [False, True])
+async def test_the_agent_gets_every_file_before_the_run_waits(run, fake_redis, monkeypatch, queued):
     """Files used to be given in groups when a node said so, and the pause of the first group dropped the others."""
     files = [{"original_name": f"{n}.txt", "file_type": "text", "extracted_text": f"text {n}"} for n in range(3)]
     node = {"node_type": "agent", "config": {"attachment_batch_size": 1}}
@@ -195,9 +192,8 @@ async def test_the_agent_gets_every_file_before_the_run_waits(run, monkeypatch, 
 
     monkeypatch.setattr(workflow_executor, "_get_or_compile", compiled)
     run.plan = [SEND]
-    if stream:
-        async for _ in workflow_executor.execute_workflow_stream("wf-1", "go", thread_id="t-1", attachments=files):
-            pass
+    if queued:
+        await worker.run_user_workflow({"job_try": 1}, "r1", "wf-1", "go", "t-1", files)
     else:
         await workflow_executor.execute_workflow("wf-1", "go", thread_id="t-1", attachments=files)
     said = str((await run.state()).values["messages"])
@@ -235,12 +231,11 @@ async def test_which_settings_need_a_reviewer(run, monkeypatch, fake_db, configu
         assert (await run.state()).next == ()
     else:
         with pytest.raises(ReviewerRequiredError):
-            await workflow_executor.resume_workflow("wf-1", "t-5", "the blue one")
+            await workflow_executor.resume_workflow_to_stream("r5", "wf-1", "t-5", "the blue one")
 
 
 @pytest.mark.parametrize("answers", [False, True])
-@pytest.mark.parametrize("on_worker", [False, True])
-async def test_a_deep_agent_never_continues_a_paused_thread(fake_db, fake_redis, monkeypatch, on_worker, answers):
+async def test_a_deep_agent_never_continues_a_paused_thread(fake_db, fake_redis, monkeypatch, answers):
     """Its steps start agents without naming a thread, so each step is a new one."""
     given = []
 
@@ -259,10 +254,7 @@ async def test_a_deep_agent_never_continues_a_paused_thread(fake_db, fake_redis,
     if answers:
         plan |= {"resume_from_step": 1, "user_answer": "yes"}
     do = deep_agent_orchestrator
-    if on_worker:
-        await (do.resume_execute_to_stream if answers else do.execute_plan_to_stream)(run_id="r1", **plan)
-    else:
-        _ = [e async for e in (do.stream_resume_execute if answers else do.stream_execute)(**plan)]
+    await (do.resume_execute_to_stream if answers else do.execute_plan_to_stream)(run_id="r1", **plan)
     assert [g["agent_id"] for g in given] == ["a-1", "a-2"] and all("thread_id" not in g for g in given)
 
 
@@ -272,7 +264,7 @@ async def test_typing_while_the_reviewer_clicks_changes_nothing(run, fake_db, sl
 
     async def typed():
         with pytest.raises(ReviewerRequiredError):
-            await workflow_executor.resume_workflow("wf-1", "t-1", "no")
+            await type_answer("no")
 
     await asyncio.gather(typed(), slack.click(slack_channel, f"{row['id']}|approved"), typed())
     await typed()  # answered, but the worker has not started yet

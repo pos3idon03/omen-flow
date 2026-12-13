@@ -1,7 +1,5 @@
 """When steps of a plan are still open at the end, the app itself says which. No model is asked to."""
 
-import json
-
 import pytest
 
 from app.features.workflow import agent_text, channel_liaison_flow, reviewer_questions, workflow_executor
@@ -58,14 +56,6 @@ async def test_the_app_names_the_open_steps(plan, at, limit):  # noqa: F811
 
 
 @pytest.mark.parametrize("limit", LIMITS)
-async def test_so_does_a_stream(plan, at, limit):  # noqa: F811
-    text, _ = await at(limit)
-    events = [e async for e in workflow_executor.execute_workflow_stream("wf-1", "go", thread_id="t-1")]
-    [done] = [json.loads(e[6:]) for e in events if '"done"' in e]
-    assert done["response"] == text + LINE
-
-
-@pytest.mark.parametrize("limit", LIMITS)
 async def test_so_does_the_queue(plan, at, app, fake_redis, limit):  # noqa: F811
     text, _ = await at(limit)
     await app("queue", "t-1", "go")
@@ -96,8 +86,9 @@ async def test_neither_does_one_that_was_stopped(plan, at, monkeypatch, fake_red
         raise RunStoppedError()
 
     monkeypatch.setattr(reviewer_questions, "check_interrupt", stopped)
-    events = [e async for e in workflow_executor.execute_workflow_stream("wf-1", "go", thread_id="t-1")]
-    assert '"terminated"' in events[-1] and "Not carried out" not in "".join(events)
+    await workflow_executor.execute_workflow_to_stream("r1", "wf-1", "go", "t-1")
+    events = fake_redis.events("r1")
+    assert events[-1]["type"] == "terminated" and "Not carried out" not in str(events)
 
 
 async def test_a_plan_that_was_done_gets_no_line_and_neither_does_the_next_request(plan, at):  # noqa: F811

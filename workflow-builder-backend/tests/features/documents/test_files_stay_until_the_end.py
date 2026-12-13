@@ -33,8 +33,6 @@ async def start(way: str, *attachments: dict) -> None:
     attachments = list(attachments or [file()])
     if way == "execute":
         await workflow_executor.execute_workflow("wf-1", "go", "t-1", attachments)
-    elif way == "stream":
-        _ = [e async for e in workflow_executor.execute_workflow_stream("wf-1", "go", "t-1", attachments)]
     elif way == "job":
         await worker.run_user_workflow({"job_try": 1}, "r1", "wf-1", "go", "t-1", attachments)
     else:
@@ -43,7 +41,7 @@ async def start(way: str, *attachments: dict) -> None:
         )
 
 
-WAYS = ["execute", "stream", "job", "trigger"]
+WAYS = ["execute", "job", "trigger"]
 
 
 @pytest.mark.parametrize("way", WAYS)
