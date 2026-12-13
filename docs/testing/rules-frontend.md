@@ -51,6 +51,7 @@ Run the tests of an app with `npm test` in its folder.
 | A run at its step limit is not called complete | `runEnds` | `LiveViewTable` |
 | A step of a plan that failed is called failed, and its plan "Not complete", also after a reload | `planWaits` | - |
 | A failed test run or tool test is not called a success | - | `SimulatorPage`, `saveRefused` |
+| Where a tool that needs a reviewer is not run (tool playground, instruction test, comparison of models), the whole reason is in sight | - | `guardedToolNotRun` |
 
 ## People, roles and secrets
 
@@ -68,6 +69,7 @@ Run the tests of an app with `npm test` in its folder.
 | Each role sees only what it may do; the roles of the server are in `workflow-builder-backend/tests/features/auth/test_who_may_use_each_route.py` | - | `roleGates`, `runRights`, `viewerPages`, `modelKey`, `guardSettings` |
 | A Viewer reads job positions, vendors, knowledge bases, settings, templates, departments and the instructions of a tool, also at an address typed by hand; one sentence says who may change them, and nothing is sent when a field is left | - | `viewerPages` |
 | What only a Builder may read (the tools of an MCP server, memories) is not offered to a Viewer and not asked for | - | `viewerPages` |
+| The password is asked for before two-factor authentication is turned on or off; a wrong one is told at the field, and it is gone after use and after Cancel | `twoFactorPassword` | `twoFactorPassword` |
 | A second factor that is active already is told when another one is set up | `secondFactorActive` | `secondFactorActive` |
 | Codes and tokens are not in the address, the storage or the log, and are not shown again | `components/settings/__tests__/pairing`, `components/settings/__tests__/ConnectedAccounts` | `AddChannelModal` |
 | A personal bot answers nobody until its owner has sent the code; an expired code goes away | `components/settings/__tests__/pairing`, `botHint` | - |
@@ -190,3 +192,5 @@ Each has a test that fails without its repair.
 | `eebc9e8` | A token is renewed, and a sign-in that ends loses no text in the message box | both `expiredSignIn`, `signInAgain`; chat `refusedPlanText`; builder `plannerSignInEnds` |
 | `1d809a3` | The sign-in page comes once | both `signInAgain` |
 | `496f2da` | A file of a message that cannot be opened is told | chat `components/shared/__tests__/MessageAttachments`, `components/shared/__tests__/MarkdownContent` |
+| `0560558` | Two-factor authentication is turned on only with the password | both `twoFactorPassword` |
+| `d612106` | The reason why a tool was not run is shown in full | builder `guardedToolNotRun` |
