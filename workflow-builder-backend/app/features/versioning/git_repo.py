@@ -7,6 +7,7 @@ entity via asyncio locks to avoid index conflicts.
 
 import asyncio
 import os
+import re
 import threading
 from collections import defaultdict
 
@@ -22,6 +23,14 @@ _DEFAULT_REPO_PATH = os.environ.get(
 )
 
 _write_lock = asyncio.Lock()
+_SHA = re.compile(r"[0-9a-f]{4,40}")
+
+
+def _checked(sha: str) -> str:
+    """``sha``, which comes from an address. Git would read "--output=x" as an option."""
+    if not _SHA.fullmatch(sha):
+        raise ValueError("This is no version.")
+    return sha
 
 
 class GitVersionRepo:
@@ -144,7 +153,7 @@ class GitVersionRepo:
 
     def _show_sync(self, sha: str, rel_path: str) -> str:
         repo = self.ensure_repo()
-        return repo.git.show(f"{sha}:{rel_path}")
+        return repo.git.show(f"{_checked(sha)}:{rel_path}")
 
     async def diff_to_current(self, sha: str, rel_path: str) -> str:
         """Unified diff between a historical commit and HEAD for a file."""
@@ -154,7 +163,7 @@ class GitVersionRepo:
 
     def _diff_to_current_sync(self, sha: str, rel_path: str) -> str:
         repo = self.ensure_repo()
-        return repo.git.diff(sha, "HEAD", "--", rel_path)
+        return repo.git.diff(_checked(sha), "HEAD", "--", rel_path)
 
     async def diff(self, sha_old: str, sha_new: str, rel_path: str) -> str:
         """Unified diff between two commits for a file."""
@@ -164,7 +173,7 @@ class GitVersionRepo:
 
     def _diff_sync(self, sha_old: str, sha_new: str, rel_path: str) -> str:
         repo = self.ensure_repo()
-        return repo.git.diff(sha_old, sha_new, "--", rel_path)
+        return repo.git.diff(_checked(sha_old), _checked(sha_new), "--", rel_path)
 
 
 version_repo = GitVersionRepo()
