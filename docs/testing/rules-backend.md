@@ -176,6 +176,7 @@ app really has, so a new route without a decision fails there.
 | Reading in always ends, and can be started again after a fault | `knowledge_bases`: `cutting_into_parts_always_ends`, `when_it_could_not_be_queued_it_can_be_tried_again`, `a_fault_ends_it_and_it_can_be_tried_again` |
 | A file that an agent made stays until the storage has it | `files_of_people`: `a_file_stays_until_it_is_in_the_storage` |
 | Every change of a prompt is kept. The name of a version is no option of git | `versions_of_prompts`: `a_change_is_taken_back_and_that_is_a_version_too`, `another_name_is_not_found_and_changes_nothing` |
+| What the sandbox exports lies below its conversation, and never in the shared folder | `sandbox_sessions`: `an_export_goes_to_its_conversation_and_not_into_the_shared_folder` |
 
 ## Sandbox and MCP servers
 
@@ -252,6 +253,7 @@ app really has, so a new route without a decision fails there.
 | While a run waits for a reviewer, or was just answered, they stay for a week instead of an hour | `old_files_go`: `while_a_run_waits_for_a_reviewer_they_stay_for_a_week`, `the_run_that_was_just_answered_still_finds_them`, `while_nobody_can_tell_whether_a_run_waits_they_stay` |
 | Files of the documents-reader are kept for seven days at most | reader `documents_are_kept`: `a_file_is_kept_for_seven_days` |
 | A fault does not end a clean-up for good | `old_files_go`: `a_fault_does_not_end_the_clean_up`; reader `documents_are_kept`: `the_cleanup_goes_on_after_an_error` |
+| The stored state of a conversation goes with it, but not while a run is at work or a reviewer may still answer. A chat takes no thread of somebody else with it | `deleted_conversations`: `a_deleted_agent_chat_leaves_nothing`, `what_a_reviewer_may_still_answer_stays`, `a_run_at_work_keeps_its_state`, `a_question_to_the_user_ends_with_the_conversation`, `a_chat_takes_only_a_thread_of_its_owner_with_it` |
 
 ## What a server needs to start
 
