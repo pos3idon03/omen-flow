@@ -22,6 +22,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langgraph.errors import GraphBubbleUp
 
 from app.features.observability import activity_manager
+from app.features.rag.conversation_stores import may_be_read_here
 from app.features.simulator.mock_tool_provider import wrap_tools_for_dry_run
 from app.features.tools.tool_manager import (
     get_library_tool_names,
@@ -661,12 +662,13 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
 
         run_max_tool_rounds = max_tool_rounds
 
-        if rag_runtime:
+        knowledge = rag_runtime if rag_runtime and may_be_read_here(rag_runtime["thread_id"]) else None
+        if knowledge:
             from app.features.tools.knowledge_store_tool import (
                 create_knowledge_store_query_tool,
                 KNOWLEDGE_STORE_QUERY_INSTRUCTIONS,
             )
-            [ks_tool] = usable([create_knowledge_store_query_tool(rag_runtime)])
+            [ks_tool] = usable([create_knowledge_store_query_tool(knowledge)])
             run_tool_map[ks_tool.name] = ks_tool
             all_run_tools = list(run_tool_map.values())
             run_llm_with_tools, run_llm_followup, _, _ = _build_tool_bindings(
@@ -679,7 +681,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
             )
             logger.info(
                 "Agent '%s': injected knowledge store query tool (store='%s')",
-                node_name, rag_runtime.get("store_name", "Unknown"),
+                node_name, knowledge.get("store_name", "Unknown"),
             )
 
         doc_ingestion_data = data_map.get("__doc_ingestion__")
@@ -833,8 +835,8 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                 paused = True
                 return {"transcript": [*transcript, said]}
 
-            if rag_runtime:
-                messages = await prepend_rag_context(messages, rag_runtime, node_name)
+            if knowledge:
+                messages = await prepend_rag_context(messages, knowledge, node_name)
 
             await _log_agent_event(state, "node_started")
             await _log_agent_event(

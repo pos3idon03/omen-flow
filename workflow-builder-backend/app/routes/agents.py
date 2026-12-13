@@ -33,6 +33,7 @@ from app.features.approvals.approval_settings import validate_approval_settings
 from app.features.auth import ownership
 from app.features.auth.context import AuthContext
 from app.features.auth.dependencies import get_auth_context, require_builder_dep
+from app.features.rag.conversation_stores import check_connection
 from app.features.workflow import deleted_conversations
 from app.features.workflow.agent_tester import (
     new_chat_id,
@@ -228,6 +229,7 @@ async def create_agent(request: CreateAgentRequest):
     try:
         prompt_of(request.config)
         await validate_approval_settings(request.config)
+        await check_connection(request.config)
         await validate_model_address(request.config)
         row = await agent_dal.create_agent(data)
         return _to_response(row)
@@ -271,6 +273,7 @@ async def update_agent(agent_id: str, request: UpdateAgentRequest):
         config = updates.get("config") or {}
         prompt_of(config)
         await validate_approval_settings(config)
+        await check_connection(config)
         await validate_model_address(config)
         row = await agent_dal.update_agent(agent_id, updates)
         if not row:

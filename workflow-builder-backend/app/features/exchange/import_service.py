@@ -14,6 +14,7 @@ from app.dtos.exchange_dto import (
     ImportedEntityRef,
 )
 from app.features.approvals.approval_settings import validate_approval_settings
+from app.features.rag.conversation_stores import check_connection
 from app.features.workflow.llm_provider import validate_model_address
 from app.models.prompt import prompt_of
 from app.utils.errors import AddressNotAllowedError, KeyForAnotherAddressError, WorkflowBuilderError
@@ -83,6 +84,7 @@ async def _check_configs(raw: dict[str, Any]) -> None:
     for item in [*nodes, *raw["agents"]]:
         prompt_of(item.get("config") or {})
         await validate_approval_settings(item.get("config") or {})
+        await check_connection(item.get("config") or {})
 
 
 async def _import_single_workflow(

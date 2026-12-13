@@ -13,6 +13,7 @@ from app.dal.neo4j_dal import get_database_name
 from app.dal import storage_dal
 from app.features.auth import ownership
 from app.features.auth.context import AuthContext
+from app.features.rag.conversation_stores import thread_of
 from app.features.rag.document_processor import validate_rag_file
 from app.models.rag import RAGStoreConfig
 from app.features.rag.rag_event_stream import (
@@ -28,12 +29,6 @@ logger = get_logger(__name__)
 _OF_A_RUN = ("thread_id", "run_id", "ephemeral")  # in the config of a store that a run made: no request changes them
 
 
-def _thread_of(store: dict[str, Any]) -> str | None:
-    """The conversation whose files this store holds. None for a knowledge base that everybody may use."""
-    config = store.get("config")
-    return config.get("thread_id") if isinstance(config, dict) else None
-
-
 class StoreNotFoundError(WorkflowBuilderError):
     """It does not exist, or the caller may not know that it does."""
 
@@ -46,7 +41,7 @@ async def require_store(store_id: str, ctx: AuthContext) -> None:
     store = await rag_dal.get_store(store_id)
     if not store:
         raise StoreNotFoundError()
-    thread_id = _thread_of(store)
+    thread_id = thread_of(store)
     if thread_id is None or ctx.can_manage_roles():
         return
     if not thread_id:  # made by a run without a conversation
@@ -96,9 +91,9 @@ async def list_stores(ctx: AuthContext, *, include_thread_scoped: bool) -> list[
     stores = await rag_dal.list_stores(include_thread_scoped=include_thread_scoped)
     if ctx.can_manage_roles():
         return stores
-    threads = {thread_id for store in stores if (thread_id := _thread_of(store))}
+    threads = {thread_id for store in stores if (thread_id := thread_of(store))}
     usable = {None, *(await ownership.only_usable(list(threads), ctx) if threads else ())}
-    return [store for store in stores if _thread_of(store) in usable]
+    return [store for store in stores if thread_of(store) in usable]
 
 
 async def update_store(store_id: str, data: dict[str, Any]) -> dict[str, Any] | None:

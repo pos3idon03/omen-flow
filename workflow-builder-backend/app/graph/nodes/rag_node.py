@@ -9,6 +9,7 @@ a new HumanMessage for downstream agent nodes to consume.
 from typing import Any, Callable
 
 from app.dal import rag_dal
+from app.features.rag.conversation_stores import may_be_read_here, thread_of
 from app.features.rag.model_resolver import resolve_rag_embedding_model, resolve_rag_llm_model
 from app.features.rag.rag_query import hybrid_search
 from app.features.workflow.agent_text import last_request, note, retrieved
@@ -61,6 +62,12 @@ async def create_rag_node(config: dict[str, Any]) -> Callable:
             logger.warning("RAG node '%s': no rag_store_id configured", node_name)
             return {"messages": [
                 note("RAG node is not configured with a knowledge graph store.", agent=node_name),
+            ]}
+
+        if store and not may_be_read_here(thread_of(store)):
+            logger.warning("RAG node '%s': its store belongs to another conversation", node_name)
+            return {"messages": [
+                note("The knowledge base of this step belongs to another conversation, so it was not read.", agent=node_name),
             ]}
 
         logger.info(

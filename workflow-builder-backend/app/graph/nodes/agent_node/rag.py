@@ -2,6 +2,7 @@
 
 from typing import Any
 
+from app.features.rag.conversation_stores import thread_of
 from app.features.workflow.agent_text import last_request, retrieved
 from app.utils.logger import get_logger
 
@@ -55,6 +56,7 @@ async def load_rag_config(
 
     return {
         "rag_store_id": store_id,
+        "thread_id": thread_of(store),  # see ``may_be_read_here``
         "store_name": store.get("name", "Unknown"),
         "database": store.get("neo4j_database", "neo4j"),
         "top_k": rag_config.get("top_k", 5),
