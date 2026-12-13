@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, act, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -8,7 +9,8 @@ import { followRun } from '../api/runs';
 import { terminateThread } from '../api/execution';
 import { listApprovals } from '../api/approvals';
 import {
-  approvalRow, failureEvent, guardEvent, notShownError, notShownEvent, openQuestion, PARTLY_DONE, RUN_OF_ROW,
+  approvalRow, failureEvent, guardEvent, notShownError, notShownEvent, openQuestion, PARTLY_DONE, reviewerWaitsError,
+  reviewerWaitsEvent, RUN_OF_ROW,
 } from './approvalRow';
 import type { AgentChatEvent } from '../types/agent';
 
@@ -371,10 +373,10 @@ describe('AgentChatPanel with a reviewer', () => {
       chatEnds();
     });
 
-    async function typeYesAfterReload() {
+    async function typeYesAfterReload(text = 'yes') {
       const user = userEvent.setup();
       render(<MemoryRouter><AgentChatPanel agentId="a1" selectedThreadId="thread-1" /></MemoryRouter>);
-      await user.type(box(), 'yes');
+      await user.type(box(), text);
       await user.click(screen.getByRole('button', { name: /send/i }));
       return user;
     }
@@ -388,12 +390,36 @@ describe('AgentChatPanel with a reviewer', () => {
       expect(screen.getByRole('alert')).toHaveTextContent('Read it first, then answer again.');
       expect(streamAgentChat).toHaveBeenCalledTimes(1);
       expect(resumeAgentChat).not.toHaveBeenCalled();
-      // It was not stored, so it is in the box again and not in the conversation.
-      expect(screen.getAllByText('yes')).toEqual([box()]);
+      // It was not stored, and it would not be an answer to anything later.
+      expect(screen.queryByText('yes')).not.toBeInTheDocument();
+      expect(box()).toHaveValue('');
 
       await user.click(screen.getByRole('button', { name: 'Approve' }));
       const call = vi.mocked(resumeAgentChat).mock.calls[0];
       expect([call[2], call[7]]).toEqual(['approved', 'i-open']);
+    });
+
+    it('puts any other text back in the box, and takes it out of the conversation', async () => {
+      await typeYesAfterReload('Add the date');
+      await refuse(OPEN);
+      expect(screen.getAllByText('Add the date')).toEqual([box()]);
+    });
+
+    it.each(['the request', 'the run'])('drops the old question when a reviewer is asked now: %s is refused', async (what) => {
+      const user = await approveOldQuestion();
+      await act(async () => {
+        if (what === 'the request') return chatFails(reviewerWaitsError());
+        chat({ type: 'thread_id', thread_id: 'thread-1' });
+        chat(reviewerWaitsEvent);
+        chatEnds();
+      });
+      const card = screen.getByRole('group', { name: 'Waiting for a reviewer' });
+      expect(card).not.toHaveTextContent(/board|wants to use/);
+      expect(screen.getByRole('alert')).toHaveTextContent("waiting for a reviewer's approval");
+      expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Leave' }));
+      expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+      expect(box()).toBeEnabled();
     });
 
     it('shows only the sentence to somebody who may not read the question', async () => {
@@ -469,6 +495,53 @@ describe('AgentChatPanel with a reviewer', () => {
       });
       expect(box()).toHaveValue('yes');
       expect(box()).toBeEnabled();
+    });
+  });
+
+  describe('the first message of a new chat', () => {
+    /** Like the page: it selects the thread that the chat reports. */
+    function Page() {
+      const [selected, select] = useState<string | null>(null);
+      return <AgentChatPanel agentId="a1" selectedThreadId={selected} onThreadChange={select} />;
+    }
+
+    async function sendFirst() {
+      const user = userEvent.setup();
+      render(<MemoryRouter><Page /></MemoryRouter>);
+      await user.type(screen.getByPlaceholderText('Type a message...'), 'Write it');
+      await user.click(screen.getByRole('button', { name: /send/i }));
+      return user;
+    }
+
+    it('stays with its error when it fails', async () => {
+      await sendFirst();
+      await act(async () => chatFails(new Error('The model is not reachable.')));
+      expect(screen.getByRole('alert')).toHaveTextContent('The model is not reachable.');
+      expect(screen.getByText('Write it')).toBeInTheDocument();
+    });
+
+    it('stays with its answer', async () => {
+      await sendFirst();
+      expect(screen.getByText('Write it')).toBeInTheDocument();
+      await act(async () => chat({ type: 'thread_id', thread_id: 'thread-1' }));
+      await act(async () => {
+        chat({ type: 'done', response: 'Written.' });
+        chatEnds();
+      });
+      expect(screen.getByText('Write it')).toBeInTheDocument();
+      expect(screen.getByText('Written.')).toBeInTheDocument();
+    });
+
+    it('is empty again when a new chat was started during a run', async () => {
+      const user = await sendFirst();
+      await act(async () => chat({ type: 'thread_id', thread_id: 'thread-1' }));
+      await user.click(screen.getByTitle('Start new chat'));
+      await act(async () => {
+        chat({ type: 'done', response: 'Written.' });
+        chatEnds();
+      });
+      expect(screen.queryByText('Written.')).not.toBeInTheDocument();
+      expect(screen.queryByText('Write it')).not.toBeInTheDocument();
     });
   });
 

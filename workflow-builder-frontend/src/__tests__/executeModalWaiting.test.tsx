@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -6,8 +7,9 @@ import ExecuteModal from '../components/modals/ExecuteModal';
 import { listApprovals } from '../api/approvals';
 import {
   approvalRow, failureEvent, guardEvent, NOT_IN_FULL, notShownError, notShownEvent, openQuestion, PARTLY_DONE, REVIEW,
-  RUN_OF_ROW, TOO_LONG,
+  reviewerWaitsError, reviewerWaitsEvent, RUN_OF_ROW, TOO_LONG,
 } from './approvalRow';
+import { terminateThread } from '../api/execution';
 import { followRun, resumeRun, startRun, terminateRun } from '../api/runs';
 
 vi.mock('../api/execution', () => ({ uploadAttachment: vi.fn(), terminateThread: vi.fn() }));
@@ -123,7 +125,8 @@ describe('ExecuteModal', () => {
     const user = await start();
     await tell({ type: 'interrupt', notification_channel: 'slack', resume_run_id: 'r9' });
     await user.click(await screen.findByRole('button', { name: 'Leave' }));
-    const sentence = 'You left this question. A reviewer can still answer it under Approvals.';
+    const sentence = 'You left this question. A reviewer can still answer it under Approvals. '
+      + 'The next Run starts a new conversation.';
     expect(screen.getByText(sentence)).toBeInTheDocument();
     expect(screen.queryByText('Waiting for a reviewer')).not.toBeInTheDocument();
 
@@ -131,6 +134,41 @@ describe('ExecuteModal', () => {
     await user.click(screen.getByRole('button', { name: /run/i }));
     expect(startRun).toHaveBeenLastCalledWith('wf', 'Go again', undefined, undefined);
     expect(screen.queryByText(sentence)).not.toBeInTheDocument();
+  });
+
+  it('starts a new conversation after it was closed with an open question', async () => {
+    const user = userEvent.setup();
+    function Page() {
+      const [open, setOpen] = useState(true);
+      return (
+        <MemoryRouter>
+          <button onClick={() => setOpen(true)}>Execute</button>
+          <ExecuteModal open={open} workflowId="wf" onClose={() => setOpen(false)} />
+        </MemoryRouter>
+      );
+    }
+    render(<Page />);
+    await user.type(screen.getByLabelText('Message'), 'Go');
+    await user.click(screen.getByRole('button', { name: 'Run' }));
+    await tell({ type: 'interrupt', interrupt_prompt: 'Which year?', notification_channel: 'chat', interrupt_id: 'i1' });
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+    await user.click(screen.getByRole('button', { name: 'Execute' }));
+
+    expect(screen.queryByText(/Which year/)).not.toBeInTheDocument();
+    expect(screen.queryByText('t1')).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText('Message'), 'yes');
+    await user.click(screen.getByRole('button', { name: 'Run' }));
+    expect(startRun).toHaveBeenLastCalledWith('wf', 'yes', undefined, undefined);
+    expect(resumeRun).not.toHaveBeenCalled();
+  });
+
+  it.each(['chat', 'slack'])('shows the instruction of a human step with its content: %s', async (notification_channel) => {
+    await start();
+    await tell({
+      type: 'interrupt', interrupt_type: 'input', interrupt_prompt: 'Check the numbers', interrupt_content: 'Draft: 12',
+      approval_metadata: REVIEW, notification_channel,
+    });
+    expect(screen.getByText(/^Check the numbers\s+Draft: 12$/)).toBeInTheDocument();
   });
 
   it('shows the arguments of a guarded tool exactly', async () => {
@@ -246,12 +284,43 @@ describe('ExecuteModal', () => {
       expect(resumeRun).not.toHaveBeenCalled();
       await user.click(screen.getByRole('button', { name: 'Approve' }));
       expect(resumeRun).toHaveBeenCalledWith('wf', 't1', 'approved', undefined, 'i-open');
+      // The typed approval is not left in the box for later.
+      await tell({ type: 'done', response: 'Sent.' });
+      expect(screen.getByLabelText('Message')).toHaveValue('');
     });
 
     it('shows only the sentence to somebody who may not read it, and keeps the text', async () => {
       await typeInConversation('yes', notShownError());
       expect(screen.getByRole('alert')).toHaveTextContent('Read it first, then answer again.');
       expect(screen.getByLabelText('Message')).toHaveValue('yes');
+    });
+
+    it('shows the waiting state when a reviewer answers it, and can stop that', async () => {
+      const user = await typeInConversation('Add the date', reviewerWaitsError());
+      expect(screen.getByText('Waiting for a reviewer')).toBeInTheDocument();
+      expect(screen.getByRole('alert')).toHaveTextContent("waiting for a reviewer's approval");
+      vi.mocked(terminateThread).mockResolvedValue({
+        terminated: true, thread_id: 't1', outcome: 'ended', message: 'Terminated',
+      });
+      await user.click(screen.getByRole('button', { name: 'Stop' }));
+      expect(terminateThread).toHaveBeenCalledWith('t1');
+      expect(screen.queryByText('Waiting for a reviewer')).not.toBeInTheDocument();
+      expect(screen.getByLabelText('Message')).toHaveValue('Add the date');
+    });
+
+    it.each(['the request', 'the run'])('drops the old question when a reviewer is asked now: %s is refused', async (what) => {
+      const user = await start();
+      await tell({ ...guardEvent({ to: 'board' }), type: 'interrupt', interrupt_id: 'i-old' });
+      if (what === 'the request') vi.mocked(resumeRun).mockRejectedValueOnce(reviewerWaitsError());
+      await user.click(screen.getByRole('button', { name: 'Approve' }));
+      if (what === 'the run') await tell(reviewerWaitsEvent);
+      expect(screen.getByRole('group', { name: 'Waiting for a reviewer' })).not.toHaveTextContent(/board|wants to use/);
+      expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+      vi.mocked(terminateThread).mockResolvedValue({
+        terminated: true, thread_id: 't1', outcome: 'ended', message: 'Terminated',
+      });
+      await user.click(screen.getByRole('button', { name: 'Stop' }));
+      expect(terminateThread).toHaveBeenCalledWith('t1');
     });
 
     it.each(['the request', 'the run'])('replaces a question that a second tab has answered: %s is refused', async (what) => {

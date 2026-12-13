@@ -14,7 +14,7 @@ import { waitForReviewer } from '../../api/waitForReviewer';
 import { useFocusAfterQuestion } from '../../hooks/useFocusAfterQuestion';
 import { useStop } from '../../hooks/useStop';
 import {
-  afterRefusal, isLastEvent, isQuestionOutdated, LEFT_QUESTION, questionOf, type Question,
+  afterRefusal, isLastEvent, isQuestionOutdated, keptText, LEFT_QUESTION, questionOf, type Question,
 } from '../../utils/runQuestions';
 import { isAboutTool } from '../../utils/actionReview';
 import type { ApprovalDecision } from '../../types/approval';
@@ -124,8 +124,8 @@ export default function AgentChatPanel({
   const waitingRef = useRef(waiting);
   waitingRef.current = waiting;
   const followRef = useRef<{ runId: string; controller: AbortController } | null>(null);
-  /** The thread whose messages are on the screen. */
-  const shownThreadRef = useRef<string | null>(null);
+  /** The thread whose messages are on the screen. Null in a new chat, undefined while a run that was left still writes. */
+  const shownThreadRef = useRef<string | null | undefined>(null);
   /** The thread of the latest run. Another one can be selected while it works. */
   const runThreadRef = useRef<string | null>(null);
 
@@ -173,7 +173,9 @@ export default function AgentChatPanel({
     if (selectedThreadId === undefined) return;
     setThreadId(selectedThreadId);
     if (!selectedThreadId) {
-      shownThreadRef.current = null;
+      // A new chat keeps its first message, and the error of it.
+      if (shownThreadRef.current === null) return;
+      shownThreadRef.current = running ? undefined : null;
       setMessages([]);
       clearStreaming();
       clearQuestion();
@@ -214,7 +216,7 @@ export default function AgentChatPanel({
   }, [messages, streamingResponse, streamingThinking, scrollToBottom]);
 
   const handleNewChat = useCallback(() => {
-    shownThreadRef.current = null;
+    shownThreadRef.current = running ? undefined : null;
     setThreadId(null);
     setMessages([]);
     clearStreaming();
@@ -223,7 +225,7 @@ export default function AgentChatPanel({
     setMessage('');
     setAttachments([]);
     onThreadChange?.(null);
-  }, [onThreadChange, clearStreaming, clearQuestion]);
+  }, [running, onThreadChange, clearStreaming, clearQuestion]);
 
   const show = useCallback(
     (next: Question) => {
@@ -357,7 +359,7 @@ export default function AgentChatPanel({
     const takeBack = (reason: unknown) => {
       if (!isQuestionOutdated(reason)) return;
       setMessages((prev) => prev.filter((m) => m.id !== sentId));
-      setMessage((prev) => prev || userMsg);
+      setMessage((prev) => prev || keptText(userMsg, reason));
       setAttachments((prev) => (prev.length > 0 ? prev : sentAttachments));
     };
 

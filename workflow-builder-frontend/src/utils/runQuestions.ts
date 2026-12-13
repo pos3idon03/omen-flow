@@ -19,7 +19,7 @@ export interface Question {
   /** Names the question in the answer to it. */
   id?: string;
   metadata: ApprovalMetadata | null;
-  /** What is asked, for a question that is not about a tool. */
+  /** What is asked, with what it is about. A tool is shown from `metadata` instead. */
   text: string;
   /** The arguments as the event lists them: the server cuts them, so they are shown only without the whole ones. */
   listed?: Record<string, string>;
@@ -42,12 +42,14 @@ export function questionOf(event: QuestionEvent): Question {
   return {
     id: event.interrupt_id,
     metadata: toolQuestionOf(event) ?? event.approval_metadata ?? null,
-    text: event.interrupt_content || event.interrupt_prompt || '',
+    text: [event.interrupt_prompt, event.interrupt_content].filter(Boolean).join('\n\n'),
     listed: event.tool_args,
     forReviewer: isForReviewer(event.notification_channel),
     runId: event.resume_run_id,
   };
 }
+
+const OUTDATED = new Set(['no_question_waiting', 'question_not_shown', 'waiting_for_reviewer']);
 
 interface Refusal {
   code?: string;
@@ -57,15 +59,24 @@ interface Refusal {
 
 /** Whether a refused answer or an error event says that the open question is not the one on the screen, or that none is. */
 export function isQuestionOutdated(reason: unknown): boolean {
-  const code = (reason as Refusal | null)?.code;
-  return code === 'no_question_waiting' || code === 'question_not_shown';
+  return OUTDATED.has((reason as Refusal | null)?.code ?? '');
 }
 
 /** The question to show after a refused answer or an error event: `current`, the one that is open instead, or none. */
 export function afterRefusal(current: Question | null, reason: unknown): Question | null {
   if (!isQuestionOutdated(reason)) return current;
   const { code, question } = reason as Refusal;
+  // The refusal does not say what the reviewer is asked.
+  if (code === 'waiting_for_reviewer') return { metadata: null, text: '', forReviewer: true };
   return code === 'question_not_shown' && question ? questionOf(question) : null;
+}
+
+/**
+ * The text that stays in the box after a refusal. A bare approval goes when another question is shown:
+ * it was not meant for that one, and later it would be a message of its own.
+ */
+export function keptText(text: string, reason: unknown): string {
+  return /^(approved?|yes|true)$/i.test(text.trim()) && afterRefusal(null, reason) ? '' : text;
 }
 
 export const LEFT_QUESTION = 'You left this question. A reviewer can still answer it under Approvals.';

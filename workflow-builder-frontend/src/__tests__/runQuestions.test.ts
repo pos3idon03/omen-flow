@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { afterRefusal, questionOf } from '../utils/runQuestions';
+import { afterRefusal, keptText, questionOf } from '../utils/runQuestions';
 import {
-  failureEvent, guardEvent, notShownBody, openQuestion, PARTLY_DONE, REVIEW,
+  failureEvent, guardEvent, notShownBody, openQuestion, PARTLY_DONE, REVIEW, reviewerWaitsEvent,
 } from './approvalRow';
 
 const OLD = questionOf({ ...guardEvent({ to: 'board' }), interrupt_id: 'i-old' });
@@ -22,12 +22,12 @@ describe('questionOf', () => {
     });
   });
 
-  it('reads a human step with its warning', () => {
+  it('reads the instruction of a human step with its content and its warning', () => {
     expect(questionOf({
-      interrupt_id: 'i3', interrupt_type: 'input', interrupt_prompt: 'Check the numbers',
+      interrupt_id: 'i3', interrupt_type: 'input', interrupt_prompt: 'Check the numbers', interrupt_content: 'Draft: 12',
       notification_channel: 'chat', approval_metadata: { ...REVIEW, note: PARTLY_DONE },
     })).toMatchObject({
-      text: 'Check the numbers', metadata: { action_type: 'input', note: PARTLY_DONE }, forReviewer: false,
+      text: 'Check the numbers\n\nDraft: 12', metadata: { action_type: 'input', note: PARTLY_DONE }, forReviewer: false,
     });
   });
 });
@@ -47,5 +47,23 @@ describe('afterRefusal', () => {
     ['none is open', { code: 'no_question_waiting' }],
   ])('gives none when %s', (_why, reason) => {
     expect(afterRefusal(OLD, reason)).toBeNull();
+  });
+
+  it('gives an unknown question for a reviewer, and nothing of the old one', () => {
+    expect(afterRefusal(OLD, reviewerWaitsEvent)).toEqual({ metadata: null, text: '', forReviewer: true });
+  });
+});
+
+describe('keptText', () => {
+  it.each(['yes', ' Yes ', 'approve', 'APPROVED', 'true'])('drops %j when another question is shown', (text) => {
+    expect(keptText(text, notShownBody(OPEN))).toBe('');
+    expect(keptText(text, reviewerWaitsEvent)).toBe('');
+  });
+
+  it('keeps every other text, and an approval when no question is shown', () => {
+    expect(keptText('yes, and add the date', notShownBody(OPEN))).toBe('yes, and add the date');
+    expect(keptText('no', notShownBody(OPEN))).toBe('no');
+    expect(keptText('yes', notShownBody())).toBe('yes');
+    expect(keptText('yes', new Error('busy'))).toBe('yes');
   });
 });

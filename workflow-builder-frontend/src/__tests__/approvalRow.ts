@@ -115,3 +115,8 @@ export const notShownBody = (question?: object) => ({
 /** That refusal as a request function of `api/` rejects. */
 export const notShownError = (question?: object) =>
   Object.assign(new Error(READ_FIRST), { code: 'question_not_shown', question });
+
+/** What `ReviewerRequiredError` says, as an error event and as a refused request. It brings no question. */
+const REVIEWER_FIRST = "This is waiting for a reviewer's approval. It will continue once they answer.";
+export const reviewerWaitsEvent = { type: 'error' as const, message: REVIEWER_FIRST, code: 'waiting_for_reviewer' };
+export const reviewerWaitsError = () => Object.assign(new Error(REVIEWER_FIRST), { code: 'waiting_for_reviewer' });

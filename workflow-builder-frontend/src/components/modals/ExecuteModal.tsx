@@ -4,7 +4,7 @@ import Input from '../shared/Input';
 import Button from '../shared/Button';
 import AttachmentBar from '../shared/AttachmentBar';
 import VoiceRecorder from '../shared/VoiceRecorder';
-import { uploadAttachment } from '../../api/execution';
+import { terminateThread, uploadAttachment } from '../../api/execution';
 import ActionArguments, { VisibleText } from '../shared/ActionArguments';
 import ActionReview, { ActionReviewCard } from '../shared/ActionReview';
 import WaitingForReviewer from '../shared/WaitingForReviewer';
@@ -12,7 +12,7 @@ import { waitForReviewer, type ReviewState } from '../../api/waitForReviewer';
 import { useFocusAfterQuestion } from '../../hooks/useFocusAfterQuestion';
 import { useStop } from '../../hooks/useStop';
 import { followRun, resumeRun, startRun, terminateRun, type RunEvent, type StartRunResponse } from '../../api/runs';
-import { afterRefusal, isLastEvent, LEFT_QUESTION, questionOf, type Question } from '../../utils/runQuestions';
+import { afterRefusal, isLastEvent, keptText, LEFT_QUESTION, questionOf, type Question } from '../../utils/runQuestions';
 import { isAboutTool, type ToolQuestion } from '../../utils/actionReview';
 import type { ApprovalDecision } from '../../types/approval';
 import type { Attachment } from '../../types/execution';
@@ -101,7 +101,7 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
     clearQuestion();
     // The old conversation still waits for the answer.
     setThreadId('');
-    setNotice(LEFT_QUESTION);
+    setNotice(`${LEFT_QUESTION} The next Run starts a new conversation.`);
   };
 
   const anyUploading = pendingFiles.some((p) => p.status === 'uploading');
@@ -173,6 +173,13 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
     if (next?.forReviewer && next.runId) follow(next.runId, true);
   };
 
+  /** `answered` is the question whose answer was refused. */
+  const refuse = (reason: unknown, answered: Question | null) => {
+    runIdRef.current = null;
+    setMessage((prev) => keptText(prev, reason));
+    show(afterRefusal(answered, reason));
+  };
+
   const follow = (runId: string, afterReview = false) => {
     controllerRef.current?.abort();
     runIdRef.current = runId;
@@ -191,7 +198,7 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
         if (e.type === 'done' && e.response) setFinalResponse(e.response);
         if (e.type === 'error') {
           setError(e.message || 'The run failed');
-          show(afterRefusal(null, e));
+          refuse(e, null);
         }
         if (e.type === 'interrupt') {
           const asked = questionOf(e);
@@ -243,7 +250,7 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
     } catch (err) {
       if (startRef.current !== starting) return;
       setError((err as Error).message || 'Failed to start run');
-      show(afterRefusal(question, err));
+      refuse(err, question);
       setRunning(false);
     }
   };
@@ -277,6 +284,11 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
       setError('');
       setNotice('');
       void stop(() => terminateRun(runId));
+    } else if (waiting) {
+      // After a refusal only the conversation is known, not the run that waits.
+      setError('');
+      setNotice('');
+      void stop(() => terminateThread(threadId));
     } else if (startRef.current) {
       // It has no id yet: stopped as soon as it has one.
       startRef.current.stop = true;
@@ -288,6 +300,11 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
     startRef.current = null;
     clearQuestion();
     setRunning(false);
+    // Opened again, it is a new conversation: no text may answer a question that is not on the screen.
+    setThreadId('');
+    setChunks([]);
+    setFinalResponse('');
+    setError('');
     onClose();
   };
 
