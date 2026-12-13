@@ -116,7 +116,50 @@ async def test_after_a_restart_of_the_worker_the_agent_is_told_too(service, tool
     assert "gone" not in await restarted("anna", tool, **args), "it is told once"
 
 
-async def test_an_export_goes_to_its_conversation_and_not_into_the_shared_folder(monkeypatch, service, use, tmp_path):
+FIRST_CALLS = [
+    ("run_command", {"command": "ls"}), ("write_file", {"path": "b.txt", "content": "x"}),
+    ("read_file", {"path": "secret.txt"}), ("export_file", {"path": "secret.txt"}),
+]
+
+
+@pytest.mark.parametrize("failure", [500, 413, httpx.ReadTimeout("")], ids=["500", "413", "no answer"])
+@pytest.mark.parametrize("tool,args", FIRST_CALLS)
+async def test_a_first_call_that_fails_tells_it_too(service, use, monkeypatch, caplog, tool, args, failure):
+    """Else the agent looks for files that are gone. No log names the file."""
+    client = type(httpx.AsyncClient())  # the fixture put a function in its place
+    real_request = client.request
+
+    async def fails(self, method, url, **kwargs):
+        if url.endswith("/sessions"):
+            return await real_request(self, method, url, **kwargs)
+        if isinstance(failure, Exception):
+            raise failure
+        return httpx.Response(failure, json={"detail": "Cannot read secret.txt"}, request=httpx.Request(method, url))
+
+    monkeypatch.setattr(client, "request", fails)
+    said = await use("anna", tool, **args)
+    assert said.startswith("[A new and empty sandbox") and len(said.partition("]\n")[2]) > 10
+    assert "they are gone" not in await use("anna", tool, **args), "it is told once"
+    assert "secret.txt" not in caplog.text
+
+
+@pytest.mark.parametrize("failure", [504, httpx.ReadTimeout("")], ids=["the service gave up", "no answer"])
+async def test_a_file_that_took_too_long_to_write_is_told_in_words(service, use, monkeypatch, failure):
+    waited = []
+
+    async def slow(self, method, url, **kwargs):
+        waited.append(self.timeout.read)
+        if isinstance(failure, Exception):
+            raise failure
+        return httpx.Response(failure, request=httpx.Request(method, url))
+
+    await use("anna", "read_file", path="a.txt")
+    monkeypatch.setattr(type(httpx.AsyncClient()), "request", slow)
+    said = await use("anna", "write_file", path="a.txt", content="x")
+    assert "took too long" in said and "/workspace/a.txt" in said and waited == [60], "the service itself takes up to 50"
+
+
+async def test_an_export_goes_to_its_conversation_and_not_into_the_shared_folder(monkeypatch, service, use, tmp_path, caplog):
     async def upload(data, name, content_type, folder):
         paths.append(storage_dal._build_storage_path(name, folder))
         return {"signed_url": "https://files.example/a"}
@@ -124,10 +167,12 @@ async def test_an_export_goes_to_its_conversation_and_not_into_the_shared_folder
     paths = []
     monkeypatch.setenv("SHARED_FILES_DIR", str(tmp_path))
     monkeypatch.setattr(storage_dal, "upload_file", upload)
+    caplog.set_level("INFO")
     (tmp_path / "a.txt").write_text("of somebody else")
     await use("anna", "write_file", path="a.txt", content="mine")
     assert await use("anna", "export_file", path="a.txt") == "[a.txt](https://files.example/a)"
     assert paths[0].startswith("agent-outputs/anna/sandbox/")
+    assert "Exported" in caplog.text and "a.txt" not in caplog.text
     assert [p.name for p in tmp_path.iterdir()] == ["a.txt"] and (tmp_path / "a.txt").read_text() == "of somebody else"
 
 

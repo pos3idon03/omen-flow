@@ -355,15 +355,19 @@ class ContainerManager:
 
     async def read_file(self, session_id: str, path: str) -> str:
         safe_path = self._sanitize_path(path)
-        quoted_path = shlex.quote(f"/workspace/{safe_path}")
         result = await self.exec_command(
-            session_id, f"cat {quoted_path}", timeout=10,
+            session_id, self._if_file(f"/workspace/{safe_path}", 'cat "$file"'), timeout=10,
         )
         if result["exit_code"] != 0:
             raise FileNotFoundError(
                 f"Cannot read /workspace/{safe_path}: {result['stderr']}"
             )
         return result["stdout"]
+
+    @staticmethod
+    def _if_file(path: str, command: str) -> str:
+        """``command`` for the regular file ``$file``. A pipe would hold it up."""
+        return f"file={shlex.quote(path)}; [[ -f $file ]] || {{ echo 'There is no such file' >&2; exit 1; }}; {command}"
 
     async def read_file_binary(self, session_id: str, path: str) -> bytes:
         session = self._get_session(session_id)
@@ -381,12 +385,10 @@ class ContainerManager:
         import base64
 
         full_path = f"/workspace/{relative_path}"
-        path = shlex.quote(full_path)
 
         # One more than allowed is read, which shows that there is more
-        command = (
-            f"[[ -f {path} ]] || {{ echo 'There is no such file' >&2; exit 1; }}; "
-            f"head -c {MAX_FILE_BYTES + 1} {path} | base64 -w 0; exit ${{PIPESTATUS[0]}}"
+        command = self._if_file(
+            full_path, f'head -c {MAX_FILE_BYTES + 1} "$file" | base64 -w 0; exit ${{PIPESTATUS[0]}}',
         )
         out, err, exit_code = self._run(container_id, command, 2 * MAX_FILE_BYTES, environment)
 

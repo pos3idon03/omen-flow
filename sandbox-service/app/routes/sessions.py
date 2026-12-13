@@ -15,7 +15,7 @@ from app.models import (
     ReadFileBinaryResponse,
     ErrorResponse,
 )
-from app.services.container_manager import FileTooLargeError, container_manager
+from app.services.container_manager import FileTooLargeError, OutOfTimeError, container_manager
 
 router = APIRouter(prefix="/sessions", tags=["sessions"])
 
@@ -51,7 +51,7 @@ async def exec_command(session_id: str, req: ExecRequest):
 @router.post(
     "/{session_id}/files/write",
     response_model=WriteFileResponse,
-    responses={404: {"model": ErrorResponse}},
+    responses={404: {"model": ErrorResponse}, 504: {"model": ErrorResponse}},
 )
 async def write_file(session_id: str, req: WriteFileRequest):
     try:
@@ -59,6 +59,8 @@ async def write_file(session_id: str, req: WriteFileRequest):
             session_id, req.path, req.content,
         )
         return WriteFileResponse(path=req.path, bytes_written=bytes_written)
+    except OutOfTimeError as exc:
+        raise HTTPException(status_code=504, detail=str(exc))
     except KeyError:
         raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found")
     except ValueError as exc:

@@ -192,14 +192,15 @@ async def pipe(workspace):
     os.close(other_end)
 
 
+@pytest.mark.parametrize("reader", ["read_file", "read_file_binary"])
 @pytest.mark.parametrize("name", ["a.bin", "link", "dir"])
-async def test_only_a_file_is_read(manager, workspace, pipe, name):
+async def test_only_a_file_is_read(manager, workspace, pipe, name, reader):
     """Code in the sandbox could hold a thread of the service with each pipe that it has read."""
     (workspace / "link").symlink_to(pipe)
     (workspace / "dir").mkdir()
     async with asyncio.timeout(3):
         with pytest.raises(FileNotFoundError):
-            await manager.read_file_binary(SESSION_ID, name)
+            await getattr(manager, reader)(SESSION_ID, name)
 
 
 async def test_reading_a_file_ends_after_its_time(manager, workspace, tmp_path, monkeypatch):

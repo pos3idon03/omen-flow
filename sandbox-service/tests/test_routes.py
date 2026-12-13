@@ -1,5 +1,7 @@
 """The HTTP side of the service: the key, and the answers to bad paths."""
 
+import os
+
 import httpx
 import pytest
 
@@ -127,6 +129,14 @@ async def test_a_file_that_is_too_large(client, workspace, monkeypatch):
     (workspace / "a.bin").write_bytes(b"x" * (1024 ** 2 + 1))
     answer = await client.get(f"/sessions/{SID}/files/read-binary", params={"path": "a.bin"}, headers=HEADERS)
     assert answer.status_code == 413 and "more than 1 MB" in answer.json()["detail"]
+
+
+async def test_a_file_that_took_too_long_to_write(client, workspace, monkeypatch):
+    """The backend tells it from other failures by the 504."""
+    monkeypatch.setattr(container_manager, "FILE_SECONDS", 0.3)
+    os.mkfifo(workspace / "pipe")
+    answer = await client.post(f"/sessions/{SID}/files/write", json={"path": "pipe", "content": "x"}, headers=HEADERS)
+    assert answer.status_code == 504 and "timed out" in answer.json()["detail"]
 
 
 async def test_the_answer_says_that_the_output_was_cut(client):
