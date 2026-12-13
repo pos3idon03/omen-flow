@@ -55,18 +55,17 @@ class ContainerManager:
         return len(self._sessions)
 
     async def create_session(self) -> str:
-        async with self._lock:
-            if len(self._sessions) >= SANDBOX_MAX_SESSIONS:
-                await self._evict_oldest()
-
+        """Start a sandbox. Above the limit it replaces the one that was used longest ago."""
         session_id = uuid.uuid4().hex[:16]
         container = await asyncio.to_thread(self._start_container, session_id)
-        session = SandboxSession(
-            session_id=session_id,
-            container_id=container.id,
-        )
         async with self._lock:
-            self._sessions[session_id] = session
+            self._sessions[session_id] = SandboxSession(session_id, container.id)
+            by_age = sorted(self._sessions.values(), key=lambda s: s.last_used)
+            surplus = by_age[:-SANDBOX_MAX_SESSIONS]
+            for session in surplus:
+                del self._sessions[session.session_id]
+        for session in surplus:  # without the lock: to stop a container takes seconds
+            await asyncio.to_thread(self._stop_container, session.container_id)
         return session_id
 
     def _load_seccomp_profile(self) -> str | None:
@@ -313,14 +312,6 @@ class ContainerManager:
         if not session:
             raise KeyError(f"Session '{session_id}' not found")
         return session
-
-    async def _evict_oldest(self) -> None:
-        if not self._sessions:
-            return
-        oldest_sid = min(
-            self._sessions, key=lambda s: self._sessions[s].last_used,
-        )
-        await self.destroy_session(oldest_sid)
 
     @classmethod
     def _validate_command(cls, command: str) -> str:
