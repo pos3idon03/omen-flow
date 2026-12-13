@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { VisibleText } from './ActionArguments';
 
 interface ChatMarkdownProps {
   content?: string;
@@ -118,9 +119,11 @@ function realAddress(href?: string): string {
 function ShownLink({ href, children }: { href?: string; children?: ReactNode }) {
   const address = realAddress(href);
   if (!address) return <>{children}</>;
+  // A character in the text before it can turn the direction around: not in here.
+  const shown = <bdi dir="ltr"><VisibleText text={address} /></bdi>;
   return (
     <a href={href} target="_blank" rel="noopener noreferrer" className="break-all text-spotify-green underline hover:brightness-110">
-      {children === address ? address : <>{children} ({address})</>}
+      {children === address ? shown : <>{children} ({shown})</>}
     </a>
   );
 }

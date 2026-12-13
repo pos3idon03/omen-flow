@@ -193,12 +193,17 @@ export const useObservabilityStore = create<ObservabilityStore>((set, get) => ({
     set({ forceStoppingThreadIds: next });
     try {
       const result = await observabilityApi.forceStopRun(threadId);
-      if (result.outcome === 'ended') {
+      const over = result.outcome === 'over' || result.outcome === 'nothing';
+      if (over || result.outcome === 'ended') {
         set({ liveRuns: get().liveRuns.filter((r) => r.thread_id !== threadId) });
-      } else {
-        useUIStore.getState().addToast(
-          result.message || 'Nothing was stopped.', result.stopped ? 'info' : 'error',
-        );
+      }
+      // The server sends a message only when it did not accept the stop.
+      const { addToast } = useUIStore.getState();
+      if (over) addToast('This run was already over.', 'info');
+      else if (result.outcome === 'not_yet' || result.outcome === 'not_begun') {
+        addToast('Stop requested. The run ends soon.', 'info');
+      } else if (result.outcome !== 'ended') {
+        addToast(result.message || 'Nothing was stopped.', 'error');
       }
     } catch (err) {
       useUIStore.getState().addToast((err as Error).message, 'error');

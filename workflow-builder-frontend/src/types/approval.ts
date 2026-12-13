@@ -7,8 +7,10 @@ export interface ApprovalMetadata {
   action_type?: string;
   tool_name?: string | null;
   tool_display_name?: string | null;
-  /** `args` are the arguments with which a guarded tool will run. */
-  content_preview?: { type: string; args?: Record<string, string> };
+  /** `args` are the arguments with which a guarded tool will run. With `too_long` they are not complete. */
+  content_preview?: { type: string; args?: Record<string, string>; too_long?: boolean };
+  /** A warning for whoever answers, in plain text: the action may have been done in part already. */
+  note?: string;
   /** Why it was closed without an answer. `closed_reason` is a sentence, when there is one. */
   closed_by?: string;
   closed_reason?: string;

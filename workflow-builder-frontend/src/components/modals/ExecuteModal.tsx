@@ -11,7 +11,7 @@ import { waitForReviewer, type ReviewState } from '../../api/waitForReviewer';
 import { useFocusAfterQuestion } from '../../hooks/useFocusAfterQuestion';
 import { useStop } from '../../hooks/useStop';
 import { followRun, resumeRun, startRun, terminateRun, type RunEvent } from '../../api/runs';
-import { isForReviewer, isLastEvent, isNoQuestionLeft } from '../../utils/runQuestions';
+import { isForReviewer, isLastEvent, isNoQuestionLeft, LEFT_QUESTION } from '../../utils/runQuestions';
 import type { Attachment } from '../../types/execution';
 import { Play, Square, Loader2, Check, AlertCircle } from 'lucide-react';
 
@@ -87,6 +87,7 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
   const [chunks, setChunks] = useState<StreamChunk[]>([]);
   const [finalResponse, setFinalResponse] = useState('');
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [question, setQuestion] = useState<Question | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
   const outputRef = useRef<HTMLDivElement>(null);
@@ -109,7 +110,7 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
       clearQuestion();
       setError(reason);
     },
-    onMessage: (text) => setError(text),
+    onMessage: (text, failed) => (failed ? setError(text) : setNotice(text)),
   });
   useFocusAfterQuestion(waiting, running, boxRef);
 
@@ -117,6 +118,14 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
     controllerRef.current?.abort();
     reset();
     setQuestion(null);
+    setNotice('');
+  };
+
+  const leaveQuestion = () => {
+    clearQuestion();
+    // The old conversation still waits for the answer.
+    setThreadId('');
+    setNotice(LEFT_QUESTION);
   };
 
   const anyUploading = pendingFiles.some((p) => p.status === 'uploading');
@@ -195,6 +204,7 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
         if (e.type === 'interrupt') settle();
         else if (isLastEvent(e.type)) reset();
         setQuestion(null);
+        setNotice('');
         setRunning(!isLastEvent(e.type));
         if (e.type === 'thread_id' && e.thread_id) setThreadId(e.thread_id);
         if (e.type === 'done' && e.response) setFinalResponse(e.response);
@@ -245,6 +255,7 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
     reset();
     setRunning(true);
     setError('');
+    setNotice('');
     if (!answering) {
       setChunks([]);
       setFinalResponse('');
@@ -280,6 +291,7 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
     const runId = runIdRef.current;
     if (runId) {
       setError('');
+      setNotice('');
       void stop(() => terminateRun(runId));
     } else if (startRef.current) {
       // It has no id yet: stopped as soon as it has one.
@@ -313,7 +325,7 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
             state={question.state}
             stopping={stopping}
             onStop={handleStop}
-            onLeave={clearQuestion}
+            onLeave={leaveQuestion}
           >
             <QuestionText question={question} />
           </WaitingForReviewer>
@@ -344,6 +356,8 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
             />
           </div>
         )}
+
+        {notice && <p role="status" className="text-sm text-spotify-silver">{notice}</p>}
 
         {pendingFiles.length > 0 && (
           <div className="flex flex-wrap gap-1.5">

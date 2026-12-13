@@ -187,6 +187,7 @@ export interface ForceStopResponse {
   outcome: StopOutcome;
   thread_id: string;
   in_memory_cancelled: boolean;
+  /** Empty when `stopped` is true. */
   message: string;
 }
 

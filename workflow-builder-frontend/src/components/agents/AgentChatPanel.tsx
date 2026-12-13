@@ -12,7 +12,7 @@ import { streamAgentChat, resumeAgentChat, getChatHistory } from '../../api/agen
 import { waitForReviewer, type ReviewState } from '../../api/waitForReviewer';
 import { useFocusAfterQuestion } from '../../hooks/useFocusAfterQuestion';
 import { useStop } from '../../hooks/useStop';
-import { isForReviewer, isLastEvent, isNoQuestionLeft } from '../../utils/runQuestions';
+import { isForReviewer, isLastEvent, isNoQuestionLeft, LEFT_QUESTION } from '../../utils/runQuestions';
 import type { AgentChatEvent, AgentChatMessage } from '../../types/agent';
 import type { Attachment } from '../../types/execution';
 
@@ -21,6 +21,8 @@ interface GuardPendingInfo {
   toolDisplayName: string;
   toolArgs: Record<string, string>;
   agentName: string;
+  /** Set when the agent asks about a tool that keeps failing, not to use it: its whole question. */
+  failure?: string;
 }
 
 interface ReviewerWait extends GuardPendingInfo {
@@ -100,10 +102,25 @@ function ThinkingBlock({ entries, streaming = false }: { entries: ThinkingEntry[
 }
 
 function QuestionDetails({ question }: { question: GuardPendingInfo }) {
+  const tool = <span className="font-semibold text-spotify-white"><VisibleText text={question.toolDisplayName} /></span>;
+  if (question.failure !== undefined) {
+    return (
+      <>
+        <p className="text-sm text-spotify-white">
+          The tool {tool} keeps failing. Should the agent try it again, or go on without it?
+        </p>
+        {question.failure && (
+          <p className="max-h-40 overflow-y-auto whitespace-pre-wrap break-words text-xs text-spotify-silver">
+            <VisibleText text={question.failure} />
+          </p>
+        )}
+      </>
+    );
+  }
   return (
     <>
       <p className="text-xs text-spotify-silver">
-        The agent wants to execute <span className="font-semibold text-spotify-white"><VisibleText text={question.toolDisplayName} /></span>.
+        The agent wants to execute {tool}.
       </p>
       {Object.keys(question.toolArgs).length > 0 && <ActionArguments args={question.toolArgs} preview />}
     </>
@@ -140,6 +157,8 @@ export default function AgentChatPanel({
   const followRef = useRef<{ runId: string; controller: AbortController } | null>(null);
   /** The thread whose messages are on the screen. */
   const shownThreadRef = useRef<string | null>(null);
+  /** The thread of the latest run. Another one can be selected while it works. */
+  const runThreadRef = useRef<string | null>(null);
 
   const { stopping, stop, settle, reset } = useStop({
     isWaiting: () => !!waitingRef.current,
@@ -246,6 +265,7 @@ export default function AgentChatPanel({
 
       if (event.type === 'thread_id' && event.thread_id) {
         shownThreadRef.current = event.thread_id;
+        runThreadRef.current = event.thread_id;
         setThreadId(event.thread_id);
         onThreadChange?.(event.thread_id);
       } else if (event.type === 'thinking' && event.content) {
@@ -276,6 +296,7 @@ export default function AgentChatPanel({
           toolDisplayName: event.tool_display_name || event.tool_name || 'unknown',
           toolArgs: event.tool_args || {},
           agentName: event.agent_name || '',
+          failure: event.interrupt_type === 'tool_failure' ? event.interrupt_prompt ?? '' : undefined,
         };
         if (!isForReviewer(event.notification_channel)) {
           setGuardPending(asked);
@@ -350,6 +371,7 @@ export default function AgentChatPanel({
     const userMsg = message.trim();
     const sentAttachments = [...attachments];
     reset();
+    runThreadRef.current = threadId;
     setRunning(true);
     clearStreaming();
     setError('');
@@ -388,13 +410,14 @@ export default function AgentChatPanel({
   }, [message, attachments, running, agentId, threadId, handleEvent, clearStreaming, reset]);
 
   const handleStop = () => {
-    if (!threadId) {
+    const runThread = runThreadRef.current;
+    if (!runThread) {
       abortRef.current?.abort();
       setRunning(false);
       return;
     }
     setError('');
-    void stop(() => terminateThread(threadId));
+    void stop(() => terminateThread(runThread));
   };
 
   const handleGuardDecision = useCallback(
@@ -411,6 +434,7 @@ export default function AgentChatPanel({
       setGuardPending(null);
       setRejectFeedback('');
       reset();
+      runThreadRef.current = threadId;
       setRunning(true);
       clearStreaming();
       setError('');
@@ -611,7 +635,7 @@ export default function AgentChatPanel({
             onStop={handleStop}
             onLeave={() => {
               clearQuestion();
-              setNotice('You left this question. A reviewer can still answer it under Approvals.');
+              setNotice(LEFT_QUESTION);
             }}
           >
             <QuestionDetails question={waiting} />

@@ -14,3 +14,5 @@ export function isForReviewer(channel: unknown): boolean {
 export function isNoQuestionLeft(refused: unknown): boolean {
   return (refused as { code?: string } | null)?.code === 'no_question_waiting';
 }
+
+export const LEFT_QUESTION = 'You left this question. A reviewer can still answer it under Approvals.';

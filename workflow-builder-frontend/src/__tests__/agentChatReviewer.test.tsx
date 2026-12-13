@@ -181,7 +181,53 @@ describe('AgentChatPanel with a reviewer', () => {
     expect(screen.getByText(long)).toBeInTheDocument();
   });
 
+  it('says what is asked when a tool keeps failing', async () => {
+    await start();
+    const prompt = "Tool 'send_memo' has failed 3 times with a permanent error (auth). Please provide guidance.\nError: 401";
+    await asks((e) => chat(e), {
+      interrupt_type: 'tool_failure', interrupt_prompt: prompt, tool_display_name: undefined, tool_args: undefined,
+    });
+    const card = screen.getByRole('group', { name: 'Waiting for a reviewer' });
+    expect(card).toHaveTextContent('The tool send_memo keeps failing. Should the agent try it again, or go on without it?');
+    expect(card).toHaveTextContent('Error: 401');
+    expect(card).not.toHaveTextContent('wants to execute');
+  });
+
   describe('Stop', () => {
+    it.each([['thread-other'], [null]])('goes to the run on the screen after %s is selected', async (selected) => {
+      const user = userEvent.setup();
+      const panel = (id: string | null) => (
+        <MemoryRouter><AgentChatPanel agentId="a1" selectedThreadId={id} /></MemoryRouter>
+      );
+      const { rerender } = render(panel('thread-0'));
+      await act(async () => {});
+      await user.type(screen.getByPlaceholderText('Type a message...'), 'Write it');
+      await user.click(screen.getByRole('button', { name: /send/i }));
+      await act(async () => chat({ type: 'thread_id', thread_id: 'thread-0' }));
+      rerender(panel(selected));
+      vi.mocked(terminateThread).mockResolvedValue({
+        terminated: true, thread_id: 'thread-0', outcome: 'not_yet', message: 'Cancellation requested.',
+      });
+      await user.click(screen.getByRole('button', { name: 'Stop' }));
+      expect(vi.mocked(terminateThread).mock.calls).toEqual([['thread-0']]);
+    });
+
+    it('stops nothing else when the run on the screen has no thread yet', async () => {
+      const user = userEvent.setup();
+      const controller = new AbortController();
+      vi.mocked(streamAgentChat).mockReturnValue(controller);
+      const panel = (id: string | null) => (
+        <MemoryRouter><AgentChatPanel agentId="a1" selectedThreadId={id} /></MemoryRouter>
+      );
+      const { rerender } = render(panel(null));
+      await user.type(screen.getByPlaceholderText('Type a message...'), 'Write it');
+      await user.click(screen.getByRole('button', { name: /send/i }));
+      rerender(panel('thread-other'));
+      await user.click(screen.getByRole('button', { name: 'Stop' }));
+      expect(terminateThread).not.toHaveBeenCalled();
+      expect(controller.signal.aborted).toBe(true);
+    });
+
     it('believes the stream, not the reply', async () => {
       const user = await start();
       vi.mocked(terminateThread).mockResolvedValue({ terminated: true, thread_id: 'thread-1', outcome: 'not_yet', message: 'x' });

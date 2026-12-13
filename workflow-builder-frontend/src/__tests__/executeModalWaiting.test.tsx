@@ -116,6 +116,20 @@ describe('ExecuteModal', () => {
     expect(screen.queryByText('Waiting for a reviewer')).not.toBeInTheDocument();
   });
 
+  it('starts a new conversation after a question was left', async () => {
+    const user = await start();
+    await tell({ type: 'interrupt', notification_channel: 'slack', resume_run_id: 'r9' });
+    await user.click(await screen.findByRole('button', { name: 'Leave' }));
+    const sentence = 'You left this question. A reviewer can still answer it under Approvals.';
+    expect(screen.getByText(sentence)).toBeInTheDocument();
+    expect(screen.queryByText('Waiting for a reviewer')).not.toBeInTheDocument();
+
+    await user.type(screen.getByLabelText('Message'), ' again');
+    await user.click(screen.getByRole('button', { name: /run/i }));
+    expect(startRun).toHaveBeenLastCalledWith('wf', 'Go again', undefined, undefined);
+    expect(screen.queryByText(sentence)).not.toBeInTheDocument();
+  });
+
   it('shows the arguments of a guarded tool exactly', async () => {
     await start();
     await tell({

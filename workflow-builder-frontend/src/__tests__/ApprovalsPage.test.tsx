@@ -120,6 +120,60 @@ describe('ApprovalsPage', () => {
     expect(container).toHaveTextContent('https://host.example/p.png?d=1');
   });
 
+  it.each([
+    ['a guarded tool', approval().metadata],
+    ['another step', REVIEW],
+  ])('shows the warning of a repeated action above the request: %s', async (_kind, metadata) => {
+    const note = 'This action was interrupted and may already be partly done. Please check before approving.';
+    vi.mocked(listApprovals).mockResolvedValue(lists({
+      to_give: [approval({ metadata: { ...metadata, note }, description: 'The board' })],
+    }));
+    show();
+    const warning = await screen.findByRole('note', { name: 'Warning' });
+    expect(warning).toHaveTextContent(note);
+    const request = screen.getByText(metadata === REVIEW ? 'The board' : 'board');
+    expect(warning.compareDocumentPosition(request) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('shows no warning when the row has none, also when its description sounds like one', async () => {
+    vi.mocked(listApprovals).mockResolvedValue(lists({
+      to_give: [approval({ description: 'It may already be partly done.' })],
+    }));
+    show();
+    await screen.findByText('board');
+    expect(screen.queryByRole('note')).not.toBeInTheDocument();
+  });
+
+  it('does not let a too long action be approved, only rejected', async () => {
+    const user = userEvent.setup();
+    const metadata = {
+      ...approval().metadata, content_preview: { type: 'generic', args: { body: 'start' }, too_long: true },
+    };
+    vi.mocked(listApprovals).mockResolvedValue(lists({ to_give: [approval({ metadata })] }));
+    show();
+    const approve = await screen.findByRole('button', { name: /^approve/i });
+    expect(approve).toBeDisabled();
+    expect(approve).toHaveAccessibleDescription(
+      'This action is too long to be shown in full, so it cannot be approved. Reject it and ask for a shorter one.',
+    );
+    await user.click(screen.getByRole('button', { name: /^reject/i }));
+    expect(resolveApproval).toHaveBeenCalledWith(approval().id, 'rejected', undefined);
+  });
+
+  it('shows a long value in full where it is decided, and shortened in the list of finished ones', async () => {
+    const value = `${'x'.repeat(40_000)} end`;
+    const metadata = guard({ body: value });
+    vi.mocked(listApprovals).mockResolvedValue(lists({
+      to_give: [approval({ metadata })], done: [approval({ id: 'b', status: 'approved', metadata })],
+    }));
+    show();
+    const waits = await screen.findByRole('region', { name: 'Waiting for you' });
+    expect(within(waits).getByText(value)).toBeInTheDocument();
+    const done = screen.getByRole('region', { name: 'Done' });
+    expect(within(done).queryByText(value)).not.toBeInTheDocument();
+    expect(within(done).getByRole('button', { name: 'Show all of body' })).toBeInTheDocument();
+  });
+
   it('gives each request a comment box of its own', async () => {
     const user = userEvent.setup();
     vi.mocked(listApprovals).mockResolvedValue(lists({ to_give: [approval(), approval({ id: 'b', title: 'Second' })] }));

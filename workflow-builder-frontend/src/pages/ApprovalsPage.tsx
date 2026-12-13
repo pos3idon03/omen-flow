@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { Check, Loader2, RefreshCw, X } from 'lucide-react';
+import { AlertTriangle, Check, Loader2, RefreshCw, X } from 'lucide-react';
 import { listApprovals, resolveApproval } from '../api/approvals';
 import ActionArguments, { VisibleText } from '../components/shared/ActionArguments';
 import ChatMarkdown from '../components/shared/ChatMarkdown';
@@ -33,7 +33,7 @@ function whoAnswers(approval: Approval): string {
 }
 
 /** What the reviewer decides about. For a guarded tool that is what will run, not a text about it. */
-function Request({ approval }: { approval: Approval }) {
+function Request({ approval, deciding }: { approval: Approval; deciding: boolean }) {
   const { metadata, description } = approval;
   if (metadata?.action_type !== 'guard') {
     return description ? (
@@ -51,7 +51,7 @@ function Request({ approval }: { approval: Approval }) {
         </p>
       )}
       {args ? (
-        <ActionArguments args={args} />
+        <ActionArguments args={args} preview={!deciding} />
       ) : (
         <p className="whitespace-pre-wrap break-words text-sm text-spotify-white"><VisibleText text={description} /></p>
       )}
@@ -89,15 +89,35 @@ function ApprovalCard({ approval, asked, children }: ApprovalCardProps) {
       {approval.status === 'superseded' && (
         <p className="text-sm text-spotify-white">{closedReason(approval)}</p>
       )}
-      <Request approval={approval} />
+      {approval.metadata?.note && (
+        <div
+          role="note"
+          aria-label="Warning"
+          className="flex items-start gap-2 rounded-lg border border-amber-500/50 bg-amber-500/10 p-3 text-sm text-spotify-white"
+        >
+          <AlertTriangle size={16} className="mt-0.5 shrink-0 text-amber-600" aria-hidden />
+          <p className="min-w-0 whitespace-pre-wrap break-words">
+            <span className="font-semibold">Warning: </span>
+            <VisibleText text={approval.metadata.note} />
+          </p>
+        </div>
+      )}
+      <Request approval={approval} deciding={!!children} />
       {asked && <p className="text-sm text-spotify-white">{whoAnswers(approval)}</p>}
       {children}
     </li>
   );
 }
 
-function AnswerForm({ onAnswer }: { onAnswer: (decision: ApprovalDecision, feedback?: string) => Promise<void> }) {
+interface AnswerFormProps {
+  /** The server does not let it be approved, because nobody could read all of it. */
+  tooLong: boolean;
+  onAnswer: (decision: ApprovalDecision, feedback?: string) => Promise<void>;
+}
+
+function AnswerForm({ tooLong, onAnswer }: AnswerFormProps) {
   const commentId = useId();
+  const tooLongId = useId();
   const [feedback, setFeedback] = useState('');
   const [sending, setSending] = useState(false);
 
@@ -109,6 +129,11 @@ function AnswerForm({ onAnswer }: { onAnswer: (decision: ApprovalDecision, feedb
 
   return (
     <div className="space-y-3">
+      {tooLong && (
+        <p id={tooLongId} className="text-sm font-medium text-spotify-white">
+          This action is too long to be shown in full, so it cannot be approved. Reject it and ask for a shorter one.
+        </p>
+      )}
       <Input
         id={commentId}
         label="Comment (optional)"
@@ -117,7 +142,12 @@ function AnswerForm({ onAnswer }: { onAnswer: (decision: ApprovalDecision, feedb
         disabled={sending}
       />
       <div className="flex gap-2">
-        <Button size="sm" onClick={() => answer('approved')} disabled={sending}>
+        <Button
+          size="sm"
+          onClick={() => answer('approved')}
+          disabled={sending || tooLong}
+          aria-describedby={tooLong ? tooLongId : undefined}
+        >
           <Check size={14} /> Approve
         </Button>
         <Button size="sm" variant="danger" onClick={() => answer('rejected')} disabled={sending}>
@@ -250,7 +280,12 @@ export default function ApprovalsPage() {
                 items={lists.to_give}
                 empty="Nothing waits for you."
                 headingRef={waitingRef}
-                form={(a) => <AnswerForm onAnswer={(decision, feedback) => answer(a, decision, feedback)} />}
+                form={(a) => (
+                  <AnswerForm
+                    tooLong={a.metadata?.content_preview?.too_long === true}
+                    onAnswer={(decision, feedback) => answer(a, decision, feedback)}
+                  />
+                )}
               />
               <Section
                 title="You asked for"
