@@ -25,6 +25,7 @@ from app.features.workflow.channel_liaison_flow import (
 from app.features.workflow.interrupt_notify import ask, show_action, store_and_notify_trigger_interrupt
 from app.features.workflow.workflows_liaison_internal import needs_attachment_summary
 from app.features.channels import channel_replier, pairing, telegram_mention
+from app.utils.answer_words import is_bare
 from app.utils.errors import (
     ActionNotShownError,
     ActionTooLongError,
@@ -95,6 +96,13 @@ async def route_incoming_message(
     )
     if answered is not None:
         return answered
+
+    if (ask_again or is_bare(message)) and await run_origin.waits_for_reviewer(channel_id, sender_key):
+        # Meant for the reviewer's question, which nobody answers here. It is no request of its own either.
+        await channel_replier.send_channel_message(
+            channel, channel_type, run_origin.WAITS_MESSAGE, event_payload,
+        )
+        return {"status": "waiting_for_reviewer"}
 
     if expects_pending:
         # Accepted only for an open question, and neither check found one.

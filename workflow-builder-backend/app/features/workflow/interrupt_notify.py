@@ -37,15 +37,16 @@ async def store_and_notify_trigger_interrupt(
     result: dict[str, Any],
     event_payload: dict[str, Any],
 ) -> None:
-    """Persist a question for the sender and ask it, once. Approvals are not the sender's to answer.
+    """Persist a question for the sender and ask it, once. Approvals are not the sender's to answer: they are told so.
 
     Nor is the question of a run that the user stopped. The flag is read after the
     question is stored, so a stop from before is always seen.
     """
-    from app.features.workflow import sender_answers
+    from app.features.workflow import run_origin, sender_answers
 
     notification_channel = result.get("notification_channel", "")
     if notification_channel in pause_gate.REVIEWER_CHANNELS:  # the executor has asked them already
+        await run_origin.tell_waits(result.get("thread_id", ""))
         return
 
     interrupt_prompt = result.get("interrupt_prompt") or NO_PROMPT

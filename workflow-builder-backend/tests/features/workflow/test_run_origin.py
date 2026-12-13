@@ -115,12 +115,15 @@ def origins(fake_db):
 
 @pytest.fixture
 def said(slack):
-    """What was said in the sender's thread, after everything that is being sent was sent."""
+    """What was said in the sender's thread, after everything that is being sent was sent.
+
+    Without the sentence that a reviewer is asked, which ``test_the_sender_knows_that_a_reviewer_is_asked`` is about.
+    """
 
     async def texts() -> list[str]:
         await asyncio.gather(*run_origin._sending)
         assert all((p.channel, p.thread_ts) == ("D7", "1.1") for p in slack.sent)
-        return [p.text for p in slack.sent]
+        return [p.text for p in slack.sent if p.text != run_origin.WAITS_MESSAGE]
 
     return texts
 
@@ -180,6 +183,7 @@ async def test_the_result_returns_to_telegram(steps, telegram_channel, answer, o
     await channel_liaison_flow._execute_selected(
         telegram_channel, "chan-tg-1", "telegram", "1001", "wf-1", {"chat_id": "1001", "message_id": "7"}, None,
     )
+    assert posts.pop()[1]["text"] == run_origin.WAITS_MESSAGE and posts == []
     await answer()
     assert {path for path, _ in posts} == {"/bot123:abc/sendMessage"}
     assert [len(p["text"]) <= 4096 and p["chat_id"] for _, p in posts] == ["1001", "1001"]
@@ -386,7 +390,7 @@ async def test_a_cut_off_action_is_told_to_telegram(steps, telegram_channel, ans
     steps.fails = True
     await answer()
     await asyncio.gather(*run_origin._sending)
-    assert told == [("telegram", "1001", PARTLY)] and origins() == []
+    assert told == [("telegram", "1001", run_origin.WAITS_MESSAGE), ("telegram", "1001", PARTLY)] and origins() == []
 
 
 async def test_a_cut_off_action_that_the_sender_approved_is_told_once(start, steps, said, origins):

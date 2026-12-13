@@ -36,6 +36,7 @@ STEP_REJECTED_MESSAGE = "One step was not approved. The run continues."
 DONE_MESSAGE = "Your request was approved. There is no text to show."
 FAILED_MESSAGE = "Your request was approved, but the workflow failed. Please try again."
 STOPPED_MESSAGE = "This run was stopped."
+WAITS_MESSAGE = "This waits for a reviewer's approval. I will answer here once they have decided."
 HANDED_OVER_MESSAGE = "This conversation was continued in the app."
 
 THREAD_PREFIX = "trigger_"  # of the threads that a channel starts: no other one has an origin
@@ -48,6 +49,7 @@ _REMOVE_EVERY_SECONDS = 3600
 _OWNER = "_channel_owner"  # whose channel it was
 _RUN = "_run"  # the "run_id" in the state of the run it was stored for
 _JOB = "_job"  # the last job of the channel that worked on that run
+_TOLD = "_told_to_wait"  # set once the sender knows that a reviewer is asked
 
 this_job: ContextVar[str] = ContextVar("this_job", default="")  # set by the worker for a job of a channel
 
@@ -225,6 +227,14 @@ async def asks_reviewer(thread_id: str) -> bool:
         return True
 
 
+async def waits_for_reviewer(channel_id: str, sender: str) -> bool:
+    """Whether a run that this sender started waits for a reviewer. ``sender`` as for ``list_for_sender``."""
+    for origin in await run_origin_dal.list_for_sender(channel_id, sender):
+        if await asks_reviewer(origin["thread_id"]):
+            return True
+    return False
+
+
 async def run_of_job_goes_on(job_id: str) -> bool:
     """Whether the run that a job of the channel worked on goes on although that job was cut off or failed.
 
@@ -290,6 +300,20 @@ async def deliver_resumed_result(*, thread_id: str, human_input: str, result: di
         logger.error("Outcome not told: thread=%s error=%s", thread_id, type(exc).__name__)
 
 
+async def tell_waits(thread_id: str) -> None:
+    """Tell the conversation that its run waits for a reviewer, once for the whole run. Never raises."""
+    try:
+        origin = await run_origin_dal.get_origin(thread_id)
+        if origin is None or await thread_lock.holder_of(thread_id):  # over, or somebody goes on with it
+            return
+        if not any(pause_gate.needs_reviewer(pause) for pause in await pause_gate.open_pauses(thread_id)):
+            return
+        if await run_origin_dal.claim_key(origin, _TOLD):
+            await _send(origin, [WAITS_MESSAGE])
+    except Exception as exc:
+        logger.warning("Sender not told that a reviewer is asked: thread=%s error=%s", thread_id, type(exc).__name__)
+
+
 async def tell_stopped(thread_id: str, note: str = "") -> None:
     """Tell the conversation that the user stopped its run. Returns before it is sent: the caller holds the thread."""
     origin = await run_origin_dal.get_origin(thread_id)
@@ -318,6 +342,7 @@ async def _tell_pause(origin: dict[str, Any], *, rejected: bool) -> None:
     thread_id = origin["thread_id"]
     question = await _question_for_sender(thread_id)
     if not rejected and not question:
+        await tell_waits(thread_id)
         return
     channel = await _channel_of(origin)
     if channel is None:
@@ -330,6 +355,8 @@ async def _tell_pause(origin: dict[str, Any], *, rejected: bool) -> None:
             channel, origin["channel_id"], origin["channel_type"], origin["sender_key"],
             origin["workflow_id"], {**question, "thread_id": thread_id}, origin["event_payload"],
         )
+    else:
+        await tell_waits(thread_id)
 
 
 async def _question_for_sender(thread_id: str) -> dict[str, Any] | None:

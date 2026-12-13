@@ -22,6 +22,8 @@ from app.features.channels.pending_questions import has_pending_question
 from app.features.channels.slack_approval import APPROVAL_ACTIONS, decode_action_value, shorten
 from app.features.channels.slack_events import SlackMessage, interpret
 from app.features.queue import queue_manager
+from app.features.workflow import run_origin
+from app.utils.answer_words import is_bare
 from app.utils.errors import ActionTooLongError, ApprovalOutOfDateError, RateLimitExceededError
 from app.utils.logger import get_logger
 
@@ -36,6 +38,7 @@ QUEUED_TTL_SECONDS = 3600
 BARE_ANSWER_HINT = (
     "Please reply in the thread under my question so I know which request you mean."
 )
+WAITS_HINT = f"{run_origin.WAITS_MESSAGE} If you meant another question, please reply in the thread under it."
 ANSWER_NOT_SAVED = "Your answer could not be saved. Please click again in a moment."
 
 
@@ -104,8 +107,14 @@ async def _send_hint(channel: dict, message: SlackMessage) -> None:
         return
     payload = message.event_payload
     try:
+        any_thread = f"{payload['slack_channel']}:%:{payload['slack_user_id']}"
+        waits = await run_origin.waits_for_reviewer(str(channel["id"]), any_thread)
+    except Exception as exc:
+        logger.warning("Slack hint, runs not checked: channel=%s error=%s", channel["id"], type(exc).__name__)
+        waits = False
+    try:
         await slack_client.post_message(
-            token, payload["slack_channel"], BARE_ANSWER_HINT,
+            token, payload["slack_channel"], WAITS_HINT if waits else BARE_ANSWER_HINT,
         )  # top-level: a threaded hint would make the next "yes" a new request
     except slack_client.SlackError as exc:
         logger.warning("Slack hint not sent: channel=%s code=%s", channel["id"], exc.code)
@@ -143,8 +152,9 @@ async def slack_events(
         return SlackEventAck()
 
     try:
-        if message.needs_pending and not await has_pending_question(
-            channel_id, message.sender_key,
+        if message.needs_pending and not (
+            await has_pending_question(channel_id, message.sender_key)
+            or is_bare(message.text) and await run_origin.waits_for_reviewer(channel_id, message.sender_key)
         ):
             return SlackEventAck()
 

@@ -5,7 +5,7 @@ import pytest
 from app.dal import pending_interrupt_dal
 from app.features.channels import channel_replier
 from app.features.channels.channel_replier import extract_sender_key
-from app.features.workflow import channel_liaison_flow, interrupt_notify, routing_agent, workflow_executor
+from app.features.workflow import channel_liaison_flow, interrupt_notify, routing_agent, run_origin, workflow_executor
 from app.utils.errors import ReviewerRequiredError
 from tests.features.approvals import conftest as approvals
 from tests.features.approvals.conftest import rows, run, work  # noqa: F401
@@ -245,7 +245,7 @@ async def test_a_guard_for_a_reviewer_stays_with_the_reviewer(talk, run, rows, m
     await channel_liaison_flow._execute_selected(
         talk.channel, talk.channel["id"], talk.kind, talk.key, "wf-1", talk.payload, None,
     )
-    assert talk.posts == [] and len(rows("pending")) == 1
+    assert [shown(post) for post in talk.posts] == [run_origin.WAITS_MESSAGE] and len(rows("pending")) == 1
     with pytest.raises(ReviewerRequiredError):
         await workflow_executor.resume_workflow("wf-1", rows()[0]["thread_id"], "yes")
     assert run.ran == []
