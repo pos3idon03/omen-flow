@@ -1,5 +1,6 @@
 """MCP interactions for the Tool Instructions Creator page."""
 
+import uuid
 from typing import Any
 
 import httpx
@@ -8,6 +9,7 @@ from langchain_core.tools import ToolException
 
 from app.dal import tool_dal
 from app.features.approvals.without_reviewer import why_not_run
+from app.features.shared_files import names
 from app.features.tools.loaders.mcp import (
     REMOTE_MCP_SERVERS,
     get_custom_tools,
@@ -15,6 +17,7 @@ from app.features.tools.loaders.mcp import (
 )
 from app.utils.errors import ToolNotFoundError, WorkflowBuilderError
 from app.utils.logger import get_logger
+from app.utils.run_thread import as_run
 
 logger = get_logger(__name__)
 
@@ -34,16 +37,25 @@ async def _get_tool_config(tool_id: str) -> dict[str, Any]:
     return tool
 
 
+def _bundled_service(cfg: dict[str, Any]) -> str | None:
+    """The bundled MCP service of a tool. None for a custom server."""
+    service = (cfg.get("source_tool") or "").removesuffix("_toolkit")
+    return service if service in REMOTE_MCP_SERVERS else None
+
+
 async def _get_mcp_tools(cfg: dict[str, Any]) -> list[Any]:
     """Connect to the bundled MCP service or the custom server of a tool, and return the list of LangChain tools."""
     name = cfg.get("name", "mcp_tool")
-    source_key = (cfg.get("source_tool") or "").replace("_toolkit", "")
-    if source_key in REMOTE_MCP_SERVERS:
+    if service := _bundled_service(cfg):
         from langchain_mcp_adapters.client import MultiServerMCPClient
 
-        return await MultiServerMCPClient({name: {
-            "url": REMOTE_MCP_SERVERS[source_key], "transport": "streamable_http", "headers": internal_mcp_headers(),
+        tools = await MultiServerMCPClient({name: {
+            "url": REMOTE_MCP_SERVERS[service], "transport": "streamable_http", "headers": internal_mcp_headers(),
         }}).get_tools()
+        if service != "drawio":  # as in the loader for agents: the others read and write files of the shared folder
+            for tool in tools:
+                names.keep_to_own_files(tool)
+        return tools
     if not cfg.get("url"):
         raise WorkflowBuilderError(f"Tool '{name}' has no MCP URL configured", status_code=400)
     return await get_custom_tools(
@@ -82,9 +94,8 @@ async def get_tool_schema(
 
 async def _refused(cfg: dict[str, Any], tool_name: str) -> str | None:
     """Why this tool is not run here, or None. Agents know a tool of a bundled service with the service in its name."""
-    source = cfg.get("source_tool") or ""
-    service = source.replace("_toolkit", "")
-    if service not in REMOTE_MCP_SERVERS:
+    source, service = cfg.get("source_tool") or "", _bundled_service(cfg)
+    if not service:
         source = ""  # ``_get_mcp_tools`` takes the address of the entry, whatever source it names
     elif not tool_name.startswith(f"{service}_"):
         tool_name = f"{service}_{tool_name}"
@@ -107,7 +118,9 @@ async def invoke_mcp_tool(
             if refused := await _refused(cfg, tool_name):
                 return {"success": False, "result": None, "error": refused}
             try:
-                result = await t.ainvoke(input_data)
+                # A conversation of its own, so it finds no file that another one has made.
+                run = {"configurable": {"thread_id": f"instructions-{uuid.uuid4().hex}"}}
+                result = await as_run(run, t.ainvoke(input_data))
                 return {"success": True, "result": result, "error": None}
             except Exception as exc:
                 logger.warning("MCP tool '%s' invocation failed: %s", tool_name, type(exc).__name__)

@@ -268,8 +268,7 @@ async def stream_llm_compare(
         logger.error(
             "LLM compare stream failed for config %s: %s",
             llm_config_id,
-            exc,
-            exc_info=True,
+            type(exc).__name__,
         )
         yield _sse_event({"type": "error", "message": str(exc)})
 

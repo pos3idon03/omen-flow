@@ -408,7 +408,7 @@ async def run_playground(
         raw = await _load_tool_from_config(cfg)
         all_tools = flatten_tools([raw] if raw is not None else [])
     except Exception as exc:
-        logger.error("Failed to load tools for %s: %s", tool_id, exc)
+        logger.error("Failed to load tools for %s: %s", tool_id, type(exc).__name__)
         return {
             "plan": "",
             "thinking": "",
@@ -516,7 +516,7 @@ async def run_playground(
                     "error": "LLM could not produce valid tool calls after retries.",
                 }
             except Exception as exc:
-                logger.error("LLM invocation failed: %s", exc)
+                logger.error("LLM invocation failed: %s", type(exc).__name__)
                 return {
                     "plan": plan_text,
                     "thinking": _extract_thinking(messages),
@@ -691,7 +691,7 @@ async def _dispatch_playground_memory_extraction(
             tool_id, thread_id,
         )
     except Exception as exc:
-        logger.warning("Failed to enqueue playground memory extraction (non-fatal): %s", exc)
+        logger.warning("Failed to enqueue playground memory extraction (non-fatal): %s", type(exc).__name__)
 
 
 async def _log_playground_activity(
@@ -730,4 +730,4 @@ async def _log_playground_activity(
             finished_at=datetime.now(UTC),
         )
     except Exception as exc:
-        logger.warning("Failed to log playground activity: %s", exc)
+        logger.warning("Failed to log playground activity: %s", type(exc).__name__)
