@@ -4,16 +4,11 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import ApprovalsPage from '../pages/ApprovalsPage';
 import { listApprovals, resolveApproval } from '../api/approvals';
-import type { Approval } from '../types/approval';
+import { approvalRow, guard, REVIEW } from './approvalRow';
 
 vi.mock('../api/approvals', () => ({ listApprovals: vi.fn(), resolveApproval: vi.fn() }));
 
-const approval = (over: Partial<Approval> = {}): Approval => ({
-  id: 'a1', workflow_id: 'wf', workflow_name: 'Board memo', thread_id: 't1', node_name: 'writer',
-  title: 'Writer wants to send a memo', description: 'To: **board**', status: 'pending',
-  operational_role_name: 'Finance', requested_by_name: 'ana', resolved_at: null,
-  created_at: '2026-12-01T10:00:00Z', ...over,
-});
+const approval = approvalRow;
 const lists = (over: object = {}) => ({ to_give: [approval()], to_receive: [], done: [], ...over });
 
 const show = () => render(<MemoryRouter><ApprovalsPage /></MemoryRouter>);
@@ -35,7 +30,7 @@ describe('ApprovalsPage', () => {
   it('shows what waits for this person', async () => {
     show();
     const mine = await screen.findByRole('region', { name: 'Waiting for you' });
-    expect(within(mine).getByText('Writer wants to send a memo')).toBeInTheDocument();
+    expect(within(mine).getByText('Writer wants to send memo')).toBeInTheDocument();
     expect(within(mine).getByText('board')).toBeInTheDocument();
     expect(within(mine).getByText(/Board memo/)).toBeInTheDocument();
     expect(within(mine).getByText(/ana/)).toBeInTheDocument();
@@ -53,7 +48,7 @@ describe('ApprovalsPage', () => {
     show();
     expect(await screen.findByRole('alert')).toHaveTextContent('Service Unavailable');
     await user.click(screen.getByRole('button', { name: /try again/i }));
-    expect(await screen.findByText('Writer wants to send a memo')).toBeInTheDocument();
+    expect(await screen.findByText('Writer wants to send memo')).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
@@ -63,7 +58,7 @@ describe('ApprovalsPage', () => {
     await user.type(await screen.findByLabelText(/comment/i), ' Too early ');
     vi.mocked(listApprovals).mockResolvedValue(lists({ to_give: [], done: [approval({ status: 'rejected' })] }));
     await user.click(screen.getByRole('button', { name: /^reject/i }));
-    expect(resolveApproval).toHaveBeenCalledWith('a1', 'rejected', 'Too early');
+    expect(resolveApproval).toHaveBeenCalledWith(approval().id, 'rejected', 'Too early');
     const done = await screen.findByRole('region', { name: 'Done' });
     expect(within(done).getByText('Rejected')).toBeInTheDocument();
     expect(screen.getByText('Nothing waits for you.')).toBeInTheDocument();
@@ -75,19 +70,86 @@ describe('ApprovalsPage', () => {
   ])('shows why an answer was refused: %s', async (reason) => {
     const user = userEvent.setup();
     show();
-    await screen.findByText('Writer wants to send a memo');
+    await screen.findByText('Writer wants to send memo');
     vi.mocked(resolveApproval).mockRejectedValue(new Error(reason));
     vi.mocked(listApprovals).mockResolvedValue(lists({ to_give: [] }));
     await user.click(screen.getByRole('button', { name: /^approve/i }));
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent('Writer wants to send a memo');
+    expect(alert).toHaveTextContent('Writer wants to send memo');
     expect(alert).toHaveTextContent(reason);
   });
 
-  it('shows an approval that is out of date', async () => {
-    vi.mocked(listApprovals).mockResolvedValue(lists({ to_give: [], done: [approval({ status: 'superseded' })] }));
+  it('shows a closed question with its reason', async () => {
+    const metadata = { ...approval().metadata, closed_by: 'plan_stopped', closed_reason: 'This run was stopped.' };
+    vi.mocked(listApprovals).mockResolvedValue(
+      lists({ to_give: [], done: [approval({ status: 'superseded', metadata })] }),
+    );
     show();
-    expect(await screen.findByText('Out of date')).toBeInTheDocument();
+    const done = await screen.findByRole('region', { name: 'Done' });
+    expect(within(done).getByText('Closed')).toBeInTheDocument();
+    expect(within(done).getByText('This run was stopped.')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['[10 EUR](https://pay.example/?amount=99999)'], ['rm ~~-rf~~ /data'], ['C:\\_data\\*old*'],
+    ['![x](https://host.example/p.png?d=secret)'],
+  ])('shows what will run, not what it looks like as Markdown: %s', async (value) => {
+    vi.mocked(listApprovals).mockResolvedValue(
+      lists({ to_give: [approval({ description: `**body**: ${value}`, metadata: guard({ body: value }) })] }),
+    );
+    const { container } = show();
+    expect(await screen.findByText(value)).toBeInTheDocument();
+    expect(screen.getByText('send_memo')).toBeInTheDocument();
+    expect(container.querySelector('main a, li a, li img, li del, li em')).toBeNull();
+  });
+
+  it('shows the plain description when a guarded tool has no arguments in its row', async () => {
+    const metadata = { ...approval().metadata, content_preview: { type: 'generic' } };
+    vi.mocked(listApprovals).mockResolvedValue(lists({ to_give: [approval({ metadata })] }));
+    show();
+    expect(await screen.findByText('**to**: board')).toBeInTheDocument();
+  });
+
+  it('loads no image from the text of another step', async () => {
+    vi.mocked(listApprovals).mockResolvedValue(lists({
+      to_give: [approval({ metadata: REVIEW, description: '**Draft** ![x](https://host.example/p.png?d=1)' })],
+    }));
+    const { container } = show();
+    expect(await screen.findByText('Draft')).toBeInTheDocument();
+    expect(container.querySelector('img')).toBeNull();
+    expect(container).toHaveTextContent('https://host.example/p.png?d=1');
+  });
+
+  it('gives each request a comment box of its own', async () => {
+    const user = userEvent.setup();
+    vi.mocked(listApprovals).mockResolvedValue(lists({ to_give: [approval(), approval({ id: 'b', title: 'Second' })] }));
+    show();
+    const boxes = await screen.findAllByLabelText(/comment/i);
+    expect(boxes).toHaveLength(2);
+    await user.click(screen.getAllByText('Comment (optional)')[1]);
+    expect(boxes[1]).toHaveFocus();
+  });
+
+  it('moves the focus to the list after an answer, and to the reason after a refusal', async () => {
+    const user = userEvent.setup();
+    show();
+    await user.click(await screen.findByRole('button', { name: /^approve/i }));
+    expect(await screen.findByRole('heading', { name: 'Waiting for you' })).toHaveFocus();
+
+    vi.mocked(resolveApproval).mockRejectedValue(new Error('Please try again.'));
+    await user.click(screen.getByRole('button', { name: /^approve/i }));
+    expect(await screen.findByRole('alert')).toHaveFocus();
+  });
+
+  it.each([
+    [{}, 'A member of Finance answers this.'],
+    [{ operational_role_name: null }, 'A member of the chosen role answers this.'],
+    [{ operational_role_name: null, operational_role_id: null }, 'Anyone with the Builder role can answer this.'],
+  ])('says who answers what this person asked for', async (over, sentence) => {
+    vi.mocked(listApprovals).mockResolvedValue(lists({ to_give: [], to_receive: [approval(over)] }));
+    show();
+    const asked = await screen.findByRole('region', { name: 'You asked for' });
+    expect(within(asked).getByText(sentence)).toBeInTheDocument();
   });
 
   it('gives no buttons for what this person asked for', async () => {
@@ -102,11 +164,34 @@ describe('ApprovalsPage', () => {
     vi.useFakeTimers();
     show();
     await act(async () => vi.advanceTimersByTimeAsync(0));
-    expect(screen.getByText('Writer wants to send a memo')).toBeInTheDocument();
+    expect(screen.getByText('Writer wants to send memo')).toBeInTheDocument();
     vi.mocked(listApprovals).mockRejectedValue(new Error('offline'));
     await act(async () => vi.advanceTimersByTimeAsync(15_000));
     expect(listApprovals).toHaveBeenCalledTimes(2);
-    expect(screen.getByText('Writer wants to send a memo')).toBeInTheDocument();
+    expect(screen.getByText('Writer wants to send memo')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('says when it cannot look again for a while, until it can', async () => {
+    vi.useFakeTimers();
+    show();
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    vi.mocked(listApprovals).mockRejectedValue(new Error('offline'));
+    await act(async () => vi.advanceTimersByTimeAsync(30_000));
+    expect(screen.getByRole('alert')).toHaveTextContent('offline');
+    expect(screen.getByText('Writer wants to send memo')).toBeInTheDocument();
+    vi.mocked(listApprovals).mockResolvedValue(lists());
+    await act(async () => vi.advanceTimersByTimeAsync(15_000));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('forgets an old load error when a quiet refresh works', async () => {
+    vi.useFakeTimers();
+    vi.mocked(listApprovals).mockRejectedValueOnce(new Error('Service Unavailable'));
+    show();
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+    await act(async () => vi.advanceTimersByTimeAsync(15_000));
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 });

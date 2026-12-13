@@ -1,32 +1,77 @@
-import { useCallback, useEffect, useId, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Check, Loader2, RefreshCw, X } from 'lucide-react';
 import { listApprovals, resolveApproval } from '../api/approvals';
+import ActionArguments, { VisibleText } from '../components/shared/ActionArguments';
 import ChatMarkdown from '../components/shared/ChatMarkdown';
 import TopBar from '../components/layout/TopBar';
 import Button from '../components/shared/Button';
 import Input from '../components/shared/Input';
 import { useUIStore } from '../stores/uiStore';
+import { closedReason } from '../utils/closedQuestion';
 import type { Approval, ApprovalDecision, ApprovalLists, ApprovalStatus } from '../types/approval';
 
 const REFRESH_MS = 15_000;
+const ALERT =
+  'flex items-center justify-between gap-3 rounded-lg border border-spotify-red/30 bg-spotify-red/10 p-4';
 
 const STATUS: Record<ApprovalStatus, { label: string; className: string }> = {
   pending: { label: 'Waiting', className: 'bg-spotify-yellow/20 text-spotify-yellow' },
   approved: { label: 'Approved', className: 'bg-spotify-green/20 text-spotify-green' },
   rejected: { label: 'Rejected', className: 'bg-spotify-red/20 text-spotify-red' },
-  superseded: { label: 'Out of date', className: 'bg-spotify-silver/20 text-spotify-silver' },
+  superseded: { label: 'Closed', className: 'bg-spotify-silver/20 text-spotify-silver' },
 };
 
 function when(iso: string | null): string {
   return iso ? new Date(iso).toLocaleString() : '';
 }
 
-function ApprovalCard({ approval, children }: { approval: Approval; children?: ReactNode }) {
+function whoAnswers(approval: Approval): string {
+  if (approval.operational_role_name) return `A member of ${approval.operational_role_name} answers this.`;
+  return approval.operational_role_id
+    ? 'A member of the chosen role answers this.'
+    : 'Anyone with the Builder role can answer this.';
+}
+
+/** What the reviewer decides about. For a guarded tool that is what will run, not a text about it. */
+function Request({ approval }: { approval: Approval }) {
+  const { metadata, description } = approval;
+  if (metadata?.action_type !== 'guard') {
+    return description ? (
+      <div className="max-h-72 overflow-y-auto text-sm text-spotify-silver">
+        <ChatMarkdown untrusted content={description} />
+      </div>
+    ) : null;
+  }
+  const args = metadata.content_preview?.args;
+  return (
+    <div className="space-y-2">
+      {metadata.tool_name && (
+        <p className="text-xs text-spotify-silver">
+          Tool: <code className="font-mono text-spotify-white"><VisibleText text={metadata.tool_name} /></code>
+        </p>
+      )}
+      {args ? (
+        <ActionArguments args={args} />
+      ) : (
+        <p className="whitespace-pre-wrap break-words text-sm text-spotify-white"><VisibleText text={description} /></p>
+      )}
+    </div>
+  );
+}
+
+interface ApprovalCardProps {
+  approval: Approval;
+  /** This person asked for it, so somebody else answers. */
+  asked?: boolean;
+  children?: ReactNode;
+}
+
+function ApprovalCard({ approval, asked, children }: ApprovalCardProps) {
   const status = STATUS[approval.status];
   const facts = [
     approval.workflow_name,
     approval.requested_by_name && `Asked by ${approval.requested_by_name}`,
-    approval.operational_role_name && `Reviewer: ${approval.operational_role_name}`,
+    !asked && approval.operational_role_name && `Reviewer: ${approval.operational_role_name}`,
     when(approval.resolved_at ?? approval.created_at),
   ].filter(Boolean);
 
@@ -41,17 +86,18 @@ function ApprovalCard({ approval, children }: { approval: Approval; children?: R
           {status.label}
         </span>
       </div>
-      {approval.description && (
-        <div className="max-h-72 overflow-y-auto text-sm text-spotify-silver">
-          <ChatMarkdown content={approval.description} />
-        </div>
+      {approval.status === 'superseded' && (
+        <p className="text-sm text-spotify-white">{closedReason(approval)}</p>
       )}
+      <Request approval={approval} />
+      {asked && <p className="text-sm text-spotify-white">{whoAnswers(approval)}</p>}
       {children}
     </li>
   );
 }
 
 function AnswerForm({ onAnswer }: { onAnswer: (decision: ApprovalDecision, feedback?: string) => Promise<void> }) {
+  const commentId = useId();
   const [feedback, setFeedback] = useState('');
   const [sending, setSending] = useState(false);
 
@@ -64,6 +110,7 @@ function AnswerForm({ onAnswer }: { onAnswer: (decision: ApprovalDecision, feedb
   return (
     <div className="space-y-3">
       <Input
+        id={commentId}
         label="Comment (optional)"
         value={feedback}
         onChange={(e) => setFeedback(e.target.value)}
@@ -85,19 +132,28 @@ interface SectionProps {
   title: string;
   items: Approval[];
   empty: string;
+  asked?: boolean;
   form?: (approval: Approval) => ReactNode;
+  headingRef?: RefObject<HTMLHeadingElement>;
 }
 
-function Section({ title, items, empty, form }: SectionProps) {
+function Section({ title, items, empty, asked, form, headingRef }: SectionProps) {
   const id = useId();
   return (
     <section aria-labelledby={id}>
-      <h2 id={id} className="mb-3 text-base font-semibold text-spotify-white">{title}</h2>
+      <h2
+        id={id}
+        ref={headingRef}
+        tabIndex={headingRef && -1}
+        className="mb-3 rounded text-base font-semibold text-spotify-white focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green"
+      >
+        {title}
+      </h2>
       {items.length === 0 ? (
         <p className="text-sm text-spotify-silver">{empty}</p>
       ) : (
         <ul className="space-y-3">
-          {items.map((a) => <ApprovalCard key={a.id} approval={a}>{form?.(a)}</ApprovalCard>)}
+          {items.map((a) => <ApprovalCard key={a.id} approval={a} asked={asked}>{form?.(a)}</ApprovalCard>)}
         </ul>
       )}
     </section>
@@ -110,21 +166,36 @@ export default function ApprovalsPage() {
   const [loadError, setLoadError] = useState('');
   const [refusal, setRefusal] = useState('');
 
-  const load = useCallback(async () => {
+  const refusalRef = useRef<HTMLDivElement>(null);
+  const waitingRef = useRef<HTMLHeadingElement>(null);
+  const request = useRef(0);
+  const failures = useRef(0);
+
+  /** A quiet load keeps its first failure to itself: what is on the screen stays. */
+  const load = useCallback(async (quiet = false) => {
+    request.current += 1;
+    const mine = request.current;
     try {
-      setLists(await listApprovals());
+      const next = await listApprovals();
+      if (mine !== request.current) return;
+      failures.current = 0;
+      setLists(next);
       setLoadError('');
     } catch (err) {
-      setLoadError((err as Error).message);
+      if (mine !== request.current) return;
+      failures.current += 1;
+      if (!quiet || failures.current > 1) setLoadError((err as Error).message);
     }
   }, []);
 
+  // The card with the buttons can be gone now, and the focus with it.
+  useEffect(() => {
+    if (refusal) refusalRef.current?.focus();
+  }, [refusal]);
+
   useEffect(() => {
     void load();
-    const timer = setInterval(() => {
-      // Looks again quietly: what is on the screen stays when this fails.
-      listApprovals().then(setLists, () => {});
-    }, REFRESH_MS);
+    const timer = setInterval(() => void load(true), REFRESH_MS);
     return () => clearInterval(timer);
   }, [load]);
 
@@ -135,8 +206,11 @@ export default function ApprovalsPage() {
       addToast(decision === 'approved' ? 'Approved' : 'Rejected', 'success');
     } catch (err) {
       setRefusal(`${approval.title}: ${(err as Error).message}`);
+      await load();
+      return;
     }
     await load();
+    waitingRef.current?.focus();
   };
 
   return (
@@ -149,18 +223,19 @@ export default function ApprovalsPage() {
 
       <div className="flex-1 overflow-y-auto p-6">
         <div className="max-w-3xl space-y-8">
-          {[refusal, loadError].filter(Boolean).map((text) => (
-            <div
-              key={text}
-              role="alert"
-              className="flex items-center justify-between gap-3 rounded-lg border border-spotify-red/30 bg-spotify-red/10 p-4"
-            >
-              <p className="text-sm text-spotify-red">{text}</p>
-              {text === loadError && (
-                <Button size="sm" variant="secondary" onClick={() => void load()}>Try again</Button>
-              )}
+          {refusal && (
+            <div ref={refusalRef} role="alert" tabIndex={-1} className={`${ALERT} focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-red`}>
+              <p className="text-sm text-spotify-red">{refusal}</p>
             </div>
-          ))}
+          )}
+          {loadError && (
+            <div role="alert" className={ALERT}>
+              <p className="text-sm text-spotify-red">
+                {lists ? `This list may be out of date. ${loadError}` : loadError}
+              </p>
+              <Button size="sm" variant="secondary" onClick={() => void load()}>Try again</Button>
+            </div>
+          )}
 
           {!lists && !loadError && (
             <p role="status" className="flex items-center gap-2 text-sm text-spotify-silver">
@@ -174,9 +249,15 @@ export default function ApprovalsPage() {
                 title="Waiting for you"
                 items={lists.to_give}
                 empty="Nothing waits for you."
+                headingRef={waitingRef}
                 form={(a) => <AnswerForm onAnswer={(decision, feedback) => answer(a, decision, feedback)} />}
               />
-              <Section title="You asked for" items={lists.to_receive} empty="Nothing you asked for waits for a reviewer." />
+              <Section
+                title="You asked for"
+                items={lists.to_receive}
+                empty="Nothing you asked for waits for a reviewer."
+                asked
+              />
               <Section title="Done" items={lists.done} empty="No answers yet." />
             </>
           )}

@@ -101,9 +101,11 @@ describe('followRun', () => {
       .mockResolvedValueOnce(new Response('', { status: 502 }))
       .mockResolvedValueOnce(stream('id: 6-0\ndata: {"type":"done"}\n\n'));
     const onError = vi.fn();
-    followRun('r1', onEvent, onError, 0);
+    const onReconnect = vi.fn();
+    followRun('r1', onEvent, onError, 0, onReconnect);
 
     await vi.waitFor(() => expect(seen).toEqual(['chunk', 'done']));
+    expect(onReconnect).toHaveBeenCalledTimes(3);
     expect((spy.mock.calls[3][1]!.headers as Record<string, string>)['Last-Event-ID']).toBe('5-0');
     await new Promise((r) => setTimeout(r, 20));
     expect(spy).toHaveBeenCalledTimes(4);
@@ -112,11 +114,13 @@ describe('followRun', () => {
 
   it('gives up when the server refuses, with its reason', async () => {
     const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response(JSON.stringify({ detail: 'Not allowed' }), { status: 403 }),
+      new Response(JSON.stringify({ detail: 'Not allowed', code: 'no_question_waiting' }), { status: 403 }),
     );
     const onError = vi.fn();
     followRun('r1', onEvent, onError, 0);
-    await vi.waitFor(() => expect(onError).toHaveBeenCalledWith(expect.objectContaining({ message: 'Not allowed' })));
+    await vi.waitFor(() => expect(onError).toHaveBeenCalledWith(expect.objectContaining({
+      message: 'Not allowed', code: 'no_question_waiting',
+    })));
     expect(spy).toHaveBeenCalledTimes(1);
   });
 

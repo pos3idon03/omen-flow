@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import Modal from '../shared/Modal';
 import Input from '../shared/Input';
 import Select from '../shared/Select';
@@ -88,6 +88,12 @@ export default function AddChannelModal({
     setConnected(null);
   }, [open, existingChannel, fetchLLMConfigs]);
 
+  // The page keeps this component: what was typed must not stay in it.
+  const close = useCallback(() => {
+    setSecrets({});
+    onClose();
+  }, [onClose]);
+
   const fields = SECRETS[channelType];
   const typed = Object.fromEntries(
     fields.map((f) => [f.key, (secrets[f.key] ?? '').trim()]).filter(([, value]) => value),
@@ -118,7 +124,7 @@ export default function AddChannelModal({
     setSecrets({});
     addToast(`${name.trim()} is connected`, 'success');
     if (channel?.channel_type === 'slack') setConnected(channel);
-    else onClose();
+    else close();
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -130,7 +136,7 @@ export default function AddChannelModal({
       if (existingChannel) {
         await updateChannel(existingChannel.id, changes());
         addToast('Channel updated', 'success');
-        onClose();
+        close();
       } else {
         await connect();
       }
@@ -143,10 +149,10 @@ export default function AddChannelModal({
 
   if (connected) {
     return (
-      <Modal open={open} onClose={onClose} title={connected.name}>
+      <Modal open={open} onClose={close} title={connected.name}>
         <SlackSetup channel={connected} />
         <div className="flex justify-end pt-4 border-t border-spotify-gray mt-4">
-          <Button onClick={onClose}>Done</Button>
+          <Button onClick={close}>Done</Button>
         </div>
       </Modal>
     );
@@ -155,7 +161,7 @@ export default function AddChannelModal({
   const submitLabel = isEdit ? 'Save Changes' : createdId ? 'Try again' : 'Add Channel';
 
   return (
-    <Modal open={open} onClose={onClose} title={isEdit ? 'Edit Channel' : 'Add Channel'}>
+    <Modal open={open} onClose={close} title={isEdit ? 'Edit Channel' : 'Add Channel'}>
       <form onSubmit={handleSubmit}>
         <div className="space-y-4">
           {isEdit ? (
@@ -235,7 +241,7 @@ export default function AddChannelModal({
         </div>
 
         <div className="flex justify-end gap-3 pt-4 border-t border-spotify-gray mt-4">
-          <Button type="button" variant="secondary" onClick={onClose}>
+          <Button type="button" variant="secondary" onClick={close}>
             Cancel
           </Button>
           <Button type="submit" disabled={!ready || saving}>

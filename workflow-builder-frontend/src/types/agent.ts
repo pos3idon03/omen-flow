@@ -60,6 +60,8 @@ export interface AgentChatEvent {
   name?: string;
   response?: string;
   message?: string;
+  /** Which refusal an 'error' is, when it has a name. */
+  code?: string;
   /* The question (present when type is 'guard_pending' or 'interrupt') */
   notification_channel?: string;
   /** The run on whose stream the rest appears after the answer. */

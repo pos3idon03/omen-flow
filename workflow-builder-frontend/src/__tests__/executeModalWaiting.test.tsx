@@ -3,9 +3,12 @@ import { render, screen, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import ExecuteModal from '../components/modals/ExecuteModal';
+import { listApprovals } from '../api/approvals';
+import { approvalRow, RUN_OF_ROW } from './approvalRow';
 import { followRun, resumeRun, startRun, terminateRun } from '../api/runs';
 
 vi.mock('../api/execution', () => ({ uploadAttachment: vi.fn() }));
+vi.mock('../api/approvals', () => ({ listApprovals: vi.fn() }));
 vi.mock('../api/runs', () => ({
   startRun: vi.fn(), resumeRun: vi.fn(), followRun: vi.fn(), terminateRun: vi.fn(),
 }));
@@ -26,6 +29,7 @@ async function start() {
 describe('ExecuteModal', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(listApprovals).mockResolvedValue({ to_give: [], to_receive: [], done: [] });
     vi.mocked(startRun).mockResolvedValue({ run_id: 'r1', thread_id: 't1', status: 'queued' });
     vi.mocked(resumeRun).mockResolvedValue({ run_id: 'r2', thread_id: 't1', status: 'queued' });
     vi.mocked(followRun).mockImplementation((_id, onEvent) => {
@@ -65,7 +69,7 @@ describe('ExecuteModal', () => {
     const user = await start();
     await tell({ type: 'interrupt', interrupt_prompt: 'Which year?', notification_channel: 'chat' });
     vi.mocked(resumeRun).mockRejectedValue(
-      new Error('There is no question waiting for an answer. Send a new message to continue.'),
+      Object.assign(new Error('There is no question waiting for an answer.'), { code: 'no_question_waiting' }),
     );
     await user.type(screen.getByLabelText('Your answer'), '2026');
     await user.click(screen.getByRole('button', { name: /answer/i }));
@@ -90,10 +94,126 @@ describe('ExecuteModal', () => {
     expect(screen.getByRole('button', { name: /run/i })).toBeInTheDocument();
   });
 
+  it('shows why a question was closed, and does not call it stopped', async () => {
+    await start();
+    await tell({ type: 'interrupt', notification_channel: 'approvals_page', resume_run_id: 'r9' });
+    expect(screen.getByRole('group', { name: 'Waiting for a reviewer' })).toHaveFocus();
+    await tell({ type: 'terminated', message: 'The plan has ended.' });
+    expect(screen.getByText('The plan has ended.')).toBeInTheDocument();
+    expect(screen.queryByText('[stopped]')).not.toBeInTheDocument();
+    expect(screen.queryByText('Waiting for a reviewer')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Message')).toHaveFocus();
+  });
+
+  it('learns from the list of approvals that the question is out of date', async () => {
+    const metadata = { ...approvalRow().metadata, closed_by: 'out_of_date' };
+    vi.mocked(listApprovals).mockResolvedValue({
+      to_give: [], to_receive: [], done: [approvalRow({ status: 'superseded', metadata })],
+    });
+    await start();
+    await tell({ type: 'interrupt', notification_channel: 'slack', resume_run_id: RUN_OF_ROW });
+    expect(await screen.findByText(/question was closed/)).toBeInTheDocument();
+    expect(screen.queryByText('Waiting for a reviewer')).not.toBeInTheDocument();
+  });
+
+  it('shows the arguments of a guarded tool exactly', async () => {
+    await start();
+    await tell({
+      type: 'interrupt', interrupt_type: 'guard', notification_channel: 'slack', resume_run_id: 'r9',
+      tool_name: 'run_shell', tool_display_name: 'Run Shell', tool_args: { command: 'rm ~~-rf~~ /' },
+    });
+    expect(screen.getByText('Run Shell')).toBeInTheDocument();
+    expect(screen.getByText('rm ~~-rf~~ /')).toBeInTheDocument();
+  });
+
+  it.each(['closed', 'removed'])('stops looking for an answer when it is %s', async (how) => {
+    const user = userEvent.setup();
+    const { unmount } = render(<MemoryRouter><ExecuteModal open workflowId="wf" onClose={vi.fn()} /></MemoryRouter>);
+    const followed = new AbortController();
+    await user.type(screen.getByLabelText('Message'), 'Go');
+    await user.click(screen.getByRole('button', { name: /run/i }));
+    vi.mocked(followRun).mockReturnValue(followed);
+    await tell({ type: 'interrupt', notification_channel: 'slack', resume_run_id: 'r9' });
+    expect(followed.signal.aborted).toBe(false);
+    if (how === 'closed') await user.click(screen.getByRole('button', { name: 'Close' }));
+    else unmount();
+    expect(followed.signal.aborted).toBe(true);
+  });
+
   describe('Stop', () => {
+    it('still stops a run that was starting when the window was closed', async () => {
+      const user = userEvent.setup();
+      let started!: (run: Awaited<ReturnType<typeof startRun>>) => void;
+      vi.mocked(startRun).mockReturnValue(new Promise((r) => { started = r; }));
+      vi.mocked(terminateRun).mockResolvedValue({ terminated: true, outcome: 'not_begun', message: '' });
+      render(<MemoryRouter><ExecuteModal open workflowId="wf" onClose={vi.fn()} /></MemoryRouter>);
+      await user.type(screen.getByLabelText('Message'), 'Go');
+      await user.click(screen.getByRole('button', { name: /run/i }));
+      await user.click(screen.getByRole('button', { name: 'Stop' }));
+      await user.click(screen.getByRole('button', { name: 'Close' }));
+      await act(async () => started({ run_id: 'r-new', thread_id: 't1', status: 'queued' }));
+      expect(terminateRun).toHaveBeenCalledWith('r-new');
+      expect(followRun).not.toHaveBeenCalled();
+    });
+
+    it.each(['reply first', 'event first'])('lets the next run be stopped: %s', async (order) => {
+      const user = await start();
+      await tell({ type: 'interrupt', notification_channel: 'approvals_page', resume_run_id: 'r9' });
+      let answer!: (value: Awaited<ReturnType<typeof terminateRun>>) => void;
+      vi.mocked(terminateRun).mockReturnValue(new Promise((r) => { answer = r; }));
+      await user.click(screen.getByRole('button', { name: /stop/i }));
+      const reply = () => act(async () => answer({ terminated: true, outcome: 'ended', message: 'Terminated' }));
+      const event = () => tell({ type: 'terminated', message: 'This run was stopped.' });
+      if (order === 'reply first') { await reply(); await event(); } else { await event(); await reply(); }
+
+      await user.type(screen.getByLabelText('Message'), 'Again');
+      await user.click(screen.getByRole('button', { name: /run/i }));
+      expect(screen.getByRole('button', { name: 'Stop' })).toBeEnabled();
+    });
+
+    it('stops a run that is still starting, not the one before', async () => {
+      const user = await start();
+      await tell({ type: 'done', response: 'Finished.' });
+      let started!: (run: Awaited<ReturnType<typeof startRun>>) => void;
+      vi.mocked(startRun).mockReturnValue(new Promise((r) => { started = r; }));
+      vi.mocked(terminateRun).mockResolvedValue({ terminated: true, outcome: 'not_begun', message: 'Cancellation requested' });
+      await user.click(screen.getByRole('button', { name: /run/i }));
+      await user.click(screen.getByRole('button', { name: 'Stop' }));
+      expect(screen.getByRole('button', { name: 'Stopping...' })).toBeDisabled();
+      expect(terminateRun).not.toHaveBeenCalled();
+
+      await act(async () => started({ run_id: 'r-new', thread_id: 't1', status: 'queued' }));
+      expect(vi.mocked(terminateRun).mock.calls).toEqual([['r-new']]);
+      await tell({ type: 'terminated' });
+      expect(screen.getByText('[stopped]')).toBeInTheDocument();
+    });
+
+    it('can be used again when that run did not start', async () => {
+      const user = await start();
+      await tell({ type: 'done' });
+      let fails!: (err: Error) => void;
+      vi.mocked(startRun).mockReturnValueOnce(new Promise((_r, reject) => { fails = reject; }));
+      await user.click(screen.getByRole('button', { name: /run/i }));
+      await user.click(screen.getByRole('button', { name: 'Stop' }));
+      await act(async () => fails(new Error('busy')));
+      await user.click(screen.getByRole('button', { name: /run/i }));
+      expect(screen.getByRole('button', { name: 'Stop' })).toBeEnabled();
+      expect(terminateRun).not.toHaveBeenCalled();
+    });
+
+    it('leaves a question that is over', async () => {
+      const user = await start();
+      await tell({ type: 'interrupt', notification_channel: 'approvals_page', resume_run_id: 'r9' });
+      vi.mocked(terminateRun).mockResolvedValue({ terminated: false, outcome: 'over', message: 'This run is over.' });
+      await user.click(screen.getByRole('button', { name: /stop/i }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('This run is over.');
+      expect(screen.queryByText('Waiting for a reviewer')).not.toBeInTheDocument();
+      expect(screen.queryByText('[stopped]')).not.toBeInTheDocument();
+    });
+
     it('says why nothing was stopped, and goes on showing the run', async () => {
       const user = await start();
-      vi.mocked(terminateRun).mockResolvedValue({ terminated: false, message: 'Run already finished' });
+      vi.mocked(terminateRun).mockResolvedValue({ terminated: false, outcome: 'over', message: 'Run already finished' });
       await user.click(screen.getByRole('button', { name: /stop/i }));
       expect(await screen.findByRole('alert')).toHaveTextContent('Run already finished');
       expect(screen.queryByText('[stopped]')).not.toBeInTheDocument();
@@ -104,7 +224,7 @@ describe('ExecuteModal', () => {
 
     it('believes the last event, also when that is a question', async () => {
       const user = await start();
-      vi.mocked(terminateRun).mockResolvedValue({ terminated: true, message: 'Cancellation requested.' });
+      vi.mocked(terminateRun).mockResolvedValue({ terminated: true, outcome: 'not_yet', message: 'Cancellation requested.' });
       await user.click(screen.getByRole('button', { name: /stop/i }));
       expect(screen.queryByText('[stopped]')).not.toBeInTheDocument();
       await tell({ type: 'interrupt', interrupt_prompt: 'Which year?', notification_channel: 'chat' });
@@ -113,7 +233,7 @@ describe('ExecuteModal', () => {
 
     it('shows that the run was stopped', async () => {
       const user = await start();
-      vi.mocked(terminateRun).mockResolvedValue({ terminated: true, message: 'Terminated' });
+      vi.mocked(terminateRun).mockResolvedValue({ terminated: true, outcome: 'ended', message: 'Terminated' });
       await user.click(screen.getByRole('button', { name: /stop/i }));
       await tell({ type: 'terminated', message: 'Please check the action.' });
       expect(screen.getByText('[stopped]')).toBeInTheDocument();
@@ -123,7 +243,7 @@ describe('ExecuteModal', () => {
     it('follows on while the stop of a waiting question is only requested', async () => {
       const user = await start();
       await tell({ type: 'interrupt', notification_channel: 'approvals_page', resume_run_id: 'r9' });
-      vi.mocked(terminateRun).mockResolvedValue({ terminated: true, message: 'Cancellation requested.' });
+      vi.mocked(terminateRun).mockResolvedValue({ terminated: true, outcome: 'not_yet', message: 'Cancellation requested.' });
       await user.click(screen.getByRole('button', { name: /stop/i }));
       expect(await screen.findByText('Cancellation requested.')).toBeInTheDocument();
       expect(screen.queryByText('[stopped]')).not.toBeInTheDocument();
@@ -133,7 +253,7 @@ describe('ExecuteModal', () => {
     it('ends the question that waits for a reviewer', async () => {
       const user = await start();
       await tell({ type: 'interrupt', notification_channel: 'approvals_page', resume_run_id: 'r9' });
-      vi.mocked(terminateRun).mockResolvedValue({ terminated: true, message: 'Terminated' });
+      vi.mocked(terminateRun).mockResolvedValue({ terminated: true, outcome: 'ended', message: 'Terminated' });
       await user.click(screen.getByRole('button', { name: /stop/i }));
       expect(terminateRun).toHaveBeenCalledWith('r9');
       expect(await screen.findByText('[stopped]')).toBeInTheDocument();

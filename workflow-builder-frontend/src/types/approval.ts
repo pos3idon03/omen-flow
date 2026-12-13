@@ -1,6 +1,20 @@
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'superseded';
 export type ApprovalDecision = 'approved' | 'rejected';
 
+export interface ApprovalMetadata {
+  agent_name?: string;
+  /** 'guard' for a tool that waits for an answer before it runs. */
+  action_type?: string;
+  tool_name?: string | null;
+  tool_display_name?: string | null;
+  /** `args` are the arguments with which a guarded tool will run. */
+  content_preview?: { type: string; args?: Record<string, string> };
+  /** Why it was closed without an answer. `closed_reason` is a sentence, when there is one. */
+  closed_by?: string;
+  closed_reason?: string;
+  [key: string]: unknown;
+}
+
 export interface Approval {
   id: string;
   workflow_id: string;
@@ -8,13 +22,19 @@ export interface Approval {
   thread_id: string;
   node_name: string;
   title: string;
-  /** Markdown. */
+  /** Markdown, except for a guarded tool: see `metadata`. */
   description: string;
   status: ApprovalStatus;
+  /** Null when anyone with the Builder role may answer. */
+  operational_role_id: string | null;
   operational_role_name: string | null;
+  requested_by: string | null;
   requested_by_name: string | null;
+  resolved_by: string | null;
   resolved_at: string | null;
   created_at: string | null;
+  metadata: ApprovalMetadata | null;
+  run_id: string | null;
 }
 
 export interface ApprovalLists {

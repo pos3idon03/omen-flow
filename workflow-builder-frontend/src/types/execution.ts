@@ -49,8 +49,12 @@ export interface ThreadHistoryResponse {
   response: string;
 }
 
+/** How a stop ended. Only `ended` says that the run was certainly stopped. */
+export type StopOutcome = 'ended' | 'not_yet' | 'not_begun' | 'over' | 'nothing' | 'unknown' | 'failed';
+
 export interface TerminateResponse {
   terminated: boolean;
+  outcome: StopOutcome;
   thread_id: string;
   message: string;
 }

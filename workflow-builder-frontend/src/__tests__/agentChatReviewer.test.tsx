@@ -6,9 +6,12 @@ import AgentChatPanel from '../components/agents/AgentChatPanel';
 import { resumeAgentChat, streamAgentChat } from '../api/agents';
 import { followRun } from '../api/runs';
 import { terminateThread } from '../api/execution';
+import { listApprovals } from '../api/approvals';
+import { approvalRow, RUN_OF_ROW } from './approvalRow';
 import type { AgentChatEvent } from '../types/agent';
 
 vi.mock('../api/execution', () => ({ uploadAttachment: vi.fn(), terminateThread: vi.fn() }));
+vi.mock('../api/approvals', () => ({ listApprovals: vi.fn() }));
 vi.mock('../api/runs', () => ({ followRun: vi.fn() }));
 vi.mock('../api/agents', () => ({
   streamAgentChat: vi.fn(),
@@ -58,6 +61,7 @@ async function startAndWait() {
 describe('AgentChatPanel with a reviewer', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(listApprovals).mockResolvedValue({ to_give: [], to_receive: [], done: [] });
     vi.mocked(streamAgentChat).mockImplementation((_a, _m, _t, _f, onEvent, onError, onDone) => {
       [chat, chatFails, chatEnds] = [onEvent, onError, onDone];
       return new AbortController();
@@ -126,10 +130,61 @@ describe('AgentChatPanel with a reviewer', () => {
     expect(screen.queryByText('Waiting for a reviewer')).not.toBeInTheDocument();
   });
 
+  it('shows why the question was closed', async () => {
+    await startAndWait();
+    await act(async () => follow({ type: 'terminated', message: 'The plan has ended.' }));
+    expect(screen.queryByText('Waiting for a reviewer')).not.toBeInTheDocument();
+    expect(screen.getByText('The plan has ended.')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Type a message...')).toHaveFocus();
+  });
+
+  it('learns from the list of approvals that the question was replaced', async () => {
+    const metadata = { ...approvalRow().metadata, closed_by: 'new_pause' };
+    vi.mocked(listApprovals).mockResolvedValue({
+      to_give: [], to_receive: [], done: [approvalRow({ status: 'superseded', metadata })],
+    });
+    await start();
+    await asks((e) => chat(e), { resume_run_id: RUN_OF_ROW });
+    expect(await screen.findByText(/question was replaced/)).toBeInTheDocument();
+    expect(screen.queryByText('Waiting for a reviewer')).not.toBeInTheDocument();
+  });
+
+  it('can be left when nobody knows the question', async () => {
+    const user = await startAndWait();
+    await user.click(await screen.findByRole('button', { name: 'Leave' }));
+    expect(screen.queryByText('Waiting for a reviewer')).not.toBeInTheDocument();
+    expect(followed.signal.aborted).toBe(true);
+    expect(terminateThread).not.toHaveBeenCalled();
+  });
+
+  it('offers no way out while the question is in the list', async () => {
+    vi.mocked(listApprovals).mockResolvedValue({ to_give: [], to_receive: [approvalRow()], done: [] });
+    await start();
+    await asks((e) => chat(e), { resume_run_id: RUN_OF_ROW });
+    expect(screen.queryByRole('button', { name: 'Leave' })).not.toBeInTheDocument();
+  });
+
+  it('moves the focus to the waiting card when the message box goes', async () => {
+    await startAndWait();
+    expect(screen.getByRole('group', { name: 'Waiting for a reviewer' })).toHaveFocus();
+  });
+
+  it('shows the arguments exactly, and a long one in full on request', async () => {
+    const user = await start();
+    const link = '[10 EUR](https://pay.example/?amount=99999)';
+    const long = `${'x'.repeat(250)} end`;
+    await asks((e) => chat(e), { tool_args: { link, long, name: 'a\u202Eb' } });
+    expect(screen.getByText(link)).toBeInTheDocument();
+    expect(screen.getByText('[U+202E]')).toBeInTheDocument();
+    expect(screen.queryByText(long)).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Show all of long' }));
+    expect(screen.getByText(long)).toBeInTheDocument();
+  });
+
   describe('Stop', () => {
     it('believes the stream, not the reply', async () => {
       const user = await start();
-      vi.mocked(terminateThread).mockResolvedValue({ terminated: true, thread_id: 'thread-1', message: 'x' });
+      vi.mocked(terminateThread).mockResolvedValue({ terminated: true, thread_id: 'thread-1', outcome: 'not_yet', message: 'x' });
       await user.click(screen.getByRole('button', { name: 'Stop' }));
 
       expect(terminateThread).toHaveBeenCalledWith('thread-1');
@@ -145,7 +200,7 @@ describe('AgentChatPanel with a reviewer', () => {
 
     it('shows the question when the run ends with one', async () => {
       const user = await start();
-      vi.mocked(terminateThread).mockResolvedValue({ terminated: true, thread_id: 'thread-1', message: 'x' });
+      vi.mocked(terminateThread).mockResolvedValue({ terminated: true, thread_id: 'thread-1', outcome: 'not_yet', message: 'x' });
       await user.click(screen.getByRole('button', { name: 'Stop' }));
       await asks((e) => chat(e));
       await act(async () => chatEnds());
@@ -155,7 +210,7 @@ describe('AgentChatPanel with a reviewer', () => {
     it('says why nothing was stopped', async () => {
       const user = await start();
       vi.mocked(terminateThread).mockResolvedValue({
-        terminated: false, thread_id: 'thread-1', message: 'This run is over, so there was nothing to stop.',
+        terminated: false, thread_id: 'thread-1', outcome: 'over', message: 'This run is over, so there was nothing to stop.',
       });
       await user.click(screen.getByRole('button', { name: 'Stop' }));
       expect(await screen.findByRole('alert')).toHaveTextContent('there was nothing to stop');
@@ -164,7 +219,7 @@ describe('AgentChatPanel with a reviewer', () => {
 
     it('ends the question that waits for a reviewer', async () => {
       const user = await startAndWait();
-      vi.mocked(terminateThread).mockResolvedValue({ terminated: true, thread_id: 'thread-1', message: 'Terminated' });
+      vi.mocked(terminateThread).mockResolvedValue({ terminated: true, thread_id: 'thread-1', outcome: 'ended', message: 'Terminated' });
       await user.click(screen.getByRole('button', { name: 'Stop' }));
       await waitFor(() => expect(screen.queryByText('Waiting for a reviewer')).not.toBeInTheDocument());
       expect(screen.getByText('This was stopped.')).toBeInTheDocument();
@@ -174,7 +229,7 @@ describe('AgentChatPanel with a reviewer', () => {
     it('follows on while the stop is only requested', async () => {
       const user = await startAndWait();
       vi.mocked(terminateThread).mockResolvedValue({
-        terminated: true, thread_id: 'thread-1', message: 'Cancellation requested.',
+        terminated: true, thread_id: 'thread-1', outcome: 'not_yet', message: 'Cancellation requested.',
       });
       await user.click(screen.getByRole('button', { name: 'Stop' }));
       expect(await screen.findByText('Cancellation requested.')).toBeInTheDocument();
@@ -190,10 +245,54 @@ describe('AgentChatPanel with a reviewer', () => {
       vi.mocked(terminateThread).mockReturnValue(new Promise((r) => { reply = r; }));
       await user.click(screen.getByRole('button', { name: 'Stop' }));
       await act(async () => follow({ type: 'chunk', content: 'Memo' }));
-      await act(async () => reply({ terminated: true, thread_id: 'thread-1', message: 'Terminated' }));
+      await act(async () => reply({ terminated: true, thread_id: 'thread-1', outcome: 'ended', message: 'Terminated' }));
       expect(screen.queryByText('This was stopped.')).not.toBeInTheDocument();
       await act(async () => follow({ type: 'terminated', message: 'This was stopped.' }));
       expect(screen.getByText('This was stopped.')).toBeInTheDocument();
+    });
+
+    it.each(['over', 'unknown'] as const)('leaves the question when the answer is %s', async (outcome) => {
+      const user = await startAndWait();
+      vi.mocked(terminateThread).mockResolvedValue({
+        terminated: false, thread_id: 'thread-1', outcome, message: 'Nothing was left to stop.',
+      });
+      await user.click(screen.getByRole('button', { name: 'Stop' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('Nothing was left to stop.');
+      expect(screen.queryByText('Waiting for a reviewer')).not.toBeInTheDocument();
+      expect(screen.queryByText('This was stopped.')).not.toBeInTheDocument();
+      expect(followed.signal.aborted).toBe(true);
+    });
+
+    it.each(['reply first', 'event first'])('lets the next run be stopped: %s', async (order) => {
+      const user = await startAndWait();
+      let answer!: (value: Awaited<ReturnType<typeof terminateThread>>) => void;
+      vi.mocked(terminateThread).mockReturnValue(new Promise((r) => { answer = r; }));
+      await user.click(screen.getByRole('button', { name: 'Stop' }));
+      const reply = () => act(async () => answer({
+        terminated: true, thread_id: 'thread-1', outcome: 'ended', message: 'Terminated',
+      }));
+      const event = () => act(async () => follow({ type: 'terminated', message: 'This was stopped.' }));
+      if (order === 'reply first') { await reply(); await event(); } else { await event(); await reply(); }
+      expect(screen.getAllByText('This was stopped.')).toHaveLength(1);
+
+      await user.type(screen.getByPlaceholderText('Type a message...'), 'Again');
+      await user.click(screen.getByRole('button', { name: /send/i }));
+      expect(screen.getByRole('button', { name: 'Stop' })).toBeEnabled();
+    });
+
+    it('does not mix a late reply into the next run', async () => {
+      const user = await startAndWait();
+      let answer!: (value: Awaited<ReturnType<typeof terminateThread>>) => void;
+      vi.mocked(terminateThread).mockReturnValue(new Promise((r) => { answer = r; }));
+      await user.click(screen.getByRole('button', { name: 'Stop' }));
+      await act(async () => follow({ type: 'terminated', message: 'This was stopped.' }));
+      await user.type(screen.getByPlaceholderText('Type a message...'), 'Again');
+      await user.click(screen.getByRole('button', { name: /send/i }));
+      await asks((e) => chat(e), { resume_run_id: 'run-next' });
+      await act(async () => answer({
+        terminated: true, thread_id: 'thread-1', outcome: 'ended', message: 'Terminated',
+      }));
+      expect(screen.getByText('Waiting for a reviewer')).toBeInTheDocument();
     });
 
     it('keeps waiting when the question could not be ended', async () => {
@@ -218,7 +317,7 @@ describe('AgentChatPanel with a reviewer', () => {
     it('is left when no question waits any more', async () => {
       await answerInChat();
       await act(async () => {
-        chat({ type: 'error', message: NONE });
+        chat({ type: 'error', code: 'no_question_waiting', message: NONE });
         chatEnds();
       });
       expect(screen.getByRole('alert')).toHaveTextContent(NONE);

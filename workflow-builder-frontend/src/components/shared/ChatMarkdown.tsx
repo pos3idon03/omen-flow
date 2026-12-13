@@ -7,6 +7,8 @@ interface ChatMarkdownProps {
   text?: string;
   className?: string;
   variant?: 'default' | 'compact';
+  /** The text can come from anywhere: loads no image, and shows the real address of each link. */
+  untrusted?: boolean;
 }
 
 const markdownComponents = {
@@ -103,11 +105,40 @@ const markdownComponents = {
   ),
 };
 
+/** The address as the browser will use it: a look-alike host shows its real name. */
+function realAddress(href?: string): string {
+  if (!href) return '';
+  try {
+    return new URL(href, window.location.href).href;
+  } catch {
+    return href;
+  }
+}
+
+function ShownLink({ href, children }: { href?: string; children?: ReactNode }) {
+  const address = realAddress(href);
+  if (!address) return <>{children}</>;
+  return (
+    <a href={href} target="_blank" rel="noopener noreferrer" className="break-all text-spotify-green underline hover:brightness-110">
+      {children === address ? address : <>{children} ({address})</>}
+    </a>
+  );
+}
+
+const untrustedComponents = {
+  ...markdownComponents,
+  a: ShownLink,
+  img: ({ src, alt }: { src?: string; alt?: string }) => (
+    <ShownLink href={src}>Image, not loaded{alt ? `: ${alt}` : ''}</ShownLink>
+  ),
+};
+
 export default function ChatMarkdown({
   content,
   text,
   className,
   variant = 'default',
+  untrusted = false,
 }: ChatMarkdownProps) {
   const resolvedContent = content ?? text ?? '';
   const containerClass = className
@@ -115,7 +146,7 @@ export default function ChatMarkdown({
 
   return (
     <div className={containerClass}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={untrusted ? untrustedComponents : markdownComponents}>
         {resolvedContent}
       </ReactMarkdown>
     </div>

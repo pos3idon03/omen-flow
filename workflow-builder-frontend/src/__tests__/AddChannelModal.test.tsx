@@ -138,6 +138,29 @@ describe('AddChannelModal', () => {
     expect(useUIStore.getState().toasts[0].message).toBe('Team bot is connected');
   });
 
+  // The page keeps this component, so a secret would stay in it after it closes.
+  it.each([
+    ['Cancel', (user: ReturnType<typeof userEvent.setup>) => user.click(screen.getByRole('button', { name: 'Cancel' }))],
+    ['Escape', (user: ReturnType<typeof userEvent.setup>) => user.keyboard('{Escape}')],
+  ])('forgets the secrets on %s', async (_how, leave) => {
+    const user = userEvent.setup();
+    show();
+    await fillSlack(user);
+    await leave(user);
+    expect(onClose).toHaveBeenCalled();
+    expect(screen.getByLabelText('Bot token')).toHaveValue('');
+    expect(screen.getByLabelText('Signing secret')).toHaveValue('');
+  });
+
+  it('forgets the secrets after saving changes', async () => {
+    const user = userEvent.setup();
+    show(connected);
+    await user.type(screen.getByLabelText('Bot token'), 'xoxb-new');
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(screen.getByLabelText('Bot token')).toHaveValue('');
+  });
+
   describe('when the service refuses it', () => {
     const REFUSED = 'Slack rejected the bot token: invalid_auth';
 

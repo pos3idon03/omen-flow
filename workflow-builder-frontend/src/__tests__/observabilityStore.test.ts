@@ -231,6 +231,7 @@ describe('forceStopRun', () => {
   it('removes the stopped run from liveRuns on success', async () => {
     vi.mocked(observabilityApi.forceStopRun).mockResolvedValue({
       stopped: true,
+      outcome: 'ended',
       thread_id: 't-1',
       in_memory_cancelled: false,
       message: '',
@@ -247,13 +248,25 @@ describe('forceStopRun', () => {
   it('keeps the run and says why when nothing was stopped', async () => {
     useUIStore.setState({ toasts: [] });
     vi.mocked(observabilityApi.forceStopRun).mockResolvedValue({
-      stopped: false, thread_id: 't-1', in_memory_cancelled: false, message: 'Please try again.',
+      stopped: false, outcome: 'failed', thread_id: 't-1', in_memory_cancelled: false, message: 'Please try again.',
     });
 
     await useObservabilityStore.getState().forceStopRun('t-1');
 
     expect(useObservabilityStore.getState().liveRuns).toHaveLength(2);
     expect(useUIStore.getState().toasts).toMatchObject([{ message: 'Please try again.', type: 'error' }]);
+  });
+
+  it('keeps a run whose stop is only requested', async () => {
+    useUIStore.setState({ toasts: [] });
+    vi.mocked(observabilityApi.forceStopRun).mockResolvedValue({
+      stopped: true, outcome: 'not_yet', thread_id: 't-1', in_memory_cancelled: true, message: 'Cancellation requested.',
+    });
+
+    await useObservabilityStore.getState().forceStopRun('t-1');
+
+    expect(useObservabilityStore.getState().liveRuns).toHaveLength(2);
+    expect(useUIStore.getState().toasts).toMatchObject([{ message: 'Cancellation requested.', type: 'info' }]);
   });
 
   it('tells why the request failed', async () => {
@@ -267,8 +280,8 @@ describe('forceStopRun', () => {
   });
 
   it('tracks stopping thread id during the request', async () => {
-    let resolveStop!: (v: { stopped: boolean; thread_id: string; in_memory_cancelled: boolean; message: string }) => void;
-    const promise = new Promise<{ stopped: boolean; thread_id: string; in_memory_cancelled: boolean; message: string }>((r) => {
+    let resolveStop!: (v: { stopped: boolean; thread_id: string; in_memory_cancelled: boolean; message: string; outcome: 'ended' }) => void;
+    const promise = new Promise<{ stopped: boolean; thread_id: string; in_memory_cancelled: boolean; message: string; outcome: 'ended' }>((r) => {
       resolveStop = r;
     });
     vi.mocked(observabilityApi.forceStopRun).mockReturnValue(promise);
@@ -276,7 +289,7 @@ describe('forceStopRun', () => {
     const stopPromise = useObservabilityStore.getState().forceStopRun('t-1');
     expect(useObservabilityStore.getState().forceStoppingThreadIds.has('t-1')).toBe(true);
 
-    resolveStop({ stopped: true, thread_id: 't-1', in_memory_cancelled: false, message: '' });
+    resolveStop({ stopped: true, outcome: 'ended', thread_id: 't-1', in_memory_cancelled: false, message: '' });
     await stopPromise;
 
     expect(useObservabilityStore.getState().forceStoppingThreadIds.has('t-1')).toBe(false);

@@ -1,3 +1,5 @@
+import type { StopOutcome } from './execution';
+
 export interface TokenUsagePoint {
   date: string;
   prompt_tokens: number;
@@ -182,9 +184,9 @@ export interface LiveRunsResponse {
 
 export interface ForceStopResponse {
   stopped: boolean;
+  outcome: StopOutcome;
   thread_id: string;
   in_memory_cancelled: boolean;
-  /** Why nothing was stopped. */
   message: string;
 }
 

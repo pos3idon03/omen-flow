@@ -10,12 +10,7 @@ export function isForReviewer(channel: unknown): boolean {
   return channel === 'slack' || channel === 'approvals_page';
 }
 
-/** The server's answer when the question was answered, stopped or replaced in the meantime. */
-export function isNoQuestionLeft(message: string): boolean {
-  return message.startsWith('There is no question waiting');
-}
-
-/** Whether a stop is complete. "Cancellation requested" is not: the run can still end in another way. */
-export function isStopComplete(message: string): boolean {
-  return message === 'Terminated';
+/** Whether a refused answer or an error event says that no question is open any more. */
+export function isNoQuestionLeft(refused: unknown): boolean {
+  return (refused as { code?: string } | null)?.code === 'no_question_waiting';
 }

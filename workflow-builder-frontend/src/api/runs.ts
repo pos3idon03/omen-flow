@@ -1,5 +1,5 @@
 import apiClient, { getAuthHeaders, refusal } from './client';
-import type { Attachment } from '../types/execution';
+import type { Attachment, StopOutcome } from '../types/execution';
 import { isLastEvent } from '../utils/runQuestions';
 
 export type RunEvent = { type: string; [key: string]: unknown };
@@ -53,8 +53,9 @@ export async function getRunStatus(runId: string): Promise<RunStatusResponse> {
   return data;
 }
 
-/** `terminated` is false when nothing was stopped; `message` then says why. */
-export async function terminateRun(runId: string): Promise<{ terminated: boolean; message: string }> {
+export async function terminateRun(
+  runId: string,
+): Promise<{ terminated: boolean; outcome: StopOutcome; message: string }> {
   const { data } = await apiClient.post(`/runs/${runId}/terminate`);
   return data;
 }
@@ -117,13 +118,14 @@ export function subscribeRunEvents(
 /**
  * Shows a run until its last event, also when that is hours away: a reviewer may
  * answer tomorrow, and servers and proxies close a quiet connection before that.
- * `onError` is called only when the server refuses.
+ * `onError` is called only when the server refuses, `onReconnect` each time it connects again.
  */
 export function followRun(
   runId: string,
   onEvent: (event: RunEvent) => void,
   onError: (err: Error) => void,
   retryMs = 3000,
+  onReconnect?: () => void,
 ): AbortController {
   const controller = new AbortController();
   let seen: string | undefined;
@@ -131,7 +133,11 @@ export function followRun(
 
   const connect = () => {
     if (controller.signal.aborted || over) return;
-    const again = () => setTimeout(connect, retryMs);
+    const again = () => setTimeout(() => {
+      if (controller.signal.aborted || over) return;
+      connect();
+      onReconnect?.();
+    }, retryMs);
     const connection = subscribeRunEvents(
       runId,
       (event, id) => {
