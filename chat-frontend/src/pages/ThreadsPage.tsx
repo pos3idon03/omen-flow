@@ -1,6 +1,7 @@
 import { useEffect, useState, useMemo, useCallback, useRef } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Search, ArrowLeft, Bot, Loader2 } from 'lucide-react';
+import Button from '../components/shared/Button';
 import ChatView from '../components/chat/ChatView';
 import DeepAgentChat from '../components/deepAgent/DeepAgentChat';
 import ThreadsTable from '../components/threads/ThreadsTable';
@@ -14,6 +15,7 @@ import { useWorkflowStore } from '../stores/workflowStore';
 import { useAuthStore } from '../stores/authStore';
 import { listThreads, type UnifiedThreadRecord, type ThreadsFilterParams } from '../api/history';
 import { deleteDeepAgentConversation } from '../api/deepAgent';
+import { endOfDay, startOfDay } from '../utils/dateFilters';
 
 const PAGE_SIZE = 20;
 const SEARCH_DEBOUNCE_MS = 300;
@@ -60,7 +62,10 @@ export default function ThreadsPage() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [loading, setLoading] = useState(false);
   const [totalThreads, setTotalThreads] = useState(0);
+  const [failed, setFailed] = useState(false);
   const offsetRef = useRef(0);
+  /** The latest search. The answer to an older one can come after it, and is not shown. */
+  const latestRef = useRef(0);
 
   const debouncedSearch = useDebounce(search, SEARCH_DEBOUNCE_MS);
 
@@ -80,27 +85,27 @@ export default function ThreadsPage() {
       const typeValue = TYPE_LABEL_TO_VALUE[filters.types[0]];
       if (typeValue) params.conversation_type = typeValue;
     }
-    if (filters.dateFrom) params.date_from = new Date(filters.dateFrom).toISOString();
-    if (filters.dateTo) {
-      const to = new Date(filters.dateTo);
-      to.setHours(23, 59, 59, 999);
-      params.date_to = to.toISOString();
-    }
+    if (filters.dateFrom) params.date_from = startOfDay(filters.dateFrom).toISOString();
+    if (filters.dateTo) params.date_to = endOfDay(filters.dateTo).toISOString();
     return params;
   }, [debouncedSearch, filters.types, filters.dateFrom, filters.dateTo]);
 
   const fetchThreads = useCallback(async (params: ThreadsFilterParams) => {
+    latestRef.current += 1;
+    const mine = latestRef.current;
     setLoading(true);
+    setFailed(false);
     try {
       const res = await listThreads(params);
+      if (mine !== latestRef.current) return;
       setAllThreads(res.threads);
       setHasMore(res.has_more);
       setTotalThreads(res.total);
       offsetRef.current = res.threads.length;
     } catch {
-      /* non-critical */
+      if (mine === latestRef.current) setFailed(true);
     } finally {
-      setLoading(false);
+      if (mine === latestRef.current) setLoading(false);
     }
   }, []);
 
@@ -119,10 +124,12 @@ export default function ThreadsPage() {
   const loadMore = useCallback(async () => {
     if (loadingMore || !hasMore) return;
     setLoadingMore(true);
+    const mine = latestRef.current;
     try {
       const params = buildServerParams();
       params.offset = offsetRef.current;
       const res = await listThreads(params);
+      if (mine !== latestRef.current) return;
       setAllThreads((prev) => [...prev, ...res.threads]);
       setHasMore(res.has_more);
       setTotalThreads(res.total);
@@ -276,11 +283,17 @@ export default function ThreadsPage() {
           </div>
         ) : (
           <>
-            <ThreadsTable
+            {failed && (
+              <div role="alert" className="flex flex-wrap items-center gap-3 px-4 py-3 text-sm text-spotify-white">
+                <p>The threads could not be loaded.</p>
+                <Button size="sm" variant="secondary" onClick={() => fetchThreads(buildServerParams())}>Try again</Button>
+              </div>
+            )}
+            {!(failed && allThreads.length === 0) && <ThreadsTable
               threads={filteredThreads}
               onSelect={handleSelect}
               onDelete={handleDelete}
-            />
+            />}
             {hasMore && (
               <div className="flex items-center justify-center py-4 border-t border-spotify-gray/50">
                 <button

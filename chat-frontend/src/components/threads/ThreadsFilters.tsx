@@ -29,42 +29,6 @@ export function getEmptyFilters(): ThreadFilters {
   return { jobRoles: [], types: [], titles: [], dateFrom: '', dateTo: '' };
 }
 
-export function applyFilters(threads: UnifiedThreadRecord[], filters: ThreadFilters): UnifiedThreadRecord[] {
-  let result = threads;
-
-  if (filters.jobRoles.length > 0) {
-    result = result.filter((t) => {
-      const role = t.job_role_name || '—';
-      return filters.jobRoles.includes(role);
-    });
-  }
-
-  if (filters.types.length > 0) {
-    result = result.filter((t) => {
-      const label = TYPE_LABELS[t.conversation_type] || t.conversation_type;
-      return filters.types.includes(label);
-    });
-  }
-
-  if (filters.titles.length > 0) {
-    result = result.filter((t) => filters.titles.includes(t.entity_name || 'Not Defined'));
-  }
-
-  if (filters.dateFrom) {
-    const from = new Date(filters.dateFrom);
-    from.setHours(0, 0, 0, 0);
-    result = result.filter((t) => new Date(t.created_at) >= from);
-  }
-
-  if (filters.dateTo) {
-    const to = new Date(filters.dateTo);
-    to.setHours(23, 59, 59, 999);
-    result = result.filter((t) => new Date(t.created_at) <= to);
-  }
-
-  return result;
-}
-
 export default function ThreadsFilters({ threads, filters, onChange }: ThreadsFiltersProps) {
   const jobRoleOptions = useMemo(() => {
     const set = new Set<string>();
