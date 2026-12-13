@@ -14,5 +14,10 @@ export function isLost(err: unknown): boolean {
   return err instanceof TypeError || NO_REPLY.has((err as { code?: string } | null)?.code ?? '');
 }
 
+/** Whether the server has answered the request itself with an error, so that it has not taken what was sent. */
+export function isNotTaken(err: unknown): boolean {
+  return statusOf(err) >= 400 && !isLost(err);
+}
+
 export const LOST_REQUEST =
   'The connection was lost. The server may have received this and may still be at work on it, so check before you send it again.';

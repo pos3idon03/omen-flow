@@ -7,7 +7,7 @@ import { pollEvaluation } from '../api/evaluations';
 import { terminateThread } from '../api/chat';
 import { terminateRun } from '../api/runs';
 import { waitForReviewer } from '../api/waitForReviewer';
-import { isLost, isRefused, LOST_REQUEST } from '../utils/failedRequest';
+import { isLost, isNotTaken, isRefused, LOST_REQUEST } from '../utils/failedRequest';
 import { afterRefusal, isLastEvent, isQuestionOutdated, keptText, questionOf, type Question } from '../utils/runQuestions';
 import { clearActiveRun, updatePersistedRunProgress } from './activeRun';
 import { useApprovalStore } from './approvalStore';
@@ -534,7 +534,7 @@ export function turnHandlers(get: Get, set: Set, turn: Turn) {
     if (isQuestionOutdated(reason)) return true;
     if (!turn.answers || turn.answers.queued) return false;
     // Without a message nothing was answered, so nothing can have been taken.
-    return !turn.answers.messageId || !isLost(reason);
+    return !turn.answers.messageId || isNotTaken(reason);
   };
 
   const onEvent = (event: SSEEvent) => {

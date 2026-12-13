@@ -219,12 +219,23 @@ describe('a question in the chat', () => {
 
   it('stays after any other refusal', async () => {
     const user = await asked(GUARD);
-    vi.mocked(resumeRun).mockRejectedValueOnce(new Error('This conversation is busy.'));
+    vi.mocked(resumeRun).mockRejectedValueOnce(Object.assign(new Error('This conversation is busy.'), { status: 409 }));
     await user.click(screen.getByRole('button', { name: 'Approve' }));
     expect(screen.getByRole('alert')).toHaveTextContent('This conversation is busy.');
     expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled();
     expect(records).toHaveLength(1);
     expect(records[0].metadata).toMatchObject({ interrupt_id: 'i1' });
+  });
+
+  it('is answered when the agent fails at once after it: the answer does not go back into the box', async () => {
+    const user = await asked({ type: 'interrupt', ...INPUT }, AGENT_CONVERSATION);
+    await user.type(box(), 'Use 13{Enter}');
+    await send({ type: 'thread_id', thread_id: 'thread-1' });
+    await send({ type: 'error', message: 'The model is not reachable.' });
+    await act(async () => last().end());
+    expect(contents().slice(-2)).toEqual(['user: Use 13', 'system: Error: The model is not reachable.']);
+    expect(box()).toHaveValue('');
+    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
   });
 
   it('of an agent is replaced when the stream of the answer says so', async () => {
