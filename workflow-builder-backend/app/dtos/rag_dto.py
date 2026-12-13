@@ -78,10 +78,6 @@ class RAGDocumentResponse(BaseModel):
         description="File size in bytes",
         examples=[204800],
     )
-    storage_path: Optional[str] = Field(
-        None,
-        description="Internal object-storage path (not exposed to end users)",
-    )
     status: str = Field(
         "uploaded",
         description="Processing status. Allowed values: 'uploaded', 'processing', 'indexed', 'error'",

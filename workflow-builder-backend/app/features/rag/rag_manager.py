@@ -11,6 +11,8 @@ from typing import Any
 from app.dal import rag_dal, neo4j_dal, vector_dal
 from app.dal.neo4j_dal import get_database_name
 from app.dal import storage_dal
+from app.features.auth import ownership
+from app.features.auth.context import AuthContext
 from app.features.rag.document_processor import validate_rag_file
 from app.models.rag import RAGStoreConfig
 from app.features.rag.rag_event_stream import (
@@ -18,9 +20,41 @@ from app.features.rag.rag_event_stream import (
     clear_cancellation as _clear_cancellation,
     get_extraction_progress,
 )
+from app.utils.errors import ConversationNotFoundError, WorkflowBuilderError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
+
+_OF_A_RUN = ("thread_id", "run_id", "ephemeral")  # in the config of a store that a run made: no request changes them
+
+
+def _thread_of(store: dict[str, Any]) -> str | None:
+    """The conversation whose files this store holds. None for a knowledge base that everybody may use."""
+    config = store.get("config")
+    return config.get("thread_id") if isinstance(config, dict) else None
+
+
+class StoreNotFoundError(WorkflowBuilderError):
+    """It does not exist, or the caller may not know that it does."""
+
+    def __init__(self) -> None:
+        super().__init__("RAG store not found", status_code=404)
+
+
+async def require_store(store_id: str, ctx: AuthContext) -> None:
+    """``StoreNotFoundError`` unless there is such a store, and the caller may read the conversation it is from."""
+    store = await rag_dal.get_store(store_id)
+    if not store:
+        raise StoreNotFoundError()
+    thread_id = _thread_of(store)
+    if thread_id is None or ctx.can_manage_roles():
+        return
+    if not thread_id:  # made by a run without a conversation
+        raise StoreNotFoundError()
+    try:
+        await ownership.require(thread_id, ctx)
+    except ConversationNotFoundError:
+        raise StoreNotFoundError() from None
 
 
 async def create_store(
@@ -57,10 +91,14 @@ async def get_store(store_id: str) -> dict[str, Any] | None:
     return store
 
 
-async def list_stores(
-    *, include_thread_scoped: bool = True
-) -> list[dict[str, Any]]:
-    return await rag_dal.list_stores(include_thread_scoped=include_thread_scoped)
+async def list_stores(ctx: AuthContext, *, include_thread_scoped: bool) -> list[dict[str, Any]]:
+    """The knowledge bases, and on request those of the conversations that the caller may read."""
+    stores = await rag_dal.list_stores(include_thread_scoped=include_thread_scoped)
+    if ctx.can_manage_roles():
+        return stores
+    threads = {thread_id for store in stores if (thread_id := _thread_of(store))}
+    usable = {None, *(await ownership.only_usable(list(threads), ctx) if threads else ())}
+    return [store for store in stores if _thread_of(store) in usable]
 
 
 async def update_store(store_id: str, data: dict[str, Any]) -> dict[str, Any] | None:
@@ -71,7 +109,10 @@ async def update_store(store_id: str, data: dict[str, Any]) -> dict[str, Any] | 
         updates["description"] = data["description"]
     if "config" in data and data["config"] is not None:
         RAGStoreConfig(**data["config"])  # ValueError when it makes no sense
-        updates["config"] = data["config"]
+        store = await rag_dal.get_store(store_id)
+        saved = (store or {}).get("config") or {}
+        updates["config"] = {key: value for key, value in data["config"].items() if key not in _OF_A_RUN}
+        updates["config"] |= {key: saved[key] for key in _OF_A_RUN if key in saved}
     updates["updated_at"] = datetime.now(timezone.utc).isoformat()
     return await rag_dal.update_store(store_id, updates)
 

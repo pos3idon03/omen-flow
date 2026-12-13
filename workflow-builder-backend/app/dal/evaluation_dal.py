@@ -119,6 +119,7 @@ async def create_question(data: dict[str, Any]) -> dict[str, Any]:
 
 
 async def update_question(
+    rag_store_id: str,
     question_id: str,
     data: dict[str, Any],
 ) -> dict[str, Any] | None:
@@ -126,16 +127,18 @@ async def update_question(
         db_manager.table(RAG_QUESTIONS_TABLE)
         .update(data)
         .eq("id", question_id)
+        .eq("rag_store_id", rag_store_id)
         .execute()
     )
     return result.data[0] if result.data else None
 
 
-async def delete_question(question_id: str) -> bool:
+async def delete_question(rag_store_id: str, question_id: str) -> bool:
     result = (
         db_manager.table(RAG_QUESTIONS_TABLE)
         .delete()
         .eq("id", question_id)
+        .eq("rag_store_id", rag_store_id)
         .execute()
     )
     return bool(result.data)

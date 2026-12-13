@@ -1,7 +1,7 @@
 """RAG store management endpoints."""
 
 import json
-from typing import Optional
+from typing import Annotated, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFile, File
 from fastapi.responses import StreamingResponse
@@ -30,18 +30,23 @@ from app.dtos.rag_dto import (
     SyntheticGenRequest,
     SyntheticGenResponse,
 )
-from app.features.auth.dependencies import require_builder_dep
+from app.features.auth.context import AuthContext
+from app.features.auth.dependencies import get_auth_context, require_builder_dep
 from app.features.rag import rag_manager
 from app.features.rag.model_resolver import resolve_rag_embedding_model, resolve_rag_llm_model
 from app.features.rag.rag_query import hybrid_search
 from app.features.rag.rag_evaluator import evaluate_rag
+from app.routes.owned import own_store
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
+Caller = Annotated[AuthContext, Depends(get_auth_context)]
 router = APIRouter()
 
 # Knowledge bases are used by everybody's agents, so only a Builder changes them.
 _BUILDER = [Depends(require_builder_dep)]
+_OF_STORE = [Depends(own_store)]  # on every route with a ``store_id``
+_BUILDER_OF_STORE = _BUILDER + _OF_STORE
 _BAD_CONFIG = "The configuration of the knowledge base is not valid."
 
 
@@ -57,26 +62,28 @@ async def create_rag(request: CreateRAGRequest):
     except ValueError:
         raise HTTPException(status_code=422, detail=_BAD_CONFIG)
     except Exception as e:
-        logger.error("Failed to create RAG store: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error("Failed to create RAG store: %s", type(e).__name__)
+        raise HTTPException(status_code=500, detail="The knowledge base could not be created.")
 
 
 @router.get("", response_model=list[RAGListResponse])
 async def list_rags(
+    ctx: Caller,
     include_thread_scoped: bool = Query(default=False),
 ):
     """List RAG stores.
 
     By default thread-scoped stores created by document ingestion are
-    excluded.  Pass ``include_thread_scoped=true`` to include them.
+    excluded.  Pass ``include_thread_scoped=true`` to include those of the
+    caller's own conversations, or all of them for an administrator.
     """
     stores = await rag_manager.list_stores(
-        include_thread_scoped=include_thread_scoped,
+        ctx, include_thread_scoped=include_thread_scoped,
     )
     return [_to_list_response(s) for s in stores]
 
 
-@router.get("/{store_id}", response_model=RAGResponse)
+@router.get("/{store_id}", response_model=RAGResponse, dependencies=_OF_STORE)
 async def get_rag(store_id: str):
     """Return a RAG store with its documents."""
     store = await rag_manager.get_store(store_id)
@@ -85,7 +92,7 @@ async def get_rag(store_id: str):
     return _to_response(store)
 
 
-@router.put("/{store_id}", response_model=RAGResponse, dependencies=_BUILDER)
+@router.put("/{store_id}", response_model=RAGResponse, dependencies=_BUILDER_OF_STORE)
 async def update_rag(store_id: str, request: UpdateRAGRequest):
     """Update a RAG store's name, description, or configuration."""
     data = request.model_dump(exclude_none=True)
@@ -99,7 +106,7 @@ async def update_rag(store_id: str, request: UpdateRAGRequest):
     return _to_response(full or store)
 
 
-@router.delete("/{store_id}", status_code=204, dependencies=_BUILDER)
+@router.delete("/{store_id}", status_code=204, dependencies=_BUILDER_OF_STORE)
 async def delete_rag(store_id: str):
     """Delete a RAG store and its documents."""
     deleted = await rag_manager.delete_store(store_id)
@@ -107,7 +114,7 @@ async def delete_rag(store_id: str):
         raise HTTPException(status_code=404, detail="RAG store not found")
 
 
-@router.post("/{store_id}/documents", response_model=RAGDocumentResponse, dependencies=_BUILDER)
+@router.post("/{store_id}/documents", response_model=RAGDocumentResponse, dependencies=_BUILDER_OF_STORE)
 async def upload_document(store_id: str, file: UploadFile = File(...)):
     """Upload a document to a RAG store for indexing."""
     try:
@@ -122,11 +129,11 @@ async def upload_document(store_id: str, file: UploadFile = File(...)):
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        logger.error("Document upload failed: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error("Document upload failed: %s", type(e).__name__)
+        raise HTTPException(status_code=500, detail="The document could not be stored.")
 
 
-@router.delete("/{store_id}/documents/{doc_id}", status_code=204, dependencies=_BUILDER)
+@router.delete("/{store_id}/documents/{doc_id}", status_code=204, dependencies=_BUILDER_OF_STORE)
 async def delete_document(store_id: str, doc_id: str):
     """Delete a document from a RAG store."""
     deleted = await rag_manager.delete_document(store_id, doc_id)
@@ -134,7 +141,7 @@ async def delete_document(store_id: str, doc_id: str):
         raise HTTPException(status_code=404, detail="Document not found")
 
 
-@router.post("/{store_id}/extract", response_model=ExtractionStatusResponse, dependencies=_BUILDER)
+@router.post("/{store_id}/extract", response_model=ExtractionStatusResponse, dependencies=_BUILDER_OF_STORE)
 async def trigger_extraction(store_id: str):
     """Start document extraction for a RAG store."""
     try:
@@ -143,22 +150,22 @@ async def trigger_extraction(store_id: str):
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        logger.error("Extraction trigger failed: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error("Extraction trigger failed: %s", type(e).__name__)
+        raise HTTPException(status_code=500, detail="The extraction could not be started.")
 
 
-@router.post("/{store_id}/extract/cancel", response_model=ExtractionStatusResponse, dependencies=_BUILDER)
+@router.post("/{store_id}/extract/cancel", response_model=ExtractionStatusResponse, dependencies=_BUILDER_OF_STORE)
 async def cancel_extraction(store_id: str):
     """Cancel an in-progress extraction job."""
     try:
         result = await rag_manager.cancel_extraction(store_id)
         return ExtractionStatusResponse(**result)
     except Exception as e:
-        logger.error("Extraction cancel failed: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error("Extraction cancel failed: %s", type(e).__name__)
+        raise HTTPException(status_code=500, detail="The extraction could not be stopped.")
 
 
-@router.get("/{store_id}/status", response_model=RAGStatusResponse)
+@router.get("/{store_id}/status", response_model=RAGStatusResponse, dependencies=_OF_STORE)
 async def get_status(store_id: str):
     """Return the current processing status of a RAG store."""
     status = await rag_manager.get_status(store_id)
@@ -167,7 +174,7 @@ async def get_status(store_id: str):
     return status
 
 
-@router.get("/{store_id}/progress")
+@router.get("/{store_id}/progress", dependencies=_OF_STORE)
 async def stream_extraction_progress(store_id: str, request: Request):
     """SSE endpoint streaming granular extraction progress events.
 
@@ -200,7 +207,7 @@ async def stream_extraction_progress(store_id: str, request: Request):
     )
 
 
-@router.post("/{store_id}/query", response_model=RAGQueryResponse)
+@router.post("/{store_id}/query", response_model=RAGQueryResponse, dependencies=_OF_STORE)
 async def query_rag(store_id: str, request: RAGQueryRequest):
     """Query a RAG store using vector, graph, and keyword retrieval."""
     store = await rag_manager.get_store(store_id)
@@ -262,7 +269,7 @@ async def query_rag(store_id: str, request: RAGQueryRequest):
     )
 
 
-@router.get("/{store_id}/graph-sample", response_model=GraphSampleResponse)
+@router.get("/{store_id}/graph-sample", response_model=GraphSampleResponse, dependencies=_OF_STORE)
 async def get_graph_sample(store_id: str):
     """Return a sample of knowledge graph nodes and links."""
     store = await rag_manager.get_store(store_id)
@@ -276,11 +283,11 @@ async def get_graph_sample(store_id: str):
         )
         return GraphSampleResponse(**sample)
     except Exception as e:
-        logger.error("Failed to get graph sample: %s", e)
+        logger.error("Failed to get graph sample: %s", type(e).__name__)
         return GraphSampleResponse(nodes=[], links=[])
 
 
-@router.post("/{store_id}/evaluate", response_model=EvaluationResponse, dependencies=_BUILDER)
+@router.post("/{store_id}/evaluate", response_model=EvaluationResponse, dependencies=_BUILDER_OF_STORE)
 async def evaluate(store_id: str, request: EvaluationRequest):
     """Run evaluation against ground-truth questions."""
     store = await rag_manager.get_store(store_id)
@@ -357,8 +364,8 @@ async def evaluate(store_id: str, request: EvaluationRequest):
             regression_alerts=regression_alerts,
         )
     except Exception as e:
-        logger.error("Evaluation failed: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error("Evaluation failed: %s", type(e).__name__)
+        raise HTTPException(status_code=500, detail="The evaluation could not be finished.")
 
 
 # ---------------------------------------------------------------------------
@@ -368,6 +375,7 @@ async def evaluate(store_id: str, request: EvaluationRequest):
 @router.get(
     "/{store_id}/evaluate/history",
     response_model=list[EvaluationRunListItem],
+    dependencies=_OF_STORE,
 )
 async def list_evaluation_history(
     store_id: str,
@@ -394,7 +402,7 @@ async def list_evaluation_history(
     ]
 
 
-@router.get("/{store_id}/evaluate/latest", response_model=LatestEvaluationResponse | None)
+@router.get("/{store_id}/evaluate/latest", response_model=LatestEvaluationResponse | None, dependencies=_OF_STORE)
 async def get_latest_evaluation(store_id: str):
     """Return the most recent evaluation run for a store."""
     store = await rag_manager.get_store(store_id)
@@ -406,7 +414,7 @@ async def get_latest_evaluation(store_id: str):
     return _to_eval_response(row)
 
 
-@router.get("/{store_id}/evaluate/{run_id}", response_model=LatestEvaluationResponse)
+@router.get("/{store_id}/evaluate/{run_id}", response_model=LatestEvaluationResponse, dependencies=_OF_STORE)
 async def get_evaluation_run(store_id: str, run_id: str):
     """Return a specific evaluation run by ID."""
     row = await evaluation_dal.get_evaluation_run(run_id)
@@ -415,7 +423,7 @@ async def get_evaluation_run(store_id: str, run_id: str):
     return _to_eval_response(row)
 
 
-@router.post("/{store_id}/evaluate/{run_id}/baseline", response_model=BaselineResponse, dependencies=_BUILDER)
+@router.post("/{store_id}/evaluate/{run_id}/baseline", response_model=BaselineResponse, dependencies=_BUILDER_OF_STORE)
 async def set_evaluation_baseline(store_id: str, run_id: str):
     """Mark an evaluation run as the regression baseline."""
     row = await evaluation_dal.get_evaluation_run(run_id)
@@ -427,7 +435,7 @@ async def set_evaluation_baseline(store_id: str, run_id: str):
     return BaselineResponse(status="ok")
 
 
-@router.delete("/{store_id}/evaluate/{run_id}", status_code=204, dependencies=_BUILDER)
+@router.delete("/{store_id}/evaluate/{run_id}", status_code=204, dependencies=_BUILDER_OF_STORE)
 async def delete_evaluation_run(store_id: str, run_id: str):
     """Delete an evaluation run."""
     row = await evaluation_dal.get_evaluation_run(run_id)
@@ -443,6 +451,7 @@ async def delete_evaluation_run(store_id: str, run_id: str):
 @router.get(
     "/{store_id}/ground-truth",
     response_model=list[GroundTruthQuestionResponse],
+    dependencies=_OF_STORE,
 )
 async def list_ground_truth(
     store_id: str,
@@ -460,7 +469,7 @@ async def list_ground_truth(
     "/{store_id}/ground-truth",
     response_model=GroundTruthQuestionResponse,
     status_code=201,
-    dependencies=_BUILDER,
+    dependencies=_BUILDER_OF_STORE,
 )
 async def add_ground_truth(store_id: str, request: CreateGroundTruthRequest):
     """Add a ground-truth question and expected answer."""
@@ -480,7 +489,7 @@ async def add_ground_truth(store_id: str, request: CreateGroundTruthRequest):
 @router.patch(
     "/{store_id}/ground-truth/{question_id}",
     response_model=GroundTruthQuestionResponse,
-    dependencies=_BUILDER,
+    dependencies=_BUILDER_OF_STORE,
 )
 async def update_ground_truth(
     store_id: str,
@@ -491,16 +500,16 @@ async def update_ground_truth(
     data = request.model_dump(exclude_none=True)
     if not data:
         raise HTTPException(status_code=400, detail="No fields to update")
-    row = await evaluation_dal.update_question(question_id, data)
+    row = await evaluation_dal.update_question(store_id, question_id, data)
     if not row:
         raise HTTPException(status_code=404, detail="Question not found")
     return _to_gt_response(row)
 
 
-@router.delete("/{store_id}/ground-truth/{question_id}", status_code=204, dependencies=_BUILDER)
+@router.delete("/{store_id}/ground-truth/{question_id}", status_code=204, dependencies=_BUILDER_OF_STORE)
 async def delete_ground_truth(store_id: str, question_id: str):
     """Delete a ground-truth question."""
-    deleted = await evaluation_dal.delete_question(question_id)
+    deleted = await evaluation_dal.delete_question(store_id, question_id)
     if not deleted:
         raise HTTPException(status_code=404, detail="Question not found")
 
@@ -512,7 +521,7 @@ async def delete_ground_truth(store_id: str, question_id: str):
 @router.post(
     "/{store_id}/ground-truth/generate",
     response_model=SyntheticGenResponse,
-    dependencies=_BUILDER,
+    dependencies=_BUILDER_OF_STORE,
 )
 async def generate_synthetic_ground_truth(
     store_id: str,
@@ -542,8 +551,8 @@ async def generate_synthetic_ground_truth(
         )
         return SyntheticGenResponse(**result)
     except Exception as e:
-        logger.error("Synthetic generation failed: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error("Synthetic generation failed: %s", type(e).__name__)
+        raise HTTPException(status_code=500, detail="The questions could not be generated.")
 
 
 # ---------------------------------------------------------------------------
@@ -620,7 +629,6 @@ def _to_doc_response(row: dict) -> RAGDocumentResponse:
         filename=row.get("filename", ""),
         file_type=row.get("file_type"),
         file_size=row.get("file_size"),
-        storage_path=row.get("storage_path"),
         status=row.get("status", "uploaded"),
         chunk_count=row.get("chunk_count", 0),
         created_at=str(row["created_at"]) if row.get("created_at") else None,

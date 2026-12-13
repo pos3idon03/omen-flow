@@ -75,7 +75,7 @@ async def test_other_kinds_are_refused(upload, stores, fake_db, kind):
 
 
 async def test_a_store_that_is_gone_gets_no_file(upload, stores):
-    assert (await upload(store="00000000-0000-0000-0000-0000000000ff")).status_code == 400 and stores == {}
+    assert (await upload(store="00000000-0000-0000-0000-0000000000ff")).status_code == 404 and stores == {}
 
 
 async def test_a_document_is_deleted_only_through_its_own_store(upload, client, stores, fake_db):
