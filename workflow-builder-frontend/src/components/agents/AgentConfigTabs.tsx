@@ -53,6 +53,8 @@ interface AgentConfigTabsProps {
   saving: boolean;
   /** Why the last save was refused. */
   saveError?: string;
+  /** Opens the Prompt tab each time it grows. */
+  promptFilled?: number;
 }
 
 type TabKey = 'general' | 'llm' | 'prompt' | 'skills' | 'knowledge' | 'guardrails' | 'templates' | 'config';
@@ -145,6 +147,7 @@ export default function AgentConfigTabs({
   onSave,
   saving,
   saveError,
+  promptFilled,
 }: AgentConfigTabsProps) {
   const canBuild = useCanBuild();
   const tools = useToolStore((s) => s.tools);
@@ -175,6 +178,10 @@ export default function AgentConfigTabs({
     fetchTemplates();
     fetchRAGStores();
   }, [fetchTools, fetchPrompts, fetchTemplates, fetchRAGStores]);
+
+  useEffect(() => {
+    if (promptFilled) setTab('prompt');
+  }, [promptFilled]);
 
   const currentMode = (config.execution_mode || 'solo') as ExecutionMode;
 

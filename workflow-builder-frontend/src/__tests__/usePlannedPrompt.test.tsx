@@ -1,0 +1,165 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
+import AgentPlannerPage from '../pages/AgentPlannerPage';
+import * as api from '../api/agents';
+import apiClient from '../api/client';
+import { usePromptStore } from '../stores/promptStore';
+import { useToolStore } from '../stores/toolStore';
+import { useUIStore } from '../stores/uiStore';
+import type { AgentPlannerStreamEvent } from '../types/agent';
+import { AGENT_DEFAULT_PROMPT } from '../utils/nodeDefaults';
+import { asRole } from './asRole';
+import { ANSWER, STRUCTURE } from './plannedPrompt';
+
+vi.mock('../api/agents');
+
+const CHOOSE = 'Select which of the proposed MCP tools to include.';
+const USE = { name: 'Use this prompt' };
+const tool = (id: string, name: string) => ({ id, name, source_tool: '', description: '' });
+
+let send: (event: AgentPlannerStreamEvent) => void;
+const updatePrompt = vi.fn();
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  Element.prototype.scrollIntoView = vi.fn();
+  asRole('Builder');
+  vi.spyOn(apiClient, 'get').mockRejectedValue(new Error('offline'));
+  useUIStore.setState({ toasts: [] });
+  useToolStore.setState({ tools: [tool('w', 'Word'), tool('x', 'Excel'), tool('m', 'Maps')] as never, fetchTools: vi.fn() });
+  usePromptStore.setState({
+    prompts: [{ id: 'p', name: 'From the library', role: 'L', task: 'L', constraints: 'L', structure: 'L' }] as never,
+    fetchPrompts: vi.fn(), updatePrompt,
+  });
+  vi.mocked(api.createAgent).mockResolvedValue({ id: 'a' } as never);
+  vi.mocked(api.createPlannerConversation).mockResolvedValue({ id: 'new' } as never);
+  vi.mocked(api.savePlannerMessage).mockResolvedValue({} as never);
+  vi.mocked(api.listPlannerConversations).mockResolvedValue({
+    conversations: [{ id: 'old', title: 'Older chat', updated_at: '2026-01-01' }],
+  } as never);
+  vi.mocked(api.getPlannerConversation).mockImplementation(async (id) => ({
+    id, messages: id === 'old' ? [
+      { role: 'user', content: ANSWER }, { role: 'assistant', content: CHOOSE }, { role: 'assistant', content: ANSWER },
+    ] : [],
+  }) as never);
+  vi.mocked(api.streamAgentPlanner).mockImplementation((_request, onEvent) => {
+    send = onEvent;
+    return new AbortController();
+  });
+  render(<MemoryRouter><AgentPlannerPage /></MemoryRouter>);
+});
+
+const tab = (name: string) => userEvent.click(screen.getByRole('button', { name }));
+const field = (name: string) => screen.getByLabelText(name);
+const said = () => useUIStore.getState().toasts.map((t) => t.message).join(' | ');
+const openOlder = async () => userEvent.click(await screen.findByText('Older chat'));
+const use = async () => userEvent.click(await screen.findByRole('button', USE));
+
+async function saved() {
+  await tab('General');
+  await userEvent.type(field('Name'), 'Planner');
+  await userEvent.click(screen.getByRole('button', { name: /Save Changes/ }));
+  await waitFor(() => expect(api.createAgent).toHaveBeenCalled());
+  return vi.mocked(api.createAgent).mock.calls[0][0].config as Record<string, never>;
+}
+
+describe('"Use this prompt"', () => {
+  it('fills the fields of an older conversation, opens the Prompt tab and saves nothing', async () => {
+    await openOlder();
+    await use();
+    expect(field('Role')).toHaveValue('#### Identity\nYou are a business planner.\n\n#### Persona\nCareful, direct');
+    expect((field('Execution Protocol (SOP)') as HTMLTextAreaElement).value).toMatch(/^\*\*Step 1:\*\*[^]*with Word\.$/);
+    expect(field('Constraints')).toHaveValue('#### Negative Constraints\n- Never invent a number.');
+    expect(field('Output Structure')).toHaveValue(STRUCTURE);
+    expect(said()).toMatch(/not saved yet.*Tools added: Word\..*Not found: Crystal Ball/);
+    expect(api.createAgent).not.toHaveBeenCalled();
+
+    // Also when another tab was opened since. Nothing would be lost, so nothing is asked.
+    await tab('General');
+    await use();
+    expect(field('Role')).toBeInTheDocument();
+    const config = await saved();
+    expect(config).toMatchObject({ skills: ['w'], prompt: { examples: '' } });
+  });
+
+  it('stands only at the finished prompt', async () => {
+    await openOlder();
+    expect(await screen.findByText(CHOOSE)).toBeInTheDocument();
+    expect(screen.getAllByRole('button', USE)).toHaveLength(1);
+  });
+
+  it.each([
+    ['those that were ticked', ['Maps'], ['x', 'm']], ['none when none was ticked', [], ['x']],
+  ])('adds to the chosen tools %s, not those of the text', async (_what, ticked, skills) => {
+    await tab('Skills');
+    await userEvent.click(screen.getByRole('button', { name: /Custom/ }));
+    await userEvent.click(screen.getByRole('checkbox', { name: /Excel/ }));
+    await userEvent.type(screen.getByPlaceholderText(/Describe the agent/), 'A planner{Enter}');
+    await act(async () => {
+      send({ type: 'awaiting_tool_selection', message: CHOOSE, planner_analysis: {}, recommended_tools: ['Word', 'Maps'].map((name) => ({ name, reason: '' })) });
+    });
+    await userEvent.click(screen.getByRole('button', { name: 'Clear all' }));
+    // The last one is that of the chat; the Skills tab has one as well.
+    for (const name of ticked) await userEvent.click(screen.getAllByRole('checkbox', { name }).at(-1)!);
+    await userEvent.click(screen.getByRole('button', { name: 'Generate prompt' }));
+    await act(async () => {
+      send({ type: 'result', content: ANSWER, recommended_tools: ticked.map((name) => ({ name, reason: '' })) });
+    });
+    await use();
+    expect(said()).not.toMatch(/Not found/);
+    expect((await saved()).skills).toEqual(skills);
+  });
+
+  it('asks before it replaces what the person wrote, and changes nothing on Cancel', async () => {
+    await tab('Prompt');
+    await userEvent.type(field('Constraints'), ' Mine.');
+    await openOlder();
+    await use();
+    expect(screen.getByRole('dialog', { name: 'Replace the prompt?' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', USE)).toHaveFocus();
+    expect(field('Constraints')).toHaveValue(`${AGENT_DEFAULT_PROMPT.constraints} Mine.`);
+    expect(field('Role')).toHaveValue('');
+    expect(said()).toBe('');
+
+    await use();
+    await userEvent.click(screen.getByRole('button', { name: 'Replace' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(field('Constraints')).toHaveValue('#### Negative Constraints\n- Never invent a number.');
+  });
+
+  it('leaves the prompt of the library as it is', async () => {
+    await tab('Prompt');
+    await userEvent.selectOptions(screen.getByRole('combobox'), 'p');
+    await openOlder();
+    await use();
+    await userEvent.click(screen.getByRole('button', { name: 'Replace' }));
+    expect(screen.getByRole('combobox')).toHaveValue('');
+    expect(said()).toMatch(/library/);
+    expect((await saved()).prompt_id).toBeUndefined();
+    expect(updatePrompt).not.toHaveBeenCalled();
+  });
+
+  it('leaves a field whose section is missing, and does not ask about it', async () => {
+    vi.mocked(api.getPlannerConversation).mockResolvedValue({
+      id: 'old', messages: [{ role: 'assistant', content: '### Section 1: Role\nA\n### Section 2: SOP\nB' }],
+    } as never);
+    await tab('Prompt');
+    await userEvent.type(field('Constraints'), ' Mine.');
+    await openOlder();
+    await use();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(field('Role')).toHaveValue('A');
+    expect(field('Constraints')).toHaveValue(`${AGENT_DEFAULT_PROMPT.constraints} Mine.`);
+  });
+});
+
+it('an error of the planner is shown in the words of the server', async () => {
+  await userEvent.type(screen.getByPlaceholderText(/Describe the agent/), 'A planner{Enter}');
+  const why = 'The key of gemini is not valid. Check it in LLM Vendors.';
+  await act(async () => send({ type: 'error', content: why }));
+  expect(screen.getByRole('alert')).toHaveTextContent(why);
+});
