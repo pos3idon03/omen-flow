@@ -14,7 +14,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from app.features.approvals.approval_formatter import SHORTENED, clip_for_review
 from app.features.observability import activity_manager
-from app.features.workflow.agent_text import WRITTEN, said_by_agent
+from app.features.workflow.agent_text import ANSWER, WRITTEN, said_by_agent
 from app.features.workflow.llm_provider import init_chat_llm_from_db
 from app.graph.state import WorkflowState
 from app.utils.llm_content import extract_text_content
@@ -263,7 +263,7 @@ async def create_human_node(config: dict[str, Any]) -> Callable:
         # The answer is the user's text: never written to the logs.
         logger.info("Human node '%s' received input", node_name)
 
-        msg_kwargs: dict[str, Any] = {}
+        msg_kwargs: dict[str, Any] = {ANSWER: True}
         if isinstance(human_input, dict) and WRITTEN in human_input:
             msg_kwargs[WRITTEN] = str(human_input[WRITTEN])
         if clarification:

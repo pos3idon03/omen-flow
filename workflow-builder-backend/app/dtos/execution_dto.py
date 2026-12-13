@@ -124,11 +124,11 @@ class ThreadHistoryResponse(BaseModel):
     thread_id: str = Field(..., description="Thread identifier", examples=["thr_abc123"])
     messages: list[dict[str, Any]] = Field(
         ...,
-        description="Ordered messages. Each dict has 'role' (user|assistant|system) and 'content'",
+        description="What the person wrote and the replies to it, in order. Each has 'role' (user|assistant) and 'content'",
     )
     response: str = Field(
         ...,
-        description="Most recent assistant response for convenience",
+        description="The last reply. Empty when there is none yet",
     )
 
 

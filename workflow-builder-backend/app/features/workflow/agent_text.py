@@ -31,6 +31,7 @@ _LIMIT = "limit"  # on the note of a node that may not work any more
 _RETRIEVED = "retrieved"  # on the message with retrieved content: the lengths of the lines before and after it
 WRITTEN = "written"  # on a message that holds more than what the person wrote (files, a channel's line around it): that alone
 REQUEST = "request"  # on the message that begins a request
+ANSWER = "answer"  # on what a person has answered to a question of the workflow
 _HEAD, _HEAD_END, _TAIL = "[Knowledge Graph Context from '", "']\n\n", "\n\n[Original Query: "
 _FOUND = "Retrieved context from knowledge graph '"  # how the note after it begins
 _EVALUATORS = frozenset({"_evaluator", "_seq_evaluator"})  # the "agent" of theirs
@@ -145,3 +146,23 @@ def since_request(messages: list[Any]) -> list[Any]:
         if isinstance(messages[index], HumanMessage) and messages[index].additional_kwargs.get(REQUEST):
             return messages[index:]
     return messages
+
+
+def conversation(messages: list[Any]) -> list[dict[str, str]]:
+    """What the person wrote, and what they got for it: the last thing that was said before they wrote again.
+
+    The app writes to its agents as a user too, so a person's message is known by its mark.
+    In older conversations, which have no mark, every message of a user counts.
+    """
+    marked = any(isinstance(m, HumanMessage) and m.additional_kwargs.get(REQUEST) for m in messages)
+    turns: list[dict[str, str]] = []
+    for index, message in enumerate(messages):
+        if text := said_by_agent(message):
+            if turns and turns[-1]["role"] == "assistant":
+                turns.pop()
+            turns.append({"role": "assistant", "content": text})
+        elif isinstance(message, HumanMessage) and retrieved_text(messages, index) is None:
+            marks = message.additional_kwargs
+            if not marked or marks.get(REQUEST) or marks.get(ANSWER):
+                turns.append({"role": "user", "content": last_request([message])})
+    return turns

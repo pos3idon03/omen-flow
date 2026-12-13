@@ -21,7 +21,8 @@ from app.dtos.execution_dto import (
     TerminateResponse,
 )
 from app.features.workflow import workflow_executor
-from app.features.workflow.pause_gate import AppAnswer
+from app.features.workflow.agent_text import conversation, last_agent_text
+from app.features.workflow.pause_gate import AppAnswer, state_of
 from app.features.workflow.run_event_stream import set_run_owner
 from app.features.workflow.workflow_compiler import compile_workflow
 from app.routes.owned import may_follow, own_run, own_thread, sse_of_run
@@ -187,10 +188,11 @@ async def terminate_thread(thread_id: str):
 )
 async def get_thread_history(thread_id: str):
     """Return conversation history for a thread."""
+    messages = (await state_of(thread_id)).get("messages") or []
     return ThreadHistoryResponse(
         thread_id=thread_id,
-        messages=[],
-        response="Thread history requires a compiled workflow with checkpointing enabled.",
+        messages=conversation(messages),
+        response=last_agent_text(messages, with_questions=True),
     )
 
 
