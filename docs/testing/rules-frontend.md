@@ -93,6 +93,10 @@ Run the tests of an app with `npm test` in its folder.
 | HTML and scripts in the text of a model, a tool or a person do nothing | `textFromOutside`, `typedText`, `ActionArguments` | `textFromOutside`, `ChatMarkdown` |
 | An image in the text of a model is loaded only when it is in the text itself (`data:`) or in the storage of the app; that address comes from the own server. Any other is a link that shows its whole address, and nothing is asked before a click | `textFromOutside` | `textFromOutside` |
 | The page itself loads pictures only from its own address, is in no frame of another page, and looks up no names of links ahead (`nginx.conf`) | `pagePolicy` | `pagePolicy` |
+| A finished prompt of the planner is divided only at its numbered headings, also when its document has headings of its own; any other answer offers no "Use this prompt" | - | `parsePlannedPrompt`, `usePlannedPrompt` |
+| "Use this prompt" fills the prompt and adds the ticked tools, names those it did not find, asks before it replaces what the person wrote, drops the link to the library, and saves nothing | - | `usePlannedPrompt` |
+| An error of the planner is shown in the words of the server | - | `usePlannedPrompt` |
+| A message or conversation that cannot be exported says why | `MessageExport` (messages) | `MessageExport`, `ConversationExport` |
 | Nothing but spaces is not sent; a very long text is sent complete | `typedText` | `typedText` |
 | A file that is not there for this person, or not their upload, is told in a sentence; nothing is opened or goes on waiting | `components/shared/__tests__/MessageAttachments`, `components/shared/__tests__/MarkdownContent`, `refusals` | `refusals` |
 | A file that was taken away is never sent, also when it was still on its way | `components/chat/__tests__/ChatInputDeferredUpload` | `ExecuteModalDeferredUpload` |
@@ -195,3 +199,4 @@ Each has a test that fails without its repair.
 | `496f2da` | A file of a message that cannot be opened is told | chat `components/shared/__tests__/MessageAttachments`, `components/shared/__tests__/MarkdownContent` |
 | `0560558` | Two-factor authentication is turned on only with the password | both `twoFactorPassword` |
 | `d612106` | The reason why a tool was not run is shown in full | builder `guardedToolNotRun` |
+| `acbf196` | An export that failed says why | both `MessageExport`; builder `ConversationExport` |
