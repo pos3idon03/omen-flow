@@ -45,6 +45,8 @@ async def upload_attachment(
             file_bytes, filename, content_type, folder=whose.folder_of_person(ctx.user_id),
         )
         return UploadResponse(attachment=attachment)
+    except WorkflowBuilderError as e:
+        raise Refusal(e)
     except Exception as e:
         logger.error("Attachment upload failed: %s", type(e).__name__)
         raise HTTPException(status_code=500, detail="The file could not be stored.")
@@ -77,6 +79,8 @@ async def refresh_signed_url(
 
     try:
         fresh_url = await storage_dal.get_signed_url(path)
+    except WorkflowBuilderError as e:
+        raise Refusal(e)
     except Exception as e:
         logger.error("Failed to refresh a signed URL: %s", type(e).__name__)
         raise HTTPException(status_code=502, detail="Failed to generate a new signed URL.")

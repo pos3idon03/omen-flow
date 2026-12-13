@@ -14,6 +14,7 @@ from app.utils.config import (
     get_download_file_wait_base_seconds,
     get_download_file_wait_retries,
 )
+from app.utils.errors import NoFileStorageError
 from app.utils.logger import get_logger
 from app.utils.safe_filename import sanitize_for_mcp
 
@@ -112,9 +113,12 @@ async def _upload_and_get_link(filename: str, category: str) -> str:
     content_type = _resolve_mime(safe_name)
     folder = f"agent-outputs/{category}"
 
-    result = await storage_dal.upload_file(
-        file_bytes, safe_name, content_type, folder=folder,
-    )
+    try:
+        result = await storage_dal.upload_file(
+            file_bytes, safe_name, content_type, folder=folder,
+        )
+    except NoFileStorageError as exc:
+        return exc.for_agent
     signed_url = result.get("signed_url", "")
     if not signed_url:
         raise RuntimeError(f"Supabase returned no signed URL for '{safe_name}'")

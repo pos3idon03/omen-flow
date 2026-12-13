@@ -15,12 +15,15 @@ import os
 import re
 import unicodedata
 import uuid
+from collections.abc import Callable
 from typing import Any
 from urllib.parse import quote, unquote, urlparse
 
 import httpx
+from storage3.exceptions import StorageApiError
 
 from app.dal.database import db_manager
+from app.utils.errors import NoFileStorageError
 from app.utils.logger import get_logger
 from app.utils.run_thread import path_part, thread_of_files
 from app.utils.safe_filename import sanitize_for_mcp
@@ -48,6 +51,20 @@ def _get_storage_semaphore() -> asyncio.Semaphore:
     if _storage_semaphore is None:
         _storage_semaphore = asyncio.Semaphore(_MAX_CONCURRENT_STORAGE_OPS)
     return _storage_semaphore
+
+
+async def _in_turn[T](call: Callable[..., T], *args: Any) -> T:
+    """One call of the SDK behind the semaphore. Raises ``NoFileStorageError`` when no storage answers it.
+
+    A storage says in JSON, or without a body, that it does not have a file. A web page comes from a gateway without one.
+    """
+    async with _get_storage_semaphore():
+        try:
+            return await asyncio.to_thread(call, *args)
+        except StorageApiError as exc:
+            if str(exc.status) == "404" and "<html" in exc.message.lower():
+                raise NoFileStorageError() from None
+            raise
 
 
 def _sync_upload(
@@ -129,13 +146,9 @@ async def _create_signed_url_with_retry(
     Falls back to a direct REST API call if the SDK consistently produces
     invalid signatures (avoids returning broken links to the user).
     """
-    sem = _get_storage_semaphore()
     last_url = ""
     for attempt in range(1, _SIGN_RETRIES + 1):
-        async with sem:
-            signed_url = await asyncio.to_thread(
-                _sync_create_signed_url, storage_path, expiry,
-            )
+        signed_url = await _in_turn(_sync_create_signed_url, storage_path, expiry)
         if not signed_url:
             logger.warning(
                 "create_signed_url returned empty (attempt %d/%d)", attempt, _SIGN_RETRIES,
@@ -248,15 +261,13 @@ async def _upload_with_retry(
     A 409 Duplicate on retry is treated as success because it means the
     previous attempt actually stored the file before the connection dropped.
     """
-    sem = _get_storage_semaphore()
     last_exc: Exception | None = None
     for attempt in range(1, _UPLOAD_MAX_RETRIES + 1):
         try:
-            async with sem:
-                await asyncio.to_thread(
-                    _sync_upload, storage_path, file_bytes, content_type, original_name,
-                )
+            await _in_turn(_sync_upload, storage_path, file_bytes, content_type, original_name)
             return
+        except NoFileStorageError:
+            raise
         except Exception as exc:
             if attempt > 1 and _is_duplicate_error(exc):
                 logger.info("Upload retry got 409 Duplicate — file already stored, treating as success")
@@ -327,10 +338,7 @@ async def list_files(folder: str) -> list[dict[str, Any]]:
     Empty list if the folder does not exist or has no files.
     """
     try:
-        async with _get_storage_semaphore():
-            result = await asyncio.to_thread(
-                lambda: db_manager.client.storage.from_(BUCKET_NAME).list(folder),
-            )
+        result = await _in_turn(lambda: db_manager.client.storage.from_(BUCKET_NAME).list(folder))
         return result if isinstance(result, list) else []
     except Exception as exc:
         logger.debug("list_files failed: %s", type(exc).__name__)
@@ -339,16 +347,10 @@ async def list_files(folder: str) -> list[dict[str, Any]]:
 
 async def download_file(path: str) -> bytes:
     """Download raw file bytes from Supabase Storage."""
-    async with _get_storage_semaphore():
-        return await asyncio.to_thread(
-            lambda: db_manager.client.storage.from_(BUCKET_NAME).download(path),
-        )
+    return await _in_turn(lambda: db_manager.client.storage.from_(BUCKET_NAME).download(path))
 
 
 async def delete_file(path: str) -> None:
     """Remove a file from Supabase Storage."""
-    async with _get_storage_semaphore():
-        await asyncio.to_thread(
-            lambda: db_manager.client.storage.from_(BUCKET_NAME).remove([path]),
-        )
+    await _in_turn(lambda: db_manager.client.storage.from_(BUCKET_NAME).remove([path]))
     logger.info("Deleted a file of %s", BUCKET_NAME)
