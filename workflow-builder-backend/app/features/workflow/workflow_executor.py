@@ -5,8 +5,9 @@ import hashlib
 import json
 import uuid
 from contextlib import aclosing, asynccontextmanager
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any, AsyncIterator, Coroutine
+from typing import Any, AsyncIterator, Awaitable, Callable, Coroutine
 
 from langchain_core.messages import AIMessage
 from langgraph.errors import GraphRecursionError, UnknownInterruptError
@@ -263,6 +264,105 @@ def new_graph_run_id() -> str:
     return f"run_{uuid.uuid4().hex[:12]}"
 
 
+@dataclass
+class _Run:
+    """One run of a workflow on its thread: what it works with, and what it begins with."""
+
+    compiled: Any
+    manifest: dict[str, Any]
+    config: dict[str, Any]
+    thread_id: str
+    workflow_id: str
+    message: str  # from a person, or what the event of a trigger says
+    attachments: list[dict[str, Any]] | None
+    requester_user_id: str | None
+    run_id: str | None = None  # of its job
+    source: str = "workflow"  # of its end in the activity log
+    started_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    query: Any = None
+    note: str = ""  # what the sender must know before the response
+
+    @property
+    def name(self) -> str:
+        return self.manifest.get("name", "")
+
+    @property
+    def tool_map(self) -> dict[str, str]:
+        return _extract_tool_map_from_manifest(self.manifest)
+
+    async def record(self, event_type: str, **more: Any) -> None:
+        """Add to the activity log. All records of one run share their ``started_at``."""
+        await activity_manager.log_event(**{
+            "workflow_id": self.workflow_id,
+            "workflow_name": self.name,
+            "thread_id": self.thread_id,
+            "source": self.source,
+            "event_type": event_type,
+            "started_at": self.started_at,
+            **more,
+        })
+
+    async def record_end(self, event_type: str, **more: Any) -> None:
+        await self.record(event_type, finished_at=datetime.now(UTC), **more)
+
+
+async def _load(
+    workflow_id: str,
+    thread_id: str,
+    message: str,
+    attachments: list[dict[str, Any]] | None,
+    requester_user_id: str | None,
+    **more: Any,
+) -> _Run:
+    compiled, manifest = await _get_or_compile(workflow_id)
+    config = _build_run_config(thread_id, manifest, workflow_id)
+    return _Run(compiled, manifest, config, thread_id, workflow_id, message, attachments, requester_user_id, **more)
+
+
+async def _context_of(run: _Run) -> dict[str, Any]:
+    """What a new request gets besides its message."""
+    return {
+        "soul_context": await retrieve_soul_context(run.manifest),
+        "memory_context": await _retrieve_memories_safe(
+            run.workflow_id, run.message, tool_ids=list(run.tool_map),
+        ),
+    }
+
+
+async def _take_message(run: _Run, app: pause_gate.AppAnswer) -> None:
+    """Begin with a message: the answer that the thread waits for, as far as ``app`` allows, or a new request."""
+    answer = await pause_gate.app_answer(
+        run.compiled, run.config, _build_resume_value(run.message, run.attachments), app, run.requester_user_id,
+    )
+    if answer is not None:
+        logger.info("Auto-resuming interrupted thread %s", run.thread_id)
+        await run_origin.hand_over_to_app(run.thread_id)
+        run.query, run.note = answer.query, answer.note
+    else:
+        await run_origin.begin_app_request(run.thread_id)
+        run.query = _build_initial_query(
+            run.message,
+            run.manifest,
+            run.attachments,
+            thread_id=run.thread_id,
+            workflow_id=run.workflow_id,
+            workflow_name=run.name,
+            requester_user_id=run.requester_user_id,
+            **await _context_of(run),
+        )
+        run.note = thread_lock.current(run.thread_id).note
+    await run.record("workflow_started" if answer is None else "workflow_resumed", source="chat")
+
+
+async def _take_answer(run: _Run, app: pause_gate.AppAnswer) -> None:
+    """Begin with the answer to the question of the thread. ``NoQuestionError`` when there is none."""
+    answer = await pause_gate.app_resume(
+        run.compiled, run.config, _build_resume_value(run.message, run.attachments), app, run.requester_user_id,
+    )
+    await run_origin.hand_over_to_app(run.thread_id)
+    run.query, run.note = answer.query, answer.note
+
+
 @asynccontextmanager
 async def _hold(thread_id: str, run_id: str | None = None) -> AsyncIterator[thread_lock.Hold]:
     """The thread for one run. A question of a run that is cut off gets its approval first.
@@ -366,104 +466,36 @@ async def _execute_workflow(
     from app.features.workflow.run_event_stream import mark_begun, publish_event
 
     attachments = await _ensure_attachments_processed(attachments, workflow_id)
-    compiled, manifest = await _get_or_compile(workflow_id)
-    config = _build_run_config(thread_id, manifest, workflow_id)
-    started_at = datetime.now(UTC)
+    run = await _load(workflow_id, thread_id, message, attachments, requester_user_id, run_id=run_id)
+    await _take_message(run, app)
 
-    answer = await pause_gate.app_answer(
-        compiled, config, _build_resume_value(message, attachments), app, requester_user_id,
-    )
-    if answer is not None:
-        logger.info("Auto-resuming interrupted thread %s", thread_id)
-        await run_origin.hand_over_to_app(thread_id)
-        query = answer.query
-        await activity_manager.log_event(
-            workflow_id=workflow_id,
-            workflow_name=manifest.get("name", ""),
-            thread_id=thread_id,
-            source="chat",
-            event_type="workflow_resumed",
-            started_at=started_at,
-        )
-    else:
-        await run_origin.begin_app_request(thread_id)
-        soul_context = await retrieve_soul_context(manifest)
-        tool_map = _extract_tool_map_from_manifest(manifest)
-        memory_context = await _retrieve_memories_safe(
-            workflow_id, message, tool_ids=list(tool_map.keys()),
-        )
-        query = _build_initial_query(
-            message,
-            manifest,
-            attachments,
-            soul_context=soul_context,
-            thread_id=thread_id,
-            workflow_id=workflow_id,
-            workflow_name=manifest.get("name", ""),
-            requester_user_id=requester_user_id,
-            memory_context=memory_context,
-        )
-        await activity_manager.log_event(
-            workflow_id=workflow_id,
-            workflow_name=manifest.get("name", ""),
-            thread_id=thread_id,
-            source="chat",
-            event_type="workflow_started",
-            started_at=started_at,
-        )
-
-    tool_map = _extract_tool_map_from_manifest(manifest)
     node_outputs: list[dict[str, Any]] = []
     interrupt = None
     held = thread_lock.current(thread_id)
 
     async def record_end(asked: bool) -> None:
-        await activity_manager.log_event(
-            workflow_id=workflow_id,
-            workflow_name=manifest.get("name", ""),
-            thread_id=thread_id,
-            source="workflow",
-            **({"event_type": "workflow_interrupted"} if asked else _end_of(node_outputs)),
-            started_at=started_at,
-            finished_at=datetime.now(UTC),
-        )
+        await run.record_end(**({"event_type": "workflow_interrupted"} if asked else _end_of(node_outputs)))
         if run_id:
             await publish_event(run_id, {"type": "interrupt" if asked else "done", "thread_id": thread_id})
 
     async def end() -> None:
         if interrupt:
-            await reviewer_questions.dispatch_approval(
-                interrupt,
-                thread_id,
-                workflow_id,
-                requested_by=requester_user_id,
-                workflow_name=manifest.get("name", ""),
-                user_message=message,
-                user_attachments=attachments,
-            )
+            await _ask_reviewer(run, interrupt)
         await record_end(bool(interrupt))
 
     async def end_cut_off() -> None:
-        if await reviewer_questions.question_left(compiled, config, thread_id):
+        if await reviewer_questions.question_left(run.compiled, run.config, thread_id):
             await record_end(True)
 
     try:
         if run_id:
-            await mark_begun(run_id, thread_id, started_at)
+            await mark_begun(run_id, thread_id, run.started_at)
         await _keep_documents(attachments, thread_id)
-        node_outputs, steps, interrupt = await _run_graph(compiled, query, config)
+        node_outputs, steps, interrupt = await _run_graph(run.compiled, run.query, run.config)
     except (RunStoppedError, QuestionStoppedError):
         raise  # recorded as the thread is released
     except Exception:
-        await activity_manager.log_event(
-            workflow_id=workflow_id,
-            workflow_name=manifest.get("name", ""),
-            thread_id=thread_id,
-            source="workflow",
-            event_type="workflow_error",
-            started_at=started_at,
-            finished_at=datetime.now(UTC),
-        )
+        await run.record_end("workflow_error")
         raise
     except asyncio.CancelledError:
         if run_id:
@@ -472,13 +504,13 @@ async def _execute_workflow(
     else:
         await held.finish(end)
     finally:
-        await _cleanup_ephemeral_stores(compiled, config)
+        await _cleanup_ephemeral_stores(run.compiled, run.config)
 
     response_text = _extract_final_response(node_outputs)
     result: dict[str, Any] = {
         "thread_id": thread_id,
         "workflow_id": workflow_id,
-        "response": _with_note(response_text, answer.note if answer else held.note),
+        "response": _with_note(response_text, run.note),
         "node_outputs": node_outputs,
         "steps_executed": steps,
     }
@@ -487,9 +519,21 @@ async def _execute_workflow(
     else:
         await _dispatch_memory_extraction(
             workflow_id, thread_id, node_outputs,
-            user_message=message, tool_map=tool_map,
+            user_message=message, tool_map=run.tool_map,
         )
     return result
+
+
+async def _ask_reviewer(run: _Run, interrupt: dict[str, Any]) -> None:
+    await reviewer_questions.dispatch_approval(
+        interrupt,
+        run.thread_id,
+        run.workflow_id,
+        requested_by=run.requester_user_id,
+        workflow_name=run.name,
+        user_message=run.message,
+        user_attachments=run.attachments,
+    )
 
 
 async def execute_workflow_stream(
@@ -503,84 +547,30 @@ async def execute_workflow_stream(
     """Execute a workflow with SSE streaming. The message counts as in ``execute_workflow``."""
     thread_id = thread_id or new_thread_id()
 
+    async def begin() -> _Run:
+        files = await _ensure_attachments_processed(attachments, workflow_id)
+        run = await _load(workflow_id, thread_id, message, files, requester_user_id)
+        await _take_message(run, app)
+        return run
+
+    async with aclosing(_stream_turn(thread_id, begin)) as events:
+        async for event in events:
+            yield event
+
+
+async def _stream_turn(thread_id: str, begin: Callable[[], Awaitable[_Run]]) -> AsyncIterator[str]:
+    """One message from a person whose run, which ``begin`` makes, is sent as SSE."""
+
     async def events() -> AsyncIterator[str]:
         async with _typed_turn(thread_id):
-            async with aclosing(_execute_workflow_stream(
-                workflow_id, message, thread_id, attachments, requester_user_id, app,
-            )) as run:
-                async for event in run:
+            run = await begin()
+            await _keep_documents(run.attachments, thread_id)
+            async with aclosing(_stream_graph(run)) as sent:
+                async for event in sent:
                     yield event
 
     async with aclosing(_refusals_as_events(events())) as stream:
         async for event in stream:
-            yield event
-
-
-async def _execute_workflow_stream(
-    workflow_id: str,
-    message: str,
-    thread_id: str,
-    attachments: list[dict[str, Any]] | None,
-    requester_user_id: str | None,
-    app: pause_gate.AppAnswer,
-) -> AsyncIterator[str]:
-    held = thread_lock.current(thread_id)
-    attachments = await _ensure_attachments_processed(attachments, workflow_id)
-    compiled, manifest = await _get_or_compile(workflow_id)
-    config = _build_run_config(thread_id, manifest, workflow_id)
-    started_at = datetime.now(UTC)
-
-    answer = await pause_gate.app_answer(
-        compiled, config, _build_resume_value(message, attachments), app, requester_user_id,
-    )
-    if answer is not None:
-        logger.info("Auto-resuming interrupted thread %s (stream)", thread_id)
-        await run_origin.hand_over_to_app(thread_id)
-        query = answer.query
-        start_event = "workflow_resumed"
-    else:
-        await run_origin.begin_app_request(thread_id)
-        soul_context = await retrieve_soul_context(manifest)
-        tool_map = _extract_tool_map_from_manifest(manifest)
-        memory_context = await _retrieve_memories_safe(
-            workflow_id, message, tool_ids=list(tool_map.keys()),
-        )
-        query = _build_initial_query(
-            message,
-            manifest,
-            attachments,
-            soul_context=soul_context,
-            thread_id=thread_id,
-            workflow_id=workflow_id,
-            workflow_name=manifest.get("name", ""),
-            requester_user_id=requester_user_id,
-            memory_context=memory_context,
-        )
-        start_event = "workflow_started"
-
-    await activity_manager.log_event(
-        workflow_id=workflow_id,
-        workflow_name=manifest.get("name", ""),
-        thread_id=thread_id,
-        source="chat",
-        event_type=start_event,
-        started_at=started_at,
-    )
-
-    await _keep_documents(attachments, thread_id)
-    async with aclosing(_stream_graph(
-        compiled,
-        query,
-        config,
-        thread_id,
-        workflow_id,
-        started_at=started_at,
-        requester_user_id=requester_user_id,
-        user_message=message,
-        tool_map=_extract_tool_map_from_manifest(manifest),
-        note=answer.note if answer else held.note,
-    )) as events:
-        async for event in events:
             yield event
 
 
@@ -947,60 +937,26 @@ async def execute_from_trigger(
     that must recognise the run later. ``agent_response`` in the result is for
     the channel: ``response`` can be a note of the app.
     """
-    compiled, manifest = await _get_or_compile(workflow_id)
-    thread_id = thread_id or new_trigger_thread_id()
-    config = _build_run_config(thread_id, manifest, workflow_id)
-    started_at = datetime.now(UTC)
-
     message = _build_trigger_message(trigger_service, event_payload)
-    soul_context = await retrieve_soul_context(manifest)
-    tool_map = _extract_tool_map_from_manifest(manifest)
-    memory_context = await _retrieve_memories_safe(
-        workflow_id, message, tool_ids=list(tool_map.keys()),
-    )
-    query = _build_trigger_query(
+    thread_id = thread_id or new_trigger_thread_id()
+    run = await _load(workflow_id, thread_id, message, attachments, requester_user_id, source="trigger")
+    run.query = _build_trigger_query(
         message,
         event_payload,
-        manifest,
+        run.manifest,
         attachments,
         channel_meta=channel_meta,
-        soul_context=soul_context,
         thread_id=thread_id,
         workflow_id=workflow_id,
-        workflow_name=manifest.get("name", ""),
+        workflow_name=run.name,
         requester_user_id=requester_user_id,
-        memory_context=memory_context,
         run_id=run_id,
+        **await _context_of(run),
     )
     async with _hold(thread_id):
-        await activity_manager.log_event(
-            workflow_id=workflow_id,
-            workflow_name=manifest.get("name", ""),
-            thread_id=thread_id,
-            source="trigger",
-            event_type="trigger_started",
-            started_at=started_at,
-        )
+        await run.record("trigger_started")
         await _keep_documents(attachments, thread_id)
-        try:
-            node_outputs, steps, interrupt = await _run_graph(compiled, query, config)
-        except RunStoppedError:
-            raise  # recorded as the thread is released
-        except (Exception, asyncio.CancelledError):  # a cancelled run must not stay "running"
-            await activity_manager.log_event(
-                workflow_id=workflow_id,
-                workflow_name=manifest.get("name", ""),
-                thread_id=thread_id,
-                source="trigger",
-                event_type="workflow_error",
-                started_at=started_at,
-                finished_at=datetime.now(UTC),
-            )
-            raise
-        finally:
-            await _cleanup_ephemeral_stores(compiled, config)
-
-        response_text = _extract_final_response(node_outputs)
+        node_outputs, steps, interrupt = await _run_to_end(run)
         logger.info(
             "Trigger execution complete: service=%s, workflow=%s, thread=%s, steps=%d",
             trigger_service, workflow_id, thread_id, steps,
@@ -1008,47 +964,39 @@ async def execute_from_trigger(
         result: dict[str, Any] = {
             "thread_id": thread_id,
             "workflow_id": workflow_id,
-            "response": response_text,
+            "response": _extract_final_response(node_outputs),
             "agent_response": extract_agent_response(node_outputs),
             "node_outputs": node_outputs,
             "steps_executed": steps,
         }
         if interrupt:
             result.update(interrupt)
-            result["workflow_name"] = manifest.get("name", "")
-            await thread_lock.current(thread_id).finish(lambda: reviewer_questions.dispatch_approval(
-                interrupt,
-                thread_id,
-                workflow_id,
-                requested_by=requester_user_id,
-                workflow_name=manifest.get("name", ""),
-                user_message=message,
-                user_attachments=attachments,
-            ))
-            await activity_manager.log_event(
-                workflow_id=workflow_id,
-                workflow_name=manifest.get("name", ""),
-                thread_id=thread_id,
-                source="trigger",
-                event_type="workflow_interrupted",
-                started_at=started_at,
-                finished_at=datetime.now(UTC),
-            )
-        else:
-            await activity_manager.log_event(
-                workflow_id=workflow_id,
-                workflow_name=manifest.get("name", ""),
-                thread_id=thread_id,
-                source="trigger",
-                **_end_of(node_outputs),
-                started_at=started_at,
-                finished_at=datetime.now(UTC),
-            )
-            await _dispatch_memory_extraction(
-                workflow_id, thread_id, node_outputs,
-                user_message=message, tool_map=tool_map,
-            )
+            result["workflow_name"] = run.name
         return result
+
+
+async def _run_to_end(run: _Run) -> tuple[list[dict[str, Any]], int, dict[str, Any] | None]:
+    """``_run_graph`` for a trigger or an answer, with what follows its end."""
+    try:
+        node_outputs, steps, interrupt = await _run_graph(run.compiled, run.query, run.config)
+    except (RunStoppedError, QuestionStoppedError):
+        raise  # recorded as the thread is released
+    except (Exception, asyncio.CancelledError):  # a cancelled run must not stay "running"
+        await run.record_end("workflow_error")
+        raise
+    finally:
+        await _cleanup_ephemeral_stores(run.compiled, run.config)
+
+    if interrupt:
+        await thread_lock.current(run.thread_id).finish(lambda: _ask_reviewer(run, interrupt))
+        await run.record_end("workflow_interrupted")
+    else:
+        await run.record_end(**_end_of(node_outputs))
+        await _dispatch_memory_extraction(
+            run.workflow_id, run.thread_id, node_outputs,
+            user_message=run.message, tool_map=run.tool_map,
+        )
+    return node_outputs, steps, interrupt
 
 
 async def resume_workflow(
@@ -1084,88 +1032,29 @@ async def _resume_workflow(
 ) -> dict[str, Any]:
     from app.features.workflow.interrupt_notify import answer_to
 
-    compiled, manifest = await _get_or_compile(workflow_id)
-    config = _build_run_config(thread_id, manifest, workflow_id)
-    started_at = datetime.now(UTC)
-
-    resume_value = _build_resume_value(human_input, attachments)
+    run = await _load(workflow_id, thread_id, human_input, attachments, requester_user_id, source="chat")
     if channel_question:
-        choose = answer_to(channel_question, human_input)
-        answer = await pause_gate.typed_resume(compiled, config, resume_value, choose)
-    else:
-        answer = await pause_gate.app_resume(compiled, config, resume_value, app, requester_user_id)
-        await run_origin.hand_over_to_app(thread_id)
-    await activity_manager.log_event(
-        workflow_id=workflow_id,
-        workflow_name=manifest.get("name", ""),
-        thread_id=thread_id,
-        source="chat",
-        event_type="workflow_resumed",
-        started_at=started_at,
-    )
-    await _keep_documents(attachments, thread_id)
-    try:
-        node_outputs, steps, interrupt = await _run_graph(compiled, answer.query, config)
-    except (RunStoppedError, QuestionStoppedError):
-        raise  # recorded as the thread is released
-    except (Exception, asyncio.CancelledError):  # a cancelled run must not stay "running"
-        await activity_manager.log_event(
-            workflow_id=workflow_id,
-            workflow_name=manifest.get("name", ""),
-            thread_id=thread_id,
-            source="chat",
-            event_type="workflow_error",
-            started_at=started_at,
-            finished_at=datetime.now(UTC),
+        answer = await pause_gate.typed_resume(
+            run.compiled, run.config, _build_resume_value(human_input, attachments),
+            answer_to(channel_question, human_input),
         )
-        raise
-    finally:
-        await _cleanup_ephemeral_stores(compiled, config)
-
-    response_text = _extract_final_response(node_outputs)
+        run.query, run.note = answer.query, answer.note
+    else:
+        await _take_answer(run, app)
+    await run.record("workflow_resumed")
+    await _keep_documents(attachments, thread_id)
+    node_outputs, steps, interrupt = await _run_to_end(run)
     result: dict[str, Any] = {
         "thread_id": thread_id,
         "workflow_id": workflow_id,
-        "response": _with_note(response_text, answer.note),
-        "agent_response": _with_note(extract_agent_response(node_outputs) or NOTHING_TO_SHOW, answer.note),
+        "response": _with_note(_extract_final_response(node_outputs), run.note),
+        "agent_response": _with_note(extract_agent_response(node_outputs) or NOTHING_TO_SHOW, run.note),
         "node_outputs": node_outputs,
         "steps_executed": steps,
     }
     if interrupt:
         result.update(interrupt)
-        result["workflow_name"] = manifest.get("name", "")
-        await thread_lock.current(thread_id).finish(lambda: reviewer_questions.dispatch_approval(
-            interrupt,
-            thread_id,
-            workflow_id,
-            requested_by=requester_user_id,
-            workflow_name=manifest.get("name", ""),
-            user_message=human_input,
-            user_attachments=attachments,
-        ))
-        await activity_manager.log_event(
-            workflow_id=workflow_id,
-            workflow_name=manifest.get("name", ""),
-            thread_id=thread_id,
-            source="chat",
-            event_type="workflow_interrupted",
-            started_at=started_at,
-            finished_at=datetime.now(UTC),
-        )
-    else:
-        await activity_manager.log_event(
-            workflow_id=workflow_id,
-            workflow_name=manifest.get("name", ""),
-            thread_id=thread_id,
-            source="chat",
-            **_end_of(node_outputs),
-            started_at=started_at,
-            finished_at=datetime.now(UTC),
-        )
-        await _dispatch_memory_extraction(
-            workflow_id, thread_id, node_outputs,
-            user_message=human_input, tool_map=_extract_tool_map_from_manifest(manifest),
-        )
+        result["workflow_name"] = run.name
     return result
 
 
@@ -1179,55 +1068,13 @@ async def resume_workflow_stream(
 ) -> AsyncIterator[str]:
     """``resume_workflow`` with SSE streaming."""
 
-    async def events() -> AsyncIterator[str]:
-        async with _typed_turn(thread_id):
-            async with aclosing(_resume_workflow_stream(
-                workflow_id, thread_id, human_input, attachments, requester_user_id, app,
-            )) as run:
-                async for event in run:
-                    yield event
+    async def begin() -> _Run:
+        run = await _load(workflow_id, thread_id, human_input, attachments, requester_user_id)
+        await _take_answer(run, app)
+        await run.record("workflow_resumed", source="chat")
+        return run
 
-    async with aclosing(_refusals_as_events(events())) as stream:
-        async for event in stream:
-            yield event
-
-
-async def _resume_workflow_stream(
-    workflow_id: str,
-    thread_id: str,
-    human_input: str,
-    attachments: list[dict[str, Any]] | None,
-    requester_user_id: str | None,
-    app: pause_gate.AppAnswer,
-) -> AsyncIterator[str]:
-    compiled, manifest = await _get_or_compile(workflow_id)
-    config = _build_run_config(thread_id, manifest, workflow_id)
-    started_at = datetime.now(UTC)
-
-    resume_value = _build_resume_value(human_input, attachments)
-    answer = await pause_gate.app_resume(compiled, config, resume_value, app, requester_user_id)
-    await run_origin.hand_over_to_app(thread_id)
-    await activity_manager.log_event(
-        workflow_id=workflow_id,
-        workflow_name=manifest.get("name", ""),
-        thread_id=thread_id,
-        source="chat",
-        event_type="workflow_resumed",
-        started_at=started_at,
-    )
-    await _keep_documents(attachments, thread_id)
-    async with aclosing(_stream_graph(
-        compiled,
-        answer.query,
-        config,
-        thread_id,
-        workflow_id,
-        started_at=started_at,
-        requester_user_id=requester_user_id,
-        user_message=human_input,
-        tool_map=_extract_tool_map_from_manifest(manifest),
-        note=answer.note,
-    )) as events:
+    async with aclosing(_stream_turn(thread_id, begin)) as events:
         async for event in events:
             yield event
 
@@ -1272,19 +1119,7 @@ async def _iter_with_heartbeat(
         await aiter.aclose()
 
 
-async def _stream_graph(
-    compiled: Any,
-    query: Any,
-    config: dict[str, Any],
-    thread_id: str,
-    workflow_id: str,
-    *,
-    started_at: datetime,
-    requester_user_id: str | None = None,
-    user_message: str = "",
-    tool_map: dict[str, str] | None = None,
-    note: str = "",
-) -> AsyncIterator[str]:
+async def _stream_graph(run: _Run) -> AsyncIterator[str]:
     """Shared SSE streaming loop used by both execute and resume paths.
 
     ``note`` is told to the sender first and again with the response. The thread
@@ -1292,6 +1127,8 @@ async def _stream_graph(
     """
     from app.features.workflow import stop
 
+    compiled, config, thread_id, workflow_id = run.compiled, run.config, run.thread_id, run.workflow_id
+    user_message, note = run.message, run.note
     phoenix_project = config.get("metadata", {}).get("phoenix_project", "")
     yield _sse_event({"type": "thread_id", "thread_id": thread_id})
     if note:
@@ -1303,8 +1140,6 @@ async def _stream_graph(
     all_generated_files: list[dict[str, Any]] = []
     trace_id: str | None = None
     eval_dispatched = False
-    wf_meta_id = str(config.get("metadata", {}).get("workflow_id", workflow_id))
-    wf_meta_name = str(config.get("metadata", {}).get("workflow_name", ""))
 
     def cut_off() -> str:
         logger.warning("Graph hit its step limit: thread=%s", thread_id)
@@ -1316,18 +1151,10 @@ async def _stream_graph(
         nonlocal eval_dispatched
         interrupt = await held.finish(lambda: reviewer_questions.ask(
             compiled, config, thread_id, workflow_id,
-            requested_by=requester_user_id, workflow_name=wf_meta_name, user_message=user_message,
+            requested_by=run.requester_user_id, workflow_name=run.name, user_message=user_message,
         ))
         if interrupt:
-            await activity_manager.log_event(
-                workflow_id=wf_meta_id,
-                workflow_name=wf_meta_name,
-                thread_id=thread_id,
-                source="workflow",
-                event_type="workflow_interrupted",
-                started_at=started_at,
-                finished_at=datetime.now(UTC),
-            )
+            await run.record_end("workflow_interrupted")
             await held.release()
             yield _sse_event({
                 "type": "interrupt",
@@ -1339,15 +1166,7 @@ async def _stream_graph(
             node_outputs.extend(await _left_open(compiled, config, node_outputs))
             final_response = _extract_final_response(node_outputs)
             path_taken = [n["node"] for n in node_outputs if n.get("node")]
-            await activity_manager.log_event(
-                workflow_id=wf_meta_id,
-                workflow_name=wf_meta_name,
-                thread_id=thread_id,
-                source="workflow",
-                **_end_of(node_outputs),
-                started_at=started_at,
-                finished_at=datetime.now(UTC),
-            )
+            await run.record_end(**_end_of(node_outputs))
             done_event: dict[str, Any] = {
                 "type": "done",
                 "response": _with_note(final_response, note),
@@ -1363,12 +1182,12 @@ async def _stream_graph(
                 thread_id, workflow_id, trace_id, node_outputs,
                 user_message=user_message,
                 final_response=final_response,
-                workflow_name=wf_meta_name,
+                workflow_name=run.name,
                 phoenix_project=phoenix_project,
             )
             await _dispatch_memory_extraction(
                 workflow_id, thread_id, node_outputs,
-                user_message=user_message, tool_map=tool_map,
+                user_message=user_message, tool_map=run.tool_map,
             )
             eval_dispatched = True
 
@@ -1377,7 +1196,7 @@ async def _stream_graph(
             trace_id = _get_current_trace_id()
             try:
                 async for chunk in _iter_with_heartbeat(
-                    held.steps(compiled.astream(query, config=config, stream_mode="updates")),
+                    held.steps(compiled.astream(run.query, config=config, stream_mode="updates")),
                 ):
                     if chunk is _KEEPALIVE_SENTINEL:
                         yield ": keepalive\n\n"
@@ -1420,15 +1239,7 @@ async def _stream_graph(
                         )
                         all_generated_files.extend(node_files)
                         node_outputs.append({"node": node_name, **({"response": ai_content} if ai_content else {})})
-                        await activity_manager.log_event(
-                            workflow_id=wf_meta_id,
-                            workflow_name=wf_meta_name,
-                            thread_id=thread_id,
-                            source="workflow",
-                            event_type="stream_chunk",
-                            node_name=node_name,
-                            node_type="stream",
-                        )
+                        await run.record("stream_chunk", started_at=None, node_name=node_name, node_type="stream")
                         yield _sse_event({
                             "type": "chunk",
                             "node": node_name,
@@ -1444,15 +1255,7 @@ async def _stream_graph(
         async for event in finish():
             yield event
     except asyncio.CancelledError:
-        await activity_manager.log_event(
-            workflow_id=wf_meta_id,
-            workflow_name=wf_meta_name,
-            thread_id=thread_id,
-            source="workflow",
-            event_type="workflow_terminated",
-            started_at=started_at,
-            finished_at=datetime.now(UTC),
-        )
+        await run.record_end("workflow_terminated")
         yield _sse_event({"type": "terminated", "thread_id": thread_id})
         raise
     except RunStoppedError:
@@ -1506,28 +1309,12 @@ async def _stream_graph(
                     "Auto-resume streaming also failed for thread %s: %s (original: %s)",
                     thread_id, type(resume_exc).__name__, type(exc).__name__,
                 )
-                await activity_manager.log_event(
-                    workflow_id=wf_meta_id,
-                    workflow_name=wf_meta_name,
-                    thread_id=thread_id,
-                    source="workflow",
-                    event_type="workflow_error",
-                    started_at=started_at,
-                    finished_at=datetime.now(UTC),
-                )
+                await run.record_end("workflow_error")
                 await held.release()
                 yield _sse_event({"type": "done", "response": f"Workflow error: {text_for_people(exc)}"})
         else:
             logger.error("Unhandled error in _stream_graph: %s", type(exc).__name__)
-            await activity_manager.log_event(
-                workflow_id=wf_meta_id,
-                workflow_name=wf_meta_name,
-                thread_id=thread_id,
-                source="workflow",
-                event_type="workflow_error",
-                started_at=started_at,
-                finished_at=datetime.now(UTC),
-            )
+            await run.record_end("workflow_error")
             await held.release()
             said = _with_note(f"Workflow error: {text_for_people(exc)}", action_note)
             yield _sse_event({"type": "done", "response": said})
@@ -1549,7 +1336,7 @@ async def _stream_graph(
                     thread_id, workflow_id, trace_id, node_outputs,
                     user_message=user_message,
                     final_response=final,
-                    workflow_name=wf_meta_name,
+                    workflow_name=run.name,
                     phoenix_project=phoenix_project,
                 ))
             except (asyncio.CancelledError, Exception) as exc:
@@ -1781,57 +1568,12 @@ async def _execute_workflow_to_stream(
         publish_fn=publish_event, run_id=run_id,
     )
 
-    compiled, manifest = await _get_or_compile(workflow_id)
-    config = _build_run_config(thread_id, manifest, workflow_id)
-    started_at = datetime.now(UTC)
-
+    run = await _load(workflow_id, thread_id, message, attachments, requester_user_id, run_id=run_id)
     await publish_event(run_id, {"type": "thread_id", "thread_id": thread_id})
-
-    answer = await pause_gate.app_answer(
-        compiled, config, _build_resume_value(message, attachments), app, requester_user_id,
-    )
-    if answer is not None:
-        logger.info("Auto-resuming interrupted thread %s (stream-to-redis)", thread_id)
-        await run_origin.hand_over_to_app(thread_id)
-        query = answer.query
-        start_event = "workflow_resumed"
-    else:
-        await run_origin.begin_app_request(thread_id)
-        soul_context = await retrieve_soul_context(manifest)
-        tool_map = _extract_tool_map_from_manifest(manifest)
-        memory_context = await _retrieve_memories_safe(
-            workflow_id, message, tool_ids=list(tool_map.keys()),
-        )
-        query = _build_initial_query(
-            message, manifest, attachments,
-            soul_context=soul_context,
-            thread_id=thread_id,
-            workflow_id=workflow_id,
-            workflow_name=manifest.get("name", ""),
-            requester_user_id=requester_user_id,
-            memory_context=memory_context,
-        )
-        start_event = "workflow_started"
-
-    await activity_manager.log_event(
-        workflow_id=workflow_id,
-        workflow_name=manifest.get("name", ""),
-        thread_id=thread_id,
-        source="chat",
-        event_type=start_event,
-        started_at=started_at,
-    )
-
-    await mark_begun(run_id, thread_id, started_at)
+    await _take_message(run, app)
+    await mark_begun(run_id, thread_id, run.started_at)
     await _keep_documents(attachments, thread_id)
-    return await _run_graph_to_stream(
-        run_id, compiled, query, config, thread_id, workflow_id,
-        started_at=started_at,
-        requester_user_id=requester_user_id,
-        user_message=message,
-        tool_map=_extract_tool_map_from_manifest(manifest),
-        note=answer.note if answer else thread_lock.current(thread_id).note,
-    )
+    return await _run_graph_to_stream(run)
 
 
 async def resume_workflow_to_stream(
@@ -1880,67 +1622,36 @@ async def _resume_workflow_to_stream(
     from app.features.workflow.run_event_stream import mark_begun, publish_event
 
     try:
-        compiled, manifest = await _get_or_compile(workflow_id)
+        run = await _load(workflow_id, thread_id, human_input, attachments, requester_user_id, run_id=run_id)
     except Exception as exc:
         if not approval_id or not approval_resume.is_gone(exc):
             raise
         logger.error("Workflow of an approval not loaded: workflow=%s error=%s", workflow_id, type(exc).__name__)
         raise ApprovalOutOfDateError() from None
-    config = _build_run_config(thread_id, manifest, workflow_id)
-    started_at = datetime.now(UTC)
 
-    resume_value = _build_resume_value(human_input, attachments)
     if approval_id:
-        answer = await pause_gate.approval_answer(compiled, config, interrupt_id, resume_value)
+        answer = await pause_gate.approval_answer(
+            run.compiled, run.config, interrupt_id, _build_resume_value(human_input, attachments),
+        )
+        run.query, run.note = answer.query, answer.note
     else:
-        app = pause_gate.AppAnswer(interrupt_id, is_admin)
-        answer = await pause_gate.app_resume(compiled, config, resume_value, app, requester_user_id)
-        await run_origin.hand_over_to_app(thread_id)
-    await mark_begun(run_id, thread_id, started_at)  # only for its time: an approval knows if it was used
+        await _take_answer(run, pause_gate.AppAnswer(interrupt_id, is_admin))
+    await mark_begun(run_id, thread_id, run.started_at)  # only for its time: an approval knows if it was used
     if approval_id:
         await approval_resume.begin(approval_id, thread_id)
 
     await publish_event(run_id, {"type": "thread_id", "thread_id": thread_id})
-
-    await activity_manager.log_event(
-        workflow_id=workflow_id,
-        workflow_name=manifest.get("name", ""),
-        thread_id=thread_id,
-        source="chat",
-        event_type="workflow_resumed",
-        started_at=started_at,
-    )
-
+    await run.record("workflow_resumed", source="chat")
     await _keep_documents(attachments, thread_id)
     try:
-        return await _run_graph_to_stream(
-            run_id, compiled, answer.query, config, thread_id, workflow_id,
-            started_at=started_at,
-            requester_user_id=requester_user_id,
-            user_message=human_input,
-            tool_map=_extract_tool_map_from_manifest(manifest),
-            note=answer.note,
-        )
+        return await _run_graph_to_stream(run)
     except ApprovalOutOfDateError:
         if approval_id:
             await approval_resume.unmark_started(approval_id)
         raise
 
 
-async def _run_graph_to_stream(
-    run_id: str,
-    compiled: Any,
-    query: Any,
-    config: dict[str, Any],
-    thread_id: str,
-    workflow_id: str,
-    *,
-    started_at: datetime,
-    requester_user_id: str | None = None,
-    user_message: str = "",
-    tool_map: dict[str, str] | None = None,
-    note: str = "",
-) -> dict[str, Any]:
+async def _run_graph_to_stream(run: _Run) -> dict[str, Any]:
     """Graph loop that publishes events to a Redis Stream instead of yielding SSE.
 
     ``note`` and the release of the thread are as in ``_stream_graph``. A
@@ -1950,26 +1661,19 @@ async def _run_graph_to_stream(
     from app.features.workflow import stop
     from app.features.workflow.run_event_stream import publish_event, set_run_ttl
 
+    run_id, compiled, config = run.run_id, run.compiled, run.config
+    thread_id, workflow_id = run.thread_id, run.workflow_id
+    user_message, note = run.message, run.note
     phoenix_project = config.get("metadata", {}).get("phoenix_project", "")
     node_outputs: list[dict[str, Any]] = []
     all_generated_files: list[dict[str, Any]] = []
     trace_id: str | None = None
     held = thread_lock.current(thread_id)
-    wf_meta_id = str(config.get("metadata", {}).get("workflow_id", workflow_id))
-    wf_meta_name = str(config.get("metadata", {}).get("workflow_name", ""))
 
     async def tell_question(interrupt: dict[str, Any]) -> dict[str, Any]:
         if await was_stopped(run_id):
             raise RunStoppedError()
-        await activity_manager.log_event(
-            workflow_id=wf_meta_id,
-            workflow_name=wf_meta_name,
-            thread_id=thread_id,
-            source="workflow",
-            event_type="workflow_interrupted",
-            started_at=started_at,
-            finished_at=datetime.now(UTC),
-        )
+        await run.record_end("workflow_interrupted")
         await held.release()
         if await was_stopped(run_id):  # then the question has been ended with the release
             raise RunStoppedError()
@@ -1988,7 +1692,7 @@ async def _run_graph_to_stream(
             trace_id = _get_current_trace_id()
             try:
                 async with aclosing(held.steps(
-                    compiled.astream(query, config=config, stream_mode="updates"),
+                    compiled.astream(run.query, config=config, stream_mode="updates"),
                 )) as chunks:
                     async for chunk in chunks:
                         for node_name, node_data in chunk.items():
@@ -2032,15 +1736,7 @@ async def _run_graph_to_stream(
                             node_outputs.append({
                                 "node": node_name, **({"response": ai_content} if ai_content else {}), **for_channel,
                             })
-                            await activity_manager.log_event(
-                                workflow_id=wf_meta_id,
-                                workflow_name=wf_meta_name,
-                                thread_id=thread_id,
-                                source="workflow",
-                                event_type="stream_chunk",
-                                node_name=node_name,
-                                node_type="stream",
-                            )
+                            await run.record("stream_chunk", started_at=None, node_name=node_name, node_type="stream")
                             await publish_event(run_id, {
                                 "type": "chunk",
                                 "node": node_name,
@@ -2057,7 +1753,7 @@ async def _run_graph_to_stream(
 
         interrupt = await held.finish(lambda: reviewer_questions.ask(
             compiled, config, thread_id, workflow_id,
-            requested_by=requester_user_id, workflow_name=wf_meta_name, user_message=user_message,
+            requested_by=run.requester_user_id, workflow_name=run.name, user_message=user_message,
         ))
         if interrupt:
             return await tell_question(interrupt)
@@ -2065,15 +1761,7 @@ async def _run_graph_to_stream(
             node_outputs.extend(await _left_open(compiled, config, node_outputs))
             final_response = _extract_final_response(node_outputs)
             path_taken = [n["node"] for n in node_outputs if n.get("node")]
-            await activity_manager.log_event(
-                workflow_id=wf_meta_id,
-                workflow_name=wf_meta_name,
-                thread_id=thread_id,
-                source="workflow",
-                **_end_of(node_outputs),
-                started_at=started_at,
-                finished_at=datetime.now(UTC),
-            )
+            await run.record_end(**_end_of(node_outputs))
             done_event: dict[str, Any] = {
                 "type": "done",
                 "response": _with_note(final_response, note),
@@ -2089,12 +1777,12 @@ async def _run_graph_to_stream(
                 thread_id, workflow_id, trace_id, node_outputs,
                 user_message=user_message,
                 final_response=final_response,
-                workflow_name=wf_meta_name,
+                workflow_name=run.name,
                 phoenix_project=phoenix_project,
             )
             await _dispatch_memory_extraction(
                 workflow_id, thread_id, node_outputs,
-                user_message=user_message, tool_map=tool_map,
+                user_message=user_message, tool_map=run.tool_map,
             )
             return {
                 "status": "completed", "thread_id": thread_id, "response": final_response,
@@ -2108,18 +1796,10 @@ async def _run_graph_to_stream(
             await tell_question(question)
         elif stopped:
             await stop.record_stop(
-                thread_id, workflow_id=wf_meta_id, workflow_name=wf_meta_name, started_at=started_at,
+                thread_id, workflow_id=workflow_id, workflow_name=run.name, started_at=run.started_at,
             )
         else:
-            await activity_manager.log_event(
-                workflow_id=wf_meta_id,
-                workflow_name=wf_meta_name,
-                thread_id=thread_id,
-                source="workflow",
-                event_type="workflow_error",
-                started_at=started_at,
-                finished_at=datetime.now(UTC),
-            )
+            await run.record_end("workflow_error")
         raise
 
     except RunStoppedError:  # it had asked: the release ends the question and records the stop
@@ -2135,15 +1815,7 @@ async def _run_graph_to_stream(
         logger.error("Unhandled error in _run_graph_to_stream: %s", type(exc).__name__)
         action_note, _ = await stop.end_failed_step(thread_id)
         said = _with_note(text_for_people(exc), action_note)
-        await activity_manager.log_event(
-            workflow_id=wf_meta_id,
-            workflow_name=wf_meta_name,
-            thread_id=thread_id,
-            source="workflow",
-            event_type="workflow_error",
-            started_at=started_at,
-            finished_at=datetime.now(UTC),
-        )
+        await run.record_end("workflow_error")
         await held.release()
         await publish_event(run_id, {"type": "error", "message": said, **code_of(exc)})
         await set_run_ttl(run_id)
