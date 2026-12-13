@@ -88,6 +88,8 @@ app really has, so a new route without a decision fails there.
 | A long text that was made to keep the worker busy is read at once | `patterns`: `a_long_text_is_read_at_once`; `unfinished_runs`: `a_long_message_is_read_at_once` |
 | A queue that is full or down is refused with a sentence | `a_queue_that_is_down`: `it_is_not_described`; `answers_match_actions`: `a_full_queue_opens_the_request_again` |
 | With the guard for personal data the model gets none of it, also beside a picture | `personal_data_stays_here`: `the_model_never_gets_it`, `one_that_looks_like_two_kinds_leaves_no_rest`, `also_with_a_picture_and_after_tools_were_bound` |
+| Live Runs shows every open run once, also those from Slack and Telegram, and can stop them | `live_runs`: `all_runs_are_there_above_a_thousand_records`, `a_thread_is_what_its_newest_record_says`, `a_run_from_a_channel_is_shown_and_stopped` |
+| A stop is the last that the app hears of a run, also when its question is being told just then | `every_way_to_run`: `a_run_from_its_start` |
 
 ## Plans
 
@@ -158,6 +160,16 @@ app really has, so a new route without a decision fails there.
 | A name never leaves its folder, and any script can be stored | `messages_files_addresses`: `a_file_name_stays_in_its_folder_and_can_be_written`; `files_of_people`: `any_name_is_stored_in_the_folder_and_nowhere_else`, `nothing_outside_the_shared_folder_is_given`; `attached_files`: `a_shared_file_stays_in_the_shared_folder` |
 | The files of a message stay until its run ends, also while it waits, then they go | `files_stay_until_the_end`: `a_file_is_readable_after_the_answer`, `a_stop_while_it_waits_deletes_the_file`; reader `documents_are_kept`: `a_file_is_readable_after_a_restart` |
 | What an agent notes about a file stays in its chat | `notes_stay_in_their_chat`: `another_chat_does_not_read_them` |
+| Two uploads with one name never meet, and what is read comes from the storage | `whose_file_it_is`: `two_uploads_with_one_name_never_meet`, `what_is_read_comes_from_the_storage`, `the_model_is_told_the_name_that_the_tools_know`, `a_file_of_a_bot_has_an_owner_and_a_name_of_its_own` |
+| A request attaches only the caller's own uploads, on every route, also for administrators | `whose_file_it_is`: `no_route_takes_a_file_of_somebody_else`, `no_way_to_name_it_is_taken` |
+| A new address is given for the own uploads and for files of conversations that the caller may read | `whose_file_it_is`: `an_upload_gets_a_new_address_for_its_owner_and_administrators`, `a_file_of_a_run_gets_one_for_those_who_may_read_the_conversation`, `any_other_path_is_not_there` |
+| A run opens, changes, links and deletes only files of its own conversation | `whose_file_it_is`: `runs_that_use_one_name_do_not_meet`, `the_link_tool_gives_no_file_of_another_run`, `each_conversation_changes_a_copy_of_its_own`, `every_argument_that_names_a_file_is_known` |
+| The file that a reviewer approved is the file that is used | `whose_file_it_is`: `what_was_approved_cannot_be_exchanged_meanwhile`, `a_job_that_is_tried_again_does_not_undo_a_change` |
+| A path or a name typed into a message opens no file of somebody else | `whose_file_it_is`: `a_path_typed_into_a_message_gives_only_the_own_file`, `a_name_typed_into_a_message_gives_nothing`, `a_bot_reads_what_was_sent_to_it` |
+| Arguments that worked in one conversation are no examples for another | `whose_file_it_is`: `the_arguments_of_one_conversation_are_no_examples_for_another` |
+| The log holds no name and no text of an attached file | `whose_file_it_is`: `the_log_holds_no_name_and_no_text_of_a_file` |
+| A knowledge base of a conversation is only for those who may read that, on every route and in the list | `stores_of_conversations`: `every_route_is_closed_to_others`, `the_list_and_the_store_itself`, `a_request_does_not_move_a_store_to_another_conversation`, `a_question_is_changed_only_through_its_own_store` |
+| An error of a knowledge base does not tell the text of the exception | `stores_of_conversations`: `the_text_of_an_error_is_not_told`, `nor_that_of_an_evaluation` |
 | A document is deleted only through its own knowledge base | `knowledge_bases`: `a_document_is_deleted_only_through_its_own_store` |
 | Reading in always ends, and can be started again after a fault | `knowledge_bases`: `cutting_into_parts_always_ends`, `when_it_could_not_be_queued_it_can_be_tried_again`, `a_fault_ends_it_and_it_can_be_tried_again` |
 | A file that an agent made stays until the storage has it | `files_of_people`: `a_file_stays_until_it_is_in_the_storage` |
