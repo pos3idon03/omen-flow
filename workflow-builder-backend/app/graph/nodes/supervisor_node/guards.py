@@ -18,8 +18,9 @@ def request_gate_approval(
     """
     from langgraph.types import interrupt
     from app.features.approvals.approval_formatter import clip_for_review, format_gate_metadata
+    from app.features.workflow.pause_gate import guard_channel
 
-    channel = gate_cfg.get("notification_channel") or "approvals_page"
+    channel = guard_channel(gate_cfg.get("notification_channel"))
     channel_config: dict[str, str] = {}
     if channel == "slack":
         for key in ("slack_channel_id", "slack_bot_id"):

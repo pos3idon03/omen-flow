@@ -6,7 +6,10 @@ from typing import Any, Iterator
 from app.dal import tool_dal
 from app.features.channels import channel_manager
 from app.features.tools.tool_manager import LIBRARY_TOOL_KEYS
+from app.features.workflow.pause_gate import GUARD_CHANNELS
 from app.utils.errors import WorkflowBuilderError
+
+_PERSON_CHANNELS = GUARD_CHANNELS | {"trigger"}  # of a human step
 
 
 class InvalidApprovalBotError(WorkflowBuilderError):
@@ -15,6 +18,13 @@ class InvalidApprovalBotError(WorkflowBuilderError):
             "The Slack bot chosen for approvals is not a shared Slack bot. "
             "Choose one that was added under Channels.",
             status_code=400,
+        )
+
+
+class UnknownApprovalChannelError(WorkflowBuilderError):
+    def __init__(self, known: frozenset[str]) -> None:
+        super().__init__(
+            f"The notification channel of an approval must be one of: {', '.join(sorted(known))}.", status_code=400,
         )
 
 
@@ -67,13 +77,17 @@ async def _refuse_provider_tools(config: dict[str, Any]) -> None:
 
 
 async def validate_approval_settings(config: dict[str, Any]) -> None:
-    """Raise a 400 when a chosen ``slack_bot_id`` is not a shared Slack bot, or a guard cannot work.
+    """Raise a 400 for an unknown channel, a ``slack_bot_id`` that is no shared Slack bot, or a guard that cannot work.
 
     A missing bot is allowed, because the editor saves unfinished settings. An
     inactive one is allowed too, so other settings can still be saved while it
     is switched off; the run checks again before sending.
     """
     for block in _approval_blocks(config):
+        channel = block.get("notification_channel")
+        known = _PERSON_CHANNELS if block is config else GUARD_CHANNELS
+        if channel and (not isinstance(channel, str) or channel not in known):
+            raise UnknownApprovalChannelError(known)
         bot_id = block.get("slack_bot_id")
         if not bot_id:
             continue

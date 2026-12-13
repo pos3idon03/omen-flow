@@ -80,8 +80,9 @@ def build_guard_data(
         get_tool_display_name,
         mask_secrets,
     )
+    from app.features.workflow.pause_gate import guard_channel
 
-    channel = guard_cfg.get("notification_channel") or "approvals_page"
+    channel = guard_channel(guard_cfg.get("notification_channel"))
     channel_config: dict[str, str] = {}
     if channel == "slack":
         for key in ("slack_channel_id", "slack_bot_id"):

@@ -47,7 +47,7 @@ PAYLOAD = {
     "text": "purple elephant memo", "is_dm": True,
 }
 SENDER = "D7:1.1:U9"
-REVIEWER, ASKER = "approvals_page", "trigger"
+REVIEWER, ASKER = "approvals_page", "chat"
 
 
 class Steps:
