@@ -9,8 +9,10 @@ import type {
   SyntheticGenRequest,
 } from '../../types/rag';
 import { useUIStore } from '../../stores/uiStore';
+import { useCanBuild } from '../../hooks/useRole';
 import * as ragApi from '../../api/rag';
 import Button from '../shared/Button';
+import NeedsBuilderRole from '../shared/NeedsBuilderRole';
 import {
   Play,
   Plus,
@@ -60,6 +62,7 @@ const STATUS_STYLES: Record<StatusTier, { bg: string; text: string }> = {
 
 export default function EvaluationTab({ store }: Props) {
   const addToast = useUIStore((s) => s.addToast);
+  const canBuild = useCanBuild();
 
   const [subTab, setSubTab] = useState<SubTab>('evaluate');
   const [questions, setQuestions] = useState<GroundTruthQuestion[]>([]);
@@ -162,7 +165,7 @@ export default function EvaluationTab({ store }: Props) {
 
   const handleFieldBlur = async (questionId: string, field: 'question' | 'expected_answer') => {
     const q = questions.find((item) => item.id === questionId);
-    if (!q) return;
+    if (!q || !canBuild) return;
     try {
       await ragApi.updateGroundTruth(store.id, questionId, { [field]: q[field] });
     } catch (err) {
@@ -276,35 +279,42 @@ export default function EvaluationTab({ store }: Props) {
                   <option value="human">Human</option>
                   <option value="synthetic">Synthetic</option>
                 </select>
-                <div className="flex items-center gap-1">
-                  <input
-                    type="number"
-                    className="spotify-input text-xs py-1 px-2 w-16"
-                    min={1}
-                    max={100}
-                    value={synCount}
-                    onChange={(e) => setSynCount(Number(e.target.value))}
-                  />
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={handleGenerate}
-                    disabled={generating || store.status !== 'ready'}
-                  >
-                    {generating ? (
-                      <Loader2 size={14} className="animate-spin" />
-                    ) : (
-                      <Sparkles size={14} />
-                    )}
-                    Generate
-                  </Button>
-                </div>
+                {canBuild && (
+                  <div className="flex items-center gap-1">
+                    <input
+                      type="number"
+                      className="spotify-input text-xs py-1 px-2 w-16"
+                      min={1}
+                      max={100}
+                      value={synCount}
+                      onChange={(e) => setSynCount(Number(e.target.value))}
+                    />
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={handleGenerate}
+                      disabled={generating || store.status !== 'ready'}
+                    >
+                      {generating ? (
+                        <Loader2 size={14} className="animate-spin" />
+                      ) : (
+                        <Sparkles size={14} />
+                      )}
+                      Generate
+                    </Button>
+                  </div>
+                )}
               </div>
             </div>
 
-            <p className="text-sm text-spotify-silver mb-4">
-              Add golden questions with expected answers, or generate synthetic ones from your indexed data.
-            </p>
+            {canBuild ? (
+              <p className="text-sm text-spotify-silver mb-4">
+                Add golden questions with expected answers, or generate synthetic ones from your indexed data.
+              </p>
+            ) : (
+              <div className="mb-4"><NeedsBuilderRole /></div>
+            )}
+            {!canBuild && questions.length === 0 && <p className="text-sm text-spotify-silver">No questions yet.</p>}
 
             <div className="space-y-3">
               {filteredQuestions.map((q) => (
@@ -316,6 +326,8 @@ export default function EvaluationTab({ store }: Props) {
                       value={q.question}
                       onChange={(e) => handleFieldChange(q.id, 'question', e.target.value)}
                       onBlur={() => handleFieldBlur(q.id, 'question')}
+                      readOnly={!canBuild}
+                      aria-label="Question"
                     />
                     <div className="flex flex-col gap-1 pt-1">
                       {q.is_synthetic && (
@@ -336,79 +348,88 @@ export default function EvaluationTab({ store }: Props) {
                     value={q.expected_answer}
                     onChange={(e) => handleFieldChange(q.id, 'expected_answer', e.target.value)}
                     onBlur={() => handleFieldBlur(q.id, 'expected_answer')}
+                    readOnly={!canBuild}
+                    aria-label="Expected answer"
                   />
-                  <div className="flex gap-1">
-                    {q.status === 'pending' && (
-                      <>
-                        <Button size="sm" variant="ghost" onClick={() => handleApproveReject(q.id, 'approved')}>
-                          <Check size={12} />
-                        </Button>
-                        <Button size="sm" variant="ghost" onClick={() => handleApproveReject(q.id, 'rejected')}>
-                          <X size={12} />
-                        </Button>
-                      </>
-                    )}
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => handleDelete(q.id)}
-                      disabled={deletingId === q.id}
-                    >
-                      {deletingId === q.id ? (
-                        <Loader2 size={12} className="animate-spin" />
-                      ) : (
-                        <Trash2 size={12} />
+                  {canBuild && (
+                    <div className="flex gap-1">
+                      {q.status === 'pending' && (
+                        <>
+                          <Button size="sm" variant="ghost" aria-label="Approve question" onClick={() => handleApproveReject(q.id, 'approved')}>
+                            <Check size={12} />
+                          </Button>
+                          <Button size="sm" variant="ghost" aria-label="Reject question" onClick={() => handleApproveReject(q.id, 'rejected')}>
+                            <X size={12} />
+                          </Button>
+                        </>
                       )}
-                    </Button>
-                  </div>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label="Delete question"
+                        onClick={() => handleDelete(q.id)}
+                        disabled={deletingId === q.id}
+                      >
+                        {deletingId === q.id ? (
+                          <Loader2 size={12} className="animate-spin" />
+                        ) : (
+                          <Trash2 size={12} />
+                        )}
+                      </Button>
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
 
-            <div className="grid grid-cols-[1fr_1fr_auto] gap-3 items-start mt-3">
-              <textarea
-                className="spotify-input text-sm resize-none overflow-y-auto"
-                rows={3}
-                placeholder="Question"
-                value={newQuestion}
-                onChange={(e) => setNewQuestion(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault();
-                    handleAdd();
-                  }
-                }}
-              />
-              <textarea
-                className="spotify-input text-sm resize-none overflow-y-auto"
-                rows={3}
-                placeholder="Expected answer"
-                value={newAnswer}
-                onChange={(e) => setNewAnswer(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault();
-                    handleAdd();
-                  }
-                }}
-              />
-              <Button size="sm" variant="secondary" onClick={handleAdd} disabled={saving}>
-                {saving ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />}
-              </Button>
-            </div>
+            {canBuild && (
+              <div className="grid grid-cols-[1fr_1fr_auto] gap-3 items-start mt-3">
+                <textarea
+                  className="spotify-input text-sm resize-none overflow-y-auto"
+                  rows={3}
+                  placeholder="Question"
+                  value={newQuestion}
+                  onChange={(e) => setNewQuestion(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      handleAdd();
+                    }
+                  }}
+                />
+                <textarea
+                  className="spotify-input text-sm resize-none overflow-y-auto"
+                  rows={3}
+                  placeholder="Expected answer"
+                  value={newAnswer}
+                  onChange={(e) => setNewAnswer(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      handleAdd();
+                    }
+                  }}
+                />
+                <Button size="sm" variant="secondary" aria-label="Add question" onClick={handleAdd} disabled={saving}>
+                  {saving ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />}
+                </Button>
+              </div>
+            )}
 
-            <div className="mt-4">
-              <Button
-                onClick={handleRun}
-                disabled={running || store.status !== 'ready' || questions.filter((q) => q.status === 'approved').length === 0}
-              >
-                {running ? (
-                  <><Loader2 size={16} className="animate-spin" /> Running...</>
-                ) : (
-                  <><Play size={16} /> Run Evaluation</>
-                )}
-              </Button>
-            </div>
+            {canBuild && (
+              <div className="mt-4">
+                <Button
+                  onClick={handleRun}
+                  disabled={running || store.status !== 'ready' || questions.filter((q) => q.status === 'approved').length === 0}
+                >
+                  {running ? (
+                    <><Loader2 size={16} className="animate-spin" /> Running...</>
+                  ) : (
+                    <><Play size={16} /> Run Evaluation</>
+                  )}
+                </Button>
+              </div>
+            )}
           </section>
 
           {/* Results */}
@@ -499,7 +520,7 @@ export default function EvaluationTab({ store }: Props) {
                     </div>
                   </div>
                   <div className="flex gap-2">
-                    {!run.is_baseline && (
+                    {canBuild && !run.is_baseline && (
                       <Button size="sm" variant="ghost" onClick={() => handleSetBaseline(run.id)}>
                         <Star size={12} /> Baseline
                       </Button>

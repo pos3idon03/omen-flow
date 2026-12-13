@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import LLMVendorsPage from '../pages/LLMVendorsPage';
 import { useLLMVendorsStore } from '../stores/llmVendorsStore';
 import { useUIStore } from '../stores/uiStore';
+import { asRole } from './asRole';
 
 const mockFetchVendors = vi.fn().mockResolvedValue(undefined);
 const mockCreateVendor = vi.fn().mockResolvedValue(undefined);
@@ -32,6 +33,8 @@ function renderPage() {
     </MemoryRouter>,
   );
 }
+
+beforeEach(() => asRole('Builder'));
 
 describe('LLMVendorsPage', () => {
   beforeEach(() => {

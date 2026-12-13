@@ -1,4 +1,5 @@
 import { Edit2, Trash2 } from 'lucide-react';
+import { useCanBuild } from '../../hooks/useRole';
 import Button from '../shared/Button';
 import BrandIcon from '../shared/BrandIcon';
 import SortableHeader from '../shared/SortableHeader';
@@ -26,6 +27,7 @@ export default function LLMVendorsTable({
   sortDirection,
   onSort,
 }: LLMVendorsTableProps) {
+  const canBuild = useCanBuild();
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-sm text-left">
@@ -35,7 +37,7 @@ export default function LLMVendorsTable({
             <SortableHeader label="Model" sortKey="model_name" activeSortKey={sortKey} direction={sortDirection} onSort={onSort} />
             <SortableHeader label="Input Cost / 1M Tokens" sortKey="input_cost_per_million_tokens" activeSortKey={sortKey} direction={sortDirection} onSort={onSort} />
             <SortableHeader label="Output Cost / 1M Tokens" sortKey="output_cost_per_million_tokens" activeSortKey={sortKey} direction={sortDirection} onSort={onSort} />
-            <th className="py-3 px-4">Actions</th>
+            {canBuild && <th className="py-3 px-4">Actions</th>}
           </tr>
         </thead>
         <tbody>
@@ -53,16 +55,18 @@ export default function LLMVendorsTable({
               <td className="py-3 px-4 text-spotify-silver">{vendor.model_name}</td>
               <td className="py-3 px-4 text-spotify-silver">{formatCost(vendor.input_cost_per_million_tokens)}</td>
               <td className="py-3 px-4 text-spotify-silver">{formatCost(vendor.output_cost_per_million_tokens)}</td>
-              <td className="py-3 px-4">
-                <div className="flex gap-2">
-                  <Button size="sm" variant="ghost" onClick={() => onEdit(vendor)} aria-label={`Edit ${vendor.vendor_name} ${vendor.model_name}`}>
-                    <Edit2 size={12} />
-                  </Button>
-                  <Button size="sm" variant="ghost" onClick={() => onDelete(vendor)} aria-label={`Delete ${vendor.vendor_name} ${vendor.model_name}`}>
-                    <Trash2 size={12} />
-                  </Button>
-                </div>
-              </td>
+              {canBuild && (
+                <td className="py-3 px-4">
+                  <div className="flex gap-2">
+                    <Button size="sm" variant="ghost" onClick={() => onEdit(vendor)} aria-label={`Edit ${vendor.vendor_name} ${vendor.model_name}`}>
+                      <Edit2 size={12} />
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => onDelete(vendor)} aria-label={`Delete ${vendor.vendor_name} ${vendor.model_name}`}>
+                      <Trash2 size={12} />
+                    </Button>
+                  </div>
+                </td>
+              )}
             </tr>
           ))}
         </tbody>

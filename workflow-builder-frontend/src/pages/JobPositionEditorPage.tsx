@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
+import { useCanBuild } from '../hooks/useRole';
 import { useUIStore } from '../stores/uiStore';
 import { useDepartmentStore } from '../stores/departmentStore';
 import { useWorkflowStore } from '../stores/workflowStore';
@@ -11,6 +12,8 @@ import Button from '../components/shared/Button';
 import Input from '../components/shared/Input';
 import TextArea from '../components/shared/TextArea';
 import Select from '../components/shared/Select';
+import NeedsBuilderRole from '../components/shared/NeedsBuilderRole';
+import SaveError from '../components/shared/SaveError';
 import { ArrowLeft, Loader2, Save, Plus, X } from 'lucide-react';
 import IconPicker from '../components/shared/IconPicker';
 
@@ -19,6 +22,7 @@ type Tab = 'general' | 'workflows' | 'agents';
 export default function JobPositionEditorPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const canBuild = useCanBuild();
   const addToast = useUIStore((s) => s.addToast);
   const departments = useDepartmentStore((s) => s.departments);
   const fetchDepartments = useDepartmentStore((s) => s.fetchDepartments);
@@ -30,6 +34,7 @@ export default function JobPositionEditorPage() {
   const [position, setPosition] = useState<JobPosition | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
   const [tab, setTab] = useState<Tab>('general');
 
   const [name, setName] = useState('');
@@ -75,6 +80,7 @@ export default function JobPositionEditorPage() {
   const handleSave = useCallback(async () => {
     if (!id || !name.trim()) return;
     setSaving(true);
+    setSaveError('');
     try {
       await jobPositionApi.updateJobPosition(id, {
         name: name.trim(),
@@ -85,7 +91,7 @@ export default function JobPositionEditorPage() {
       });
       addToast('Job position saved', 'success');
     } catch (err) {
-      addToast((err as Error).message, 'error');
+      setSaveError((err as Error).message);
     } finally {
       setSaving(false);
     }
@@ -192,73 +198,86 @@ export default function JobPositionEditorPage() {
 
           {tab === 'general' && (
             <div className="space-y-4">
-              <IconPicker
-                label="Icon"
-                value={icon}
-                color={iconColor}
-                onChange={(newIcon, newColor) => {
-                  setIcon(newIcon);
-                  setIconColor(newColor);
-                }}
-              />
+              {canBuild && (
+                <IconPicker
+                  label="Icon"
+                  value={icon}
+                  color={iconColor}
+                  onChange={(newIcon, newColor) => {
+                    setIcon(newIcon);
+                    setIconColor(newColor);
+                  }}
+                />
+              )}
               <Input
                 label="Name"
                 placeholder="Job position title"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
+                readOnly={!canBuild}
               />
               <TextArea
                 label="Description"
                 placeholder="Responsibilities and scope..."
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
+                readOnly={!canBuild}
                 rows={4}
               />
               <Select
                 label="Department"
                 value={departmentId}
                 onChange={(e) => setDepartmentId(e.target.value)}
+                disabled={!canBuild}
                 options={[
                   { value: '', label: '-- No Department --' },
                   ...departments.map((d) => ({ value: d.id, label: d.name })),
                 ]}
               />
+              <SaveError text={saveError} />
               <div className="flex justify-end pt-4">
-                <Button onClick={handleSave} disabled={saving || !name.trim()}>
-                  {saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
-                  Save
-                </Button>
+                {canBuild ? (
+                  <Button onClick={handleSave} disabled={saving || !name.trim()}>
+                    {saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+                    Save
+                  </Button>
+                ) : (
+                  <NeedsBuilderRole />
+                )}
               </div>
             </div>
           )}
 
           {tab === 'workflows' && (
             <div className="space-y-4">
-              <div className="flex items-center gap-2">
-                <select
-                  className="flex-1 px-3 py-2 rounded-md bg-spotify-darkgray border border-spotify-gray text-spotify-white text-sm"
-                  defaultValue=""
-                  onChange={(e) => {
-                    if (e.target.value) {
-                      addWorkflow(e.target.value);
-                      e.target.value = '';
-                    }
-                  }}
-                >
-                  <option value="" disabled>
-                    Add a workflow...
-                  </option>
-                  {availableWorkflows.map((wf) => (
-                    <option key={wf.id} value={wf.id}>
-                      {wf.name}
+              {canBuild && (
+                <div className="flex items-center gap-2">
+                  <select
+                    aria-label="Add a workflow"
+                    className="flex-1 px-3 py-2 rounded-md bg-spotify-darkgray border border-spotify-gray text-spotify-white text-sm"
+                    defaultValue=""
+                    onChange={(e) => {
+                      if (e.target.value) {
+                        addWorkflow(e.target.value);
+                        e.target.value = '';
+                      }
+                    }}
+                  >
+                    <option value="" disabled>
+                      Add a workflow...
                     </option>
-                  ))}
-                </select>
-              </div>
+                    {availableWorkflows.map((wf) => (
+                      <option key={wf.id} value={wf.id}>
+                        {wf.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               {allocatedWorkflowIds.length === 0 ? (
                 <p className="text-spotify-silver text-sm py-8 text-center">
-                  No workflows allocated. Use the dropdown above to add workflows.
+                  No workflows allocated.{canBuild && ' Use the dropdown above to add workflows.'}
                 </p>
               ) : (
                 <div className="space-y-2">
@@ -279,12 +298,15 @@ export default function JobPositionEditorPage() {
                             </p>
                           )}
                         </div>
-                        <button
-                          onClick={() => removeWorkflow(wfId)}
-                          className="text-spotify-silver hover:text-spotify-red transition-colors"
-                        >
-                          <X size={16} />
-                        </button>
+                        {canBuild && (
+                          <button
+                            aria-label={`Remove ${wf?.name ?? wfId}`}
+                            onClick={() => removeWorkflow(wfId)}
+                            className="text-spotify-silver hover:text-spotify-red transition-colors"
+                          >
+                            <X size={16} />
+                          </button>
+                        )}
                       </div>
                     );
                   })}
@@ -292,41 +314,48 @@ export default function JobPositionEditorPage() {
               )}
 
               <div className="flex justify-end pt-4">
-                <Button onClick={handleSaveWorkflows} disabled={saving}>
-                  {saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
-                  Save Workflows
-                </Button>
+                {canBuild ? (
+                  <Button onClick={handleSaveWorkflows} disabled={saving}>
+                    {saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+                    Save Workflows
+                  </Button>
+                ) : (
+                  <NeedsBuilderRole />
+                )}
               </div>
             </div>
           )}
 
           {tab === 'agents' && (
             <div className="space-y-4">
-              <div className="flex items-center gap-2">
-                <select
-                  className="flex-1 px-3 py-2 rounded-md bg-spotify-darkgray border border-spotify-gray text-spotify-white text-sm"
-                  defaultValue=""
-                  onChange={(e) => {
-                    if (e.target.value) {
-                      addAgent(e.target.value);
-                      e.target.value = '';
-                    }
-                  }}
-                >
-                  <option value="" disabled>
-                    Add an agent...
-                  </option>
-                  {availableAgents.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name}
+              {canBuild && (
+                <div className="flex items-center gap-2">
+                  <select
+                    aria-label="Add an agent"
+                    className="flex-1 px-3 py-2 rounded-md bg-spotify-darkgray border border-spotify-gray text-spotify-white text-sm"
+                    defaultValue=""
+                    onChange={(e) => {
+                      if (e.target.value) {
+                        addAgent(e.target.value);
+                        e.target.value = '';
+                      }
+                    }}
+                  >
+                    <option value="" disabled>
+                      Add an agent...
                     </option>
-                  ))}
-                </select>
-              </div>
+                    {availableAgents.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               {allocatedAgentIds.length === 0 ? (
                 <p className="text-spotify-silver text-sm py-8 text-center">
-                  No agents allocated. Use the dropdown above to add agents.
+                  No agents allocated.{canBuild && ' Use the dropdown above to add agents.'}
                 </p>
               ) : (
                 <div className="space-y-2">
@@ -347,12 +376,15 @@ export default function JobPositionEditorPage() {
                             </p>
                           )}
                         </div>
-                        <button
-                          onClick={() => removeAgent(agId)}
-                          className="text-spotify-silver hover:text-spotify-red transition-colors"
-                        >
-                          <X size={16} />
-                        </button>
+                        {canBuild && (
+                          <button
+                            aria-label={`Remove ${ag?.name ?? agId}`}
+                            onClick={() => removeAgent(agId)}
+                            className="text-spotify-silver hover:text-spotify-red transition-colors"
+                          >
+                            <X size={16} />
+                          </button>
+                        )}
                       </div>
                     );
                   })}
@@ -360,10 +392,14 @@ export default function JobPositionEditorPage() {
               )}
 
               <div className="flex justify-end pt-4">
-                <Button onClick={handleSaveAgents} disabled={saving}>
-                  {saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
-                  Save Agents
-                </Button>
+                {canBuild ? (
+                  <Button onClick={handleSaveAgents} disabled={saving}>
+                    {saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+                    Save Agents
+                  </Button>
+                ) : (
+                  <NeedsBuilderRole />
+                )}
               </div>
             </div>
           )}

@@ -1,5 +1,6 @@
 import { useEffect, useState, useRef, useCallback } from 'react';
 import type { RAGStoreDetail, GraphSample } from '../../types/rag';
+import { useCanBuild } from '../../hooks/useRole';
 import * as ragApi from '../../api/rag';
 import { useUIStore } from '../../stores/uiStore';
 import { useExtractionProgress } from '../../hooks/useExtractionProgress';
@@ -47,6 +48,7 @@ export default function GraphVisualizationTab({ store, onRefresh }: Props) {
   const [ForceGraph, setForceGraph] = useState<any>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const addToast = useUIStore((s) => s.addToast);
+  const canBuild = useCanBuild();
 
   const handleExtractionComplete = useCallback(() => {
     loadGraphSample();
@@ -178,7 +180,7 @@ export default function GraphVisualizationTab({ store, onRefresh }: Props) {
           {isProcessing && <ExtractionStatusLine progress={progress} />}
         </div>
         <div className="flex items-center gap-2">
-          {isProcessing && (
+          {isProcessing && canBuild && (
             <Button size="sm" variant="danger" onClick={handleCancelExtraction} disabled={cancelling}>
               <Square size={14} /> {cancelling ? 'Stopping...' : 'Stop'}
             </Button>
@@ -242,7 +244,7 @@ export default function GraphVisualizationTab({ store, onRefresh }: Props) {
           <div className="flex flex-col items-center justify-center h-full text-center">
             <Network size={48} className="text-spotify-lightgray mb-3" />
             <p className="text-spotify-silver text-sm">
-              {store.status === 'draft'
+              {store.status === 'draft' && canBuild
                 ? 'Run extraction to generate the knowledge graph.'
                 : store.status === 'processing'
                   ? 'Graph extraction is in progress...'

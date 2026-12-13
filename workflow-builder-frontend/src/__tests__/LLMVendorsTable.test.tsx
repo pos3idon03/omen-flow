@@ -1,7 +1,8 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import LLMVendorsTable from '../components/llm-vendors/LLMVendorsTable';
+import { asRole } from './asRole';
 
 const MOCK_VENDOR = {
   id: 'vendor-1',
@@ -12,6 +13,8 @@ const MOCK_VENDOR = {
   created_at: null,
   updated_at: null,
 };
+
+beforeEach(() => asRole('Builder'));
 
 describe('LLMVendorsTable', () => {
   it('renders vendor pricing values', () => {

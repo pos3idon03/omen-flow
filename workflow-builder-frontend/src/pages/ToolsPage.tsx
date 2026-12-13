@@ -337,7 +337,9 @@ export default function ToolsPage() {
                               </Button>
                             )}
                             <Button size="sm" variant="ghost" onClick={() => setHistoryTool(t)} title="Version history"><History size={12} /></Button>
-                            <Button size="sm" variant="ghost" onClick={() => setMemoryTool(t)} title="Tool memories"><Brain size={12} /></Button>
+                            {canBuild && (
+                              <Button size="sm" variant="ghost" onClick={() => setMemoryTool(t)} title="Tool memories"><Brain size={12} /></Button>
+                            )}
                             {canBuild && (
                               <Button size="sm" variant="ghost" onClick={() => openEdit(t)} title="Edit tool"><Edit2 size={12} /></Button>
                             )}

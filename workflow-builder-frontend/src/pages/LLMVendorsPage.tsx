@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Loader2, Plus } from 'lucide-react';
+import { useCanBuild } from '../hooks/useRole';
 import TopBar from '../components/layout/TopBar';
 import Button from '../components/shared/Button';
 import SearchInput from '../components/shared/SearchInput';
@@ -20,10 +21,13 @@ export default function LLMVendorsPage() {
   const deleteVendor = useLLMVendorsStore((s) => s.deleteVendor);
   const addToast = useUIStore((s) => s.addToast);
 
+  const canBuild = useCanBuild();
+
   const [search, setSearch] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [editingVendor, setEditingVendor] = useState<LLMVendorResponse | null>(null);
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
 
   const filteredVendors = useMemo(() => {
     const q = search.toLowerCase().trim();
@@ -46,16 +50,19 @@ export default function LLMVendorsPage() {
 
   const openCreate = () => {
     setEditingVendor(null);
+    setSaveError('');
     setModalOpen(true);
   };
 
   const openEdit = (vendor: LLMVendorResponse) => {
     setEditingVendor(vendor);
+    setSaveError('');
     setModalOpen(true);
   };
 
   const handleSave = async (request: CreateLLMVendorRequest) => {
     setSaving(true);
+    setSaveError('');
     try {
       if (editingVendor) {
         await updateVendor(editingVendor.id, request);
@@ -66,7 +73,7 @@ export default function LLMVendorsPage() {
       }
       setModalOpen(false);
     } catch (err) {
-      addToast((err as Error).message, 'error');
+      setSaveError((err as Error).message);
     } finally {
       setSaving(false);
     }
@@ -91,10 +98,12 @@ export default function LLMVendorsPage() {
   return (
     <>
       <TopBar title="LLM Vendors">
-        <Button onClick={openCreate}>
-          <Plus size={16} />
-          New Vendor
-        </Button>
+        {canBuild && (
+          <Button onClick={openCreate}>
+            <Plus size={16} />
+            New Vendor
+          </Button>
+        )}
       </TopBar>
 
       <div className="flex-1 overflow-y-auto p-6">
@@ -128,10 +137,12 @@ export default function LLMVendorsPage() {
         {!loading && vendors.length === 0 && !error && (
           <div className="flex flex-col items-center justify-center h-64">
             <p className="text-spotify-silver mb-4">No LLM vendors configured yet.</p>
-            <Button onClick={openCreate}>
-              <Plus size={16} />
-              Add Vendor
-            </Button>
+            {canBuild && (
+              <Button onClick={openCreate}>
+                <Plus size={16} />
+                Add Vendor
+              </Button>
+            )}
           </div>
         )}
       </div>
@@ -140,6 +151,7 @@ export default function LLMVendorsPage() {
         open={modalOpen}
         vendor={editingVendor}
         saving={saving}
+        saveError={saveError}
         onClose={() => setModalOpen(false)}
         onSave={handleSave}
       />

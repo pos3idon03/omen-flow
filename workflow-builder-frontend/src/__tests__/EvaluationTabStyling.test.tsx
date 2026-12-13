@@ -1,5 +1,5 @@
 import React from 'react';
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import EvaluationTab, {
   isErrorAnswer,
@@ -10,6 +10,7 @@ import EvaluationTab, {
   PipelineResult,
 } from '../components/rag/EvaluationTab';
 import type { EvaluationResultItem, RAGStoreDetail } from '../types/rag';
+import { asRole } from './asRole';
 
 const stableAddToast = vi.fn();
 vi.mock('../stores/uiStore', () => ({
@@ -35,6 +36,8 @@ vi.mock('../api/rag', () => ({
 // ---------------------------------------------------------------------------
 // Helper function tests
 // ---------------------------------------------------------------------------
+
+beforeEach(() => asRole('Builder'));
 
 describe('isErrorAnswer', () => {
   it('detects answers starting with "Error"', () => {

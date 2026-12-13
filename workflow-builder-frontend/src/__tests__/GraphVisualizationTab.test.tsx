@@ -4,6 +4,7 @@ import GraphVisualizationTab from '../components/rag/GraphVisualizationTab';
 import type { RAGStoreDetail } from '../types/rag';
 import { useExtractionProgress } from '../hooks/useExtractionProgress';
 import type { ExtractionProgressState } from '../hooks/useExtractionProgress';
+import { asRole } from './asRole';
 
 vi.mock('../hooks/useExtractionProgress', () => ({
   useExtractionProgress: vi.fn(),
@@ -69,6 +70,8 @@ function setMockProgress(state: Partial<ExtractionProgressState>) {
 beforeEach(() => {
   setMockProgress({});
 });
+
+beforeEach(() => asRole('Builder'));
 
 describe('GraphVisualizationTab', () => {
   it('shows triple count and document count from store when not processing', () => {

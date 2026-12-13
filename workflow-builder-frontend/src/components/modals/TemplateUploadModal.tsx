@@ -3,6 +3,7 @@ import Modal from '../shared/Modal';
 import Input from '../shared/Input';
 import Select from '../shared/Select';
 import Button from '../shared/Button';
+import SaveError from '../shared/SaveError';
 import { Loader2, Upload } from 'lucide-react';
 import type { TemplateCategory } from '../../types/template';
 
@@ -31,6 +32,7 @@ export default function TemplateUploadModal({ open, onClose, onUpload }: Templat
   const [tags, setTags] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [saveError, setSaveError] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -41,16 +43,20 @@ export default function TemplateUploadModal({ open, onClose, onUpload }: Templat
       setTags('');
       setFile(null);
       setUploading(false);
+      setSaveError('');
     }
   }, [open]);
 
   const handleSubmit = async () => {
     if (!file || !name.trim()) return;
     setUploading(true);
+    setSaveError('');
     try {
       const tagList = tags.split(',').map((t) => t.trim()).filter(Boolean);
       await onUpload(file, name.trim(), category, description.trim(), tagList);
       onClose();
+    } catch (err) {
+      setSaveError((err as Error).message);
     } finally {
       setUploading(false);
     }
@@ -104,6 +110,7 @@ export default function TemplateUploadModal({ open, onClose, onUpload }: Templat
             </p>
           )}
         </div>
+        <SaveError text={saveError} />
       </div>
 
       <div className="flex justify-end gap-3 pt-4 border-t border-spotify-gray mt-4">

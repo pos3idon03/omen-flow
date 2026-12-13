@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 import type { RAGStoreDetail } from '../../types/rag';
 import { useUIStore } from '../../stores/uiStore';
+import { useCanBuild } from '../../hooks/useRole';
 import * as ragApi from '../../api/rag';
 import Button from '../shared/Button';
 import { Upload, Trash2, FileText, Loader2, CheckCircle, AlertCircle } from 'lucide-react';
@@ -19,6 +20,7 @@ const DOC_STATUS_ICON: Record<string, React.ReactNode> = {
 
 export default function DataIngestionTab({ store, onRefresh }: Props) {
   const addToast = useUIStore((s) => s.addToast);
+  const canBuild = useCanBuild();
   const [uploading, setUploading] = useState(false);
   const [dragOver, setDragOver] = useState(false);
 
@@ -62,49 +64,51 @@ export default function DataIngestionTab({ store, onRefresh }: Props) {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h3 className="text-lg font-semibold text-spotify-white mb-2">Upload Documents</h3>
-        <p className="text-sm text-spotify-silver mb-4">
-          Drag and drop PDFs, Markdown files, or CSVs to build your knowledge graph.
-        </p>
+      {canBuild && (
+        <div>
+          <h3 className="text-lg font-semibold text-spotify-white mb-2">Upload Documents</h3>
+          <p className="text-sm text-spotify-silver mb-4">
+            Drag and drop PDFs, Markdown files, or CSVs to build your knowledge graph.
+          </p>
 
-        <div
-          onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
-          onDragLeave={() => setDragOver(false)}
-          onDrop={handleDrop}
-          className={`border-2 border-dashed rounded-xl p-10 text-center transition-colors cursor-pointer ${
-            dragOver
-              ? 'border-spotify-green bg-spotify-green/5'
-              : 'border-spotify-gray hover:border-spotify-line'
-          }`}
-          onClick={() => document.getElementById('rag-file-input')?.click()}
-        >
-          {uploading ? (
-            <div className="flex flex-col items-center gap-2">
-              <Loader2 className="animate-spin text-spotify-green" size={32} />
-              <p className="text-sm text-spotify-silver">Uploading...</p>
-            </div>
-          ) : (
-            <div className="flex flex-col items-center gap-2">
-              <Upload size={32} className="text-spotify-lightgray" />
-              <p className="text-spotify-silver">
-                Drop files here or <span className="text-spotify-green">browse</span>
-              </p>
-              <p className="text-xs text-spotify-lightgray">
-                Supported: PDF, Word, Excel, PowerPoint, CSV, Markdown, Images (max 50 MB)
-              </p>
-            </div>
-          )}
-          <input
-            id="rag-file-input"
-            type="file"
-            multiple
-            accept=".pdf,.md,.csv,.txt,.xlsx,.xls,.pptx,.ppt,.docx,.doc,.jpeg,.jpg,.png,.gif,.webp"
-            className="hidden"
-            onChange={(e) => handleFiles(e.target.files)}
-          />
+          <div
+            onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
+            onDragLeave={() => setDragOver(false)}
+            onDrop={handleDrop}
+            className={`border-2 border-dashed rounded-xl p-10 text-center transition-colors cursor-pointer ${
+              dragOver
+                ? 'border-spotify-green bg-spotify-green/5'
+                : 'border-spotify-gray hover:border-spotify-line'
+            }`}
+            onClick={() => document.getElementById('rag-file-input')?.click()}
+          >
+            {uploading ? (
+              <div className="flex flex-col items-center gap-2">
+                <Loader2 className="animate-spin text-spotify-green" size={32} />
+                <p className="text-sm text-spotify-silver">Uploading...</p>
+              </div>
+            ) : (
+              <div className="flex flex-col items-center gap-2">
+                <Upload size={32} className="text-spotify-lightgray" />
+                <p className="text-spotify-silver">
+                  Drop files here or <span className="text-spotify-green">browse</span>
+                </p>
+                <p className="text-xs text-spotify-lightgray">
+                  Supported: PDF, Word, Excel, PowerPoint, CSV, Markdown, Images (max 50 MB)
+                </p>
+              </div>
+            )}
+            <input
+              id="rag-file-input"
+              type="file"
+              multiple
+              accept=".pdf,.md,.csv,.txt,.xlsx,.xls,.pptx,.ppt,.docx,.doc,.jpeg,.jpg,.png,.gif,.webp"
+              className="hidden"
+              onChange={(e) => handleFiles(e.target.files)}
+            />
+          </div>
         </div>
-      </div>
+      )}
 
       <div>
         <h3 className="text-lg font-semibold text-spotify-white mb-4">
@@ -131,9 +135,11 @@ export default function DataIngestionTab({ store, onRefresh }: Props) {
                     </p>
                   </div>
                 </div>
-                <Button size="sm" variant="ghost" onClick={() => handleDelete(doc.id)}>
-                  <Trash2 size={12} />
-                </Button>
+                {canBuild && (
+                  <Button size="sm" variant="ghost" aria-label={`Delete ${doc.filename}`} onClick={() => handleDelete(doc.id)}>
+                    <Trash2 size={12} />
+                  </Button>
+                )}
               </div>
             ))}
           </div>

@@ -13,6 +13,7 @@ import {
 import TopBar from '../components/layout/TopBar';
 import EvaluationDetailModal from '../components/observability/EvaluationDetailModal';
 import EvaluationTrendChart from '../components/observability/EvaluationTrendChart';
+import { useCanBuild } from '../hooks/useRole';
 import WorkflowMemoriesTab from '../components/observability/WorkflowMemoriesTab';
 import * as observabilityApi from '../api/observability';
 import type { WorkflowDetail, TraceSummary } from '../types/observability';
@@ -72,6 +73,7 @@ function scoreColorClass(score: number): string {
 
 export default function WorkflowDetailPage() {
   const { workflowId = '' } = useParams();
+  const canBuild = useCanBuild();
   const [activeTab, setActiveTab] = useState<TabId>('runs');
   const [detail, setDetail] = useState<WorkflowDetail | null>(null);
   const [traces, setTraces] = useState<TraceSummary[]>([]);
@@ -129,7 +131,7 @@ export default function WorkflowDetailPage() {
 
       <div className="border-b border-spotify-gray">
         <div className="flex gap-0 px-6">
-          {TABS.map((tab) => (
+          {TABS.filter((tab) => canBuild || tab.id !== 'memories').map((tab) => (
             <button
               key={tab.id}
               onClick={() => setActiveTab(tab.id)}

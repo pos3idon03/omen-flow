@@ -32,7 +32,7 @@ const QUESTION = { type: 'interrupt' as const, ...guardEvent({ to: 'board' }), n
 describe('a second press in the same moment does nothing more', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    asRole('workflow_creator');
+    asRole('Builder');
     vi.mocked(listApprovals).mockResolvedValue({ to_give: [approvalRow()], to_receive: [], done: [] });
     vi.mocked(startRun).mockResolvedValue({ run_id: 'r1', thread_id: 't1', status: 'queued' });
   });

@@ -74,14 +74,13 @@ export default function RAGDetailPage() {
     };
   }, [id, currentStore?.status, fetchStore]);
 
+  /** Throws when the server refuses, so that the form can say why. */
   const handleSaveConfig = async (config: Record<string, unknown>) => {
     if (!id) return;
     setSaving(true);
     try {
       await updateStore(id, { config });
       addToast('Configuration saved', 'success');
-    } catch (err) {
-      addToast((err as Error).message, 'error');
     } finally {
       setSaving(false);
     }

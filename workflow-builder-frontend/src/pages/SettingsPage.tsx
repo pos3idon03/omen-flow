@@ -3,10 +3,12 @@ import { useSettingsStore } from '../stores/settingsStore';
 import { useLLMStore } from '../stores/llmStore';
 import { useTemplateStore } from '../stores/templateStore';
 import { useUIStore } from '../stores/uiStore';
+import { useCanBuild } from '../hooks/useRole';
 import TopBar from '../components/layout/TopBar';
 import Button from '../components/shared/Button';
 import Select from '../components/shared/Select';
 import TextArea from '../components/shared/TextArea';
+import NeedsBuilderRole from '../components/shared/NeedsBuilderRole';
 import TemplateUploadModal from '../components/modals/TemplateUploadModal';
 import AccountSecurity from '../components/settings/AccountSecurity';
 import { Loader2, Save, Zap, Info, Upload, Trash2, Download, FileText, Star } from 'lucide-react';
@@ -73,6 +75,7 @@ export default function SettingsPage() {
   const fetchConfigs = useLLMStore((s) => s.fetchConfigs);
 
   const addToast = useUIStore((s) => s.addToast);
+  const canBuild = useCanBuild();
 
   const [primaryId, setPrimaryId] = useState<string>(NONE_VALUE);
   const [secondaryId, setSecondaryId] = useState<string>(NONE_VALUE);
@@ -278,10 +281,11 @@ export default function SettingsPage() {
     other: 'bg-gray-500/15 text-spotify-lightgray border-gray-500/30',
   };
 
-  const renderLlmRow = (
+  const renderModelRow = (
     label: string,
     value: string,
     onChange: (v: string) => void,
+    options: { value: string; label: string }[],
   ) => (
     <div className="flex items-end gap-3">
       <div className="flex-1">
@@ -289,22 +293,25 @@ export default function SettingsPage() {
           label={label}
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          options={llmOptions}
+          options={options}
+          disabled={!canBuild}
         />
       </div>
-      <Button
-        size="sm"
-        variant="ghost"
-        disabled={value === NONE_VALUE || testingId === value}
-        onClick={() => handleTest(value)}
-      >
-        {testingId === value ? (
-          <Loader2 size={14} className="animate-spin" />
-        ) : (
-          <Zap size={14} />
-        )}
-        Test
-      </Button>
+      {canBuild && (
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={value === NONE_VALUE || testingId === value}
+          onClick={() => handleTest(value)}
+        >
+          {testingId === value ? (
+            <Loader2 size={14} className="animate-spin" />
+          ) : (
+            <Zap size={14} />
+          )}
+          Test
+        </Button>
+      )}
     </div>
   );
 
@@ -339,9 +346,9 @@ export default function SettingsPage() {
           </p>
 
           <div className="space-y-5 max-w-xl">
-            {renderLlmRow('Primary LLM', primaryId, setPrimaryId)}
-            {renderLlmRow('Secondary LLM', secondaryId, setSecondaryId)}
-            {renderLlmRow('Tertiary LLM', tertiaryId, setTertiaryId)}
+            {renderModelRow('Primary LLM', primaryId, setPrimaryId, llmOptions)}
+            {renderModelRow('Secondary LLM', secondaryId, setSecondaryId, llmOptions)}
+            {renderModelRow('Tertiary LLM', tertiaryId, setTertiaryId, llmOptions)}
           </div>
 
           <div className="mt-8 mb-2">
@@ -354,52 +361,8 @@ export default function SettingsPage() {
               Secondary.
             </p>
             <div className="space-y-5 max-w-xl">
-              <div className="flex items-end gap-3">
-                <div className="flex-1">
-                  <Select
-                    label="Primary Embedding Model"
-                    value={primaryEmbeddingId}
-                    onChange={(e) => setPrimaryEmbeddingId(e.target.value)}
-                    options={embeddingOptions}
-                  />
-                </div>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={primaryEmbeddingId === NONE_VALUE || testingId === primaryEmbeddingId}
-                  onClick={() => handleTest(primaryEmbeddingId)}
-                >
-                  {testingId === primaryEmbeddingId ? (
-                    <Loader2 size={14} className="animate-spin" />
-                  ) : (
-                    <Zap size={14} />
-                  )}
-                  Test
-                </Button>
-              </div>
-              <div className="flex items-end gap-3">
-                <div className="flex-1">
-                  <Select
-                    label="Secondary Embedding Model"
-                    value={secondaryEmbeddingId}
-                    onChange={(e) => setSecondaryEmbeddingId(e.target.value)}
-                    options={embeddingOptions}
-                  />
-                </div>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={secondaryEmbeddingId === NONE_VALUE || testingId === secondaryEmbeddingId}
-                  onClick={() => handleTest(secondaryEmbeddingId)}
-                >
-                  {testingId === secondaryEmbeddingId ? (
-                    <Loader2 size={14} className="animate-spin" />
-                  ) : (
-                    <Zap size={14} />
-                  )}
-                  Test
-                </Button>
-              </div>
+              {renderModelRow('Primary Embedding Model', primaryEmbeddingId, setPrimaryEmbeddingId, embeddingOptions)}
+              {renderModelRow('Secondary Embedding Model', secondaryEmbeddingId, setSecondaryEmbeddingId, embeddingOptions)}
             </div>
           </div>
 
@@ -413,64 +376,24 @@ export default function SettingsPage() {
               falls back to Primary, then Secondary.
             </p>
             <div className="space-y-5 max-w-xl">
-              <div className="flex items-end gap-3">
-                <div className="flex-1">
-                  <Select
-                    label="Primary OCR LLM"
-                    value={primaryOcrId}
-                    onChange={(e) => setPrimaryOcrId(e.target.value)}
-                    options={ocrOptions}
-                  />
-                </div>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={primaryOcrId === NONE_VALUE || testingId === primaryOcrId}
-                  onClick={() => handleTest(primaryOcrId)}
-                >
-                  {testingId === primaryOcrId ? (
-                    <Loader2 size={14} className="animate-spin" />
-                  ) : (
-                    <Zap size={14} />
-                  )}
-                  Test
-                </Button>
-              </div>
-              <div className="flex items-end gap-3">
-                <div className="flex-1">
-                  <Select
-                    label="Secondary OCR LLM"
-                    value={secondaryOcrId}
-                    onChange={(e) => setSecondaryOcrId(e.target.value)}
-                    options={ocrOptions}
-                  />
-                </div>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={secondaryOcrId === NONE_VALUE || testingId === secondaryOcrId}
-                  onClick={() => handleTest(secondaryOcrId)}
-                >
-                  {testingId === secondaryOcrId ? (
-                    <Loader2 size={14} className="animate-spin" />
-                  ) : (
-                    <Zap size={14} />
-                  )}
-                  Test
-                </Button>
-              </div>
+              {renderModelRow('Primary OCR LLM', primaryOcrId, setPrimaryOcrId, ocrOptions)}
+              {renderModelRow('Secondary OCR LLM', secondaryOcrId, setSecondaryOcrId, ocrOptions)}
             </div>
           </div>
 
           <div className="flex justify-end mt-6">
-            <Button onClick={handleSaveLlm} disabled={savingLlm}>
-              {savingLlm ? (
-                <Loader2 size={16} className="animate-spin" />
-              ) : (
-                <Save size={16} />
-              )}
-              {savingLlm ? 'Saving...' : 'Save LLM Preferences'}
-            </Button>
+            {canBuild ? (
+              <Button onClick={handleSaveLlm} disabled={savingLlm}>
+                {savingLlm ? (
+                  <Loader2 size={16} className="animate-spin" />
+                ) : (
+                  <Save size={16} />
+                )}
+                {savingLlm ? 'Saving...' : 'Save LLM Preferences'}
+              </Button>
+            ) : (
+              <NeedsBuilderRole />
+            )}
           </div>
         </section>
 
@@ -513,6 +436,8 @@ export default function SettingsPage() {
                   onChange={(e) =>
                     handleSoulFieldChange(section.key, e.target.value)
                   }
+                  readOnly={!canBuild}
+                  aria-label={section.title}
                   className="font-mono text-sm"
                 />
               </div>
@@ -520,14 +445,18 @@ export default function SettingsPage() {
           </div>
 
           <div className="flex justify-end mt-6">
-            <Button onClick={handleSaveSoul} disabled={savingSoul}>
-              {savingSoul ? (
-                <Loader2 size={16} className="animate-spin" />
-              ) : (
-                <Save size={16} />
-              )}
-              {savingSoul ? 'Saving...' : 'Save SOUL Description'}
-            </Button>
+            {canBuild ? (
+              <Button onClick={handleSaveSoul} disabled={savingSoul}>
+                {savingSoul ? (
+                  <Loader2 size={16} className="animate-spin" />
+                ) : (
+                  <Save size={16} />
+                )}
+                {savingSoul ? 'Saving...' : 'Save SOUL Description'}
+              </Button>
+            ) : (
+              <NeedsBuilderRole />
+            )}
           </div>
         </section>
 
@@ -537,10 +466,12 @@ export default function SettingsPage() {
             <h2 className="text-lg font-semibold text-spotify-white">
               Document Templates
             </h2>
-            <Button size="sm" onClick={() => setUploadModalOpen(true)}>
-              <Upload size={14} />
-              Upload Template
-            </Button>
+            {canBuild && (
+              <Button size="sm" onClick={() => setUploadModalOpen(true)}>
+                <Upload size={14} />
+                Upload Template
+              </Button>
+            )}
           </div>
           <p className="text-sm text-spotify-silver mb-6">
             Upload and manage reusable document templates (presentations, newsletters,
@@ -577,7 +508,7 @@ export default function SettingsPage() {
           ) : filteredTemplates.length === 0 ? (
             <p className="text-sm text-spotify-lightgray text-center py-8">
               {templates.length === 0
-                ? 'No templates uploaded yet. Click "Upload Template" to get started.'
+                ? `No templates uploaded yet.${canBuild ? ' Click "Upload Template" to get started.' : ''}`
                 : 'No templates match the selected category.'}
             </p>
           ) : (
@@ -640,18 +571,20 @@ export default function SettingsPage() {
                         <Download size={14} />
                       </a>
                     )}
-                    <button
-                      onClick={() => handleDeleteTemplate(tmpl.id)}
-                      disabled={deletingId === tmpl.id}
-                      className="p-1.5 rounded text-spotify-silver hover:text-red-400 transition-colors disabled:opacity-50"
-                      title="Delete"
-                    >
-                      {deletingId === tmpl.id ? (
-                        <Loader2 size={14} className="animate-spin" />
-                      ) : (
-                        <Trash2 size={14} />
-                      )}
-                    </button>
+                    {canBuild && (
+                      <button
+                        onClick={() => handleDeleteTemplate(tmpl.id)}
+                        disabled={deletingId === tmpl.id}
+                        className="p-1.5 rounded text-spotify-silver hover:text-red-400 transition-colors disabled:opacity-50"
+                        title={`Delete ${tmpl.name}`}
+                      >
+                        {deletingId === tmpl.id ? (
+                          <Loader2 size={14} className="animate-spin" />
+                        ) : (
+                          <Trash2 size={14} />
+                        )}
+                      </button>
+                    )}
                   </div>
                 </div>
               ))}
