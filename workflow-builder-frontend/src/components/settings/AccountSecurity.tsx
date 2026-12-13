@@ -141,7 +141,7 @@ function ChangePasswordForm() {
           required
         />
       </div>
-      {error && <p className="text-xs text-red-400">{error}</p>}
+      {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
       <button
         type="submit"
         disabled={loading}
@@ -253,7 +253,7 @@ function TwoFactorSection() {
         <p className="text-xs text-spotify-lightgray">
           Authenticator app configured &middot; {recoveryCodesRemaining} recovery codes remaining
         </p>
-        {error && <p className="text-xs text-red-400">{error}</p>}
+        {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
         {showDisable ? (
           <form onSubmit={handleDisable} className="space-y-2">
             <label className="block text-xs text-spotify-silver">
@@ -340,7 +340,7 @@ function TwoFactorSection() {
         >
           Continue
         </button>
-        {error && <p className="text-xs text-red-400">{error}</p>}
+        {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
       </div>
     );
   }
@@ -364,7 +364,7 @@ function TwoFactorSection() {
             required
           />
         </div>
-        {error && <p className="text-xs text-red-400">{error}</p>}
+        {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
         <div className="flex gap-2">
           <button
             type="submit"
@@ -390,7 +390,7 @@ function TwoFactorSection() {
       <p className="text-sm text-spotify-silver">
         Add an extra layer of security by enabling authenticator-app-based two-factor authentication.
       </p>
-      {error && <p className="text-xs text-red-400">{error}</p>}
+      {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
       <button
         type="button"
         onClick={handleSetup}
