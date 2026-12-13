@@ -3,9 +3,11 @@
 import json
 from datetime import timedelta
 
+import httpx
 import pytest
+from supabase_auth import SyncGoTrueClient
 
-from app.dal import user_dal
+from app.dal import database, user_dal
 from tests.conftest import ANN, BOB, PASSWORD
 
 NEW = "another-password-2"
@@ -134,6 +136,33 @@ async def test_a_change_needs_the_present_password(real):
 async def test_nobody_changes_a_password_without_signing_in(real):
     answer = await real.send("POST", "/auth/change-password", old_password=PASSWORD, new_password=NEW)
     assert answer.status_code == 401
+
+
+@pytest.mark.parametrize("answered,said", [
+    ({"code": "weak_password", "weak_password": {"reasons": ["length", "pwned"]}}, ["too short", "leak"]),
+    ({"code": "weak_password", "weak_password": {"reasons": ["characters"]}}, ["capital letters"]),
+    ({"code": "weak_password", "weak_password": {"reasons": ["something new"]}}, ["too easy to guess"]),
+    ({"code": "same_password"}, ["the same as the old one"]),
+    ({"code": "validation_failed"}, ["too long", "72"]),  # the only other thing that it checks of a password
+])
+async def test_a_password_that_supabase_refuses_is_answered_with_the_reason(real, link, monkeypatch, answered, said):
+    """With the client of Supabase itself, which makes its errors from such answers."""
+    def answer(request: httpx.Request) -> httpx.Response:
+        body = {"message": "at postgresql://secret", **answered}
+        return httpx.Response(422, json=body, headers={"x-supabase-api-version": "2024-01-01"})
+
+    client = SyncGoTrueClient(url="https://x.example", http_client=httpx.Client(transport=httpx.MockTransport(answer)))
+    token = await link()
+    with monkeypatch.context() as patch:
+        patch.setattr(database._supabase.auth.admin, "update_user_by_id", client.admin.update_user_by_id)
+        changed = await real.by(ANN, "POST", "/auth/change-password", old_password=PASSWORD, new_password=NEW)
+        by_mail = await reset(real, token)
+    for refused in (changed, by_mail):
+        assert refused.status_code == 400 and "secret" not in refused.text
+        assert [part for part in said if part not in refused.json()["detail"]] == []
+        assert "The old one still counts" in refused.json()["detail"]
+    assert "sign in again" in changed.json()["detail"] and "link still works" in by_mail.json()["detail"]
+    assert (await login(real, PASSWORD)).status_code == 200 and (await reset(real, token)).status_code == 200
 
 
 @pytest.mark.parametrize("length,status", [(7, 422), (8, 200), (1024, 200), (1025, 422)])
