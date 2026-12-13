@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { vi } from 'vitest';
 import ApprovalSummary from '../ApprovalSummary';
-import { fetchApprovalsCategorised } from '../../../api/approvals';
+import { listApprovals } from '../../../api/approvals';
 
 function daysAgo(n: number): string {
   const d = new Date();
@@ -12,7 +12,7 @@ function daysAgo(n: number): string {
 }
 
 vi.mock('../../../api/approvals', () => ({
-  fetchApprovalsCategorised: vi.fn().mockResolvedValue({
+  listApprovals: vi.fn().mockResolvedValue({
     to_give: [
       {
         id: 'a1',
@@ -144,7 +144,7 @@ describe('ApprovalSummary', () => {
     const recentDate = daysAgo(2);
     const oldDate = daysAgo(10);
 
-    vi.mocked(fetchApprovalsCategorised).mockResolvedValueOnce({
+    vi.mocked(listApprovals).mockResolvedValueOnce({
       to_give: [],
       to_receive: [],
       done: [
@@ -192,7 +192,7 @@ describe('ApprovalSummary', () => {
     const recentDate = daysAgo(1);
     const oldDate = daysAgo(14);
 
-    vi.mocked(fetchApprovalsCategorised).mockResolvedValueOnce({
+    vi.mocked(listApprovals).mockResolvedValueOnce({
       to_give: [],
       to_receive: [],
       done: [
@@ -240,11 +240,11 @@ describe('ApprovalSummary', () => {
     vi.useFakeTimers();
     renderWithRouter();
     await Promise.resolve();
-    expect(fetchApprovalsCategorised).toHaveBeenCalledTimes(1);
+    expect(listApprovals).toHaveBeenCalledTimes(1);
 
     await vi.advanceTimersByTimeAsync(30_000);
     await Promise.resolve();
-    expect(fetchApprovalsCategorised).toHaveBeenCalledTimes(2);
+    expect(listApprovals).toHaveBeenCalledTimes(2);
   });
 
   it('renders section icons in each header', async () => {
@@ -280,11 +280,11 @@ describe('ApprovalSummary', () => {
   it('refetches approvals on focus and visible tab changes', async () => {
     renderWithRouter();
     await Promise.resolve();
-    expect(fetchApprovalsCategorised).toHaveBeenCalledTimes(1);
+    expect(listApprovals).toHaveBeenCalledTimes(1);
 
     window.dispatchEvent(new Event('focus'));
     await Promise.resolve();
-    expect(fetchApprovalsCategorised).toHaveBeenCalledTimes(2);
+    expect(listApprovals).toHaveBeenCalledTimes(2);
 
     Object.defineProperty(document, 'visibilityState', {
       configurable: true,
@@ -292,6 +292,6 @@ describe('ApprovalSummary', () => {
     });
     document.dispatchEvent(new Event('visibilitychange'));
     await Promise.resolve();
-    expect(fetchApprovalsCategorised).toHaveBeenCalledTimes(3);
+    expect(listApprovals).toHaveBeenCalledTimes(3);
   });
 });

@@ -9,7 +9,7 @@ const mockResolveApproval = vi.fn().mockResolvedValue({ id: 'test-1', status: 'a
 const mockSubscribeToApprovalRun = vi.fn();
 
 vi.mock('../../../api/approvals', () => ({
-  fetchApprovalsCategorised: vi.fn().mockResolvedValue({ to_give: [], to_receive: [], done: [] }),
+  listApprovals: vi.fn().mockResolvedValue({ to_give: [], to_receive: [], done: [] }),
   resolveApproval: vi.fn().mockResolvedValue({ id: 'test-1', status: 'approved' }),
 }));
 

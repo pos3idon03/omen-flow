@@ -29,7 +29,6 @@ describe('interrupt detection from conversation messages', () => {
     useChatStore.setState({
       conversations: [],
       activeConversationId: null,
-      interruptPending: false,
       running: false,
     });
   });
@@ -86,27 +85,6 @@ describe('interrupt detection from conversation messages', () => {
     const state = useChatStore.getState();
     const active = state.getActiveConversation();
     expect(active!.messages.length).toBe(0);
-  });
-});
-
-describe('interruptWorkflowId on Conversation', () => {
-  it('stores interruptWorkflowId on the conversation object', () => {
-    const conv = makeConversation({
-      interruptWorkflowId: 'wf-123',
-      workflowId: 'wf-456',
-    });
-
-    expect(conv.interruptWorkflowId).toBe('wf-123');
-    expect(conv.workflowId).toBe('wf-456');
-  });
-
-  it('falls back to workflowId when interruptWorkflowId is undefined', () => {
-    const conv = makeConversation({
-      workflowId: 'wf-456',
-    });
-
-    const wfId = conv.interruptWorkflowId || conv.workflowId;
-    expect(wfId).toBe('wf-456');
   });
 });
 

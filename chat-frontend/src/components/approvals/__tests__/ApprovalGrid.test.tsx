@@ -3,10 +3,10 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import ApprovalGrid from '../ApprovalGrid';
-import { fetchApprovalsCategorised } from '../../../api/approvals';
+import { listApprovals } from '../../../api/approvals';
 
 vi.mock('../../../api/approvals', () => ({
-  fetchApprovalsCategorised: vi.fn().mockResolvedValue({
+  listApprovals: vi.fn().mockResolvedValue({
     to_give: [
       {
         id: 'a1',
@@ -137,17 +137,17 @@ describe('ApprovalGrid', () => {
     vi.useFakeTimers();
     render(<ApprovalGrid />);
     await Promise.resolve();
-    const initialCalls = vi.mocked(fetchApprovalsCategorised).mock.calls.length;
+    const initialCalls = vi.mocked(listApprovals).mock.calls.length;
     expect(initialCalls).toBeGreaterThan(0);
 
     await vi.advanceTimersByTimeAsync(30_000);
     await Promise.resolve();
-    const afterPollCalls = vi.mocked(fetchApprovalsCategorised).mock.calls.length;
+    const afterPollCalls = vi.mocked(listApprovals).mock.calls.length;
     expect(afterPollCalls).toBeGreaterThan(initialCalls);
 
     window.dispatchEvent(new Event('focus'));
     await Promise.resolve();
-    const afterFocusCalls = vi.mocked(fetchApprovalsCategorised).mock.calls.length;
+    const afterFocusCalls = vi.mocked(listApprovals).mock.calls.length;
     expect(afterFocusCalls).toBeGreaterThan(afterPollCalls);
 
     Object.defineProperty(document, 'visibilityState', {
@@ -156,7 +156,7 @@ describe('ApprovalGrid', () => {
     });
     document.dispatchEvent(new Event('visibilitychange'));
     await Promise.resolve();
-    const afterVisibilityCalls = vi.mocked(fetchApprovalsCategorised).mock.calls.length;
+    const afterVisibilityCalls = vi.mocked(listApprovals).mock.calls.length;
     expect(afterVisibilityCalls).toBeGreaterThan(afterFocusCalls);
   });
 });

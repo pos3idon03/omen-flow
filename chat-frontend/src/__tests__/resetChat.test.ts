@@ -44,7 +44,6 @@ describe('chatStore.resetChat', () => {
       controller: null,
       loadingHistory: false,
       hasMore: {},
-      interruptPending: false,
       pendingRouteMatch: null,
     });
   });
@@ -56,7 +55,6 @@ describe('chatStore.resetChat', () => {
       activeNodeName: 'agent-1',
       activeThinking: ['thinking...'],
       activeToolCalls: ['search'],
-      interruptPending: true,
       pendingRouteMatch: {
         userMessage: 'hello',
         matchedWorkflow: { id: 'wf-1', name: 'Test', description: '' },
@@ -74,7 +72,6 @@ describe('chatStore.resetChat', () => {
     expect(state.activeNodeName).toBeNull();
     expect(state.activeThinking).toEqual([]);
     expect(state.activeToolCalls).toEqual([]);
-    expect(state.interruptPending).toBe(false);
     expect(state.pendingRouteMatch).toBeNull();
     expect(state.running).toBe(false);
     expect(state.controller).toBeNull();

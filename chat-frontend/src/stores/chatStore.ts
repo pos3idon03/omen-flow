@@ -1,19 +1,12 @@
 import { create } from 'zustand';
 import type { ChatMessage, Conversation, PendingRouteMatch } from '../types/chat';
-import type { Attachment, SSEEvent, RoutingStep, DocumentProgress } from '../types/execution';
+import type { ApprovalDecision } from '../types/approval';
+import type { Attachment, RoutingStep, DocumentProgress, SSEEvent } from '../types/execution';
 import type { AgentEvaluation, TrajectoryStep } from '../types/evaluation';
 import { uploadAttachment, terminateThread, matchWorkflowRoute, generateChatTitle } from '../api/chat';
 import { fetchWorkflowAvgDuration } from '../api/observability';
-import { pollEvaluation } from '../api/evaluations';
-import { streamAgentChat } from '../api/agents';
-import type { AgentChatSSEEvent } from '../api/agents';
-import {
-  startRun,
-  resumeRun,
-  subscribeRunEvents,
-  terminateRun,
-  getRunStatus,
-} from '../api/runs';
+import { resumeAgentChat, streamAgentChat } from '../api/agents';
+import { startRun, resumeRun, subscribeRunEvents, terminateRun, getRunStatus, type StartRunResponse } from '../api/runs';
 import {
   createConversation as apiCreateConversation,
   listConversations as apiListConversations,
@@ -21,17 +14,16 @@ import {
   deleteConversation as apiDeleteConversation,
   fetchMessages as apiFetchMessages,
   saveMessage as apiSaveMessage,
-  updateMessage as apiUpdateMessage,
 } from '../api/history';
 import type { MessageRecord } from '../api/history';
-import { useApprovalStore } from './approvalStore';
 import { fileToDisplayAttachment } from '../utils/attachmentDisplay';
 import { buildNoMatchMessage } from '../utils/noMatchMessage';
+import { clearActiveRun, getPersistedActiveRun, persistActiveRun, type PersistedRun } from './activeRun';
+import {
+  beginRun, conversationsOf, generateMsgId, IDLE, openQuestionIn, restoredQuestion, turnHandlers, type Turn,
+} from './runTurn';
 
-const ACTIVE_RUN_STORAGE_KEY = 'chat-active-run';
 const PENDING_ROUTE_MATCH_STORAGE_KEY = 'chat-pending-route-match';
-
-const _processedDoneRuns = new Set<string>();
 
 type NavigateFn = (path: string) => void;
 let _navigate: NavigateFn | null = null;
@@ -42,61 +34,6 @@ export function setChatNavigate(fn: NavigateFn): void {
 
 export function clearChatNavigate(): void {
   _navigate = null;
-}
-
-interface PersistedRun {
-  conversationId: string;
-  runId: string;
-  startedAt?: number;
-  workflowId?: string;
-  message?: string;
-  messageRecordId?: string;
-  attachments?: Attachment[];
-  activeNodeName?: string;
-  activeTrajectory?: TrajectoryStep[];
-}
-
-function persistActiveRun(
-  conversationId: string,
-  runId: string,
-  extra?: {
-    startedAt?: number;
-    workflowId?: string;
-    message?: string;
-    messageRecordId?: string;
-    attachments?: Attachment[];
-  },
-): void {
-  try {
-    localStorage.setItem(ACTIVE_RUN_STORAGE_KEY, JSON.stringify({ conversationId, runId, ...extra }));
-  } catch { /* no-op */ }
-}
-
-function clearActiveRun(): void {
-  try {
-    localStorage.removeItem(ACTIVE_RUN_STORAGE_KEY);
-  } catch { /* no-op */ }
-}
-
-function getPersistedActiveRun(): PersistedRun | null {
-  try {
-    const raw = localStorage.getItem(ACTIVE_RUN_STORAGE_KEY);
-    if (!raw) return null;
-    return JSON.parse(raw);
-  } catch {
-    return null;
-  }
-}
-
-function updatePersistedRunProgress(nodeName: string, trajectory: TrajectoryStep[]): void {
-  try {
-    const raw = localStorage.getItem(ACTIVE_RUN_STORAGE_KEY);
-    if (!raw) return;
-    const run = JSON.parse(raw);
-    run.activeNodeName = nodeName;
-    run.activeTrajectory = trajectory;
-    localStorage.setItem(ACTIVE_RUN_STORAGE_KEY, JSON.stringify(run));
-  } catch { /* no-op */ }
 }
 
 function persistPendingRouteMatch(match: PendingRouteMatch): void {
@@ -122,7 +59,10 @@ function getPersistedPendingRouteMatch(): PendingRouteMatch | null {
   }
 }
 
-interface ChatStore {
+/** Names no question, so the server refuses the answer and says which question is open. */
+const NO_SUCH_QUESTION = 'not-shown';
+
+export interface ChatStore {
   conversations: Conversation[];
   activeConversationId: string | null;
   mode: 'manual' | 'auto';
@@ -140,7 +80,10 @@ interface ChatStore {
   controller: AbortController | null;
   loadingHistory: boolean;
   hasMore: Record<string, boolean>;
-  interruptPending: boolean;
+  /** A sentence about a conversation that is not part of it, for example why an answer was refused. */
+  notice: { conversationId: string; text: string; failed: boolean } | null;
+  /** What was sent and not taken by the server: it goes back into the message box. */
+  returned: { conversationId: string; text: string; attachments: Attachment[] } | null;
   pendingRouteMatch: PendingRouteMatch | null;
   activeTrajectory: TrajectoryStep[];
   runStartedAt: number | null;
@@ -185,7 +128,9 @@ interface ChatStore {
     documentContext?: string,
     userMessageId?: string,
     existingMessageRecordId?: string,
-  ) => void;
+    /** Where it was sent: another conversation can be selected by now. */
+    conversationId?: string,
+  ) => Promise<void>;
   _executeAgent: (
     agentId: string,
     message: string,
@@ -194,8 +139,16 @@ interface ChatStore {
     files?: File[],
     userMessageId?: string,
     existingMessageRecordId?: string,
-  ) => void;
-  resumeInterrupt: (input: string) => Promise<void>;
+    /** Where it was sent: another conversation can be selected by now. */
+    conversationId?: string,
+  ) => Promise<void>;
+  /** Answers the open question with a text. */
+  resumeInterrupt: (input: string, attachments?: Attachment[]) => Promise<void>;
+  /** Answers the open question with a button. */
+  decideInterrupt: (decision: ApprovalDecision, feedback?: string) => Promise<void>;
+  /** Gets an action whose arguments are not here, for example after a reload. Decides nothing. */
+  reloadInterrupt: () => Promise<void>;
+  takeReturned: () => void;
   subscribeToApprovalRun: (runId: string, threadId: string, workflowId: string) => void;
   stopExecution: () => Promise<void>;
   getActiveConversation: () => Conversation | undefined;
@@ -203,14 +156,11 @@ interface ChatStore {
   getRunningConversations: () => Conversation[];
 }
 
-function isConversationInterrupted(conv: Conversation | undefined): boolean {
-  if (!conv || conv.messages.length === 0) return false;
-  return conv.messages[conv.messages.length - 1].role === 'interrupt';
-}
-
 export function toMessages(records: MessageRecord[]): ChatMessage[] {
   const msgs: ChatMessage[] = [];
   for (const r of records) {
+    // The server did not take it, and it went back into the message box.
+    if (r.message_type === 'withdrawn') continue;
     const metadata = r.metadata as Record<string, unknown> | null | undefined;
     const queryAttachments = metadata?.query_attachments as Attachment[] | undefined;
     msgs.push({
@@ -225,26 +175,16 @@ export function toMessages(records: MessageRecord[]): ChatMessage[] {
     }
     const isClarifier = r.message_type === 'clarifier';
     const isSystemReply = r.message_type === 'error' || r.message_type === 'dismissed';
-    const interruptNode = typeof metadata?.interrupt_node === 'string' ? metadata.interrupt_node : undefined;
-    const interruptContent = typeof metadata?.interrupt_content === 'string' ? metadata.interrupt_content : undefined;
-    const interruptType = typeof metadata?.interrupt_type === 'string' ? metadata.interrupt_type : undefined;
-    const notificationChannel = typeof metadata?.notification_channel === 'string'
-      ? metadata.notification_channel
-      : undefined;
-    const responseRole = isClarifier ? 'interrupt' : isSystemReply ? 'system' : 'assistant';
     const responseAttachments = metadata?.response_attachments as Attachment[] | undefined;
     msgs.push({
       id: `${r.id}-r`,
-      role: responseRole,
+      role: isClarifier ? 'interrupt' : isSystemReply ? 'system' : 'assistant',
       content: r.response,
       timestamp: r.created_at,
       workflowName: r.workflow_name ?? undefined,
       attachments: Array.isArray(responseAttachments) && responseAttachments.length > 0
         ? responseAttachments : undefined,
-      interruptNode,
-      interruptContent,
-      interruptType,
-      notificationChannel,
+      ...(isClarifier ? { ...restoredQuestion(r.response, metadata ?? {}), recordId: r.id } : {}),
     });
   }
   return msgs;
@@ -255,43 +195,147 @@ function navigateToConversation(conversationId: string | null): void {
   _navigate(conversationId ? `/threads/${conversationId}` : '/threads');
 }
 
-function generateMsgId(): string {
-  return `msg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+function asError(err: unknown): Error {
+  return err instanceof Error ? err : new Error(String(err));
 }
 
-function removeRunningId(get: () => ChatStore, set: (partial: Partial<ChatStore>) => void, convId: string): void {
-  const ids = new Set(get().runningConversationIds);
-  ids.delete(convId);
-  set({ runningConversationIds: ids });
-}
+export const useChatStore = create<ChatStore>((set, get) => {
+  const { find, patch, add, save, turnOf } = conversationsOf(get, set);
 
-function addRunningId(get: () => ChatStore, set: (partial: Partial<ChatStore>) => void, convId: string): void {
-  const ids = new Set(get().runningConversationIds);
-  ids.add(convId);
-  set({ runningConversationIds: ids });
-}
+  /** Names a new conversation after its first message. */
+  const nameConversation = (convId: string, message: string, workflowId: string | undefined, fallback: string) => {
+    const rename = (title: string) => {
+      if (find(convId)?.title !== 'New Chat') return;
+      patch(convId, () => ({ title }));
+      apiUpdateConversation(convId, { title }).catch(() => {});
+    };
+    if (find(convId)?.title !== 'New Chat') return;
+    generateChatTitle(message, get().selectedJobPositionId ?? undefined, workflowId)
+      .then(rename)
+      .catch(() => rename(fallback));
+  };
 
-function clearRunningUIIfCurrent(
-  get: () => ChatStore,
-  set: (partial: Partial<ChatStore>) => void,
-  convId: string,
-): void {
-  if (get().runningConversationId !== convId) return;
-  set({
-    running: false,
-    runStartedAt: null,
-    runningConversationId: null,
-    controller: null,
-    activeNodeName: null,
-    activeThinking: [],
-    activeToolCalls: [],
-    activeTrajectory: [],
-    activeRoutingSteps: [],
-    activeDocumentProgress: null,
+  const loadExpectedDuration = (workflowId: string) => {
+    fetchWorkflowAvgDuration(workflowId).then((result) => {
+      if (result.avg_duration_ms) set({ expectedDuration: result.avg_duration_ms * 1.15 });
+    }).catch(() => {});
+  };
+
+  /** Uploads the files of a new request, and saves it so that it is there after a reload. */
+  const prepare = async (turn: Turn, files: File[] | undefined, options: { workflowId?: string }) => {
+    if (!turn.attachments?.length && files?.length) {
+      set({ uploading: true });
+      try {
+        const uploaded = await Promise.all(files.map((f) => uploadAttachment(f, options)));
+        turn.attachments = uploaded.map((r) => r.attachment);
+      } finally {
+        set({ uploading: false });
+      }
+    }
+    const { attachments, messageId, convId } = turn;
+    if (messageId && attachments?.length) {
+      patch(convId, (c) => ({ messages: c.messages.map((m) => (m.id === messageId ? { ...m, attachments } : m)) }));
+    }
+    if (!turn.recordId) await save(turn, { response: '', message_type: 'pending' });
+  };
+
+  /** Shows a run that the server has taken. */
+  const follow = (turn: Turn, run: StartRunResponse, handlers: ReturnType<typeof turnHandlers>) => {
+    const { convId } = turn;
+    turn.runId = run.run_id;
+    patch(convId, () => ({ threadId: run.thread_id, activeRunId: run.run_id }));
+    persistActiveRun({
+      conversationId: convId,
+      runId: run.run_id,
+      startedAt: get().runStartedAt ?? undefined,
+      workflowId: turn.workflowId,
+      message: turn.query,
+      messageRecordId: turn.recordId,
+      attachments: turn.attachments,
+    });
+    apiUpdateConversation(convId, { thread_id: run.thread_id })?.catch(() => {});
+    set({ controller: subscribeRunEvents(run.run_id, handlers.onEvent, handlers.onError, handlers.onDone) });
+  };
+
+  /** The request is over before a run has begun. */
+  const endRun = (convId: string, keepSteps = false) => {
+    const { activeRoutingSteps, runningConversationId, runningConversationIds } = get();
+    const ids = new Set(runningConversationIds);
+    ids.delete(convId);
+    if (runningConversationId === convId) set(keepSteps ? { ...IDLE, activeRoutingSteps } : IDLE);
+    set({ runningConversationIds: ids });
+  };
+
+  interface Answer {
+    text: string;
+    /** Set for a button. */
+    decision?: ApprovalDecision;
+    feedback?: string;
+    attachments?: Attachment[];
+    /** Only asks which question is open. */
+    asksOnly?: boolean;
+  }
+
+  /** Sends an answer to the question that is on the screen, to whoever asked it. */
+  const answer = async ({ text, decision, feedback, attachments, asksOnly = false }: Answer) => {
+    const conv = get().getActiveConversation();
+    const question = conv && openQuestionIn(conv.messages);
+    if (!question || !conv.threadId || get().runningConversationIds.has(conv.id)) return;
+
+    const { id: convId, threadId } = conv;
+    const agentId = question.askedBy?.agentId ?? (conv.conversationType === 'agent' ? conv.agentId : undefined);
+    const workflowId = agentId
+      ? undefined
+      : question.askedBy?.workflowId || conv.workflowId || get().selectedWorkflowId || undefined;
+    if (!agentId && !workflowId) return;
+
+    const turn: Turn = {
+      convId,
+      query: asksOnly ? undefined : text,
+      attachments,
+      agentId,
+      workflowId,
+      answers: {
+        question,
+        messageId: asksOnly ? undefined : add(convId, 'user', text, { attachments }).id,
+        typed: decision ? undefined : text,
+      },
+    };
+    const interruptId = asksOnly ? NO_SUCH_QUESTION : question.question?.id;
+    beginRun(get, set, convId);
+    const handlers = turnHandlers(get, set, turn);
+    const { onEvent, onError, onDone } = handlers;
+
+    if (agentId) {
+      set({
+        controller: decision
+          ? resumeAgentChat(agentId, threadId, decision, feedback, onEvent, onError, onDone, interruptId)
+          : streamAgentChat(agentId, text, onEvent, onError, onDone, threadId, attachments, interruptId),
+      });
+      return;
+    }
+    try {
+      const run = await resumeRun(workflowId!, threadId, text, attachments, interruptId);
+      turn.answers!.queued = true;
+      await save(turn, { response: '', message_type: 'pending' });
+      follow(turn, run, handlers);
+    } catch (err) {
+      onError(asError(err));
+    }
+  };
+
+  /** The turn of a run that was at work before a reload. */
+  const turnBefore = (run: PersistedRun): Turn => ({
+    convId: run.conversationId,
+    runId: run.runId,
+    recordId: run.messageRecordId,
+    query: run.message
+      ?? [...(find(run.conversationId)?.messages ?? [])].reverse().find((m) => m.role === 'user')?.content,
+    attachments: run.attachments,
+    workflowId: run.workflowId,
   });
-}
 
-export const useChatStore = create<ChatStore>((set, get) => ({
+  return {
   conversations: [],
   activeConversationId: null,
   mode: 'manual',
@@ -309,7 +353,8 @@ export const useChatStore = create<ChatStore>((set, get) => ({
   controller: null,
   loadingHistory: false,
   hasMore: {},
-  interruptPending: false,
+  notice: null,
+  returned: null,
   pendingRouteMatch: null,
   activeTrajectory: [],
   runStartedAt: null,
@@ -367,296 +412,34 @@ export const useChatStore = create<ChatStore>((set, get) => ({
           const status = await getRunStatus(savedRun.runId);
           if (status.status === 'running' || status.status === 'queued') {
             const hydrateConvId = savedRun.conversationId;
-            const convs = get().conversations.map((c) =>
-              c.id === hydrateConvId
-                ? { ...c, activeRunId: savedRun.runId }
-                : c,
-            );
-            const restoredStartedAt = savedRun.startedAt ?? Date.now();
-            const hydrateRunningIds = new Set(get().runningConversationIds);
-            hydrateRunningIds.add(hydrateConvId);
-            set({
-              conversations: convs,
-              running: true,
-              runStartedAt: restoredStartedAt,
-              runningConversationId: hydrateConvId,
-              streamingContent: '',
-              activeNodeName: savedRun.activeNodeName ?? null,
-              activeThinking: [],
-              activeToolCalls: [],
-              activeTrajectory: savedRun.activeTrajectory ?? [],
-              activeRoutingSteps: [],
-              activeDocumentProgress: null,
-              completionData: null,
-              runningConversationIds: hydrateRunningIds,
-            });
             if (get().activeConversationId !== hydrateConvId) {
               await get().switchConversation(hydrateConvId);
             }
-
-            if (savedRun.workflowId) {
-              fetchWorkflowAvgDuration(savedRun.workflowId).then((result) => {
-                if (result.avg_duration_ms) set({ expectedDuration: result.avg_duration_ms * 1.15 });
-              }).catch(() => {});
-            }
-
-            const hydrateAddMessage = (msg: ChatMessage) => {
-              const conversations = get().conversations.map((c) =>
-                c.id === hydrateConvId ? { ...c, messages: [...c.messages, msg] } : c,
-              );
-              set({ conversations });
-            };
-
-            let hydrateReceivedTerminal = false;
-
-            const onEvent = (event: SSEEvent) => {
-              if (event.type === 'thinking' && event.content) {
-                set({ activeThinking: [...get().activeThinking, event.content] });
-              }
-              if (event.type === 'tool_call' && event.name) {
-                set({ activeToolCalls: [...get().activeToolCalls, event.name] });
-                const traj = get().activeTrajectory;
-                if (traj.length > 0) {
-                  const last = traj[traj.length - 1];
-                  const updated = [...traj.slice(0, -1), { ...last, tools: [...last.tools, event.name] }];
-                  set({ activeTrajectory: updated });
-                }
-              }
-              if (event.type === 'chunk' && event.node) {
-                set({ activeNodeName: event.node });
-                const traj = get().activeTrajectory;
-                const updated = traj.map((s) => (s.status === 'active' ? { ...s, status: 'completed' as const } : s));
-                if (!updated.some((s) => s.node === event.node)) {
-                  updated.push({ node: event.node, status: 'active', tools: [] });
-                }
-                set({ activeTrajectory: updated });
-                updatePersistedRunProgress(event.node, updated);
-              }
-              if (event.type === 'interrupt') {
-                const interruptMsg: ChatMessage = {
-                  id: generateMsgId(),
-                  role: 'interrupt',
-                  content: event.interrupt_prompt || 'Human input required',
-                  timestamp: new Date().toISOString(),
-                  interruptNode: event.interrupt_node,
-                  interruptContent: event.interrupt_content,
-                  interruptType: event.interrupt_type,
-                  notificationChannel: event.notification_channel,
-                };
-                hydrateAddMessage(interruptMsg);
-                set({
-                  streamingContent: '',
-                  activeNodeName: null,
-                  activeThinking: [],
-                  activeToolCalls: [],
-                  activeTrajectory: [],
-                  interruptPending: true,
-                });
-                const hydrateInterruptMeta = {
-                  interrupt_node: event.interrupt_node,
-                  interrupt_content: event.interrupt_content,
-                  interrupt_type: event.interrupt_type,
-                  notification_channel: event.notification_channel,
-                  query_attachments: savedRun.attachments ?? [],
-                };
-                if (savedRun.messageRecordId) {
-                  apiUpdateMessage(hydrateConvId, savedRun.messageRecordId, {
-                    response: event.interrupt_prompt || 'Human input required',
-                    message_type: 'clarifier',
-                    metadata: hydrateInterruptMeta,
-                  }).catch(() => {});
-                } else if (savedRun.message) {
-                  apiSaveMessage(hydrateConvId, {
-                    query: savedRun.message,
-                    response: event.interrupt_prompt || 'Human input required',
-                    message_type: 'clarifier',
-                    metadata: hydrateInterruptMeta,
-                  }).catch(() => {});
-                }
-                if (event.notification_channel === 'approvals_page') {
-                  useApprovalStore.getState().fetchApprovals();
-                }
-                hydrateReceivedTerminal = true;
-              }
-              if (event.type === 'done') {
-                const doneKey = `done:${savedRun.runId}`;
-                if (_processedDoneRuns.has(doneKey)) return;
-                _processedDoneRuns.add(doneKey);
-
-                const content = event.response || get().streamingContent;
-                const msgId = generateMsgId();
-                const assistantMsg: ChatMessage = {
-                  id: msgId,
-                  role: 'assistant',
-                  content,
-                  timestamp: new Date().toISOString(),
-                  workflowName: event.workflow_name,
-                  attachments: event.attachments?.length ? event.attachments : undefined,
-                };
-                hydrateAddMessage(assistantMsg);
-
-                const pathTaken = event.path_taken || get().activeTrajectory.map((s) => s.node);
-                if (pathTaken.length > 0) {
-                  const pendingEval: AgentEvaluation = {
-                    threadId: '', traceId: event.trace_id || null,
-                    overallScore: null, dimensions: [], pathTaken, status: 'pending',
-                  };
-                  set({ evaluations: { ...get().evaluations, [msgId]: pendingEval } });
-                }
-
-                const actualDuration = restoredStartedAt ? Date.now() - restoredStartedAt : 0;
-                const stepsCount = get().activeTrajectory.length;
-                set({
-                  completionData: { actualDuration, stepsCount, expectedDuration: get().expectedDuration },
-                });
-
-                set({
-                  streamingContent: '',
-                  activeNodeName: null,
-                  activeThinking: [],
-                  activeToolCalls: [],
-                  activeTrajectory: [],
-                  activeRoutingSteps: [],
-                  activeDocumentProgress: null,
-                  interruptPending: false,
-                });
-
-                const hydrateDoneMeta = {
-                  query_attachments: savedRun.attachments ?? [],
-                  response_attachments: event.attachments ?? [],
-                };
-                if (savedRun.messageRecordId) {
-                  apiUpdateMessage(hydrateConvId, savedRun.messageRecordId, {
-                    response: content,
-                    workflow_name: event.workflow_name,
-                    message_type: 'exchange',
-                    metadata: hydrateDoneMeta,
-                  }).catch(() => {});
-                } else {
-                  const queryText = savedRun.message
-                    || [...(get().conversations.find((c) => c.id === hydrateConvId)?.messages ?? [])].reverse().find((m) => m.role === 'user')?.content;
-                  if (queryText) {
-                    apiSaveMessage(hydrateConvId, {
-                      query: queryText,
-                      response: content,
-                      workflow_name: event.workflow_name,
-                      metadata: hydrateDoneMeta,
-                    }).catch(() => {});
-                  }
-                }
-
-                const conv = get().conversations.find((c) => c.id === hydrateConvId);
-                const threadId = conv?.threadId;
-                if (threadId && pathTaken.length > 0) {
-                  pollEvaluation(threadId).then((evalResult) => {
-                    if (evalResult) {
-                      set({ evaluations: { ...get().evaluations, [msgId]: evalResult } });
-                    }
-                  }).catch(() => {});
-                }
-                hydrateReceivedTerminal = true;
-              }
-              if (event.type === 'error') {
-                hydrateReceivedTerminal = true;
-                const errorDetail = event.message || 'An unexpected error occurred';
-                const errorMsg: ChatMessage = {
-                  id: generateMsgId(),
-                  role: 'system',
-                  content: `The workflow was terminated due to an error and could not produce results. Please try again or contact support if the issue persists.\n\nDetails: ${errorDetail}`,
-                  timestamp: new Date().toISOString(),
-                };
-                hydrateAddMessage(errorMsg);
-                set({ streamingContent: '', activeNodeName: null, activeThinking: [], activeToolCalls: [], activeTrajectory: [], activeRoutingSteps: [], activeDocumentProgress: null, interruptPending: false });
-                if (savedRun.messageRecordId) {
-                  apiUpdateMessage(hydrateConvId, savedRun.messageRecordId, {
-                    response: errorMsg.content,
-                    message_type: 'error',
-                    metadata: { query_attachments: savedRun.attachments ?? [], error: errorDetail },
-                  }).catch(() => {});
-                }
-              }
-              if (event.type === 'terminated') {
-                hydrateReceivedTerminal = true;
-                const terminatedMsg: ChatMessage = {
-                  id: generateMsgId(),
-                  role: 'system',
-                  content: 'The workflow was terminated before it could complete. No results were produced. You can try sending your message again.',
-                  timestamp: new Date().toISOString(),
-                };
-                hydrateAddMessage(terminatedMsg);
-                set({ streamingContent: '', activeNodeName: null, activeThinking: [], activeToolCalls: [], activeTrajectory: [], activeRoutingSteps: [], activeDocumentProgress: null, interruptPending: false });
-                if (savedRun.messageRecordId) {
-                  apiUpdateMessage(hydrateConvId, savedRun.messageRecordId, {
-                    response: terminatedMsg.content,
-                    message_type: 'terminated',
-                    metadata: { query_attachments: savedRun.attachments ?? [] },
-                  }).catch(() => {});
-                }
-              }
-            };
-
-            const onError = (err: Error) => {
-              const errMsg: ChatMessage = {
-                id: generateMsgId(),
-                role: 'system',
-                content: `Error: ${err.message}`,
-                timestamp: new Date().toISOString(),
-              };
-              hydrateAddMessage(errMsg);
-              clearRunningUIIfCurrent(get, set, hydrateConvId);
-              removeRunningId(get, set, hydrateConvId);
-              clearActiveRun();
-            };
-
-            const onDone = () => {
-              if (!hydrateReceivedTerminal) {
-                const fallbackMsg: ChatMessage = {
-                  id: generateMsgId(),
-                  role: 'system',
-                  content: 'The workflow completed without producing a response. This may indicate an internal issue. Please try again.',
-                  timestamp: new Date().toISOString(),
-                };
-                hydrateAddMessage(fallbackMsg);
-              }
-              clearRunningUIIfCurrent(get, set, hydrateConvId);
-              removeRunningId(get, set, hydrateConvId);
-              clearActiveRun();
-            };
-
             const existingCtrl = get().controller;
-            if (existingCtrl) {
-              existingCtrl.abort();
-            }
+            beginRun(get, set, hydrateConvId, savedRun.startedAt);
+            patch(hydrateConvId, () => ({ activeRunId: savedRun.runId }));
+            set({
+              activeNodeName: savedRun.activeNodeName ?? null,
+              activeTrajectory: savedRun.activeTrajectory ?? [],
+            });
+            if (savedRun.workflowId) loadExpectedDuration(savedRun.workflowId);
 
-            const ctrl = subscribeRunEvents(
-              savedRun.runId,
-              onEvent,
-              onError,
-              onDone,
-              status.last_event_id,
-            );
-            set({ controller: ctrl });
+            existingCtrl?.abort();
+            const { onEvent, onError, onDone } = turnHandlers(get, set, turnBefore(savedRun));
+            set({ controller: subscribeRunEvents(savedRun.runId, onEvent, onError, onDone, status.last_event_id) });
           } else {
             if (savedRun.messageRecordId && status.last_event) {
-              const evt = status.last_event as Record<string, unknown>;
-              if (evt.type === 'done' || evt.type === 'interrupt') {
-                const response = (evt.response as string) || (evt.interrupt_prompt as string) || '';
-                const msgType = evt.type === 'interrupt' ? 'clarifier' : 'exchange';
-                apiUpdateMessage(savedRun.conversationId, savedRun.messageRecordId, {
-                  response,
-                  message_type: msgType,
-                  workflow_name: evt.workflow_name as string | undefined,
-                  metadata: {
-                    query_attachments: savedRun.attachments ?? [],
-                    response_attachments: (evt.attachments as Attachment[]) ?? [],
-                  },
-                }).catch(() => {});
-              }
+              // It ended while nobody looked. The history is loaded later, so it only has to be in there.
+              const loaded = (find(savedRun.conversationId)?.messages.length ?? 0) > 0;
+              const turn = turnBefore(savedRun);
+              turnHandlers(get, set, turn).onEvent(status.last_event as unknown as SSEEvent);
+              if (!loaded) patch(savedRun.conversationId, () => ({ messages: [] }));
+              await turn.saving;
             }
-            clearActiveRun();
+            clearActiveRun(savedRun.runId);
           }
         } catch {
-          clearActiveRun();
+          clearActiveRun(savedRun.runId);
         }
       }
     } catch {
@@ -719,7 +502,13 @@ export const useChatStore = create<ChatStore>((set, get) => ({
   },
 
   switchConversation: async (id) => {
-    set({ activeConversationId: id, streamingContent: '' });
+    const runsHere = get().runningConversationIds.has(id) && get().runningConversationId !== id;
+    set({
+      activeConversationId: id,
+      streamingContent: '',
+      // One run is shown at a time: from now on this one.
+      ...(runsHere ? { ...IDLE, controller: get().controller, running: true, runningConversationId: id } : {}),
+    });
 
     const conv = get().conversations.find((c) => c.id === id);
     if (conv && conv.messages.length === 0) {
@@ -727,8 +516,6 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       try {
         const result = await apiFetchMessages(id, 5, 0);
         const messages = toMessages(result.messages);
-        const lastMsg = messages[messages.length - 1];
-        const interrupted = lastMsg?.role === 'interrupt';
         const conversations = get().conversations.map((c) =>
           c.id === id ? { ...c, messages } : c,
         );
@@ -736,13 +523,10 @@ export const useChatStore = create<ChatStore>((set, get) => ({
           conversations,
           hasMore: { ...get().hasMore, [id]: result.has_more },
           loadingHistory: false,
-          interruptPending: interrupted,
         });
       } catch {
         set({ loadingHistory: false });
       }
-    } else if (conv) {
-      set({ interruptPending: isConversationInterrupted(conv) });
     }
   },
 
@@ -776,7 +560,9 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       const result = await apiFetchMessages(convId, 5, currentPairCount);
       const older = toMessages(result.messages);
       const conversations = get().conversations.map((c) =>
-        c.id === convId ? { ...c, messages: [...older, ...c.messages] } : c,
+        c.id === convId
+          ? { ...c, messages: [...older.filter((m) => !c.messages.some((known) => known.id === m.id)), ...c.messages] }
+          : c,
       );
       set({
         conversations,
@@ -813,17 +599,12 @@ export const useChatStore = create<ChatStore>((set, get) => ({
   },
 
   sendMessage: async (text, files, options) => {
-    const activeConv = get().getActiveConversation();
-    if (isConversationInterrupted(activeConv)) {
-      return get().resumeInterrupt(text);
-    }
+    const question = openQuestionIn(get().getActiveMessages());
+    if (question) return get().resumeInterrupt(text, options?.preUploadedAttachments);
 
     const state = get();
     const { mode, selectedLlmConfigId } = state;
-    let convId = state.activeConversationId;
-    if (!convId) {
-      convId = await get().createConversation();
-    }
+    const convId = state.activeConversationId ?? await get().createConversation();
 
     const existingConv = get().conversations.find((c) => c.id === convId);
     const isFollowUp = existingConv && existingConv.messages.length > 0;
@@ -845,9 +626,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
 
     const preUploaded = options?.preUploadedAttachments;
     const inputFiles = files ?? [];
-    const hasAttachments = inputFiles.length > 0 || (preUploaded && preUploaded.length > 0);
     const documentContext = options?.documentContext?.trim();
-    let attachments: Attachment[] | undefined = preUploaded;
 
     const displayContent = [text.trim(), documentContext].filter(Boolean).join('\n\n');
     const displayAttachments = preUploaded && preUploaded.length > 0
@@ -856,52 +635,19 @@ export const useChatStore = create<ChatStore>((set, get) => ({
         ? inputFiles.map(fileToDisplayAttachment)
         : undefined;
 
-    const userMsg: ChatMessage = {
-      id: generateMsgId(),
-      role: 'user',
-      content: displayContent,
-      attachments: displayAttachments,
-      timestamp: new Date().toISOString(),
-    };
-
-    const addMessage = (msg: ChatMessage) => {
-      const conversations = get().conversations.map((c) =>
-        c.id === convId ? { ...c, messages: [...c.messages, msg] } : c,
-      );
-      set({ conversations });
-    };
-
-    const updateTitle = (title: string) => {
-      const conv = get().conversations.find((c) => c.id === convId);
-      if (conv && conv.title === 'New Chat') {
-        const conversations = get().conversations.map((c) =>
-          c.id === convId ? { ...c, title } : c,
-        );
-        set({ conversations });
-        apiUpdateConversation(convId!, { title }).catch(() => {});
-      }
-    };
-
-    const updateThreadId = (threadId: string) => {
-      const conversations = get().conversations.map((c) =>
-        c.id === convId ? { ...c, threadId } : c,
-      );
-      set({ conversations });
-      apiUpdateConversation(convId!, { thread_id: threadId }).catch(() => {});
-    };
-
-    addMessage(userMsg);
+    const userMsg = add(convId, 'user', displayContent, { attachments: displayAttachments });
+    const say = (role: 'system' | 'assistant', content: string) => add(convId, role, content);
 
     {
       const currentConv = get().conversations.find((c) => c.id === convId);
       if (currentConv && currentConv.messages.length <= 1) {
-        apiUpdateConversation(convId!, { initial_query: text.trim().slice(0, 500) }).catch(() => {});
+        apiUpdateConversation(convId, { initial_query: text.trim().slice(0, 500) }).catch(() => {});
       }
     }
 
     let messageRecordId: string | undefined;
     try {
-      const record = await apiSaveMessage(convId!, {
+      const record = await apiSaveMessage(convId, {
         query: displayContent || text.trim(),
         response: '',
         message_type: 'pending',
@@ -910,412 +656,49 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       messageRecordId = record.id;
     } catch { /* non-blocking */ }
 
-    const sendRunningIds = new Set(get().runningConversationIds);
-    sendRunningIds.add(convId!);
-    set({ running: true, runStartedAt: Date.now(), runningConversationId: convId!, streamingContent: '', activeNodeName: null, activeThinking: [], activeToolCalls: [], activeRoutingSteps: [], activeDocumentProgress: null, completionData: null, runningConversationIds: sendRunningIds });
+    beginRun(get, set, convId);
 
-    const conv = get().conversations.find((c) => c.id === convId);
-    const threadId = conv?.threadId;
-
-    let sendRunId: string | undefined;
-    let sendReceivedTerminal = false;
-
-    const onEvent = (event: SSEEvent) => {
-      if (event.type === 'routing_step' && event.step && event.detail) {
-        const steps = get().activeRoutingSteps.map((s) =>
-          s.status === 'active' ? { ...s, status: 'completed' as const } : s,
-        );
-        steps.push({
-          step: event.step,
-          detail: event.detail,
-          stepNumber: event.step_number ?? steps.length + 1,
-          totalSteps: event.total_steps ?? 3,
-          status: 'active',
-        });
-        set({ activeRoutingSteps: steps });
-      }
-      if (event.type === 'doc_progress' && event.filename) {
-        set({
-          activeDocumentProgress: {
-            filename: event.filename,
-            step: event.step ?? 'processing',
-            progress: event.progress ?? 0,
-            page: event.page,
-            totalPages: event.total_pages,
-            method: event.method,
-            done: false,
-          },
-        });
-      }
-      if (event.type === 'doc_done') {
-        set({
-          activeDocumentProgress: get().activeDocumentProgress
-            ? { ...get().activeDocumentProgress!, done: true, progress: 1 }
-            : null,
-        });
-      }
-      if (event.type === 'thread_id' && event.thread_id) {
-        updateThreadId(event.thread_id);
-      }
-      if (event.type === 'routed' && event.workflow_name) {
-        updateTitle(event.workflow_name);
-        if (event.workflow_id) {
-          const conversations = get().conversations.map((c) =>
-            c.id === convId ? { ...c, workflowId: event.workflow_id } : c,
-          );
-          set({ conversations });
-          apiUpdateConversation(convId!, { workflow_id: event.workflow_id }).catch(() => {});
-        }
-      }
-      if (event.type === 'thinking' && event.content) {
-        set({ activeThinking: [...get().activeThinking, event.content] });
-      }
-      if (event.type === 'tool_call' && event.name) {
-        set({ activeToolCalls: [...get().activeToolCalls, event.name] });
-        const traj = get().activeTrajectory;
-        if (traj.length > 0) {
-          const last = traj[traj.length - 1];
-          const updated = [...traj.slice(0, -1), { ...last, tools: [...last.tools, event.name] }];
-          set({ activeTrajectory: updated });
-        }
-      }
-      if (event.type === 'chunk') {
-        if (event.node) {
-          set({ activeNodeName: event.node });
-          const traj = get().activeTrajectory;
-          const updated = traj.map((s) => (s.status === 'active' ? { ...s, status: 'completed' as const } : s));
-          const exists = updated.some((s) => s.node === event.node);
-          if (!exists) {
-            updated.push({ node: event.node, status: 'active', tools: [] });
-          }
-          set({ activeTrajectory: updated });
-          updatePersistedRunProgress(event.node, updated);
-        }
-      }
-      if (event.type === 'interrupt') {
-        const interruptWfId = event.workflow_id || get().selectedWorkflowId;
-        const interruptMsg: ChatMessage = {
-          id: generateMsgId(),
-          role: 'interrupt',
-          content: event.interrupt_prompt || 'Human input required',
-          timestamp: new Date().toISOString(),
-          interruptNode: event.interrupt_node,
-          interruptContent: event.interrupt_content,
-          interruptType: event.interrupt_type,
-          notificationChannel: event.notification_channel,
-        };
-        addMessage(interruptMsg);
-        const conversations = get().conversations.map((c) =>
-          c.id === convId ? { ...c, interruptWorkflowId: interruptWfId ?? undefined } : c,
-        );
-        set({
-          conversations,
-          streamingContent: '',
-          activeNodeName: null,
-          activeThinking: [],
-          activeToolCalls: [],
-          activeTrajectory: [],
-          interruptPending: true,
-        });
-        if (interruptWfId) {
-          apiUpdateConversation(convId!, { workflow_id: interruptWfId }).catch(() => {});
-        }
-
-        const interruptMeta = {
-          interrupt_node: event.interrupt_node,
-          interrupt_content: event.interrupt_content,
-          interrupt_type: event.interrupt_type,
-          notification_channel: event.notification_channel,
-          query_attachments: attachments ?? [],
-        };
-        if (messageRecordId) {
-          apiUpdateMessage(convId!, messageRecordId, {
-            response: event.interrupt_prompt || 'Human input required',
-            message_type: 'clarifier',
-            metadata: interruptMeta,
-          }).catch(() => {});
-        } else {
-          apiSaveMessage(convId!, {
-            query: displayContent || text.trim(),
-            response: event.interrupt_prompt || 'Human input required',
-            message_type: 'clarifier',
-            metadata: interruptMeta,
-          }).catch(() => {});
-        }
-
-        if (event.notification_channel === 'approvals_page') {
-          useApprovalStore.getState().fetchApprovals();
-        }
-        sendReceivedTerminal = true;
-      }
-      if (event.type === 'done') {
-        if (sendRunId) {
-          const doneKey = `done:${sendRunId}`;
-          if (_processedDoneRuns.has(doneKey)) return;
-          _processedDoneRuns.add(doneKey);
-        }
-
-        const content = event.response || get().streamingContent;
-        const msgId = generateMsgId();
-        const assistantMsg: ChatMessage = {
-          id: msgId,
-          role: 'assistant',
-          content,
-          timestamp: new Date().toISOString(),
-          workflowName: event.workflow_name,
-          attachments: event.attachments?.length ? event.attachments : undefined,
-        };
-        addMessage(assistantMsg);
-
-        const pathTaken = event.path_taken || get().activeTrajectory.map((s) => s.node);
-        if (pathTaken.length > 0) {
-          const pendingEval: AgentEvaluation = {
-            threadId: '', traceId: event.trace_id || null,
-            overallScore: null, dimensions: [], pathTaken, status: 'pending',
-          };
-          set({ evaluations: { ...get().evaluations, [msgId]: pendingEval } });
-        }
-
-        const startedAt = get().runStartedAt;
-        const actualDuration = startedAt ? Date.now() - startedAt : 0;
-        const stepsCount = get().activeTrajectory.length;
-        set({
-          completionData: { actualDuration, stepsCount, expectedDuration: get().expectedDuration },
-        });
-
-        const conversations = get().conversations.map((c) =>
-          c.id === convId ? { ...c, interruptWorkflowId: undefined } : c,
-        );
-        set({
-          conversations,
-          streamingContent: '',
-          activeNodeName: null,
-          activeThinking: [],
-          activeToolCalls: [],
-          activeTrajectory: [],
-          activeRoutingSteps: [],
-          activeDocumentProgress: null,
-          interruptPending: false,
-        });
-
-        const doneMeta = {
-          query_attachments: attachments ?? [],
-          response_attachments: event.attachments ?? [],
-        };
-        if (messageRecordId) {
-          apiUpdateMessage(convId!, messageRecordId, {
-            response: content,
-            workflow_name: event.workflow_name,
-            message_type: 'exchange',
-            metadata: doneMeta,
-          }).catch(() => {});
-        } else {
-          apiSaveMessage(convId!, {
-            query: displayContent || text.trim(),
-            response: content,
-            workflow_name: event.workflow_name,
-            metadata: doneMeta,
-          }).catch(() => {});
-        }
-
-        const conv = get().conversations.find((c) => c.id === convId);
-        const threadId = conv?.threadId;
-        if (threadId && pathTaken.length > 0) {
-          pollEvaluation(threadId).then((evalResult) => {
-            if (evalResult) {
-              set({ evaluations: { ...get().evaluations, [msgId]: evalResult } });
-            }
-          }).catch(() => {});
-        }
-        sendReceivedTerminal = true;
-      }
-      if (event.type === 'error') {
-        sendReceivedTerminal = true;
-        const errorDetail = event.message || 'An unexpected error occurred';
-        const errorMsg: ChatMessage = {
-          id: generateMsgId(),
-          role: 'system',
-          content: `The workflow was terminated due to an error and could not produce results. Please try again or contact support if the issue persists.\n\nDetails: ${errorDetail}`,
-          timestamp: new Date().toISOString(),
-        };
-        addMessage(errorMsg);
-        set({ streamingContent: '', activeNodeName: null, activeThinking: [], activeToolCalls: [], activeTrajectory: [], activeRoutingSteps: [], activeDocumentProgress: null, interruptPending: false });
-        if (messageRecordId) {
-          apiUpdateMessage(convId!, messageRecordId, {
-            response: errorMsg.content,
-            message_type: 'error',
-            metadata: { query_attachments: attachments ?? [], error: errorDetail },
-          }).catch(() => {});
-        } else {
-          apiSaveMessage(convId!, {
-            query: displayContent || text.trim(),
-            response: errorMsg.content,
-            message_type: 'error',
-            metadata: { error: errorDetail },
-          }).catch(() => {});
-        }
-      }
-      if (event.type === 'terminated') {
-        sendReceivedTerminal = true;
-        const terminatedMsg: ChatMessage = {
-          id: generateMsgId(),
-          role: 'system',
-          content: 'The workflow was terminated before it could complete. No results were produced. You can try sending your message again.',
-          timestamp: new Date().toISOString(),
-        };
-        addMessage(terminatedMsg);
-        set({ streamingContent: '', activeNodeName: null, activeThinking: [], activeToolCalls: [], activeTrajectory: [], activeRoutingSteps: [], activeDocumentProgress: null, interruptPending: false });
-        if (messageRecordId) {
-          apiUpdateMessage(convId!, messageRecordId, {
-            response: terminatedMsg.content,
-            message_type: 'terminated',
-            metadata: { query_attachments: attachments ?? [] },
-          }).catch(() => {});
-        } else {
-          apiSaveMessage(convId!, {
-            query: displayContent || text.trim(),
-            response: terminatedMsg.content,
-            message_type: 'terminated',
-          }).catch(() => {});
-        }
-      }
-    };
-
-    const onError = (err: Error) => {
-      const errMsg: ChatMessage = {
-        id: generateMsgId(),
-        role: 'system',
-        content: `Error: ${err.message}`,
-        timestamp: new Date().toISOString(),
-      };
-      addMessage(errMsg);
-      clearRunningUIIfCurrent(get, set, convId!);
-      removeRunningId(get, set, convId!);
-      clearActiveRun();
-    };
-
-    const onDone = () => {
-      if (!sendReceivedTerminal) {
-        const fallbackMsg: ChatMessage = {
-          id: generateMsgId(),
-          role: 'system',
-          content: 'The workflow completed without producing a response. This may indicate an internal issue. Please try again.',
-          timestamp: new Date().toISOString(),
-        };
-        addMessage(fallbackMsg);
-        if (messageRecordId) {
-          apiUpdateMessage(convId!, messageRecordId, {
-            response: fallbackMsg.content,
-            message_type: 'error',
-            metadata: { query_attachments: attachments ?? [], error: 'no_terminal_event' },
-          }).catch(() => {});
-        } else {
-          apiSaveMessage(convId!, {
-            query: displayContent || text.trim(),
-            response: fallbackMsg.content,
-            message_type: 'error',
-            metadata: { error: 'no_terminal_event' },
-          }).catch(() => {});
-        }
-      }
-      clearRunningUIIfCurrent(get, set, convId!);
-      removeRunningId(get, set, convId!);
-      clearActiveRun();
-    };
-
-    generateChatTitle(
-      text.trim() || documentContext || 'Chat',
-      selectedJobPositionId ?? undefined,
-      selectedWorkflowId ?? undefined,
-    ).then((title) => updateTitle(title)).catch(() => {
-      updateTitle((text.trim() || documentContext || 'Chat').slice(0, 40));
-    });
+    const request = displayContent || text.trim();
+    const topic = text.trim() || documentContext || 'Chat';
+    const uploads = !preUploaded && inputFiles.length > 0 ? inputFiles : undefined;
+    nameConversation(convId, topic, selectedWorkflowId ?? undefined, topic.slice(0, 40));
 
     if ((selectedJobPositionId && positionMode === 'agents' && selectedAgentId) ||
         (isFollowUp && selectedAgentId && existingConv.conversationType === 'agent')) {
-      set({ running: false, runStartedAt: null, runningConversationId: null, activeRoutingSteps: [] });
-      get()._executeAgent(
-        selectedAgentId,
-        displayContent || text.trim(),
-        undefined,
-        preUploaded,
-        !preUploaded && inputFiles.length > 0 ? inputFiles : undefined,
-        userMsg.id,
-        messageRecordId,
-      );
-      return;
+      return get()._executeAgent(selectedAgentId, request, undefined, preUploaded, uploads, userMsg.id, messageRecordId, convId);
     }
 
     if (selectedJobPositionId && positionMode === 'free_planning') {
-      set({ running: false, runStartedAt: null, runningConversationId: null, activeRoutingSteps: [] });
+      endRun(convId);
       const { getJobPosition } = await import('../api/jobPositions');
       try {
         const pos = await getJobPosition(selectedJobPositionId);
         const agentIds = pos.agents.map((a) => a.id);
         if (agentIds.length === 0) {
-          const noAgentsMsg: ChatMessage = {
-            id: generateMsgId(),
-            role: 'system',
-            content: 'No agents are allocated to this job position. Please allocate agents in the workflow builder first.',
-            timestamp: new Date().toISOString(),
-          };
-          addMessage(noAgentsMsg);
-          set({ running: false, runStartedAt: null, runningConversationId: null });
+          say('system', 'No agents are allocated to this job position. Please allocate agents in the workflow builder first.');
           return;
         }
 
         const { useDeepAgentStore } = await import('./deepAgentStore');
-        await useDeepAgentStore.getState().sendMessage(displayContent || text.trim(), agentIds, 'free_planning');
+        await useDeepAgentStore.getState().sendMessage(request, agentIds, 'free_planning');
 
         const deepConvId = useDeepAgentStore.getState().conversationId;
         if (_navigate && deepConvId) {
           _navigate(`/deep-agent/${deepConvId}`);
         }
       } catch (err) {
-        const errMsg: ChatMessage = {
-          id: generateMsgId(),
-          role: 'system',
-          content: `Free planning failed: ${err instanceof Error ? err.message : 'Unknown error'}`,
-          timestamp: new Date().toISOString(),
-        };
-        addMessage(errMsg);
-        set({ running: false, runStartedAt: null, runningConversationId: null });
+        say('system', `Free planning failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
       }
       return;
     }
 
-    if (selectedWorkflowId && selectedJobPositionId) {
-      set({ running: false, runStartedAt: null, runningConversationId: null, activeRoutingSteps: [] });
-      get()._executeWorkflow(
-        selectedWorkflowId,
-        displayContent || text.trim(),
-        undefined,
-        preUploaded,
-        !preUploaded && inputFiles.length > 0 ? inputFiles : undefined,
-        documentContext,
-        userMsg.id,
-        messageRecordId,
-      );
-      return;
-    }
+    const execute = (workflowId: string, name?: string) =>
+      get()._executeWorkflow(workflowId, request, name, preUploaded, uploads, documentContext, userMsg.id, messageRecordId, convId);
 
-    if (isFollowUp && selectedWorkflowId && !selectedJobPositionId) {
-      set({ running: false, runStartedAt: null, runningConversationId: null, activeRoutingSteps: [] });
-      get()._executeWorkflow(
-        selectedWorkflowId,
-        displayContent || text.trim(),
-        undefined,
-        preUploaded,
-        !preUploaded && inputFiles.length > 0 ? inputFiles : undefined,
-        documentContext,
-        userMsg.id,
-        messageRecordId,
-      );
-      return;
-    }
+    if (selectedWorkflowId && (selectedJobPositionId || isFollowUp)) return execute(selectedWorkflowId);
 
     if (mode === 'auto') {
-      set({ running: true, runStartedAt: Date.now(), runningConversationId: convId!, activeRoutingSteps: [
+      set({ activeRoutingSteps: [
         { step: 'analyzing', detail: 'Analyzing your request…', stepNumber: 1, totalSteps: 3, status: 'active' },
       ] });
       try {
@@ -1331,7 +714,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
         ] });
 
         const matchResult = await matchWorkflowRoute(
-          displayContent || text.trim(),
+          request,
           selectedLlmConfigId ?? undefined,
           {
             documentContext,
@@ -1342,16 +725,10 @@ export const useChatStore = create<ChatStore>((set, get) => ({
 
         if (!matchResult.matched_workflow) {
           const noMatchContent = buildNoMatchMessage(matchResult.available_workflows ?? []);
-          const noMatchMsg: ChatMessage = {
-            id: generateMsgId(),
-            role: 'assistant',
-            content: noMatchContent,
-            timestamp: new Date().toISOString(),
-          };
-          addMessage(noMatchMsg);
-          set({ running: false, runStartedAt: null, runningConversationId: null, activeRoutingSteps: [] });
-          apiSaveMessage(convId!, {
-            query: displayContent || text.trim(),
+          say('assistant', noMatchContent);
+          endRun(convId);
+          apiSaveMessage(convId, {
+            query: request,
             response: noMatchContent,
             message_type: 'no_match',
           }).catch(() => {});
@@ -1367,22 +744,12 @@ export const useChatStore = create<ChatStore>((set, get) => ({
         });
 
         if (selectedJobPositionId) {
-          set({ running: false, runStartedAt: null, runningConversationId: null, activeRoutingSteps: [] });
-          get()._executeWorkflow(
-            matchResult.matched_workflow.id,
-            displayContent || text.trim(),
-            matchResult.matched_workflow.name,
-            preUploaded,
-            !preUploaded && inputFiles.length > 0 ? inputFiles : undefined,
-            documentContext,
-            userMsg.id,
-            messageRecordId,
-          );
+          return execute(matchResult.matched_workflow.id, matchResult.matched_workflow.name);
         } else {
           const routeMatch: PendingRouteMatch = {
-              userMessage: displayContent || text.trim(),
+              userMessage: request,
               documentContext,
-              files: !preUploaded && inputFiles.length > 0 ? inputFiles : undefined,
+              files: uploads,
               attachments: preUploaded,
               matchedWorkflow: matchResult.matched_workflow,
               alternatives: matchResult.alternatives,
@@ -1390,21 +757,16 @@ export const useChatStore = create<ChatStore>((set, get) => ({
               userMessageId: userMsg.id,
               messageRecordId,
           };
-          set({ running: false, runStartedAt: null, runningConversationId: null, pendingRouteMatch: routeMatch });
+          endRun(convId, true);
+          set({ pendingRouteMatch: routeMatch });
           persistPendingRouteMatch(routeMatch);
         }
       } catch (err) {
         const errContent = `Routing failed: ${err instanceof Error ? err.message : 'Unknown error'}`;
-        const errMsg: ChatMessage = {
-          id: generateMsgId(),
-          role: 'system',
-          content: errContent,
-          timestamp: new Date().toISOString(),
-        };
-        addMessage(errMsg);
-        set({ running: false, runStartedAt: null, runningConversationId: null });
-        apiSaveMessage(convId!, {
-          query: displayContent || text.trim(),
+        say('system', errContent);
+        endRun(convId);
+        apiSaveMessage(convId, {
+          query: request,
           response: errContent,
           message_type: 'error',
         }).catch(() => {});
@@ -1413,60 +775,12 @@ export const useChatStore = create<ChatStore>((set, get) => ({
     }
 
     if (!selectedWorkflowId) {
-      const errMsg: ChatMessage = {
-        id: generateMsgId(),
-        role: 'system',
-        content: 'Please select a workflow first.',
-        timestamp: new Date().toISOString(),
-      };
-      addMessage(errMsg);
-      set({ running: false, runStartedAt: null, runningConversationId: null });
+      say('system', 'Please select a workflow first.');
+      endRun(convId);
       return;
     }
 
-    if (!attachments && inputFiles.length > 0) {
-      set({ uploading: true });
-      try {
-        const uploaded = await Promise.all(
-          inputFiles.map((f) => uploadAttachment(f, { workflowId: selectedWorkflowId ?? undefined })),
-        );
-        attachments = uploaded.map((r) => r.attachment);
-        const conversations = get().conversations.map((c) =>
-          c.id === convId
-            ? {
-                ...c,
-                messages: c.messages.map((m) =>
-                  m.id === userMsg.id ? { ...m, attachments } : m,
-                ),
-              }
-            : c,
-        );
-        set({ conversations });
-      } catch {
-        set({ uploading: false, running: false, runStartedAt: null, runningConversationId: null });
-        return;
-      }
-      set({ uploading: false });
-    }
-
-    fetchWorkflowAvgDuration(selectedWorkflowId).then((result) => {
-      if (result.avg_duration_ms) set({ expectedDuration: result.avg_duration_ms * 1.15 });
-    }).catch(() => {});
-
-    try {
-      const runResult = await startRun(selectedWorkflowId, displayContent || text.trim(), threadId, attachments);
-      sendRunId = runResult.run_id;
-      updateThreadId(runResult.thread_id);
-      const conversations = get().conversations.map((c) =>
-        c.id === convId ? { ...c, activeRunId: runResult.run_id } : c,
-      );
-      set({ conversations });
-      persistActiveRun(convId, runResult.run_id, { startedAt: get().runStartedAt ?? undefined, workflowId: selectedWorkflowId, message: displayContent || text.trim(), messageRecordId, attachments });
-      const ctrl = subscribeRunEvents(runResult.run_id, onEvent, onError, onDone);
-      set({ controller: ctrl });
-    } catch (err) {
-      onError(err instanceof Error ? err : new Error(String(err)));
-    }
+    return execute(selectedWorkflowId);
   },
 
   confirmWorkflow: async () => {
@@ -1605,7 +919,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       activeDocumentProgress: null,
       expectedDuration: null,
       completionData: null,
-      interruptPending: false,
+      notice: null,
       pendingRouteMatch: null,
     });
     clearPendingRouteMatch();
@@ -1625,7 +939,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       activeDocumentProgress: null,
       expectedDuration: null,
       completionData: null,
-      interruptPending: false,
+      notice: null,
       pendingRouteMatch: null,
       running: false,
       runStartedAt: null,
@@ -1664,7 +978,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       controller: null,
       loadingHistory: false,
       hasMore: {},
-      interruptPending: false,
+      notice: null,
       pendingRouteMatch: null,
       evaluations: {},
       runningConversationIds: new Set(),
@@ -1672,1187 +986,86 @@ export const useChatStore = create<ChatStore>((set, get) => ({
     clearPendingRouteMatch();
   },
 
-  _executeWorkflow: (workflowId, message, workflowName, attachments, files, _documentContext, userMessageId, existingMessageRecordId) => {
-    const convId = get().activeConversationId;
+  _executeWorkflow: async (
+    workflowId, message, workflowName, attachments, files, _documentContext, messageId, recordId, conversationId,
+  ) => {
+    const convId = conversationId ?? get().activeConversationId;
     if (!convId) return;
 
-    const conv = get().conversations.find((c) => c.id === convId);
-    const threadId = conv?.threadId;
-
-    {
-      const current = get().conversations.find((c) => c.id === convId);
-      if (current && current.title === 'New Chat') {
-        const { selectedJobPositionId } = get();
-        generateChatTitle(
-          message,
-          selectedJobPositionId ?? undefined,
-          workflowId,
-        ).then((title) => {
-          const conv = get().conversations.find((c) => c.id === convId);
-          if (conv && conv.title === 'New Chat') {
-            const conversations = get().conversations.map((c) =>
-              c.id === convId ? { ...c, title } : c,
-            );
-            set({ conversations });
-            apiUpdateConversation(convId, { title }).catch(() => {});
-          }
-        }).catch(() => {
-          const fallback = workflowName || message.slice(0, 40);
-          const conv = get().conversations.find((c) => c.id === convId);
-          if (conv && conv.title === 'New Chat') {
-            const conversations = get().conversations.map((c) =>
-              c.id === convId ? { ...c, title: fallback } : c,
-            );
-            set({ conversations });
-            apiUpdateConversation(convId, { title: fallback }).catch(() => {});
-          }
-        });
-      }
-    }
-
-    const addMessage = (msg: ChatMessage) => {
-      const conversations = get().conversations.map((c) =>
-        c.id === convId ? { ...c, messages: [...c.messages, msg] } : c,
-      );
-      set({ conversations });
-    };
-
-    addRunningId(get, set, convId);
-    set({ running: true, runStartedAt: Date.now(), runningConversationId: convId, streamingContent: '', activeNodeName: null, activeThinking: [], activeToolCalls: [], activeTrajectory: [], activeRoutingSteps: [], activeDocumentProgress: null, completionData: null });
-
-    let resolvedAttachments = attachments;
-    let messageRecordId: string | undefined = existingMessageRecordId;
-    let execRunId: string | undefined;
-    let receivedTerminalEvent = false;
-
-    const onEvent = (event: SSEEvent) => {
-      if (event.type === 'routing_step' && event.step && event.detail) {
-        const steps = get().activeRoutingSteps.map((s) =>
-          s.status === 'active' ? { ...s, status: 'completed' as const } : s,
-        );
-        steps.push({
-          step: event.step,
-          detail: event.detail,
-          stepNumber: event.step_number ?? steps.length + 1,
-          totalSteps: event.total_steps ?? 3,
-          status: 'active',
-        });
-        set({ activeRoutingSteps: steps });
-      }
-      if (event.type === 'doc_progress' && event.filename) {
-        set({
-          activeDocumentProgress: {
-            filename: event.filename,
-            step: event.step ?? 'processing',
-            progress: event.progress ?? 0,
-            page: event.page,
-            totalPages: event.total_pages,
-            method: event.method,
-            done: false,
-          },
-        });
-      }
-      if (event.type === 'doc_done') {
-        set({
-          activeDocumentProgress: get().activeDocumentProgress
-            ? { ...get().activeDocumentProgress!, done: true, progress: 1 }
-            : null,
-        });
-      }
-      if (event.type === 'thread_id' && event.thread_id) {
-        const conversations = get().conversations.map((c) =>
-          c.id === convId ? { ...c, threadId: event.thread_id } : c,
-        );
-        set({ conversations });
-        apiUpdateConversation(convId, { thread_id: event.thread_id }).catch(() => {});
-      }
-      if (event.type === 'routed' && event.workflow_id) {
-        const conversations = get().conversations.map((c) =>
-          c.id === convId ? { ...c, workflowId: event.workflow_id } : c,
-        );
-        set({ conversations });
-        apiUpdateConversation(convId, { workflow_id: event.workflow_id }).catch(() => {});
-      }
-      if (event.type === 'thinking' && event.content) {
-        set({ activeThinking: [...get().activeThinking, event.content] });
-      }
-      if (event.type === 'tool_call' && event.name) {
-        set({ activeToolCalls: [...get().activeToolCalls, event.name] });
-        const traj = get().activeTrajectory;
-        if (traj.length > 0) {
-          const last = traj[traj.length - 1];
-          const updated = [...traj.slice(0, -1), { ...last, tools: [...last.tools, event.name] }];
-          set({ activeTrajectory: updated });
-        }
-      }
-      if (event.type === 'chunk' && event.node) {
-        set({ activeNodeName: event.node });
-        const traj = get().activeTrajectory;
-        const updated = traj.map((s) => (s.status === 'active' ? { ...s, status: 'completed' as const } : s));
-        if (!updated.some((s) => s.node === event.node)) {
-          updated.push({ node: event.node, status: 'active', tools: [] });
-        }
-        set({ activeTrajectory: updated });
-        updatePersistedRunProgress(event.node, updated);
-      }
-      if (event.type === 'interrupt') {
-        const interruptWfId = event.workflow_id || workflowId;
-        const interruptMsg: ChatMessage = {
-          id: generateMsgId(),
-          role: 'interrupt',
-          content: event.interrupt_prompt || 'Human input required',
-          timestamp: new Date().toISOString(),
-          interruptNode: event.interrupt_node,
-          interruptContent: event.interrupt_content,
-          interruptType: event.interrupt_type,
-          notificationChannel: event.notification_channel,
-        };
-        addMessage(interruptMsg);
-        const conversations = get().conversations.map((c) =>
-          c.id === convId ? { ...c, interruptWorkflowId: interruptWfId ?? undefined } : c,
-        );
-        set({ conversations, streamingContent: '', activeNodeName: null, activeThinking: [], activeToolCalls: [], activeTrajectory: [], interruptPending: true });
-        const execInterruptMeta = {
-          interrupt_node: event.interrupt_node,
-          interrupt_content: event.interrupt_content,
-          interrupt_type: event.interrupt_type,
-          notification_channel: event.notification_channel,
-          query_attachments: resolvedAttachments ?? [],
-        };
-        if (messageRecordId) {
-          apiUpdateMessage(convId, messageRecordId, {
-            response: event.interrupt_prompt || 'Human input required',
-            message_type: 'clarifier',
-            metadata: execInterruptMeta,
-          }).catch(() => {});
-        } else {
-          apiSaveMessage(convId, {
-            query: message,
-            response: event.interrupt_prompt || 'Human input required',
-            message_type: 'clarifier',
-            metadata: execInterruptMeta,
-          }).catch(() => {});
-        }
-
-        if (event.notification_channel === 'approvals_page') {
-          useApprovalStore.getState().fetchApprovals();
-        }
-        receivedTerminalEvent = true;
-      }
-      if (event.type === 'done') {
-        if (execRunId) {
-          const doneKey = `done:${execRunId}`;
-          if (_processedDoneRuns.has(doneKey)) return;
-          _processedDoneRuns.add(doneKey);
-        }
-
-        const content = event.response || get().streamingContent;
-        const msgId = generateMsgId();
-        const assistantMsg: ChatMessage = {
-          id: msgId,
-          role: 'assistant',
-          content,
-          timestamp: new Date().toISOString(),
-          workflowName: event.workflow_name || workflowName,
-          attachments: event.attachments?.length ? event.attachments : undefined,
-        };
-        addMessage(assistantMsg);
-
-        const pathTaken = event.path_taken || get().activeTrajectory.map((s) => s.node);
-        if (pathTaken.length > 0) {
-          const pendingEval: AgentEvaluation = {
-            threadId: '', traceId: event.trace_id || null,
-            overallScore: null, dimensions: [], pathTaken, status: 'pending',
-          };
-          set({ evaluations: { ...get().evaluations, [msgId]: pendingEval } });
-        }
-
-        const startedAt2 = get().runStartedAt;
-        const actualDuration2 = startedAt2 ? Date.now() - startedAt2 : 0;
-        const stepsCount2 = get().activeTrajectory.length;
-        set({
-          completionData: { actualDuration: actualDuration2, stepsCount: stepsCount2, expectedDuration: get().expectedDuration },
-        });
-
-        const conversations = get().conversations.map((c) =>
-          c.id === convId ? { ...c, interruptWorkflowId: undefined } : c,
-        );
-        set({ conversations, streamingContent: '', activeNodeName: null, activeThinking: [], activeToolCalls: [], activeTrajectory: [], activeRoutingSteps: [], activeDocumentProgress: null, interruptPending: false });
-        const execDoneMeta = {
-          query_attachments: resolvedAttachments ?? [],
-          response_attachments: event.attachments ?? [],
-        };
-        if (messageRecordId) {
-          apiUpdateMessage(convId, messageRecordId, {
-            response: content,
-            workflow_name: event.workflow_name || workflowName,
-            message_type: 'exchange',
-            metadata: execDoneMeta,
-          }).catch(() => {});
-        } else {
-          apiSaveMessage(convId, {
-            query: message,
-            response: content,
-            workflow_name: event.workflow_name || workflowName,
-            metadata: execDoneMeta,
-          }).catch(() => {});
-        }
-
-        const conv = get().conversations.find((c) => c.id === convId);
-        const threadId = conv?.threadId;
-        if (threadId && pathTaken.length > 0) {
-          pollEvaluation(threadId).then((evalResult) => {
-            if (evalResult) {
-              set({ evaluations: { ...get().evaluations, [msgId]: evalResult } });
-            }
-          }).catch(() => {});
-        }
-        receivedTerminalEvent = true;
-      }
-      if (event.type === 'error') {
-        receivedTerminalEvent = true;
-        const errorDetail = event.message || 'An unexpected error occurred';
-        const errMsg: ChatMessage = {
-          id: generateMsgId(),
-          role: 'system',
-          content: `The workflow was terminated due to an error and could not produce results. Please try again or contact support if the issue persists.\n\nDetails: ${errorDetail}`,
-          timestamp: new Date().toISOString(),
-        };
-        addMessage(errMsg);
-        set({ streamingContent: '', activeNodeName: null, activeThinking: [], activeToolCalls: [], activeTrajectory: [], activeRoutingSteps: [], activeDocumentProgress: null, interruptPending: false });
-        if (messageRecordId) {
-          apiUpdateMessage(convId, messageRecordId, {
-            response: errMsg.content,
-            message_type: 'error',
-            metadata: { query_attachments: resolvedAttachments ?? [], error: errorDetail },
-          }).catch(() => {});
-        } else {
-          apiSaveMessage(convId, {
-            query: message,
-            response: errMsg.content,
-            message_type: 'error',
-            metadata: { error: errorDetail },
-          }).catch(() => {});
-        }
-      }
-      if (event.type === 'terminated') {
-        receivedTerminalEvent = true;
-        const terminatedMsg: ChatMessage = {
-          id: generateMsgId(),
-          role: 'system',
-          content: 'The workflow was terminated before it could complete. No results were produced. You can try sending your message again.',
-          timestamp: new Date().toISOString(),
-        };
-        addMessage(terminatedMsg);
-        set({ streamingContent: '', activeNodeName: null, activeThinking: [], activeToolCalls: [], activeTrajectory: [], activeRoutingSteps: [], activeDocumentProgress: null, interruptPending: false });
-        if (messageRecordId) {
-          apiUpdateMessage(convId, messageRecordId, {
-            response: terminatedMsg.content,
-            message_type: 'terminated',
-            metadata: { query_attachments: resolvedAttachments ?? [] },
-          }).catch(() => {});
-        } else {
-          apiSaveMessage(convId, {
-            query: message,
-            response: terminatedMsg.content,
-            message_type: 'terminated',
-          }).catch(() => {});
-        }
-      }
-    };
-
-    const onError = (err: Error) => {
-      const errMsg: ChatMessage = {
-        id: generateMsgId(),
-        role: 'system',
-        content: `Error: ${err.message}`,
-        timestamp: new Date().toISOString(),
-      };
-      addMessage(errMsg);
-      clearRunningUIIfCurrent(get, set, convId);
-      removeRunningId(get, set, convId);
-      clearActiveRun();
-    };
-
-    const onDone = () => {
-      if (!receivedTerminalEvent) {
-        const fallbackMsg: ChatMessage = {
-          id: generateMsgId(),
-          role: 'system',
-          content: 'The workflow completed without producing a response. This may indicate an internal issue. Please try again.',
-          timestamp: new Date().toISOString(),
-        };
-        addMessage(fallbackMsg);
-        if (messageRecordId) {
-          apiUpdateMessage(convId, messageRecordId, {
-            response: fallbackMsg.content,
-            message_type: 'error',
-            metadata: { query_attachments: resolvedAttachments ?? [], error: 'no_terminal_event' },
-          }).catch(() => {});
-        } else {
-          apiSaveMessage(convId, {
-            query: message,
-            response: fallbackMsg.content,
-            message_type: 'error',
-            metadata: { error: 'no_terminal_event' },
-          }).catch(() => {});
-        }
-      }
-      clearRunningUIIfCurrent(get, set, convId);
-      removeRunningId(get, set, convId);
-      clearActiveRun();
-    };
-
-    fetchWorkflowAvgDuration(workflowId).then((result) => {
-      if (result.avg_duration_ms) set({ expectedDuration: result.avg_duration_ms * 1.15 });
-    }).catch(() => {});
-
-    (async () => {
-      if ((!resolvedAttachments || resolvedAttachments.length === 0) && files && files.length > 0) {
-        set({ uploading: true });
-        try {
-          const uploaded = await Promise.all(
-            files.map((f) => uploadAttachment(f, { workflowId })),
-          );
-          resolvedAttachments = uploaded.map((r) => r.attachment);
-        } catch (err) {
-          set({ uploading: false });
-          onError(err instanceof Error ? err : new Error(String(err)));
-          return;
-        }
-        set({ uploading: false });
-      }
-
-      if (userMessageId && resolvedAttachments && resolvedAttachments.length > 0) {
-        const conversations = get().conversations.map((c) =>
-          c.id === convId
-            ? {
-                ...c,
-                messages: c.messages.map((m) =>
-                  m.id === userMessageId ? { ...m, attachments: resolvedAttachments } : m,
-                ),
-              }
-            : c,
-        );
-        set({ conversations });
-      }
-
-      if (!messageRecordId) {
-        try {
-          const record = await apiSaveMessage(convId, {
-            query: message,
-            response: '',
-            message_type: 'pending',
-            metadata: { query_attachments: resolvedAttachments ?? [] },
-          });
-          messageRecordId = record.id;
-        } catch { /* non-blocking */ }
-      }
-
-      try {
-        const runResult = await startRun(workflowId, message, threadId, resolvedAttachments);
-        execRunId = runResult.run_id;
-        const convs = get().conversations.map((c) =>
-          c.id === convId ? { ...c, threadId: runResult.thread_id, activeRunId: runResult.run_id } : c,
-        );
-        set({ conversations: convs });
-        persistActiveRun(convId, runResult.run_id, { startedAt: get().runStartedAt ?? undefined, workflowId, message, messageRecordId, attachments: resolvedAttachments });
-        apiUpdateConversation(convId, { thread_id: runResult.thread_id }).catch(() => {});
-        const ctrl = subscribeRunEvents(runResult.run_id, onEvent, onError, onDone);
-        set({ controller: ctrl });
-      } catch (err) {
-        onError(err instanceof Error ? err : new Error(String(err)));
-      }
-    })();
-  },
-
-  _executeAgent: (agentId, message, agentName, attachments, files, userMessageId, existingMessageRecordId) => {
-    const convId = get().activeConversationId;
-    if (!convId) return;
-
-    const conv = get().conversations.find((c) => c.id === convId);
-    const threadId = conv?.threadId;
-
-    {
-      const current = get().conversations.find((c) => c.id === convId);
-      if (current && current.title === 'New Chat') {
-        const { selectedJobPositionId } = get();
-        generateChatTitle(message, selectedJobPositionId ?? undefined).then((title) => {
-          const conv = get().conversations.find((c) => c.id === convId);
-          if (conv && conv.title === 'New Chat') {
-            const conversations = get().conversations.map((c) =>
-              c.id === convId ? { ...c, title } : c,
-            );
-            set({ conversations });
-            apiUpdateConversation(convId, { title }).catch(() => {});
-          }
-        }).catch(() => {
-          const fallback = agentName || message.slice(0, 40);
-          const conv = get().conversations.find((c) => c.id === convId);
-          if (conv && conv.title === 'New Chat') {
-            const conversations = get().conversations.map((c) =>
-              c.id === convId ? { ...c, title: fallback } : c,
-            );
-            set({ conversations });
-            apiUpdateConversation(convId, { title: fallback }).catch(() => {});
-          }
-        });
-      }
-    }
-
-    const addMessage = (msg: ChatMessage) => {
-      const conversations = get().conversations.map((c) =>
-        c.id === convId ? { ...c, messages: [...c.messages, msg] } : c,
-      );
-      set({ conversations });
-    };
-
-    addRunningId(get, set, convId);
-    set({ running: true, runStartedAt: Date.now(), runningConversationId: convId, streamingContent: '', activeNodeName: null, activeThinking: [], activeToolCalls: [], activeTrajectory: [], activeRoutingSteps: [], activeDocumentProgress: null, completionData: null });
-
-    let resolvedAttachments = attachments;
-    let messageRecordId: string | undefined = existingMessageRecordId;
-    let receivedTerminalEvent = false;
-
-    const onEvent = (event: AgentChatSSEEvent) => {
-      if (event.type === 'thread_id' && event.thread_id) {
-        const conversations = get().conversations.map((c) =>
-          c.id === convId ? { ...c, threadId: event.thread_id } : c,
-        );
-        set({ conversations });
-        apiUpdateConversation(convId, { thread_id: event.thread_id }).catch(() => {});
-      }
-      if (event.type === 'thinking' && event.content) {
-        set({ activeThinking: [...get().activeThinking, event.content] });
-      }
-      if (event.type === 'tool_call' && event.name) {
-        set({ activeToolCalls: [...get().activeToolCalls, event.name] });
-        const traj = get().activeTrajectory;
-        if (traj.length > 0) {
-          const last = traj[traj.length - 1];
-          const updated = [...traj.slice(0, -1), { ...last, tools: [...last.tools, event.name] }];
-          set({ activeTrajectory: updated });
-        }
-      }
-      if (event.type === 'chunk' && event.node) {
-        set({ activeNodeName: event.node });
-        const traj = get().activeTrajectory;
-        const updated = traj.map((s) => (s.status === 'active' ? { ...s, status: 'completed' as const } : s));
-        if (!updated.some((s) => s.node === event.node)) {
-          updated.push({ node: event.node, status: 'active', tools: [] });
-        }
-        set({ activeTrajectory: updated });
-      }
-      if (event.type === 'interrupt') {
-        const interruptMsg: ChatMessage = {
-          id: generateMsgId(),
-          role: 'interrupt',
-          content: event.interrupt_prompt || 'Human input required',
-          timestamp: new Date().toISOString(),
-          interruptNode: event.interrupt_node,
-          interruptContent: event.interrupt_content,
-          interruptType: event.interrupt_type,
-          notificationChannel: event.notification_channel,
-        };
-        addMessage(interruptMsg);
-        set({ streamingContent: '', activeNodeName: null, activeThinking: [], activeToolCalls: [], activeTrajectory: [], interruptPending: true });
-        if (messageRecordId) {
-          apiUpdateMessage(convId, messageRecordId, {
-            response: event.interrupt_prompt || 'Human input required',
-            message_type: 'clarifier',
-            metadata: { interrupt_node: event.interrupt_node, query_attachments: resolvedAttachments ?? [] },
-          }).catch(() => {});
-        }
-        receivedTerminalEvent = true;
-      }
-      if (event.type === 'done') {
-        const content = event.response || get().streamingContent;
-        const msgId = generateMsgId();
-        const assistantMsg: ChatMessage = {
-          id: msgId,
-          role: 'assistant',
-          content,
-          timestamp: new Date().toISOString(),
-          workflowName: agentName,
-          attachments: event.attachments?.length ? event.attachments : undefined,
-        };
-        addMessage(assistantMsg);
-
-        const startedAt = get().runStartedAt;
-        const actualDuration = startedAt ? Date.now() - startedAt : 0;
-        const stepsCount = get().activeTrajectory.length;
-        set({ completionData: { actualDuration, stepsCount, expectedDuration: get().expectedDuration } });
-
-        set({ streamingContent: '', activeNodeName: null, activeThinking: [], activeToolCalls: [], activeTrajectory: [], activeRoutingSteps: [], activeDocumentProgress: null, interruptPending: false });
-        if (messageRecordId) {
-          apiUpdateMessage(convId, messageRecordId, {
-            response: content,
-            workflow_name: agentName,
-            message_type: 'exchange',
-            metadata: { query_attachments: resolvedAttachments ?? [], response_attachments: event.attachments ?? [] },
-          }).catch(() => {});
-        } else {
-          apiSaveMessage(convId, {
-            query: message,
-            response: content,
-            workflow_name: agentName,
-            metadata: { query_attachments: resolvedAttachments ?? [], response_attachments: event.attachments ?? [] },
-          }).catch(() => {});
-        }
-        receivedTerminalEvent = true;
-      }
-      if (event.type === 'error') {
-        receivedTerminalEvent = true;
-        const errorDetail = event.message || 'An unexpected error occurred';
-        const errorMsg: ChatMessage = {
-          id: generateMsgId(),
-          role: 'system',
-          content: `The agent encountered an error. Please try again.\n\nDetails: ${errorDetail}`,
-          timestamp: new Date().toISOString(),
-        };
-        addMessage(errorMsg);
-        set({ streamingContent: '', activeNodeName: null, activeThinking: [], activeToolCalls: [], activeTrajectory: [], activeRoutingSteps: [], activeDocumentProgress: null, interruptPending: false });
-        if (messageRecordId) {
-          apiUpdateMessage(convId, messageRecordId, {
-            response: errorMsg.content,
-            message_type: 'error',
-            metadata: { query_attachments: resolvedAttachments ?? [], error: errorDetail },
-          }).catch(() => {});
-        }
-      }
-      if (event.type === 'terminated') {
-        receivedTerminalEvent = true;
-        const terminatedMsg: ChatMessage = {
-          id: generateMsgId(),
-          role: 'system',
-          content: 'The agent was terminated before it could complete.',
-          timestamp: new Date().toISOString(),
-        };
-        addMessage(terminatedMsg);
-        set({ streamingContent: '', activeNodeName: null, activeThinking: [], activeToolCalls: [], activeTrajectory: [], activeRoutingSteps: [], activeDocumentProgress: null, interruptPending: false });
-      }
-    };
-
-    const onError = (err: Error) => {
-      const errMsg: ChatMessage = {
-        id: generateMsgId(),
-        role: 'system',
-        content: `Error: ${err.message}`,
-        timestamp: new Date().toISOString(),
-      };
-      addMessage(errMsg);
-      clearRunningUIIfCurrent(get, set, convId);
-      removeRunningId(get, set, convId);
-    };
-
-    const onDone = () => {
-      if (!receivedTerminalEvent) {
-        const fallbackMsg: ChatMessage = {
-          id: generateMsgId(),
-          role: 'system',
-          content: 'The agent completed without producing a response. Please try again.',
-          timestamp: new Date().toISOString(),
-        };
-        addMessage(fallbackMsg);
-      }
-      clearRunningUIIfCurrent(get, set, convId);
-      removeRunningId(get, set, convId);
-    };
-
-    (async () => {
-      if ((!resolvedAttachments || resolvedAttachments.length === 0) && files && files.length > 0) {
-        set({ uploading: true });
-        try {
-          const uploaded = await Promise.all(
-            files.map((f) => uploadAttachment(f, {})),
-          );
-          resolvedAttachments = uploaded.map((r) => r.attachment);
-        } catch (err) {
-          set({ uploading: false });
-          onError(err instanceof Error ? err : new Error(String(err)));
-          return;
-        }
-        set({ uploading: false });
-      }
-
-      if (userMessageId && resolvedAttachments && resolvedAttachments.length > 0) {
-        const conversations = get().conversations.map((c) =>
-          c.id === convId
-            ? {
-                ...c,
-                messages: c.messages.map((m) =>
-                  m.id === userMessageId ? { ...m, attachments: resolvedAttachments } : m,
-                ),
-              }
-            : c,
-        );
-        set({ conversations });
-      }
-
-      if (!messageRecordId) {
-        try {
-          const record = await apiSaveMessage(convId, {
-            query: message,
-            response: '',
-            message_type: 'pending',
-            metadata: { query_attachments: resolvedAttachments ?? [] },
-          });
-          messageRecordId = record.id;
-        } catch { /* non-blocking */ }
-      }
-
-      const ctrl = streamAgentChat(
-        agentId,
-        message,
-        onEvent,
-        onError,
-        onDone,
-        threadId,
-        resolvedAttachments,
-      );
-      set({ controller: ctrl });
-    })();
-  },
-
-  resumeInterrupt: async (input) => {
-    const conv = get().getActiveConversation();
-    if (!conv?.threadId) return;
-
-    const workflowId = conv.interruptWorkflowId || conv.workflowId || get().selectedWorkflowId;
-    if (!workflowId) return;
-
-    const convId = conv.id;
-
-    const userMsg: ChatMessage = {
-      id: generateMsgId(),
-      role: 'user',
-      content: input,
-      timestamp: new Date().toISOString(),
-    };
-
-    const addMessage = (msg: ChatMessage) => {
-      const conversations = get().conversations.map((c) =>
-        c.id === convId ? { ...c, messages: [...c.messages, msg] } : c,
-      );
-      set({ conversations });
-    };
-
-    addMessage(userMsg);
-
-    let messageRecordId: string | undefined;
+    const threadId = find(convId)?.threadId;
+    const turn: Turn = { convId, query: message, recordId, attachments, messageId, workflowId, name: workflowName };
+    nameConversation(convId, message, workflowId, workflowName || message.slice(0, 40));
+    beginRun(get, set, convId);
+    loadExpectedDuration(workflowId);
+    const handlers = turnHandlers(get, set, turn);
     try {
-      const record = await apiSaveMessage(convId, {
-        query: input,
-        response: '',
-        message_type: 'pending',
-        metadata: { query_attachments: [] },
-      });
-      messageRecordId = record.id;
-    } catch { /* non-blocking */ }
-
-    addRunningId(get, set, convId);
-    set({
-      running: true,
-      runStartedAt: Date.now(),
-      streamingContent: '',
-      activeNodeName: null,
-      activeThinking: [],
-      activeToolCalls: [],
-      activeTrajectory: [],
-      interruptPending: false,
-    });
-
-    let resumeRunId: string | undefined;
-    let receivedResumeTerminalEvent = false;
-
-    const onEvent = (event: SSEEvent) => {
-      if (event.type === 'thinking' && event.content) {
-        set({ activeThinking: [...get().activeThinking, event.content] });
-      }
-      if (event.type === 'tool_call' && event.name) {
-        set({ activeToolCalls: [...get().activeToolCalls, event.name] });
-        const traj = get().activeTrajectory;
-        if (traj.length > 0) {
-          const last = traj[traj.length - 1];
-          const updated = [...traj.slice(0, -1), { ...last, tools: [...last.tools, event.name] }];
-          set({ activeTrajectory: updated });
-        }
-      }
-      if (event.type === 'chunk' && event.node) {
-        set({ activeNodeName: event.node });
-        const traj = get().activeTrajectory;
-        const updated = traj.map((s) => (s.status === 'active' ? { ...s, status: 'completed' as const } : s));
-        if (!updated.some((s) => s.node === event.node)) {
-          updated.push({ node: event.node, status: 'active', tools: [] });
-        }
-        set({ activeTrajectory: updated });
-        updatePersistedRunProgress(event.node, updated);
-      }
-      if (event.type === 'interrupt') {
-        const newInterruptWfId = event.workflow_id || workflowId;
-        const interruptMsg: ChatMessage = {
-          id: generateMsgId(),
-          role: 'interrupt',
-          content: event.interrupt_prompt || 'Human input required',
-          timestamp: new Date().toISOString(),
-          interruptNode: event.interrupt_node,
-          interruptContent: event.interrupt_content,
-          interruptType: event.interrupt_type,
-          notificationChannel: event.notification_channel,
-        };
-        addMessage(interruptMsg);
-        const conversations = get().conversations.map((c) =>
-          c.id === convId ? { ...c, interruptWorkflowId: newInterruptWfId ?? undefined } : c,
-        );
-        set({
-          conversations,
-          streamingContent: '',
-          activeNodeName: null,
-          activeThinking: [],
-          activeToolCalls: [],
-          activeTrajectory: [],
-          interruptPending: true,
-        });
-
-        const resumeInterruptMeta = {
-          interrupt_node: event.interrupt_node,
-          interrupt_content: event.interrupt_content,
-          interrupt_type: event.interrupt_type,
-          notification_channel: event.notification_channel,
-          query_attachments: [],
-        };
-        if (messageRecordId) {
-          apiUpdateMessage(convId, messageRecordId, {
-            response: event.interrupt_prompt || 'Human input required',
-            message_type: 'clarifier',
-            metadata: resumeInterruptMeta,
-          }).catch(() => {});
-        } else {
-          apiSaveMessage(convId, {
-            query: input,
-            response: event.interrupt_prompt || 'Human input required',
-            message_type: 'clarifier',
-            metadata: resumeInterruptMeta,
-          }).catch(() => {});
-        }
-        if (event.notification_channel === 'approvals_page') {
-          useApprovalStore.getState().fetchApprovals();
-        }
-        receivedResumeTerminalEvent = true;
-      }
-      if (event.type === 'done') {
-        if (resumeRunId) {
-          const doneKey = `done:${resumeRunId}`;
-          if (_processedDoneRuns.has(doneKey)) return;
-          _processedDoneRuns.add(doneKey);
-        }
-
-        const content = event.response || get().streamingContent;
-        const msgId = generateMsgId();
-        const assistantMsg: ChatMessage = {
-          id: msgId,
-          role: 'assistant',
-          content,
-          timestamp: new Date().toISOString(),
-          attachments: event.attachments?.length ? event.attachments : undefined,
-        };
-        addMessage(assistantMsg);
-
-        const pathTaken = event.path_taken || get().activeTrajectory.map((s) => s.node);
-        if (pathTaken.length > 0) {
-          const pendingEval: AgentEvaluation = {
-            threadId: '', traceId: event.trace_id || null,
-            overallScore: null, dimensions: [], pathTaken, status: 'pending',
-          };
-          set({ evaluations: { ...get().evaluations, [msgId]: pendingEval } });
-        }
-
-        const startedAt3 = get().runStartedAt;
-        const actualDuration3 = startedAt3 ? Date.now() - startedAt3 : 0;
-        const stepsCount3 = get().activeTrajectory.length;
-        set({
-          completionData: { actualDuration: actualDuration3, stepsCount: stepsCount3, expectedDuration: get().expectedDuration },
-        });
-
-        const conversations = get().conversations.map((c) =>
-          c.id === convId ? { ...c, interruptWorkflowId: undefined } : c,
-        );
-        set({
-          conversations,
-          streamingContent: '',
-          activeNodeName: null,
-          activeThinking: [],
-          activeToolCalls: [],
-          activeTrajectory: [],
-          activeRoutingSteps: [],
-          activeDocumentProgress: null,
-          interruptPending: false,
-        });
-
-        const resumeDoneMeta = {
-          query_attachments: [],
-          response_attachments: event.attachments ?? [],
-        };
-        if (messageRecordId) {
-          apiUpdateMessage(convId, messageRecordId, {
-            response: content,
-            message_type: 'exchange',
-            metadata: resumeDoneMeta,
-          }).catch(() => {});
-        } else {
-          apiSaveMessage(convId, {
-            query: input,
-            response: content,
-            metadata: resumeDoneMeta,
-          }).catch(() => {});
-        }
-
-        if (conv.threadId && pathTaken.length > 0) {
-          pollEvaluation(conv.threadId).then((evalResult) => {
-            if (evalResult) {
-              set({ evaluations: { ...get().evaluations, [msgId]: evalResult } });
-            }
-          }).catch(() => {});
-        }
-        receivedResumeTerminalEvent = true;
-      }
-      if (event.type === 'error') {
-        receivedResumeTerminalEvent = true;
-        const errorDetail = event.message || 'An unexpected error occurred';
-        const errorMsg: ChatMessage = {
-          id: generateMsgId(),
-          role: 'system',
-          content: `The workflow was terminated due to an error and could not produce results. Please try again or contact support if the issue persists.\n\nDetails: ${errorDetail}`,
-          timestamp: new Date().toISOString(),
-        };
-        addMessage(errorMsg);
-        set({ streamingContent: '', activeNodeName: null, activeThinking: [], activeToolCalls: [], activeTrajectory: [], activeRoutingSteps: [], activeDocumentProgress: null, interruptPending: false });
-        if (messageRecordId) {
-          apiUpdateMessage(convId, messageRecordId, {
-            response: errorMsg.content,
-            message_type: 'error',
-            metadata: { query_attachments: [], error: errorDetail },
-          }).catch(() => {});
-        } else {
-          apiSaveMessage(convId, {
-            query: input,
-            response: errorMsg.content,
-            message_type: 'error',
-            metadata: { error: errorDetail },
-          }).catch(() => {});
-        }
-      }
-      if (event.type === 'terminated') {
-        receivedResumeTerminalEvent = true;
-        const terminatedMsg: ChatMessage = {
-          id: generateMsgId(),
-          role: 'system',
-          content: 'The workflow was terminated before it could complete. No results were produced. You can try sending your message again.',
-          timestamp: new Date().toISOString(),
-        };
-        addMessage(terminatedMsg);
-        set({ streamingContent: '', activeNodeName: null, activeThinking: [], activeToolCalls: [], activeTrajectory: [], activeRoutingSteps: [], activeDocumentProgress: null, interruptPending: false });
-        if (messageRecordId) {
-          apiUpdateMessage(convId, messageRecordId, {
-            response: terminatedMsg.content,
-            message_type: 'terminated',
-            metadata: { query_attachments: [] },
-          }).catch(() => {});
-        } else {
-          apiSaveMessage(convId, {
-            query: input,
-            response: terminatedMsg.content,
-            message_type: 'terminated',
-          }).catch(() => {});
-        }
-      }
-    };
-
-    const onError = (err: Error) => {
-      const errMsg: ChatMessage = {
-        id: generateMsgId(),
-        role: 'system',
-        content: `Error: ${err.message}`,
-        timestamp: new Date().toISOString(),
-      };
-      addMessage(errMsg);
-      clearRunningUIIfCurrent(get, set, convId);
-      removeRunningId(get, set, convId);
-      clearActiveRun();
-    };
-
-    const onDone = () => {
-      if (!receivedResumeTerminalEvent) {
-        const fallbackMsg: ChatMessage = {
-          id: generateMsgId(),
-          role: 'system',
-          content: 'The workflow completed without producing a response. This may indicate an internal issue. Please try again.',
-          timestamp: new Date().toISOString(),
-        };
-        addMessage(fallbackMsg);
-        if (messageRecordId) {
-          apiUpdateMessage(convId, messageRecordId, {
-            response: fallbackMsg.content,
-            message_type: 'error',
-            metadata: { query_attachments: [], error: 'no_terminal_event' },
-          }).catch(() => {});
-        } else {
-          apiSaveMessage(convId, {
-            query: input,
-            response: fallbackMsg.content,
-            message_type: 'error',
-            metadata: { error: 'no_terminal_event' },
-          }).catch(() => {});
-        }
-      }
-      clearRunningUIIfCurrent(get, set, convId);
-      removeRunningId(get, set, convId);
-      clearActiveRun();
-    };
-
-    try {
-      const runResult = await resumeRun(workflowId, conv.threadId, input);
-      resumeRunId = runResult.run_id;
-      const convs = get().conversations.map((c) =>
-        c.id === convId ? { ...c, activeRunId: runResult.run_id } : c,
-      );
-      set({ conversations: convs });
-      persistActiveRun(convId, runResult.run_id, { startedAt: get().runStartedAt ?? undefined, workflowId, message: input, messageRecordId });
-      const ctrl = subscribeRunEvents(runResult.run_id, onEvent, onError, onDone);
-      set({ controller: ctrl });
+      await prepare(turn, files, { workflowId });
+      follow(turn, await startRun(workflowId, message, threadId, turn.attachments), handlers);
     } catch (err) {
-      onError(err instanceof Error ? err : new Error(String(err)));
+      handlers.onError(asError(err));
     }
   },
+
+  _executeAgent: async (agentId, message, agentName, attachments, files, messageId, recordId, conversationId) => {
+    const convId = conversationId ?? get().activeConversationId;
+    if (!convId) return;
+
+    const threadId = find(convId)?.threadId;
+    const turn: Turn = { convId, query: message, recordId, attachments, messageId, agentId, name: agentName };
+    nameConversation(convId, message, undefined, agentName || message.slice(0, 40));
+    beginRun(get, set, convId);
+    const { onEvent, onError, onDone } = turnHandlers(get, set, turn);
+    try {
+      await prepare(turn, files, {});
+      set({ controller: streamAgentChat(agentId, message, onEvent, onError, onDone, threadId, turn.attachments) });
+    } catch (err) {
+      onError(asError(err));
+    }
+  },
+
+  resumeInterrupt: (input, attachments) => answer({ text: input, attachments }),
+
+  /** The server reads the comment of a rejection after the colon. */
+  decideInterrupt: (decision, comment) => {
+    const feedback = decision === 'rejected' ? comment : undefined;
+    return answer({ text: feedback ? `${decision}: ${feedback}` : decision, decision, feedback });
+  },
+
+  // A no, so that nothing could run even if it counted.
+  reloadInterrupt: () => answer({ text: 'no', decision: 'rejected', asksOnly: true }),
+
+  takeReturned: () => set({ returned: null }),
 
   subscribeToApprovalRun: (runId, threadId, workflowId) => {
     const conv = get().conversations.find((c) => c.threadId === threadId);
     if (!conv) return;
 
-    const convId = conv.id;
-
+    const { id: convId } = conv;
     navigateToConversation(convId);
+    set({ activeConversationId: convId });
 
-    const addMessage = (msg: ChatMessage) => {
-      const conversations = get().conversations.map((c) =>
-        c.id === convId ? { ...c, messages: [...c.messages, msg] } : c,
-      );
-      set({ conversations });
+    const question = openQuestionIn(conv.messages);
+    const turn: Turn = {
+      ...(question ? turnOf(convId, question) : { convId, query: '(approval resolved)', workflowId }), runId,
     };
-
-    let messageRecordId: string | undefined;
-
-    const convs = get().conversations.map((c) =>
-      c.id === convId ? { ...c, activeRunId: runId } : c,
-    );
-    addRunningId(get, set, convId);
-    set({
-      conversations: convs,
-      activeConversationId: convId,
-      running: true,
-      runStartedAt: Date.now(),
-      streamingContent: '',
-      activeNodeName: null,
-      activeThinking: [],
-      activeToolCalls: [],
-      activeTrajectory: [],
-      interruptPending: false,
+    beginRun(get, set, convId);
+    patch(convId, () => ({ activeRunId: runId }));
+    persistActiveRun({
+      conversationId: convId, runId, startedAt: Date.now(), workflowId, message: turn.query, messageRecordId: turn.recordId,
     });
-    persistActiveRun(convId, runId, { startedAt: Date.now(), workflowId });
-
-    let approvalReceivedTerminal = false;
-
-    const onEvent = (event: SSEEvent) => {
-      if (event.type === 'thinking' && event.content) {
-        set({ activeThinking: [...get().activeThinking, event.content] });
-      }
-      if (event.type === 'tool_call' && event.name) {
-        set({ activeToolCalls: [...get().activeToolCalls, event.name] });
-        const traj = get().activeTrajectory;
-        if (traj.length > 0) {
-          const last = traj[traj.length - 1];
-          const updated = [...traj.slice(0, -1), { ...last, tools: [...last.tools, event.name] }];
-          set({ activeTrajectory: updated });
-        }
-      }
-      if (event.type === 'chunk' && event.node) {
-        set({ activeNodeName: event.node });
-        const traj = get().activeTrajectory;
-        const updated = traj.map((s) => (s.status === 'active' ? { ...s, status: 'completed' as const } : s));
-        if (!updated.some((s) => s.node === event.node)) {
-          updated.push({ node: event.node, status: 'active', tools: [] });
-        }
-        set({ activeTrajectory: updated });
-        updatePersistedRunProgress(event.node, updated);
-      }
-      if (event.type === 'interrupt') {
-        const newInterruptWfId = event.workflow_id || workflowId;
-        const interruptMsg: ChatMessage = {
-          id: generateMsgId(),
-          role: 'interrupt',
-          content: event.interrupt_prompt || 'Human input required',
-          timestamp: new Date().toISOString(),
-          interruptNode: event.interrupt_node,
-          interruptContent: event.interrupt_content,
-          interruptType: event.interrupt_type,
-          notificationChannel: event.notification_channel,
-        };
-        addMessage(interruptMsg);
-        const conversations2 = get().conversations.map((c) =>
-          c.id === convId ? { ...c, interruptWorkflowId: newInterruptWfId ?? undefined } : c,
-        );
-        set({
-          conversations: conversations2,
-          streamingContent: '',
-          activeNodeName: null,
-          activeThinking: [],
-          activeToolCalls: [],
-          activeTrajectory: [],
-          interruptPending: true,
-        });
-
-        if (event.notification_channel === 'approvals_page') {
-          useApprovalStore.getState().fetchApprovals();
-        }
-        approvalReceivedTerminal = true;
-      }
-      if (event.type === 'done') {
-        const doneKey = `done:${runId}`;
-        if (_processedDoneRuns.has(doneKey)) return;
-        _processedDoneRuns.add(doneKey);
-
-        const content = event.response || get().streamingContent;
-        const msgId = generateMsgId();
-        const assistantMsg: ChatMessage = {
-          id: msgId,
-          role: 'assistant',
-          content,
-          timestamp: new Date().toISOString(),
-          attachments: event.attachments?.length ? event.attachments : undefined,
-        };
-        addMessage(assistantMsg);
-
-        const pathTaken = event.path_taken || get().activeTrajectory.map((s) => s.node);
-        if (pathTaken.length > 0) {
-          const pendingEval: AgentEvaluation = {
-            threadId: '', traceId: event.trace_id || null,
-            overallScore: null, dimensions: [], pathTaken, status: 'pending',
-          };
-          set({ evaluations: { ...get().evaluations, [msgId]: pendingEval } });
-        }
-
-        const startedAt = get().runStartedAt;
-        const actualDuration = startedAt ? Date.now() - startedAt : 0;
-        const stepsCount = get().activeTrajectory.length;
-        set({
-          completionData: { actualDuration, stepsCount, expectedDuration: get().expectedDuration },
-        });
-
-        const conversations3 = get().conversations.map((c) =>
-          c.id === convId ? { ...c, interruptWorkflowId: undefined } : c,
-        );
-        set({
-          conversations: conversations3,
-          streamingContent: '',
-          activeNodeName: null,
-          activeThinking: [],
-          activeToolCalls: [],
-          activeTrajectory: [],
-          activeRoutingSteps: [],
-          activeDocumentProgress: null,
-          interruptPending: false,
-        });
-
-        const doneMeta = {
-          query_attachments: [],
-          response_attachments: event.attachments ?? [],
-        };
-        apiSaveMessage(convId, {
-          query: '(approval resolved)',
-          response: content,
-          metadata: doneMeta,
-        }).catch(() => {});
-
-        if (threadId && pathTaken.length > 0) {
-          pollEvaluation(threadId).then((evalResult) => {
-            if (evalResult) {
-              set({ evaluations: { ...get().evaluations, [msgId]: evalResult } });
-            }
-          }).catch(() => {});
-        }
-        approvalReceivedTerminal = true;
-      }
-      if (event.type === 'error') {
-        approvalReceivedTerminal = true;
-        const errorDetail = event.message || 'An unexpected error occurred';
-        const errorMsg: ChatMessage = {
-          id: generateMsgId(),
-          role: 'system',
-          content: `The workflow was terminated due to an error and could not produce results. Please try again or contact support if the issue persists.\n\nDetails: ${errorDetail}`,
-          timestamp: new Date().toISOString(),
-        };
-        addMessage(errorMsg);
-        set({ streamingContent: '', activeNodeName: null, activeThinking: [], activeToolCalls: [], activeTrajectory: [], activeRoutingSteps: [], activeDocumentProgress: null, interruptPending: false });
-      }
-      if (event.type === 'terminated') {
-        approvalReceivedTerminal = true;
-        const terminatedMsg: ChatMessage = {
-          id: generateMsgId(),
-          role: 'system',
-          content: 'The workflow was terminated before it could complete. No results were produced. You can try sending your message again.',
-          timestamp: new Date().toISOString(),
-        };
-        addMessage(terminatedMsg);
-        set({ streamingContent: '', activeNodeName: null, activeThinking: [], activeToolCalls: [], activeTrajectory: [], activeRoutingSteps: [], activeDocumentProgress: null, interruptPending: false });
-      }
-    };
-
-    const onError = (err: Error) => {
-      const errMsg: ChatMessage = {
-        id: generateMsgId(),
-        role: 'system',
-        content: `Error: ${err.message}`,
-        timestamp: new Date().toISOString(),
-      };
-      addMessage(errMsg);
-      clearRunningUIIfCurrent(get, set, convId);
-      removeRunningId(get, set, convId);
-      clearActiveRun();
-    };
-
-    const onDone = () => {
-      if (!approvalReceivedTerminal) {
-        const fallbackMsg: ChatMessage = {
-          id: generateMsgId(),
-          role: 'system',
-          content: 'The workflow completed without producing a response. This may indicate an internal issue. Please try again.',
-          timestamp: new Date().toISOString(),
-        };
-        addMessage(fallbackMsg);
-      }
-      clearRunningUIIfCurrent(get, set, convId);
-      removeRunningId(get, set, convId);
-      clearActiveRun();
-    };
-
-    const ctrl = subscribeRunEvents(runId, onEvent, onError, onDone);
-    set({ controller: ctrl });
+    const { onEvent, onError, onDone } = turnHandlers(get, set, turn);
+    set({ controller: subscribeRunEvents(runId, onEvent, onError, onDone) });
   },
 
   stopExecution: async () => {
-    const { controller } = get();
-    controller?.abort();
-
+    get().controller?.abort();
     const conv = get().getActiveConversation();
-    if (conv?.activeRunId) {
-      try {
-        await terminateRun(conv.activeRunId);
-      } catch { /* best-effort */ }
-    } else if (conv?.threadId) {
-      try {
-        await terminateThread(conv.threadId);
-      } catch { /* best-effort */ }
-    }
-    set({ running: false, runStartedAt: null, runningConversationId: null, controller: null, activeNodeName: null, activeThinking: [], activeToolCalls: [], activeTrajectory: [], activeRoutingSteps: [], activeDocumentProgress: null });
+    try {
+      if (conv?.activeRunId) await terminateRun(conv.activeRunId);
+      else if (conv?.threadId) await terminateThread(conv.threadId);
+    } catch { /* best-effort */ }
+    if (conv) endRun(conv.id);
+    else set(IDLE);
   },
-}));
+  };
+});

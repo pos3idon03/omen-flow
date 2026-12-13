@@ -54,7 +54,6 @@ function resetStore() {
     activeDocumentProgress: null,
     expectedDuration: null,
     completionData: null,
-    interruptPending: false,
     pendingRouteMatch: null,
     evaluations: {},
   });

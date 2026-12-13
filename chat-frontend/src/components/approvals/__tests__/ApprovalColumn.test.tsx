@@ -6,7 +6,7 @@ import ApprovalColumn from '../ApprovalColumn';
 import type { Approval } from '../../../types/approval';
 
 vi.mock('../../../api/approvals', () => ({
-  fetchApprovalsCategorised: vi.fn().mockResolvedValue({ to_give: [], to_receive: [], done: [] }),
+  listApprovals: vi.fn().mockResolvedValue({ to_give: [], to_receive: [], done: [] }),
   resolveApproval: vi.fn(),
 }));
 

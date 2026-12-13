@@ -4,6 +4,7 @@ import ChatInput from './ChatInput';
 import InterruptPrompt from './InterruptPrompt';
 import WorkflowConfirmation from './WorkflowConfirmation';
 import { useChatStore } from '../../stores/chatStore';
+import { openQuestionIn } from '../../stores/runTurn';
 import { useAuthStore } from '../../stores/authStore';
 
 export default function ChatView() {
@@ -13,7 +14,7 @@ export default function ChatView() {
   const running = useChatStore((s) => s.running);
   const loadingHistory = useChatStore((s) => s.loadingHistory);
   const pendingRouteMatch = useChatStore((s) => s.pendingRouteMatch);
-  const interruptPending = useChatStore((s) => s.interruptPending);
+  const notice = useChatStore((s) => s.notice);
   const user = useAuthStore((s) => s.user);
 
   const hasJobPosition = !!selectedJobPositionId;
@@ -70,9 +71,7 @@ export default function ChatView() {
     );
   }
 
-  const lastInterrupt = interruptPending && !running
-    ? [...messages].reverse().find((m) => m.role === 'interrupt')
-    : null;
+  const question = openQuestionIn(messages);
 
   return (
     <div className="flex-1 flex flex-col overflow-hidden bg-white">
@@ -84,19 +83,22 @@ export default function ChatView() {
         </div>
       )}
 
-      {lastInterrupt && (
+      {question && !running && (
         <div className="shrink-0 border-t border-spotify-gray">
-          <InterruptPrompt
-            prompt={lastInterrupt.content}
-            nodeName={lastInterrupt.interruptNode}
-            content={lastInterrupt.interruptContent}
-            interruptType={lastInterrupt.interruptType}
-            notificationChannel={lastInterrupt.notificationChannel}
-          />
+          <InterruptPrompt message={question} />
         </div>
       )}
 
-      <ChatInput disabled={!canSend} />
+      {notice && notice.conversationId === activeId && (
+        <p
+          role={notice.failed ? 'alert' : 'status'}
+          className={`shrink-0 px-5 pt-3 text-sm break-words ${notice.failed ? 'text-spotify-red' : 'text-spotify-silver'}`}
+        >
+          {notice.text}
+        </p>
+      )}
+
+      <ChatInput disabled={!canSend} question={question} />
     </div>
   );
 }

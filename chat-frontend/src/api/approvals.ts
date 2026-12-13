@@ -1,20 +1,14 @@
 import apiClient from './client';
-import type { Approval } from '../types/approval';
+import type { Approval, ApprovalDecision, ApprovalLists } from '../types/approval';
 
-interface CategorisedApprovals {
-  to_give: Approval[];
-  to_receive: Approval[];
-  done: Approval[];
-}
-
-export async function fetchApprovalsCategorised(): Promise<CategorisedApprovals> {
-  const { data } = await apiClient.get('/approvals/categorised');
+export async function listApprovals(): Promise<ApprovalLists> {
+  const { data } = await apiClient.get<ApprovalLists>('/approvals/categorised');
   return data;
 }
 
 export async function resolveApproval(
   approvalId: string,
-  decision: 'approved' | 'rejected',
+  decision: ApprovalDecision,
   feedback?: string,
 ): Promise<Approval> {
   const body: Record<string, string> = { decision };

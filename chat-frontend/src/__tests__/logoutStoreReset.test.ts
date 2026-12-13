@@ -41,7 +41,7 @@ vi.mock('../api/llm', () => ({
 }));
 
 vi.mock('../api/approvals', () => ({
-  fetchApprovalsCategorised: vi.fn(),
+  listApprovals: vi.fn(),
   resolveApproval: vi.fn(),
 }));
 

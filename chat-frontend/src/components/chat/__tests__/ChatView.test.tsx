@@ -11,15 +11,14 @@ let mockLoadingHistory = false;
 let mockSelectedJobPositionId: string | null = 'jp-1';
 let mockRunning = false;
 let mockPendingRouteMatch: Record<string, unknown> | null = null;
-let mockInterruptPending = false;
 
 vi.mock('../MessageList', () => ({
   default: () => <div data-testid="message-list">MessageList</div>,
 }));
 
 vi.mock('../InterruptPrompt', () => ({
-  default: ({ prompt }: { prompt: string }) => (
-    <div data-testid="interrupt-prompt">{prompt}</div>
+  default: ({ message }: { message: { content: string } }) => (
+    <div data-testid="interrupt-prompt">{message.content}</div>
   ),
 }));
 
@@ -35,7 +34,6 @@ vi.mock('../../../stores/chatStore', () => ({
       running: mockRunning,
       loadingHistory: mockLoadingHistory,
       pendingRouteMatch: mockPendingRouteMatch,
-      interruptPending: mockInterruptPending,
       getActiveMessages: () => mockMessages,
       uploading: false,
       sendMessage: vi.fn(),
@@ -59,7 +57,6 @@ describe('ChatView', () => {
     mockSelectedJobPositionId = 'jp-1';
     mockRunning = false;
     mockPendingRouteMatch = null;
-    mockInterruptPending = false;
   });
 
   it('shows welcome greeting when job position is selected and no messages', () => {
@@ -152,7 +149,6 @@ describe('ChatView', () => {
 
   it('renders InterruptPrompt at the bottom when interrupt is pending', () => {
     mockActiveConversationId = 'c-1';
-    mockInterruptPending = true;
     mockMessages = [
       { id: 'm1', role: 'user', content: 'hello' },
       { id: 'i1', role: 'interrupt', content: 'Please review', interruptType: 'input' },
@@ -168,7 +164,6 @@ describe('ChatView', () => {
 
   it('does not render InterruptPrompt when running', () => {
     mockActiveConversationId = 'c-1';
-    mockInterruptPending = true;
     mockRunning = true;
     mockMessages = [
       { id: 'm1', role: 'user', content: 'hello' },

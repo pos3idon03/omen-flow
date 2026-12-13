@@ -1,3 +1,5 @@
+import type { ApprovalMetadata } from './approval';
+
 export interface Attachment {
   file_url: string;
   file_type: 'image' | 'voice' | 'excel' | 'powerpoint' | 'pdf' | 'document';
@@ -30,13 +32,36 @@ export interface ExecuteResponse {
   steps_executed: number;
 }
 
+export type StopOutcome = 'ended' | 'not_yet' | 'not_begun' | 'over' | 'nothing' | 'unknown' | 'failed';
+
 export interface TerminateResponse {
   terminated: boolean;
+  outcome: StopOutcome;
   thread_id: string;
   message: string;
 }
 
-export interface SSEEvent {
+/** The fields of the question in an event or in a refusal (`describe_pause` in the backend). */
+export interface QuestionFields {
+  thread_id?: string;
+  workflow_id?: string;
+  interrupt_id?: string;
+  interrupt_prompt?: string;
+  interrupt_node?: string;
+  interrupt_content?: string;
+  interrupt_type?: string;
+  notification_channel?: string;
+  /** The run that goes on after a reviewer's answer. */
+  resume_run_id?: string;
+  tool_name?: string;
+  tool_display_name?: string;
+  agent_name?: string;
+  /** Cut by the server. The whole ones are in `approval_metadata`. */
+  tool_args?: Record<string, string>;
+  approval_metadata?: ApprovalMetadata;
+}
+
+export interface SSEEvent extends QuestionFields {
   type:
     | 'thread_id'
     | 'chunk'
@@ -45,25 +70,22 @@ export interface SSEEvent {
     | 'error'
     | 'routed'
     | 'interrupt'
+    | 'guard_pending'
     | 'thinking'
     | 'tool_call'
     | 'routing_step'
     | 'doc_progress'
     | 'doc_done';
-  thread_id?: string;
   node?: string;
   nodes?: string[];
   name?: string;
   content?: string;
   message?: string;
+  /** Of an error: what a screen can do about it, with the question that is open now. */
+  code?: string;
+  question?: QuestionFields;
   response?: string;
-  workflow_id?: string;
   workflow_name?: string;
-  interrupt_prompt?: string;
-  interrupt_node?: string;
-  interrupt_content?: string;
-  interrupt_type?: string;
-  notification_channel?: string;
   trace_id?: string;
   path_taken?: string[];
   attachments?: Attachment[];

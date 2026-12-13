@@ -54,7 +54,6 @@ function resetStore() {
     activeDocumentProgress: null,
     expectedDuration: null,
     completionData: null,
-    interruptPending: false,
     pendingRouteMatch: null,
     evaluations: {},
   });
@@ -380,11 +379,10 @@ describe('workflow error/terminated event handling', () => {
             ],
             createdAt: '2026-01-01T00:00:00Z',
             threadId: 'thread-1',
-            interruptWorkflowId: 'wf-1',
+            workflowId: 'wf-1',
           },
         ],
         activeConversationId: 'c1',
-        interruptPending: true,
       });
 
       await useChatStore.getState().resumeInterrupt('yes, proceed');

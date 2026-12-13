@@ -1,4 +1,4 @@
-import { Clock, CheckCircle, XCircle, Inbox, Eye, Bot, Wrench } from 'lucide-react';
+import { Ban, Clock, CheckCircle, XCircle, Inbox, Eye, Bot, Wrench } from 'lucide-react';
 import type { Approval } from '../../types/approval';
 
 const statusConfig = {
@@ -19,6 +19,12 @@ const statusConfig = {
     badge: 'Rejected',
     badgeClass: 'bg-spotify-red/20 text-spotify-red',
     borderClass: 'border-l-spotify-red',
+  },
+  superseded: {
+    icon: Ban,
+    badge: 'Closed',
+    badgeClass: 'bg-spotify-gray text-spotify-silver',
+    borderClass: 'border-l-spotify-lightgray',
   },
 } as const;
 

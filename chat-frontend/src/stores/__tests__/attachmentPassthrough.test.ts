@@ -94,7 +94,6 @@ describe('auto-routing attachment passthrough', () => {
       streamingContent: '',
       activeNodeName: null,
       controller: null,
-      interruptPending: false,
       pendingRouteMatch: null,
     });
   });

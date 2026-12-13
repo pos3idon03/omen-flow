@@ -15,6 +15,7 @@ describe('matchWorkflowRoute conversation_history', () => {
   beforeEach(async () => {
     const client = await import('../api/client');
     mockPost = client.default.post as ReturnType<typeof vi.fn>;
+    mockPost.mockReset();
     mockPost.mockResolvedValue({
       data: {
         matched_workflow: { id: 'wf-1', name: 'Test', description: '' },

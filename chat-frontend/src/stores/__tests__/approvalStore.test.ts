@@ -51,7 +51,7 @@ const { mockFetchApprovalsCategorised, mockResolveApproval } = vi.hoisted(() => 
 }));
 
 vi.mock('../../api/approvals', () => ({
-  fetchApprovalsCategorised: mockFetchApprovalsCategorised,
+  listApprovals: mockFetchApprovalsCategorised,
   resolveApproval: mockResolveApproval,
 }));
 

@@ -1,4 +1,5 @@
-import apiClient, { getAuthHeaders } from './client';
+import apiClient, { getAuthHeaders, refusal } from './client';
+import { streamPost } from './sse';
 
 // ── Types ────────────────────────────────────────────────────────
 
@@ -81,59 +82,6 @@ export interface DeepAgentMessage {
   created_at?: string;
 }
 
-// ── SSE streaming helpers ────────────────────────────────────────
-
-function streamSSE(
-  url: string,
-  body: Record<string, unknown>,
-  onEvent: (event: DeepAgentSSEEvent) => void,
-  onError: (err: Error) => void,
-  onDone: () => void,
-): AbortController {
-  const controller = new AbortController();
-  const baseURL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
-
-  fetch(`${baseURL}${url}`, {
-    method: 'POST',
-    headers: getAuthHeaders(),
-    body: JSON.stringify(body),
-    signal: controller.signal,
-  })
-    .then(async (response) => {
-      if (!response.ok) throw new Error(`Stream failed: ${response.status}`);
-      const reader = response.body?.getReader();
-      if (!reader) throw new Error('No readable stream');
-
-      const decoder = new TextDecoder();
-      let buffer = '';
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop() || '';
-
-        for (const line of lines) {
-          if (line.startsWith('data: ')) {
-            try {
-              onEvent(JSON.parse(line.slice(6)));
-            } catch {
-              /* skip non-JSON */
-            }
-          }
-        }
-      }
-      onDone();
-    })
-    .catch((err) => {
-      if (err.name !== 'AbortError') onError(err);
-    });
-
-  return controller;
-}
-
 // ── Plan / Execute streaming ─────────────────────────────────────
 
 export function streamDeepAgentPlan(
@@ -155,7 +103,7 @@ export function streamDeepAgentPlan(
   if (agentIds && agentIds.length > 0) {
     body.agent_ids = agentIds;
   }
-  return streamSSE(
+  return streamPost(
     '/deep-agent/plan/stream',
     body,
     onEvent,
@@ -173,7 +121,7 @@ export function streamDeepAgentExecute(
   onDone: () => void,
   origin?: string,
 ): AbortController {
-  return streamSSE(
+  return streamPost(
     '/deep-agent/execute/stream',
     {
       plan,
@@ -199,7 +147,7 @@ export function streamDeepAgentResumeExecute(
   onDone: () => void,
   origin?: string,
 ): AbortController {
-  return streamSSE(
+  return streamPost(
     '/deep-agent/execute/resume/stream',
     {
       plan,
@@ -303,7 +251,7 @@ export function subscribeDeepAgentRunEvents(
       signal: controller.signal,
     })
       .then(async (response) => {
-        if (!response.ok) throw new Error(`Event stream failed: ${response.status}`);
+        if (!response.ok) throw await refusal(response, 'Event stream failed');
         const reader = response.body?.getReader();
         if (!reader) throw new Error('No readable stream');
 

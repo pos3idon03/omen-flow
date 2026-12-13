@@ -71,7 +71,6 @@ function seedConversation() {
     activeRoutingSteps: [],
     activeDocumentProgress: null,
     completionData: null,
-    interruptPending: false,
     pendingRouteMatch: null,
     evaluations: {},
     expectedDuration: null,
@@ -96,7 +95,6 @@ describe('startFreshChat', () => {
       activeRoutingSteps: [{ step: 'analyzing', detail: 'test', stepNumber: 1, totalSteps: 3, status: 'active' }],
       expectedDuration: 5000,
       completionData: { actualDuration: 1000, stepsCount: 1, expectedDuration: 5000 },
-      interruptPending: true,
     });
 
     useChatStore.getState().startFreshChat();
@@ -112,7 +110,6 @@ describe('startFreshChat', () => {
     expect(s.activeDocumentProgress).toBeNull();
     expect(s.expectedDuration).toBeNull();
     expect(s.completionData).toBeNull();
-    expect(s.interruptPending).toBe(false);
     expect(s.pendingRouteMatch).toBeNull();
   });
 
@@ -253,7 +250,6 @@ describe('sendMessage skips routing when workflow is explicitly selected on a po
       activeRoutingSteps: [],
       activeDocumentProgress: null,
       completionData: null,
-      interruptPending: false,
       pendingRouteMatch: null,
       evaluations: {},
       expectedDuration: null,
@@ -286,7 +282,6 @@ describe('sendMessage skips routing when workflow is explicitly selected on a po
       activeRoutingSteps: [],
       activeDocumentProgress: null,
       completionData: null,
-      interruptPending: false,
       pendingRouteMatch: null,
       evaluations: {},
       expectedDuration: null,
@@ -319,7 +314,6 @@ describe('sendMessage skips routing when workflow is explicitly selected on a po
       activeRoutingSteps: [],
       activeDocumentProgress: null,
       completionData: null,
-      interruptPending: false,
       pendingRouteMatch: null,
       evaluations: {},
       expectedDuration: null,
@@ -361,7 +355,6 @@ describe('sendMessage skips routing when workflow is explicitly selected on a po
       activeRoutingSteps: [],
       activeDocumentProgress: null,
       completionData: null,
-      interruptPending: false,
       pendingRouteMatch: null,
       evaluations: {},
       expectedDuration: null,
@@ -404,7 +397,6 @@ describe('sendMessage skips routing when workflow is explicitly selected on a po
       activeRoutingSteps: [],
       activeDocumentProgress: null,
       completionData: null,
-      interruptPending: false,
       pendingRouteMatch: null,
       evaluations: {},
       expectedDuration: null,

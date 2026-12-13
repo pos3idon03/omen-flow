@@ -128,14 +128,15 @@ describe('subscribeRunEvents reconnection', () => {
     fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
       callCount++;
       if (callCount === 1) {
+        let sent = false;
         const stream = new ReadableStream({
-          start(controller) {
-            controller.enqueue(
-              new TextEncoder().encode('id: 42-0\ndata: {"type":"chunk","node":"a"}\n'),
-            );
-            controller.error(new Error('Connection reset'));
+          // An error drops what was not read yet, so it comes only with the next read.
+          pull(controller) {
+            if (sent) controller.error(new Error('Connection reset'));
+            else controller.enqueue(new TextEncoder().encode('id: 42-0\ndata: {"type":"chunk","node":"a"}\n'));
+            sent = true;
           },
-        });
+        }, { highWaterMark: 0 });
         return new Response(stream, { status: 200 });
       }
       return mockFetchStream(['id: 43-0\ndata: {"type":"done","response":"ok"}\n']);
@@ -147,11 +148,21 @@ describe('subscribeRunEvents reconnection', () => {
 
     await vi.advanceTimersByTimeAsync(3_000);
 
-    if (callCount >= 2) {
-      const [, init] = fetchSpy.mock.calls[1] as [string, RequestInit];
-      const headers = init.headers as Record<string, string>;
-      expect(headers['Last-Event-ID']).toBe('42-0');
-    }
+    expect(callCount).toBe(2);
+    const [, init] = fetchSpy.mock.calls[1] as [string, RequestInit];
+    const headers = init.headers as Record<string, string>;
+    expect(headers['Last-Event-ID']).toBe('42-0');
+  });
+
+  it('does not ask again after a refusal, and gives its sentence', async () => {
+    fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ detail: 'Not your run.' }), { status: 403 }),
+    );
+    const errorFn = vi.fn();
+    subscribeRunEvents('run-1', () => {}, errorFn, () => {}, '0');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(errorFn.mock.calls.map(([err]) => err.message)).toEqual(['Not your run.']);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 });
  

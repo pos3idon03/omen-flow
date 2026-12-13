@@ -4,6 +4,8 @@ import { useChatStore } from '../../stores/chatStore';
 import AttachmentBar, { classifyFile, TYPE_ICONS } from '../shared/AttachmentBar';
 import VoiceRecorder from '../shared/VoiceRecorder';
 import { uploadAttachment } from '../../api/chat';
+import { isAboutTool } from '../../utils/actionReview';
+import type { ChatMessage } from '../../types/chat';
 import type { Attachment } from '../../types/execution';
 
 type UploadStatus = 'uploading' | 'uploaded' | 'error';
@@ -17,9 +19,11 @@ interface PendingFile {
 
 interface ChatInputProps {
   disabled?: boolean;
+  /** The question that is open, which a text answers unless only buttons do. */
+  question?: ChatMessage | null;
 }
 
-export default function ChatInput({ disabled = false }: ChatInputProps) {
+export default function ChatInput({ disabled = false, question }: ChatInputProps) {
   const [text, setText] = useState('');
   const [pendingFiles, setPendingFiles] = useState<PendingFile[]>([]);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -27,12 +31,16 @@ export default function ChatInput({ disabled = false }: ChatInputProps) {
   const running = useChatStore((s) => s.running);
   const sendMessage = useChatStore((s) => s.sendMessage);
   const stopExecution = useChatStore((s) => s.stopExecution);
+  const activeId = useChatStore((s) => s.activeConversationId);
+  const returned = useChatStore((s) => s.returned);
+  const takeReturned = useChatStore((s) => s.takeReturned);
+  const onlyButtons = !!question && (isAboutTool(question.question?.metadata) || !!question.question?.forReviewer);
 
   const hasAttachments = pendingFiles.length > 0;
   const allUploaded = pendingFiles.every((p) => p.status === 'uploaded');
   const anyUploading = pendingFiles.some((p) => p.status === 'uploading');
   const hasContent = text.trim().length > 0 || hasAttachments;
-  const busy = running || disabled;
+  const busy = running || disabled || onlyButtons;
   const canSend = hasContent && !busy && !anyUploading;
 
   const uploadFile = useCallback(async (file: File, index: number) => {
@@ -63,13 +71,15 @@ export default function ChatInput({ disabled = false }: ChatInputProps) {
     [pendingFiles.length, uploadFile],
   );
 
+  // What the server did not take can be sent again, or not.
   useEffect(() => {
-    pendingFiles.forEach((p, i) => {
-      if (p.status === 'uploading' && !p.attachment && !p.abortController) {
-        // Already triggered by handleAddFiles; no additional effect needed
-      }
-    });
-  }, [pendingFiles]);
+    if (!returned || returned.conversationId !== activeId) return;
+    setText((prev) => prev || returned.text);
+    setPendingFiles((prev) => (prev.length > 0 ? prev : returned.attachments.map((attachment) => ({
+      file: new File([], attachment.original_name, { type: attachment.mime_type }), status: 'uploaded', attachment,
+    }))));
+    takeReturned();
+  }, [returned, activeId, takeReturned]);
 
   const handleRemoveFile = useCallback((index: number) => {
     setPendingFiles((prev) => prev.filter((_, i) => i !== index));
@@ -113,6 +123,11 @@ export default function ChatInput({ disabled = false }: ChatInputProps) {
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
   };
+
+  let placeholder = 'Type a message...';
+  if (disabled) placeholder = 'Select a job position to start chatting...';
+  else if (onlyButtons) placeholder = 'A question is waiting for an answer...';
+  else if (question) placeholder = 'Type your answer...';
 
   const StatusIcon = ({ status }: { status: UploadStatus }) => {
     if (status === 'uploading') return <Loader2 size={10} className="animate-spin text-spotify-green shrink-0" />;
@@ -165,7 +180,8 @@ export default function ChatInput({ disabled = false }: ChatInputProps) {
           onChange={(e) => setText(e.target.value)}
           onInput={handleTextareaInput}
           onKeyDown={handleKeyDown}
-          placeholder={disabled ? "Select a job position to start chatting..." : "Type a message..."}
+          placeholder={placeholder}
+          aria-label="Message"
           rows={1}
           disabled={busy}
           className="w-full resize-none min-h-[40px] max-h-[160px] py-2 px-1

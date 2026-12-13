@@ -65,7 +65,6 @@ function seedAutoConversation() {
     activeRoutingSteps: [],
     activeDocumentProgress: null,
     completionData: null,
-    interruptPending: false,
     pendingRouteMatch: null,
     evaluations: {},
     expectedDuration: null,

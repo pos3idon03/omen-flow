@@ -27,7 +27,7 @@ vi.mock('../api/jobPositions', () => ({
 }));
 
 vi.mock('../api/approvals', () => ({
-  fetchApprovalsCategorised: vi.fn().mockResolvedValue({ to_give: [], to_receive: [], done: [] }),
+  listApprovals: vi.fn().mockResolvedValue({ to_give: [], to_receive: [], done: [] }),
   resolveApproval: vi.fn(),
 }));
 

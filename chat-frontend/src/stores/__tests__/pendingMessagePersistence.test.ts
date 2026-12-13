@@ -54,6 +54,7 @@ describe('pending message persistence', () => {
       mode: 'manual',
       selectedWorkflowId: 'wf-1',
       running: false,
+      runningConversationIds: new Set(),
       runStartedAt: null,
       controller: null,
       streamingContent: '',
@@ -63,7 +64,6 @@ describe('pending message persistence', () => {
       activeRoutingSteps: [],
       activeDocumentProgress: null,
       completionData: null,
-      interruptPending: false,
       pendingRouteMatch: null,
       evaluations: {},
       expectedDuration: null,
@@ -92,7 +92,7 @@ describe('pending message persistence', () => {
     useChatStore.setState({
       conversations: [{
         id: 'c1', title: 'Chat', mode: 'manual',
-        workflowId: 'wf-1', interruptWorkflowId: 'wf-1',
+        workflowId: 'wf-1',
         threadId: 'th-1',
         messages: [
           { id: 'u1', role: 'user', content: 'start', timestamp: new Date().toISOString() },
@@ -101,7 +101,6 @@ describe('pending message persistence', () => {
         createdAt: new Date().toISOString(),
       }],
       activeConversationId: 'c1',
-      interruptPending: true,
     });
 
     await useChatStore.getState().resumeInterrupt('yes, proceed');

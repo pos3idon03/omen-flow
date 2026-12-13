@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { fetchApprovalsCategorised, resolveApproval as apiResolve } from '../api/approvals';
+import { listApprovals, resolveApproval as apiResolve } from '../api/approvals';
 import type { Approval } from '../types/approval';
 
 interface ApprovalStore {
@@ -30,7 +30,7 @@ export const useApprovalStore = create<ApprovalStore>((set, get) => ({
   fetchApprovals: async () => {
     set({ loading: true, error: null });
     try {
-      const data = await fetchApprovalsCategorised();
+      const data = await listApprovals();
       set({
         toGive: data.to_give,
         toReceive: data.to_receive,
