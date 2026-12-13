@@ -16,6 +16,7 @@ from app.features.approvals.approval_formatter import SHORTENED, clip_for_review
 from app.features.observability import activity_manager
 from app.features.workflow.agent_text import ANSWER, WRITTEN, said_by_agent
 from app.features.workflow.llm_provider import init_chat_llm_from_db
+from app.features.workflow.pause_gate import DEFAULT_CHANNEL
 from app.graph.state import WorkflowState
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
@@ -175,7 +176,7 @@ async def create_human_node(config: dict[str, Any]) -> Callable:
     node_name = config.get("node_name", "human")
     graph_name = config.get("graph_name", node_name)
     description = config.get("description", "Please provide additional information")
-    configured_channel = config.get("notification_channel") or "approvals_page"
+    configured_channel = config.get("notification_channel") or DEFAULT_CHANNEL
     workflow_name = config.get("_workflow_name", "")
 
     llm_config = config.get("llm_config")

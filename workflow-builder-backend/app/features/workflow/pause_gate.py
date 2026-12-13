@@ -63,7 +63,8 @@ _ANSWERED_STEP = "answered_step"  # our own, there too: the step of the outermos
 
 _CUT_OFF = "cut_off"  # the mark of the note that ``end_questions`` adds
 
-REVIEWER_CHANNELS = frozenset({"approvals_page", "slack"})
+DEFAULT_CHANNEL = "approvals_page"
+REVIEWER_CHANNELS = frozenset({DEFAULT_CHANNEL, "slack"})
 GUARD_CHANNELS = REVIEWER_CHANNELS | {"chat"}  # "chat": the person in the conversation is asked
 
 RETRIED_MESSAGE = (
@@ -107,15 +108,15 @@ class ReviewerQuestion:
 
 def guard_channel(configured: Any) -> str:
     """Where a guard or a gate asks. With a channel that nobody knows it asks on the approvals page."""
-    return configured if isinstance(configured, str) and configured in GUARD_CHANNELS else "approvals_page"
+    return configured if isinstance(configured, str) and configured in GUARD_CHANNELS else DEFAULT_CHANNEL
 
 
 def channel_of(value: Any) -> str:
     """Where a pause asks. One that does not say goes to the approvals page."""
     if not isinstance(value, dict):
-        return "approvals_page"
+        return DEFAULT_CHANNEL
     channel = value.get("notification_channel")
-    return guard_channel(channel) if value.get("type") in ("guard", "gate") else channel or "approvals_page"
+    return guard_channel(channel) if value.get("type") in ("guard", "gate") else channel or DEFAULT_CHANNEL
 
 
 def needs_reviewer(pause: WaitingPause) -> bool:

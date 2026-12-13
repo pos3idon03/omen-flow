@@ -8,17 +8,13 @@ from typing import Any
 
 from app.dal import pending_interrupt_dal
 from app.features.channels import channel_replier, sender_question
+from app.features.workflow import pause_gate
 from app.features.workflow.pause_gate import WaitingPause, needs_reviewer
 from app.features.workflow.run_event_stream import was_thread_stopped
 from app.utils.errors import ActionNotShownError, NoQuestionError, ReviewerRequiredError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
-
-
-# The executor has already created these approvals and sent the Slack message.
-_APPROVAL_CHANNELS = {"slack", "approvals_page"}
-
 
 NO_PROMPT = "Please provide additional information."  # for a question without a text
 # Stored in the place of an action that could not be delivered, so that the sender is told once.
@@ -49,7 +45,7 @@ async def store_and_notify_trigger_interrupt(
     from app.features.workflow import sender_answers
 
     notification_channel = result.get("notification_channel", "")
-    if notification_channel in _APPROVAL_CHANNELS:
+    if notification_channel in pause_gate.REVIEWER_CHANNELS:  # the executor has asked them already
         return
 
     interrupt_prompt = result.get("interrupt_prompt") or NO_PROMPT

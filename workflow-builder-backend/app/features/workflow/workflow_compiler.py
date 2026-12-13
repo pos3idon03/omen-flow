@@ -11,6 +11,7 @@ from app.features.governance.agent_identity import build_agent_identity
 from app.features.tracing.tracing_projects import get_workflow_project_name
 from app.features.workflow.checkpoint_pool import get_async_postgres_saver
 from app.features.workflow.node_factory import create_node_callable
+from app.features.workflow.pause_gate import DEFAULT_CHANNEL
 from app.features.workflow.workflow_manager import get_manifest
 from app.graph.state import WorkflowState
 from app.utils.agent_status_bus import get_status_bus
@@ -1294,7 +1295,7 @@ def _normalise_human_node_config(config: dict[str, Any]) -> None:
     if config["approval_mode"] != "input":
         config["approval_mode"] = "input"
     config.pop("requires_approval", None)
-    config.setdefault("notification_channel", "approvals_page")
+    config.setdefault("notification_channel", DEFAULT_CHANNEL)
     config.setdefault("llm_config", {**_DEFAULT_HUMAN_LLM_CONFIG})
 
 

@@ -12,6 +12,7 @@ from langchain_core.messages import ToolMessage
 from app.features.governance.audit_logger import record_policy_decision, record_tool_invocation
 from app.features.governance.governance_service import evaluate_action as _governance_eval
 from app.features.observability import activity_manager
+from app.features.workflow.pause_gate import DEFAULT_CHANNEL
 from app.utils.logger import get_logger
 from app.utils.tool_classifier import READ_ONLY_TOOLS
 
@@ -171,7 +172,7 @@ def check_tool_failure_escalation(
                 "type": "tool_failure",
                 "tool_name": tool_name,
                 "error_category": category,
-                "notification_channel": "approvals_page",
+                "notification_channel": DEFAULT_CHANNEL,
             }
     return None
 
