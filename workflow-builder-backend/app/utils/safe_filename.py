@@ -13,6 +13,20 @@ _SAFE_CHARS_RE = re.compile(r"^[\w.\- ]+$", re.UNICODE)
 _MCP_UNSAFE_CHAR_RE = re.compile(r"[^\w._-]", re.UNICODE)
 
 
+MAX_FILENAME_LENGTH = 255  # bytes, as file systems count: a Greek letter is two, an emoji four
+_MAX_EXTENSION_LENGTH = 32
+
+
+def _fit(name: str) -> str:
+    """``name``, shortened before its ending when a file system would refuse it."""
+    if len(name.encode("utf-8", "ignore")) <= MAX_FILENAME_LENGTH:
+        return name
+    stem, ext = os.path.splitext(name)
+    ending = ext.encode("utf-8", "ignore")[:_MAX_EXTENSION_LENGTH]
+    short = stem.encode("utf-8", "ignore")[:MAX_FILENAME_LENGTH - len(ending)]
+    return short.decode("utf-8", "ignore") + ending.decode("utf-8", "ignore")
+
+
 def sanitize_filename(filename: str, *, strict: bool = False) -> str:
     """Return a safe, single-component filename.
 
@@ -39,7 +53,7 @@ def sanitize_filename(filename: str, *, strict: bool = False) -> str:
 
     cleaned = cleaned.strip().strip(".")
 
-    if not cleaned:
+    if not cleaned.strip(" ."):
         raise ValueError(
             f"Filename '{filename}' resolves to an empty name after sanitization"
         )
@@ -49,10 +63,7 @@ def sanitize_filename(filename: str, *, strict: bool = False) -> str:
             f"Filename '{cleaned}' contains disallowed characters (strict mode)"
         )
 
-    return cleaned
-
-
-MAX_FILENAME_LENGTH = 255
+    return _fit(cleaned)
 
 
 def sanitize_for_mcp(filename: str) -> str:
@@ -64,7 +75,7 @@ def sanitize_for_mcp(filename: str) -> str:
     transformation so that the MCP can find them by the sanitized name.
 
     Also strips null bytes, neutralises ``..`` traversal sequences, and
-    caps the result at :data:`MAX_FILENAME_LENGTH` characters.
+    caps the result at :data:`MAX_FILENAME_LENGTH` bytes.
     """
     if not filename:
         raise ValueError("Filename cannot be empty")
@@ -77,14 +88,9 @@ def sanitize_for_mcp(filename: str) -> str:
     stem, ext = os.path.splitext(name)
     stem = stem.strip(".")
     stem = _MCP_UNSAFE_CHAR_RE.sub("_", stem)
-    stem = re.sub(r"_+", "_", stem).strip("_")
+    stem = re.sub(r"_+", "_", stem).strip("_.")  # without its colons, ":.:." would be ".."
     ext = ext.replace("\x00", "")
     if not stem:
         raise ValueError("Filename contains no usable characters after sanitization")
 
-    result = f"{stem}{ext}"
-    if len(result) > MAX_FILENAME_LENGTH:
-        max_stem = MAX_FILENAME_LENGTH - len(ext)
-        result = f"{stem[:max_stem]}{ext}"
-
-    return result
+    return _fit(f"{stem}{ext}")

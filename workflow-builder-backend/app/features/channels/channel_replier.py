@@ -121,6 +121,14 @@ async def _send_slack(
 # ---------------------------------------------------------------------------
 
 
+def _telegram_parts(text: str) -> list[str]:
+    """Parts that Telegram takes: it refuses a blank one, and counts an emoji as two characters."""
+    parts = slack_client.split_text(text, _TELEGRAM_PART)
+    if any(len(part) + sum(char > "\uffff" for char in part) > _TELEGRAM_PART for part in parts):
+        parts = slack_client.split_text(text, _TELEGRAM_PART // 2)
+    return [part for part in parts if part.strip()]
+
+
 async def _send_telegram(
     channel: dict[str, Any],
     text: str,
@@ -142,7 +150,7 @@ async def _send_telegram(
 
     # Telegram refuses more than 4096 characters per message.
     async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT) as client:
-        for index, part in enumerate(slack_client.split_text(text, _TELEGRAM_PART)):
+        for index, part in enumerate(_telegram_parts(text)):
             payload: dict[str, Any] = {"chat_id": chat_id, "text": part}
             if reply_to is not None and index == 0:
                 payload["reply_to_message_id"] = reply_to
