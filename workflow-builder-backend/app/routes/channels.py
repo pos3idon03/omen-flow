@@ -51,7 +51,7 @@ async def list_channels(auth: AuthContext = Depends(require_platform_user_dep)):
     ]
 
 
-@router.get("/logs/recent", response_model=RoutingLogListResponse)
+@router.get("/logs/recent", response_model=RoutingLogListResponse, dependencies=_builder)
 async def list_routing_logs(limit: int = 50, offset: int = 0):
     """List recent message routing logs across channels."""
     logs = await routing_log_dal.list_logs(limit=limit, offset=offset)
