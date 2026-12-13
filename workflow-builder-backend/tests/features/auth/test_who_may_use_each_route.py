@@ -156,7 +156,6 @@ TABLE = {
         GET /tools/{tool_id}/instructions/mcp-tools
         GET /tools/{tool_id}/instructions/mcp-tools/{tool_name}/schema
         GET /governance/health
-        GET /governance/active-executions
         POST /workflows
         PUT /workflows/{workflow_id}
         DELETE /workflows/{workflow_id}
@@ -235,7 +234,6 @@ TABLE = {
         DELETE /job-positions/{position_id}
         PUT /job-positions/{position_id}/workflows
         PUT /job-positions/{position_id}/agents
-        POST /governance/kill/{workflow_id}
         POST /exchange/export
         POST /exchange/import
         POST /prompts/{prompt_id}/versions/{sha}/revert
