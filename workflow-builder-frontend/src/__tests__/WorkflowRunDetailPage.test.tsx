@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import WorkflowDetailPage from '../pages/WorkflowRunDetailPage';
 import * as observabilityApi from '../api/observability';
@@ -89,14 +89,12 @@ describe('WorkflowDetailPage', () => {
   it('renders workflow name and summary stats', async () => {
     renderPage();
 
-    await waitFor(() => {
-      expect(screen.getByText('Email Bot')).toBeInTheDocument();
-    });
+    await screen.findByRole('heading', { name: 'Email Bot' });
 
-    expect(screen.getByText('Total Runs')).toBeInTheDocument();
-    expect(screen.getByText('5')).toBeInTheDocument();
-    expect(screen.getByText('Total Cost')).toBeInTheDocument();
-    expect(screen.getByText('Cost per Run')).toBeInTheDocument();
+    const valueOf = (label: string) => screen.getByText(label, { selector: 'p' }).parentElement;
+    expect(valueOf('Total Runs')).toHaveTextContent('Total Runs5');
+    expect(valueOf('Total Cost')).toHaveTextContent('$0.500');
+    expect(valueOf('Cost per Run')).toHaveTextContent('$0.100');
   });
 
   it('renders traces table', async () => {
@@ -113,9 +111,7 @@ describe('WorkflowDetailPage', () => {
   it('shows back to observability link', async () => {
     renderPage();
 
-    await waitFor(() => {
-      expect(screen.getByText('Email Bot')).toBeInTheDocument();
-    });
+    await screen.findByRole('heading', { name: 'Email Bot' });
 
     const link = screen.getByRole('link', { name: 'Back to Observability' });
     expect(link).toHaveAttribute('href', '/observability');
@@ -134,20 +130,16 @@ describe('WorkflowDetailPage', () => {
   it('renders Evaluation column header in traces table', async () => {
     renderPage();
 
-    await waitFor(() => {
-      expect(screen.getByText('Evaluation')).toBeInTheDocument();
-    });
+    expect(await screen.findByRole('columnheader', { name: 'Evaluation' })).toBeInTheDocument();
   });
 
   it('renders evaluation scores for traces that have evaluations', async () => {
     renderPage();
 
-    await waitFor(() => {
-      expect(screen.getByText('90%')).toBeInTheDocument();
-    });
-
-    expect(screen.getByText('80%')).toBeInTheDocument();
-    expect(screen.getByText('85%')).toBeInTheDocument();
+    const row = (await screen.findByText('t-1')).closest('tr')!;
+    for (const score of ['90%', '80%', '85%']) expect(within(row).getByText(score)).toBeInTheDocument();
+    const other = screen.getByText('t-2').closest('tr')!;
+    expect(within(other).queryByText(/%/)).not.toBeInTheDocument();
   });
 
   it('renders evaluation average stat cards', async () => {

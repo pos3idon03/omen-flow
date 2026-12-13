@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { buildLayout } from '../game/layoutBuilder';
 import { TileType, FurnitureKind } from '../game/types';
-import { getTileAt, isWalkable } from '../game/tileMap';
+import { getTileAt } from '../game/tileMap';
 import type { Department, OfficeAgent } from '../types/department';
 
 function makeDept(id: string, name: string, color = '#4A90D9'): Department {
@@ -32,7 +32,7 @@ describe('layoutBuilder', () => {
   });
 
   describe('buildLayout with one department, no agents', () => {
-    it('creates one room with walls and floor', () => {
+    it('gives it a place on one open floor, without walls', () => {
       const depts = [makeDept('d1', 'Engineering')];
       const layout = buildLayout(depts, []);
 
@@ -41,13 +41,9 @@ describe('layoutBuilder', () => {
       expect(room.departmentId).toBe('d1');
       expect(room.department.name).toBe('Engineering');
 
-      // Room border should be walls
-      expect(getTileAt(layout, room.x, room.y)).toBe(TileType.WALL);
-      expect(getTileAt(layout, room.x + room.width - 1, room.y)).toBe(TileType.WALL);
-
-      // Room interior should be a floor type
-      const interior = getTileAt(layout, room.x + 2, room.y + 2);
-      expect([TileType.FLOOR_WOOD, TileType.FLOOR_CARPET, TileType.FLOOR_TILE]).toContain(interior);
+      for (let row = 0; row < layout.rows; row++) {
+        for (let col = 0; col < layout.cols; col++) expect(getTileAt(layout, col, row)).toBe(TileType.FLOOR_WOOD);
+      }
     });
 
     it('places decorative furniture even without agents', () => {
@@ -82,15 +78,6 @@ describe('layoutBuilder', () => {
       expect(layout.seats).toHaveLength(2);
       expect(layout.seats[0].agentNodeId).toBe('a1');
       expect(layout.seats[1].agentNodeId).toBe('a2');
-    });
-
-    it('creates a door opening in each room', () => {
-      const depts = [makeDept('d1', 'Ops')];
-      const layout = buildLayout(depts, [makeAgent('a1', 'd1')]);
-
-      const room = layout.rooms[0];
-      const doorTile = getTileAt(layout, room.doorCol, room.doorRow);
-      expect(doorTile).toBe(TileType.DOOR);
     });
   });
 
@@ -156,15 +143,6 @@ describe('layoutBuilder', () => {
         expect(f.row).toBeGreaterThanOrEqual(room.y);
         expect(f.row).toBeLessThan(room.y + room.height);
       });
-    });
-
-    it('adds bookshelves for rooms with enough width', () => {
-      const depts = [makeDept('d1', 'Library')];
-      const agents = Array.from({ length: 3 }, (_, i) => makeAgent(`a${i}`, 'd1'));
-      const layout = buildLayout(depts, agents);
-
-      const bookshelves = layout.furniture.filter((f) => f.kind === FurnitureKind.BOOKSHELF);
-      expect(bookshelves.length).toBeGreaterThanOrEqual(1);
     });
   });
 });
