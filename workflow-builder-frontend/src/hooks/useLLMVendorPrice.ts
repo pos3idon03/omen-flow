@@ -6,7 +6,7 @@ import type { LLMVendorPrice } from '../types/llmVendors';
 const TYPING_PAUSE_MS = 400;
 
 /**
- * LiteLLM's price of a model. Undefined until there is an answer for this very vendor and model,
+ * The list price of a model. Undefined until there is an answer for this very vendor and model,
  * null when the lookup failed.
  */
 export function useLLMVendorPrice(active: boolean, vendor: string, model: string): LLMVendorPrice | null | undefined {

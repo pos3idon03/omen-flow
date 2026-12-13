@@ -1,6 +1,8 @@
 """LLM vendor pricing management endpoints."""
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from app.dtos.llm_vendor_dto import (
     CreateLLMVendorRequest,
@@ -35,10 +37,12 @@ async def list_llm_vendors():
 
 # Before /vendors/{vendor_id}, which would take "price" for an id.
 @router.get("/vendors/price", response_model=LLMVendorPriceResponse, dependencies=_BUILDER)
-def get_catalog_price(vendor_name: str, model_name: str):
-    """Return the price of a model in LiteLLM's catalog, to fill in the form. Null when it is not known."""
+async def get_model_price(
+    vendor_name: Annotated[str, Query(max_length=100)], model_name: Annotated[str, Query(max_length=500)],
+):
+    """Return the known price of a model, to fill in the form, or a very similar name that has one."""
     try:
-        return pricing_manager.get_catalog_price(vendor_name, model_name)
+        return await pricing_manager.get_model_price(vendor_name, model_name)
     except WorkflowBuilderError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message)
 

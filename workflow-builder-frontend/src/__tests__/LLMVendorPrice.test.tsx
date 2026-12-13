@@ -72,9 +72,91 @@ describe('the price in the LLM vendor form', () => {
     });
   });
 
+  describe('a name that is very like a known one', () => {
+    const meant = (name: string | null) => ({ data: { ...price(null, null).data, suggested_model: name } });
+    const nameButton = () => screen.queryByRole('button', { name: 'Use name gpt-4.1' });
+
+    beforeEach(() => listPrices({ 'gpt-4-1': meant('gpt-4.1'), 'gpt-4o': meant('gpt-4.1'), 'gpt-4.1': price(3, 12) }));
+
+    it('is asked about, and the press takes the other name and its price', async () => {
+      const user = await openNew('gpt-4-1');
+      await hintSays(
+        /^No known price for this model\. Did you mean gpt-4\.1\? If not, enter both costs to save, or 0 if it is free\.$/,
+      );
+
+      await user.click(nameButton()!);
+      expect(screen.getByLabelText('Model')).toHaveValue('gpt-4.1');
+      expect(nameButton()).not.toBeInTheDocument();
+      expect(screen.getByRole('status')).toHaveFocus();
+
+      await hintSays(/^List price, in USD\. You can change it\./);
+      expect(inputCost()).toHaveValue(3);
+      expect(outputCost()).toHaveValue(12);
+    });
+
+    it('changes only the model of a saved entry, and saves nothing yet', async () => {
+      const user = await openSaved();
+      await hintSays(/^No known price for this model\. Did you mean gpt-4\.1\?$/);
+
+      await user.click(nameButton()!);
+      await hintSays(/^The list price is \$3 input, \$12 output/);
+      expect(screen.getByLabelText('Model')).toHaveValue('gpt-4.1');
+      expect(inputCost()).toHaveValue(2);
+      expect(outputCost()).toHaveValue(8);
+      expect(updateVendor).not.toHaveBeenCalled();
+    });
+
+    it('can be kept, with typed costs', async () => {
+      const user = await openNew('gpt-4-1');
+      await hintSays(/Did you mean/);
+      await user.type(inputCost(), '7');
+      await user.type(outputCost(), '9');
+      await user.click(screen.getByText('Create'));
+      expect(createVendor).toHaveBeenCalledWith({
+        vendor_name: 'openai',
+        model_name: 'gpt-4-1',
+        input_cost_per_million_tokens: 7,
+        output_cost_per_million_tokens: 9,
+      });
+    });
+
+    it('keeps typed costs when the other name is taken', async () => {
+      const user = await openNew('gpt-4-1');
+      await hintSays(/Did you mean/);
+      await user.type(inputCost(), '7');
+      await user.type(outputCost(), '9');
+      await user.click(nameButton()!);
+      await hintSays(/^The list price is \$3 input, \$12 output/);
+      expect(inputCost()).toHaveValue(7);
+      expect(outputCost()).toHaveValue(9);
+    });
+
+    it('is not asked about any more once the name is typed on', async () => {
+      const user = await openNew('gpt-4-1');
+      await hintSays(/Did you mean/);
+      await user.type(screen.getByLabelText('Model'), '-own');
+      expect(nameButton()).not.toBeInTheDocument();
+      expect(screen.getByRole('status')).not.toHaveTextContent(/Did you mean/);
+    });
+
+    it.each([['null', meant(null)], ['missing', price(null, null)]])('is not asked about when the answer has it %s', async (_kind, answer) => {
+      listPrices({ 'gpt-4-1': answer });
+      await openNew('gpt-4-1');
+      await hintSays(/^No known price for this model\. Enter both costs to save, or 0 if it is free\.$/);
+      expect(useButton()).not.toBeInTheDocument();
+    });
+  });
+
+  it('shows with an example that the names of OpenRouter include the maker', async () => {
+    const user = await openNew('gpt-4o');
+    expect(screen.getByLabelText('Model')).toHaveAttribute('placeholder', 'gpt-4o');
+    await user.selectOptions(screen.getByLabelText('Vendor'), 'openrouter');
+    expect(screen.getByLabelText('Model')).toHaveAttribute('placeholder', 'openai/gpt-4o');
+  });
+
   it('fills both costs of a new entry, with one request for the typed model', async () => {
     const user = await openNew('gpt-4o');
-    await hintSays(/Price from LiteLLM's list/);
+    await hintSays(/^List price, in USD\. You can change it\./);
 
     expect(inputCost()).toHaveValue(2.5);
     expect(outputCost()).toHaveValue(10);
@@ -106,7 +188,7 @@ describe('the price in the LLM vendor form', () => {
   it('keeps a cost the person typed, also a typed 0, and fills the other', async () => {
     const user = await openNew('gpt-4o');
     await typeCost(user, inputCost(), '0');
-    await hintSays(/LiteLLM lists/);
+    await hintSays(/^The list price is/);
 
     expect(inputCost()).toHaveValue(0);
     expect(outputCost()).toHaveValue(10);
@@ -116,9 +198,9 @@ describe('the price in the LLM vendor form', () => {
     const user = await openNew('gpt-4o');
     await typeCost(user, inputCost(), '7');
     await typeCost(user, outputCost(), '9');
-    await hintSays(/LiteLLM lists \$2\.5 input, \$10 output/);
+    await hintSays(/^The list price is \$2\.5 input, \$10 output per 1M tokens\.$/);
 
-    await user.click(useButton()!);
+    await user.click(screen.getByRole('button', { name: 'Use the list price' }));
 
     expect(inputCost()).toHaveValue(2.5);
     expect(outputCost()).toHaveValue(10);
@@ -133,7 +215,7 @@ describe('the price in the LLM vendor form', () => {
 
     await user.clear(screen.getByLabelText('Model'));
     await user.type(screen.getByLabelText('Model'), 'gpt-4.1');
-    await hintSays(/LiteLLM lists \$3 input, \$12 output/);
+    await hintSays(/^The list price is \$3 input, \$12 output/);
 
     expect(inputCost()).toHaveValue(7);
     expect(outputCost()).toHaveValue(9);
@@ -141,21 +223,21 @@ describe('the price in the LLM vendor form', () => {
 
   it('replaces a filled price when the model changes, and never leaves the previous one', async () => {
     const user = await openNew('gpt-4o');
-    await hintSays(/Price from LiteLLM's list/);
+    await hintSays(/^List price, in USD\. You can change it\./);
 
     await user.clear(screen.getByLabelText('Model'));
     expect(inputCost()).toHaveValue(null);
     expect(outputCost()).toHaveValue(null);
 
     await user.type(screen.getByLabelText('Model'), 'gpt-4.1');
-    await hintSays(/Price from LiteLLM's list/);
+    await hintSays(/^List price, in USD\. You can change it\./);
     expect(inputCost()).toHaveValue(3);
     expect(outputCost()).toHaveValue(12);
   });
 
   it('goes back to empty when the new model has no known price, and asks for the costs until they are typed', async () => {
     const user = await openNew('gpt-4o');
-    await hintSays(/Price from LiteLLM's list/);
+    await hintSays(/^List price, in USD\. You can change it\./);
 
     await user.type(screen.getByLabelText('Model'), '-own');
     await hintSays(/No known price for this model\. Enter both costs to save, or 0 if it is free\./);
@@ -203,31 +285,31 @@ describe('the price in the LLM vendor form', () => {
 
   it('leaves a cleared cost empty until the model changes', async () => {
     const user = await openNew('gpt-4o');
-    await hintSays(/Price from LiteLLM's list/);
+    await hintSays(/^List price, in USD\. You can change it\./);
 
     await user.clear(inputCost());
     expect(inputCost()).toHaveValue(null);
     expect(screen.getByText('Create')).toBeDisabled();
-    expect(screen.getByRole('status')).toHaveTextContent(/LiteLLM lists .* Enter the input cost to save/);
+    expect(screen.getByRole('status')).toHaveTextContent(/^The list price is .* Enter the input cost to save/);
     expect(useButton()).toBeInTheDocument();
 
     await user.clear(screen.getByLabelText('Model'));
     await user.type(screen.getByLabelText('Model'), 'gpt-4.1');
-    await hintSays(/Price from LiteLLM's list/);
+    await hintSays(/^List price, in USD\. You can change it\./);
     expect(inputCost()).toHaveValue(3);
     expect(screen.getByText('Create')).toBeEnabled();
   });
 
   it('asks for a cleared cost of a saved entry, and fills it only on Use', async () => {
     const user = await openSaved();
-    await hintSays(/LiteLLM lists/);
+    await hintSays(/^The list price is/);
     await user.clear(outputCost());
     expect(screen.getByText('Update')).toBeDisabled();
     expect(screen.getByRole('status')).toHaveTextContent(/Enter the output cost to save/);
 
     await user.clear(screen.getByLabelText('Model'));
     await user.type(screen.getByLabelText('Model'), 'gpt-4.1');
-    await hintSays(/LiteLLM lists \$3 input, \$12 output/);
+    await hintSays(/^The list price is \$3 input, \$12 output/);
     expect(outputCost()).toHaveValue(null);
 
     await user.click(useButton()!);
@@ -267,14 +349,14 @@ describe('the price in the LLM vendor form', () => {
   it('takes 0 as a known price: free', async () => {
     listPrices({ free: price(0, 0) });
     await openNew('free');
-    await hintSays(/Price from LiteLLM's list/);
+    await hintSays(/^List price, in USD\. You can change it\./);
     expect(inputCost()).toHaveValue(0);
     expect(screen.getByText('Create')).toBeEnabled();
   });
 
   it('never changes a saved entry by itself, and offers the known price', async () => {
     const user = await openSaved();
-    await hintSays(/LiteLLM lists \$2\.5 input, \$10 output/);
+    await hintSays(/^The list price is \$2\.5 input, \$10 output/);
     expect(inputCost()).toHaveValue(2);
     expect(outputCost()).toHaveValue(8);
 
@@ -297,7 +379,7 @@ describe('the price in the LLM vendor form', () => {
   it('offers nothing when the saved costs are the known price', async () => {
     listPrices({ 'gpt-4o': price(2, 8) });
     await openSaved();
-    await hintSays(/Price from LiteLLM's list/);
+    await hintSays(/^List price, in USD\. You can change it\./);
     expect(useButton()).not.toBeInTheDocument();
   });
 
@@ -331,7 +413,7 @@ describe('the price in the LLM vendor form', () => {
     const user = await openNew('gpt-4o');
     await waitFor(() => expect(get).toHaveBeenCalledTimes(1));
     await user.type(screen.getByLabelText('Model'), '-mini');
-    await hintSays(/Price from LiteLLM's list/);
+    await hintSays(/^List price, in USD\. You can change it\./);
 
     await act(async () => answerLate(price(2.5, 10)));
     expect(inputCost()).toHaveValue(3);

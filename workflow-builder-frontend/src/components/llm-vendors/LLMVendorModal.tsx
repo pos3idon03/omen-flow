@@ -21,7 +21,7 @@ interface LLMVendorModalProps {
   onSave: (request: CreateLLMVendorRequest) => Promise<void>;
 }
 
-/** A cost is null until the person touches it: LiteLLM's price then stands in for it. '' is one the person cleared. */
+/** A cost is null until the person touches it: the list price then stands in for it. '' is one the person cleared. */
 interface VendorForm {
   vendor_name: string;
   model_name: string;
@@ -42,12 +42,14 @@ const typedCost = (value: string) => (value === '' ? '' : Number(value));
 function priceHint(price: LLMVendorPrice | null, differs: boolean): string {
   if (price === null) return 'The price could not be looked up.';
   const { input_cost_per_million_tokens: input, output_cost_per_million_tokens: output } = price;
-  if (input === null && output === null) return 'No known price for this model.';
+  if (input === null && output === null) {
+    return `No known price for this model.${price.suggested_model ? ` Did you mean ${price.suggested_model}?` : ''}`;
+  }
 
   const listed = [input !== null && `$${input} input`, output !== null && `$${output} output`].filter(Boolean).join(', ');
   const found = differs
-    ? `LiteLLM lists ${listed} per 1M tokens.`
-    : "Price from LiteLLM's list, in USD. You can change it.";
+    ? `The list price is ${listed} per 1M tokens.`
+    : 'List price, in USD. You can change it.';
   if (input !== null && output !== null) return found;
   return `${found} No ${input === null ? 'input' : 'output'} price is known.`;
 }
@@ -74,6 +76,7 @@ export default function LLMVendorModal({
   const outputCost = form.output_cost_per_million_tokens ?? listedOutput ?? '';
   const differs = (listedInput !== null && listedInput !== inputCost)
     || (listedOutput !== null && listedOutput !== outputCost);
+  const suggestedModel = price?.suggested_model;
   const costMissing = inputCost === '' || outputCost === '';
   const asksForCost = hasModel && price !== undefined && costMissing;
 
@@ -85,7 +88,7 @@ export default function LLMVendorModal({
   }
   if (asksForCost) {
     const missing = inputCost !== '' ? 'the output cost' : outputCost !== '' ? 'the input cost' : 'both costs';
-    hint += ` Enter ${missing} to save, or 0 if it is free.`;
+    hint += ` ${suggestedModel ? 'If not, enter' : 'Enter'} ${missing} to save, or 0 if it is free.`;
   }
 
   useEffect(() => {
@@ -138,6 +141,11 @@ export default function LLMVendorModal({
     hintRef.current?.focus();
   };
 
+  const takeSuggestedModel = (name: string) => {
+    changeModel({ model_name: name });
+    hintRef.current?.focus();
+  };
+
   return (
     <Modal
       open={open}
@@ -162,7 +170,7 @@ export default function LLMVendorModal({
         />
         <Input
           label="Model"
-          placeholder="gpt-4o"
+          placeholder={form.vendor_name === 'openrouter' ? 'openai/gpt-4o' : 'gpt-4o'}
           value={form.model_name}
           onChange={(e) => changeModel({ model_name: e.target.value.toLowerCase() })}
         />
@@ -198,13 +206,25 @@ export default function LLMVendorModal({
             id={hintId}
             role="status"
             tabIndex={-1}
-            className={`text-xs ${asksForCost ? 'text-spotify-yellow' : 'text-spotify-silver'}`}
+            className={`min-w-0 break-words text-xs ${asksForCost ? 'text-spotify-yellow' : 'text-spotify-silver'}`}
           >
             {hint}
           </p>
           {differs && (
-            <Button type="button" size="sm" variant="secondary" onClick={takeListedPrice} aria-label="Use LiteLLM's price">
+            <Button type="button" size="sm" variant="secondary" onClick={takeListedPrice} aria-label="Use the list price">
               Use
+            </Button>
+          )}
+          {suggestedModel && (
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              className="shrink-0"
+              onClick={() => takeSuggestedModel(suggestedModel)}
+              aria-label={`Use name ${suggestedModel}`}
+            >
+              Use name
             </Button>
           )}
         </div>

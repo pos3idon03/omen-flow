@@ -19,6 +19,7 @@ import pytest  # noqa: E402
 from app.utils.encryption import encrypt_value  # noqa: E402
 from app.dal.database import db_manager  # noqa: E402
 from app.features.channels.telegram_header import header_secret  # noqa: E402
+from app.features.llm_vendor import openrouter_prices  # noqa: E402
 from app.features.queue.redis_pool import redis_manager  # noqa: E402
 from app.features.workflow import finished_plans  # noqa: E402
 from app.main import app  # noqa: E402
@@ -38,6 +39,18 @@ def no_old_records(monkeypatch: pytest.MonkeyPatch) -> None:
         return None
 
     monkeypatch.setattr(finished_plans, "get_async_postgres_saver", none)
+
+
+@pytest.fixture(autouse=True)
+def no_openrouter(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test asks openrouter.ai, and none finds the list that another one has kept."""
+    def refuse(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("no network in tests")
+
+    monkeypatch.setattr(
+        openrouter_prices, "_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(refuse)),
+    )
+    monkeypatch.setattr(openrouter_prices, "_cache", openrouter_prices._Cache())
 
 
 @pytest.fixture

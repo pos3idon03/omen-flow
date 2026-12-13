@@ -8,10 +8,12 @@ export interface LLMVendorResponse {
   updated_at?: string | null;
 }
 
-/** LiteLLM's list price. Null: no price is known. 0: free. */
+/** The list price of a model. Null: no price is known. 0: free. */
 export interface LLMVendorPrice {
   input_cost_per_million_tokens: number | null;
   output_cost_per_million_tokens: number | null;
+  /** A very similar name that the vendor does have. Only when no price is known. */
+  suggested_model?: string | null;
 }
 
 export interface CreateLLMVendorRequest {
