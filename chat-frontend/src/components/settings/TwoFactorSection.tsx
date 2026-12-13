@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useId, useRef } from 'react';
 import * as authApi from '../../api/auth';
 
 type TwoFactorStep = 'loading' | 'disabled' | 'show-qr' | 'verify-code' | 'enabled';
@@ -10,10 +10,10 @@ export default function TwoFactorSection() {
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
   const [recoveryCodesRemaining, setRecoveryCodesRemaining] = useState(0);
   const [code, setCode] = useState('');
-  const [disablePassword, setDisablePassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [showDisable, setShowDisable] = useState(false);
+  // After 'closed' the focus goes to the button that takes the place of the form.
+  const [passwordForm, setPasswordForm] = useState<'unused' | 'open' | 'closed'>('unused');
   const [showRecoveryCodes, setShowRecoveryCodes] = useState(false);
 
   useEffect(() => {
@@ -34,20 +34,13 @@ export default function TwoFactorSection() {
     }
   };
 
-  const handleSetup = async () => {
-    setError(null);
-    setLoading(true);
-    try {
-      const result = await authApi.setup2FA();
-      setQrCodeUri(result.qr_code_uri);
-      setTotpSecret(result.secret);
-      setRecoveryCodes(result.recovery_codes);
-      setStep('show-qr');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Setup failed');
-    } finally {
-      setLoading(false);
-    }
+  const handleSetup = async (password: string) => {
+    const result = await authApi.setup2FA(password);
+    setQrCodeUri(result.qr_code_uri);
+    setTotpSecret(result.secret);
+    setRecoveryCodes(result.recovery_codes);
+    setPasswordForm('unused');
+    setStep('show-qr');
   };
 
   const handleVerify = async (e: React.FormEvent) => {
@@ -67,21 +60,11 @@ export default function TwoFactorSection() {
     }
   };
 
-  const handleDisable = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    setLoading(true);
-    try {
-      await authApi.disable2FA(disablePassword);
-      setStep('disabled');
-      setShowDisable(false);
-      setDisablePassword('');
-      setRecoveryCodes([]);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to disable 2FA');
-    } finally {
-      setLoading(false);
-    }
+  const handleDisable = async (password: string) => {
+    await authApi.disable2FA(password);
+    setStep('disabled');
+    setPasswordForm('closed');
+    setRecoveryCodes([]);
   };
 
   if (step === 'loading') {
@@ -98,41 +81,21 @@ export default function TwoFactorSection() {
         <p className="text-xs text-spotify-lightgray">
           Authenticator app configured &middot; {recoveryCodesRemaining} recovery codes remaining
         </p>
-        {error && <p role="alert" className="text-xs text-spotify-red">{error}</p>}
-        {showDisable ? (
-          <form onSubmit={handleDisable} className="space-y-2">
-            <label className="block text-xs text-spotify-silver">
-              Enter your password to disable 2FA
-            </label>
-            <input
-              type="password"
-              value={disablePassword}
-              onChange={(e) => setDisablePassword(e.target.value)}
-              className="spotify-input w-full"
-              required
-            />
-            <div className="flex gap-2">
-              <button
-                type="submit"
-                disabled={loading}
-                className="px-3 py-1.5 rounded bg-red-600 text-white text-xs font-medium hover:bg-red-700 disabled:opacity-50"
-              >
-                {loading ? 'Disabling…' : 'Disable 2FA'}
-              </button>
-              <button
-                type="button"
-                onClick={() => { setShowDisable(false); setError(null); }}
-                className="px-3 py-1.5 rounded bg-spotify-gray text-spotify-silver text-xs hover:text-white"
-              >
-                Cancel
-              </button>
-            </div>
-          </form>
+        {passwordForm === 'open' ? (
+          <PasswordForm
+            label="Enter your password to disable 2FA"
+            action="Disable 2FA"
+            busyAction="Disabling…"
+            actionColor="bg-red-600 hover:bg-red-700"
+            onSubmit={handleDisable}
+            onCancel={() => setPasswordForm('closed')}
+          />
         ) : (
           <button
             type="button"
-            onClick={() => setShowDisable(true)}
-            className="px-3 py-1.5 rounded bg-spotify-gray text-spotify-silver text-xs hover:text-white"
+            autoFocus={passwordForm === 'closed'}
+            onClick={() => setPasswordForm('open')}
+            className="px-3 py-1.5 rounded bg-spotify-gray text-spotify-silver text-xs hover:text-spotify-white"
           >
             Disable 2FA
           </button>
@@ -235,15 +198,93 @@ export default function TwoFactorSection() {
       <p className="text-sm text-spotify-silver">
         Add an extra layer of security by enabling authenticator-app-based two-factor authentication.
       </p>
-      {error && <p role="alert" className="text-xs text-spotify-red">{error}</p>}
-      <button
-        type="button"
-        onClick={handleSetup}
-        disabled={loading}
-        className="px-4 py-2 rounded bg-spotify-green text-white text-sm font-medium hover:opacity-90 disabled:opacity-50"
-      >
-        {loading ? 'Setting up…' : 'Enable 2FA'}
-      </button>
+      {passwordForm === 'open' ? (
+        <PasswordForm
+          label="Enter your password to enable 2FA"
+          action="Continue"
+          busyAction="Checking…"
+          actionColor="bg-spotify-green hover:opacity-90"
+          onSubmit={handleSetup}
+          onCancel={() => setPasswordForm('closed')}
+        />
+      ) : (
+        <button
+          type="button"
+          autoFocus={passwordForm === 'closed'}
+          onClick={() => setPasswordForm('open')}
+          className="px-4 py-2 rounded bg-spotify-green text-white text-sm font-medium hover:opacity-90"
+        >
+          Enable 2FA
+        </button>
+      )}
     </div>
+  );
+}
+
+interface PasswordFormProps {
+  label: string;
+  action: string;
+  busyAction: string;
+  actionColor: string;
+  onSubmit: (password: string) => Promise<void>;
+  onCancel: () => void;
+}
+
+/** The password is only in this form, so it is gone as soon as the form is closed. */
+function PasswordForm({ label, action, busyAction, actionColor, onSubmit, onCancel }: PasswordFormProps) {
+  const id = useId();
+  const fieldRef = useRef<HTMLInputElement>(null);
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setBusy(true);
+    try {
+      await onSubmit(password);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'This did not work. Please try again.');
+      setBusy(false);
+      fieldRef.current?.focus();
+    }
+  };
+
+  return (
+    <form onSubmit={handleSubmit} className="space-y-2">
+      <label htmlFor={id} className="block text-xs text-spotify-silver">{label}</label>
+      <input
+        ref={fieldRef}
+        id={id}
+        type="password"
+        autoComplete="current-password"
+        autoFocus
+        value={password}
+        onChange={(e) => setPassword(e.target.value)}
+        aria-invalid={!!error}
+        aria-describedby={error ? `${id}-error` : undefined}
+        className="spotify-input w-full"
+        required
+      />
+      {error && <p id={`${id}-error`} role="alert" className="text-xs text-spotify-red">{error}</p>}
+      <div className="flex gap-2">
+        <button
+          type="submit"
+          disabled={busy}
+          className={`px-4 py-2 rounded text-white text-sm font-medium disabled:opacity-50 ${actionColor}`}
+        >
+          {busy ? busyAction : action}
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onCancel}
+          className="px-4 py-2 rounded bg-spotify-gray text-spotify-silver text-sm hover:text-spotify-white disabled:opacity-50"
+        >
+          Cancel
+        </button>
+      </div>
+    </form>
   );
 }

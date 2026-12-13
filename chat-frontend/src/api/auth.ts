@@ -126,8 +126,8 @@ export async function get2FAStatus(): Promise<TwoFactorStatusResponse> {
   return data;
 }
 
-export async function setup2FA(): Promise<TwoFactorSetupResponse> {
-  const { data } = await gatewayClient.post<TwoFactorSetupResponse>('/auth/2fa/setup');
+export async function setup2FA(password: string): Promise<TwoFactorSetupResponse> {
+  const { data } = await gatewayClient.post<TwoFactorSetupResponse>('/auth/2fa/setup', { password });
   return data;
 }
 

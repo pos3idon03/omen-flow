@@ -14,6 +14,7 @@ it('says why a second factor cannot be set up while one is active', async () => 
   }));
   render(<TwoFactorSection />);
   await userEvent.click(await screen.findByRole('button', { name: 'Enable 2FA' }));
+  await userEvent.type(screen.getByLabelText('Enter your password to enable 2FA'), 'right{Enter}');
   expect(await screen.findByRole('alert')).toHaveTextContent(ACTIVE);
   expect(screen.queryByAltText('TOTP QR Code')).not.toBeInTheDocument();
 });

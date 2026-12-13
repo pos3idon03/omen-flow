@@ -31,14 +31,14 @@ describe('TOTP 2FA Setup Flow', () => {
   it('setup returns QR code data URI', async () => {
     vi.mocked(authApi.setup2FA).mockResolvedValue(MOCK_SETUP_RESPONSE);
 
-    const result = await authApi.setup2FA();
+    const result = await authApi.setup2FA('mypassword');
     expect(result.qr_code_uri).toMatch(/^data:image\/png;base64,/);
   });
 
   it('setup returns base32 secret for manual entry', async () => {
     vi.mocked(authApi.setup2FA).mockResolvedValue(MOCK_SETUP_RESPONSE);
 
-    const result = await authApi.setup2FA();
+    const result = await authApi.setup2FA('mypassword');
     expect(result.secret).toBeTruthy();
     expect(result.secret.length).toBeGreaterThan(0);
   });
@@ -46,7 +46,7 @@ describe('TOTP 2FA Setup Flow', () => {
   it('setup returns 8 recovery codes', async () => {
     vi.mocked(authApi.setup2FA).mockResolvedValue(MOCK_SETUP_RESPONSE);
 
-    const result = await authApi.setup2FA();
+    const result = await authApi.setup2FA('mypassword');
     expect(result.recovery_codes).toHaveLength(8);
     result.recovery_codes.forEach((code) => {
       expect(code.length).toBe(10);
