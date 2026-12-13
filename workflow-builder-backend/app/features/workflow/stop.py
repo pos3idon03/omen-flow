@@ -320,6 +320,8 @@ async def _end(thread_id: str, run_id: str | None) -> str | None:
 
     Either of the first two steps is enough to refuse an answer, and so is the flag, which stays.
     """
+    from app.features.workflow import workflow_executor
+
     note, last = "", None
     try:
         cut_off = await cut_off_action(await approval_dal.list_on_thread(thread_id))
@@ -354,6 +356,7 @@ async def _end(thread_id: str, run_id: str | None) -> str | None:
         record,
         tell_the_chat,
         tell_the_sender,
+        lambda: workflow_executor.delete_documents(thread_id),
     ):
         try:
             await step()

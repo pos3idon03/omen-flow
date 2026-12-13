@@ -207,6 +207,11 @@ async def cut_off_actions(thread_id: str) -> list[WaitingPause]:
     return [pause for pause in await _pauses_of(thread_id) or [] if may_have_acted(pause)]
 
 
+async def can_go_on(thread_id: str) -> bool:
+    """Whether an answer or a message could still continue the run that the thread stopped with."""
+    return not all(may_have_acted(pause) for pause in await _pauses_of(thread_id) or [])
+
+
 async def waits(thread_id: str) -> bool:
     """Whether the thread has a question, for anyone, or an answered one whose step did not finish."""
     return bool(await _pauses_of(thread_id))
@@ -506,6 +511,24 @@ class _PlanRun(TypedDict):
 
 class _PlanPause(TypedDict):
     run_id: str
+
+
+class _Documents(TypedDict):
+    ids: list[str]
+
+
+def _documents_thread(thread_id: str) -> str:
+    return f"documents-{thread_id}"
+
+
+async def documents_of(thread_id: str) -> list[str]:
+    """The uploaded documents that must be deleted when the workflow run on this thread ends."""
+    return (await state_of(_documents_thread(thread_id))).get("ids") or []
+
+
+async def set_documents(thread_id: str, ids: list[str]) -> None:
+    """See ``documents_of``. Kept for good: another process may go on with the run after a question."""
+    await _write_state(_documents_thread(thread_id), _Documents, {"ids": ids}, "nothing")
 
 
 def plan_run_thread(run_id: str) -> str:

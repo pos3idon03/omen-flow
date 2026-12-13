@@ -278,11 +278,15 @@ async def _hold(thread_id: str, run_id: str | None = None) -> AsyncIterator[thre
     """
     from app.features.workflow import stop
 
+    async def end() -> None:
+        await stop.end_if_stopped(thread_id, run_id, held.answers)
+        await delete_documents(thread_id)
+
     run_id = run_id or uuid.uuid4().hex  # so that a stop of the thread finds every run
     async with thread_lock.hold(
         thread_id, settle=lambda: _ensure_reviewer_asked(thread_id), run_id=run_id,
     ) as held:
-        held.at_end = lambda: stop.end_if_stopped(thread_id, run_id, held.answers)
+        held.at_end = end
         try:
             yield held
         except ApprovedToolGoneError:
@@ -459,6 +463,7 @@ async def _execute_workflow(
     try:
         if run_id:
             await mark_begun(run_id, thread_id, started_at)
+        await _keep_documents(attachments, thread_id)
         node_outputs, steps, interrupt = await _run_graph(compiled, query, config)
         all_node_outputs.extend(node_outputs)
         total_steps += steps
@@ -507,7 +512,6 @@ async def _execute_workflow(
     else:
         await held.finish(end)
     finally:
-        await _cleanup_workflow_documents(attachments, thread_id)
         await _cleanup_ephemeral_stores(compiled, config)
 
     node_outputs = all_node_outputs
@@ -612,6 +616,7 @@ async def _execute_workflow_stream(
         started_at=started_at,
     )
 
+    await _keep_documents(attachments, thread_id)
     async with aclosing(_stream_graph(
         compiled,
         query,
@@ -622,7 +627,6 @@ async def _execute_workflow_stream(
         requester_user_id=requester_user_id,
         user_message=message,
         tool_map=_extract_tool_map_from_manifest(manifest),
-        attachments=first_batch if batches else attachments,
         note=answer.note if answer else held.note,
         last=len(batches) <= 1,
     )) as events:
@@ -658,7 +662,6 @@ async def _execute_workflow_stream(
             requester_user_id=requester_user_id,
             user_message=continuation_msg,
             tool_map=_extract_tool_map_from_manifest(manifest),
-            attachments=batch,
             last=batch_idx == len(batches) - 1,
         )) as events:
             async for event in events:
@@ -766,14 +769,30 @@ def _extract_document_ids_from_attachments(
     return ids
 
 
-async def _cleanup_workflow_documents(
-    attachments: list[dict[str, Any]] | None,
-    thread_id: str,
-) -> None:
-    """Delete uploaded documents and clear scratchpad after workflow execution."""
+async def _keep_documents(attachments: list[dict[str, Any]] | None, thread_id: str) -> None:
+    """Remember the uploaded documents that the graph is about to read, for ``delete_documents``.
+
+    A failure is only logged: the documents-reader forgets them by itself after a while.
+    """
     doc_ids = _extract_document_ids_from_attachments(attachments)
-    if doc_ids:
+    if not doc_ids:
+        return
+    try:
+        kept = await pause_gate.documents_of(thread_id)
+        await pause_gate.set_documents(thread_id, list(dict.fromkeys([*kept, *doc_ids])))
+    except Exception as exc:
+        logger.warning("Documents not remembered: thread=%s error=%s", thread_id, type(exc).__name__)
+
+
+async def delete_documents(thread_id: str) -> None:
+    """Delete the uploaded documents of a run that has ended, however it did. Only for the holder of the thread.
+
+    Nothing happens while the run can go on, for example after an approval: it may read them then.
+    """
+    doc_ids = await pause_gate.documents_of(thread_id)
+    if doc_ids and not await pause_gate.can_go_on(thread_id):
         await cleanup_document_resources(doc_ids, thread_id)
+        await pause_gate.set_documents(thread_id, [])
 
 
 async def _cleanup_ephemeral_stores(
@@ -1197,6 +1216,7 @@ async def execute_from_trigger(
             event_type="trigger_started",
             started_at=started_at,
         )
+        await _keep_documents(attachments, thread_id)
         try:
             node_outputs, steps, interrupt = await _run_graph(compiled, query, config)
         except RunStoppedError:
@@ -1213,7 +1233,6 @@ async def execute_from_trigger(
             )
             raise
         finally:
-            await _cleanup_workflow_documents(attachments, thread_id)
             await _cleanup_ephemeral_stores(compiled, config)
 
         response_text = _extract_final_response(node_outputs)
@@ -1319,6 +1338,7 @@ async def _resume_workflow(
         event_type="workflow_resumed",
         started_at=started_at,
     )
+    await _keep_documents(attachments, thread_id)
     try:
         node_outputs, steps, interrupt = await _run_graph(compiled, answer.query, config)
     except (RunStoppedError, QuestionStoppedError):
@@ -1335,7 +1355,6 @@ async def _resume_workflow(
         )
         raise
     finally:
-        await _cleanup_workflow_documents(attachments, thread_id)
         await _cleanup_ephemeral_stores(compiled, config)
 
     response_text = _extract_final_response(node_outputs)
@@ -1431,6 +1450,7 @@ async def _resume_workflow_stream(
         event_type="workflow_resumed",
         started_at=started_at,
     )
+    await _keep_documents(attachments, thread_id)
     async with aclosing(_stream_graph(
         compiled,
         answer.query,
@@ -1441,7 +1461,6 @@ async def _resume_workflow_stream(
         requester_user_id=requester_user_id,
         user_message=human_input,
         tool_map=_extract_tool_map_from_manifest(manifest),
-        attachments=attachments,
         note=answer.note,
     )) as events:
         async for event in events:
@@ -1499,7 +1518,6 @@ async def _stream_graph(
     requester_user_id: str | None = None,
     user_message: str = "",
     tool_map: dict[str, str] | None = None,
-    attachments: list[dict[str, Any]] | None = None,
     note: str = "",
     last: bool = True,
 ) -> AsyncIterator[str]:
@@ -1752,13 +1770,6 @@ async def _stream_graph(
     finally:
         if _active_run_tasks.get(thread_id) is task:  # or the next run has begun
             del _active_run_tasks[thread_id]
-        try:
-            await _cleanup_workflow_documents(attachments, thread_id)
-        except Exception as cleanup_exc:
-            logger.warning(
-                "Workflow document cleanup failed for thread %s: %s",
-                thread_id, cleanup_exc,
-            )
         try:
             await _cleanup_ephemeral_stores(compiled, config)
         except Exception as cleanup_exc:
@@ -2309,6 +2320,7 @@ async def _execute_workflow_to_stream(
     )
 
     await mark_begun(run_id, thread_id, started_at)
+    await _keep_documents(attachments, thread_id)
     return await _run_graph_to_stream(
         run_id, compiled, query, config, thread_id, workflow_id,
         started_at=started_at,
@@ -2396,6 +2408,7 @@ async def _resume_workflow_to_stream(
         started_at=started_at,
     )
 
+    await _keep_documents(attachments, thread_id)
     try:
         return await _run_graph_to_stream(
             run_id, compiled, answer.query, config, thread_id, workflow_id,

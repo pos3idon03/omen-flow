@@ -1182,8 +1182,11 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
             raise
         finally:
             if document_ids and not paused:  # the rest of the run still reads them
-                await cleanup_document_resources(
-                    document_ids, state.get("thread_id", ""),
-                )
+                if state.get("workflow_id") and not state.get("agent_id"):
+                    clear_scratchpad_only(state.get("thread_id", ""))  # the run deletes them at its end
+                else:
+                    await cleanup_document_resources(
+                        document_ids, state.get("thread_id", ""),
+                    )
 
     return agent_node

@@ -243,7 +243,6 @@ async def test_a_cancelled_run_writes_the_terminal_event(monkeypatch, fake_redis
     monkeypatch.setattr(workflow_executor, "_get_or_compile", compiled)
     monkeypatch.setattr(workflow_executor, "_build_run_config", lambda *a, **k: {})
     monkeypatch.setattr(workflow_executor, "_run_graph", cancelled)
-    monkeypatch.setattr(workflow_executor, "_cleanup_workflow_documents", nothing)
     monkeypatch.setattr(workflow_executor, "_cleanup_ephemeral_stores", nothing)
     monkeypatch.setattr(workflow_executor, "retrieve_soul_context", soul)
     monkeypatch.setattr(workflow_executor, "_retrieve_memories_safe", nothing)
