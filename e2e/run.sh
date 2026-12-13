@@ -32,8 +32,10 @@ remove() {
   for project in "$PROJECT" "$PROJECT-old"; do  # the second one is made by test_deployment.py
     E2E_PROJECT="$project" "$E2E_DIR/compose.sh" --profile '*' down --volumes --remove-orphans --timeout 5 >/dev/null 2>&1 || true
   done
-  # The sandbox service starts these itself, Compose does not know them
-  docker ps -aq --filter "ancestor=$PROJECT-sandbox-base:latest" | xargs -r docker rm -f >/dev/null
+  # The sandbox service starts these itself, Compose does not know them. The label of the project comes from their
+  # image. Not by the name of the image: after a new build that no longer finds those of the build before.
+  docker ps -aq --filter "label=sandbox.session" --filter "label=com.docker.compose.project=$PROJECT" |
+    xargs -r docker rm -f >/dev/null
 }
 
 finish() {
