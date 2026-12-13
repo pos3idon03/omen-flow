@@ -35,7 +35,6 @@ def test_a_viewer_builds_nothing(workshop, two_workflows):
     viewer.put(f"/llm/configs/{config}", {"base_url": "https://elsewhere.example/v1"}, expect=403)
 
 
-@pytest.mark.xfail(strict=True, reason="These routes ask for no role, see docs/testing/rules-e2e.md")
 def test_a_viewer_changes_nothing_that_counts_for_everybody(workshop):
     viewer = Api(someone("Viewer")).http
     tries = {

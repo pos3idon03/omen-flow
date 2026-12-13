@@ -6,6 +6,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
+from postgrest.exceptions import APIError
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.dal.database import db_manager
@@ -16,7 +17,7 @@ from app.features.queue.redis_pool import redis_manager
 from app.features.seeder import run_dev_seed
 from app.features.tools.tool_seeder import seed_builtin_tools
 from app.routes import register_routers
-from app.routes.refusal import Refusal, refusal_handler
+from app.routes.refusal import Refusal, database_error_handler, refusal_handler
 from app.utils.config import get_cors_origins
 from app.utils.log_masking import MaskWebhookPathFilter, mask_path
 from app.utils.url_validator import guard_redirects
@@ -154,6 +155,7 @@ async def validation_error_handler(request: Request, exc: RequestValidationError
 
 
 app.add_exception_handler(Refusal, refusal_handler)
+app.add_exception_handler(APIError, database_error_handler)
 
 register_routers(app)
 

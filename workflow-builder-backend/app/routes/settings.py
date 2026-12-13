@@ -2,12 +2,13 @@
 
 import asyncio
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
 from app.dtos.settings_dto import (
     SystemSettingsResponse,
     UpdateSystemSettingsRequest,
 )
+from app.features.auth.dependencies import require_builder_dep
 from app.features.settings import settings_manager
 from app.features.workflow.soul_context import clear_soul_cache
 from app.features.workflow.soul_rag import rebuild_soul_embeddings, _SOUL_FIELDS
@@ -16,6 +17,9 @@ from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 router = APIRouter()
+
+# These settings are the same for everybody, so only a Builder changes them.
+_BUILDER = [Depends(require_builder_dep)]
 
 
 @router.get("", response_model=SystemSettingsResponse)
@@ -30,7 +34,7 @@ async def get_settings():
         raise HTTPException(status_code=e.status_code, detail=e.message)
 
 
-@router.put("", response_model=SystemSettingsResponse)
+@router.put("", response_model=SystemSettingsResponse, dependencies=_BUILDER)
 async def update_settings(request: UpdateSystemSettingsRequest):
     """Create or update system settings."""
     try:

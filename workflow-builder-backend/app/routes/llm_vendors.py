@@ -1,19 +1,23 @@
 """LLM vendor pricing management endpoints."""
 
-from fastapi import APIRouter, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 
 from app.dtos.llm_vendor_dto import (
     CreateLLMVendorRequest,
     LLMVendorResponse,
     UpdateLLMVendorRequest,
 )
+from app.features.auth.dependencies import require_builder_dep
 from app.features.llm_vendor import vendor_manager
 from app.utils.errors import WorkflowBuilderError
 
 router = APIRouter()
 
+# Prices are the same for everybody, so only a Builder changes them.
+_BUILDER = [Depends(require_builder_dep)]
 
-@router.post("/vendors", response_model=LLMVendorResponse, status_code=status.HTTP_201_CREATED)
+
+@router.post("/vendors", response_model=LLMVendorResponse, status_code=status.HTTP_201_CREATED, dependencies=_BUILDER)
 async def create_llm_vendor(request: CreateLLMVendorRequest):
     """Create a vendor pricing entry for token cost tracking."""
     try:
@@ -37,7 +41,7 @@ async def get_llm_vendor(vendor_id: str):
         raise HTTPException(status_code=exc.status_code, detail=exc.message)
 
 
-@router.put("/vendors/{vendor_id}", response_model=LLMVendorResponse)
+@router.put("/vendors/{vendor_id}", response_model=LLMVendorResponse, dependencies=_BUILDER)
 async def update_llm_vendor(vendor_id: str, request: UpdateLLMVendorRequest):
     """Update vendor pricing for a model."""
     try:
@@ -46,7 +50,7 @@ async def update_llm_vendor(vendor_id: str, request: UpdateLLMVendorRequest):
         raise HTTPException(status_code=exc.status_code, detail=exc.message)
 
 
-@router.delete("/vendors/{vendor_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/vendors/{vendor_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=_BUILDER)
 async def delete_llm_vendor(vendor_id: str):
     """Delete a vendor pricing entry."""
     try:

@@ -66,7 +66,7 @@ def library(stored, monkeypatch):
     """Tools, prompts and grants, and the calls that reach a tool or a model."""
     stored.seed("tools", {"id": ID, "name": "Mail", "tool_type": "mcp", "url": "http://tool.example"})
     stored.seed("prompts", {"id": ID, "name": "Polite"})
-    stored.seed("agent_access", {"id": ID, "user_id": ID, "agent_id": ID, "username": "u"})
+    stored.seed("agent_access", {"id": ID, "user_id": ID, "agent_id": str(uuid.uuid4()), "username": "u"})
     stored.called = []
 
     def record(name, answer):

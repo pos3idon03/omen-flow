@@ -2,15 +2,19 @@
 
 from typing import Optional
 
-from fastapi import APIRouter, Form, HTTPException, UploadFile, File
+from fastapi import APIRouter, Depends, Form, HTTPException, UploadFile, File
 
 from app.dtos.templates_dto import TemplateResponse, UpdateTemplateRequest
+from app.features.auth.dependencies import require_builder_dep
 from app.features.templates import template_manager
 from app.utils.errors import WorkflowBuilderError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 router = APIRouter()
+
+# Templates are used by everybody's agents, so only a Builder changes them.
+_BUILDER = [Depends(require_builder_dep)]
 
 
 @router.get("", response_model=list[TemplateResponse])
@@ -33,7 +37,7 @@ async def get_template(template_id: str):
         raise HTTPException(status_code=e.status_code, detail=e.message)
 
 
-@router.post("/upload", response_model=TemplateResponse)
+@router.post("/upload", response_model=TemplateResponse, dependencies=_BUILDER)
 async def upload_template(
     file: UploadFile = File(...),
     name: str = Form(...),
@@ -66,7 +70,7 @@ async def upload_template(
         raise HTTPException(status_code=500, detail=f"Upload failed: {e}")
 
 
-@router.patch("/{template_id}", response_model=TemplateResponse)
+@router.patch("/{template_id}", response_model=TemplateResponse, dependencies=_BUILDER)
 async def update_template(template_id: str, request: UpdateTemplateRequest):
     """Update template metadata."""
     try:
@@ -77,7 +81,7 @@ async def update_template(template_id: str, request: UpdateTemplateRequest):
         raise HTTPException(status_code=e.status_code, detail=e.message)
 
 
-@router.delete("/{template_id}", status_code=204)
+@router.delete("/{template_id}", status_code=204, dependencies=_BUILDER)
 async def delete_template(template_id: str):
     """Delete a template file and its database record."""
     try:

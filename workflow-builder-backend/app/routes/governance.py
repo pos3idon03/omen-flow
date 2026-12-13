@@ -46,7 +46,7 @@ async def kill_workflow_endpoint(workflow_id: str, body: KillRequest) -> KillRes
     )
 
 
-@router.get("/health", response_model=GovernanceHealthResponse)
+@router.get("/health", response_model=GovernanceHealthResponse, dependencies=[Depends(require_builder_dep)])
 async def governance_health() -> GovernanceHealthResponse:
     """Return governance system status and compliance overview."""
     grade: str | None = None
@@ -67,7 +67,7 @@ async def governance_health() -> GovernanceHealthResponse:
     )
 
 
-@router.get("/active-executions")
+@router.get("/active-executions", dependencies=[Depends(require_builder_dep)])
 async def list_active_executions() -> list[dict[str, Any]]:
     """List all currently active workflow executions."""
     return get_active_executions()

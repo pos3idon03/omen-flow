@@ -102,6 +102,24 @@ def _check_not_null(table: str, values: dict[str, Any], *, whole_row: bool) -> N
             })
 
 
+# Tables with a name, or a pair, that exists once. The tables of the others are not checked.
+_UNIQUE = {
+    "departments": ("name",), "job_positions": ("name",), "operational_roles": ("name",),
+    "operational_role_members": ("role_id", "user_id"), "agent_access": ("user_id", "agent_id"),
+    "llm_vendors": ("vendor_name", "model_name"),
+}
+
+
+def _check_unique(table: str, rows: list[dict[str, Any]]) -> None:
+    columns = _UNIQUE.get(table, ())
+    keys = [key for r in rows if columns and None not in (key := tuple(r.get(c) for c in columns))]
+    if len(keys) != len(set(keys)):
+        raise APIError({
+            "message": f'duplicate key value violates unique constraint "{table}_{"_".join(columns)}_key"',
+            "code": "23505", "hint": None, "details": f"Key ({', '.join(columns)}) already exists.",
+        })
+
+
 def _is_match(actual: Any, value: Any) -> bool:
     if value in ("null", None):
         return actual is None
@@ -129,6 +147,9 @@ class FakeQuery:
 
     # -- operation selectors ------------------------------------------------
     def select(self, columns: str = "*", count: str | None = None) -> "FakeQuery":
+        if self._op == "delete":  # the columns of the deleted rows that come back
+            self._columns = columns
+            return self
         if self._op != "select":
             raise FakeDBError(
                 f"fake_db: .select() after .{self._op}() is not supported; "
@@ -265,6 +286,7 @@ class FakeQuery:
                     raise FakeDBError(
                         f"fake_db: duplicate id {new['id']!r} inserted into {self._table!r}"
                     )
+            _check_unique(self._table, rows + out)
             rows.extend(out)
             result = [copy.deepcopy(r) for r in out]
         elif self._op == "upsert":
@@ -290,12 +312,14 @@ class FakeQuery:
             # Postgres reads the text "now()" in a timestamp column as the current time.
             now = datetime.now(UTC).isoformat()
             payload = {k: now if v == "now()" else v for k, v in self._payload.items()}
-            for r in self._matching():
+            changed = self._matching()
+            _check_unique(self._table, [{**r, **payload} if any(r is c for c in changed) else r for r in rows])
+            for r in changed:
                 r.update(copy.deepcopy(payload))
                 result.append(copy.deepcopy(r))
         elif self._op == "delete":
             doomed = self._matching()
-            result = [copy.deepcopy(r) for r in doomed]
+            result = [self._project(r) for r in doomed]
             rows[:] = [r for r in rows if not any(r is d for d in doomed)]
         else:
             selected = self._matching()

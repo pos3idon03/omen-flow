@@ -1,8 +1,11 @@
 """Request/Response DTOs for chat history persistence endpoints."""
 
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field
+
+
+ConversationType = Literal["workflow", "agent", "free_planning"]
 
 
 class CreateConversationRequest(BaseModel):
@@ -13,7 +16,7 @@ class CreateConversationRequest(BaseModel):
         description="Display title for the conversation.",
         examples=["Q3 Budget Review"],
     )
-    mode: str = Field(
+    mode: Literal["manual", "auto"] = Field(
         ...,
         description="Conversation mode. Allowed values: 'manual', 'auto'.",
         examples=["manual"],
@@ -27,7 +30,7 @@ class CreateConversationRequest(BaseModel):
         default=None,
         description="UUID of the job position that triggered this conversation.",
     )
-    conversation_type: Optional[str] = Field(
+    conversation_type: Optional[ConversationType] = Field(
         default=None,
         description="Type of conversation. Allowed values: 'workflow', 'agent', 'free_planning'.",
     )
@@ -63,7 +66,7 @@ class UpdateConversationRequest(BaseModel):
         default=None,
         description="UUID of the job position that triggered this conversation.",
     )
-    conversation_type: Optional[str] = Field(
+    conversation_type: Optional[ConversationType] = Field(
         default=None,
         description="Type of conversation. Allowed values: 'workflow', 'agent', 'free_planning'.",
     )

@@ -28,6 +28,7 @@ router = APIRouter()
 @router.get(
     "/{tool_id}/instructions/mcp-tools",
     response_model=ListMcpToolsResponse,
+    dependencies=[Depends(require_builder_dep)],
 )
 async def list_tools_endpoint(tool_id: str):
     """List all tools exposed by the MCP server behind this tool."""
@@ -51,6 +52,7 @@ async def list_tools_endpoint(tool_id: str):
 @router.get(
     "/{tool_id}/instructions/mcp-tools/{tool_name}/schema",
     response_model=ToolSchemaResponse,
+    dependencies=[Depends(require_builder_dep)],
 )
 async def get_schema_endpoint(tool_id: str, tool_name: str):
     """Return the input schema for a specific MCP tool."""

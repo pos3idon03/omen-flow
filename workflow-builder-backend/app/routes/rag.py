@@ -3,7 +3,7 @@
 import json
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Query, Request, UploadFile, File
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFile, File
 from fastapi.responses import StreamingResponse
 
 from app.dal import neo4j_dal, evaluation_dal
@@ -30,6 +30,7 @@ from app.dtos.rag_dto import (
     SyntheticGenRequest,
     SyntheticGenResponse,
 )
+from app.features.auth.dependencies import require_builder_dep
 from app.features.rag import rag_manager
 from app.features.rag.model_resolver import resolve_rag_embedding_model, resolve_rag_llm_model
 from app.features.rag.rag_query import hybrid_search
@@ -39,8 +40,11 @@ from app.utils.logger import get_logger
 logger = get_logger(__name__)
 router = APIRouter()
 
+# Knowledge bases are used by everybody's agents, so only a Builder changes them.
+_BUILDER = [Depends(require_builder_dep)]
 
-@router.post("", response_model=RAGResponse, status_code=201)
+
+@router.post("", response_model=RAGResponse, status_code=201, dependencies=_BUILDER)
 async def create_rag(request: CreateRAGRequest):
     """Create a new RAG store."""
     try:
@@ -78,7 +82,7 @@ async def get_rag(store_id: str):
     return _to_response(store)
 
 
-@router.put("/{store_id}", response_model=RAGResponse)
+@router.put("/{store_id}", response_model=RAGResponse, dependencies=_BUILDER)
 async def update_rag(store_id: str, request: UpdateRAGRequest):
     """Update a RAG store's name, description, or configuration."""
     data = request.model_dump(exclude_none=True)
@@ -89,7 +93,7 @@ async def update_rag(store_id: str, request: UpdateRAGRequest):
     return _to_response(full or store)
 
 
-@router.delete("/{store_id}", status_code=204)
+@router.delete("/{store_id}", status_code=204, dependencies=_BUILDER)
 async def delete_rag(store_id: str):
     """Delete a RAG store and its documents."""
     deleted = await rag_manager.delete_store(store_id)
@@ -97,7 +101,7 @@ async def delete_rag(store_id: str):
         raise HTTPException(status_code=404, detail="RAG store not found")
 
 
-@router.post("/{store_id}/documents", response_model=RAGDocumentResponse)
+@router.post("/{store_id}/documents", response_model=RAGDocumentResponse, dependencies=_BUILDER)
 async def upload_document(store_id: str, file: UploadFile = File(...)):
     """Upload a document to a RAG store for indexing."""
     try:
@@ -116,7 +120,7 @@ async def upload_document(store_id: str, file: UploadFile = File(...)):
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@router.delete("/{store_id}/documents/{doc_id}", status_code=204)
+@router.delete("/{store_id}/documents/{doc_id}", status_code=204, dependencies=_BUILDER)
 async def delete_document(store_id: str, doc_id: str):
     """Delete a document from a RAG store."""
     deleted = await rag_manager.delete_document(store_id, doc_id)
@@ -124,7 +128,7 @@ async def delete_document(store_id: str, doc_id: str):
         raise HTTPException(status_code=404, detail="Document not found")
 
 
-@router.post("/{store_id}/extract", response_model=ExtractionStatusResponse)
+@router.post("/{store_id}/extract", response_model=ExtractionStatusResponse, dependencies=_BUILDER)
 async def trigger_extraction(store_id: str):
     """Start document extraction for a RAG store."""
     try:
@@ -137,7 +141,7 @@ async def trigger_extraction(store_id: str):
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@router.post("/{store_id}/extract/cancel", response_model=ExtractionStatusResponse)
+@router.post("/{store_id}/extract/cancel", response_model=ExtractionStatusResponse, dependencies=_BUILDER)
 async def cancel_extraction(store_id: str):
     """Cancel an in-progress extraction job."""
     try:
@@ -270,7 +274,7 @@ async def get_graph_sample(store_id: str):
         return GraphSampleResponse(nodes=[], links=[])
 
 
-@router.post("/{store_id}/evaluate", response_model=EvaluationResponse)
+@router.post("/{store_id}/evaluate", response_model=EvaluationResponse, dependencies=_BUILDER)
 async def evaluate(store_id: str, request: EvaluationRequest):
     """Run evaluation against ground-truth questions."""
     store = await rag_manager.get_store(store_id)
@@ -405,7 +409,7 @@ async def get_evaluation_run(store_id: str, run_id: str):
     return _to_eval_response(row)
 
 
-@router.post("/{store_id}/evaluate/{run_id}/baseline", response_model=BaselineResponse)
+@router.post("/{store_id}/evaluate/{run_id}/baseline", response_model=BaselineResponse, dependencies=_BUILDER)
 async def set_evaluation_baseline(store_id: str, run_id: str):
     """Mark an evaluation run as the regression baseline."""
     row = await evaluation_dal.get_evaluation_run(run_id)
@@ -417,7 +421,7 @@ async def set_evaluation_baseline(store_id: str, run_id: str):
     return BaselineResponse(status="ok")
 
 
-@router.delete("/{store_id}/evaluate/{run_id}", status_code=204)
+@router.delete("/{store_id}/evaluate/{run_id}", status_code=204, dependencies=_BUILDER)
 async def delete_evaluation_run(store_id: str, run_id: str):
     """Delete an evaluation run."""
     row = await evaluation_dal.get_evaluation_run(run_id)
@@ -450,6 +454,7 @@ async def list_ground_truth(
     "/{store_id}/ground-truth",
     response_model=GroundTruthQuestionResponse,
     status_code=201,
+    dependencies=_BUILDER,
 )
 async def add_ground_truth(store_id: str, request: CreateGroundTruthRequest):
     """Add a ground-truth question and expected answer."""
@@ -469,6 +474,7 @@ async def add_ground_truth(store_id: str, request: CreateGroundTruthRequest):
 @router.patch(
     "/{store_id}/ground-truth/{question_id}",
     response_model=GroundTruthQuestionResponse,
+    dependencies=_BUILDER,
 )
 async def update_ground_truth(
     store_id: str,
@@ -485,7 +491,7 @@ async def update_ground_truth(
     return _to_gt_response(row)
 
 
-@router.delete("/{store_id}/ground-truth/{question_id}", status_code=204)
+@router.delete("/{store_id}/ground-truth/{question_id}", status_code=204, dependencies=_BUILDER)
 async def delete_ground_truth(store_id: str, question_id: str):
     """Delete a ground-truth question."""
     deleted = await evaluation_dal.delete_question(question_id)
@@ -500,6 +506,7 @@ async def delete_ground_truth(store_id: str, question_id: str):
 @router.post(
     "/{store_id}/ground-truth/generate",
     response_model=SyntheticGenResponse,
+    dependencies=_BUILDER,
 )
 async def generate_synthetic_ground_truth(
     store_id: str,

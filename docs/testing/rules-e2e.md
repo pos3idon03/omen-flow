@@ -13,7 +13,7 @@ agent does outside is counted by a stand-in, so "nothing happens" means that no 
 | A Viewer starts only the workflows of their roles, and sees only these in the chat | `test_roles`: `a_viewer_starts_only_the_workflows_he_was_given`, `the_chat_offers_a_viewer_only_his_workflows` |
 | A Viewer builds nothing, over the API and on screen | `test_roles`: `a_viewer_builds_nothing`, `the_builder_app_shows_a_viewer_no_button_to_build` |
 | Only an Admin names reviewers; without a role there is nothing | `test_roles`: `only_an_admin_names_reviewers`, `without_a_role_there_is_nothing` |
-| **Not kept yet**: a Viewer changes nothing that counts for everybody | `test_roles`: `a_viewer_changes_nothing_that_counts_for_everybody` (expected to fail, see below) |
+| A Viewer changes nothing that counts for everybody | `test_roles`: `a_viewer_changes_nothing_that_counts_for_everybody` |
 
 ## Approvals
 
@@ -101,9 +101,6 @@ What belongs to another is "not found", so that nobody learns that it exists.
 
 ## Known faults that the tests allow for
 
-- **A Viewer can change what counts for everybody.** The routes for system settings, job positions, departments and the
-  prices of models ask for no role. The test is marked `xfail(strict=True)`: when the routes are closed it fails with
-  "XPASS", then remove the mark.
 - **The live states in the office** (`/api/office/status/stream`) are refused with 401, because the page cannot send its
   sign-in with an `EventSource`. `test_screens` allows this one error in the console.
 - **The list of users on the roles page** (`/admin/users-with-roles`) is answered with 501 when the sign-in is the local
