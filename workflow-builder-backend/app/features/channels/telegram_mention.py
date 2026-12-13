@@ -10,7 +10,8 @@ _SHORT = 3  # words
 
 
 def has_mention(tg_message: dict[str, Any]) -> bool:
-    return any(entity.get("type") == "mention" for entity in tg_message.get("entities") or [])
+    entities = tg_message.get("entities") or tg_message.get("caption_entities") or []
+    return any(entity.get("type") == "mention" for entity in entities)
 
 
 async def without_bot_name(channel: dict[str, Any], text: str) -> str | None:

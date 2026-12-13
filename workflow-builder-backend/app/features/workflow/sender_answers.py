@@ -6,6 +6,7 @@ short code from its id, so that a yes never approves another action than was mea
 
 import re
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.dal import pending_interrupt_dal, pending_route_selection_dal
@@ -16,6 +17,7 @@ from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
+KEEP = timedelta(days=7)  # how long a question can be answered
 _SHORTEST = 3
 # A code always has a digit, so that no word is taken for one.
 _CODED = re.compile(
@@ -30,6 +32,12 @@ class Waiting:
     row: dict[str, Any]  # as stored
     question: dict[str, Any] | None  # what its run asks. None for a workflow that was proposed
     code: str
+
+    @property
+    def is_too_old(self) -> bool:
+        """Only a question of a run. A proposal has a time limit of its own."""
+        asked = self.row.get("created_at") if self.question else None
+        return bool(asked) and datetime.now(UTC) - datetime.fromisoformat(asked) > KEEP
 
     def has_code(self, code: str) -> bool:
         return _hex(self.row["id"]).startswith(code.upper())

@@ -42,6 +42,9 @@ logger = get_logger(__name__)
 
 NO_WORKFLOW_MESSAGE = "I couldn't find a workflow for that. Try describing it another way."
 QUESTION_CLOSED_MESSAGE = "That question is no longer open. Mention me to start a new request."
+TOO_OLD_MESSAGE = (
+    f"That question is more than {sender_answers.KEEP.days} days old and is closed now. Please send your request again."
+)
 RESUME_FAILED_MESSAGE = "Something went wrong while continuing that request. Please ask again."
 NO_MODEL_MESSAGE = (
     "This bot isn't ready to run workflows yet. "
@@ -112,7 +115,7 @@ async def route_incoming_message(
         return {"status": "no_longer_open"}
 
     att = attachments or []
-    if att and needs_attachment_summary(att, None).needs_context:
+    if att and needs_attachment_summary(att, message).needs_context:
         gate = await start_attachment_summary_gate(
             channel, channel_id, channel_type, sender_key,
             message, event_payload, att,
@@ -237,10 +240,19 @@ async def _answer_what_waits(
     if not waiting:
         return None
 
+    chosen, answer, by_code = None, "", False
+    if not ask_again:
+        chosen, answer, by_code = sender_answers.choose(message, waiting, asked_before)
+    if (chosen is None or chosen.is_too_old) and any(one.is_too_old for one in waiting):
+        for one in waiting:
+            if one.is_too_old:
+                await pending_interrupt_dal.claim_interrupt(one.row["id"])
+        await channel_replier.send_channel_message(channel, channel_type, TOO_OLD_MESSAGE, event_payload)
+        waiting = [one for one in waiting if not one.is_too_old]
+        # This message may have been meant for the old one, so it answers none of the others.
+        return await show_all("expired", with_codes=True) if waiting else {"status": "expired"}
     if ask_again:
         return await show_all("asked_again", with_codes=len(waiting) > 1)
-
-    chosen, answer, by_code = sender_answers.choose(message, waiting, asked_before)
     if chosen is None:
         return await show_all("asked_which", with_codes=True)
 

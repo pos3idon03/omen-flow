@@ -6,7 +6,6 @@ Redis/arq job queue.
 
 from typing import Any
 
-from app.dal import trigger_channel_dal
 from app.features.channels import attachment_fetcher, channel_replier, pairing, rate_limit_notice, telegram_mention
 from app.features.channels.channel_secrets import get_secret
 from app.features.queue import queue_manager
@@ -30,7 +29,7 @@ async def _enqueue_routed_or_attachment_gate(
 ) -> dict[str, Any]:
     """If attachments lack a user description, ask on-channel; else enqueue routing job."""
     att = attachments or []
-    if att and needs_attachment_summary(att, None).needs_context:
+    if att and needs_attachment_summary(att, incoming_message).needs_context:
         sender_key = channel_replier.extract_sender_key(channel_type, event_payload)
         if sender_key:
             return await start_attachment_summary_gate(
@@ -70,7 +69,7 @@ async def _refuse_not_a_person(channel: dict[str, Any], event_payload: dict[str,
 
 
 async def handle_telegram_webhook(
-    webhook_secret: str, payload: dict[str, Any],
+    channel: dict[str, Any], payload: dict[str, Any],
 ) -> dict[str, Any]:
     """Process a Telegram Bot API update.
 
@@ -91,12 +90,7 @@ async def handle_telegram_webhook(
     if sender.get("is_bot") and not not_a_person:
         return {"status": "ignored", "detail": "bot message skipped"}
 
-    channel = await trigger_channel_dal.get_by_event_key("telegram", webhook_secret)
-    if not channel:
-        logger.warning("No active Telegram channel for this webhook secret")
-        return {"status": "ignored", "detail": "no matching channel"}
-
-    text = tg_message.get("text", "")
+    text = tg_message.get("text") or tg_message.get("caption") or ""  # a caption is the text of a photo or file
     if in_group and not text and not attachment_fetcher.has_telegram_file(tg_message):
         return {"status": "ignored", "detail": "nothing was written"}  # somebody joined, for example
 

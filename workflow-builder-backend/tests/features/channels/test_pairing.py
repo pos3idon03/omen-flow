@@ -9,7 +9,7 @@ import pytest
 from app.features.channels import channel_manager, channel_replier, pairing
 from app.features.workflow import routing_agent
 from app.utils.encryption import encrypt_value
-from tests.conftest import sign_slack
+from tests.conftest import sign_slack, telegram_headers
 from tests.features.channels.test_telegram import telegram_update
 
 ANN = "00000000-0000-0000-0000-00000000000a"
@@ -57,6 +57,7 @@ def say(client, bots):
             sender = {"id": int(user), "is_bot": False, "username": "x"}
             return await client.post(
                 "/webhooks/telegram/secret1", json=telegram_update(text, chat=chat, message_id=number, **{"from": sender}),
+                headers=telegram_headers("secret1"),
             )
         event = {"type": "app_mention" if group else "message", "channel": "C1" if group else "D1", "ts": f"{number}.1",
                  "user": user, "text": text, **({} if group else {"channel_type": "im"})}
@@ -192,11 +193,11 @@ async def test_wrong_codes_are_limited(client, bots, say, sent, kind):
 
 
 async def test_the_code_is_compared_in_constant_time(client, bots, say, monkeypatch):
-    compared = []
-    monkeypatch.setattr(pairing.hmac, "compare_digest", lambda a, b: compared.append((a, b)) or False)
+    compared, real = [], pairing.hmac.compare_digest
+    monkeypatch.setattr(pairing.hmac, "compare_digest", lambda a, b: compared.append((a, b)) or real(a, b))
     code = await new_code(client, "telegram")
     await say("telegram", f"/start {code}")
-    assert compared == [(code.encode(), code.encode())]
+    assert compared[-1] == (code.encode(), code.encode())  # after the header of the update
 
 
 # -- strangers ----------------------------------------------------------------
@@ -253,7 +254,10 @@ async def test_another_bot_does_not_know_the_owner_of_the_last_one(client, fake_
 async def test_shared_bots_answer_everybody(client, fake_db, fake_redis, telegram_channel, sent):
     for user in (1, 2):
         chat, sender = {"id": user, "type": "private"}, {"id": user, "is_bot": False}
-        await client.post("/webhooks/telegram/secret1", json=telegram_update("hello", chat=chat, **{"from": sender}))
+        await client.post(
+            "/webhooks/telegram/secret1", json=telegram_update("hello", chat=chat, **{"from": sender}),
+            headers=telegram_headers("secret1"),
+        )
     assert len(fake_redis.jobs) == 2 and sent == []
 
 

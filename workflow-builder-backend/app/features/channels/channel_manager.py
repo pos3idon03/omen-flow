@@ -16,7 +16,7 @@ import httpx
 from postgrest.exceptions import APIError
 
 from app.dal import trigger_channel_dal
-from app.features.channels import slack_client
+from app.features.channels import slack_client, telegram_header
 from app.features.channels.channel_secrets import (
     SECRET_FIELDS,
     SENDER_FIELD,
@@ -281,7 +281,8 @@ async def activate_channel(
     ``config`` may carry a new ``bot_token`` (and ``signing_secret``). It is
     stored only after the service has accepted it, so a bad token never
     replaces a working connection. Without a new secret, an already active
-    channel is returned as it is.
+    channel is returned as it is, except for an older registration with
+    Telegram, which is renewed (see ``telegram_header``).
     """
     channel = await trigger_channel_dal.get_channel(channel_id)
     if not channel:
@@ -289,7 +290,8 @@ async def activate_channel(
 
     channel_type = channel["channel_type"]
     incoming = config or {}
-    if channel.get("is_active") and not _has_new_secret(channel_type, incoming):
+    is_older = channel_type == "telegram" and channel.get("watch_resource") != telegram_header.REGISTERED
+    if channel.get("is_active") and not _has_new_secret(channel_type, incoming) and not is_older:
         return channel
 
     candidate, update_data = await _prepare_activation(channel, incoming)
@@ -458,10 +460,10 @@ class _TelegramUncertain(TriggerActivationError):
     """A Telegram call failed in a way that leaves its outcome unknown."""
 
 
-def _webhook_payload(webhook_secret: str) -> dict[str, str]:
+def _webhook_payload(event_key: str) -> dict[str, str]:
     return {
-        "url": f"{webhook_base_url()}/webhooks/telegram/{webhook_secret}",
-        "secret_token": webhook_secret,
+        "url": f"{webhook_base_url()}/webhooks/telegram/{event_key}",
+        "secret_token": telegram_header.header_secret(event_key),
     }
 
 
@@ -537,7 +539,7 @@ async def _register_telegram_webhook(
         raise
 
     logger.info("Telegram channel webhook registered: channel=%s", channel_id)
-    return webhook_secret, webhook_secret
+    return webhook_secret, telegram_header.REGISTERED
 
 
 async def _delete_telegram_webhook(channel: dict[str, Any]) -> None:

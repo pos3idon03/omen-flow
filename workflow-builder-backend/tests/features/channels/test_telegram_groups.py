@@ -17,6 +17,7 @@ from tests.features.approvals.conftest import rows, run, work  # noqa: F401
 from tests.features.channels.test_one_yes_for_one_action import waiting
 from tests.features.channels.test_slack_events import pending_row
 from tests.features.channels.test_the_sender_sees_the_action import APPROVED, REJECTED
+from tests.conftest import telegram_headers
 
 AS_YOURSELF = "Please write as yourself, not as a channel or anonymous admin."
 ALICE = {"id": 42, "is_bot": False, "first_name": "Alice", "username": "alice", "language_code": "en"}
@@ -81,7 +82,7 @@ def telegram(client, telegram_channel, fake_redis, monkeypatch):
 
     async def deliver(body: dict) -> str:
         before = len(fake_redis.jobs)
-        response = await client.post("/webhooks/telegram/secret1", json=body)
+        response = await client.post("/webhooks/telegram/secret1", json=body, headers=telegram_headers("secret1"))
         assert response.status_code == 200
         if len(fake_redis.jobs) == before:
             return response.json()["status"]
@@ -334,5 +335,5 @@ async def test_a_longer_answer_is_one_without_the_name_too(telegram, asks, run):
 
 async def test_the_webhook_never_waits_for_the_name(client, telegram, fake_redis):
     telegram.state["getMe"] = "slow"
-    response = await client.post("/webhooks/telegram/secret1", json=update(GROUP, ALICE, "yes @thebot"))
+    response = await client.post("/webhooks/telegram/secret1", json=update(GROUP, ALICE, "yes @thebot"), headers=telegram_headers("secret1"))
     assert response.json()["status"] == "accepted" and len(fake_redis.jobs) == 1 and telegram.calls == []

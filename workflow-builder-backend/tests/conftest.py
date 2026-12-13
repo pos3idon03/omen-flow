@@ -17,6 +17,7 @@ import pytest  # noqa: E402
 
 from app.utils.encryption import encrypt_value  # noqa: E402
 from app.dal.database import db_manager  # noqa: E402
+from app.features.channels.telegram_header import header_secret  # noqa: E402
 from app.features.queue.redis_pool import redis_manager  # noqa: E402
 from app.main import app  # noqa: E402
 from tests.fakes import FakeDB, FakeRedisHandle  # noqa: E402
@@ -68,6 +69,11 @@ def as_role(monkeypatch: pytest.MonkeyPatch):
     return use
 
 
+def telegram_headers(event_key: str) -> dict[str, str]:
+    """What Telegram sends with every update of the bot that was registered with this key."""
+    return {"X-Telegram-Bot-Api-Secret-Token": header_secret(event_key)}
+
+
 @pytest.fixture
 def telegram_channel(fake_db: FakeDB) -> dict:
     """An active shared Telegram channel (token ``123:abc``, stored encrypted) whose webhook secret is ``secret1``."""
@@ -78,6 +84,7 @@ def telegram_channel(fake_db: FakeDB) -> dict:
         "config": {"bot_token": encrypt_value("123:abc")},
         "is_active": True,
         "event_key": "secret1",
+        "watch_resource": "header",
         "user_id": None,
     }
     fake_db.seed("trigger_channels", row)

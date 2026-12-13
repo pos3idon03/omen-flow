@@ -16,6 +16,7 @@ from app.features.channels.channel_secrets import (
 )
 from app.utils.errors import WorkflowBuilderError
 from app.utils.encryption import decrypt_value, encrypt_value
+from tests.conftest import telegram_headers
 
 TOKEN = "123:SECRET"
 
@@ -386,7 +387,7 @@ async def test_event_key_is_not_returned(client, fake_db):
 
 async def test_webhook_path_secret_is_masked_in_logs(client, telegram_channel, fake_redis, caplog):
     with caplog.at_level(logging.DEBUG):
-        await client.post("/webhooks/telegram/secret1", json={"update_id": 1})
+        await client.post("/webhooks/telegram/secret1", json={"update_id": 1}, headers=telegram_headers("secret1"))
     assert "secret1" not in caplog.text
     assert "/webhooks/telegram/***" in caplog.text
 

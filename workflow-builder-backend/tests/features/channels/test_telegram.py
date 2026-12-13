@@ -11,6 +11,7 @@ from app.graph.nodes.agent_node.triggers import build_trigger_reply_instructions
 from app.utils.encryption import encrypt_value
 from app.models.enums import TriggerService
 from app.features.workflow import workflow_compiler
+from tests.conftest import telegram_headers
 
 
 def telegram_update(text: str = "", *, is_bot: bool = False, **extra: Any) -> dict:
@@ -83,7 +84,7 @@ def telegram_api(monkeypatch: pytest.MonkeyPatch) -> FakeTelegramAPI:
 # -- inbound ------------------------------------------------------------------
 
 async def test_telegram_message_is_queued(client, telegram_channel, fake_redis):
-    await client.post("/webhooks/telegram/secret1", json=telegram_update(text="hello"))
+    await client.post("/webhooks/telegram/secret1", json=telegram_update(text="hello"), headers=telegram_headers("secret1"))
     job = fake_redis.jobs[0]
     assert job.name == "run_routed_trigger"
     assert job.args[:3] == (telegram_channel["id"], "telegram", "hello")
@@ -97,14 +98,14 @@ async def test_unknown_telegram_secret_is_ignored(client, telegram_channel, fake
 
 async def test_bot_message_is_ignored(client, telegram_channel, fake_redis):
     await client.post(
-        "/webhooks/telegram/secret1", json=telegram_update(text="hi", is_bot=True),
+        "/webhooks/telegram/secret1", json=telegram_update(text="hi", is_bot=True), headers=telegram_headers("secret1"),
     )
     assert fake_redis.jobs == []
 
 
 async def test_callback_query_is_ignored(client, telegram_channel, fake_redis):
     update = {"update_id": 2, "callback_query": {"id": "cb", "data": "approve"}}
-    resp = await client.post("/webhooks/telegram/secret1", json=update)
+    resp = await client.post("/webhooks/telegram/secret1", json=update, headers=telegram_headers("secret1"))
     assert resp.status_code == 200
     assert resp.json()["status"] == "ignored"
     assert fake_redis.jobs == []
@@ -124,7 +125,7 @@ async def test_telegram_attachment_without_text_asks_for_a_description(
     monkeypatch.setattr(attachment_fetcher, "process_file", fake_process_file)
     update = telegram_update(photo=[{"file_id": "small"}, {"file_id": "big"}])
 
-    resp = await client.post("/webhooks/telegram/secret1", json=update)
+    resp = await client.post("/webhooks/telegram/secret1", json=update, headers=telegram_headers("secret1"))
 
     assert processed == [(b"jpeg-bytes", "photo.jpg", "image/jpeg")]
     assert telegram_api.gets[0][1] == {"file_id": "big"}

@@ -4,6 +4,8 @@ Uses Fernet (AES-128-CBC + HMAC-SHA256) with a random IV per encryption,
 so identical plaintext produces different ciphertext each time.
 """
 
+import hashlib
+import hmac
 import os
 
 from cryptography.fernet import Fernet
@@ -25,6 +27,12 @@ def _get_fernet() -> Fernet:
             )
         _fernet = Fernet(key.encode())
     return _fernet
+
+
+def keyed_hash(text: str) -> str:
+    """The same hex text for the same ``text``, which nobody can make without ENCRYPTION_KEY."""
+    _get_fernet()  # the key is there and valid
+    return hmac.new(os.environ["ENCRYPTION_KEY"].encode(), text.encode(), hashlib.sha256).hexdigest()
 
 
 def encrypt_value(plain_text: str) -> str:

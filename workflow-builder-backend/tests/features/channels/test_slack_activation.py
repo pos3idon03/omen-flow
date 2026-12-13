@@ -9,6 +9,7 @@ import pytest
 from app.features.channels import channel_manager
 from app.features.channels.channel_secrets import get_secret
 from app.utils.encryption import encrypt_value
+from tests.conftest import telegram_headers
 
 TG_BAD = "bad:token"
 
@@ -892,7 +893,7 @@ async def test_rotated_token_for_the_same_bot_keeps_the_key_and_the_webhook(clie
     telegram_api.calls.clear()
     assert (await connect(client, "telegram", bot_token="1:rotated")).status_code == 200
     assert personal(fake_db, "telegram")["event_key"] == key
-    assert telegram_api.calls[0][2]["secret_token"] == key
+    assert telegram_api.calls[0][2]["secret_token"] == telegram_headers(key)["X-Telegram-Bot-Api-Secret-Token"]
     assert _telegram_calls(telegram_api) == [("1:rotated", "setWebhook")]
 
 
@@ -1023,9 +1024,9 @@ async def test_another_bot_put_on_an_inactive_channel_cannot_inherit_the_old_key
     new_key = rows(fake_db)[0]["event_key"]
     assert new_key and new_key != old_key
 
-    refused = await client.post(f"/webhooks/telegram/{old_key}", json=_tg_update())
+    refused = await client.post(f"/webhooks/telegram/{old_key}", json=_tg_update(), headers=telegram_headers(old_key))
     assert refused.json()["status"] == "ignored" and fake_redis.jobs == []
-    accepted = await client.post(f"/webhooks/telegram/{new_key}", json=_tg_update())
+    accepted = await client.post(f"/webhooks/telegram/{new_key}", json=_tg_update(), headers=telegram_headers(new_key))
     assert accepted.json()["status"] != "ignored" and len(fake_redis.jobs) == 1
 
 
@@ -1075,7 +1076,7 @@ async def test_activating_an_inactive_row_with_another_bots_token_gets_a_new_key
     assert (await connect(client, "telegram", bot_token="2:new")).status_code == 200
     new_key = personal(fake_db, "telegram")["event_key"]
     assert new_key != old_key
-    assert (await client.post(f"/webhooks/telegram/{old_key}", json=_tg_update())).json()["status"] == "ignored"
+    assert (await client.post(f"/webhooks/telegram/{old_key}", json=_tg_update(), headers=telegram_headers(old_key))).json()["status"] == "ignored"
     assert fake_redis.jobs == []
 
 
