@@ -14,11 +14,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
-from langchain_core.messages import AIMessage
 
-from app.features.evaluation.judge_model import answer_text, ask_judge, usage_of
-from app.features.llm_vendor import pricing_manager
-from app.features.observability import activity_manager
+from app.features.evaluation.judge_model import answer_text, ask_judge, log_judge_usage
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -303,43 +300,6 @@ def _parse_judge_json(raw: str) -> dict[str, Any]:
     raise json.JSONDecodeError("Could not extract valid JSON from judge response", raw, 0)
 
 
-async def _log_judge_usage(
-    answer: AIMessage,
-    *,
-    thread_id: str,
-    workflow_id: str,
-    workflow_name: str,
-) -> None:
-    """Log the token counts of an answer to observability."""
-    usage = usage_of(answer)
-    model = usage["model"]
-
-    pricing = await pricing_manager.calculate_usage_cost(
-        model_name=model,
-        runtime_model_name=model,
-        prompt_tokens=usage["prompt_tokens"],
-        completion_tokens=usage["completion_tokens"],
-    )
-
-    await activity_manager.log_event(
-        workflow_id=workflow_id or None,
-        workflow_name=workflow_name,
-        thread_id=thread_id,
-        source="evaluation",
-        event_type="llm_response",
-        actor_name="llm_judge",
-        node_name="llm_judge",
-        node_type="evaluation",
-        model_name=str(pricing.get("model_name") or model),
-        prompt_tokens=usage["prompt_tokens"],
-        completion_tokens=usage["completion_tokens"],
-        total_tokens=usage["total_tokens"],
-        prompt_tokens_cost=float(pricing.get("prompt_tokens_cost") or 0.0),
-        completion_tokens_cost=float(pricing.get("completion_tokens_cost") or 0.0),
-        total_cost=float(pricing.get("total_cost") or 0.0),
-    )
-
-
 async def evaluate_trace(
     trace_id: str | None,
     thread_id: str,
@@ -375,17 +335,15 @@ async def evaluate_trace(
     )
 
     try:
-        answer = await ask_judge(JUDGE_SYSTEM_PROMPT, user_prompt, max_tokens=2048, caller="llm_judge")
+        answer, model = await ask_judge(JUDGE_SYSTEM_PROMPT, user_prompt, max_tokens=2048, caller="llm_judge")
     except Exception as exc:
         logger.error("No judge for thread %s (%s); it was not evaluated", thread_id, type(exc).__name__)
         return EvaluationResult(overall_score=None, status="failed")
 
-    try:
-        await _log_judge_usage(
-            answer, thread_id=thread_id, workflow_id=workflow_id, workflow_name=workflow_name,
-        )
-    except Exception as exc:
-        logger.warning("Failed to log evaluation usage for thread %s: %s", thread_id, type(exc).__name__)
+    await log_judge_usage(
+        answer, model, thread_id=thread_id, workflow_id=workflow_id, workflow_name=workflow_name,
+        actor_name="llm_judge", node_name="llm_judge", node_type="evaluation",
+    )
 
     try:
         result = _parse_judge_json(answer_text(answer))

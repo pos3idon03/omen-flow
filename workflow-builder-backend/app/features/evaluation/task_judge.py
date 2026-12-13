@@ -18,11 +18,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from langchain_core.messages import AIMessage
-
-from app.features.evaluation.judge_model import NOT_CHECKED, answer_text, ask_judge, usage_of
-from app.features.llm_vendor import pricing_manager
-from app.features.observability import activity_manager
+from app.features.evaluation.judge_model import NOT_CHECKED, answer_text, ask_judge, log_judge_usage
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -175,43 +171,6 @@ def _build_user_prompt(
     return "\n\n".join(parts)
 
 
-async def _log_task_judge_usage(
-    answer: AIMessage,
-    *,
-    thread_id: str,
-    workflow_id: str,
-    workflow_name: str,
-    node_name: str,
-) -> None:
-    usage = usage_of(answer)
-    model = usage["model"]
-
-    cost = await pricing_manager.calculate_usage_cost(
-        model_name=model,
-        runtime_model_name=model,
-        prompt_tokens=usage["prompt_tokens"],
-        completion_tokens=usage["completion_tokens"],
-    )
-
-    await activity_manager.log_event(
-        workflow_id=workflow_id or None,
-        workflow_name=workflow_name,
-        thread_id=thread_id,
-        source="evaluation",
-        event_type="llm_response",
-        actor_name="task_judge",
-        node_name=node_name,
-        node_type="task_validation",
-        model_name=str(cost.get("model_name") or model),
-        prompt_tokens=usage["prompt_tokens"],
-        completion_tokens=usage["completion_tokens"],
-        total_tokens=usage["total_tokens"],
-        prompt_tokens_cost=float(cost.get("prompt_tokens_cost") or 0.0),
-        completion_tokens_cost=float(cost.get("completion_tokens_cost") or 0.0),
-        total_cost=float(cost.get("total_cost") or 0.0),
-    )
-
-
 async def validate_agent_task(
     *,
     task_instruction: str,
@@ -241,20 +200,17 @@ async def validate_agent_task(
     )
 
     try:
-        answer = await ask_judge(
+        answer, model = await ask_judge(
             TASK_JUDGE_SYSTEM_PROMPT, user_prompt, max_tokens=512, caller=f"task_judge[{node_name}]",
         )
     except Exception as exc:
         logger.warning("No task judge for agent '%s' (%s); its output was not checked", node_name, type(exc).__name__)
         return _not_checked("the judge could not be reached.")
 
-    try:
-        await _log_task_judge_usage(
-            answer, thread_id=thread_id, workflow_id=workflow_id,
-            workflow_name=workflow_name, node_name=node_name,
-        )
-    except Exception as exc:
-        logger.warning("Failed to log task judge usage: %s", type(exc).__name__)
+    await log_judge_usage(
+        answer, model, thread_id=thread_id, workflow_id=workflow_id, workflow_name=workflow_name,
+        actor_name="task_judge", node_name=node_name, node_type="task_validation",
+    )
 
     try:
         data = _parse_judge_response(answer_text(answer))
