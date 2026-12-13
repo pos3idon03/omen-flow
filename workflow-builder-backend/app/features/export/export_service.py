@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-import base64
+import json
 import os
 import re
 import sys
@@ -11,12 +11,11 @@ import tempfile
 import uuid
 from typing import Literal
 
-import httpx
-
 from app.dal import storage_dal
-from app.utils.image_upload import MARKDOWN_IMAGE_RE
+from app.features.auth.context import AuthContext
+from app.features.export import safe_document
+from app.features.shared_files import whose
 from app.utils.logger import get_logger
-from app.utils.url_validator import is_service_url_allowed
 
 logger = get_logger(__name__)
 
@@ -30,20 +29,17 @@ _MIME_TYPES: dict[str, str] = {
 }
 
 _STORAGE_FOLDERS: dict[str, str] = {
-    "docx": "exports/document",
-    "html": "exports/html",
-    "pdf": "exports/pdf",
-    "pptx": "exports/powerpoint",
+    "docx": "document",
+    "html": "html",
+    "pdf": "pdf",
+    "pptx": "powerpoint",
 }
 
 _SAFE_FILENAME_RE = re.compile(r"^[\w._-]+$", re.UNICODE)
 
 _PANDOC_TIMEOUT = int(os.environ.get("PANDOC_TIMEOUT", "60"))
 
-_IMAGE_TYPES = frozenset({"image/png", "image/jpeg", "image/gif", "image/webp"})
-_IMAGE_TIMEOUT = 15.0
 _MAX_IMAGES = 30
-_MAX_IMAGE_SIZE = 10 * 1024 * 1024
 
 
 def _sanitize_filename(name: str | None, fmt: ExportFormat) -> str:
@@ -78,48 +74,42 @@ async def _run(*command: str) -> None:
         raise RuntimeError("The document could not be made.")
 
 
-async def _download_image(client: httpx.AsyncClient, url: str) -> str | None:
-    """The image as a data URI. None when it may not be fetched or is none."""
-    if not is_service_url_allowed(url):
+async def _own_image(url: str, ctx: AuthContext) -> str | None:
+    """A file of the app's storage as a data URI, if this person may read it. The address only says which file it is."""
+    path = storage_dal.extract_storage_path_from_signed_url(url)
+    if not path:
         return None
     try:
-        async with client.stream("GET", url) as response:
-            kind = response.headers.get("content-type", "").split(";")[0].strip().lower()
-            if response.status_code != 200 or kind not in _IMAGE_TYPES:
-                return None
-            data = b""
-            async for chunk in response.aiter_bytes():
-                data += chunk
-                if len(data) > _MAX_IMAGE_SIZE:
-                    return None
-    except httpx.HTTPError:
+        await whose.require(path, ctx)
+        data = await storage_dal.download_file(path)
+    except Exception as exc:
+        logger.info("An image was left out of a document: %s", type(exc).__name__)
         return None
-    return f"data:{kind};base64,{base64.b64encode(data).decode()}"
+    return safe_document.data_uri(data)
 
 
-async def _embed_images(markdown: str) -> str:
-    """Put the images of the text into it. One that cannot be had becomes a link: no presentation is made without its images."""
-    urls = list(dict.fromkeys(match.group(1) for match in MARKDOWN_IMAGE_RE.finditer(markdown)))[:_MAX_IMAGES]
-    async with httpx.AsyncClient(timeout=_IMAGE_TIMEOUT, follow_redirects=False) as client:
-        found = dict(zip(urls, await asyncio.gather(*(_download_image(client, url) for url in urls))))
-
-    def embed(match: re.Match[str]) -> str:
-        data = found.get(match.group(1))
-        return match.group(0).replace(f"({match.group(1)})", f"({data})") if data else match.group(0)[1:]
-
-    return MARKDOWN_IMAGE_RE.sub(embed, markdown)
+async def _images_for(urls: list[str], ctx: AuthContext) -> dict[str, str]:
+    """The images that go into a document for this person: address -> data URI. No other server is asked for one."""
+    found = {url: safe_document.inline_image(url) for url in urls if url.startswith("data:")}
+    stored = [url for url in urls if url not in found][:_MAX_IMAGES]
+    found |= zip(stored, await asyncio.gather(*(_own_image(url, ctx) for url in stored)), strict=True)
+    return {url: image for url, image in found.items() if image}
 
 
 async def convert_markdown(
     markdown: str,
     fmt: ExportFormat,
     reference_doc: str | None = None,
+    *,
+    ctx: AuthContext,
 ) -> bytes:
-    """Convert markdown content to the target format, returning raw bytes."""
+    """Convert markdown content to the target format for this person, returning raw bytes.
+
+    Whoever wrote the text, a person or a model: the document opens no file of this
+    server and no address, neither here nor at the one who reads it.
+    """
     if not markdown.strip():
         raise ValueError("Markdown content cannot be empty")
-    if fmt != "html":  # a browser fetches the images of a page itself
-        markdown = await _embed_images(markdown)
 
     with tempfile.TemporaryDirectory() as tmp:
         input_path = os.path.join(tmp, "input.md")
@@ -128,10 +118,18 @@ async def convert_markdown(
         with open(input_path, "w", encoding="utf-8") as f:
             f.write(markdown)
 
-        # Whoever wrote the text, a person or a model: it opens no file of this server and no address.
+        # What Pandoc understood of the text is cleaned, not the text: there are too many ways to write an image.
+        tree_path = os.path.join(tmp, "tree.json")
+        await _run("pandoc", "--sandbox", input_path, "-f", "markdown", "-t", "json", "-o", tree_path)
+        with open(tree_path, encoding="utf-8") as f:
+            tree = json.load(f)
+        images = await _images_for(safe_document.image_addresses(tree), ctx)
+        with open(tree_path, "w", encoding="utf-8") as f:
+            json.dump(safe_document.clean(tree, images), f)
+
         # A PDF takes two steps, because Pandoc leaves its sandbox to make one.
         page_path = os.path.join(tmp, "page.html")
-        pandoc = ["pandoc", "--sandbox", input_path, "-o", page_path if fmt == "pdf" else output_path]
+        pandoc = ["pandoc", "--sandbox", "-f", "json", tree_path, "-o", page_path if fmt == "pdf" else output_path]
         if fmt in ("html", "pdf"):
             pandoc.append("--standalone")
         elif fmt == "docx" and reference_doc:
@@ -163,12 +161,14 @@ async def export_and_upload(
     fmt: ExportFormat,
     filename: str | None = None,
     reference_doc: str | None = None,
+    *,
+    ctx: AuthContext,
 ) -> dict[str, str]:
-    """Convert markdown and upload result to storage, returning signed URL + filename."""
+    """Convert markdown and upload the result for this person, returning signed URL + filename."""
+    folder = f"{whose.folder_of_person(ctx.user_id)}/exports/{_STORAGE_FOLDERS[fmt]}"
     safe_name = _sanitize_filename(filename, fmt)
-    file_bytes = await convert_markdown(markdown, fmt, reference_doc)
+    file_bytes = await convert_markdown(markdown, fmt, reference_doc, ctx=ctx)
     content_type = _MIME_TYPES[fmt]
-    folder = _STORAGE_FOLDERS[fmt]
 
     result = await storage_dal.upload_file(
         file_bytes, safe_name, content_type, folder=folder,
