@@ -50,5 +50,7 @@ prometheus-fastapi-instrumentator>=7.0.0
 agent-governance-toolkit[full]>=3.1.0,<4.0
 gitpython>=3.1.0
 weasyprint>=70.0
+# The program pandoc. Not Debian's: that one reads its Word and PowerPoint templates from files, which --sandbox forbids.
+pypandoc-binary==1.17
 pytest>=7.0.0
 pytest-asyncio>=0.23.0

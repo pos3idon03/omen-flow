@@ -1,8 +1,10 @@
 """Documents that a person attaches, and documents that an agent makes."""
 
 import io
+import zipfile
 
 import docx
+import httpx
 import openpyxl
 import pymupdf
 import pytest
@@ -11,7 +13,7 @@ from playwright.sync_api import Page, expect
 from app import Api, tag
 from outside import call, model_says, records, text, transfers
 from people import someone
-from stack import CHAT, python_in, wait_until
+from stack import CHAT, FAKES, python_in, wait_until
 
 SLOW = 60_000
 
@@ -119,3 +121,31 @@ def test_an_agent_makes_office_files_and_reads_them_again(workshop, as_user):
     assert len(results) == 8, results
     for result, expected in zip(results[4:], (*said.values(), said["docx"]), strict=True):
         assert expected in result
+
+
+def shown_in(file: bytes, kind: str) -> str:
+    """The text of an exported document, opened as a program of its kind opens it."""
+    if kind == "docx":
+        return "\n".join(paragraph.text for paragraph in docx.Document(io.BytesIO(file)).paragraphs)
+    if kind == "pdf":
+        return "\n".join(page.get_text() for page in pymupdf.open(stream=file, filetype="pdf"))
+    if kind == "pptx":
+        with zipfile.ZipFile(io.BytesIO(file)) as slides:
+            return "\n".join(slides.read(name).decode() for name in slides.namelist() if name.startswith("ppt/slides/slide"))
+    return file.decode()
+
+
+def test_an_answer_is_exported_in_each_format(workshop, as_user):
+    """With the programs of the image, which the tests of the backend do not have."""
+    note = tag()
+    model_says(note, text(f"# Report\n\nAll about **{note}**."))
+    run = as_user.start(workshop.workflow(), f"Write {note}")
+    run.finished()
+
+    for kind in ("docx", "pptx", "pdf", "html"):
+        made = as_user.post("/export/message", {"markdown": run.answer(), "format": kind, "filename": note})
+        assert made["filename"] == f"{note}.{kind}"
+        path = made["signed_url"].partition("/storage/v1/")[2]  # its host answers only inside the app
+        file = httpx.get(f"{FAKES}/storage/{path}").raise_for_status().content
+        said = shown_in(file, kind)
+        assert "Report" in said and note in said, f"The {kind} file does not hold the answer"

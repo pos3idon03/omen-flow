@@ -12,10 +12,8 @@ import re
 import zipfile
 import zlib
 from html.parser import HTMLParser
-from pathlib import Path
 
 import httpx
-import pypandoc
 import pytest
 
 from app.dal import storage_dal
@@ -30,7 +28,7 @@ SECRET = b"ENCRYPTION_KEY=of-the-server"
 
 @pytest.fixture(autouse=True)
 def stored(monkeypatch) -> list[tuple[str, bytes]]:
-    """What was put into the storage. ``pandoc`` is found as in the image of the backend."""
+    """What was put into the storage."""
     files: list[tuple[str, bytes]] = []
 
     async def upload(file_bytes, filename, content_type, folder=""):
@@ -38,7 +36,6 @@ def stored(monkeypatch) -> list[tuple[str, bytes]]:
         return {"signed_url": f"https://storage.example/{folder}/x", "path": "x"}
 
     monkeypatch.setattr(storage_dal, "upload_file", upload)
-    monkeypatch.setenv("PATH", str(Path(pypandoc.get_pandoc_path()).parent), prepend=":")
     return files
 
 
@@ -294,7 +291,7 @@ async def test_a_program_that_never_ends_is_ended(export, monkeypatch, tmp_path)
     program = tmp_path / "pandoc"
     program.write_text("#!/bin/sh\nexec sleep 30\n")
     program.chmod(0o755)
-    monkeypatch.setenv("PATH", str(tmp_path), prepend=":")
+    monkeypatch.setattr(export_service, "_PANDOC", str(program))
     monkeypatch.setattr(export_service, "_PANDOC_TIMEOUT", 0.05)
     running = []
     start = asyncio.create_subprocess_exec
@@ -312,6 +309,16 @@ async def test_what_the_program_says_stays_here(export, monkeypatch, tmp_path, c
     program = tmp_path / "pandoc"
     program.write_text("#!/bin/sh\necho 'cannot read /app/data/secret' >&2\nexit 3\n")
     program.chmod(0o755)
-    monkeypatch.setenv("PATH", str(tmp_path), prepend=":")
+    monkeypatch.setattr(export_service, "_PANDOC", str(program))
     response = await export("text", "docx")
     assert response.status_code == 502 and "/app" not in response.text + caplog.text
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+async def test_the_program_is_the_one_of_the_requirements(export, stored, monkeypatch, tmp_path, fmt):
+    """Whatever the system has: Debian's cannot make Word and PowerPoint files without reading files of its own."""
+    program = tmp_path / "pandoc"
+    program.write_text("#!/bin/sh\nexit 97\n")
+    program.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert (await export("text", fmt)).status_code == 200 and len(stored) == 1

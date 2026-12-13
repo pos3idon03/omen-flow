@@ -9,7 +9,10 @@ import re
 import sys
 import tempfile
 import uuid
+from pathlib import Path
 from typing import Literal
+
+import pypandoc
 
 from app.dal import storage_dal
 from app.features.auth.context import AuthContext
@@ -36,6 +39,9 @@ _STORAGE_FOLDERS: dict[str, str] = {
 }
 
 _SAFE_FILENAME_RE = re.compile(r"^[\w._-]+$", re.UNICODE)
+
+# The one of the package, also where the system has another: see requirements.txt.
+_PANDOC = str(Path(pypandoc.__file__).with_name("files") / "pandoc")
 
 _PANDOC_TIMEOUT = int(os.environ.get("PANDOC_TIMEOUT", "60"))
 
@@ -120,7 +126,7 @@ async def convert_markdown(
 
         # What Pandoc understood of the text is cleaned, not the text: there are too many ways to write an image.
         tree_path = os.path.join(tmp, "tree.json")
-        await _run("pandoc", "--sandbox", input_path, "-f", "markdown", "-t", "json", "-o", tree_path)
+        await _run(_PANDOC, "--sandbox", input_path, "-f", "markdown", "-t", "json", "-o", tree_path)
         with open(tree_path, encoding="utf-8") as f:
             tree = json.load(f)
         images = await _images_for(safe_document.image_addresses(tree), ctx)
@@ -129,7 +135,7 @@ async def convert_markdown(
 
         # A PDF takes two steps, because Pandoc leaves its sandbox to make one.
         page_path = os.path.join(tmp, "page.html")
-        pandoc = ["pandoc", "--sandbox", "-f", "json", tree_path, "-o", page_path if fmt == "pdf" else output_path]
+        pandoc = [_PANDOC, "--sandbox", "-f", "json", tree_path, "-o", page_path if fmt == "pdf" else output_path]
         if fmt in ("html", "pdf"):
             pandoc.append("--standalone")
         elif fmt == "docx" and reference_doc:
@@ -177,5 +183,5 @@ async def export_and_upload(
     if not signed_url:
         raise RuntimeError("Storage returned no signed URL after upload")
 
-    logger.info("Exported '%s' (%s, %d bytes) and uploaded to storage", safe_name, fmt, len(file_bytes))
+    logger.info("Exported a text as %s (%d bytes) and uploaded it to the storage", fmt, len(file_bytes))
     return {"signed_url": signed_url, "filename": safe_name}

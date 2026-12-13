@@ -1,4 +1,3 @@
 # What only the tests need. The server never installs it.
 -r requirements.txt
 hypothesis==6.173.2
-pypandoc-binary==1.17  # the program pandoc, which the image gets from Debian
