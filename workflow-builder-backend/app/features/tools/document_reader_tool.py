@@ -6,16 +6,13 @@ microservice to fetch pages on demand so the agent can read large documents
 incrementally.
 """
 
-import os
-
 import httpx
 from langchain_core.tools import tool
 
+from app.utils.config import get_documents_reader_url
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
-
-DOCUMENTS_READER_URL = os.getenv("DOCUMENTS_READER_URL", "http://documents-reader:8030").rstrip("/")
 
 _TIMEOUT = 60
 
@@ -35,7 +32,7 @@ def create_read_document_pages_tool():
         Returns:
             Extracted text for each requested page, plus pagination info.
         """
-        url = f"{DOCUMENTS_READER_URL}/pdf/{document_id}/pages"
+        url = f"{get_documents_reader_url()}/pdf/{document_id}/pages"
         try:
             async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
                 resp = await client.get(url, params={"start": start_page, "count": count})
@@ -79,7 +76,7 @@ def create_get_document_info_tool():
         Returns:
             Document filename and total page count.
         """
-        url = f"{DOCUMENTS_READER_URL}/pdf/{document_id}/metadata"
+        url = f"{get_documents_reader_url()}/pdf/{document_id}/metadata"
         try:
             async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
                 resp = await client.get(url)
@@ -104,7 +101,7 @@ def create_get_document_info_tool():
 
 async def delete_document(document_id: str) -> bool:
     """Delete a document from the documents-reader store. Called on cleanup."""
-    url = f"{DOCUMENTS_READER_URL}/pdf/{document_id}"
+    url = f"{get_documents_reader_url()}/pdf/{document_id}"
     try:
         async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
             resp = await client.delete(url)

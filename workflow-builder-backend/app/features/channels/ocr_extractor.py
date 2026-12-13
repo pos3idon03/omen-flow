@@ -8,13 +8,13 @@ documents-reader call fails or is unavailable.
 import base64
 import os
 
+from app.utils.config import get_documents_reader_url
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
 OCR_ENABLED = os.getenv("OCR_ENABLED", "true").lower() in ("true", "1", "yes")
 OCR_FALLBACK_MODEL = os.getenv("OCR_FALLBACK_MODEL", "")
-DOCUMENTS_READER_URL = os.getenv("DOCUMENTS_READER_URL", "").rstrip("/")
 MAX_OCR_CHARS = 50_000
 
 _EXT_TO_MIME = {
@@ -44,7 +44,8 @@ async def extract_text_from_image(file_bytes: bytes, filename: str) -> str | Non
 
 async def _ocr_via_documents_reader(file_bytes: bytes, filename: str) -> str | None:
     """POST the image to documents-reader /ocr/image and return extracted text."""
-    if not DOCUMENTS_READER_URL:
+    reader_url = get_documents_reader_url()
+    if not reader_url:
         logger.warning("DOCUMENTS_READER_URL not set; skipping remote OCR for %s", filename)
         return None
 
@@ -52,7 +53,7 @@ async def _ocr_via_documents_reader(file_bytes: bytes, filename: str) -> str | N
 
     ext = os.path.splitext(filename)[1].lstrip(".").lower()
     content_type = _EXT_TO_MIME.get(ext, "image/png")
-    url = f"{DOCUMENTS_READER_URL}/ocr/image"
+    url = f"{reader_url}/ocr/image"
 
     try:
         async with httpx.AsyncClient(timeout=300) as client:

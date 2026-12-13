@@ -41,6 +41,7 @@ x-backend-env: &backend-env
   MCP_INTERNAL_API_KEY: ${MCP_INTERNAL_API_KEY:-}
   SANDBOX_API_KEY: ${SANDBOX_API_KEY:-omen-dev-sandbox-key}
   REDIS_PASSWORD: ${REDIS_PASSWORD:-omen-dev-redis-password}
+  DOCUMENTS_READER_URL: ${DOCUMENTS_READER_URL:-http://documents-reader:8030}
 
 services:
   # ===========================================================================
@@ -88,7 +89,6 @@ services:
     environment:
       <<: *backend-env
       ENFORCE_AUTH: ${ENFORCE_AUTH:-true}
-      DOCUMENTS_READER_URL: ${DOCUMENTS_READER_URL:-http://documents-reader:8030}
     volumes:
       - shared-files:/app/data/shared
       - ./workflow-builder-backend/app:/app/app

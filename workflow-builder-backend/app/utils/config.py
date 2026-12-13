@@ -148,6 +148,14 @@ def get_shared_files_dir() -> str:
     return get_env("SHARED_FILES_DIR", "/app/data/shared")
 
 
+def get_documents_reader_url() -> str:
+    """Address of the documents-reader, which keeps PDF and Word files and reads images.
+
+    The compose service by default. ``DOCUMENTS_READER_URL=""`` turns it off.
+    """
+    return get_env("DOCUMENTS_READER_URL", "http://documents-reader:8030").rstrip("/")
+
+
 def get_markitdown_shared_dir() -> str:
     """Path where the MarkItDown MCP container mounts the shared-files volume.
 

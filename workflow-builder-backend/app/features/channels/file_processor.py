@@ -12,13 +12,11 @@ import os
 
 from app.dal import storage_dal
 from app.dtos.attachment_dto import AttachmentPayload
-from app.utils.config import get_shared_files_dir
+from app.utils.config import get_documents_reader_url, get_shared_files_dir
 from app.utils.logger import get_logger
 from app.utils.safe_filename import sanitize_filename, sanitize_for_mcp
 
 logger = get_logger(__name__)
-
-DOCUMENTS_READER_URL = os.getenv("DOCUMENTS_READER_URL", "").rstrip("/")
 
 SHARED_VOLUME_DIR = get_shared_files_dir()
 MAX_FILE_SIZE = 25 * 1024 * 1024  # 25 MB
@@ -302,13 +300,14 @@ async def _process_pdf(
         )
         return None, None, safe_name
 
-    if not DOCUMENTS_READER_URL:
+    reader_url = get_documents_reader_url()
+    if not reader_url:
         logger.warning("DOCUMENTS_READER_URL not set; PDF will have no document_id")
         return None, None, None
 
     import httpx
 
-    url = f"{DOCUMENTS_READER_URL}/pdf/upload"
+    url = f"{reader_url}/pdf/upload"
 
     try:
         async with httpx.AsyncClient(timeout=300) as client:
@@ -353,7 +352,8 @@ async def _process_document(
         )
         return None, None, safe_name
 
-    if not DOCUMENTS_READER_URL:
+    reader_url = get_documents_reader_url()
+    if not reader_url:
         logger.warning("DOCUMENTS_READER_URL not set; DOCX will have no document_id")
         return None, None, None
 
@@ -364,7 +364,7 @@ async def _process_document(
         if filename.lower().endswith(".docx")
         else "application/msword"
     )
-    url = f"{DOCUMENTS_READER_URL}/pdf/upload"
+    url = f"{reader_url}/pdf/upload"
 
     try:
         async with httpx.AsyncClient(timeout=300) as client:

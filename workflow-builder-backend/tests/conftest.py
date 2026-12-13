@@ -145,6 +145,54 @@ def slack_api(monkeypatch: pytest.MonkeyPatch) -> FakeSlackAPI:
     return api
 
 
+class FakeReader:
+    """The documents-reader. ``documents`` holds the text of the only page of each, by id."""
+
+    ADDRESS = "http://reader.example:1234"
+
+    def __init__(self) -> None:
+        self.documents: dict[str, str] = {}
+        self.deleted: list[str] = []
+        self.asked: list[str] = []  # "METHOD /path" of every request, in order
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        assert str(request.url).startswith(f"{self.ADDRESS}/"), request.url
+        self.asked.append(f"{request.method} {request.url.path}")
+        if request.url.path == "/ocr/image":
+            return httpx.Response(200, json={"extracted_text": "read"})
+        if request.url.path == "/pdf/upload":
+            self.documents["doc-new"] = "read"
+            return httpx.Response(200, json={"document_id": "doc-new", "total_pages": 1})
+        document_id = request.url.path.split("/")[2]
+        if document_id not in self.documents:
+            return httpx.Response(404)
+        text = self.documents[document_id]
+        if request.method == "DELETE":
+            del self.documents[document_id]
+            self.deleted.append(document_id)
+            return httpx.Response(204)
+        if request.url.path.endswith("/download"):
+            return httpx.Response(200, content=text.encode())
+        return httpx.Response(200, json={
+            "document_id": document_id, "filename": "a.pdf", "total_pages": 1, "has_more": False,
+            "pages": [{"page": 1, "text": text}],
+        })
+
+
+@pytest.fixture
+def reader(monkeypatch: pytest.MonkeyPatch) -> FakeReader:
+    """Answers every HTTP request that the app makes without a transport of its own."""
+    fake = FakeReader()
+
+    class Client(httpx.AsyncClient):
+        def __init__(self, **kwargs) -> None:
+            super().__init__(**{"transport": httpx.MockTransport(fake.handle), **kwargs})
+
+    monkeypatch.setattr(httpx, "AsyncClient", Client)
+    monkeypatch.setenv("DOCUMENTS_READER_URL", f"{fake.ADDRESS}/")
+    return fake
+
+
 SLACK_SIGNING_SECRET = "slack-signing-secret"
 SLACK_RESPONSE_URL = "https://hooks.slack.com/actions/T1/123/responsekey9"
 

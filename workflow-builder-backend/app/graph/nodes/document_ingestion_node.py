@@ -24,6 +24,7 @@ from app.features.rag.embedding_manager import embed_and_store_chunks
 from app.features.rag.model_resolver import resolve_rag_embedding_model
 from app.features.workflow.agent_text import note
 from app.graph.state import WorkflowState
+from app.utils.config import get_documents_reader_url
 from app.utils.logger import get_logger
 from app.utils.safe_filename import sanitize_for_mcp
 
@@ -354,9 +355,8 @@ async def _get_attachment_bytes(att: dict[str, Any]) -> bytes | None:
     if doc_id:
         try:
             import httpx
-            url = os.getenv("DOCUMENTS_READER_URL", "http://documents-reader:8030").rstrip("/")
             async with httpx.AsyncClient(timeout=60) as client:
-                resp = await client.get(f"{url}/pdf/{doc_id}/download")
+                resp = await client.get(f"{get_documents_reader_url()}/pdf/{doc_id}/download")
                 resp.raise_for_status()
                 return resp.content
         except Exception as exc:
