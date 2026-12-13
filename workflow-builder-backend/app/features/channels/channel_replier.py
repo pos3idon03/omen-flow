@@ -17,12 +17,21 @@ logger = get_logger(__name__)
 TELEGRAM_BOT_API = "https://api.telegram.org"
 _HTTP_TIMEOUT = 30.0
 _TELEGRAM_PART = 4000
+TELEGRAM_GROUPS = ("group", "supergroup")
 
 
 def extract_sender_key(channel_type: str, event_payload: dict[str, Any]) -> str:
-    """Derive a stable sender identifier from the trigger event payload."""
+    """Who may answer what this message starts. Empty when nobody can tell: then nothing may run.
+
+    In a Telegram group it is one person in that group, never by their name, which can be changed.
+    """
     if channel_type == "telegram":
-        return str(event_payload.get("chat_id", ""))
+        chat_id, chat_type = event_payload.get("chat_id"), event_payload.get("chat_type")
+        if chat_id and chat_type == "private":
+            return str(chat_id)
+        if chat_id and event_payload.get("from_id") and chat_type in TELEGRAM_GROUPS:
+            return f"{chat_id}:{event_payload['from_id']}"
+        return ""
     if channel_type == "slack":
         parts = [event_payload.get(k) for k in ("slack_channel", "thread_ts", "slack_user_id")]
         if all(isinstance(p, str) and p for p in parts):
@@ -47,7 +56,7 @@ async def send_channel_message(
     """
     try:
         if channel_type == "telegram":
-            return await _send_telegram(channel, recipient_key, text, event_payload)
+            return await _send_telegram(channel, text, event_payload)
         if channel_type == "slack":
             return await _send_slack(channel, text, event_payload, blocks)
         logger.warning("Unsupported channel type for replier: %s", channel_type)
@@ -115,10 +124,14 @@ async def _send_slack(
 
 async def _send_telegram(
     channel: dict[str, Any],
-    chat_id: str,
     text: str,
     event_payload: dict[str, Any] | None,
 ) -> bool:
+    """Reply in the chat the message came from."""
+    chat_id = (event_payload or {}).get("chat_id")
+    if not chat_id:
+        logger.warning("No Telegram chat to reply to for channel %s", channel.get("id"))
+        return False
     bot_token = get_secret(channel, "bot_token")
     if not bot_token:
         logger.warning("No usable bot_token for Telegram channel %s", channel.get("id"))

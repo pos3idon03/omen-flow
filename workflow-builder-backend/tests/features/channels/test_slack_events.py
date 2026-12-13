@@ -80,7 +80,7 @@ async def test_telegram_key_does_not_work_on_the_slack_route(client, telegram_ch
 
 
 async def test_slack_key_does_not_work_on_the_telegram_route(client, slack_channel, fake_redis):
-    update = {"update_id": 1, "message": {"message_id": 7, "from": {"id": 42, "username": "a"}, "chat": {"id": 1001}, "text": "hi"}}
+    update = {"update_id": 1, "message": {"message_id": 7, "from": {"id": 42, "username": "a"}, "chat": {"id": 1001, "type": "private"}, "text": "hi"}}
     r = await client.post(f"/webhooks/telegram/{slack_channel['event_key']}", json=update)
     assert r.status_code == 200
     assert fake_redis.jobs == []

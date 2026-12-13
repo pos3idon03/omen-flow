@@ -16,7 +16,7 @@ TOO_LONG = (
     'Reply "no" to reject it.'
 )
 SLACK_PAYLOAD = {"slack_channel": "C1", "thread_ts": "1.1", "ts": "1.1", "slack_user_id": "U9"}
-TELEGRAM_PAYLOAD = {"chat_id": "1001", "message_id": "7"}
+TELEGRAM_PAYLOAD = {"chat_id": "1001", "chat_type": "private", "from_id": "1001", "message_id": "7"}
 APPROVED, REJECTED = ["guard_approved:send_mail"], ["guard_rejected:send_mail"]
 
 

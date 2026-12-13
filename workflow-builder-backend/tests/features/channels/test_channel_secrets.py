@@ -276,7 +276,7 @@ def _url_error() -> httpx.ConnectError:
 async def test_failed_send_does_not_log_the_token(caplog, telegram_channel, monkeypatch):
     monkeypatch.setattr(channel_replier, "httpx", _raising(_url_error()))
     with caplog.at_level(logging.DEBUG):
-        assert await send_channel_message(telegram_channel, "telegram", "1", "hi") is False
+        assert await send_channel_message(telegram_channel, "telegram", "1", "hi", {"chat_id": "1"}) is False
     assert "SECRET" not in caplog.text
     assert "ConnectError" in caplog.text
 
@@ -345,7 +345,7 @@ async def test_send_failure_description_is_scrubbed(caplog, telegram_channel, mo
     api.post_body = {"ok": False, "description": "bad token 123:abc"}
     monkeypatch.setattr(channel_replier, "httpx", api.client_factory())
     with caplog.at_level(logging.DEBUG):
-        assert await send_channel_message(telegram_channel, "telegram", "1", "hi") is False
+        assert await send_channel_message(telegram_channel, "telegram", "1", "hi", {"chat_id": "1"}) is False
     assert "123:abc" not in caplog.text
 
 

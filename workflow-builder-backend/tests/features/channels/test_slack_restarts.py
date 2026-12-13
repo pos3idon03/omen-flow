@@ -69,7 +69,7 @@ async def test_a_retry_of_a_telegram_job_replies_too(fake_db, telegram_channel, 
 
     monkeypatch.setattr(channel_replier, "send_channel_message", record)
     await worker.run_routed_trigger(
-        {"job_try": 2}, telegram_channel["id"], "telegram", "hi", {}, {"chat_id": "1001", "message_id": "7"},
+        {"job_try": 2}, telegram_channel["id"], "telegram", "hi", {}, {"chat_id": "1001", "chat_type": "private", "message_id": "7"},
     )
     assert sent == [("telegram", "1001", RESTARTED)]
 
@@ -284,7 +284,7 @@ async def test_telegram_has_the_sender_limit_and_the_notice_too(client, telegram
 
     monkeypatch.setattr(channel_replier, "send_channel_message", record)
     monkeypatch.setattr(rate_limiter, "_RATE_LIMIT_PER_SENDER", 2)
-    update = {"update_id": 1, "message": {"message_id": 7, "from": {"id": 42, "username": "a"}, "chat": {"id": 1001}, "text": "hi"}}
+    update = {"update_id": 1, "message": {"message_id": 7, "from": {"id": 42, "username": "a"}, "chat": {"id": 1001, "type": "private"}, "text": "hi"}}
     for _ in range(4):
         await client.post(f"/webhooks/telegram/{telegram_channel['event_key']}", json=update)
     assert len(fake_redis.jobs) == 2

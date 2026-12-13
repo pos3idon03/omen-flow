@@ -1002,7 +1002,7 @@ async def test_slack_outage_codes_are_not_blamed_on_the_token(client, fake_db, s
 def _tg_update(text="hi"):
     return {"update_id": 1, "message": {
         "message_id": 7, "from": {"id": 42, "is_bot": False, "username": "a"},
-        "chat": {"id": 1001}, "text": text,
+        "chat": {"id": 1001, "type": "private"}, "text": text,
     }}
 
 

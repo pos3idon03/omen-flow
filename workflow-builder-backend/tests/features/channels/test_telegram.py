@@ -17,7 +17,7 @@ def telegram_update(text: str = "", *, is_bot: bool = False, **extra: Any) -> di
     message = {
         "message_id": 7,
         "from": {"id": 42, "is_bot": is_bot, "username": "alice"},
-        "chat": {"id": 1001},
+        "chat": {"id": 1001, "type": "private"},
         "text": text,
         **extra,
     }
@@ -242,7 +242,7 @@ def test_trigger_services():
 
 async def test_reply_is_posted_to_the_chat(telegram_api, telegram_channel):
     sent = await channel_replier.send_channel_message(
-        telegram_channel, "telegram", "1001", "done", {"message_id": "7"},
+        telegram_channel, "telegram", "1001", "done", {"chat_id": "1001", "message_id": "7"},
     )
     assert sent is True
     url, body = telegram_api.posts[0]
@@ -253,7 +253,7 @@ async def test_reply_is_posted_to_the_chat(telegram_api, telegram_channel):
 async def test_reply_failure_returns_false(telegram_api, telegram_channel):
     telegram_api.post_body = {"ok": False, "description": "chat not found"}
     assert await channel_replier.send_channel_message(
-        telegram_channel, "telegram", "1001", "done", None,
+        telegram_channel, "telegram", "1001", "done", {"chat_id": "1001"},
     ) is False
 
 

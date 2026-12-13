@@ -14,7 +14,7 @@ SLACK_PAYLOAD = {
     "slack_channel": "C1", "thread_ts": "1.0", "ts": "1.0", "slack_user_id": "U9",
     "text": "hi", "is_dm": False,
 }
-TELEGRAM_PAYLOAD = {"chat_id": "1001", "from": "alice", "text": "hi", "message_id": "7"}
+TELEGRAM_PAYLOAD = {"chat_id": "1001", "chat_type": "private", "from": "alice", "text": "hi", "message_id": "7"}
 
 
 @pytest.fixture

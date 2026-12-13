@@ -185,7 +185,7 @@ async def test_an_unread_store_approves_nothing(talk, run, two, monkeypatch):  #
 
 
 async def test_somebody_else_cannot_use_the_code(talk, run, two):  # noqa: F811
-    """In Slack the sender is a person in a thread. In Telegram it is the chat, so all of a group are one."""
+    """In Slack the sender is a person in a thread. For Telegram see ``test_telegram_groups``."""
     if talk.kind == "telegram":
         return
     talk.payload = {**talk.payload, "slack_user_id": "U8"}

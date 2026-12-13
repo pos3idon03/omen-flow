@@ -76,6 +76,10 @@ async def route_incoming_message(
         return {"status": "error", "detail": "channel not found"}
 
     sender_key = channel_replier.extract_sender_key(channel_type, event_payload)
+    if channel_type == "telegram" and not sender_key:
+        # Without a key a workflow would start without a confirmation.
+        logger.warning("Telegram message without a sender, nothing is run: channel=%s", channel_id)
+        return {"status": "no_sender"}
 
     if sender_key:
         answered = await _answer_what_waits(

@@ -484,6 +484,23 @@ async def _telegram_call(
     return body
 
 
+_telegram_names: dict[str, str] = {}  # by bot id, for as long as this process runs
+
+
+async def telegram_bot_name(channel: dict[str, Any]) -> str:
+    """The username of the bot, without "@". Empty when Telegram does not say it now."""
+    token = get_secret(channel, "bot_token")
+    bot_id = _telegram_bot_id(token)
+    if token and bot_id not in _telegram_names:
+        try:
+            result = (await _telegram_call(token, "getMe")).get("result") or {}
+        except TriggerActivationError as exc:
+            logger.warning("Telegram bot name not read: channel=%s error=%s", channel.get("id"), type(exc).__name__)
+            return ""
+        _telegram_names[bot_id] = result.get("username") or ""
+    return _telegram_names.get(bot_id, "")
+
+
 async def _register_telegram_webhook(
     channel_id: str,
     bot_token: str,

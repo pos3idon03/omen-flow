@@ -63,6 +63,10 @@ def _extract_telegram_file_info(
     return files
 
 
+def has_telegram_file(tg_message: dict[str, Any]) -> bool:
+    return bool(_extract_telegram_file_info(tg_message))
+
+
 async def fetch_telegram_attachments(
     bot_token: str,
     tg_message: dict[str, Any],

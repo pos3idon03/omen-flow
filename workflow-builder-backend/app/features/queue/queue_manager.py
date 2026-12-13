@@ -19,6 +19,18 @@ from app.utils.logger import get_logger
 logger = get_logger(__name__)
 
 
+async def ensure_within_limits(channel_id: str, channel_type: str, event_payload: dict[str, Any]) -> None:
+    """Count a message. ``RateLimitExceededError`` when there are too many.
+
+    The sender's own limit is checked first so one person cannot use up the channel's.
+    """
+    subject = rate_limiter.limit_subject(channel_type, event_payload)
+    if subject and not await rate_limiter.check_sender_limit(channel_id, subject):
+        raise RateLimitExceededError(channel_id)
+    if not await rate_limiter.check_rate_limit(channel_id):
+        raise RateLimitExceededError(channel_id)
+
+
 async def enqueue_workflow_trigger(
     channel_id: str,
     channel_type: str,
@@ -32,16 +44,11 @@ async def enqueue_workflow_trigger(
 ) -> dict[str, Any]:
     """Enqueue a routed-trigger job after passing rate-limit and backpressure.
 
-    The sender's own limit is checked first so one person cannot use up the
-    channel's. ``job_id`` makes queueing idempotent: an id that already exists
-    counts as queued. ``expects_pending`` tells the job the message was only
-    accepted because a question was open.
+    ``job_id`` makes queueing idempotent: an id that already exists counts as
+    queued. ``expects_pending`` tells the job the message was only accepted
+    because a question was open.
     """
-    subject = rate_limiter.limit_subject(channel_type, event_payload)
-    if subject and not await rate_limiter.check_sender_limit(channel_id, subject):
-        raise RateLimitExceededError(channel_id)
-    if not await rate_limiter.check_rate_limit(channel_id):
-        raise RateLimitExceededError(channel_id)
+    await ensure_within_limits(channel_id, channel_type, event_payload)
 
     if await backpressure.is_overloaded():
         raise BackpressureError()
