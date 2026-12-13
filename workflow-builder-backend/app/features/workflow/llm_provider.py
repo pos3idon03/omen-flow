@@ -7,12 +7,18 @@ import uuid
 from typing import Any
 from urllib.parse import urlsplit
 
+import litellm
 from langchain_core.messages import HumanMessage
 from langchain_litellm import ChatLiteLLM
 
 from app.features.tracing.tracing_projects import get_llm_ping_project_name, project_scope
 from app.utils.config import get_model_servers
-from app.utils.errors import KeyForAnotherAddressError, LLMConnectionError
+from app.utils.errors import (
+    AddressNotAllowedError,
+    KeyForAnotherAddressError,
+    KeyNamesAVariableError,
+    LLMConnectionError,
+)
 from app.utils.logger import get_logger
 from app.utils.url_validator import check_service_url
 
@@ -20,7 +26,13 @@ logger = get_logger(__name__)
 
 from app.features.settings.settings_manager import NON_CHAT_TYPES
 
-_VERTEX_VENDORS = {"vertex_ai"}
+_VERTEX_VENDORS = {"vertex_ai", "vertex_ai_beta"}
+
+# LiteLLM sends these a credential of this server, even when it is given a key. Where whoever runs the app sets the address.
+_ADDRESS_OF_THE_SERVER = {
+    "databricks": "DATABRICKS_API_BASE", "databricks_agent": "DATABRICKS_API_BASE", "gigachat": "GIGACHAT_API_BASE",
+    "watsonx": "WATSONX_API_BASE", "watsonx_text": "WATSONX_API_BASE",
+}
 
 
 def _is_vertex_model(model_string: str) -> bool:
@@ -155,17 +167,61 @@ async def resolve_llm_config(llm_config: dict[str, Any]) -> dict[str, Any]:
     return llm_config
 
 
-def check_model_address(vendor_name: str | None, base_url: str | None) -> None:
-    """Raise ``AddressNotAllowedError`` for an address in the app's own network (``check_service_url``)."""
+def check_model_address(model: str | None, base_url: str | None) -> None:
+    """Raise ``AddressNotAllowedError`` for an address in the app's own network (``check_service_url``), and for
+    any that would get a credential of this server.
+
+    ``model`` is the model string that LiteLLM gets, or the vendor alone.
+    """
     address = (base_url or "").strip()
-    if not address or ((vendor_name or "").strip().lower() in _VERTEX_VENDORS and _GCP_LOCATION_RE.fullmatch(address)):
+    if not address:
         return
-    if not _is_our_model_server(address):
-        check_service_url(address)
+    vendor = _vendor_of(model or "")
+    if (vendor in _VERTEX_VENDORS and _GCP_LOCATION_RE.fullmatch(address)) or _is_our_model_server(address):
+        return
+    if vendor in _VERTEX_VENDORS:
+        raise AddressNotAllowedError(
+            "Vertex AI takes no web address here. Please enter a Google location, such as europe-west1, as the base "
+            "URL, or leave it empty.",
+        )
+    # Databricks gets the credential only when the server has both of these.
+    own_databricks = vendor == "databricks" and not (
+        os.getenv("DATABRICKS_CLIENT_ID") and os.getenv("DATABRICKS_CLIENT_SECRET")
+    )
+    if vendor in _ADDRESS_OF_THE_SERVER and not own_databricks:
+        raise AddressNotAllowedError(
+            f"The address for {vendor} is set on the server, so it cannot be entered here. Please leave the base URL "
+            f"empty. Whoever runs the app sets it as {_ADDRESS_OF_THE_SERVER[vendor]}.",
+        )
+    check_service_url(address)
+
+
+def _vendor_of(model: str) -> str:
+    """The vendor that LiteLLM asks for this model. It knows some names without one, like those of Vertex AI."""
+    vendor, slash, _ = model.partition("/")
+    if not slash:
+        try:
+            return litellm.get_llm_provider(model.strip())[1]
+        except litellm.BadRequestError:  # a name that it does not know, or the vendor alone
+            pass
+    return vendor.strip().lower()
 
 
 def _is_our_model_server(address: str) -> bool:
     return urlsplit(address)[:2] in [urlsplit(server)[:2] for server in get_model_servers()]
+
+
+def check_model_key(api_key: Any) -> None:
+    """Raise ``KeyNamesAVariableError`` for ``os.environ/NAME``: LiteLLM sends the value of that variable instead."""
+    if str(api_key or "").strip().lower().startswith("os.environ/"):
+        raise KeyNamesAVariableError()
+
+
+def check_keys_of_config(llm_config: dict[str, Any]) -> None:
+    """``check_model_key`` for both places in which an agent or a node can have a key."""
+    for place in (llm_config, llm_config.get("llm")):
+        if isinstance(place, dict):
+            check_model_key(place.get("api_key"))
 
 
 NO_KEY = "none"
@@ -177,6 +233,7 @@ def key_for(base_url: str | None, api_key: str | None) -> str | None:
     LiteLLM takes one from the environment of this server when it is given none. Whoever
     runs an address that somebody entered must not get that, so it is told that there is none.
     """
+    check_model_key(api_key)
     address = (base_url or "").strip()
     is_ours = "://" not in address or _is_our_model_server(address)  # none, or a location of Vertex AI
     return api_key or (None if is_ours else NO_KEY)
@@ -186,8 +243,10 @@ async def validate_model_address(config: dict[str, Any]) -> None:
     """Refuse to save an agent or a node whose model is at an address that it may not use, or not with the saved key."""
     llm_config = config.get("llm_config")
     if isinstance(llm_config, dict):
+        check_keys_of_config(llm_config)
         resolved = await resolve_llm_config(llm_config)
-        check_model_address(_extract_vendor(resolved), _extract_base_url(resolved))
+        check_model_key(resolved.get("api_key"))
+        check_model_address(_extract_model_string(resolved), _extract_base_url(resolved))
 
 
 def _maybe_wrap_pii(
@@ -265,11 +324,11 @@ def _extract_model_string(data: dict[str, Any]) -> str:
     """
     llm_ref = data.get("llm", {})
     if isinstance(llm_ref, dict) and llm_ref:
-        vendor = llm_ref.get("vendor_name", "")
-        name = llm_ref.get("name", "")
+        vendor = llm_ref.get("vendor_name") or ""
+        name = llm_ref.get("name") or ""
     else:
-        vendor = data.get("vendor_name", "")
-        name = data.get("name", "")
+        vendor = data.get("vendor_name") or ""
+        name = data.get("name") or ""
     vendor = vendor.lower()
     if vendor and name.lower().startswith(f"{vendor}/"):
         return f"{vendor}/{name.split('/', 1)[1]}"
@@ -320,6 +379,7 @@ def init_chat_llm_from_db(
     chat-capable image-generation variant (e.g. ``gemini-3-pro-image-preview``)
     that generates images inline within a conversation.
     """
+    check_model_key(row.get("api_key"))
     if not skip_type_check:
         _raise_if_non_chat(row)
     model_string = _extract_model_string(row)
@@ -338,7 +398,7 @@ def init_chat_llm_from_db(
     model_kwargs: dict[str, Any] = {}
     base_url = _extract_base_url(row)
     if base_url:
-        check_model_address(_extract_vendor(row), base_url)
+        check_model_address(model_string, base_url)
         kwargs["api_base"] = base_url
     if api_key := key_for(base_url, row.get("api_key")):
         kwargs["api_key"] = api_key
@@ -430,6 +490,7 @@ def init_google_chat_llm(
     Used when an agent node requires Gemini-native tools (Google Search,
     Google Maps, URL Context, Code Execution).
     """
+    check_model_key(llm_config.get("api_key"))
     model_string = _extract_model_string(llm_config)
     gemini_model = _strip_litellm_vendor_prefix(model_string)
 

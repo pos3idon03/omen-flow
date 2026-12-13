@@ -169,6 +169,7 @@ TABLE = {
         DELETE /llm/configs/{config_id}
         POST /llm/configs/{config_id}/test
         POST /llm/configs/compare/stream
+        GET /llm/vendors/price
         POST /llm/vendors
         PUT /llm/vendors/{vendor_id}
         DELETE /llm/vendors/{vendor_id}

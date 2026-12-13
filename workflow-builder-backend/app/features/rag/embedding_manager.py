@@ -64,7 +64,7 @@ async def resolve_model_connection(model_string: str) -> dict[str, Any]:
     kwargs: dict[str, Any] = {}
     if row:
         if row.get("base_url"):
-            check_model_address(row.get("vendor_name"), row["base_url"])
+            check_model_address(model_string, row["base_url"])
             kwargs["api_base"] = row["base_url"].rstrip("/")
 
         if api_key := key_for(row.get("base_url"), row.get("api_key")):

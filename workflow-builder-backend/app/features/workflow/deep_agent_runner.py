@@ -116,7 +116,7 @@ def _ensure_compatible_model(
         _apply_max_retries(llm)
         return llm
 
-    from app.features.workflow.llm_provider import _extract_base_url, _extract_model_string
+    from app.features.workflow.llm_provider import _extract_base_url, _extract_model_string, check_model_key
 
     litellm_str = ""
     if llm_config:
@@ -153,6 +153,7 @@ def _ensure_compatible_model(
         "max_retries": _DEFAULT_LLM_MAX_RETRIES,
     }
     if api_key:
+        check_model_key(api_key)
         kwargs["api_key"] = api_key
     base_url = _extract_base_url(llm_config or {}) or ""
     if "://" in base_url:  # for Vertex AI it can be a location

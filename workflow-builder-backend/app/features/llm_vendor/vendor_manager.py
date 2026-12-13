@@ -36,6 +36,21 @@ KNOWN_LITELLM_PROVIDERS: set[str] = {
     "cloudflare",
     "databricks",
     "xai",
+    "codestral",
+    "cohere_chat",
+    "deepinfra",
+    "cerebras",
+    "sambanova",
+    "nvidia_nim",
+    "watsonx",
+    "dashscope",
+    "moonshot",
+    "ai21_chat",
+    "ollama_chat",
+    "lm_studio",
+    "hosted_vllm",
+    "litellm_proxy",
+    "openai_like",
 }
 
 _VENDOR_TYPO_MAP: dict[str, str] = {

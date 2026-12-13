@@ -94,13 +94,23 @@ class KeyForAnotherAddressError(WorkflowBuilderError):
 
 
 class AddressNotAllowedError(WorkflowBuilderError):
-    """Somebody entered an address for a model or an MCP server that leads into the app's own network."""
+    """Somebody entered an address for a model or an MCP server that must not be used, like one in the app's own network."""
+
+    def __init__(
+        self,
+        message: str = "This address cannot be used: it must begin with http:// or https:// and must not lead to a "
+        "private network. For a server in your own network, whoever runs the app can add its host name to "
+        "ALLOWED_PRIVATE_HOSTS.",
+    ) -> None:
+        super().__init__(message, status_code=422)
+
+
+class KeyNamesAVariableError(WorkflowBuilderError):
+    """Somebody entered a name in place of an API key, which LiteLLM would replace with a secret of this server."""
 
     def __init__(self) -> None:
         super().__init__(
-            "This address cannot be used: it must begin with http:// or https:// and must not lead to a private "
-            "network. For a server in your own network, whoever runs the app can add its host name to "
-            "ALLOWED_PRIVATE_HOSTS.",
+            "This API key only names a setting of the server, so it cannot be used. Please enter the key itself.",
             status_code=422,
         )
 

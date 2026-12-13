@@ -99,7 +99,7 @@ async def extract_text_with_llm_vision(
 
         from app.features.workflow.llm_provider import check_model_address, key_for
 
-        check_model_address(model.split("/", 1)[0], api_base)
+        check_model_address(model, api_base)
         data_uri = _encode_image_data_uri(file_bytes, filename)
         response = await litellm.acompletion(
             model=model,
@@ -158,7 +158,7 @@ async def extract_text_with_ocr_api(
     """
     import httpx
 
-    from app.features.workflow.llm_provider import check_model_address
+    from app.features.workflow.llm_provider import check_model_address, check_model_key
 
     vendor = model.split("/", 1)[0]
     if not api_base and vendor != "mistral":
@@ -184,6 +184,7 @@ async def extract_text_with_ocr_api(
 
     try:
         check_model_address(vendor, api_base)
+        check_model_key(api_key)
         async with httpx.AsyncClient(timeout=120) as client:
             resp = await client.post(url, json=payload, headers=headers)
             resp.raise_for_status()

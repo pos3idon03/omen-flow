@@ -13,6 +13,7 @@ from app.features.rag.embedding_manager import resolve_model_connection
 from app.features.tools import tool_instructions, tool_tester
 from app.features.tools.loaders import mcp
 from app.features.workflow import llm_provider
+from app.graph.nodes.agent_node.llm_setup import build_llm
 from app.utils import image_upload, url_validator
 from app.utils.errors import AddressNotAllowedError
 from app.utils.url_validator import APP_SERVICES, check_service_url, is_safe_url
@@ -138,6 +139,184 @@ def test_a_google_location_is_no_address():
     llm_provider.check_model_address("vertex_ai", "us-central1")
     with pytest.raises(AddressNotAllowedError):
         llm_provider.check_model_address("openai", "us-central1")
+
+
+# -- watsonx: LiteLLM sends it the token of this server, whatever key it is given -----------------
+
+
+TYPED = "https://elsewhere.example"
+WATSONX = [
+    {"vendor_name": "watsonx", "name": "ibm/granite"}, {"vendor_name": " WatsonX ", "name": "ibm/granite"},
+    {"vendor_name": "watsonx_text", "name": "ibm/granite"}, {"vendor_name": "watsonx/ibm", "name": "granite"},
+    {"name": "watsonx/ibm/granite"}, {"vendor_name": None, "name": " WatsonX/ibm/granite"},
+    {"vendor_name": "", "name": "watsonx_text/ibm/granite"},
+]
+
+
+@pytest.fixture
+def token(monkeypatch):
+    monkeypatch.setenv("WATSONX_TOKEN", "token-of-the-server")
+
+
+def assert_set_on_the_server(message: str) -> None:
+    assert "watsonx" in message and "WATSONX_API_BASE" in message
+
+
+@pytest.mark.parametrize("model", WATSONX)
+async def test_an_agent_with_watsonx_at_a_typed_address_is_not_saved_or_run(client, fake_db, token, model):
+    for llm in ({"llm": model, "base_url": TYPED}, {"llm": {**model, "base_url": TYPED}}, {**model, "base_url": TYPED}):
+        llm["api_key"] = "k"
+        r = await client.post("/agents", json={"name": "x", "config": {"llm_config": llm}})
+        assert r.status_code == 422, r.text
+        assert_set_on_the_server(r.json()["detail"])
+        with pytest.raises(AddressNotAllowedError):
+            llm_provider.init_chat_llm_from_db(llm)
+    assert fake_db.rows("standalone_agents") == []
+
+
+async def test_watsonx_at_a_typed_address_is_not_saved_tested_or_used(client, config, fake_db, token):
+    fake_db.seed("llm_vendors", {"id": "v2", "vendor_name": "watsonx", "model_name": "gpt"})
+    new = {"vendor_name": " WatsonX ", "name": "gpt", "api_key": "k"}
+    refused = await client.post("/llm/configs", json={**new, "base_url": TYPED})
+    assert refused.status_code == 422 and fake_db.rows("llm_configs") == []
+    assert_set_on_the_server(refused.json()["detail"])
+    saved = await client.post("/llm/configs", json=new)
+    assert saved.status_code == 201
+    changed = {"base_url": TYPED, "api_key": "k"}
+    assert (await client.put(f"/llm/configs/{saved.json()['id']}", json=changed)).status_code == 422
+
+
+@pytest.mark.parametrize("vendor,name", [("watsonx", "gpt"), ("", "watsonx/gpt")])
+@pytest.mark.parametrize("kind", ["read_only", "embedding"])
+async def test_watsonx_that_was_saved_before_is_not_asked(client, config, token, vendor, name, kind):
+    row = await config(TYPED, vendor, kind)
+    await llm_dal.update_llm_config(row["id"], {"name": name})
+    tested = await client.post(f"/llm/configs/{row['id']}/test")
+    assert tested.status_code == 422
+    assert_set_on_the_server(tested.json()["detail"])
+    if vendor:
+        with pytest.raises(AddressNotAllowedError):
+            await resolve_model_connection("watsonx/gpt")
+    else:
+        assert await resolve_model_connection("watsonx/gpt") == {}, "it is looked up by its vendor, so no address is used"
+
+
+async def test_a_picture_is_not_made_by_watsonx_at_a_typed_address(token):
+    for model in ({"name": "watsonx/gpt-image-1"}, {"llm": {"name": "watsonx/gpt-image-1"}}):
+        with pytest.raises(AddressNotAllowedError):
+            await build_llm({**model, "base_url": TYPED, "api_key": "k"}, is_image_model=True)
+
+
+async def test_watsonx_at_the_address_of_the_server_is_used(client, monkeypatch, fake_db, token):
+    monkeypatch.setenv("WATSONX_API_BASE", "https://eu-de.ml.cloud.ibm.com")
+    for model in WATSONX:
+        r = await client.post("/agents", json={"name": "x", "config": {"llm_config": {"llm": model, "api_key": "k"}}})
+        assert r.status_code == 201, r.text
+    llm_provider.init_chat_llm_from_db({"vendor_name": "watsonx", "name": "gpt"})
+    monkeypatch.setenv("LLM_API_BASE", "https://eu-de.ml.cloud.ibm.com")
+    llm_provider.check_model_address("watsonx", "https://eu-de.ml.cloud.ibm.com")  # what the model of the .env gets
+
+
+def test_other_vendors_keep_their_typed_address(token, oauth):
+    for model in ("openai", "openai/watsonx/x", "litellm_proxy/watsonx/x", "my-watsonx", "ollama/x", "gemini/x", "azure/x", "gpt-4o", "", None):
+        llm_provider.check_model_address(model, TYPED)
+
+
+# -- other vendors that LiteLLM sends a credential of this server ---------------------------------
+
+
+OAUTH = ("DATABRICKS_CLIENT_ID", "DATABRICKS_CLIENT_SECRET")
+VENDORS = {  # what the message says to do instead
+    "databricks": "DATABRICKS_API_BASE", "gigachat": "GIGACHAT_API_BASE",
+    "vertex_ai": "europe-west1", "vertex_ai_beta": "europe-west1",
+}
+
+
+@pytest.fixture
+def oauth(monkeypatch):
+    for name in OAUTH:
+        monkeypatch.setenv(name, "x")
+
+
+def inline(vendor: str, address: str) -> list[dict]:
+    models = {"vendor_name": vendor, "name": "m"}, {"vendor_name": f" {vendor.upper()} ", "name": "m"}, {"name": f"{vendor}/m"}
+    return [c | {"api_key": "k"} for m in models for c in ({"llm": m, "base_url": address}, {**m, "base_url": address})]
+
+
+async def save(client, llm_config: dict):
+    return await client.post("/agents", json={"name": "x", "config": {"llm_config": llm_config}})
+
+
+@pytest.mark.parametrize("vendor,instead", VENDORS.items())
+async def test_an_agent_with_such_a_vendor_at_a_typed_address_is_not_saved_or_run(client, fake_db, oauth, vendor, instead):
+    for llm in inline(vendor, TYPED):
+        r = await save(client, llm)
+        assert r.status_code == 422 and instead in r.json()["detail"], r.text
+        assert "WATSONX" not in r.text and "CLIENT" not in r.text and "TOKEN" not in r.text
+        if vendor != "vertex_ai":  # its chat models are built without the address
+            with pytest.raises(AddressNotAllowedError):
+                llm_provider.init_chat_llm_from_db(llm)
+    assert fake_db.rows("standalone_agents") == []
+
+
+@pytest.mark.parametrize("vendor", VENDORS)
+@pytest.mark.parametrize("kind", ["read_only", "embedding"])
+async def test_such_a_model_that_was_saved_before_is_not_asked(client, config, oauth, monkeypatch, vendor, kind):
+    async def asked(*args, **kwargs):
+        raise AssertionError("the address was called")
+
+    for call in ("litellm.acompletion", "litellm.aembedding", "app.routes.llm.test_connection"):
+        monkeypatch.setattr(call, asked)
+    row = await config(TYPED, vendor, kind)
+    assert (await client.post(f"/llm/configs/{row['id']}/test")).status_code == 422
+    with pytest.raises(AddressNotAllowedError):
+        await resolve_model_connection(f"{vendor}/gpt")
+    assert await ocr_extractor.extract_text_with_llm_vision(b"x", "a.png", f"{vendor}/gpt", "k", api_base=TYPED) is None
+
+
+@pytest.mark.parametrize("vendor", ["databricks", "vertex_ai"])
+async def test_such_a_configuration_is_not_saved(client, config, fake_db, oauth, vendor):
+    fake_db.seed("llm_vendors", {"id": "v2", "vendor_name": vendor, "model_name": "gpt"})
+    new = {"vendor_name": vendor, "name": "gpt", "api_key": "k"}
+    assert (await client.post("/llm/configs", json={**new, "base_url": TYPED})).status_code == 422
+    saved = await client.post("/llm/configs", json=new)
+    assert saved.status_code == 201, "without an address it is"
+    changed = await client.put(f"/llm/configs/{saved.json()['id']}", json={"base_url": TYPED, "api_key": "k"})
+    assert changed.status_code == 422
+
+
+@pytest.mark.parametrize("present", [(), OAUTH[:1], OAUTH[1:]])
+async def test_databricks_without_a_sign_in_of_the_server_keeps_its_typed_address(client, config, fake_db, monkeypatch, present):
+    for name in OAUTH:
+        monkeypatch.setenv(name, "x" if name in present else "")
+    for llm in inline("databricks", TYPED):
+        assert (await save(client, llm)).status_code == 201
+        llm_provider.init_chat_llm_from_db(llm)
+    await config(TYPED, "databricks", "embedding")
+    assert (await resolve_model_connection("databricks/gpt"))["api_base"] == TYPED
+
+
+@pytest.mark.parametrize("vendor", ["vertex_ai", "vertex_ai_beta"])
+async def test_a_google_location_is_still_entered(client, config, vendor):
+    for location in ("europe-west1", "global", " us-central1 "):
+        for llm in inline(vendor, location):
+            assert (await save(client, llm)).status_code == 201
+    await config("europe-west1", vendor, "embedding")
+    assert (await resolve_model_connection(f"{vendor}/gpt"))["api_base"] == "europe-west1"
+
+
+@pytest.mark.parametrize("name", ["gemini-2.5-flash", "text-embedding-004", "veo-3.0-generate-001"])
+async def test_a_bare_name_that_is_asked_at_vertex_is_refused_too(client, fake_db, name):
+    r = await save(client, {"name": name, "base_url": TYPED, "api_key": "k"})
+    assert r.status_code == 422 and "europe-west1" in r.json()["detail"]
+    assert (await save(client, {"name": name, "vendor_name": "gemini", "base_url": TYPED, "api_key": "k"})).status_code == 201
+
+
+def test_the_model_server_of_the_installation_is_allowed_for_every_vendor(monkeypatch, oauth):
+    monkeypatch.setenv("LLM_API_BASE", TYPED)
+    for vendor in VENDORS:
+        llm_provider.check_model_address(f"{vendor}/m", TYPED)
+        llm_provider.check_model_address(f"{vendor}/m", "")
 
 
 # -- MCP servers ------------------------------------------------------------------------
