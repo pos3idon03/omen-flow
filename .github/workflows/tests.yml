@@ -1,0 +1,121 @@
+# Every test of the repository. Nothing is deployed, and no secret is used.
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: ["**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  shared-frontend-files:
+    name: Files shared by both frontends
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./scripts/check-shared-frontend.sh
+
+  frontend:
+    name: ${{ matrix.app }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [chat-frontend, workflow-builder-frontend]
+    defaults:
+      run:
+        working-directory: ${{ matrix.app }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: ${{ matrix.app }}/package-lock.json
+      - run: npm ci
+      - run: npx tsc -b
+      - run: npm test
+
+  python:
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [workflow-builder-backend, auth-gateway, documents-reader, sandbox-service]
+    defaults:
+      run:
+        working-directory: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: ${{ matrix.part }}/requirements.txt
+      - name: Libraries of the system, as in the Dockerfile
+        if: matrix.part == 'workflow-builder-backend'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pandoc libpango-1.0-0 libpangocairo-1.0-0 libcairo2
+      - run: pip install -r requirements.txt
+      - run: python -m pytest
+
+  mcp-markitdown:
+    name: mcp-markitdown
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pytest fastapi httpx "uvicorn[standard]"
+      - run: python -m pytest mcp-markitdown/tests
+
+  postgres:
+    name: Migrations and queries in a real Postgres
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: workflow-builder-backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: workflow-builder-backend/requirements.txt
+      - run: sh tests/migrations/run_078.sh
+      - run: sh tests/migrations/run_080.sh
+      - run: pip install -r requirements.txt
+      - run: PYTHON=python sh tests/postgres/run_old_plan_records.sh
+
+  e2e:
+    name: End to end
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    needs: [shared-frontend-files, frontend, python, mcp-markitdown, postgres]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: e2e/run.sh
+      - name: Keep the logs and the screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e
+          path: e2e/artifacts
+          retention-days: 7
