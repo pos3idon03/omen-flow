@@ -82,10 +82,6 @@ export default function ApprovalColumn({
     return approvals.slice(start, start + pageSize);
   }, [approvals, clampedPage, pageSize]);
 
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [approvals]);
-
   return (
     <div className="flex flex-col h-full min-h-0">
       {!hideTitle && (
