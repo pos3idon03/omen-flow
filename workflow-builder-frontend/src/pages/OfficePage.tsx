@@ -24,6 +24,7 @@ export default function OfficePage() {
 
   const departments = useDepartmentStore((s) => s.departments);
   const fetchDepartments = useDepartmentStore((s) => s.fetchDepartments);
+  const departmentsFailed = useDepartmentStore((s) => s.error);
   const createDepartment = useDepartmentStore((s) => s.createDepartment);
   const updateDepartment = useDepartmentStore((s) => s.updateDepartment);
   const deleteDepartment = useDepartmentStore((s) => s.deleteDepartment);
@@ -36,14 +37,25 @@ export default function OfficePage() {
   const [formDesc, setFormDesc] = useState('');
   const [formColor, setFormColor] = useState(DEPT_COLORS[0]);
 
+  const [positionsFailed, setPositionsFailed] = useState(false);
+
   const fetchPositions = useCallback(async () => {
+    setPositionsFailed(false);
     try {
       const resp = await listOfficeJobPositions();
+      if (!Array.isArray(resp?.job_positions)) throw new Error('The server sent no list of job positions.');
       setJobPositions(resp.job_positions);
     } catch {
       setJobPositions([]);
+      setPositionsFailed(true);
     }
   }, []);
+
+  const loadFailed = !!departmentsFailed || positionsFailed;
+  const tryAgain = () => {
+    void fetchDepartments();
+    void fetchPositions();
+  };
 
   useEffect(() => {
     fetchDepartments();
@@ -272,7 +284,16 @@ export default function OfficePage() {
                 </div>
               )}
 
-              {departments.length === 0 && !formOpen && (
+              {loadFailed && (
+                <div role="alert" className="rounded-lg border border-spotify-gray bg-spotify-gray/40 p-3 text-center">
+                  <p className="text-xs text-spotify-silver">The office could not be loaded.</p>
+                  <Button size="sm" variant="secondary" className="mt-2" onClick={tryAgain}>
+                    Try again
+                  </Button>
+                </div>
+              )}
+
+              {departments.length === 0 && !formOpen && !loadFailed && (
                 <p className="text-xs text-spotify-lightgray text-center py-8">
                   No departments yet. Create one to organize your job positions.
                 </p>

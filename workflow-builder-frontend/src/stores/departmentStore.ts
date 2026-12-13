@@ -22,6 +22,7 @@ export const useDepartmentStore = create<DepartmentStore>((set, get) => ({
     set({ loading: true, error: null });
     try {
       const resp = await departmentApi.listDepartments();
+      if (!Array.isArray(resp?.departments)) throw new Error('The server sent no list of departments.');
       set({ departments: resp.departments, loading: false });
     } catch (err) {
       set({ error: (err as Error).message, loading: false });
