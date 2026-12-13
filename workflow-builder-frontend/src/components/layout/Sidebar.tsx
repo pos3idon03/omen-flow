@@ -162,7 +162,7 @@ function CategoryGroup({ category, sidebarOpen, expanded, onToggle }: CategoryGr
       </button>
       <div
         className={`overflow-hidden transition-all duration-200 ${
-          expanded ? 'max-h-96 opacity-100' : 'max-h-0 opacity-0'
+          expanded ? 'max-h-96 opacity-100' : 'invisible max-h-0 opacity-0'
         }`}
       >
         {category.items.map((item) => (

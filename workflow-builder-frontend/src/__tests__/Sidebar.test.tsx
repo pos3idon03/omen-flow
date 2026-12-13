@@ -74,7 +74,7 @@ describe('Sidebar', () => {
     it('renders LLM Hub children (collapsed by default)', () => {
       renderSidebar();
       const compareLink = screen.getByText('LLM Compare');
-      expect(compareLink.closest('[class*="max-h-0"]')).toBeTruthy();
+      expect(compareLink.closest('[class*="max-h-0"]')).toHaveClass('invisible');
       expect(screen.getByText('LLM Configs')).toBeInTheDocument();
       expect(screen.getByText('LLM Vendors')).toBeInTheDocument();
     });
