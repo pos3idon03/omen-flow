@@ -2,7 +2,6 @@ import apiClient from './client';
 import type {
   WorkflowSummary,
   WorkflowDetail,
-  WorkflowManifest,
   CreateWorkflowRequest,
   UpdateWorkflowRequest,
   PIIGuardConfig,
@@ -48,11 +47,6 @@ export async function updateGuardrails(
   config: Partial<PIIGuardConfig>
 ): Promise<WorkflowSummary> {
   const { data } = await apiClient.patch(`/workflows/${id}/guardrails`, config);
-  return data;
-}
-
-export async function getManifest(id: string): Promise<WorkflowManifest> {
-  const { data } = await apiClient.get(`/workflows/${id}/manifest`);
   return data;
 }
 

@@ -141,26 +141,11 @@ export async function listEvaluationHistory(
   return data;
 }
 
-export async function getEvaluationRun(
-  storeId: string,
-  runId: string,
-): Promise<EvaluationResult> {
-  const { data } = await apiClient.get(`/rag/${storeId}/evaluate/${runId}`);
-  return data;
-}
-
 export async function setEvaluationBaseline(
   storeId: string,
   runId: string,
 ): Promise<void> {
   await apiClient.post(`/rag/${storeId}/evaluate/${runId}/baseline`);
-}
-
-export async function deleteEvaluationRun(
-  storeId: string,
-  runId: string,
-): Promise<void> {
-  await apiClient.delete(`/rag/${storeId}/evaluate/${runId}`);
 }
 
 // ---------------------------------------------------------------------------
