@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import * as api from '../api/deepAgent';
@@ -7,7 +7,7 @@ import ChatView from '../components/chat/ChatView';
 import { useChatStore } from '../stores/chatStore';
 import { useDeepAgentStore } from '../stores/deepAgentStore';
 import { contents, CONVERSATION, openPage } from './chatPage';
-import { forget, records } from './chatServer';
+import { forget, history, records } from './chatServer';
 
 vi.mock('../api/history', async () => (await import('./chatServer')).history);
 vi.mock('../api/chat', () => ({
@@ -93,5 +93,78 @@ describe('a message while the plan of the conversation is at work or waits', () 
     expect(contents()).toEqual(['user: Plan it', 'user: Now a poem']);
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(useChatStore.getState().running).toBe(false);
+  });
+});
+
+describe('a message while a plan of another conversation is made or waits', () => {
+  it.each([
+    ['is being made', { planStatus: 'planning', running: true }, /another conversation is still being made/],
+    ['waits for an approval', { planStatus: 'awaiting_approval' }, /another conversation waits for your approval/],
+    ['asks a question', { planStatus: 'awaiting_clarification' }, /another conversation asks you a question/],
+  ])('is not sent, and leads to that plan: it %s', async (_what, plan, reason) => {
+    for (const planId of [undefined, 'A']) {
+      await open({ conversationId: 'B', ...plan });
+      useChatStore.setState({ conversations: useChatStore.getState().conversations.map((c) => ({ ...c, planId })) });
+      const before = plans();
+      await sendIt();
+      expect(await screen.findByRole('alert')).toHaveTextContent(reason);
+      expect(screen.getByRole('link', { name: 'Open the plan' })).toHaveAttribute('href', '/deep-agent/B');
+      expect(box()).toHaveValue('Now a poem');
+      expect(plans()).toBe(before);
+      expect(api.streamDeepAgentPlan).not.toHaveBeenCalled();
+      expect(api.getDeepAgentConversation).not.toHaveBeenCalled();
+      cleanup();
+    }
+  });
+
+  it('is not sent from a new conversation either', async () => {
+    await open({ conversationId: 'B', planStatus: 'awaiting_approval' });
+    vi.mocked(history.createConversation).mockResolvedValue({
+      id: 'new', title: 'New Chat', mode: 'manual', created_at: 'x', conversation_type: 'free_planning', job_position_id: 'jp',
+    });
+    await act(async () => useChatStore.getState().startFreshChat());
+    await act(() => useChatStore.getState().sendMessage('Now a poem'));
+    expect(plans()).toMatchObject({ conversationId: 'B', planStatus: 'awaiting_approval' });
+    expect(useChatStore.getState().notice).toMatchObject({ conversationId: 'new', planId: 'B', failed: true });
+    expect(box()).toHaveValue('Now a poem');
+  });
+
+  it('is sent while one is at work that goes on by itself', async () => {
+    await open({ conversationId: 'B', planStatus: 'executing', running: true, runId: 'run-B' });
+    useChatStore.setState({ conversations: useChatStore.getState().conversations.map((c) => ({ ...c, planId: undefined })) });
+    vi.mocked(api.createDeepAgentConversation).mockResolvedValue({ id: 'C' } as never);
+    await sendIt();
+    await vi.waitFor(() => expect(api.streamDeepAgentPlan).toHaveBeenCalled());
+    expect(api.terminateDeepAgentRun).not.toHaveBeenCalled();
+  });
+});
+
+describe('a conversation after a reload', () => {
+  const reload = () => openPage({ ...PLANNING, planId: undefined });
+  const planId = () => useChatStore.getState().getActiveConversation()?.planId;
+
+  it('still knows its plan, also when later messages were refused', async () => {
+    await open({ conversationId: null });
+    useChatStore.setState({ conversations: [{ ...PLANNING, planId: undefined }] });
+    vi.mocked(api.createDeepAgentConversation).mockResolvedValue({ id: 'C' } as never);
+    await sendIt();
+    await vi.waitFor(() => expect(records[0].metadata).toMatchObject({ plan_id: 'C' }));
+    await reload();
+    expect(planId()).toBe('C');
+
+    await sendIt();
+    expect(await screen.findByRole('alert')).toHaveTextContent(/still at work/);
+    records.shift();
+    await reload();
+    expect(planId()).toBe('C');
+  });
+
+  it('makes a new plan when that one was deleted', async () => {
+    await open({ conversationId: null });
+    vi.mocked(api.getDeepAgentConversation).mockRejectedValue(Object.assign(new Error('gone'), { status: 404 }));
+    vi.mocked(api.createDeepAgentConversation).mockResolvedValue({ id: 'C' } as never);
+    await sendIt();
+    await vi.waitFor(() => expect(planId()).toBe('C'));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 });

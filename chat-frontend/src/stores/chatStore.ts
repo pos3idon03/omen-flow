@@ -27,7 +27,7 @@ import { sameSession } from './session';
 import { isStillQueued } from '../api/waitForReviewer';
 import { isRefused } from '../utils/failedRequest';
 import { ANSWERED_LONG_AGO, LEFT_QUESTION } from '../utils/runQuestions';
-import { whyPlanStays } from '../utils/whyPlanStays';
+import { whyOtherPlanStays, whyPlanStays } from '../utils/whyPlanStays';
 
 const PENDING_ROUTE_MATCH_STORAGE_KEY = 'chat-pending-route-match';
 
@@ -246,6 +246,12 @@ export function toMessages(records: MessageRecord[]): ChatMessage[] {
   return msgs;
 }
 
+/** The plan of a conversation. Each message that came after it names it. */
+function planIdOf(records: MessageRecord[]): string | undefined {
+  const ids = records.map((r) => r.metadata?.plan_id).filter((id) => typeof id === 'string');
+  return ids[ids.length - 1] as string | undefined;
+}
+
 function navigateToConversation(conversationId: string | null): void {
   if (!_navigate) return;
   _navigate(conversationId ? `/threads/${conversationId}` : '/threads');
@@ -420,7 +426,10 @@ export const useChatStore = create<ChatStore>((set, get) => {
       // What came after the failure has an id of its own here, and may be saved by now.
       const isLoaded = (m: ChatMessage) =>
         loaded.some((known) => known.id === m.id || (hasFailed && known.role === m.role && known.content === m.content));
-      patch(convId, (c) => ({ messages: [...loaded, ...c.messages.filter((m) => !isLoaded(m))] }));
+      patch(convId, (c) => ({
+        messages: [...loaded, ...c.messages.filter((m) => !isLoaded(m))],
+        planId: c.planId ?? planIdOf(result.messages),
+      }));
       set({ hasMore: { ...get().hasMore, [convId]: result.has_more } });
     } catch (err) {
       if (isMine()) set({ historyErrors: { ...get().historyErrors, [convId]: asError(err).message } });
@@ -758,7 +767,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
         query: displayContent || text.trim(),
         response: '',
         message_type: 'pending',
-        metadata: { query_attachments: [] },
+        metadata: { query_attachments: [], plan_id: existingConv?.planId },
       });
       messageRecordId = record.id;
     } catch { /* non-blocking */ }
@@ -768,17 +777,21 @@ export const useChatStore = create<ChatStore>((set, get) => {
     beginRun(get, set, convId);
 
     const request = displayContent || text.trim();
+    const planOfIt = () => ({ plan_id: find(convId)?.planId });
     /** Answers the request itself: no run comes of it. */
     const reply = (role: 'system' | 'assistant', content: string, type: 'error' | 'no_match') => {
       add(convId, role, content);
       endRun(convId);
       const turn: Turn = { convId, query: request, recordId: messageRecordId, attachments: preUploaded };
-      void save(turn, { response: content, message_type: type });
+      void save(turn, { response: content, message_type: type, metadata: planOfIt() });
     };
     /** The message goes back into the box, with the reason. */
     const giveBack = (reason: string, planId: string) => {
       patch(convId, (c) => ({ messages: c.messages.filter((m) => m.id !== userMsg.id) }));
-      if (messageRecordId) void save({ convId, recordId: messageRecordId, attachments: preUploaded }, { message_type: 'withdrawn' });
+      if (messageRecordId) {
+        const turn: Turn = { convId, recordId: messageRecordId, attachments: preUploaded };
+        void save(turn, { message_type: 'withdrawn', metadata: planOfIt() });
+      }
       endRun(convId);
       set({
         returned: { conversationId: convId, text: request, attachments: preUploaded ?? [] },
@@ -811,6 +824,12 @@ export const useChatStore = create<ChatStore>((set, get) => {
         const { useDeepAgentStore } = await import('./deepAgentStore');
         const plans = useDeepAgentStore.getState();
         const known = find(convId)?.planId;
+        const other = plans.conversationId;
+        const otherReason = other && other !== known && whyOtherPlanStays(plans);
+        if (otherReason) {
+          giveBack(`${otherReason} This was not sent.`, other);
+          return;
+        }
         // The plan on the screen can be of another conversation.
         if (known && known !== plans.conversationId) await plans.loadConversation(known);
         else if (!known) plans.clear();
@@ -825,6 +844,8 @@ export const useChatStore = create<ChatStore>((set, get) => {
         endRun(convId);
         if (!planId) throw new Error(useDeepAgentStore.getState().error ?? 'The plan could not be started');
         patch(convId, () => ({ planId }));
+        const turn: Turn = { convId, query: request, recordId: messageRecordId, attachments: preUploaded };
+        void save(turn, { metadata: planOfIt() });
         if (get().activeConversationId === convId) _navigate?.(`/deep-agent/${planId}`);
       } catch (err) {
         if (isHere()) reply('system', `Free planning failed: ${err instanceof Error ? err.message : 'Unknown error'}`, 'error');
