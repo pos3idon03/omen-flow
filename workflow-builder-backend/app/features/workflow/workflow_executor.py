@@ -2025,7 +2025,12 @@ async def _dispatch_approval(
     """
     from app.features.agents import waiting_steps
     from app.features.approvals import approval_manager
-    from app.features.approvals.approval_formatter import format_guard_description, slack_content
+    from app.features.approvals.approval_formatter import (
+        TOOL_FAILURE,
+        format_failure_metadata,
+        format_guard_description,
+        slack_content,
+    )
     from app.features.channels.slack_approval import (
         fits_in_section,
         send_approval_message,
@@ -2051,6 +2056,8 @@ async def _dispatch_approval(
         )
 
     metadata = {**(interrupt.get("approval_metadata") or {}), "target_type": target_type}
+    if interrupt.get("interrupt_type") == TOOL_FAILURE:
+        metadata |= format_failure_metadata(interrupt)
     if interrupt.get("may_be_partly_done"):
         metadata["note"] = PARTLY_DONE_WARNING
     elif interrupt.get("agent_not_loaded"):

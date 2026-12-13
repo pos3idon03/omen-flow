@@ -3,6 +3,7 @@
 import json
 
 import pytest
+from langchain_core.messages import ToolMessage
 
 from app.features.agents import waiting_steps
 from app.features.approvals import approval_formatter, approval_manager
@@ -10,6 +11,8 @@ from app.features.channels import slack_approval
 from app.features.channels.channel_replier import extract_sender_key
 from app.features.workflow import pause_gate, routing_agent, workflow_executor
 from app.features.workflow.interrupt_notify import question_id
+from app.graph.nodes.agent_node.tool_execution import check_tool_failure_escalation
+from app.graph.nodes.agent_node.tool_recovery_middleware import RecoveryAction, ToolRecoveryMiddleware
 from app.utils.errors import ApprovalOutOfDateError, TooLongForSlackError
 from tests.features.approvals.agent_kit import asks, call
 from tests.features.approvals.test_a_stopped_run_never_acts import for_the_sender, run_job, send
@@ -334,3 +337,45 @@ async def test_a_warning_above_a_short_action_leaves_both_buttons(dispatch, slac
     await dispatch(may_be_partly_done=True)
     assert sections(slack.sent[0])[0].startswith(PARTLY_DONE)
     assert buttons(slack.sent[0]) == ["workflow_approve", "workflow_reject"]
+
+
+# -- a question about a tool that keeps failing ------------------------------------------------------------------------------
+
+FAILING = "Tool 'create_note' has failed 3 times with a permanent error (auth).\nError: 401 unauthorized"
+
+
+async def test_a_question_about_a_failing_tool_says_so(flow, team, rows, client, monkeypatch):
+    results = ToolMessage(
+        "401 unauthorized", tool_call_id="c1", name="create_note",
+        additional_kwargs={"is_permanent": True, "error_category": "auth"},
+    )
+
+    async def escalates(self, _):
+        asked = check_tool_failure_escalation([results], {"create_note": 2}, "Mailer")
+        return RecoveryAction(type="escalate", failed_tool="create_note", escalation_data=asked)
+
+    monkeypatch.setattr(ToolRecoveryMiddleware, "process_tool_results", escalates)
+    team.says(asks(call("create_note", "c1", text="hi")))
+    await flow.start()
+    [row] = (await client.get("/approvals/categorised")).json()["to_give"]
+    shown = row["metadata"]
+    assert (shown["question"], shown["tool_name"]) == ("tool_failure", "create_note")
+    assert "create_note" in shown["failure"] and "401 unauthorized" in shown["failure"]
+    assert row["description"] == shown["failure"]
+
+
+async def test_an_action_is_not_marked_as_a_failing_tool(run, rows):
+    await run.start(SEND)
+    assert not {"question", "failure"} & set(rows()[0]["metadata"])
+
+
+async def test_slack_says_what_the_buttons_do_for_a_failing_tool(dispatch, slack):  # noqa: F811
+    await dispatch(
+        interrupt_type="tool_failure", tool_name="create_note", interrupt_prompt=FAILING, interrupt_content=None,
+        may_be_partly_done=True,
+    )
+    [text] = sections(slack.sent[0])
+    assert text.startswith(PARTLY_DONE) and FAILING in text and buttons(slack.sent[0]) == ["workflow_approve", "workflow_reject"]
+    assert text.endswith(
+        "Approve: the agent is told to try this tool again. Reject: the agent is told to go on without it."
+    )

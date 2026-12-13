@@ -3,7 +3,7 @@
 import uuid
 from typing import Any
 
-from app.features.approvals.approval_formatter import is_too_long, slack_content
+from app.features.approvals.approval_formatter import TOOL_FAILURE, is_too_long, slack_content
 from app.features.channels import channel_manager, slack_client
 from app.features.channels.channel_replier import escape_slack
 from app.features.channels.channel_secrets import get_secret
@@ -20,6 +20,10 @@ MAX_SECTION_LENGTH = 3000  # Slack refuses the whole message above this
 SHORTENED_NOTE = "\n… (shortened; the app shows more)"
 _DEFAULT_PROMPT = "Someone needs your approval."
 _FENCE = "```"
+# What ``reviewed_calls`` makes of the two answers about a failing tool.
+_FAILURE_ANSWERS = (
+    "Approve: the agent is told to try this tool again. Reject: the agent is told to go on without it."
+)
 
 
 def _encode_action_value(approval_id: str, decision: str) -> str:
@@ -78,7 +82,9 @@ def _content_section(content: str) -> tuple[dict[str, Any], bool]:
 
 def slack_prompt(asked: dict[str, Any], metadata: dict[str, Any] | None) -> str:
     """The question as Slack shows it: below its note, which comes first so that it is never cut."""
-    parts = ((metadata or {}).get("note"), asked.get("interrupt_prompt"))
+    metadata = metadata or {}
+    answers = _FAILURE_ANSWERS if metadata.get("question") == TOOL_FAILURE else ""
+    parts = (metadata.get("note"), asked.get("interrupt_prompt"), answers)
     return "\n\n".join(part for part in parts if part)
 
 

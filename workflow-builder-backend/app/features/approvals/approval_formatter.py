@@ -15,6 +15,7 @@ def get_tool_display_name(tool_name: str) -> str:
     return label.title() if label else tool_name
 
 
+TOOL_FAILURE = "tool_failure"  # the type of that question, and ``question`` in the metadata of its approval
 SHORTENED = "… (shortened)"
 # Of all arguments of an approval together, without their names. Nobody can approve an action with more.
 MAX_ARGUMENTS_SHOWN = 50_000
@@ -141,6 +142,13 @@ def format_human_metadata(
         "tool_name": None,
         "tool_display_name": None,
         "content_preview": {"type": "review"},
+    }
+
+
+def format_failure_metadata(asked: dict[str, Any]) -> dict[str, Any]:
+    """Marks a question about a tool that keeps failing: its answer is guidance and lets no action through."""
+    return {
+        "question": TOOL_FAILURE, "tool_name": asked.get("tool_name"), "failure": asked.get("interrupt_prompt") or "",
     }
 
 
