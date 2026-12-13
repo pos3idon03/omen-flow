@@ -12,6 +12,7 @@ from app.dtos.version_dto import (
 from app.features.auth.dependencies import require_builder_dep
 from app.features.versioning import version_service
 from app.features.versioning.version_service import ENTITY_PROMPT, ENTITY_TOOL
+from app.utils.errors import text_for_people
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -81,7 +82,7 @@ async def _revert_version(
         )
     except Exception as exc:
         logger.exception("Revert failed for %s %s to %s", entity_type, entity_id, sha)
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail=text_for_people(exc)) from exc
 
     history = await version_service.get_history(entity_type, entity_id, limit=1)
     meta = history[0] if history else {

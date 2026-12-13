@@ -4,6 +4,7 @@ import pytest
 
 from app.features.versioning import version_service
 from app.features.versioning.git_repo import version_repo
+from app.utils.errors import UNEXPECTED_MESSAGE
 
 ID = "00000000-0000-0000-0000-0000000000d1"
 
@@ -40,7 +41,8 @@ async def test_another_name_is_not_found_and_changes_nothing(client, versions, h
     before = {p: p.read_bytes() for p in history.rglob("*") if p.is_file() and ".git" not in p.parts}
     for path in (name, f"{name}/diff"):
         assert (await client.get(f"/prompts/{ID}/versions/{path}")).status_code == 404
-    assert (await client.post(f"/prompts/{ID}/versions/{name}/revert", json={})).status_code == 400
+    answer = await client.post(f"/prompts/{ID}/versions/{name}/revert", json={})
+    assert (answer.status_code, answer.json()) == (400, {"detail": UNEXPECTED_MESSAGE})
     assert {p: p.read_bytes() for p in history.rglob("*") if p.is_file() and ".git" not in p.parts} == before
 
 
