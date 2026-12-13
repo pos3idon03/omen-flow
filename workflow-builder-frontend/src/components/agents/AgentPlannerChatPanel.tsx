@@ -18,6 +18,7 @@ import type {
   PlannerRecommendedTool,
   PlannerAnalysis,
 } from '../../types/agent';
+import { firstPress } from '../../utils/firstPress';
 
 interface AgentPlannerChatPanelProps {
   initialIntent?: string;
@@ -477,7 +478,7 @@ export default function AgentPlannerChatPanel({
           disabled={running || !!toolSelection}
         />
         {running ? (
-          <Button size="sm" variant="danger" onClick={handleStop}>Stop</Button>
+          <Button size="sm" variant="danger" onClick={firstPress(handleStop)}>Stop</Button>
         ) : (
           <Button
             size="sm"

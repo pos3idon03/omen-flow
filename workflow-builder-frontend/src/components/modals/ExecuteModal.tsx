@@ -20,6 +20,7 @@ import { isAboutTool, type ToolQuestion } from '../../utils/actionReview';
 import type { ApprovalDecision } from '../../types/approval';
 import type { Attachment } from '../../types/execution';
 import { Play, Square, Loader2, Check, AlertCircle } from 'lucide-react';
+import { firstPress } from '../../utils/firstPress';
 
 interface ExecuteModalProps {
   open: boolean;
@@ -408,7 +409,7 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
                 <Play size={14} /> {anyUploading ? 'Uploading...' : question ? 'Send answer' : 'Run'}
               </Button>
             ) : (
-              <Button variant="danger" onClick={handleStop} disabled={stopping}>
+              <Button variant="danger" onClick={firstPress(handleStop)} disabled={stopping}>
                 <Square size={14} /> {stopping ? 'Stopping...' : 'Stop'}
               </Button>
             )}

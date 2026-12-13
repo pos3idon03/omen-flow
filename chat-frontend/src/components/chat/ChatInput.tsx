@@ -8,6 +8,7 @@ import { uploadAttachment } from '../../api/chat';
 import { isAboutTool } from '../../utils/actionReview';
 import type { ChatMessage } from '../../types/chat';
 import type { Attachment } from '../../types/execution';
+import { firstPress } from '../../utils/firstPress';
 
 type UploadStatus = 'uploading' | 'uploaded' | 'error';
 
@@ -208,7 +209,7 @@ export default function ChatInput({ disabled = false, question }: ChatInputProps
             {running ? (
               <button
                 type="button"
-                onClick={stopExecution}
+                onClick={firstPress(stopExecution)}
                 disabled={stopping}
                 className="shrink-0 min-w-[44px] h-11 md:min-w-[36px] md:h-9 px-3 flex items-center justify-center gap-1.5
                   rounded-full bg-spotify-red text-white text-sm font-medium hover:brightness-110

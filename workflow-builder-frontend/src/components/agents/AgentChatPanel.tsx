@@ -21,6 +21,7 @@ import { isConversationGone, isLost, isNotTaken, isTurnedAway, LOST_REQUEST, NO_
 import type { ApprovalDecision } from '../../types/approval';
 import type { AgentChatEvent, AgentChatMessage } from '../../types/agent';
 import type { Attachment } from '../../types/execution';
+import { firstPress } from '../../utils/firstPress';
 
 interface ThinkingEntry {
   kind: 'reasoning';
@@ -713,7 +714,7 @@ export default function AgentChatPanel({
             </button>
           </div>
           {running ? (
-            <Button size="sm" variant="danger" onClick={handleStop} disabled={stopping}>
+            <Button size="sm" variant="danger" onClick={firstPress(handleStop)} disabled={stopping}>
               {stopping ? 'Stopping...' : 'Stop'}
             </Button>
           ) : (

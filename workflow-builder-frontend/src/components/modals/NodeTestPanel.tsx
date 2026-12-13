@@ -7,6 +7,7 @@ import { uploadAttachment } from '../../api/execution';
 import { streamNodeTest, type NodeTestEvent } from '../../api/nodes';
 import { NO_LAST_EVENT } from '../../utils/failedRequest';
 import type { Attachment } from '../../types/execution';
+import { firstPress } from '../../utils/firstPress';
 
 interface ThinkingEntry {
   kind: 'reasoning';
@@ -267,7 +268,7 @@ export default function NodeTestPanel({
           </button>
         </div>
         {running ? (
-          <Button size="sm" variant="danger" onClick={handleStop}>
+          <Button size="sm" variant="danger" onClick={firstPress(handleStop)}>
             Stop
           </Button>
         ) : (

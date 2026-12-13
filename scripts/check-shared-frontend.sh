@@ -11,6 +11,7 @@ while read -r file; do
   fi
 done <<'FILES'
 __tests__/MessageExport.test.tsx
+__tests__/VoiceRecorder.test.tsx
 __tests__/approvalRow.ts
 __tests__/approvalText.test.ts
 __tests__/changePassword.test.ts
@@ -39,6 +40,7 @@ utils/actionReview.ts
 utils/approvalText.ts
 utils/closedQuestion.ts
 utils/failedRequest.ts
+utils/firstPress.ts
 utils/formatApiErrorMessage.ts
 utils/runQuestions.ts
 utils/runtimeConfig.ts

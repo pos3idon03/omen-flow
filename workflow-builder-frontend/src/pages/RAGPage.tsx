@@ -35,6 +35,7 @@ export default function RAGPage() {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [mode, setMode] = useState<RAGStoreMode>('graph');
+  const [creating, setCreating] = useState(false);
 
   const filteredStores = useMemo(() => {
     const q = search.toLowerCase().trim();
@@ -57,7 +58,8 @@ export default function RAGPage() {
   }, [fetchStores]);
 
   const handleCreate = async () => {
-    if (!name.trim()) return;
+    if (!name.trim() || creating) return;
+    setCreating(true);
     try {
       const store = await createStore({ name: name.trim(), description, mode, config: {} });
       addToast(`${mode === 'graph' ? 'Knowledge graph' : 'Vector store'} created`, 'success');
@@ -68,6 +70,8 @@ export default function RAGPage() {
       navigate(`/rag/${store.id}`);
     } catch (err) {
       addToast((err as Error).message, 'error');
+    } finally {
+      setCreating(false);
     }
   };
 
@@ -245,8 +249,8 @@ export default function RAGPage() {
             <Button variant="secondary" onClick={() => setCreateOpen(false)}>
               Cancel
             </Button>
-            <Button onClick={handleCreate} disabled={!name.trim()}>
-              Create
+            <Button onClick={handleCreate} disabled={!name.trim() || creating}>
+              {creating ? 'Creating...' : 'Create'}
             </Button>
           </div>
         </div>
