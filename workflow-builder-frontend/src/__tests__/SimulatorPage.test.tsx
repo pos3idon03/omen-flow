@@ -5,6 +5,7 @@ import SimulatorPage from '../pages/SimulatorPage';
 import * as api from '../api/simulator';
 import { useSimulatorV2Store } from '../stores/simulatorV2Store';
 import { useUIStore } from '../stores/uiStore';
+import { asRole } from './asRole';
 
 vi.mock('../api/simulator');
 vi.mock('../api/workflows', () => ({ listWorkflows: vi.fn().mockResolvedValue([]) }));
@@ -23,6 +24,7 @@ async function run(...events: object[]) {
 }
 
 beforeEach(() => {
+  asRole('Builder');
   vi.clearAllMocks();
   window.HTMLElement.prototype.scrollIntoView = vi.fn();
   vi.mocked(api.listSuites).mockResolvedValue([]);

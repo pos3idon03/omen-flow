@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
+import { useCanBuild } from '../hooks/useRole';
 import { useWorkflowStore } from '../stores/workflowStore';
 import { useAgentStore } from '../stores/agentStore';
 import { useSimulatorV2Store } from '../stores/simulatorV2Store';
@@ -47,6 +48,7 @@ export default function SimulatorPage() {
   const fetchAgents = useAgentStore((s) => s.fetchAgents);
 
   const store = useSimulatorV2Store();
+  const canBuild = useCanBuild();
   const [tab, setTab] = useState<Tab>('suite');
 
   useEffect(() => {
@@ -85,6 +87,9 @@ export default function SimulatorPage() {
           selectedId={store.entityId}
           onSelect={handleEntitySelect}
         />
+        <p className="text-sm text-spotify-silver">
+          Tools are always replaced by mocks here, so a run sends and changes nothing for real.
+        </p>
 
         {store.entityId && (
           <>
@@ -96,14 +101,14 @@ export default function SimulatorPage() {
             {/* Tab Navigation */}
             <div className="flex gap-2 border-b border-spotify-gray pb-2">
               <TabButton active={tab === 'suite'} onClick={() => setTab('suite')} icon={<FlaskConical size={14} />} label="Suite Builder" />
-              <TabButton active={tab === 'run'} onClick={() => setTab('run')} icon={<Play size={14} />} label="Run" />
+              {canBuild && <TabButton active={tab === 'run'} onClick={() => setTab('run')} icon={<Play size={14} />} label="Run" />}
               <TabButton active={tab === 'scorecard'} onClick={() => setTab('scorecard')} icon={<BarChart3 size={14} />} label="Scorecard" />
               <TabButton active={tab === 'analysis'} onClick={() => setTab('analysis')} icon={<Shield size={14} />} label="Analysis" />
               <TabButton active={tab === 'history'} onClick={() => setTab('history')} icon={<History size={14} />} label="History" />
             </div>
 
             {tab === 'suite' && <SuiteBuilderTab />}
-            {tab === 'run' && <RunTab />}
+            {tab === 'run' && canBuild && <RunTab />}
             {tab === 'scorecard' && <ScorecardTab />}
             {tab === 'analysis' && <AnalysisTab />}
             {tab === 'history' && <HistoryTab />}
@@ -202,6 +207,7 @@ function HealthBadge({ score, lastRun }: { score: number; lastRun: any }) {
 
 function SuiteBuilderTab() {
   const store = useSimulatorV2Store();
+  const canBuild = useCanBuild();
   const addToast = useUIStore((s) => s.addToast);
   const [newSuiteName, setNewSuiteName] = useState('');
   const [newScenarioInput, setNewScenarioInput] = useState('');
@@ -266,19 +272,23 @@ function SuiteBuilderTab() {
             </select>
           </div>
         )}
-        <div className="flex gap-2 items-end">
-          <input
-            className="spotify-input text-sm"
-            placeholder="New suite name"
-            value={newSuiteName}
-            onChange={(e) => setNewSuiteName(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && handleCreateSuite()}
-          />
-          <Button size="sm" variant="secondary" onClick={handleCreateSuite}>
-            <Plus size={14} /> Create
-          </Button>
-        </div>
+        {canBuild && (
+          <div className="flex gap-2 items-end">
+            <input
+              className="spotify-input text-sm"
+              placeholder="New suite name"
+              value={newSuiteName}
+              onChange={(e) => setNewSuiteName(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && handleCreateSuite()}
+            />
+            <Button size="sm" variant="secondary" onClick={handleCreateSuite}>
+              <Plus size={14} /> Create
+            </Button>
+          </div>
+        )}
       </div>
+
+      {!canBuild && store.suites.length === 0 && <p className="text-sm text-spotify-silver">No suites yet.</p>}
 
       {store.currentSuite && (
         <>
@@ -300,30 +310,34 @@ function SuiteBuilderTab() {
                   <div className="text-sm text-spotify-silver truncate bg-spotify-gray/20 rounded px-3 py-2">
                     {s.expected_output || '(no expected output)'}
                   </div>
-                  <Button size="sm" variant="ghost" onClick={() => store.removeScenario(idx)}>
-                    <Trash2 size={12} />
-                  </Button>
+                  {canBuild && (
+                    <Button size="sm" variant="ghost" aria-label={`Remove scenario ${idx + 1}`} onClick={() => store.removeScenario(idx)}>
+                      <Trash2 size={12} />
+                    </Button>
+                  )}
                 </div>
               ))}
             </div>
 
-            <div className="grid grid-cols-[1fr_1fr_auto] gap-3 items-end mt-3">
-              <input
-                className="spotify-input text-sm"
-                placeholder="Input message"
-                value={newScenarioInput}
-                onChange={(e) => setNewScenarioInput(e.target.value)}
-              />
-              <input
-                className="spotify-input text-sm"
-                placeholder="Expected output (optional)"
-                value={newScenarioExpected}
-                onChange={(e) => setNewScenarioExpected(e.target.value)}
-              />
-              <Button size="sm" variant="secondary" onClick={handleAddScenario}>
-                <Plus size={14} />
-              </Button>
-            </div>
+            {canBuild && (
+              <div className="grid grid-cols-[1fr_1fr_auto] gap-3 items-end mt-3">
+                <input
+                  className="spotify-input text-sm"
+                  placeholder="Input message"
+                  value={newScenarioInput}
+                  onChange={(e) => setNewScenarioInput(e.target.value)}
+                />
+                <input
+                  className="spotify-input text-sm"
+                  placeholder="Expected output (optional)"
+                  value={newScenarioExpected}
+                  onChange={(e) => setNewScenarioExpected(e.target.value)}
+                />
+                <Button size="sm" variant="secondary" aria-label="Add scenario" onClick={handleAddScenario}>
+                  <Plus size={14} />
+                </Button>
+              </div>
+            )}
           </section>
 
           {/* Evaluators */}
@@ -349,42 +363,46 @@ function SuiteBuilderTab() {
                       {e.check && `check: ${e.check}`}
                     </span>
                   </div>
-                  <Button size="sm" variant="ghost" onClick={() => store.removeEvaluator(idx)}>
-                    <Trash2 size={12} />
-                  </Button>
+                  {canBuild && (
+                    <Button size="sm" variant="ghost" aria-label={`Remove rule ${idx + 1}`} onClick={() => store.removeEvaluator(idx)}>
+                      <Trash2 size={12} />
+                    </Button>
+                  )}
                 </div>
               ))}
             </div>
 
-            <div className="flex gap-3 items-end mt-3">
-              <div>
-                <label className="block text-xs text-spotify-silver mb-1">Type</label>
-                <select
-                  className="spotify-input text-sm"
-                  value={evalType}
-                  onChange={(e) => setEvalType(e.target.value)}
-                >
-                  {EVALUATOR_TYPES.map((t) => (
-                    <option key={t.value} value={t.value}>{t.label}</option>
-                  ))}
-                </select>
+            {canBuild && (
+              <div className="flex gap-3 items-end mt-3">
+                <div>
+                  <label className="block text-xs text-spotify-silver mb-1">Type</label>
+                  <select
+                    className="spotify-input text-sm"
+                    value={evalType}
+                    onChange={(e) => setEvalType(e.target.value)}
+                  >
+                    {EVALUATOR_TYPES.map((t) => (
+                      <option key={t.value} value={t.value}>{t.label}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex-1">
+                  <label className="block text-xs text-spotify-silver mb-1">
+                    Config JSON (e.g. {`{"tool_name": "searxng_search"}`})
+                  </label>
+                  <input
+                    className="spotify-input text-sm w-full"
+                    placeholder='{"tool_name": "...", "field": "..."}'
+                    value={evalConfig}
+                    onChange={(e) => setEvalConfig(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && handleAddEvaluator()}
+                  />
+                </div>
+                <Button size="sm" variant="secondary" onClick={handleAddEvaluator}>
+                  <Plus size={14} /> Add
+                </Button>
               </div>
-              <div className="flex-1">
-                <label className="block text-xs text-spotify-silver mb-1">
-                  Config JSON (e.g. {`{"tool_name": "searxng_search"}`})
-                </label>
-                <input
-                  className="spotify-input text-sm w-full"
-                  placeholder='{"tool_name": "...", "field": "..."}'
-                  value={evalConfig}
-                  onChange={(e) => setEvalConfig(e.target.value)}
-                  onKeyDown={(e) => e.key === 'Enter' && handleAddEvaluator()}
-                />
-              </div>
-              <Button size="sm" variant="secondary" onClick={handleAddEvaluator}>
-                <Plus size={14} /> Add
-              </Button>
-            </div>
+            )}
           </section>
         </>
       )}
@@ -505,11 +523,12 @@ function RunTab() {
 
 function ScorecardTab() {
   const store = useSimulatorV2Store();
+  const canBuild = useCanBuild();
 
   if (!store.currentRun) {
     return (
       <div className="text-spotify-silver text-sm py-8">
-        No run results yet. Run a test suite to see the scorecard.
+        No run is open. {canBuild ? 'Run a test suite' : 'Choose a run in the history'} to see the scorecard.
       </div>
     );
   }
@@ -672,6 +691,7 @@ function AnalysisTab() {
 
 function HistoryTab() {
   const store = useSimulatorV2Store();
+  const canBuild = useCanBuild();
 
   useEffect(() => {
     store.fetchRuns();
@@ -710,24 +730,26 @@ function HistoryTab() {
                   </p>
                 </div>
               </div>
-              <div className="flex gap-2">
-                {!run.is_baseline && run.status === 'completed' && (
-                  <Button size="sm" variant="ghost" onClick={(e) => { e.stopPropagation(); store.setBaseline(run.id); }}>
-                    <Target size={12} /> Baseline
+              {canBuild && (
+                <div className="flex gap-2">
+                  {!run.is_baseline && run.status === 'completed' && (
+                    <Button size="sm" variant="ghost" onClick={(e) => { e.stopPropagation(); store.setBaseline(run.id); }}>
+                      <Target size={12} /> Baseline
+                    </Button>
+                  )}
+                  <Button size="sm" variant="ghost" onClick={(e) => {
+                      e.stopPropagation();
+                      store.exportToPhoenix(run.id).then((project) => {
+                        if (project) {
+                          const phoenixBase = import.meta.env.VITE_PHOENIX_URL || 'http://127.0.0.1:6006';
+                          window.open(`${phoenixBase}/projects`, '_blank');
+                        }
+                      });
+                    }}>
+                    <ExternalLink size={12} /> Phoenix
                   </Button>
-                )}
-                <Button size="sm" variant="ghost" onClick={(e) => {
-                    e.stopPropagation();
-                    store.exportToPhoenix(run.id).then((project) => {
-                      if (project) {
-                        const phoenixBase = import.meta.env.VITE_PHOENIX_URL || 'http://127.0.0.1:6006';
-                        window.open(`${phoenixBase}/projects`, '_blank');
-                      }
-                    });
-                  }}>
-                  <ExternalLink size={12} /> Phoenix
-                </Button>
-              </div>
+                </div>
+              )}
             </div>
           ))}
         </div>

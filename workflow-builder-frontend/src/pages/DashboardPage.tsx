@@ -329,7 +329,7 @@ export default function DashboardPage() {
           </div>
         )}
 
-        <RoutingLogsTable />
+        {canBuild && <RoutingLogsTable />}
       </div>
 
       <CreateWorkflowModal

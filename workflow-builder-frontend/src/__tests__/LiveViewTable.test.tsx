@@ -28,7 +28,7 @@ describe('LiveViewTable', () => {
   });
 
   it('renders column headers including Actions', () => {
-    render(<LiveViewTable runs={[makeRun()]} loading={false} />);
+    render(<LiveViewTable runs={[makeRun()]} loading={false} onForceStop={vi.fn()} />);
 
     expect(screen.getByText('Workflow Name')).toBeInTheDocument();
     expect(screen.getByText('DateTime Started')).toBeInTheDocument();
@@ -91,7 +91,7 @@ describe('LiveViewTable', () => {
       makeRun({ thread_id: 't1' }),
       makeRun({ thread_id: 't2' }),
     ];
-    render(<LiveViewTable runs={runs} loading={false} />);
+    render(<LiveViewTable runs={runs} loading={false} onForceStop={vi.fn()} />);
     const stopButtons = screen.getAllByRole('button', { name: /^stop/i });
     expect(stopButtons).toHaveLength(2);
   });
@@ -116,6 +116,7 @@ describe('LiveViewTable', () => {
         runs={[makeRun()]}
         loading={false}
         stoppingIds={stoppingIds}
+        onForceStop={vi.fn()}
       />,
     );
     const btn = screen.getByRole('button', { name: /^stop/i });
