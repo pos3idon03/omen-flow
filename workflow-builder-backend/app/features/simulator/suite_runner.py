@@ -176,6 +176,7 @@ async def _invoke_agent_dry_run(
         [],
         message,
         attachments,
+        agent_id=agent_id,
         max_iterations=max_iterations,
     )
 
