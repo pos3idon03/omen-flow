@@ -242,3 +242,36 @@ describe('the end of a plan', () => {
     expect(screen.queryByText(/^Plan \d:/)).not.toBeInTheDocument();
   });
 });
+
+describe('a plan that the server refuses', () => {
+  const refused = (status: number, message: string) => Object.assign(new Error(message), { status });
+
+  it('says why nothing was started, also after a reload, and takes another request', async () => {
+    vi.mocked(api.startDeepAgentRun).mockRejectedValue(refused(403, 'You may not use this agent.'));
+    await open();
+    await userEvent.click(approve()!);
+    expect(screen.getByRole('alert')).toHaveTextContent('You may not use this agent. Nothing was started. You can ask for another plan.');
+    expect(screen.getByRole('textbox', { name: 'Message' })).toBeEnabled();
+    await reload();
+    expect(screen.getByText('Error')).toBeInTheDocument();
+    expect(screen.getByText(/You may not use this agent\. Nothing was started/)).toBeInTheDocument();
+  });
+
+  it('can be loaded again after a 503', async () => {
+    await open();
+    vi.mocked(api.getDeepAgentConversation).mockRejectedValueOnce(refused(503, 'This cannot be opened right now.'));
+    await reload();
+    expect(screen.getByRole('alert')).toHaveTextContent('This cannot be opened right now.');
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(screen.getByText('Awaiting approval')).toBeInTheDocument();
+  });
+
+  it('does not wait for a run that the server does not know', async () => {
+    await open();
+    await userEvent.click(approve()!);
+    vi.mocked(api.getDeepAgentRunStatus).mockRejectedValue(refused(404, 'Run not found'));
+    status = 'completed';
+    await reload();
+    expect(s()).toMatchObject({ planStatus: 'done', runId: null, running: false });
+  });
+});

@@ -7,7 +7,7 @@ import { pollEvaluation } from '../api/evaluations';
 import { terminateThread } from '../api/chat';
 import { terminateRun } from '../api/runs';
 import { waitForReviewer } from '../api/waitForReviewer';
-import { isLost, isNotTaken, isRefused, LOST_REQUEST, NO_LAST_EVENT } from '../utils/failedRequest';
+import { isConversationGone, isLost, isNotTaken, isRefused, isTurnedAway, CONVERSATION_GONE, LOST_REQUEST, NO_LAST_EVENT } from '../utils/failedRequest';
 import { afterRefusal, isLastEvent, isQuestionOutdated, keptText, questionOf, type Question } from '../utils/runQuestions';
 import { showStop } from '../utils/stopOutcome';
 import { clearActiveRun, updatePersistedRunProgress } from './activeRun';
@@ -288,6 +288,8 @@ export function conversationsOf(get: Get, set: Set) {
       onError: (err) => {
         stopWatching(convId);
         if (handlers) handlers.onError(err);
+        // Asked again after each reload, it would say the same.
+        else if (isRefused(err)) leave(convId, err.message);
         else {
           note(convId, { runId: undefined });
           say(convId, err.message, true);
@@ -476,12 +478,26 @@ export function turnHandlers(get: Get, set: Set, turn: Turn) {
     patch(convId, (c) => ({ messages: c.messages.filter((m) => m.id !== messageId) }));
     if (turn.recordId) void save(turn, { message_type: 'withdrawn' });
     const text = typed ? keptText(typed, reason) : '';
+    const isGone = isConversationGone(reason);
     set({
       ...(text || turn.attachments?.length
         ? { returned: { conversationId: convId, text, attachments: turn.attachments ?? [] } }
         : {}),
-      notice: { conversationId: convId, text: reason.message || 'This was not sent.', failed: true },
+      notice: {
+        conversationId: convId,
+        text: `${reason.message || 'This was not sent.'}${isGone ? ' Send your text again to begin a new one here.' : ''}`,
+        failed: true,
+      },
     });
+
+    if (isGone) {
+      patch(convId, () => ({ threadId: undefined }));
+      // Not the same refusal again after a reload.
+      updateConversation(convId, { thread_id: '' })?.catch(() => {});
+      const open = openQuestionIn(find(convId)?.messages ?? []);
+      if (open) close(convId, open, CONVERSATION_GONE);
+      return;
+    }
 
     if (!isQuestionOutdated(reason)) return;
     const next = afterRefusal(null, reason);
@@ -529,7 +545,7 @@ export function turnHandlers(get: Get, set: Set, turn: Turn) {
   };
 
   const isRefusal = (reason: SSEEvent | Error) => {
-    if (isQuestionOutdated(reason)) return true;
+    if (isQuestionOutdated(reason) || (!turn.runId && isTurnedAway(reason))) return true;
     if (!turn.answers || turn.answers.queued) return false;
     // Without a message nothing was answered, so nothing can have been taken.
     return !turn.answers.messageId || isNotTaken(reason);

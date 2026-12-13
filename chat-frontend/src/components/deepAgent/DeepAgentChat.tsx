@@ -220,6 +220,9 @@ export default function DeepAgentChat() {
             <p className="text-xs text-red-400">{error}</p>
           </div>
         )}
+        {error && conversationId && messages.length === 0 && (
+          <Button size="sm" variant="secondary" onClick={() => void loadConversation(conversationId)}>Try again</Button>
+        )}
 
         <div ref={bottomRef} />
       </div>

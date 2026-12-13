@@ -449,8 +449,8 @@ export const useChatStore = create<ChatStore>((set, get) => {
       status = await getRunStatus(runId);
     } catch (err) {
       // Without an answer nothing is known, and it is asked for again later.
-      if (isMine() && isRefused(err)) clearActiveRun(runId);
-      return;
+      if (!isMine() || !isRefused(err)) return;
+      status = { run_id: runId, status: 'refused', last_event: { type: 'error', message: (err as Error).message } };
     }
     if (isTaken()) return;
 
@@ -532,7 +532,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
           title: c.title,
           mode: c.mode as 'manual' | 'auto',
           workflowId: c.workflow_id ?? undefined,
-          threadId: prev?.threadId ?? c.thread_id ?? undefined,
+          threadId: (prev?.threadId ?? c.thread_id) || undefined,
           messages: prev?.messages ?? [],
           createdAt: c.created_at,
           jobPositionId: c.job_position_id ?? undefined,

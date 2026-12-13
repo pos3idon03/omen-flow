@@ -17,7 +17,7 @@ import {
   getDeepAgentConversation,
 } from '../api/deepAgent';
 import { isStillQueued } from '../api/waitForReviewer';
-import { isLost, LOST_REQUEST } from '../utils/failedRequest';
+import { isConversationGone, isLost, isNotTaken, isRefused, LOST_REQUEST } from '../utils/failedRequest';
 import { approvalOf, isNote, isSamePlan, newestPlan, NOTE, plansOfRuns, SAVES_APPROVAL } from '../utils/storedPlan';
 import { useApprovalStore } from './approvalStore';
 import { sameSession } from './session';
@@ -435,7 +435,7 @@ export const useDeepAgentStore = create<DeepAgentState>((set, get) => ({
       const isGone = (err as { status?: number }).status === 404;
       set(isGone
         ? { error: 'This plan does not exist any more.', planStatus: 'error', conversationId: null }
-        : { error: 'Failed to load conversation', planStatus: 'error' });
+        : { error: isNotTaken(err) ? (err as Error).message : 'Failed to load conversation', planStatus: 'error' });
     }
   },
 
@@ -444,7 +444,9 @@ export const useDeepAgentStore = create<DeepAgentState>((set, get) => ({
     /** Not when another plan is on the screen by now, or when this one is followed already. */
     const isWanted = () => isHere() && !(get().running && get().controller);
     if (!isWanted()) return;
-    const status = await getDeepAgentRunStatus(runId).catch(() => null);
+    // A run that the server does not show is like one that it has forgotten.
+    const status = await getDeepAgentRunStatus(runId)
+      .catch((err) => (isRefused(err) ? { run_id: runId, status: 'refused', last_event: undefined, last_event_id: undefined } : null));
     if (!isWanted()) return;
 
     const last = status?.last_event;
@@ -537,7 +539,11 @@ function _makePlan(intent: string, conversationId: string | null, agentIds?: str
     intent,
     history,
     _whileHere(isHere, (event: DeepAgentSSEEvent) => _handlePlanEvent(event, conversationId)),
-    _whileHere(isHere, (err: Error) => setState({ error: err.message, planStatus: 'error', running: false })),
+    _whileHere(isHere, (err: Error) => setState({
+      error: err.message, planStatus: 'error', running: false,
+      // The next request begins a new one.
+      ...(isConversationGone(err) ? { conversationId: null } : {}),
+    })),
     _whileHere(isHere, () => setState({ running: false })),
     conversationId ?? undefined,
     agentIds,
@@ -550,7 +556,9 @@ function _subscribe(runId: string, lastEventId?: string): void {
   _listen((isHere) => subscribeDeepAgentRunEvents(
     runId,
     _whileHere(isHere, _handleExecuteEvent),
-    _whileHere(isHere, (err: Error) => setState({ error: err.message, planStatus: 'error', running: false, waiting: null })),
+    _whileHere(isHere, (err: Error) => setState({
+      error: err.message, planStatus: 'error', running: false, waiting: null, ...(isRefused(err) ? { runId: null } : {}),
+    })),
     _whileHere(isHere, _finishExecutionIfStale),
     lastEventId,
     () => isHere() && !!getState().waiting,
@@ -568,13 +576,17 @@ async function _run(conversationId: string, failure: string, request: () => Prom
     useDeepAgentStore.setState({ runId: run_id });
     _subscribe(run_id);
   } catch (err) {
+    const isOver = !(err instanceof NotStarted || err instanceof NotWaiting) && isNotTaken(err);
+    const refusal = `${(err as Error).message} Nothing was started. You can ask for another plan.`;
+    // Its approval is saved already: without an end nobody would know after a reload that it never began.
+    if (isOver && isMine()) _save(conversationId, 'system', refusal, 'execution_done', { error: true }).catch(() => {});
     if (!isHere()) return;
     if (err instanceof NotWaiting) return useDeepAgentStore.getState().loadConversation(conversationId);
     if (err instanceof NotStarted) {
       useDeepAgentStore.setState({ error: err.message, planStatus: 'awaiting_approval', running: false });
       return;
     }
-    const error = isLost(err) ? LOST_REQUEST : err instanceof Error ? err.message : failure;
+    const error = isOver ? refusal : isLost(err) ? LOST_REQUEST : err instanceof Error ? err.message : failure;
     useDeepAgentStore.setState({ error, planStatus: 'error', running: false });
   }
 }

@@ -19,6 +19,18 @@ export function isNotTaken(err: unknown): boolean {
   return statusOf(err) >= 400 && !isLost(err);
 }
 
+export const CONVERSATION_GONE = 'This conversation cannot be continued: the server does not know it as yours.';
+
+/** Whether the server has refused the conversation itself, so that only a new one can go on. */
+export function isConversationGone(err: unknown): boolean {
+  return statusOf(err) === 404 && (err as { message?: string }).message === CONVERSATION_GONE;
+}
+
+/** Whether the server cannot do this now, or not for this person: what was sent can be sent again. */
+export function isTurnedAway(err: unknown): boolean {
+  return [403, 503].includes(statusOf(err)) || isConversationGone(err);
+}
+
 export const NO_LAST_EVENT =
   'The connection ended before the server said how this ended. It may still be at work, or partly done.';
 
