@@ -28,7 +28,8 @@ export const useUIStore = create<UIStore>((set, get) => ({
   addToast: (message, type) => {
     const id = `toast-${++toastCounter}`;
     set({ toasts: [...get().toasts, { id, message, type }] });
-    setTimeout(() => get().removeToast(id), 4000);
+    // Long enough to read it.
+    setTimeout(() => get().removeToast(id), Math.max(4000, message.length * 60));
   },
 
   removeToast: (id) => {

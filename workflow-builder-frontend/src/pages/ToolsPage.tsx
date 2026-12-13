@@ -7,6 +7,7 @@ import { runToolPlayground } from '../api/tools';
 import { uploadAttachment } from '../api/execution';
 import TopBar from '../components/layout/TopBar';
 import Button from '../components/shared/Button';
+import SaveError from '../components/shared/SaveError';
 import SearchInput from '../components/shared/SearchInput';
 import Modal from '../components/shared/Modal';
 import Input from '../components/shared/Input';
@@ -80,6 +81,7 @@ export default function ToolsPage() {
   const [authMethod, setAuthMethod] = useState<AuthMethod>('bearer');
   const [apiKey, setApiKey] = useState('');
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
   const [testModalTool, setTestModalTool] = useState<ToolResponse | null>(null);
   const [playgroundTool, setPlaygroundTool] = useState<ToolResponse | null>(null);
   const [historyTool, setHistoryTool] = useState<ToolResponse | null>(null);
@@ -146,6 +148,7 @@ export default function ToolsPage() {
     setName(''); setDescription(''); setInstructions('');
     setUrl(''); setAuthMethod('bearer'); setApiKey('');
     setChangeSummary('');
+    setSaveError('');
     setModalOpen(true);
   };
 
@@ -155,12 +158,14 @@ export default function ToolsPage() {
     setInstructions(t.instructions); setUrl(t.url);
     setAuthMethod(t.auth_method ?? 'api_key_query'); setApiKey('');
     setChangeSummary('');
+    setSaveError('');
     setModalOpen(true);
   };
 
   const handleSave = async () => {
     if (!name.trim()) return;
     setSaving(true);
+    setSaveError('');
     try {
       if (editing) {
         const summaryField = changeSummary ? { change_summary: changeSummary } : {};
@@ -188,7 +193,7 @@ export default function ToolsPage() {
       }
       setModalOpen(false);
     } catch (err) {
-      addToast((err as Error).message, 'error');
+      setSaveError((err as Error).message);
     } finally {
       setSaving(false);
     }
@@ -437,6 +442,8 @@ export default function ToolsPage() {
             </div>
           )}
 
+          <SaveError text={saveError} />
+
           <div className="flex justify-end gap-3 pt-2 shrink-0">
             <Button variant="secondary" onClick={() => setModalOpen(false)}>Cancel</Button>
             <Button onClick={handleSave} disabled={(!isBuiltin && !name.trim()) || saving}>
@@ -561,11 +568,6 @@ function TestConnectionModal({
               <CheckCircle2 size={14} /> {message}
             </span>
           )}
-          {status === 'error' && (
-            <span className="flex items-center gap-1.5 text-xs text-red-400">
-              <XCircle size={14} /> {message}
-            </span>
-          )}
           {status === 'success' && loadedTools.length > 0 && (
             <Button
               variant="secondary"
@@ -581,6 +583,12 @@ function TestConnectionModal({
             </Button>
           )}
         </div>
+
+        {status === 'error' && (
+          <p role="alert" className="text-sm text-spotify-red break-words">
+            <span className="font-medium">The test failed: </span><span>{message}</span>
+          </p>
+        )}
 
         {status === 'success' && loadedTools.length > 0 && (
           <div className="border border-spotify-gray rounded-lg overflow-hidden">

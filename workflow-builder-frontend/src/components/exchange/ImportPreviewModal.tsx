@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import Modal from '../shared/Modal';
 import Button from '../shared/Button';
+import SaveError from '../shared/SaveError';
 import { Upload, Loader2, FileJson, Bot, GitBranch } from 'lucide-react';
 import type { ExportBundleResponse } from '../../api/exchange';
 
@@ -10,6 +11,7 @@ interface Props {
   bundle: ExportBundleResponse | null;
   onConfirm: () => void;
   importing: boolean;
+  error?: string;
 }
 
 export default function ImportPreviewModal({
@@ -18,6 +20,7 @@ export default function ImportPreviewModal({
   bundle,
   onConfirm,
   importing,
+  error,
 }: Props) {
   if (!bundle) return null;
 
@@ -82,6 +85,8 @@ export default function ImportPreviewModal({
             </div>
           </div>
         )}
+
+        <SaveError text={error} />
 
         <div className="flex justify-end gap-2 pt-2">
           <Button variant="secondary" onClick={onClose} disabled={importing}>

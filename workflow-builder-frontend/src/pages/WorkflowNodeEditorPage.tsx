@@ -30,6 +30,7 @@ export default function WorkflowNodeEditorPage() {
   const [config, setConfig] = useState<Record<string, unknown>>({});
   const [departmentId, setDepartmentId] = useState('');
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
 
   const [splitPercent, setSplitPercent] = useState(66);
   const [dragging, setDragging] = useState(false);
@@ -70,6 +71,7 @@ export default function WorkflowNodeEditorPage() {
   const handleSave = useCallback(async () => {
     if (!workflowId || !nodeId || !name.trim()) return;
     setSaving(true);
+    setSaveError('');
     try {
       await updateNode(workflowId, nodeId, {
         name: name.trim(),
@@ -80,7 +82,7 @@ export default function WorkflowNodeEditorPage() {
       await fetchWorkflow(workflowId);
       addToast(`Node "${name.trim()}" updated`, 'success');
     } catch (err) {
-      addToast((err as Error).message, 'error');
+      setSaveError((err as Error).message);
     } finally {
       setSaving(false);
     }
@@ -162,6 +164,7 @@ export default function WorkflowNodeEditorPage() {
                   onDepartmentChange={setDepartmentId}
                   onSave={handleSave}
                   saving={saving}
+                  saveError={saveError}
                 />
               </div>
 
@@ -201,6 +204,7 @@ export default function WorkflowNodeEditorPage() {
                 onDepartmentChange={setDepartmentId}
                 onSave={handleSave}
                 saving={saving}
+                saveError={saveError}
               />
             </div>
           )}

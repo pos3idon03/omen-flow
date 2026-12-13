@@ -51,6 +51,7 @@ export default function DashboardPage() {
     importing,
     previewBundle,
     importReport,
+    importError,
     handleExport,
     openFilePicker,
     confirmImport,
@@ -370,6 +371,7 @@ export default function DashboardPage() {
         bundle={previewBundle}
         onConfirm={confirmImport}
         importing={importing}
+        error={importError}
       />
 
       <ImportReportModal

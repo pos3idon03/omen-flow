@@ -5,6 +5,8 @@ import * as llmApi from '../api/llm';
 interface LLMStore {
   configs: LLMConfigResponse[];
   loading: boolean;
+  /** Whether `configs` has come from the server, so that one that is not in it does not exist. */
+  loaded: boolean;
   error: string | null;
 
   fetchConfigs: () => Promise<void>;
@@ -17,13 +19,14 @@ interface LLMStore {
 export const useLLMStore = create<LLMStore>((set, get) => ({
   configs: [],
   loading: false,
+  loaded: false,
   error: null,
 
   fetchConfigs: async () => {
     set({ loading: true, error: null });
     try {
       const configs = await llmApi.listLLMConfigs();
-      set({ configs, loading: false });
+      set({ configs, loading: false, loaded: true });
     } catch (err) {
       set({ error: (err as Error).message, loading: false });
     }

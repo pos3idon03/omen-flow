@@ -2,9 +2,10 @@ import { useCanBuild } from '../../hooks/useRole';
 import { useFlowStore } from '../../stores/flowStore';
 import { useUIStore } from '../../stores/uiStore';
 import { NODE_TYPE_COLORS, NODE_TYPE_LABELS } from '../../types/node';
-import type { NodeResponse } from '../../types/node';
+import type { InlineLLMConfig, NodeResponse } from '../../types/node';
 import { TRIGGER_SERVICE_LABELS } from '../../utils/nodeDefaults';
 import Button from '../shared/Button';
+import ModelSummary from '../shared/ModelSummary';
 import { Settings, Trash2, X } from 'lucide-react';
 
 const NON_EDITABLE_TYPES: ReadonlySet<string> = new Set(['start', 'end']);
@@ -36,7 +37,7 @@ export default function NodeConfigPanel({ onEditNode }: NodeConfigPanelProps) {
   const color = NODE_TYPE_COLORS[node.node_type];
   const config = node.config as Record<string, unknown>;
   const prompt = config?.prompt as Record<string, string> | undefined;
-  const llmConfig = config?.llm_config as Record<string, unknown> | undefined;
+  const llmConfig = config?.llm_config as InlineLLMConfig | undefined;
 
   return (
     <div className="w-64 bg-spotify-darkgray border-l border-spotify-gray h-full overflow-y-auto">
@@ -69,13 +70,7 @@ export default function NodeConfigPanel({ onEditNode }: NodeConfigPanelProps) {
         {llmConfig && (
           <div>
             <p className="text-xs text-spotify-lightgray uppercase tracking-wider mb-1">LLM</p>
-            <p className="text-xs text-spotify-silver">
-              {String((llmConfig.llm as Record<string, string>)?.vendor_name || '')}/
-              {String((llmConfig.llm as Record<string, string>)?.name || '')}
-            </p>
-            <p className="text-xs text-spotify-lightgray mt-0.5">
-              temp: {String(llmConfig.temperature)}, tokens: {String(llmConfig.max_tokens)}
-            </p>
+            <div className="text-xs text-spotify-silver"><ModelSummary config={llmConfig} /></div>
           </div>
         )}
 

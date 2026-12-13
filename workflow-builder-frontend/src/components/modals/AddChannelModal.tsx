@@ -184,6 +184,10 @@ export default function AddChannelModal({
             />
           )}
 
+          <p className="text-sm text-spotify-silver">
+            A shared bot answers everybody who can write to it, and runs workflows for them.
+          </p>
+
           {existingChannel?.channel_type === 'slack' && <SlackSetup channel={existingChannel} />}
 
           <Input

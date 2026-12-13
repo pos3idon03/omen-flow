@@ -1,7 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useCanBuild } from '../hooks/useRole';
 import { useNavigate } from 'react-router-dom';
 import { useAgentStore } from '../stores/agentStore';
+import { useLLMStore } from '../stores/llmStore';
+import { modelOf } from '../utils/savedModel';
+import type { InlineLLMConfig } from '../types/node';
 import { useUIStore } from '../stores/uiStore';
 import TopBar from '../components/layout/TopBar';
 import Button from '../components/shared/Button';
@@ -28,6 +31,9 @@ export default function AgentsPage() {
   const deleteAgent = useAgentStore((s) => s.deleteAgent);
   const addToast = useUIStore((s) => s.addToast);
 
+  const configs = useLLMStore((s) => s.configs);
+  const loaded = useLLMStore((s) => s.loaded);
+  const fetchConfigs = useLLMStore((s) => s.fetchConfigs);
   const canBuild = useCanBuild();
   const [search, setSearch] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
@@ -42,6 +48,7 @@ export default function AgentsPage() {
     importing,
     previewBundle,
     importReport,
+    importError,
     handleExport,
     openFilePicker,
     confirmImport,
@@ -86,12 +93,20 @@ export default function AgentsPage() {
     );
   }, [agents, search]);
 
+  const modelLabel = useCallback((config: Record<string, unknown>): string => {
+    const llm = config?.llm_config as InlineLLMConfig | undefined;
+    const model = llm && modelOf(llm, { configs, loaded });
+    if (model === 'missing') return 'Deleted model';
+    if (model === null) return '...';
+    return model?.name || 'Not set';
+  }, [configs, loaded]);
+
   const sortAccessors = useMemo<Record<string, (a: StandaloneAgent) => string | number | null>>(
     () => ({
-      model: (a) => getModelLabel(a.config),
+      model: (a) => modelLabel(a.config),
       mode: (a) => getModeLabel(a.config),
     }),
-    [],
+    [modelLabel],
   );
 
   const { sortedItems, sortKey, sortDirection, onSort } = useTableSort({
@@ -103,7 +118,8 @@ export default function AgentsPage() {
 
   useEffect(() => {
     fetchAgents();
-  }, [fetchAgents]);
+    void fetchConfigs();
+  }, [fetchAgents, fetchConfigs]);
 
   const handleCreate = async () => {
     if (!newName.trim()) return;
@@ -164,13 +180,6 @@ export default function AgentsPage() {
       },
     });
     setCreateOpen(false);
-  };
-
-  const getModelLabel = (config: Record<string, unknown>): string => {
-    const llm = config?.llm_config as Record<string, unknown> | undefined;
-    const ref = llm?.llm as Record<string, string> | undefined;
-    if (ref?.name) return ref.name;
-    return 'Not set';
   };
 
   const getModeLabel = (config: Record<string, unknown>): string => {
@@ -270,7 +279,7 @@ export default function AgentsPage() {
                       {agent.description || 'No description'}
                     </td>
                     <td className="py-3 px-4 text-spotify-silver text-xs">
-                      {getModelLabel(agent.config)}
+                      {modelLabel(agent.config)}
                     </td>
                     <td className="py-3 px-4">
                       <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-spotify-green/15 text-spotify-green border border-spotify-green/30">
@@ -395,6 +404,7 @@ export default function AgentsPage() {
         bundle={previewBundle}
         onConfirm={confirmImport}
         importing={importing}
+        error={importError}
       />
 
       <ImportReportModal

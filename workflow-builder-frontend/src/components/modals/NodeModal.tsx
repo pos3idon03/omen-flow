@@ -45,6 +45,7 @@ export default function NodeModal({
   const [config, setConfig] = useState<Record<string, unknown>>({});
   const [departmentId, setDepartmentId] = useState('');
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
 
   const applySupervisorDefaults = (cfg: Record<string, unknown>) => {
     if (!cfg.prompt || !(cfg.prompt as PromptConfig).role) {
@@ -59,6 +60,7 @@ export default function NodeModal({
 
   useEffect(() => {
     if (!open) return;
+    setSaveError('');
     if (mode === 'edit' && existingNode) {
       setNodeType(existingNode.node_type);
       setName(existingNode.name);
@@ -107,6 +109,7 @@ export default function NodeModal({
   const handleSave = async () => {
     if (!name.trim()) return;
     setSaving(true);
+    setSaveError('');
     try {
       await onSave({
         node_type: nodeType,
@@ -115,6 +118,8 @@ export default function NodeModal({
         config,
       });
       onClose();
+    } catch (err) {
+      setSaveError((err as Error).message);
     } finally {
       setSaving(false);
     }
@@ -137,6 +142,7 @@ export default function NodeModal({
         onSave={handleSave}
         onCancel={onClose}
         saving={saving}
+        saveError={saveError}
       />
     </Modal>
   );

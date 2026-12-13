@@ -3,6 +3,8 @@ import Input from '../shared/Input';
 import TextArea from '../shared/TextArea';
 import Select from '../shared/Select';
 import Button from '../shared/Button';
+import ModelSummary from '../shared/ModelSummary';
+import SaveError from '../shared/SaveError';
 import LLMConfigModal from '../modals/LLMConfigModal';
 import GuardButton from '../shared/GuardButton';
 import NeedsBuilderRole from '../shared/NeedsBuilderRole';
@@ -81,6 +83,8 @@ export interface WorkflowNodeConfigTabsProps {
   onSave: () => void;
   onCancel?: () => void;
   saving: boolean;
+  /** Why the last save was refused. */
+  saveError?: string;
 }
 
 export default function WorkflowNodeConfigTabs({
@@ -98,6 +102,7 @@ export default function WorkflowNodeConfigTabs({
   onSave,
   onCancel,
   saving,
+  saveError,
 }: WorkflowNodeConfigTabsProps) {
   const canBuild = useCanBuild();
   const tools = useToolStore((s) => s.tools);
@@ -288,13 +293,7 @@ export default function WorkflowNodeConfigTabs({
               </div>
               {config.llm_config != null && (
                 <div className="bg-spotify-gray rounded-lg p-3 text-sm text-spotify-silver">
-                  <p className="flex items-center gap-2">
-                    <BrandIcon vendor={String((config.llm_config as InlineLLMConfig).llm?.vendor_name)} size={14} className="shrink-0 opacity-80" />
-                    Vendor: {String((config.llm_config as InlineLLMConfig).llm?.vendor_name)}
-                  </p>
-                  <p>Model: {String((config.llm_config as InlineLLMConfig).llm?.name)}</p>
-                  <p>Temperature: {String((config.llm_config as InlineLLMConfig).temperature)}</p>
-                  <p>Max Tokens: {String((config.llm_config as InlineLLMConfig).max_tokens)}</p>
+                  <ModelSummary config={config.llm_config as InlineLLMConfig} />
                 </div>
               )}
             </div>
@@ -1395,6 +1394,8 @@ export default function WorkflowNodeConfigTabs({
             </div>
           )}
         </div>
+
+        <div className="shrink-0 pt-2 empty:hidden"><SaveError text={saveError} /></div>
 
         {/* Save footer */}
         <div className="flex justify-end gap-3 pt-4 border-t border-spotify-gray mt-4 shrink-0">

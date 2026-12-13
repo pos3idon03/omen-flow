@@ -19,6 +19,7 @@ export default function AgentEditorPage() {
   const [agent, setAgent] = useState<StandaloneAgent | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
 
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
@@ -53,6 +54,7 @@ export default function AgentEditorPage() {
   const handleSave = useCallback(async () => {
     if (!id || !name.trim()) return;
     setSaving(true);
+    setSaveError('');
     try {
       const updated = await agentApi.updateAgent(id, {
         name: name.trim(),
@@ -62,7 +64,7 @@ export default function AgentEditorPage() {
       setAgent(updated);
       addToast('Agent saved', 'success');
     } catch (err) {
-      addToast((err as Error).message, 'error');
+      setSaveError((err as Error).message);
     } finally {
       setSaving(false);
     }
@@ -159,6 +161,7 @@ export default function AgentEditorPage() {
               onConfigChange={setConfig}
               onSave={handleSave}
               saving={saving}
+              saveError={saveError}
             />
           </div>
 

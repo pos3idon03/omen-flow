@@ -27,6 +27,7 @@ export default function AgentPlannerPage() {
   const [config, setConfig] = useState<Record<string, unknown>>(getDefaultConfig('agent'));
   const [departmentId, setDepartmentId] = useState('');
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
   const [splitPercent, setSplitPercent] = useState(66);
   const [dragging, setDragging] = useState(false);
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
@@ -40,6 +41,7 @@ export default function AgentPlannerPage() {
       return;
     }
     setSaving(true);
+    setSaveError('');
     try {
       const created = await agentApi.createAgent({
         name: name.trim(),
@@ -49,7 +51,7 @@ export default function AgentPlannerPage() {
       addToast('Agent created', 'success');
       navigate(`/agents/${created.id}`);
     } catch (err) {
-      addToast((err as Error).message, 'error');
+      setSaveError((err as Error).message);
     } finally {
       setSaving(false);
     }
@@ -116,6 +118,7 @@ export default function AgentPlannerPage() {
               onConfigChange={setConfig}
               onSave={handleSave}
               saving={saving}
+              saveError={saveError}
             />
           </div>
 
