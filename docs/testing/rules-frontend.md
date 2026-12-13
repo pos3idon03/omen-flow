@@ -61,7 +61,10 @@ Run the tests of an app with `npm test` in its folder.
 | A server that cannot be reached does not sign anybody out | `AuthGuard`, `authStore` | `AuthGuard` |
 | After a sign-in only an address of this app is opened | `sanitizeRedirect` | `sanitizeRedirect` |
 | Sign-up is offered only where it is open | `signUpClosed` | `signUpClosed` |
-| Each role sees only what it may do | - | `roleGates`, `runRights`, `modelKey`, `guardSettings` |
+| Each role sees only what it may do; the roles of the server are in `workflow-builder-backend/tests/features/auth/test_who_may_use_each_route.py` | - | `roleGates`, `runRights`, `viewerPages`, `modelKey`, `guardSettings` |
+| A Viewer reads job positions, vendors, knowledge bases, settings, templates, departments and the instructions of a tool, also at an address typed by hand; one sentence says who may change them, and nothing is sent when a field is left | - | `viewerPages` |
+| What only a Builder may read (the tools of an MCP server, memories) is not offered to a Viewer and not asked for | - | `viewerPages` |
+| A second factor that is active already is told when another one is set up | `secondFactorActive` | `secondFactorActive` |
 | Codes and tokens are not in the address, the storage or the log, and are not shown again | `components/settings/__tests__/pairing`, `components/settings/__tests__/ConnectedAccounts` | `AddChannelModal` |
 | A personal bot answers nobody until its owner has sent the code; an expired code goes away | `components/settings/__tests__/pairing`, `botHint` | - |
 | A shared bot says that it answers everybody who can write to it | - | `saveRefused` |
@@ -75,6 +78,8 @@ Run the tests of an app with `npm test` in its folder.
 | A refusal is known by its code, not by its sentence | `sse`, `refusals` | `sse`, `refusals` |
 | After a refusal the text is kept and the person can go on | `refusals` | `refusals`, `saveRefused` |
 | A refused save is shown at its form, which stays open | `components/settings/__tests__/ConnectedAccounts` | `saveRefused`, `AddChannelModal`, `modelKey` |
+| A name that is taken (vendor, job position, department) is told at its form, which keeps what was typed | - | `refusedValues` |
+| An impossible size of a knowledge base is told at its field and is not sent; after a refused configuration no extraction begins | - | `refusedValues` |
 | A list that could not be loaded says so and can be asked for again, and is not called empty | `historyLoad`, `ThreadsPage` | `ApprovalsPage`, `RolesManagement` |
 | HTML, scripts and images in the text of a model, a tool or a person do nothing | `textFromOutside`, `typedText`, `ActionArguments` | `textFromOutside`, `ChatMarkdown` |
 | Nothing but spaces is not sent; a very long text is sent complete | `typedText` | `typedText` |
@@ -165,3 +170,6 @@ Each has a test that fails without its repair.
 | `68df7e9` | Only the work of the open position is offered | chat `positionChange` |
 | `6758a3e` | A double click starts a run and does not stop it; the microphone is off on leaving | both `onePress`, `VoiceRecorder` |
 | `48ea113` | A list of approvals stays on its page | chat `components/approvals/__tests__/ApprovalColumn` |
+| `e73b871` | A second factor that is active already is told | both `secondFactorActive` |
+| `fb818a2` | A Viewer gets no control that the server refuses, and reads the rest | builder `viewerPages` |
+| `fb818a2` | A name that is taken and an impossible size are told at the form; after a refused configuration no extraction begins | builder `refusedValues` |
