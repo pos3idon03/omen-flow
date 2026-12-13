@@ -77,7 +77,7 @@ async def test_the_buttons_of_an_agents_chat(chat, team):  # noqa: F811
     assert chat.events[-1]["code"] == CODE
 
 
-@pytest.mark.parametrize("path", ["/workflows/wf-1/execute", "/runs/start", "/runs/resume"])
+@pytest.mark.parametrize("path", ["/runs/start", "/runs/resume"])
 async def test_a_question_that_was_ended_because_nobody_can_be_asked(run, client, monkeypatch, path):
     async def ended(thread_id):
         return True
@@ -109,7 +109,7 @@ async def test_the_run_of_a_queued_answer(run, client, fake_redis, monkeypatch):
 async def test_other_refusals_do_not_have_this_code(run, client):
     run.plan = [SEND]
     await job()
-    for path in ("/workflows/wf-1/execute", "/runs/resume", "/runs/start"):
+    for path in ("/runs/resume", "/runs/start"):
         response = await client.post(path, json=BODY)
         assert response.status_code == 409 and response.json() == {
             "detail": "This is waiting for a reviewer's approval. It will continue once they answer.",

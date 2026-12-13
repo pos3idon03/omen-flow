@@ -7,7 +7,6 @@ from app.features.workflow.workflows_liaison_internal.candidate_catalog import (
     CHAT_CHANNEL,
     fetch_candidate_workflows,
     filter_workflows_by_allowed_ids,
-    list_all_workflow_summaries,
     to_liaison_refs,
 )
 from app.features.workflow.workflows_liaison_internal.liaison_llm import (
@@ -38,7 +37,6 @@ __all__ = [
     "fetch_candidate_workflows",
     "filter_workflows_by_allowed_ids",
     "liaison_result_to_matches",
-    "list_all_workflow_summaries",
     "merge_user_text_with_document_context",
     "needs_attachment_summary",
     "route_with_liaison_llm",

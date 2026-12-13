@@ -26,8 +26,7 @@ SECRET = ("send_mail", {"to": "purple-elephant@example.com"})
 DELETE = ("delete_record", {"id": "7"})
 APPROVED, REJECTED = "guard_approved:send_mail", "guard_rejected:send_mail"
 
-ROUTES = ["/workflows/wf-1/execute", "/runs/start", "/runs/resume"]
-QUEUED = ROUTES[1:]
+ROUTES = ["/runs/start", "/runs/resume"]
 AGENT = ["/agents/a-1/chat/stream", "/agents/a-1/chat/t-1/resume"]
 
 
@@ -44,11 +43,7 @@ async def start(run, *plan, text: str = "go") -> dict:
 
 async def says(client, path: str, text: str, **more):
     body = {"workflow_id": "wf-1", "thread_id": "t-1", "message": text, "input": text, **more}
-    try:
-        response = await client.post(path, json=body)
-    except Exception as exc:  # "wf-1" is no UUID, so a finished run does not fit the response model
-        assert "workflow_id" in str(exc)
-        return 200, {}
+    response = await client.post(path, json=body)
     return response.status_code, response.json()
 
 
@@ -80,7 +75,7 @@ async def test_the_id_that_was_shown_approves_it(run, client, fake_redis, monkey
     for_the_sender(monkeypatch)
     await start(run, SEND)
     await says(client, path, "approved", interrupt_id=await run.pause_id())
-    if path in QUEUED:
+    if path in ROUTES:
         assert (await run_job(fake_redis))["status"] == "completed"
     assert run.ran == [APPROVED]
 
@@ -98,7 +93,7 @@ async def test_an_old_id_never_approves_the_next_action(run, client, fake_redis,
     assert run.ran == [APPROVED]
 
 
-@pytest.mark.parametrize("path", QUEUED)
+@pytest.mark.parametrize("path", ROUTES)
 async def test_the_worker_decides_again(run, client, fake_redis, monkeypatch, path):
     """Another answer was faster than this one, which waited in the queue."""
     for_the_sender(monkeypatch)
@@ -131,7 +126,7 @@ async def test_a_clear_no_needs_no_id(run, client, fake_redis, monkeypatch, path
     for_the_sender(monkeypatch)
     await start(run, SEND)
     await says(client, path, text)
-    if path in QUEUED:
+    if path in ROUTES:
         await run_job(fake_redis)
     assert [said.split(":")[0].removesuffix("_with_feedback") for said in run.ran] == ["guard_rejected"]
 
@@ -230,7 +225,7 @@ async def test_a_text_question_needs_no_id(run, human, client, fake_redis, path,
     await start(run)
     more = {"interrupt_id": await run.pause_id()} if names_it else {}
     await says(client, path, "yes", **more)
-    if path in QUEUED:
+    if path in ROUTES:
         await run_job(fake_redis)
     assert human[-1] == "yes" and (await run.state()).interrupts[0].value["type"] == "clarification"
 
@@ -330,7 +325,7 @@ async def test_a_question_for_a_reviewer_stays_with_the_reviewer(run, client, pa
 
 
 @pytest.mark.parametrize("first", ["a_reviewer", "sender"])
-async def test_a_question_for_a_reviewer_beside_one_for_the_sender(run, client, first):
+async def test_a_question_for_a_reviewer_beside_one_for_the_sender(run, client, fake_redis, first):
     """The id decides which of the two a text answers. Neither answers, nor shows, the one of the reviewer."""
     said_yes: list[str] = []
 
@@ -355,6 +350,7 @@ async def test_a_question_for_a_reviewer_beside_one_for_the_sender(run, client, 
             assert status == 409 and body.get("question", {}).get("interrupt_prompt") != "a_reviewer"
     assert said_yes == []
     await says(client, ROUTES[0], "yes", interrupt_id=ids["sender"])
+    await run_job(fake_redis)
     assert said_yes == ["sender:yes"]
 
 
@@ -375,7 +371,7 @@ async def test_an_answer_needs_the_right_to_run_the_workflow(run, client, monkey
     assert run.ran == []
 
 
-@pytest.mark.parametrize("path", QUEUED)
+@pytest.mark.parametrize("path", ROUTES)
 async def test_a_store_that_is_down_does_not_end_the_question(client, fake_db, fake_redis, monkeypatch, path):
     """The screens drop a question that has ended. So the answer waits for the worker, with the question it is for."""
     async def down():
@@ -386,7 +382,7 @@ async def test_a_store_that_is_down_does_not_end_the_question(client, fake_db, f
     assert status == 200 and [j.kwargs["interrupt_id"] for j in fake_redis.jobs] == ["q-1"]
 
 
-@pytest.mark.parametrize("path", ["/workflows/wf-1/execute", "/runs/start"])
+@pytest.mark.parametrize("path", ["/runs/start"])
 async def test_an_answer_without_a_thread_finds_no_question(run, client, fake_redis, path):
     status, body = await says(client, path, "yes", interrupt_id="old", thread_id=None)
     assert status == 409 and (body["detail"], body["code"]) == (NOTHING_ASKED, "no_question_waiting")

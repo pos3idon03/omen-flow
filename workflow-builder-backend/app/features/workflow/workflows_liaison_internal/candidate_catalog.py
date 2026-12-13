@@ -22,16 +22,6 @@ def filter_workflows_by_allowed_ids(
     return [w for w in workflows if str(w["id"]) in allowed]
 
 
-async def list_all_workflow_summaries() -> list[dict[str, Any]]:
-    """Return id, name, description for every workflow."""
-    result = (
-        db_manager.table("workflows")
-        .select("id, name, description")
-        .execute()
-    )
-    return result.data
-
-
 async def find_candidate_workflow_ids_for_channel(channel_type: str) -> list[str]:
     """Workflow IDs that may receive traffic from this channel (trigger-based).
 

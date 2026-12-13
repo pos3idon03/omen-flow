@@ -34,6 +34,7 @@ async def test_removed_get_routes_are_gone(client, path):
         "/workflows/w1/scenarios",
         "/workflows/w1/accuracy/run",
         "/workflows/w1/accuracy/runs/r1/baseline",
+        "/workflows/w1/execute",
         "/workflows/w1/execute/stream",
         "/threads/t-1/resume",
         "/threads/t-1/resume/stream",

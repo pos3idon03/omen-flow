@@ -107,7 +107,7 @@ async def test_it_cannot_be_approved_in_slack(run, rows, work, slack, slack_chan
     assert run.ran == ["guard_rejected:send_mail"]
 
 
-@pytest.mark.parametrize("path", ["/workflows/wf-1/execute", "/runs/start", "/runs/resume"])
+@pytest.mark.parametrize("path", ["/runs/start", "/runs/resume"])
 async def test_it_cannot_be_approved_by_typing(run, client, fake_redis, monkeypatch, path):
     for_the_sender(monkeypatch)
     run.plan = [HUGE]

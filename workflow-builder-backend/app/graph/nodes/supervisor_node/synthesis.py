@@ -1,40 +1,20 @@
-"""Agent-response synthesis and single-agent passthrough logic."""
+"""What the supervisor reads of the agents, and single-agent passthrough."""
 
 from typing import Any
 
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage
 
 from app.features.workflow.agent_text import is_note, since_request
-from app.graph.nodes.node_utils import filter_agent_messages, fallback_last_ai_content
+from app.graph.nodes.node_utils import filter_agent_messages
 from app.graph.state import WorkflowState
-from app.utils.agent_summary import format_agent_feedback_block
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
-from app.utils.url_preservation import extract_signed_urls_from_messages, restore_signed_urls
 
 logger = get_logger(__name__)
 
 _EVALUATOR_AGENT_TAG = "_evaluator"
 
 _PASSTHROUGH_MAX_LEN = 20_000
-
-SYNTHESIS_PROMPT = (
-    "You are a supervisor consolidating outputs from multiple specialized agents "
-    "into a single, well-structured **Markdown** response.\n\n"
-    "## Formatting Rules\n"
-    "- Use Markdown headings (##, ###), bullet lists, bold, and italic for structure.\n"
-    "- Organize information into logical sections with clear headings.\n"
-    "- Be concise: summarize data and findings; do NOT reproduce raw content.\n\n"
-    "## Content Rules\n"
-    "- NEVER include raw JSON, raw extracted document text, or verbatim tool output.\n"
-    "- Condense and restructure agent contributions into human-readable prose and lists.\n"
-    "- Do not add information that wasn't provided by the agents.\n"
-    "- Preserve user-facing URLs, reference links, and citations from agent outputs. "
-    "Include them inline as Markdown links next to the relevant information, "
-    "or in a Sources section at the end.\n"
-    "- If agents generated documents, images, or sent emails, mention the outcome "
-    "briefly (e.g. 'Document created', 'Email sent') with any download links."
-)
 
 
 def strip_failed_attempt_messages(messages: list) -> list:
@@ -153,64 +133,3 @@ def try_single_agent_passthrough(
         )
         return None
     return text, agent_msgs[0]
-
-
-async def synthesize_agent_responses(
-    llm: Any,
-    state: WorkflowState,
-    normalizer: Any = None,
-    invoker: Any = None,
-    fallback_llm_factories: list[Any] | None = None,
-) -> tuple[str, AIMessage | None]:
-    """Produce a single consolidated response from all agent contributions.
-
-    Called when the supervisor decides to finish.  Filters the
-    conversation to keep only the original user request and agent final
-    responses, then asks the LLM to synthesize them.
-
-    Returns ``(content, raw_message)`` so the caller can log token usage
-    from the raw AIMessage.
-    """
-    all_messages = list(state.get("messages", []))
-    original_signed_urls = extract_signed_urls_from_messages(all_messages)
-
-    messages = strip_failed_attempt_messages(
-        filter_agent_messages(all_messages),
-    )
-    if normalizer is not None:
-        messages = normalizer.normalize_all_messages(messages)
-    else:
-        from app.utils.llm_compat.gemini import GeminiNormalizer
-        messages = GeminiNormalizer().normalize_all_messages(messages)
-
-    synthesis_messages = [SystemMessage(content=SYNTHESIS_PROMPT)] + messages
-    fb_block = format_agent_feedback_block(state.get("agent_feedback"))
-    if fb_block:
-        synthesis_messages.append(HumanMessage(content=fb_block))
-    synthesis_messages.append(
-        HumanMessage(
-            content=(
-                "Based on all the agent responses above, produce a single "
-                "well-structured Markdown response that addresses the original "
-                "request. Condense the information — do NOT copy raw data, JSON, "
-                "or extracted text. Preserve any download or document URLs as "
-                "Markdown links."
-            ),
-        ),
-    )
-
-    try:
-        if invoker is not None:
-            result = await invoker.invoke_with_retry(
-                llm, synthesis_messages, node_name="supervisor_synthesis",
-                fallback_llm_factories=fallback_llm_factories,
-            )
-        else:
-            result = await llm.ainvoke(synthesis_messages)
-        text = extract_text_content(result.content)
-        if original_signed_urls:
-            text = restore_signed_urls(text, original_signed_urls)
-        return text, result if isinstance(result, AIMessage) else None
-    except Exception as exc:
-        logger.warning("Supervisor synthesis call failed: %s", type(exc).__name__)
-        return fallback_last_ai_content(messages), None

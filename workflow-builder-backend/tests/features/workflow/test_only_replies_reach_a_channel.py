@@ -317,8 +317,8 @@ def test_only_our_own_errors_are_written_for_people():
     assert text_for_people(NoQuestionError()) == NoQuestionError().message
 
 
-@pytest.mark.parametrize("way", ["queue", "queued resume", "execute"])
-async def test_the_app_is_not_told_the_text_either(steps, client, fake_db, fake_redis, way):  # noqa: F811
+@pytest.mark.parametrize("way", ["queue", "queued resume"])
+async def test_the_app_is_not_told_the_text_either(steps, fake_db, fake_redis, way):  # noqa: F811
     fake_db.seed("workflows", {"id": "00000000-0000-0000-0000-0000000000f1", "name": "Mailer"})
     wf, resumes = "00000000-0000-0000-0000-0000000000f1", "resume" in way
     steps.plan = [ASKER]
@@ -327,13 +327,10 @@ async def test_the_app_is_not_told_the_text_either(steps, client, fake_db, fake_
         steps.fails = True
     else:
         steps.fails_early = True
-    if way in ("queue", "queued resume"):
-        job = worker.run_user_resume if resumes else worker.run_user_workflow
-        args = ("r1", wf, "t-1", "blue") if resumes else ("r1", wf, "go", "t-1")
-        result = await job({"job_try": 1}, *args)
-        shown = json.dumps(result) + json.dumps(fake_redis.events("r1"))
-    else:
-        shown = (await client.post(f"/workflows/{wf}/execute", json={"message": "go", "thread_id": "t-1"})).text
+    job = worker.run_user_resume if resumes else worker.run_user_workflow
+    args = ("r1", wf, "t-1", "blue") if resumes else ("r1", wf, "go", "t-1")
+    result = await job({"job_try": 1}, *args)
+    shown = json.dumps(result) + json.dumps(fake_redis.events("r1"))
     assert SECRET not in shown and NO_IDEA in shown
 
 

@@ -7,8 +7,8 @@ from langchain_core.messages import AIMessage, HumanMessage
 
 from app.features.evaluation.task_judge import TaskValidationResult
 from app.features.workflow import agent_tester, agent_text, reviewer_questions, workflow_executor
-from app.graph.nodes import evaluator_node, final_response_node, human_node, node_utils, rag_node
-from app.graph.nodes.supervisor_node import factory, synthesis
+from app.graph.nodes import evaluator_node, final_response_node, human_node, rag_node
+from app.graph.nodes.supervisor_node import factory
 from app.graph.nodes.transformer_node import create_transformer_node
 from tests.features.approvals.agent_kit import agent_config, call, one_agent
 from tests.features.approvals.conftest import agents, answer, flow, rows, run, team, work  # noqa: F401
@@ -107,11 +107,6 @@ async def test_the_writer_is_not_given_the_notes(monkeypatch):
     node = await final_response_node.create_final_response_node({})
     await node({"messages": [HumanMessage(content="go"), note("[Crew round 1] x"), reply("one"), reply("two")]})
     assert "one" in given and "two" in given and not any("[Crew" in text for text in given)
-
-
-def test_a_fallback_holds_no_note():
-    assert node_utils.fallback_last_ai_content([reply("one"), note("[Plan]")]) == "one"
-    assert node_utils.fallback_last_ai_content([note("[Plan]")]) == agent_text.NO_RESPONSE
 
 
 async def chat(text: str) -> str:
@@ -344,7 +339,6 @@ async def test_the_logs_name_the_error_alone(caplog, monkeypatch):
 
     caplog.set_level(logging.DEBUG)
     assert await human_node._format_content_for_review(Broken(), "The draft") == "The draft"
-    await synthesis.synthesize_agent_responses(Broken(), {"messages": [reply("one")]})
     monkeypatch.setattr("app.features.workflow.llm_provider.resolve_llm_config", fails)
     await human_node.create_human_node({"llm_config": {"x": "y"}})
-    assert SECRET not in caplog.text and caplog.text.count("RuntimeError") == 3
+    assert SECRET not in caplog.text and caplog.text.count("RuntimeError") == 2

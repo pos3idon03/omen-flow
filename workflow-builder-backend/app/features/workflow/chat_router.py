@@ -11,17 +11,11 @@ from app.features.workflow.workflows_liaison_internal import (
     CHAT_CHANNEL,
     fetch_candidate_workflows,
     liaison_result_to_matches,
-    list_all_workflow_summaries,
     merge_user_text_with_document_context,
     route_with_liaison_llm,
     to_liaison_refs,
 )
 from app.features.workflow.workflows_liaison_internal.types import RoutingContextInput
-
-
-async def list_all_workflows() -> list[dict[str, Any]]:
-    """Return lightweight summaries of every workflow (builder / legacy listing)."""
-    return await list_all_workflow_summaries()
 
 
 async def list_chat_trigger_workflows(

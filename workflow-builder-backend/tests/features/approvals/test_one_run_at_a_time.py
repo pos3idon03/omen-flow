@@ -99,11 +99,11 @@ async def test_without_redis_nothing_runs(run, store, client, monkeypatch):
     run.plan = [SEND]
     with pytest.raises(RunLockUnavailableError):
         await type_execute("go")
-    body = {"message": "go", "thread_id": "t-1"}
-    r = await client.post("/workflows/wf-1/execute", json=body)
+    body = {"workflow_id": "wf-1", "message": "go", "thread_id": "t-1"}
+    r = await client.post("/runs/start", json=body)
     assert r.status_code == 503 and "elephant" not in r.text
     monkeypatch.setattr(thread_lock.redis_manager, "_redis", None)
-    assert (await client.post("/workflows/wf-1/execute", json=body)).status_code == 503
+    assert (await client.post("/runs/start", json=body)).status_code == 503
     assert run.texts == []
 
 
@@ -112,7 +112,7 @@ async def test_the_routes_say_the_run_is_still_working(run, store, client, fake_
     answer = {"workflow_id": "wf-1", "input": "approved"}
     start = {"message": "approved", "thread_id": "t-1"}
     for path, body in (
-        ("/workflows/wf-1/execute", start), ("/runs/start", {**start, "workflow_id": "wf-1"}),
+        ("/runs/start", {**start, "workflow_id": "wf-1"}),
         ("/runs/resume", {**answer, "thread_id": "t-1"}),
     ):
         r = await client.post(path, json=body)

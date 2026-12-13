@@ -59,7 +59,6 @@ def agent(run, fake_db, monkeypatch):
 ANSWER = {"workflow_id": "wf-1", "input": "yes"}
 JSON_ROUTES = {
     "runs/resume": ("/runs/resume", {**ANSWER, "thread_id": "t-1"}),
-    "execute": ("/workflows/wf-1/execute", {"message": "yes", "thread_id": "t-1"}),
     "runs/start": ("/runs/start", {"workflow_id": "wf-1", "message": "yes", "thread_id": "t-1"}),
 }
 STREAM_ROUTES = {

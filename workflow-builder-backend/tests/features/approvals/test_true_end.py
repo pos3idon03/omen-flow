@@ -314,11 +314,13 @@ async def test_each_due_time_has_a_thread_of_its_own(run, scheduled, fake_db, fa
     assert run.texts == ["go"] * 3 and len(scheduled.threads()) == 3
 
 
-async def test_run_now_works_twice_in_a_row(run, client, fake_db):
+async def test_run_now_works_twice_in_a_row(run, client, fake_db, fake_redis):
     """There is no "run now" for a schedule: the app sends a message to the workflow."""
     for _ in range(2):
-        response = await client.post("/workflows/00000000-0000-0000-0000-000000000001/execute", json={"message": "go"})
+        response = await client.post("/runs/start", json={"workflow_id": "wf-1", "message": "go"})
         assert response.status_code == 200, response.text
+        queued = fake_redis.jobs[-1]
+        await worker.run_user_workflow({"job_try": 1}, *queued.args, **queued.kwargs)
     assert run.texts == ["go", "go"] and len({r["thread_id"] for r in fake_db.rows("logger_activity")}) == 2
 
 

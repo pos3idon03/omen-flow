@@ -166,17 +166,13 @@ def test_no_route_of_these_files_is_forgotten():
                 assert needed in checks or route.endpoint.__name__ in free, route.path
 
 
-async def test_chat_users_still_run_workflows_and_agents(client, stored, sign_in, monkeypatch):
+async def test_chat_users_still_run_workflows_and_agents(client, stored, fake_redis, sign_in, monkeypatch):
     sign_in("Viewer", [{"workflow_id": ID, "access_level": "Executor"}])
     stored.seed("agent_access", {"user_id": ID, "agent_id": ID})
-
-    async def execute(**kwargs):
-        return {"thread_id": "t", "workflow_id": ID, "response": "ok", "node_outputs": [], "steps_executed": 1}
 
     async def stream(**kwargs):
         yield "data: {}\n\n"
 
-    monkeypatch.setattr(workflow_executor, "execute_workflow", execute)
     monkeypatch.setattr(agents, "run_standalone_agent_stream", stream)
-    assert (await client.post(f"/workflows/{ID}/execute", json={"message": "hi"})).status_code == 200
+    assert (await client.post("/runs/start", json={"workflow_id": ID, "message": "hi"})).status_code == 200
     assert (await client.post(f"/agents/{ID}/chat/stream", json={"message": "hi"})).status_code == 200

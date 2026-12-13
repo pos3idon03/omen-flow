@@ -7,11 +7,9 @@ from fastapi.responses import StreamingResponse
 
 from app.features.auth import ownership
 from app.features.auth.context import AuthContext
-from app.features.auth.dependencies import get_auth_context
+from app.features.auth.dependencies import get_auth_context, require_builder_dep
 from app.dtos.execution_dto import (
     CompileWorkflowResponse,
-    ExecuteWorkflowRequest,
-    ExecuteWorkflowResponse,
     ResumeRunRequest,
     RunStatusResponse,
     StartRunRequest,
@@ -33,11 +31,11 @@ logger = get_logger(__name__)
 router = APIRouter()
 
 
-@router.post("/workflows/{workflow_id}/compile", response_model=CompileWorkflowResponse)
-async def compile_workflow_endpoint(
-    workflow_id: str,
-    _: AuthContext = Depends(get_auth_context),
-):
+@router.post(
+    "/workflows/{workflow_id}/compile", response_model=CompileWorkflowResponse,
+    dependencies=[Depends(require_builder_dep)],
+)
+async def compile_workflow_endpoint(workflow_id: str):
     """Compile the workflow graph and return node/edge counts."""
     try:
         _, manifest = await compile_workflow(workflow_id)
@@ -47,35 +45,6 @@ async def compile_workflow_endpoint(
             node_count=len(manifest.get("nodes", [])),
             edge_count=len(manifest.get("edges", [])),
         )
-    except WorkflowBuilderError as e:
-        raise Refusal(e)
-
-
-@router.post("/workflows/{workflow_id}/execute", response_model=ExecuteWorkflowResponse)
-async def execute_workflow(
-    workflow_id: str,
-    request: ExecuteWorkflowRequest,
-    ctx: AuthContext = Depends(get_auth_context),
-):
-    """Run a workflow synchronously with a user message."""
-    try:
-        if not ctx.can_run_workflow(workflow_id):
-            raise HTTPException(
-                status_code=403,
-                detail="Not allowed to run this workflow",
-            )
-        attachments = [a.model_dump() for a in request.attachments] if request.attachments else None
-        thread_id = request.thread_id or workflow_executor.new_thread_id()
-        await ownership.claim(thread_id, ctx)
-        result = await workflow_executor.execute_workflow(
-            workflow_id=workflow_id,
-            message=request.message,
-            thread_id=thread_id,
-            attachments=attachments,
-            requester_user_id=ctx.user_id,
-            app=AppAnswer(request.interrupt_id, ctx.can_manage_roles()),
-        )
-        return ExecuteWorkflowResponse(**result)
     except WorkflowBuilderError as e:
         raise Refusal(e)
 

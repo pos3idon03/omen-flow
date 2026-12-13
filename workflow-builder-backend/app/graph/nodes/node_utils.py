@@ -9,7 +9,6 @@ from typing import Any, Iterable
 
 from langchain_core.messages import AIMessage, HumanMessage
 
-from app.features.workflow.agent_text import NO_RESPONSE, last_agent_text
 from app.graph.state import WorkflowState, get_active_steps, get_completed_steps
 from app.utils.agent_summary import truncate_preserving_links
 from app.utils.llm_content import extract_text_content
@@ -192,11 +191,6 @@ def _filter_messages_flat(
                     )
                 filtered.append(msg)
     return filtered
-
-
-def fallback_last_ai_content(messages: list) -> str:
-    """Return what an agent said last as a fallback when synthesis fails."""
-    return last_agent_text(messages, with_questions=True) or NO_RESPONSE
 
 
 async def build_base_llm(

@@ -12,7 +12,6 @@ from tests.features.approvals.test_stop_and_shutdown import job
 WF = "00000000-0000-0000-0000-0000000000f1"
 UNKNOWN = "I could not check whether this needs an approval, so I stopped here. Please try again."
 WAYS = {
-    "direct": (f"/workflows/{WF}/execute", "message"),
     "start": ("/runs/start", "message"),
     "resume": ("/runs/resume", "input"),
 }
@@ -41,7 +40,7 @@ def send(client, fake_redis):
     async def type_(way: str, text: str, **shown) -> tuple:
         path, field = WAYS[way]
         response = await client.post(path, json={"workflow_id": WF, "thread_id": "t-1", field: text, **shown})
-        if way == "direct" or response.status_code != 200:
+        if response.status_code != 200:
             return response.status_code, response.json().get("detail", ""), response.json().get("code")
         await run_job(fake_redis, -1)
         last = fake_redis.events(response.json()["run_id"])[-1]

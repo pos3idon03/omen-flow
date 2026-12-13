@@ -30,7 +30,6 @@ TABLE = {
         GET /workflows/{workflow_id}/manifest
         GET /workflows/{workflow_id}/nodes
         GET /workflows/{workflow_id}/edges
-        POST /workflows/{workflow_id}/compile
         GET /llm/configs
         GET /llm/vendors
         GET /llm/vendors/{vendor_id}
@@ -95,11 +94,9 @@ TABLE = {
         GET /simulator/suites/{suite_id}
         GET /simulator/runs
         GET /simulator/runs/{run_id}
-        POST /simulator/analyze/{entity_type}/{entity_id}
         GET /simulator/health/{entity_type}/{entity_id}
     """,
     "own": """
-        POST /workflows/{workflow_id}/execute
         POST /threads/{thread_id}/terminate
         GET /threads/{thread_id}/history
         POST /runs/start
@@ -238,6 +235,8 @@ TABLE = {
         POST /exchange/import
         POST /prompts/{prompt_id}/versions/{sha}/revert
         POST /tools/{tool_id}/versions/{sha}/revert
+        POST /workflows/{workflow_id}/compile
+        POST /simulator/analyze/{entity_type}/{entity_id}
         POST /simulator/suites
         PUT /simulator/suites/{suite_id}
         DELETE /simulator/suites/{suite_id}
@@ -257,14 +256,12 @@ TABLE = {
 
 # Routes for anyone that are no GET: why they change nothing for others.
 CHANGES_NOTHING = {
-    "POST /workflows/{workflow_id}/compile": "checks the workflow",
     "POST /attachments/refresh-url": "renews the address of a stored file",
     "POST /chat/generate-title": "asks a model",
     "POST /rag/{store_id}/query": "searches",
     "POST /agents/planner/stream": "proposes an agent and does not save it",
     "POST /export/message": "turns the text in the request into a file",
     "POST /export/conversation": "turns the text in the request into a file",
-    "POST /simulator/analyze/{entity_type}/{entity_id}": "reads the workflow or the agent",
 }
 
 DECISIONS = {line.strip(): who for who, lines in TABLE.items() for line in lines.strip().splitlines()}

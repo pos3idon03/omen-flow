@@ -46,7 +46,7 @@ TYPED_ANSWER = [*NEW_REQUEST, "queued resume"]
 
 @pytest.fixture
 def app(client, fake_redis, fake_db):
-    """What another person types on a thread in the app, through any of its routes, worked to its end."""
+    """What another person types on a thread in the app, through the queue or as a schedule does, worked to its end."""
     fake_db.seed("workflows", {"id": WF, "name": "Mailer"})
 
     async def send(way: str, thread: str, text: str) -> None:
@@ -58,8 +58,7 @@ def app(client, fake_redis, fake_db):
             queued = [j for j in fake_redis.jobs if j.name == job.__name__][-1]
             await job({"job_try": 1}, *queued.args, **queued.kwargs)
             return
-        response = await client.post(f"/workflows/{WF}/execute", json={"message": text, "thread_id": thread})
-        assert response.status_code == 200, response.text
+        await workflow_executor.execute_workflow(WF, text, thread_id=thread)
 
     return send
 

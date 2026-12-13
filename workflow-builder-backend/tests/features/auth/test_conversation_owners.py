@@ -23,7 +23,6 @@ ON_PLAN = {"plan": PLAN, "conversation_id": CONV, "original_intent": "go"}
 RESUME_PLAN = {**ON_PLAN, "resume_from_step": 1, "user_answer": "blue"}
 
 START = [
-    (f"/workflows/{WF}/execute", {"message": "hi"}),
     ("/runs/start", {"workflow_id": WF, "message": "hi"}),
     (f"/agents/{AGENT}/chat/stream", {"message": "hi"}),
 ]
@@ -73,7 +72,6 @@ def began(fake_db, fake_redis, monkeypatch):
 
         monkeypatch.setattr(owner, name, call)
 
-    answers("execute_workflow", workflow_executor)
     for name in ("run_standalone_agent_stream", "resume_standalone_agent_stream"):
         streams(name, agents)
     streams("stream_plan", deep_agent)
@@ -174,7 +172,7 @@ async def test_an_admin_who_writes_in_a_conversation_does_not_take_it(client, fa
 @pytest.mark.parametrize("thread", ["documents-t-1", "plan-run-r1", "plan-pause-x", f"deep-agent-exec-{CONV}"])
 async def test_records_of_the_app_are_no_conversations(client, fake_db, began, as_role, thread):
     as_role("Builder", "bob")
-    response = await client.post(f"/workflows/{WF}/execute", json={"message": "hi", "thread_id": thread})
+    response = await client.post("/runs/start", json={"workflow_id": WF, "message": "hi", "thread_id": thread})
     assert response.status_code == 404 and began == []
 
 
@@ -245,7 +243,7 @@ async def test_an_older_conversation_belongs_to_who_its_run_acts_for(
     if history:
         fake_db.seed("agent_chat_history", {"agent_id": AGENT, "thread_id": "t-old", "role": "user", "content": "x"})
     as_role("Builder", "bob")
-    assert (await client.post(START[0][0], json={"message": "hi", "thread_id": "t-old"})).status_code == 404
+    assert (await client.post("/runs/start", json={"workflow_id": WF, "message": "hi", "thread_id": "t-old"})).status_code == 404
     as_role("Builder", "ann")
     expected = 200 if owner == "ann" else 404
     assert (await client.post("/threads/t-old/terminate")).status_code == expected
@@ -258,7 +256,7 @@ async def test_nothing_is_given_away_while_the_store_is_down(client, fake_db, be
 
     monkeypatch.setattr(ownership, "is_store_down", down)
     as_role("Builder", "bob")
-    response = await client.post(f"/workflows/{WF}/execute", json={"message": "hi", "thread_id": "t-old"})
+    response = await client.post("/runs/start", json={"workflow_id": WF, "message": "hi", "thread_id": "t-old"})
     assert response.status_code == 503 and began == [] and owners(fake_db) == {}
 
 

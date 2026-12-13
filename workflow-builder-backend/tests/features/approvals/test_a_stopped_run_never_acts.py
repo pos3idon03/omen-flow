@@ -106,22 +106,6 @@ async def test_an_answer_in_preparation_does_not_survive_the_stop(run, rows, wor
     assert run.ran == []
 
 
-async def test_an_answer_in_preparation_on_the_direct_route(run, client, monkeypatch):
-    for_the_sender(monkeypatch)
-    run.plan = [SEND]
-    await job()
-    gate = slow(monkeypatch, workflow_executor, "_get_or_compile")
-    body = {"message": "approved", "thread_id": "t-1", "interrupt_id": await run.pause_id()}
-    task = asyncio.create_task(client.post("/workflows/wf-1/execute", json=body))
-    await reached(gate)
-    assert (await press(client, "/runs/r1/terminate"))[0]
-    gate.go.set()
-    reply = await ended(task)
-    assert reply.status_code == 409 and "stopped" in reply.json()["detail"]
-    assert run.ran == [] and not (await run.state()).interrupts
-    await starts_normally(run)
-
-
 @pytest.mark.parametrize("kind", ["execute", "resume"])
 @pytest.mark.parametrize("moment", ["queued", "preparing"])
 async def test_stopping_the_answer_ends_the_question_it_was_for(run, client, fake_redis, monkeypatch, kind, moment):
