@@ -153,6 +153,11 @@ def get_code_exec_config() -> dict[str, Any]:
     }
 
 
+def sandbox_has_network() -> bool:
+    """Whether the operator let the sandboxes reach the network. Off by default, as in the sandbox service."""
+    return get_env("SANDBOX_NETWORK", "none").strip().lower() not in ("", "none")
+
+
 def get_shared_files_dir() -> str:
     """Absolute path to the shared-files volume inside the container.
 

@@ -16,8 +16,11 @@ from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
+# The rest of the disk cannot be written. What the image has is not installed again.
+_OWN_PACKAGES = "PYTHONUSERBASE=/workspace/.python"
+
 _LANG_COMMANDS: dict[str, str] = {
-    "python": "python3 /workspace/{filename}",
+    "python": f"{_OWN_PACKAGES} python3 /workspace/{{filename}}",
 }
 
 _LANG_EXTENSIONS: dict[str, str] = {
@@ -48,26 +51,21 @@ class CodeExecutor:
 
     def __init__(self) -> None:
         self._session = SandboxSession()
-        self._packages_installed = False
         self._exec_counter = 0
 
-    async def setup(self, allowed_packages: list[str] | None = None) -> None:
-        """Create the sandbox session and install whitelisted packages."""
+    async def setup(self, allowed_packages: list[str] | None = None) -> str:
+        """Create the sandbox session and install the packages. Returns what the agent must know about them."""
         await self._session.ensure_session()
-        if allowed_packages:
-            await self._install_packages(allowed_packages)
+        return await self._install_packages(allowed_packages) if allowed_packages else ""
 
-    async def _install_packages(self, packages: list[str]) -> None:
-        if self._packages_installed:
-            return
-
+    async def _install_packages(self, packages: list[str]) -> str:
         pkg_str = " ".join(shlex.quote(p) for p in packages)
         logger.info("Installing packages in sandbox: %s", pkg_str)
 
         sid = await self._session.ensure_session()
-        command = f"pip install --quiet --disable-pip-version-check {pkg_str} 2>&1"
+        command = f"{_OWN_PACKAGES} pip install --user --quiet --retries 1 --disable-pip-version-check {pkg_str} 2>&1"
 
-        async with sandbox_client(timeout=120) as client:
+        async with sandbox_client(timeout=130) as client:
             resp = await client.post(
                 f"{SANDBOX_SERVICE_URL}/sessions/{sid}/exec",
                 json={"command": command, "timeout": 120},
@@ -78,10 +76,12 @@ class CodeExecutor:
         if data.get("exit_code", -1) != 0:
             stderr = data.get("stderr", "") or data.get("stdout", "")
             logger.warning("Package installation had issues: %s", stderr[:500])
-        else:
-            logger.info("Packages installed successfully")
-
-        self._packages_installed = True
+            return (
+                f"At least one of these packages could not be installed: {', '.join(packages)}. "
+                "Do not count on a package that is not in the list above."
+            )
+        logger.info("Packages installed successfully")
+        return ""
 
     async def execute_code(
         self,
@@ -104,7 +104,7 @@ class CodeExecutor:
             )
             write_resp.raise_for_status()
 
-            run_cmd = _LANG_COMMANDS.get(language, "python3 /workspace/{filename}")
+            run_cmd = _LANG_COMMANDS.get(language, _LANG_COMMANDS["python"])
             run_cmd = run_cmd.format(filename=filename)
 
             exec_resp = await client.post(

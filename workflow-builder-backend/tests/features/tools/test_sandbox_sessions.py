@@ -1,19 +1,30 @@
 """Every conversation has a sandbox of its own, although all people share the tools of a compiled workflow."""
 
+import asyncio
+import contextvars
 import itertools
+import re
+from pathlib import Path
 
 import httpx
 import pytest
+from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph import START, MessagesState, StateGraph
 
-from app.features.tools import sandbox_tool
+from app.features.tools import code_executor, sandbox_tool
+from app.graph.nodes import code_exec_agent
+
+
+TOO_LARGE = "x" * 60
+CUT = "[Cut here: this is only the beginning of 900000 bytes]"
 
 
 @pytest.fixture
 def service(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
     """A stand-in for the sandbox service. Holds the sessions that live, and what was last written there."""
     files: dict[str, str] = {}
+    ran = {"stdout": f"1\n{CUT}", "stderr": "", "exit_code": 0, "timed_out": False, "truncated": True}
     numbers = itertools.count(1)
 
     def answer(request: httpx.Request) -> httpx.Response:
@@ -26,6 +37,10 @@ def service(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
         if request.url.path.endswith("/write"):
             files[session] = request.content.decode()
             return httpx.Response(200, json={"path": "a.txt", "bytes_written": 1})
+        if TOO_LARGE in files[session] and request.method == "GET":
+            return httpx.Response(413, json={"detail": "more than 50 MB"})
+        if request.url.path.endswith("/exec"):
+            return httpx.Response(200, json=ran)
         if not files[session]:
             return httpx.Response(404, json={"detail": "File not found: a.txt"})
         return httpx.Response(200, json={"path": "a.txt", "content": files[session]})
@@ -68,5 +83,93 @@ async def test_a_sandbox_that_has_expired_is_replaced(service, use):
     await use("anna", "write_file", path="a.txt", content="old")
     service.clear()
 
-    assert await use("anna", "write_file", path="a.txt", content="new") == "Wrote 1 bytes to /workspace/a.txt"
+    said = await use("anna", "write_file", path="a.txt", content="new")
+    assert "files that were in /workspace before are gone" in said and "Wrote 1 bytes to /workspace/a.txt" in said
     assert "new" in await use("anna", "read_file", path="a.txt")
+    assert "gone" not in await use("anna", "read_file", path="a.txt"), "it is told once"
+
+
+@pytest.mark.parametrize("tool", ["read_file", "export_file"])
+async def test_the_file_that_went_with_the_sandbox_is_not_just_missing(service, use, tool):
+    await use("anna", "write_file", path="a.txt", content="old")
+    service.clear()
+    said = await use("anna", tool, path="a.txt")
+    assert "before are gone" in said and "File not found" in said
+
+
+@pytest.mark.parametrize("tool", ["read_file", "export_file"])
+async def test_a_file_that_is_too_large_is_told_with_the_limit(service, use, tool):
+    await use("anna", "write_file", path="a.txt", content=TOO_LARGE)
+    said = await use("anna", tool, path="a.txt")
+    assert "too large" in said and "50 MB" in said and "smaller" in said
+
+
+async def test_the_agent_sees_that_an_output_was_cut(service, use):
+    assert CUT in await use("anna", "run_command", command="seq 900000")
+
+
+async def test_a_slow_start_holds_up_no_other_conversation(monkeypatch):
+    started, go_on = asyncio.Event(), asyncio.Event()
+    made = []
+
+    async def answer(request: httpx.Request) -> httpx.Response:
+        made.append(conversation.get())
+        if conversation.get() == "anna":
+            started.set()
+            await go_on.wait()
+        return httpx.Response(201, json={"session_id": conversation.get()})
+
+    conversation = contextvars.ContextVar("conversation")
+    monkeypatch.setattr(sandbox_tool, "_conversation", conversation.get)
+    monkeypatch.setattr(sandbox_tool, "sandbox_client", lambda timeout: httpx.AsyncClient(
+        transport=httpx.MockTransport(answer)))
+    session = sandbox_tool.SandboxSession()
+
+    def ask(name: str) -> asyncio.Task:
+        context = contextvars.copy_context()
+        context.run(conversation.set, name)
+        return asyncio.create_task(session.ensure_session(), context=context)
+
+    anna = [ask("anna"), ask("anna")]
+    await started.wait()
+    assert await asyncio.wait_for(ask("ben"), 5) == "ben"
+    go_on.set()
+    assert await asyncio.gather(*anna) == ["anna", "anna"]
+    assert made == ["anna", "ben"], "two calls of one conversation share its sandbox"
+
+
+# -- what is in it ------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("network,has_it", [(None, False), ("none", False), ("", False), ("bridge", True)])
+async def test_the_agent_knows_what_is_there_and_if_it_can_load_more(monkeypatch, network, has_it):
+    monkeypatch.delenv("SANDBOX_NETWORK", raising=False)
+    if network is not None:
+        monkeypatch.setenv("SANDBOX_NETWORK", network)
+    description = sandbox_tool.create_sandbox_tools()[0][0].description
+    dockerfile = Path(__file__).resolve().parents[4] / "sandbox-service/Dockerfile.sandbox"
+    installed = re.findall(r"([\w-]+)==", dockerfile.read_text())
+    assert installed and [name for name in installed if name not in description] == []
+    assert ("can reach the internet" in description, "nothing can be downloaded" in description) == (has_it, not has_it)
+
+
+@pytest.mark.parametrize("exit_code", [0, 1])
+async def test_a_package_that_cannot_be_installed_is_told_to_the_agent(monkeypatch, exit_code):
+    def answer(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"session_id": "s1", "stdout": "no", "stderr": "", "exit_code": exit_code})
+
+    class Model:
+        async def ainvoke(self, messages):
+            asked.append(messages[0].content)
+            return AIMessage(content="done")
+
+    asked = []
+    for module in (sandbox_tool, code_executor):
+        monkeypatch.setattr(module, "sandbox_client", lambda timeout: httpx.AsyncClient(
+            transport=httpx.MockTransport(answer)))
+    await code_exec_agent.run_code_exec(
+        messages=[], system_prompt="You count.", llm=Model(), node_name="n",
+        code_exec_config={"allowed_packages": ["seaborn"]},
+    )
+    assert "pandas" in asked[0] and asked[0].startswith("You count.")
+    assert ("could not be installed: seaborn" in asked[0]) == (exit_code == 1)

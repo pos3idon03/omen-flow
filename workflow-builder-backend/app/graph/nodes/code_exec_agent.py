@@ -32,6 +32,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from app.features.simulator.mock_tool_provider import MockCodeExecutor
 from app.features.tools.code_executor import CodeExecutor, CodeExecResult
+from app.features.tools.sandbox_tool import what_the_sandbox_has
 from app.features.workflow.agent_text import FAILED
 from app.utils.logger import get_logger
 
@@ -107,18 +108,17 @@ async def run_code_exec(
     max_executions = code_exec_config.get("max_executions", 5)
     allowed_packages: list[str] = code_exec_config.get("allowed_packages", [])
 
-    effective_prompt = (
-        f"{system_prompt}\n{_CODE_EXEC_SYSTEM_ADDENDUM}"
-        if system_prompt
-        else _CODE_EXEC_SYSTEM_ADDENDUM.lstrip()
-    )
-
     executor = MockCodeExecutor() if code_exec_config.get("_simulator_dry_run") else CodeExecutor()
     try:
-        await executor.setup(allowed_packages=allowed_packages or None)
+        about_packages = await executor.setup(allowed_packages=allowed_packages or None)
     except Exception as exc:
         logger.error("Agent '%s': sandbox setup failed: %s", node_name, type(exc).__name__)
         return [AIMessage(content=FAILED)], "failure:sandbox_setup", []
+
+    environment = f"{_CODE_EXEC_SYSTEM_ADDENDUM}- {what_the_sandbox_has()}\n"
+    if about_packages:
+        environment += f"- {about_packages}\n"
+    effective_prompt = f"{system_prompt}\n{environment}" if system_prompt else environment.lstrip()
 
     all_new_messages: list[Any] = []
     exec_count = 0

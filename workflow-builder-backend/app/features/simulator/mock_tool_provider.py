@@ -186,8 +186,8 @@ def wrap_tools_for_dry_run(
 class MockCodeExecutor:
     """Takes the place of ``CodeExecutor``: no sandbox is started and no code runs."""
 
-    async def setup(self, allowed_packages: list[str] | None = None) -> None:
-        return None
+    async def setup(self, allowed_packages: list[str] | None = None) -> str:
+        return ""
 
     async def execute_code(self, code: str, **_: Any) -> CodeExecResult:
         return CodeExecResult(**get_mock_response("code_execution", ""), timed_out=False)

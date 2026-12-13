@@ -11,13 +11,14 @@ import base64
 import mimetypes
 import os
 from typing import Any
+from weakref import WeakValueDictionary
 
 import httpx
 from langchain_core.tools import StructuredTool
 from langgraph.config import get_config
 
 from app.dal import storage_dal
-from app.utils.config import get_shared_files_dir
+from app.utils.config import sandbox_has_network
 from app.utils.logger import get_logger
 from app.utils.safe_filename import sanitize_for_mcp
 
@@ -60,6 +61,26 @@ _EXTENDED_MIME_MAP: dict[str, str] = {
 }
 
 
+_REPLACED = (
+    "[The sandbox of this conversation had ended, so a new and empty one was started. "
+    "The files that were in /workspace before are gone. Make them again if you need them.]\n"
+)
+
+
+def what_the_sandbox_has() -> str:
+    """For the model. The packages are those of sandbox-service/Dockerfile.sandbox."""
+    return (
+        "The sandbox has bash, curl, wget, jq and Python 3.12 with these packages: "
+        "pandas, openpyxl, XlsxWriter, matplotlib, numpy, scipy, python-docx and pypdf. "
+    ) + (
+        "It can reach the internet. Only /workspace and /tmp can be written, so install a further package with "
+        "`pip install --target /workspace/lib NAME` and run Python with `PYTHONPATH=/workspace/lib`. "
+        if sandbox_has_network() else
+        "It has no network: nothing can be downloaded or installed, and no web address can be reached. "
+        "Use only what is there. "
+    )
+
+
 def _resolve_mime(filename: str) -> str:
     ext = os.path.splitext(filename)[1].lower()
     mime = _EXTENDED_MIME_MAP.get(ext)
@@ -80,6 +101,13 @@ def sandbox_client(timeout: float) -> httpx.AsyncClient:
     )
 
 
+def _too_large(path: str) -> str:
+    return (
+        f"/workspace/{path} is too large: a file of at most {MAX_EXPORT_SIZE // 1024 ** 2} MB can be read or exported. "
+        "Make it smaller first, for example with fewer rows, as a compressed file or in several parts."
+    )
+
+
 def _conversation() -> str:
     """The thread of the run that calls a tool. Outside of a run there is only one."""
     try:
@@ -93,16 +121,17 @@ class SandboxSession:
 
     The tools belong to a compiled workflow, which all people share, so a
     session must not: one person would read the files of another.
-    The lock keeps parallel tool calls from making a container each.
+    The lock of a conversation keeps parallel tool calls from making a container each.
     """
 
     def __init__(self) -> None:
         self._sessions: dict[str, str] = {}
-        self._lock = asyncio.Lock()
+        self._locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 
     async def ensure_session(self) -> str:
         conversation = _conversation()
-        async with self._lock:
+        lock = self._locks.setdefault(conversation, asyncio.Lock())
+        async with lock:
             if conversation not in self._sessions:
                 async with sandbox_client(timeout=30) as client:
                     resp = await client.post(f"{SANDBOX_SERVICE_URL}/sessions")
@@ -113,17 +142,21 @@ class SandboxSession:
                 logger.info("Created sandbox session: %s", self._sessions[conversation])
             return self._sessions[conversation]
 
-    async def request(self, method: str, path: str, timeout: float, **kwargs: Any) -> httpx.Response:
-        """Call the sandbox of this conversation. One that the service has ended is replaced."""
+    async def request(self, method: str, path: str, timeout: float, **kwargs: Any) -> tuple[httpx.Response, str]:
+        """Call the sandbox of this conversation. One that the service has ended is replaced.
+
+        The second value is what the model has to know about that, or nothing.
+        """
+        note = ""
         async with sandbox_client(timeout=timeout) as client:
             sid = await self.ensure_session()
             resp = await client.request(method, f"{SANDBOX_SERVICE_URL}/sessions/{sid}{path}", **kwargs)
             if resp.status_code == 404 and f"Session '{sid}' not found" in resp.text:
                 if self._sessions.get(_conversation()) == sid:
                     del self._sessions[_conversation()]
-                sid = await self.ensure_session()
+                sid, note = await self.ensure_session(), _REPLACED
                 resp = await client.request(method, f"{SANDBOX_SERVICE_URL}/sessions/{sid}{path}", **kwargs)
-        return resp
+        return resp, note
 
     async def cleanup(self) -> None:
         sessions, self._sessions = list(self._sessions.values()), {}
@@ -148,8 +181,9 @@ def create_sandbox_tools(
     async def _run_command(command: str, timeout: int = 30) -> str:
         """Execute a shell command in the sandbox and return the output."""
         try:
-            payload: dict[str, Any] = {"command": command, "timeout": min(timeout, 120)}
-            resp = await sandbox.request("POST", "/exec", timeout + 10, json=payload)
+            timeout = min(timeout, 120)
+            payload: dict[str, Any] = {"command": command, "timeout": timeout}
+            resp, note = await sandbox.request("POST", "/exec", timeout + 10, json=payload)
             resp.raise_for_status()
             data = resp.json()
 
@@ -163,7 +197,7 @@ def create_sandbox_tools(
 
             exit_code = data.get("exit_code", -1)
             parts.append(f"[exit code: {exit_code}]")
-            return "\n".join(parts)
+            return note + "\n".join(parts)
 
         except httpx.HTTPStatusError as exc:
             logger.error("Sandbox exec error %s: %s", exc.response.status_code, exc.response.text[:300])
@@ -175,10 +209,10 @@ def create_sandbox_tools(
     async def _write_file(path: str, content: str) -> str:
         """Write a file to /workspace in the sandbox container."""
         try:
-            resp = await sandbox.request("POST", "/files/write", 30, json={"path": path, "content": content})
+            resp, note = await sandbox.request("POST", "/files/write", 30, json={"path": path, "content": content})
             resp.raise_for_status()
             data = resp.json()
-            return f"Wrote {data['bytes_written']} bytes to /workspace/{data['path']}"
+            return f"{note}Wrote {data['bytes_written']} bytes to /workspace/{data['path']}"
         except httpx.HTTPStatusError as exc:
             logger.error("Sandbox write_file error: %s", exc.response.text[:300])
             return f"Sandbox write error: {exc.response.status_code}"
@@ -188,14 +222,17 @@ def create_sandbox_tools(
 
     async def _read_file(path: str) -> str:
         """Read a file from /workspace in the sandbox container."""
+        note = ""
         try:
-            resp = await sandbox.request("GET", "/files/read", 30, params={"path": path})
+            resp, note = await sandbox.request("GET", "/files/read", 30, params={"path": path})
             resp.raise_for_status()
             data = resp.json()
-            return data["content"]
+            return note + data["content"]
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code == 404:
-                return f"File not found: /workspace/{path}"
+                return f"{note}File not found: /workspace/{path}"
+            if exc.response.status_code == 413:
+                return _too_large(path)
             logger.error("Sandbox read_file error: %s", exc.response.text[:300])
             return f"Sandbox read error: {exc.response.status_code}"
         except Exception as exc:
@@ -205,51 +242,31 @@ def create_sandbox_tools(
     async def _export_file(path: str) -> str:
         """Export a file from the sandbox to cloud storage and return a download link."""
         try:
-            resp = await sandbox.request("GET", "/files/read-binary", 60, params={"path": path})
+            resp, note = await sandbox.request("GET", "/files/read-binary", 60, params={"path": path})
             if resp.status_code == 404:
-                return f"File not found in sandbox: /workspace/{path}"
+                return f"{note}File not found in sandbox: /workspace/{path}"
+            if resp.status_code == 413:
+                return _too_large(path)
             resp.raise_for_status()
             data = resp.json()
 
             file_bytes = base64.b64decode(data["content_base64"])
             file_size = len(file_bytes)
             if file_size > MAX_EXPORT_SIZE:
-                max_mb = MAX_EXPORT_SIZE // (1024 * 1024)
-                actual_mb = file_size / (1024 * 1024)
-                return (
-                    f"File too large to export: {actual_mb:.1f} MB "
-                    f"(max {max_mb} MB)"
-                )
+                return _too_large(path)
 
             safe_name = _sanitize_export_filename(path)
             content_type = _resolve_mime(safe_name)
 
-            shared_dir = get_shared_files_dir()
-            shared_path = os.path.join(shared_dir, safe_name)
+            result = await storage_dal.upload_file(
+                file_bytes, safe_name, content_type, folder="agent-outputs/sandbox",
+            )
+            signed_url = result.get("signed_url", "")
+            if not signed_url:
+                return f"Upload succeeded but no download URL was returned for '{safe_name}'"
 
-            os.makedirs(shared_dir, exist_ok=True)
-            with open(shared_path, "wb") as f:
-                f.write(file_bytes)
-
-            try:
-                result = await storage_dal.upload_file(
-                    file_bytes, safe_name, content_type,
-                    folder="agent-outputs/sandbox",
-                )
-                signed_url = result.get("signed_url", "")
-                if not signed_url:
-                    return f"Upload succeeded but no download URL was returned for '{safe_name}'"
-
-                logger.info(
-                    "Exported sandbox file '%s' (%d bytes) → agent-outputs/sandbox",
-                    safe_name, file_size,
-                )
-                return f"[{safe_name}]({signed_url})"
-            finally:
-                try:
-                    os.unlink(shared_path)
-                except OSError:
-                    pass
+            logger.info("Exported sandbox file '%s' (%d bytes) → agent-outputs/sandbox", safe_name, file_size)
+            return f"[{safe_name}]({signed_url})"
 
         except httpx.HTTPStatusError as exc:
             logger.error("Sandbox export error %s: %s", exc.response.status_code, exc.response.text[:300])
@@ -263,10 +280,10 @@ def create_sandbox_tools(
         name="sandbox_run_command",
         description=(
             "Execute a shell command in an isolated sandbox environment. "
-            "The sandbox has bash, Python 3.12, curl, wget, and jq available. "
-            "Use this to run scripts, make HTTP requests, process data, etc. "
-            "Files persist in /workspace across calls. "
-            "Returns stdout, stderr, and exit code."
+            f"{what_the_sandbox_has()}"
+            "Use this to run scripts, process data, etc. "
+            "Files stay in /workspace across calls, until the sandbox was not used for a while. "
+            "Returns stdout, stderr, and exit code. A long output is cut and says so: write it to a file instead."
         ),
     )
 
