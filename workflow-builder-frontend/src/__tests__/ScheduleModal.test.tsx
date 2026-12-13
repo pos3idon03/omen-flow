@@ -215,7 +215,10 @@ describe('ScheduleModal', () => {
   ])('in %s', (zone, shown) => {
     const home = process.env.TZ;
     beforeEach(() => { process.env.TZ = zone; });
-    afterEach(() => { process.env.TZ = home; });
+    afterEach(() => {
+      if (home === undefined) delete process.env.TZ;
+      else process.env.TZ = home;
+    });
 
     it('shows the start in the time of the person, and saves the same moment again', async () => {
       render(<ScheduleModal {...defaultProps} currentSchedule={makeSchedule({ end_at: '2026-07-01T00:30:00Z' })} />);
