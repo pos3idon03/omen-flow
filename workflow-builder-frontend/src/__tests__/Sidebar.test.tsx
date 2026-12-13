@@ -4,6 +4,8 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import Sidebar from '../components/layout/Sidebar';
 import { useUIStore } from '../stores/uiStore';
+import { useAuthStore } from '../stores/authStore';
+import { AUTH_TOKEN_KEY } from '../constants/auth';
 
 vi.mock('../components/channels/ChannelsSidebar', () => ({
   default: () => <div data-testid="channels-sidebar" />,
@@ -38,6 +40,20 @@ describe('Sidebar', () => {
     renderSidebar();
     const brandEl = screen.getByText('OMEN AWB');
     expect(brandEl.className).toContain('font-display');
+  });
+
+  it('loads the page anew on sign out, so that no data of the person stays in the stores', async () => {
+    const replace = vi.fn(() => expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBeNull());
+    vi.stubGlobal('location', { replace });
+    try {
+      useAuthStore.getState().setSession('token', { id: 'u1', username: 'ann', email: 'ann@test.com' } as never);
+      renderSidebar();
+      await userEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+      expect(replace).toHaveBeenCalledWith('/signin');
+      expect(useAuthStore.getState().user).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   describe('category headers', () => {

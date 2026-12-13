@@ -1,5 +1,5 @@
 import { useState, useCallback } from 'react';
-import { NavLink, Link, useNavigate, useLocation } from 'react-router-dom';
+import { NavLink, Link, useLocation } from 'react-router-dom';
 import type { LucideIcon } from 'lucide-react';
 import {
   LayoutDashboard, Cpu, Wrench, Activity,
@@ -185,7 +185,6 @@ export default function Sidebar() {
   const toggle = useUIStore((s) => s.toggleSidebar);
   const user = useAuthStore((s) => s.user);
   const clearSession = useAuthStore((s) => s.clearSession);
-  const navigate = useNavigate();
 
   const [openCategories, setOpenCategories] = useState<Set<string>>(
     () => new Set(),
@@ -202,7 +201,8 @@ export default function Sidebar() {
 
   const handleLogout = () => {
     clearSession();
-    navigate('/signin');
+    // Loads the page anew: the other stores still hold what this person has seen.
+    window.location.replace('/signin');
   };
 
   return (
