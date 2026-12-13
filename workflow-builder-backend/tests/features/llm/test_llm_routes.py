@@ -14,10 +14,11 @@ HOME, AWAY = "https://models.example/v1", "https://elsewhere.example/v1"
 def config(fake_db):
     """Store a config whose key is ``sk-saved``. Returns its id."""
     fake_db.seed("llm_vendors", {"id": "v1", "vendor_name": "openai", "model_name": "gpt"})
+    fake_db.seed("llm_vendors", {"id": "v2", "vendor_name": "mistral", "model_name": "gpt"})
 
-    async def seed(base_url=HOME, api_key="sk-saved") -> str:
+    async def seed(base_url=HOME, api_key="sk-saved", vendor="openai") -> str:
         row = await llm_dal.create_llm_config({
-            "id": str(uuid.uuid4()), "vendor_name": "openai", "name": "gpt", "type": "read_only",
+            "id": str(uuid.uuid4()), "vendor_name": vendor, "name": "gpt", "type": "read_only",
             "status": "production", "api_key": api_key, "base_url": base_url, "max_tokens": 10, "temperature": 0.0,
         })
         return row["id"]
@@ -143,3 +144,35 @@ async def test_a_key_is_copied_to_the_same_address(client, config):
     assert created.status_code == 201 and (await stored(created.json()["id"]))[1] == "sk-saved"
     r = await client.put(f"/llm/configs/{other}", json=copy)
     assert r.status_code == 200 and (await stored(other))[1] == "sk-saved"
+
+
+@pytest.mark.parametrize("address", [HOME, None])
+@pytest.mark.parametrize("key", [{}, {"api_key": None}, {"api_key": "  "}])
+async def test_another_vendor_needs_the_key_again(client, config, address, key):
+    """Without an address the vendor decides where the key is sent."""
+    config_id = await config(address)
+    assert_refused(await client.put(f"/llm/configs/{config_id}", json={"vendor_name": "mistral", **key}))
+    assert await stored(config_id) == (address, "sk-saved")
+    assert (await llm_dal.get_llm_config(config_id))["vendor_name"] == "openai"
+
+
+@pytest.mark.parametrize("key", ["sk-new", ""])
+async def test_another_vendor_with_its_key_or_none_is_saved(client, config, key):
+    config_id = await config()
+    r = await client.put(f"/llm/configs/{config_id}", json={"vendor_name": "mistral", "api_key": key})
+    assert r.status_code == 200 and await stored(config_id) == (HOME, key)
+
+
+async def test_the_same_vendor_keeps_the_key(client, config):
+    config_id = await config()
+    r = await client.put(f"/llm/configs/{config_id}", json={"vendor_name": " OpenAI "})
+    assert r.status_code == 200 and await stored(config_id) == (HOME, "sk-saved")
+
+
+async def test_a_key_is_not_copied_to_another_vendor(client, config, fake_db):
+    source, other = await config(), await config(HOME, "sk-other", "mistral")
+    copy = {"copy_credentials_from_config_id": source}
+    assert_refused(await client.post("/llm/configs", json={**NEW, "vendor_name": "mistral", "base_url": HOME, **copy}))
+    assert_refused(await client.put(f"/llm/configs/{other}", json=copy))
+    assert_refused(await client.put(f"/llm/configs/{source}", json={"vendor_name": "mistral", **copy}))
+    assert len(fake_db.rows("llm_configs")) == 2 and await stored(other) == (HOME, "sk-other")

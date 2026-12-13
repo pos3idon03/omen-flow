@@ -60,7 +60,7 @@ class CreateLLMConfigRequest(BaseModel):
     )
     copy_credentials_from_config_id: Optional[str] = Field(
         None,
-        description="Copy the API key from this existing config, which must have the same base_url, instead of providing it",
+        description="Copy the API key from this existing config, which must have the same vendor_name and base_url, instead of providing it",
     )
 
 
@@ -85,7 +85,7 @@ class UpdateLLMConfigRequest(BaseModel):
     )
     api_key: Optional[str] = Field(
         None,
-        description="New API key (omit to keep current; send empty string to clear). Required with a new base_url",
+        description="New API key (omit to keep current; send empty string to clear). Required with a new vendor_name or base_url",
     )
     base_url: Optional[str] = Field(
         None,
@@ -109,7 +109,7 @@ class UpdateLLMConfigRequest(BaseModel):
     )
     copy_credentials_from_config_id: Optional[str] = Field(
         None,
-        description="Copy the API key from this existing config, which must have the same base_url, instead of providing it",
+        description="Copy the API key from this existing config, which must have the same vendor_name and base_url, instead of providing it",
     )
 
 

@@ -78,6 +78,17 @@ class ActionCutOffError(WorkflowBuilderError):
     """A step failed after it had begun an approved action, so it must not run again. The text is that of the failure."""
 
 
+class KeyForAnotherAddressError(WorkflowBuilderError):
+    """An agent names a saved model, but another vendor or address than the saved key is for."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "The saved API key of this model is only for the vendor and the base URL that were saved with it, "
+            "and here another one is set. Please choose the model again.",
+            status_code=422,
+        )
+
+
 class QuestionUnknownError(WorkflowBuilderError):
     """Nobody can tell whether a run waits for an answer, so it must not be taken for finished."""
 

@@ -9,7 +9,7 @@ from langchain_core.messages import HumanMessage
 from langchain_litellm import ChatLiteLLM
 
 from app.features.tracing.tracing_projects import get_llm_ping_project_name, project_scope
-from app.utils.errors import LLMConnectionError
+from app.utils.errors import KeyForAnotherAddressError, LLMConnectionError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -67,6 +67,17 @@ def _resolve_vertex_location(llm_config: dict[str, Any]) -> str:
 
 
 
+def key_fits(row: dict[str, Any], vendor_name: str | None, base_url: str | None) -> bool:
+    """Whether the key saved in ``row`` is for this vendor at this address.
+
+    Whoever runs the address gets the key. Without an address it is the vendor's own.
+    """
+    def place(vendor: str | None, address: str | None) -> tuple[str, str]:
+        return (vendor or "").strip().lower(), (address or "").strip().rstrip("/")
+
+    return place(row.get("vendor_name"), row.get("base_url")) == place(vendor_name, base_url)
+
+
 async def resolve_llm_config(llm_config: dict[str, Any]) -> dict[str, Any]:
     """Enrich an inline LLM config with the API key from the llm_configs table.
 
@@ -77,7 +88,10 @@ async def resolve_llm_config(llm_config: dict[str, Any]) -> dict[str, Any]:
 
     Lookup strategy (tried in order):
     1. Direct lookup by ``config_id`` (UUID reference to llm_configs row)
-    2. Exact match by ``vendor_name`` + ``name``
+    2. Exact match by ``vendor_name`` + ``name``, and by address when one is given
+
+    Raises ``KeyForAnotherAddressError`` when the config names another vendor or
+    address than the one the saved key is for.
     """
     if not llm_config or llm_config.get("api_key"):
         return llm_config
@@ -85,6 +99,7 @@ async def resolve_llm_config(llm_config: dict[str, Any]) -> dict[str, Any]:
     from app.dal import llm_dal
 
     row = None
+    base_url = _extract_base_url(llm_config)
 
     config_id = llm_config.get("config_id")
     if config_id:
@@ -104,13 +119,17 @@ async def resolve_llm_config(llm_config: dict[str, Any]) -> dict[str, Any]:
 
         if vendor and name:
             try:
-                row = await llm_dal.get_llm_config_by_model(vendor, name)
+                rows = await llm_dal.list_llm_configs_by_model(vendor, name)
+                row = next((r for r in rows if key_fits(r, vendor, base_url)), rows[0] if rows else None)
             except Exception as exc:
                 logger.warning("Failed to resolve API key for %s/%s: %s", vendor, name, exc)
 
     if row:
         enriched = {**llm_config}
-        if row.get("api_key") and not enriched.get("api_key"):
+        if row.get("api_key"):
+            vendor = _extract_vendor(llm_config) or row.get("vendor_name")
+            if not key_fits(row, vendor, base_url or row.get("base_url")):
+                raise KeyForAnotherAddressError()
             enriched["api_key"] = row["api_key"]
         if row.get("base_url") and not enriched.get("base_url"):
             enriched["base_url"] = row["base_url"]
@@ -119,6 +138,13 @@ async def resolve_llm_config(llm_config: dict[str, Any]) -> dict[str, Any]:
         return enriched
 
     return llm_config
+
+
+async def validate_model_address(config: dict[str, Any]) -> None:
+    """Refuse to save an agent or a node whose model has a saved key for another address."""
+    llm_config = config.get("llm_config")
+    if isinstance(llm_config, dict):
+        await resolve_llm_config(llm_config)
 
 
 def _maybe_wrap_pii(

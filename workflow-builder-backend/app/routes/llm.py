@@ -17,6 +17,7 @@ from app.features.auth.dependencies import require_builder_dep
 from app.features.llm_compare.llm_compare_manager import stream_llm_compare
 from app.features.llm_vendor.vendor_manager import _normalize_vendor_name
 from app.features.workflow.llm_provider import (
+    key_fits,
     test_connection,
     test_embedding_connection,
     test_image_generation_connection,
@@ -38,15 +39,10 @@ def _normalize_notes(value: str | None) -> str | None:
     return stripped if stripped else None
 
 
-def _is_same_address(one: str | None, other: str | None) -> bool:
-    """Whether two base URLs are the same. Without one, the vendor's own address is used."""
-    return (one or "").strip().rstrip("/") == (other or "").strip().rstrip("/")
+async def _resolve_copied_credentials(config_id: str | None, vendor_name: str, base_url: str | None) -> str | None:
+    """The decrypted api_key of an existing config, for one of this vendor at ``base_url``, or None.
 
-
-async def _resolve_copied_credentials(config_id: str | None, base_url: str | None) -> str | None:
-    """The decrypted api_key of an existing config, for one at ``base_url``, or None.
-
-    Refused for another address than its own: whoever runs that address would get the key.
+    Refused for another vendor or address than its own (``key_fits``).
     """
     if not config_id:
         return None
@@ -62,23 +58,23 @@ async def _resolve_copied_credentials(config_id: str | None, base_url: str | Non
             f"Source config '{config_id}' has no credentials to copy",
             status_code=400,
         )
-    if not _is_same_address(source.get("base_url"), base_url):
+    if not key_fits(source, vendor_name, base_url):
         raise WorkflowBuilderError(
-            "An API key can only be copied to a configuration with the same base URL. "
-            "Please use the same base URL, or enter the API key.",
+            "An API key can only be copied to a configuration with the same vendor and base URL. "
+            "Please use the same ones, or enter the API key.",
             status_code=422,
         )
     return key
 
 
-def _ensure_key_stays(existing: dict, base_url: str | None, api_key: str | None) -> None:
-    """Refuse a new address for a saved key, unless an ``api_key`` is sent too, or ``""`` to remove it."""
-    if not existing.get("api_key") or _is_same_address(existing.get("base_url"), base_url):
+def _ensure_key_stays(existing: dict, vendor_name: str, base_url: str | None, api_key: str | None) -> None:
+    """Refuse a new vendor or address for a saved key, unless an ``api_key`` is sent too, or ``""`` to remove it."""
+    if not existing.get("api_key") or key_fits(existing, vendor_name, base_url):
         return
     if api_key != "" and not (api_key or "").strip():
         raise WorkflowBuilderError(
-            "The base URL was changed, so the saved API key was not used for it. "
-            "Please enter the API key for the new base URL.",
+            "The vendor or the base URL was changed, so the saved API key was not used for it. "
+            "Please enter the API key for the new one.",
             status_code=422,
         )
 
@@ -92,7 +88,7 @@ async def create_llm_config(request: CreateLLMConfigRequest):
         await _ensure_catalog_pair_exists(vendor_name, model_name)
 
         copied_key = await _resolve_copied_credentials(
-            request.copy_credentials_from_config_id, request.base_url,
+            request.copy_credentials_from_config_id, vendor_name, request.base_url,
         )
         resolved_api_key = copied_key if copied_key else (request.api_key or "").strip()
 
@@ -144,11 +140,11 @@ async def update_llm_config(config_id: str, request: UpdateLLMConfigRequest):
         updates["name"] = next_model_name
 
         base_url = updates.get("base_url", existing.get("base_url"))
-        copied_key = await _resolve_copied_credentials(copy_from_id, base_url)
+        copied_key = await _resolve_copied_credentials(copy_from_id, next_vendor_name, base_url)
         if copied_key:
             updates["api_key"] = copied_key
         else:
-            _ensure_key_stays(existing, base_url, updates.get("api_key"))
+            _ensure_key_stays(existing, next_vendor_name, base_url, updates.get("api_key"))
             updates["api_key"] = (updates.get("api_key", existing.get("api_key")) or "").strip()
         await _ensure_catalog_pair_exists(next_vendor_name, next_model_name)
 

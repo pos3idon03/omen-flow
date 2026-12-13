@@ -35,6 +35,7 @@ from app.features.workflow.agent_tester import (
     run_standalone_agent_stream,
     resume_standalone_agent_stream,
 )
+from app.features.workflow.llm_provider import validate_model_address
 from app.features.workflow.pause_gate import AppAnswer
 from app.utils.errors import WorkflowBuilderError
 from app.utils.logger import get_logger
@@ -219,6 +220,7 @@ async def create_agent(request: CreateAgentRequest):
         data["department_id"] = request.department_id
     try:
         await validate_approval_settings(request.config)
+        await validate_model_address(request.config)
         row = await agent_dal.create_agent(data)
         return _to_response(row)
     except WorkflowBuilderError as e:
@@ -258,7 +260,9 @@ async def update_agent(agent_id: str, request: UpdateAgentRequest):
     if not updates:
         raise HTTPException(status_code=400, detail="No fields to update")
     try:
-        await validate_approval_settings(updates.get("config") or {})
+        config = updates.get("config") or {}
+        await validate_approval_settings(config)
+        await validate_model_address(config)
         row = await agent_dal.update_agent(agent_id, updates)
         if not row:
             raise HTTPException(status_code=404, detail="Agent not found")
