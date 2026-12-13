@@ -28,6 +28,8 @@ from app.utils.logger import get_logger
 logger = get_logger(__name__)
 router = APIRouter()
 
+_builder = [Depends(require_builder_dep)]
+
 
 def _normalize_notes(value: str | None) -> str | None:
     if value is None:
@@ -36,8 +38,16 @@ def _normalize_notes(value: str | None) -> str | None:
     return stripped if stripped else None
 
 
-async def _resolve_copied_credentials(config_id: str | None) -> str | None:
-    """Fetch the decrypted api_key from an existing config, or return None."""
+def _is_same_address(one: str | None, other: str | None) -> bool:
+    """Whether two base URLs are the same. Without one, the vendor's own address is used."""
+    return (one or "").strip().rstrip("/") == (other or "").strip().rstrip("/")
+
+
+async def _resolve_copied_credentials(config_id: str | None, base_url: str | None) -> str | None:
+    """The decrypted api_key of an existing config, for one at ``base_url``, or None.
+
+    Refused for another address than its own: whoever runs that address would get the key.
+    """
     if not config_id:
         return None
     source = await llm_dal.get_llm_config(config_id)
@@ -52,10 +62,28 @@ async def _resolve_copied_credentials(config_id: str | None) -> str | None:
             f"Source config '{config_id}' has no credentials to copy",
             status_code=400,
         )
+    if not _is_same_address(source.get("base_url"), base_url):
+        raise WorkflowBuilderError(
+            "An API key can only be copied to a configuration with the same base URL. "
+            "Please use the same base URL, or enter the API key.",
+            status_code=422,
+        )
     return key
 
 
-@router.post("/configs", response_model=LLMConfigResponse, status_code=201)
+def _ensure_key_stays(existing: dict, base_url: str | None, api_key: str | None) -> None:
+    """Refuse a new address for a saved key, unless an ``api_key`` is sent too, or ``""`` to remove it."""
+    if not existing.get("api_key") or _is_same_address(existing.get("base_url"), base_url):
+        return
+    if api_key != "" and not (api_key or "").strip():
+        raise WorkflowBuilderError(
+            "The base URL was changed, so the saved API key was not used for it. "
+            "Please enter the API key for the new base URL.",
+            status_code=422,
+        )
+
+
+@router.post("/configs", response_model=LLMConfigResponse, status_code=201, dependencies=_builder)
 async def create_llm_config(request: CreateLLMConfigRequest):
     """Create a new LLM or embedding configuration."""
     try:
@@ -64,7 +92,7 @@ async def create_llm_config(request: CreateLLMConfigRequest):
         await _ensure_catalog_pair_exists(vendor_name, model_name)
 
         copied_key = await _resolve_copied_credentials(
-            request.copy_credentials_from_config_id,
+            request.copy_credentials_from_config_id, request.base_url,
         )
         resolved_api_key = copied_key if copied_key else (request.api_key or "").strip()
 
@@ -93,7 +121,7 @@ async def list_llm_configs():
     return [_to_response(r) for r in rows]
 
 
-@router.put("/configs/{config_id}", response_model=LLMConfigResponse)
+@router.put("/configs/{config_id}", response_model=LLMConfigResponse, dependencies=_builder)
 async def update_llm_config(config_id: str, request: UpdateLLMConfigRequest):
     """Update an existing LLM configuration."""
     try:
@@ -115,13 +143,13 @@ async def update_llm_config(config_id: str, request: UpdateLLMConfigRequest):
         updates["vendor_name"] = next_vendor_name
         updates["name"] = next_model_name
 
-        copied_key = await _resolve_copied_credentials(copy_from_id)
+        base_url = updates.get("base_url", existing.get("base_url"))
+        copied_key = await _resolve_copied_credentials(copy_from_id, base_url)
         if copied_key:
             updates["api_key"] = copied_key
-        elif "api_key" in updates:
-            updates["api_key"] = (updates["api_key"] or "").strip()
         else:
-            updates["api_key"] = existing.get("api_key", "")
+            _ensure_key_stays(existing, base_url, updates.get("api_key"))
+            updates["api_key"] = (updates.get("api_key", existing.get("api_key")) or "").strip()
         await _ensure_catalog_pair_exists(next_vendor_name, next_model_name)
 
         row = await llm_dal.update_llm_config(config_id, updates)
@@ -132,7 +160,7 @@ async def update_llm_config(config_id: str, request: UpdateLLMConfigRequest):
         raise HTTPException(status_code=e.status_code, detail=e.message)
 
 
-@router.delete("/configs/{config_id}", status_code=204)
+@router.delete("/configs/{config_id}", status_code=204, dependencies=_builder)
 async def delete_llm_config(config_id: str):
     """Delete an LLM configuration."""
     try:
@@ -146,7 +174,7 @@ async def delete_llm_config(config_id: str):
         raise HTTPException(status_code=e.status_code, detail=e.message)
 
 
-@router.post("/configs/{config_id}/test", response_model=TestLLMConnectionResponse)
+@router.post("/configs/{config_id}/test", response_model=TestLLMConnectionResponse, dependencies=_builder)
 async def test_llm_connection(config_id: str):
     """Test connectivity and response for an LLM configuration."""
     try:
@@ -172,7 +200,7 @@ async def test_llm_connection(config_id: str):
         raise HTTPException(status_code=e.status_code, detail=e.message)
 
 
-@router.post("/configs/compare/stream", dependencies=[Depends(require_builder_dep)])
+@router.post("/configs/compare/stream", dependencies=_builder)
 async def compare_stream(request: LLMCompareRequest):
     """SSE endpoint that streams an LLM response for a single config."""
     try:
