@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useCanBuild } from '../hooks/useRole';
+import { useOnce } from '../hooks/useOnce';
 import { useNavigate } from 'react-router-dom';
 import { useAgentStore } from '../stores/agentStore';
 import { useLLMStore } from '../stores/llmStore';
@@ -28,6 +29,7 @@ export default function AgentsPage() {
   const error = useAgentStore((s) => s.error);
   const fetchAgents = useAgentStore((s) => s.fetchAgents);
   const createAgent = useAgentStore((s) => s.createAgent);
+  const { once, busy } = useOnce();
   const deleteAgent = useAgentStore((s) => s.deleteAgent);
   const addToast = useUIStore((s) => s.addToast);
 
@@ -152,19 +154,20 @@ export default function AgentsPage() {
     }
   };
 
-  const handleDuplicate = async (agent: (typeof agents)[number]) => {
-    try {
-      await createAgent({
-        name: `${agent.name}-copy`,
-        description: agent.description,
-        config: structuredClone(agent.config),
-        department_id: agent.department_id,
-      });
-      addToast('Agent duplicated', 'success');
-    } catch (err) {
-      addToast((err as Error).message, 'error');
-    }
-  };
+  const handleDuplicate = (agent: (typeof agents)[number]) =>
+    once(`copy-${agent.id}`, async () => {
+      try {
+        await createAgent({
+          name: `${agent.name}-copy`,
+          description: agent.description,
+          config: structuredClone(agent.config),
+          department_id: agent.department_id,
+        });
+        addToast('Agent duplicated', 'success');
+      } catch (err) {
+        addToast((err as Error).message, 'error');
+      }
+    });
 
   const handleGenerate = () => {
     const fallbackIntent = [
@@ -307,6 +310,7 @@ export default function AgentsPage() {
                               size="sm"
                               variant="ghost"
                               onClick={() => handleDuplicate(agent)}
+                              disabled={busy.has(`copy-${agent.id}`)}
                               title="Duplicate agent"
                             >
                               <Copy size={12} />

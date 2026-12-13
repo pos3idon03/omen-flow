@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { useCanBuild } from '../hooks/useRole';
+import { useOnce } from '../hooks/useOnce';
 import { useWorkflowStore } from '../stores/workflowStore';
 import { useAgentStore } from '../stores/agentStore';
 import { useSimulatorV2Store } from '../stores/simulatorV2Store';
@@ -215,16 +216,19 @@ function SuiteBuilderTab() {
   const [evalType, setEvalType] = useState('tool_presence');
   const [evalConfig, setEvalConfig] = useState('');
 
-  const handleCreateSuite = async () => {
-    if (!newSuiteName.trim()) return;
-    try {
-      await store.createSuite(newSuiteName.trim());
-      setNewSuiteName('');
-      addToast('Suite created', 'success');
-    } catch (err) {
-      addToast((err as Error).message, 'error');
-    }
-  };
+  const { once, busy } = useOnce();
+
+  const handleCreateSuite = () =>
+    once('suite', async () => {
+      if (!newSuiteName.trim()) return;
+      try {
+        await store.createSuite(newSuiteName.trim());
+        setNewSuiteName('');
+        addToast('Suite created', 'success');
+      } catch (err) {
+        addToast((err as Error).message, 'error');
+      }
+    });
 
   const handleAddScenario = async () => {
     if (!newScenarioInput.trim()) return;
@@ -281,7 +285,7 @@ function SuiteBuilderTab() {
               onChange={(e) => setNewSuiteName(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && handleCreateSuite()}
             />
-            <Button size="sm" variant="secondary" onClick={handleCreateSuite}>
+            <Button size="sm" variant="secondary" onClick={handleCreateSuite} disabled={busy.has('suite')}>
               <Plus size={14} /> Create
             </Button>
           </div>

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useCanBuild } from '../hooks/useRole';
+import { useOnce } from '../hooks/useOnce';
 import { usePromptStore } from '../stores/promptStore';
 import { useUIStore } from '../stores/uiStore';
 import TopBar from '../components/layout/TopBar';
@@ -19,6 +20,7 @@ export default function PromptsPage() {
   const loading = usePromptStore((s) => s.loading);
   const fetchPrompts = usePromptStore((s) => s.fetchPrompts);
   const createPrompt = usePromptStore((s) => s.createPrompt);
+  const { once, busy } = useOnce();
   const updatePrompt = usePromptStore((s) => s.updatePrompt);
   const deletePrompt = usePromptStore((s) => s.deletePrompt);
   const addToast = useUIStore((s) => s.addToast);
@@ -104,21 +106,22 @@ export default function PromptsPage() {
     }
   };
 
-  const handleDuplicate = async (p: PromptResponse) => {
-    try {
-      await createPrompt({
-        name: `${p.name}-copy`,
-        role: p.role,
-        task: p.task,
-        constraints: p.constraints,
-        structure: p.structure,
-        examples: p.examples,
-      });
-      addToast('Prompt duplicated', 'success');
-    } catch (err) {
-      addToast((err as Error).message, 'error');
-    }
-  };
+  const handleDuplicate = (p: PromptResponse) =>
+    once(`copy-${p.id}`, async () => {
+      try {
+        await createPrompt({
+          name: `${p.name}-copy`,
+          role: p.role,
+          task: p.task,
+          constraints: p.constraints,
+          structure: p.structure,
+          examples: p.examples,
+        });
+        addToast('Prompt duplicated', 'success');
+      } catch (err) {
+        addToast((err as Error).message, 'error');
+      }
+    });
 
   const handleDelete = async (id: string) => {
     if (!confirm('Delete this prompt?')) return;
@@ -168,7 +171,7 @@ export default function PromptsPage() {
                       <Button size="sm" variant="ghost" onClick={() => setHistoryPrompt(p)} title="Version history"><History size={12} /></Button>
                       {canBuild && (
                         <>
-                          <Button size="sm" variant="ghost" onClick={() => handleDuplicate(p)} title="Duplicate prompt"><Copy size={12} /></Button>
+                          <Button size="sm" variant="ghost" onClick={() => handleDuplicate(p)} disabled={busy.has(`copy-${p.id}`)} title="Duplicate prompt"><Copy size={12} /></Button>
                           <Button size="sm" variant="ghost" onClick={() => openEdit(p)} title="Edit prompt"><Edit2 size={12} /></Button>
                           <Button size="sm" variant="ghost" onClick={() => handleDelete(p.id)} title="Delete prompt"><Trash2 size={12} /></Button>
                         </>
