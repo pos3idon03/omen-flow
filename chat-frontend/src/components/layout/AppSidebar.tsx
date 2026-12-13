@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef } from 'react';
-import { NavLink, useNavigate, useParams } from 'react-router-dom';
+import { NavLink, useNavigate, useParams, type NavigateOptions } from 'react-router-dom';
 import {
   Home,
   ClipboardCheck,
@@ -35,8 +35,18 @@ const LINK_ACTIVE = 'bg-spotify-lavender text-spotify-green font-semibold';
 const LINK_INACTIVE =
   'text-spotify-silver hover:text-spotify-white hover:bg-spotify-gray/50';
 
+/** On a phone the menu lies over the page. */
+function closeOnPhone() {
+  const { isMobile, setSidebarOpen } = useUIStore.getState();
+  if (isMobile) setSidebarOpen(false);
+}
+
 function SidebarContent({ open }: { open: boolean }) {
   const navigate = useNavigate();
+  const goTo = (...to: [path: string, options?: NavigateOptions]) => {
+    navigate(...to);
+    closeOnPhone();
+  };
   const { positionId } = useParams<{ positionId?: string }>();
   const toGiveCount = useApprovalStore((s) => s.toGive.length);
   const runningConvs = useChatStore((s) => s.getRunningConversations());
@@ -80,12 +90,12 @@ function SidebarContent({ open }: { open: boolean }) {
     setUserMenuOpen(false);
     clearSession();
     addToast('Logged out successfully', 'info');
-    navigate('/signin');
+    goTo('/signin');
   };
 
   const handleRunningThreadClick = (convId: string) => {
     switchConversation(convId);
-    navigate(`/threads/${convId}`);
+    goTo(`/threads/${convId}`);
   };
 
   return (
@@ -97,6 +107,7 @@ function SidebarContent({ open }: { open: boolean }) {
             key={to}
             to={to}
             end={end}
+            onClick={closeOnPhone}
             className={({ isActive }) =>
               `${LINK_BASE} ${isActive ? LINK_ACTIVE : LINK_INACTIVE}`
             }
@@ -138,7 +149,7 @@ function SidebarContent({ open }: { open: boolean }) {
               return (
                 <button
                   key={jp.id}
-                  onClick={() => navigate(`/position/${jp.id}`)}
+                  onClick={() => goTo(`/position/${jp.id}`)}
                   title={jp.name}
                   className={`${LINK_BASE} w-full text-left ${
                     isActive ? LINK_ACTIVE : LINK_INACTIVE
@@ -203,11 +214,7 @@ function SidebarContent({ open }: { open: boolean }) {
                 type="button"
                 aria-label={hint}
                 title={open ? undefined : hint}
-                onClick={() => {
-                  navigate('/settings', { state: { section: 'accounts' } });
-                  const { isMobile, setSidebarOpen } = useUIStore.getState();
-                  if (isMobile) setSidebarOpen(false);
-                }}
+                onClick={() => goTo('/settings', { state: { section: 'accounts' } })}
                 className={`${LINK_BASE} ${LINK_INACTIVE} relative min-h-[44px] w-full text-left`}
               >
                 <Link2 size={18} className="shrink-0" />
@@ -253,7 +260,7 @@ function SidebarContent({ open }: { open: boolean }) {
               <button
                 onClick={() => {
                   setUserMenuOpen(false);
-                  navigate('/settings');
+                  goTo('/settings');
                 }}
                 className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-spotify-silver
                   hover:text-spotify-white hover:bg-spotify-gray/60 transition-colors"

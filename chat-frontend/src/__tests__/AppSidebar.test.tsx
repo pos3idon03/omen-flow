@@ -62,17 +62,6 @@ vi.mock('../stores/authStore', () => ({
     }),
 }));
 
-vi.mock('../stores/uiStore', () => ({
-  useUIStore: (sel: (s: Record<string, unknown>) => unknown) =>
-    sel({
-      sidebarOpen: true,
-      isMobile: false,
-      toggleSidebar: vi.fn(),
-      setSidebarOpen: vi.fn(),
-      addToast: vi.fn(),
-    }),
-}));
-
 describe('AppSidebar', () => {
   beforeEach(() => {
     vi.clearAllMocks();
