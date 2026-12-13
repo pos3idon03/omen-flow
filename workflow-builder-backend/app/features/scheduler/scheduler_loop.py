@@ -5,7 +5,8 @@ from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable
 
 from app.dal import schedule_dal
-from app.features.scheduler.scheduler import compute_next_run
+from app.dtos.schedule_dto import as_utc
+from app.features.scheduler.scheduler import next_run_after
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -31,17 +32,14 @@ async def _process(sched: dict[str, Any]) -> bool:
     workflow_id = sched["workflow_id"]
 
     end_at_str = sched.get("end_at")
-    if end_at_str:
-        end_at = datetime.fromisoformat(end_at_str)
-        if end_at.tzinfo is None:
-            end_at = end_at.replace(tzinfo=timezone.utc)
-        if end_at <= datetime.now(timezone.utc):
-            await schedule_dal.disable_schedule(schedule_id)
-            logger.info("Schedule expired, disabled: schedule=%s workflow=%s", schedule_id, workflow_id)
-            return False
+    if end_at_str and as_utc(datetime.fromisoformat(end_at_str)) <= datetime.now(timezone.utc):
+        await schedule_dal.disable_schedule(schedule_id)
+        logger.info("Schedule expired, disabled: schedule=%s workflow=%s", schedule_id, workflow_id)
+        return False
 
-    next_run = compute_next_run(
-        sched["interval_preset"], sched.get("cron_expression"), datetime.now(timezone.utc),
+    next_run = next_run_after(
+        sched["interval_preset"], sched.get("cron_expression"),
+        as_utc(datetime.fromisoformat(sched["next_run_at"])), datetime.now(timezone.utc),
     )
     # The id names the due time, so queueing it again, because it could not be
     # marked or by another process, finds the same job (arq then returns None).

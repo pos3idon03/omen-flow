@@ -55,6 +55,7 @@ async def delete_schedule(workflow_id: str) -> bool:
 
 
 async def get_due_schedules() -> list[dict[str, Any]]:
+    """Also those that have ended, which still have to be switched off."""
     now_iso = datetime.now(timezone.utc).isoformat()
     result = (
         db_manager.table(TABLE)
@@ -63,11 +64,7 @@ async def get_due_schedules() -> list[dict[str, Any]]:
         .lte("next_run_at", now_iso)
         .execute()
     )
-    rows = result.data
-    return [
-        r for r in rows
-        if r.get("end_at") is None or r["end_at"] > now_iso
-    ]
+    return result.data
 
 
 async def mark_executed(

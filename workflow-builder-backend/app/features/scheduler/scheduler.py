@@ -7,7 +7,7 @@ from croniter import croniter
 from dateutil.relativedelta import relativedelta
 
 from app.dal import schedule_dal
-from app.dtos.schedule_dto import UpsertScheduleRequest, ScheduleResponse
+from app.dtos.schedule_dto import ScheduleResponse, UpsertScheduleRequest, as_utc
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -32,19 +32,32 @@ def compute_next_run(
     cron_expression: Optional[str],
     from_time: datetime,
 ) -> datetime:
-    if from_time.tzinfo is None:
-        from_time = from_time.replace(tzinfo=timezone.utc)
+    """The first time after ``from_time``. The hours of a cron expression are UTC."""
+    from_time = as_utc(from_time)
 
     if interval_preset == "custom":
         if not cron_expression:
             raise ValueError("cron_expression required for custom preset")
         cron = croniter(cron_expression, from_time)
-        return cron.get_next(datetime).replace(tzinfo=timezone.utc)
+        return cron.get_next(datetime)
 
     delta = PRESET_DELTAS.get(interval_preset)
     if delta is None:
         raise ValueError(f"Unknown interval_preset: {interval_preset}")
     return from_time + delta
+
+
+def next_run_after(interval_preset: str, cron_expression: Optional[str], due: datetime, now: datetime) -> datetime:
+    """The first time after ``now``, counted from the time that was due: counted from now, each run would be a little later."""
+    if interval_preset == "custom":
+        return compute_next_run(interval_preset, cron_expression, now)
+    delta = PRESET_DELTAS.get(interval_preset)
+    if isinstance(delta, timedelta):
+        return due + delta * max(1, (now - due) // delta + 1)
+    run = compute_next_run(interval_preset, None, due)
+    while run <= now:
+        run = compute_next_run(interval_preset, None, run)
+    return run
 
 
 async def upsert_schedule(
@@ -54,9 +67,6 @@ async def upsert_schedule(
     created_by: str | None = None,
 ) -> ScheduleResponse:
     start = request.start_at
-    if start.tzinfo is None:
-        start = start.replace(tzinfo=timezone.utc)
-
     now = datetime.now(timezone.utc)
     base_time = max(start, now)
     next_run = compute_next_run(
