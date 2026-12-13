@@ -72,6 +72,7 @@ from .documents import (
     extract_document_ids,
     extract_shared_filenames,
     extract_total_page_count,
+    notes_owner,
 )
 from app.features.workflow.llm_provider import is_image_generation_model, resolve_llm_config
 from .llm_setup import build_fallback_factories, build_llm, load_tools_and_instructions, resolve_fallback_rows
@@ -703,8 +704,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
         if not _doc_ingestion_active:
             document_ids = extract_document_ids(messages)
             if document_ids:
-                thread_id = state.get("thread_id", "")
-                doc_tools = create_document_tools(thread_id)
+                doc_tools = create_document_tools(notes_owner(state))
                 for dt in doc_tools:
                     run_tool_map[dt.name] = dt
                 all_run_tools = list(run_tool_map.values())
@@ -1184,10 +1184,8 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
         finally:
             if document_ids and not paused:  # the rest of the run still reads them
                 if state.get("workflow_id") and not state.get("agent_id"):
-                    clear_scratchpad_only(state.get("thread_id", ""))  # the run deletes them at its end
+                    clear_scratchpad_only(notes_owner(state))  # the run deletes them at its end
                 else:
-                    await cleanup_document_resources(
-                        document_ids, state.get("thread_id", ""),
-                    )
+                    await cleanup_document_resources(document_ids, notes_owner(state))
 
     return agent_node

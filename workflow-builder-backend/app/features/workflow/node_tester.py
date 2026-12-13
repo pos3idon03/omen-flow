@@ -245,11 +245,13 @@ async def run_agent_node_test_stream(
     compiled = graph.compile()
 
     testing_project = get_testing_project_name()
-    run_config: dict[str, Any] = {"recursion_limit": max_iterations + 5}
+    thread_id = f"test-{node_id}-{uuid.uuid4().hex[:8]}"
+    run_config: dict[str, Any] = {
+        "recursion_limit": max_iterations + 5, "configurable": {"thread_id": thread_id},
+    }
 
     initial_state = _build_initial_state(message, attachments, max_iterations=max_iterations)
     full_response_parts: list[str] = []
-    thread_id = f"test-{node_id}-{uuid.uuid4().hex[:8]}"
     node_name = node_row.get("name", "test_agent")
     started_at = datetime.now(UTC)
     last_llm_output: AIMessage | None = None

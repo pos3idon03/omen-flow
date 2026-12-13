@@ -4,6 +4,7 @@ import re
 from typing import Any
 
 from langchain_core.messages import HumanMessage
+from langgraph.config import get_config
 
 from app.utils.logger import get_logger
 
@@ -118,6 +119,15 @@ def estimate_tool_rounds_for_pages(
     """
     chunks = (total_pages + chunk_size - 1) // chunk_size
     return chunks * 2 + 4
+
+
+def notes_owner(state: dict[str, Any]) -> str:
+    """The thread whose scratchpad an agent uses.
+
+    Only a workflow has its thread in the state. The chat and the test of one
+    agent run under a thread as well, and must not share one scratchpad.
+    """
+    return state.get("thread_id") or get_config()["configurable"]["thread_id"]
 
 
 def create_document_tools(thread_id: str) -> list[Any]:
