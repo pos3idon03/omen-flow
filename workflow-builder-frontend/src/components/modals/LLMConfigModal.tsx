@@ -79,16 +79,13 @@ export default function LLMConfigModal({
     setChosenSourceId('');
     setSaveError('');
 
-    if (current?.llm?.vendor_name && current?.llm?.name) {
-      setVendorName(current.llm.vendor_name);
-      setModelName(current.llm.name);
-      return;
-    }
+    setVendorName(current?.llm?.vendor_name ?? '');
+    setModelName(current?.llm?.name ?? '');
+  }, [open, current]);
 
-    const nextVendor = getVendorNames(vendorCatalog)[0] ?? '';
-    const nextModel = getModelNames(vendorCatalog, nextVendor)[0] ?? '';
-    setVendorName(nextVendor);
-    setModelName(nextModel);
+  // On its own, because the list can arrive after something was chosen.
+  useEffect(() => {
+    if (open) setVendorName((chosen) => chosen || (getVendorNames(vendorCatalog)[0] ?? ''));
   }, [open, current, vendorCatalog]);
 
   useEffect(() => {
