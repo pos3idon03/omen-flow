@@ -91,6 +91,7 @@ Run the tests of an app with `npm test` in its folder.
 | An image in the text of a model is loaded only when it is in the text itself (`data:`) or in the storage of the app; that address comes from the own server. Any other is a link that shows its whole address, and nothing is asked before a click | `textFromOutside` | `textFromOutside` |
 | The page itself loads pictures only from its own address, is in no frame of another page, and looks up no names of links ahead (`nginx.conf`) | `pagePolicy` | `pagePolicy` |
 | Nothing but spaces is not sent; a very long text is sent complete | `typedText` | `typedText` |
+| A file that is not there for this person, or not their upload, is told in a sentence; nothing is opened or goes on waiting | `components/shared/__tests__/MessageAttachments`, `components/shared/__tests__/MarkdownContent`, `refusals` | `refusals` |
 | A file that was taken away is never sent, also when it was still on its way | `components/chat/__tests__/ChatInputDeferredUpload` | `ExecuteModalDeferredUpload` |
 | A late answer does not replace what was opened after it, or take the person away from another page | `positionChange`, `ThreadsPage`, `conversationRuns` | `lateAnswers` |
 | The microphone is off when the person leaves, and nothing of it is sent | `VoiceRecorder` | `VoiceRecorder` |
@@ -188,3 +189,4 @@ Each has a test that fails without its repair.
 | `230e810` | Only a SuperAdmin gets the controls for SuperAdmins | builder `superAdmins` |
 | `eebc9e8` | A token is renewed, and a sign-in that ends loses no text in the message box | both `expiredSignIn`, `signInAgain`; chat `refusedPlanText`; builder `plannerSignInEnds` |
 | `1d809a3` | The sign-in page comes once | both `signInAgain` |
+| `496f2da` | A file of a message that cannot be opened is told | chat `components/shared/__tests__/MessageAttachments`, `components/shared/__tests__/MarkdownContent` |
