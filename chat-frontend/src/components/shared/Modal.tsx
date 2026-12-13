@@ -1,5 +1,6 @@
-import React, { useEffect, useId, useRef } from 'react';
+import React, { useId, useRef } from 'react';
 import { X } from 'lucide-react';
+import { useDialog } from '../../hooks/useDialog';
 
 interface ModalProps {
   open: boolean;
@@ -7,29 +8,16 @@ interface ModalProps {
   title: string;
   children: React.ReactNode;
   wide?: boolean;
+  /** False where Escape would lose what was typed. */
+  escapeCloses?: boolean;
 }
 
-export default function Modal({ open, onClose, title, children, wide }: ModalProps) {
+export default function Modal({ open, onClose, title, children, wide, escapeCloses }: ModalProps) {
   const overlayRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
 
-  // The keyboard starts in the dialog, and goes back to where it was.
-  useEffect(() => {
-    if (!open) return;
-    const before = document.activeElement as HTMLElement | null;
-    if (!panelRef.current?.contains(before)) panelRef.current?.focus();
-    return () => before?.focus?.();
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    document.addEventListener('keydown', handler);
-    return () => document.removeEventListener('keydown', handler);
-  }, [open, onClose]);
+  useDialog(panelRef, open, onClose, escapeCloses);
 
   if (!open) return null;
 

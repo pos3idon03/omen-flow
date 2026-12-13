@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from 'react';
+import { useEffect, useState, useRef, useCallback } from 'react';
 import { NavLink, useNavigate, useParams, type NavigateOptions } from 'react-router-dom';
 import {
   Home,
@@ -19,6 +19,7 @@ import { useApprovalStore } from '../../stores/approvalStore';
 import { useAuthStore } from '../../stores/authStore';
 import { useBotStore } from '../../stores/botStore';
 import { useUIStore } from '../../stores/uiStore';
+import { useDialog } from '../../hooks/useDialog';
 import { listJobPositions } from '../../api/jobPositions';
 import { getJobIcon, getIconColorHex } from '../../utils/jobIcons';
 import type { JobPosition } from '../../types/workflow';
@@ -291,6 +292,9 @@ export default function AppSidebar() {
   const toggle = useUIStore((s) => s.toggleSidebar);
   const isMobile = useUIStore((s) => s.isMobile);
   const setSidebarOpen = useUIStore((s) => s.setSidebarOpen);
+  const phoneMenu = useRef<HTMLElement>(null);
+  const closeMenu = useCallback(() => setSidebarOpen(false), [setSidebarOpen]);
+  useDialog(phoneMenu, isMobile && open, closeMenu);
 
   if (isMobile) {
     return (
@@ -302,7 +306,12 @@ export default function AppSidebar() {
           />
         )}
         <aside
-          className={`fixed inset-y-0 left-0 z-50 w-72 bg-white flex flex-col
+          ref={phoneMenu}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Menu"
+          tabIndex={-1}
+          className={`fixed inset-y-0 left-0 z-50 w-72 focus:outline-none bg-white flex flex-col
             border-r border-spotify-gray transition-[transform,visibility] duration-200
             ${open ? 'translate-x-0' : '-translate-x-full invisible'}`}
         >

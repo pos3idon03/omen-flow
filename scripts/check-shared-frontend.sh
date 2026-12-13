@@ -15,6 +15,7 @@ __tests__/VoiceRecorder.test.tsx
 __tests__/approvalRow.ts
 __tests__/approvalText.test.ts
 __tests__/changePassword.test.ts
+__tests__/dialogFocus.test.tsx
 __tests__/expiredSignIn.test.ts
 __tests__/formatApiErrorMessage.test.ts
 __tests__/sanitizeRedirect.test.ts
@@ -33,6 +34,7 @@ components/shared/MessageExportMenu.tsx
 components/shared/VoiceRecorder.tsx
 components/shared/WaitingForReviewer.tsx
 hooks/useFocusAfterQuestion.ts
+hooks/useDialog.ts
 hooks/useFocusIfLost.ts
 hooks/useStop.ts
 pages/ForgotPasswordPage.tsx

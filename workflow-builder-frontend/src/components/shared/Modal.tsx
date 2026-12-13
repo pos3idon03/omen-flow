@@ -1,5 +1,6 @@
-import React, { useEffect, useId, useRef } from 'react';
+import React, { useId, useRef } from 'react';
 import { X } from 'lucide-react';
+import { useDialog } from '../../hooks/useDialog';
 
 type ModalSize = 'default' | 'wide' | 'large';
 
@@ -10,6 +11,8 @@ interface ModalProps {
   children: React.ReactNode;
   wide?: boolean;
   size?: ModalSize;
+  /** False where Escape would lose what was typed. */
+  escapeCloses?: boolean;
 }
 
 function widthClasses(size: ModalSize): string {
@@ -27,28 +30,13 @@ function contentMinHeight(size: ModalSize): string {
   return size === 'large' ? 'min-h-[75vh]' : '';
 }
 
-export default function Modal({ open, onClose, title, children, wide, size: sizeProp }: ModalProps) {
+export default function Modal({ open, onClose, title, children, wide, size: sizeProp, escapeCloses }: ModalProps) {
   const overlayRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const effectiveSize: ModalSize = sizeProp ?? (wide ? 'wide' : 'default');
 
-  useEffect(() => {
-    if (!open) return;
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    document.addEventListener('keydown', handler);
-    return () => document.removeEventListener('keydown', handler);
-  }, [open, onClose]);
-
-  // Keyboard and screen reader users start in the dialog and go back to where they were.
-  useEffect(() => {
-    if (!open) return;
-    const before = document.activeElement as HTMLElement | null;
-    if (!panelRef.current?.contains(before)) panelRef.current?.focus();
-    return () => before?.focus?.();
-  }, [open]);
+  useDialog(panelRef, open, onClose, escapeCloses);
 
   if (!open) return null;
 
