@@ -13,13 +13,14 @@ import { streamAgentChat, resumeAgentChat, getChatHistory } from '../../api/agen
 import { waitForReviewer, type ReviewState } from '../../api/waitForReviewer';
 import { useFocusAfterQuestion } from '../../hooks/useFocusAfterQuestion';
 import { useStop } from '../../hooks/useStop';
-import { isForReviewer, isLastEvent, isNoQuestionLeft, LEFT_QUESTION } from '../../utils/runQuestions';
+import { isForReviewer, isLastEvent, isQuestionOutdated, LEFT_QUESTION, openQuestionOf } from '../../utils/runQuestions';
 import { toolQuestionOf } from '../../utils/actionReview';
 import type { ApprovalDecision, ApprovalMetadata } from '../../types/approval';
 import type { AgentChatEvent, AgentChatMessage } from '../../types/agent';
 import type { Attachment } from '../../types/execution';
 
 interface GuardPendingInfo {
+  interruptId?: string;
   metadata: ApprovalMetadata;
   listed?: Record<string, string>;
 }
@@ -268,6 +269,7 @@ export default function AgentChatPanel({
         // One question comes as both events, one after the other.
         clearStreaming();
         const asked: GuardPendingInfo = {
+          interruptId: event.interrupt_id,
           metadata: toolQuestionOf(event) ?? { action_type: 'guard' },
           listed: event.tool_args,
         };
@@ -303,6 +305,8 @@ export default function AgentChatPanel({
         clearStreaming();
         setNotice(event.message || 'This was stopped.');
       } else if (event.type === 'error') {
+        const open = openQuestionOf(event);
+        if (open) handleEventRef.current(open);
         setError(event.message || 'Agent execution failed');
       }
     },
@@ -310,6 +314,13 @@ export default function AgentChatPanel({
   );
   const handleEventRef = useRef(handleEvent);
   handleEventRef.current = handleEvent;
+
+  /** The same as an 'error' event, when the request itself was refused. */
+  const refused = useCallback((err: Error) => {
+    const open = openQuestionOf<Partial<AgentChatEvent>>(err as Partial<AgentChatEvent>);
+    if (open) handleEventRef.current(open);
+    setError(err.message);
+  }, []);
 
   const handleUpload = useCallback(
     async (files: FileList | null) => {
@@ -350,10 +361,19 @@ export default function AgentChatPanel({
     setError('');
     setNotice('');
 
+    const sentId = `temp-${Date.now()}`;
+    // The server did not store it: back in the box, to be sent again or not.
+    const takeBack = (reason: unknown) => {
+      if (!isQuestionOutdated(reason)) return;
+      setMessages((prev) => prev.filter((m) => m.id !== sentId));
+      setMessage((prev) => prev || userMsg);
+      setAttachments((prev) => (prev.length > 0 ? prev : sentAttachments));
+    };
+
     setMessages((prev) => [
       ...prev,
       {
-        id: `temp-${Date.now()}`,
+        id: sentId,
         role: 'user',
         content: userMsg,
         tool_calls: [],
@@ -369,9 +389,13 @@ export default function AgentChatPanel({
       userMsg,
       threadId,
       sentAttachments,
-      handleEvent,
+      (event) => {
+        if (event.type === 'error') takeBack(event);
+        handleEvent(event);
+      },
       (err) => {
-        setError(err.message);
+        takeBack(err);
+        refused(err);
         setRunning(false);
       },
       () => {
@@ -380,7 +404,7 @@ export default function AgentChatPanel({
     );
 
     abortRef.current = controller;
-  }, [message, attachments, running, agentId, threadId, handleEvent, clearStreaming, reset]);
+  }, [message, attachments, running, agentId, threadId, handleEvent, refused, clearStreaming, reset]);
 
   const handleStop = () => {
     const runThread = runThreadRef.current;
@@ -400,9 +424,9 @@ export default function AgentChatPanel({
       const feedback = decision === 'rejected' ? comment : undefined;
       const asked = guardPending;
       let accepted = false;
-      // The question stays open when the answer was refused, unless it is gone.
-      const refuse = (reason: unknown) => {
-        if (!accepted && !isNoQuestionLeft(reason)) setGuardPending(asked);
+      // The question stays open when the answer was refused, unless it is gone or another one is open.
+      const reopen = (reason: unknown) => {
+        if (!accepted && !isQuestionOutdated(reason)) setGuardPending(asked);
       };
       setGuardPending(null);
       reset();
@@ -418,21 +442,22 @@ export default function AgentChatPanel({
         decision,
         feedback,
         (event: AgentChatEvent) => {
-          if (event.type === 'error') refuse(event);
-          else accepted = true;
+          if (event.type === 'error') reopen(event);
+          else if (event.type !== 'thread_id') accepted = true;
           handleEvent(event);
         },
         (err) => {
-          refuse(err);
-          setError(err.message);
+          reopen(err);
+          refused(err);
           setRunning(false);
         },
         () => {
           setRunning(false);
         },
+        asked?.interruptId,
       );
     },
-    [agentId, threadId, running, guardPending, handleEvent, clearStreaming, reset],
+    [agentId, threadId, running, guardPending, handleEvent, refused, clearStreaming, reset],
   );
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {

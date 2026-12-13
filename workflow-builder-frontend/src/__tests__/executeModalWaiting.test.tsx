@@ -4,10 +4,14 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import ExecuteModal from '../components/modals/ExecuteModal';
 import { listApprovals } from '../api/approvals';
-import { approvalRow, failureEvent, guardEvent, NOT_IN_FULL, RUN_OF_ROW, TOO_LONG } from './approvalRow';
+import {
+  approvalRow, failureEvent, guardEvent, NOT_IN_FULL, notShownError, notShownEvent, openQuestion, PARTLY_DONE, REVIEW,
+  RUN_OF_ROW, TOO_LONG,
+} from './approvalRow';
+import { terminateThread } from '../api/execution';
 import { followRun, resumeRun, startRun, terminateRun } from '../api/runs';
 
-vi.mock('../api/execution', () => ({ uploadAttachment: vi.fn() }));
+vi.mock('../api/execution', () => ({ uploadAttachment: vi.fn(), terminateThread: vi.fn() }));
 vi.mock('../api/approvals', () => ({ listApprovals: vi.fn() }));
 vi.mock('../api/runs', () => ({
   startRun: vi.fn(), resumeRun: vi.fn(), followRun: vi.fn(), terminateRun: vi.fn(),
@@ -56,12 +60,12 @@ describe('ExecuteModal', () => {
 
   it('lets the person answer a question that is asked in the chat', async () => {
     const user = await start();
-    await tell({ type: 'interrupt', interrupt_prompt: 'Which year?', notification_channel: 'chat' });
+    await tell({ type: 'interrupt', interrupt_prompt: 'Which year?', notification_channel: 'chat', interrupt_id: 'i-year' });
     expect(screen.getByText('Which year?')).toBeInTheDocument();
 
     await user.type(screen.getByLabelText('Your answer'), '2026');
     await user.click(screen.getByRole('button', { name: /answer/i }));
-    expect(resumeRun).toHaveBeenCalledWith('wf', 't1', '2026', undefined);
+    expect(resumeRun).toHaveBeenCalledWith('wf', 't1', '2026', undefined, 'i-year');
     expect(vi.mocked(followRun).mock.calls.at(-1)![0]).toBe('r2');
   });
 
@@ -169,7 +173,7 @@ describe('ExecuteModal', () => {
       expect(screen.queryByLabelText('Your answer')).not.toBeInTheDocument();
       if (comment) await user.type(screen.getByLabelText('Comment (optional)'), comment);
       await user.click(screen.getByRole('button', { name }));
-      expect(resumeRun).toHaveBeenCalledWith('wf', 't1', answer, undefined);
+      expect(resumeRun).toHaveBeenCalledWith('wf', 't1', answer, undefined, 'i1');
       expect(vi.mocked(followRun).mock.calls.at(-1)![0]).toBe('r2');
     });
 
@@ -200,7 +204,104 @@ describe('ExecuteModal', () => {
       expect(screen.getByText(/keeps failing. Should the agent try it again/)).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Go on without it' })).toBeEnabled();
       await user.click(screen.getByRole('button', { name: 'Try again' }));
-      expect(resumeRun).toHaveBeenCalledWith('wf', 't1', 'approved', undefined);
+      expect(resumeRun).toHaveBeenCalledWith('wf', 't1', 'approved', undefined, 'i2');
+    });
+  });
+
+  it.each([
+    ['a tool', guardEvent({ to: 'board' })],
+    ['another step', {
+      interrupted: true, interrupt_id: 'i1', interrupt_prompt: 'Check the draft', interrupt_node: 'Check',
+      interrupt_type: 'input', agent_name: 'Check', approval_metadata: REVIEW!,
+    }],
+  ])('shows the warning when it asks again, and follows the new run: %s', async (_kind, event) => {
+    await start();
+    const asked = { ...event, type: 'interrupt', notification_channel: 'approvals_page' };
+    await tell({ ...asked, resume_run_id: 'r9' });
+    await tell({
+      ...asked, resume_run_id: 'r10', approval_metadata: { ...event.approval_metadata, note: PARTLY_DONE },
+    });
+    expect(screen.getByRole('note', { name: 'Warning' })).toHaveTextContent(PARTLY_DONE);
+    expect(vi.mocked(followRun).mock.calls.map((c) => c[0])).toEqual(['r1', 'r9', 'r10']);
+  });
+
+  describe('an answer to another question than the open one', () => {
+    const OPEN = openQuestion({ to: 'the press' });
+
+    async function typeYesAfterReload(question?: object) {
+      vi.mocked(startRun).mockRejectedValue(notShownError(question));
+      const user = userEvent.setup();
+      render(<MemoryRouter><ExecuteModal open workflowId="wf" onClose={vi.fn()} /></MemoryRouter>);
+      await user.type(screen.getByLabelText('Message'), 'yes');
+      await user.click(screen.getByRole('button', { name: /run/i }));
+      return user;
+    }
+
+    it('shows the question, and approves nothing until it is clicked', async () => {
+      const user = await typeYesAfterReload(OPEN);
+      expect(screen.getByRole('group', { name: 'Tool Approval Required' })).toHaveTextContent('the press');
+      expect(screen.getByRole('alert')).toHaveTextContent('Read it first, then answer again.');
+      expect(startRun).toHaveBeenCalledTimes(1);
+      expect(resumeRun).not.toHaveBeenCalled();
+      await user.click(screen.getByRole('button', { name: 'Approve' }));
+      expect(resumeRun).toHaveBeenCalledWith('wf', 'thread-1', 'approved', undefined, 'i-open');
+    });
+
+    it('shows only the sentence to somebody who may not read it, and keeps the text', async () => {
+      await typeYesAfterReload();
+      expect(screen.getByRole('alert')).toHaveTextContent('Read it first, then answer again.');
+      expect(screen.getByLabelText('Message')).toHaveValue('yes');
+    });
+
+    it('shows the waiting state when a reviewer answers it, and can stop that', async () => {
+      const user = await typeYesAfterReload({ ...OPEN, notification_channel: 'slack' });
+      expect(screen.getByText('Waiting for a reviewer')).toBeInTheDocument();
+      vi.mocked(terminateThread).mockResolvedValue({
+        terminated: true, thread_id: 'thread-1', outcome: 'ended', message: 'Terminated',
+      });
+      await user.click(screen.getByRole('button', { name: 'Stop' }));
+      expect(terminateThread).toHaveBeenCalledWith('thread-1');
+      expect(screen.queryByText('Waiting for a reviewer')).not.toBeInTheDocument();
+    });
+
+    it.each(['the request', 'the run'])('replaces a question that a second tab has answered: %s is refused', async (what) => {
+      const user = await start();
+      await tell({ ...guardEvent({ to: 'board' }), type: 'interrupt', interrupt_id: 'i-old' });
+      if (what === 'the request') vi.mocked(resumeRun).mockRejectedValueOnce(notShownError(OPEN));
+      await user.click(screen.getByRole('button', { name: 'Approve' }));
+      if (what === 'the run') await tell(notShownEvent(OPEN));
+      expect(vi.mocked(resumeRun).mock.calls[0][4]).toBe('i-old');
+      expect(screen.getByText('the press')).toBeInTheDocument();
+      expect(screen.queryByText('board')).not.toBeInTheDocument();
+      expect(screen.getByRole('alert')).toHaveTextContent('Read it first, then answer again.');
+      expect(resumeRun).toHaveBeenCalledTimes(1);
+      await user.click(screen.getByRole('button', { name: 'Approve' }));
+      expect(vi.mocked(resumeRun).mock.calls[1][4]).toBe('i-open');
+    });
+
+    it('does not take the comment on the old action over to the open one', async () => {
+      const user = await start();
+      await tell({ ...guardEvent({ to: 'board' }), type: 'interrupt', interrupt_id: 'i-old' });
+      vi.mocked(resumeRun).mockRejectedValueOnce(notShownError(OPEN));
+      await user.type(screen.getByLabelText('Comment (optional)'), 'Too early');
+      await user.click(screen.getByRole('button', { name: 'Reject' }));
+      expect(screen.getByText('the press')).toBeInTheDocument();
+      expect(screen.getByLabelText('Comment (optional)')).toHaveValue('');
+      expect(screen.getByRole('group', { name: 'Tool Approval Required' })).toHaveFocus();
+    });
+
+    it('keeps a typed answer in the box when another question is open', async () => {
+      const user = await start();
+      const asked = { type: 'interrupt', interrupt_type: 'input', notification_channel: 'chat' };
+      await tell({ ...asked, interrupt_prompt: 'Which year?', interrupt_id: 'i-old' });
+      vi.mocked(resumeRun).mockRejectedValue(
+        notShownError({ ...asked, interrupt_prompt: 'Which month?', interrupt_id: 'i-open' }),
+      );
+      await user.type(screen.getByLabelText('Your answer'), '2026');
+      await user.click(screen.getByRole('button', { name: /answer/i }));
+      expect(screen.getByText('Which month?')).toBeInTheDocument();
+      expect(screen.queryByText('Which year?')).not.toBeInTheDocument();
+      expect(screen.getByLabelText('Your answer')).toHaveValue('2026');
     });
   });
 

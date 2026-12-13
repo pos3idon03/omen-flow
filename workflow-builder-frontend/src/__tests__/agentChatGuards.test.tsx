@@ -21,8 +21,8 @@ vi.mock('../api/agents', () => ({
     capturedOnDone = onDone;
     return new AbortController();
   }),
-  resumeAgentChat: vi.fn((_agentId, _threadId, _decision, _feedback, onEvent, _onErr, onDone) => {
-    mockResume(_agentId, _threadId, _decision, _feedback);
+  resumeAgentChat: vi.fn((_agentId, _threadId, _decision, _feedback, onEvent, _onErr, onDone, interruptId) => {
+    mockResume(_agentId, _threadId, _decision, _feedback, interruptId);
     capturedOnEvent = onEvent;
     capturedOnDone = onDone;
     return new AbortController();
@@ -88,7 +88,7 @@ describe('AgentChatPanel guard approval', () => {
     const approveBtn = screen.getByRole('button', { name: /approve/i });
     await user.click(approveBtn);
 
-    expect(mockResume).toHaveBeenCalledWith('a1', 'thread-abc', 'approved', undefined);
+    expect(mockResume).toHaveBeenCalledWith('a1', 'thread-abc', 'approved', undefined, 'i1');
   });
 
   it('calls resumeAgentChat with rejected on reject click', async () => {
@@ -98,7 +98,7 @@ describe('AgentChatPanel guard approval', () => {
     const rejectBtn = screen.getByRole('button', { name: /reject/i });
     await user.click(rejectBtn);
 
-    expect(mockResume).toHaveBeenCalledWith('a1', 'thread-abc', 'rejected', undefined);
+    expect(mockResume).toHaveBeenCalledWith('a1', 'thread-abc', 'rejected', undefined, 'i1');
   });
 
   it('includes feedback when rejecting with feedback', async () => {
@@ -111,7 +111,7 @@ describe('AgentChatPanel guard approval', () => {
     const rejectBtn = screen.getByRole('button', { name: /reject/i });
     await user.click(rejectBtn);
 
-    expect(mockResume).toHaveBeenCalledWith('a1', 'thread-abc', 'rejected', 'Not appropriate');
+    expect(mockResume).toHaveBeenCalledWith('a1', 'thread-abc', 'rejected', 'Not appropriate', 'i1');
   });
 
   it('clears guard state on new chat', async () => {
@@ -176,7 +176,7 @@ describe('AgentChatPanel guard approval', () => {
     expect(approve).toHaveAccessibleDescription(reason);
     expect(screen.getByText('board')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Reject' }));
-    expect(mockResume).toHaveBeenCalledWith('a1', 'thread-abc', 'rejected', undefined);
+    expect(mockResume).toHaveBeenCalledWith('a1', 'thread-abc', 'rejected', undefined, 'i1');
   });
 
   it('starts at the top of the request, not at its buttons', async () => {

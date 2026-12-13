@@ -94,3 +94,24 @@ export const failureEvent = {
   tool_name: 'create_note',
   error_category: 'auth',
 };
+
+const READ_FIRST = 'This action waits for your answer. Read it first, then answer again.';
+
+/** The open question as a refusal carries it (`_not_shown` in `pause_gate.py`): equal to its `interrupt` event. */
+export const openQuestion = (args: Record<string, string>, interrupt_id = 'i-open') => ({
+  type: 'interrupt' as const, thread_id: 'thread-1', workflow_id: 'wf', ...guardEvent(args), interrupt_id,
+});
+
+/** The last event of a stream whose answer did not name the open question. `question` is not for everybody. */
+export const notShownEvent = (question?: object) => ({
+  type: 'error' as const, message: READ_FIRST, code: 'question_not_shown', ...(question ? { question } : {}),
+});
+
+/** The body of the same refusal with status 409. */
+export const notShownBody = (question?: object) => ({
+  detail: READ_FIRST, code: 'question_not_shown', ...(question ? { question } : {}),
+});
+
+/** That refusal as a request function of `api/` rejects. */
+export const notShownError = (question?: object) =>
+  Object.assign(new Error(READ_FIRST), { code: 'question_not_shown', question });

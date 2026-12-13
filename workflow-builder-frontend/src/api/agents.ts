@@ -126,6 +126,7 @@ export function streamAgentChat(
   return controller;
 }
 
+/** Answers the question `interruptId`, which is on the screen. */
 export function resumeAgentChat(
   agentId: string,
   threadId: string,
@@ -134,6 +135,7 @@ export function resumeAgentChat(
   onEvent: (event: AgentChatEvent) => void,
   onError: (err: Error) => void,
   onDone: () => void,
+  interruptId?: string,
 ): AbortController {
   const controller = new AbortController();
   const baseURL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
@@ -141,7 +143,7 @@ export function resumeAgentChat(
   fetch(`${baseURL}/agents/${agentId}/chat/${threadId}/resume`, {
     method: 'POST',
     headers: getAuthHeaders(),
-    body: JSON.stringify({ decision, feedback }),
+    body: JSON.stringify({ decision, feedback, interrupt_id: interruptId }),
     signal: controller.signal,
   })
     .then(async (response) => {

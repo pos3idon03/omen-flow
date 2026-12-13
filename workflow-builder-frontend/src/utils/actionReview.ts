@@ -25,6 +25,8 @@ export function whyNotApproved(metadata: ApprovalMetadata | null): string {
 
 /** The fields with which an event asks about a tool. */
 export interface ToolQuestion {
+  /** Names the question in the answer to it. */
+  interrupt_id?: string;
   interrupt_type?: string;
   interrupt_prompt?: string;
   tool_name?: string;

@@ -63,11 +63,15 @@ export interface AgentChatEvent {
   message?: string;
   /** Which refusal an 'error' is, when it has a name. */
   code?: string;
+  /** With the code 'question_not_shown': the open question, for who may read it. */
+  question?: AgentChatEvent;
   /* The question (present when type is 'guard_pending' or 'interrupt') */
   notification_channel?: string;
   /** The run on whose stream the rest appears after the answer. */
   resume_run_id?: string;
   interrupted?: boolean;
+  /** Names the question in the answer to it. */
+  interrupt_id?: string;
   interrupt_type?: string;
   interrupt_prompt?: string;
   interrupt_node?: string;

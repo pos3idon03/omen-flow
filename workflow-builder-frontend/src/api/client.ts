@@ -29,7 +29,10 @@ apiClient.interceptors.response.use(
       formatted ||
       error.message ||
       'An unexpected error occurred';
-    return Promise.reject(Object.assign(new Error(message), { code: error.response?.data?.code ?? error.code }));
+    return Promise.reject(Object.assign(new Error(message), {
+      code: error.response?.data?.code ?? error.code,
+      question: error.response?.data?.question,
+    }));
   }
 );
 
@@ -42,14 +45,14 @@ export function getAuthHeaders(): Record<string, string> {
   return headers;
 }
 
-/** The server's sentence for a refused `fetch`, with its status and code, or the fallback. */
+/** The server's sentence for a refused `fetch`, with its status, code and open question, or the fallback. */
 export async function refusal(
   response: Response,
   fallback: string,
-): Promise<Error & { status: number; code?: string }> {
+): Promise<Error & { status: number; code?: string; question?: object }> {
   const body = await response.json().catch(() => null);
   const message = formatApiErrorMessage(body) ?? `${fallback}: ${response.status}`;
-  return Object.assign(new Error(message), { status: response.status, code: body?.code });
+  return Object.assign(new Error(message), { status: response.status, code: body?.code, question: body?.question });
 }
 
 export default apiClient;

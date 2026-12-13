@@ -7,7 +7,9 @@ import { resumeAgentChat, streamAgentChat } from '../api/agents';
 import { followRun } from '../api/runs';
 import { terminateThread } from '../api/execution';
 import { listApprovals } from '../api/approvals';
-import { approvalRow, failureEvent, guardEvent, RUN_OF_ROW } from './approvalRow';
+import {
+  approvalRow, failureEvent, guardEvent, notShownError, notShownEvent, openQuestion, PARTLY_DONE, RUN_OF_ROW,
+} from './approvalRow';
 import type { AgentChatEvent } from '../types/agent';
 
 vi.mock('../api/execution', () => ({ uploadAttachment: vi.fn(), terminateThread: vi.fn() }));
@@ -173,6 +175,20 @@ describe('AgentChatPanel with a reviewer', () => {
     expect(screen.queryByText(long)).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Show all of long' }));
     expect(screen.getByText(long)).toBeInTheDocument();
+  });
+
+  it('shows the warning of an action that is asked again, and follows its new run', async () => {
+    await startAndWait();
+    const metadata = { ...QUESTION.approval_metadata, note: PARTLY_DONE };
+    const same = follow;
+    await act(async () => same({
+      ...QUESTION, type: 'interrupt', interrupt_id: 'i2', resume_run_id: 'run-again', approval_metadata: metadata,
+    }));
+    expect(screen.getByText('Waiting for a reviewer')).toBeInTheDocument();
+    expect(screen.getByRole('note', { name: 'Warning' })).toHaveTextContent(PARTLY_DONE);
+    expect(vi.mocked(followRun).mock.calls.map((c) => c[0])).toEqual(['run-after', 'run-again']);
+    await act(async () => follow({ type: 'done', response: 'Memo sent.' }));
+    expect(screen.getByText('Memo sent.')).toBeInTheDocument();
   });
 
   it('says what is asked when a tool keeps failing', async () => {
@@ -343,6 +359,116 @@ describe('AgentChatPanel with a reviewer', () => {
       await user.click(screen.getByRole('button', { name: 'Stop' }));
       expect(await screen.findByRole('alert')).toHaveTextContent('Service Unavailable');
       expect(screen.getByText('Waiting for a reviewer')).toBeInTheDocument();
+    });
+  });
+
+  describe('an answer to another question than the open one', () => {
+    const OPEN = openQuestion({ to: 'the press' });
+    const box = () => screen.getByPlaceholderText('Type a message...');
+    const refuse = (question?: object) => act(async () => {
+      chat({ type: 'thread_id', thread_id: 'thread-1' });
+      chat(notShownEvent(question) as AgentChatEvent);
+      chatEnds();
+    });
+
+    async function typeYesAfterReload() {
+      const user = userEvent.setup();
+      render(<MemoryRouter><AgentChatPanel agentId="a1" selectedThreadId="thread-1" /></MemoryRouter>);
+      await user.type(box(), 'yes');
+      await user.click(screen.getByRole('button', { name: /send/i }));
+      return user;
+    }
+
+    it('shows the question after a reload, and approves nothing until it is clicked', async () => {
+      const user = await typeYesAfterReload();
+      expect(vi.mocked(streamAgentChat).mock.calls[0].slice(0, 3)).toEqual(['a1', 'yes', 'thread-1']);
+      await refuse(OPEN);
+
+      expect(screen.getByRole('group', { name: 'Tool Approval Required' })).toHaveTextContent('the press');
+      expect(screen.getByRole('alert')).toHaveTextContent('Read it first, then answer again.');
+      expect(streamAgentChat).toHaveBeenCalledTimes(1);
+      expect(resumeAgentChat).not.toHaveBeenCalled();
+      // It was not stored, so it is in the box again and not in the conversation.
+      expect(screen.getAllByText('yes')).toEqual([box()]);
+
+      await user.click(screen.getByRole('button', { name: 'Approve' }));
+      const call = vi.mocked(resumeAgentChat).mock.calls[0];
+      expect([call[2], call[7]]).toEqual(['approved', 'i-open']);
+    });
+
+    it('shows only the sentence to somebody who may not read the question', async () => {
+      await typeYesAfterReload();
+      await refuse();
+      expect(screen.getByRole('alert')).toHaveTextContent('Read it first, then answer again.');
+      expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+      expect(box()).toBeEnabled();
+    });
+
+    it('shows the waiting state when a reviewer answers the question', async () => {
+      const user = await typeYesAfterReload();
+      await refuse({ ...OPEN, notification_channel: 'approvals_page' });
+      expect(screen.getByText('Waiting for a reviewer')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+      vi.mocked(terminateThread).mockResolvedValue({
+        terminated: true, thread_id: 'thread-1', outcome: 'ended', message: 'Terminated',
+      });
+      await user.click(screen.getByRole('button', { name: 'Stop' }));
+      expect(terminateThread).toHaveBeenCalledWith('thread-1');
+    });
+
+    async function approveOldQuestion() {
+      const user = await start();
+      await asks((e) => chat(e), { notification_channel: 'chat', resume_run_id: undefined, interrupt_id: 'i-old' });
+      await act(async () => chatEnds());
+      await user.click(screen.getByRole('button', { name: 'Approve' }));
+      expect(vi.mocked(resumeAgentChat).mock.calls[0][7]).toBe('i-old');
+      return user;
+    }
+
+    it('replaces a question that was answered in a second tab by the one that is open now', async () => {
+      const user = await approveOldQuestion();
+      await refuse(OPEN);
+      expect(screen.getAllByRole('button', { name: 'Approve' })).toHaveLength(1);
+      expect(screen.getByText('the press')).toBeInTheDocument();
+      expect(screen.queryByText('board')).not.toBeInTheDocument();
+      expect(resumeAgentChat).toHaveBeenCalledTimes(1);
+      await user.click(screen.getByRole('button', { name: 'Reject' }));
+      const call = vi.mocked(resumeAgentChat).mock.calls[1];
+      expect([call[2], call[7]]).toEqual(['rejected', 'i-open']);
+    });
+
+    it('does the same when the request itself is refused', async () => {
+      await approveOldQuestion();
+      await act(async () => chatFails(notShownError(OPEN)));
+      expect(screen.getByText('the press')).toBeInTheDocument();
+      expect(screen.getByRole('alert')).toHaveTextContent('Read it first, then answer again.');
+    });
+
+    it('leaves the old question when the open one may not be read', async () => {
+      await approveOldQuestion();
+      await refuse();
+      expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+      expect(box()).toBeEnabled();
+    });
+
+    it('keeps the question after another refusal, also when an event came before it', async () => {
+      await approveOldQuestion();
+      await act(async () => {
+        chat({ type: 'thread_id', thread_id: 'thread-1' });
+        chat({ type: 'error', message: 'This conversation is busy.' });
+        chatEnds();
+      });
+      expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled();
+    });
+
+    it('gives a message back when the question had to be ended', async () => {
+      await typeYesAfterReload();
+      await act(async () => {
+        chat({ type: 'error', code: 'no_question_waiting', message: 'Please send your message again.' });
+        chatEnds();
+      });
+      expect(box()).toHaveValue('yes');
+      expect(box()).toBeEnabled();
     });
   });
 

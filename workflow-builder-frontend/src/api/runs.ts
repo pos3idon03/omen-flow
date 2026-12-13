@@ -32,18 +32,20 @@ export async function startRun(
   return data;
 }
 
-/** Answers the question that a run asked in the chat. The rest is on a new run. */
+/** Answers the question `interruptId`, which a run asked in the chat. The rest is on a new run. */
 export async function resumeRun(
   workflowId: string,
   threadId: string,
   input: string,
   attachments?: Attachment[],
+  interruptId?: string,
 ): Promise<StartRunResponse> {
   const { data } = await apiClient.post<StartRunResponse>('/runs/resume', {
     workflow_id: workflowId,
     thread_id: threadId,
     input,
     attachments,
+    interrupt_id: interruptId,
   });
   return data;
 }

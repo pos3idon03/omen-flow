@@ -4,7 +4,7 @@ import Input from '../shared/Input';
 import Button from '../shared/Button';
 import AttachmentBar from '../shared/AttachmentBar';
 import VoiceRecorder from '../shared/VoiceRecorder';
-import { uploadAttachment } from '../../api/execution';
+import { terminateThread, uploadAttachment } from '../../api/execution';
 import ActionArguments, { VisibleText } from '../shared/ActionArguments';
 import ActionReview, { ActionReviewCard } from '../shared/ActionReview';
 import WaitingForReviewer from '../shared/WaitingForReviewer';
@@ -12,7 +12,7 @@ import { waitForReviewer, type ReviewState } from '../../api/waitForReviewer';
 import { useFocusAfterQuestion } from '../../hooks/useFocusAfterQuestion';
 import { useStop } from '../../hooks/useStop';
 import { followRun, resumeRun, startRun, terminateRun, type RunEvent, type StartRunResponse } from '../../api/runs';
-import { isForReviewer, isLastEvent, isNoQuestionLeft, LEFT_QUESTION } from '../../utils/runQuestions';
+import { isForReviewer, isLastEvent, isQuestionOutdated, LEFT_QUESTION, openQuestionOf } from '../../utils/runQuestions';
 import { toolQuestionOf, type ToolQuestion } from '../../utils/actionReview';
 import type { ApprovalDecision, ApprovalMetadata } from '../../types/approval';
 import type { Attachment } from '../../types/execution';
@@ -32,6 +32,9 @@ interface StreamChunk extends ToolQuestion {
   response?: string;
   thread_id?: string;
   message?: string;
+  /** On an error: which refusal it is, and the question that is open instead. */
+  code?: string;
+  question?: StreamChunk;
   interrupt_content?: string;
   notification_channel?: string;
   resume_run_id?: string;
@@ -41,11 +44,14 @@ interface StreamChunk extends ToolQuestion {
 
 /** What a run asked, and who answers it. */
 interface Question {
+  interruptId?: string;
   text: string;
   forReviewer: boolean;
   goesOnHere: boolean;
   /** Set when it is about a tool. */
   tool: ApprovalMetadata | null;
+  /** A warning of the approval, which a question without a tool can have too. */
+  note?: string;
   /** The arguments as the event lists them: the server cuts them, so they are shown only without the whole ones. */
   listed?: Record<string, string>;
   state?: ReviewState;
@@ -183,6 +189,22 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
     [handleAddFiles],
   );
 
+  /** Shows a question, whether its event or a refused answer brought it. */
+  const ask = (e: StreamChunk) => {
+    const forReviewer = isForReviewer(e.notification_channel);
+    if (e.thread_id) setThreadId(e.thread_id);
+    setQuestion({
+      interruptId: e.interrupt_id,
+      text: e.interrupt_content || e.interrupt_prompt || '',
+      forReviewer,
+      goesOnHere: !!e.resume_run_id,
+      tool: toolQuestionOf(e),
+      note: e.approval_metadata?.note,
+      listed: e.tool_args,
+    });
+    if (forReviewer && e.resume_run_id) follow(e.resume_run_id, true);
+  };
+
   const follow = (runId: string, afterReview = false) => {
     controllerRef.current?.abort();
     runIdRef.current = runId;
@@ -199,19 +221,14 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
         setRunning(!isLastEvent(e.type));
         if (e.type === 'thread_id' && e.thread_id) setThreadId(e.thread_id);
         if (e.type === 'done' && e.response) setFinalResponse(e.response);
-        if (e.type === 'error') setError(e.message || 'The run failed');
+        if (e.type === 'error') {
+          setError(e.message || 'The run failed');
+          const open = openQuestionOf(e);
+          if (open) ask(open);
+        }
         if (e.type === 'interrupt') {
-          const forReviewer = isForReviewer(e.notification_channel);
-          setQuestion({
-            text: e.interrupt_content || e.interrupt_prompt || '',
-            forReviewer,
-            goesOnHere: !!e.resume_run_id,
-            tool: toolQuestionOf(e),
-            listed: e.tool_args,
-          });
-          if (forReviewer) {
-            if (e.resume_run_id) follow(e.resume_run_id, true);
-          } else {
+          ask(e);
+          if (!isForReviewer(e.notification_channel)) {
             // The box is for the answer now, and the files were already read.
             setMessage('');
             setPendingFiles([]);
@@ -258,7 +275,9 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
     } catch (err) {
       if (startRef.current !== starting) return;
       setError((err as Error).message || 'Failed to start run');
-      if (isNoQuestionLeft(err)) setQuestion(null);
+      if (isQuestionOutdated(err)) setQuestion(null);
+      const open = openQuestionOf(err as StreamChunk);
+      if (open) ask(open);
       setRunning(false);
     }
   };
@@ -272,7 +291,7 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
     const files = attachments.length > 0 ? attachments : undefined;
 
     if (question) {
-      await begins(() => resumeRun(workflowId, threadId, message.trim(), files));
+      await begins(() => resumeRun(workflowId, threadId, message.trim(), files, question.interruptId));
       return;
     }
     setChunks([]);
@@ -283,7 +302,7 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
   /** The server reads the comment of a rejection after the colon. */
   const handleDecision = async (decision: ApprovalDecision, comment?: string) => {
     const answer = decision === 'rejected' && comment ? `rejected: ${comment}` : decision;
-    await begins(() => resumeRun(workflowId, threadId, answer, undefined));
+    await begins(() => resumeRun(workflowId, threadId, answer, undefined, question?.interruptId));
   };
 
   const handleStop = () => {
@@ -292,6 +311,11 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
       setError('');
       setNotice('');
       void stop(() => terminateRun(runId));
+    } else if (waiting) {
+      // A refused answer brought this question, so no run is known here.
+      setError('');
+      setNotice('');
+      void stop(() => terminateThread(threadId));
     } else if (startRef.current) {
       // It has no id yet: stopped as soon as it has one.
       startRef.current.stop = true;
@@ -310,7 +334,7 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
   const listed = question?.listed && <ActionArguments args={question.listed} />;
   const review = question?.tool
     ? <ActionReview metadata={question.tool} fallback={listed} />
-    : <QuestionText text={question?.text ?? ''} />;
+    : <ActionReview metadata={{ note: question?.note }} fallback={<QuestionText text={question?.text ?? ''} />} />;
   const canRun = (message.trim() || pendingFiles.length > 0) && !anyUploading;
 
   const StatusIcon = ({ status }: { status: UploadStatus }) => {
@@ -335,7 +359,13 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
         )}
 
         {deciding && (
-          <ActionReviewCard metadata={question!.tool!} fallback={listed} onAnswer={handleDecision} />
+          // Another question gets a new card: a comment or a second click was not meant for it.
+          <ActionReviewCard
+            key={question!.interruptId}
+            metadata={question!.tool!}
+            fallback={listed}
+            onAnswer={handleDecision}
+          />
         )}
 
         {!waiting && !deciding && (
