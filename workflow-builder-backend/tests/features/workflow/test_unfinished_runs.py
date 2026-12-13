@@ -481,7 +481,7 @@ def test_a_file_without_a_text_is_no_request_of_its_own():
 
 @pytest.mark.parametrize("module", [workflow_executor, agent_tester, node_tester])
 def test_every_way_to_send_a_file_says_what_the_person_wrote(module):
-    assert agent_text.last_request([module._build_human_message("When?", [PDF])]) == "When?"
+    assert agent_text.last_request([module.build_human_message("When?", [PDF])]) == "When?"
 
 
 def test_a_message_from_a_channel_begins_a_request():

@@ -6,14 +6,15 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any, AsyncIterator
 
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage
 from langgraph.graph import END, START, StateGraph
 
 from app.dal import node_dal
 from app.utils.llm_compat import detect_vendor
 from app.features.tracing.tracing_projects import get_testing_project_name, project_scope
 from app.features.observability import activity_manager
-from app.features.workflow.agent_text import NO_RESPONSE, written
+from app.features.workflow.agent_text import NO_RESPONSE
+from app.features.workflow.human_message import build_human_message
 from app.graph.nodes.agent_node import create_agent_node
 from app.graph.state import WorkflowState
 from app.utils.errors import NodeNotFoundError, WorkflowBuilderError, text_for_people
@@ -28,142 +29,6 @@ def _sse_event(data: dict[str, Any]) -> str:
     return f"data: {json.dumps(data)}\n\n"
 
 
-def _build_human_message(
-    message: str,
-    attachments: list[dict[str, Any]] | None = None,
-) -> HumanMessage:
-    """Construct a plain or multimodal HumanMessage for the test run."""
-    if not attachments:
-        return HumanMessage(content=message)
-
-    text_parts: list[str] = [message]
-    image_blocks: list[dict[str, Any]] = []
-
-    for att in attachments:
-        file_type = att.get("file_type", "")
-        name = att.get("original_name", "file")
-
-        if file_type == "image":
-            url = att.get("image_url") or att.get("file_url", "")
-            if url:
-                image_blocks.append({
-                    "type": "image_url",
-                    "image_url": {"url": url, "detail": "high"},
-                })
-            ocr_text = att.get("extracted_text", "")
-            if ocr_text:
-                text_parts.append(f"\n[OCR text extracted from {name}]:\n{ocr_text}")
-        elif file_type == "voice":
-            transcript = att.get("extracted_text", "")
-            if transcript:
-                text_parts.append(f"\n[Voice message transcription from {name}]:\n{transcript}")
-        elif file_type == "excel":
-            content = att.get("extracted_text", "")
-            if content:
-                text_parts.append(f"\n[Excel file content – {name}]:\n{content}")
-            text_parts.append(
-                f"\nThe Excel file '{name}' is available for detailed analysis "
-                f"using the excel_* tools. Note: Some cells may contain formulas. "
-                f"If you need to edit this file, first call excel_inspect_workbook "
-                f"to see the full formula map before making changes."
-            )
-        elif file_type == "powerpoint":
-            extracted = att.get("extracted_text", "")
-            if extracted:
-                text_parts.append(f"\n[PowerPoint content – {name}]:\n{extracted}")
-        elif file_type == "pdf":
-            shared_fname = att.get("shared_filename")
-            doc_id = att.get("document_id")
-            total = att.get("total_pages", 0)
-            stor_path = att.get("storage_path", "")
-            mime = att.get("mime_type", "application/pdf")
-            if shared_fname:
-                from app.utils.config import get_markitdown_shared_dir
-                markitdown_dir = get_markitdown_shared_dir()
-                text_parts.append(
-                    f"\n[PDF document '{name}' uploaded for MarkItDown processing, "
-                    f"shared_filename: {shared_fname}]\n"
-                    f"Use the markitdown_convert_to_markdown tool with "
-                    f'uri: "file:///{markitdown_dir.lstrip("/")}/{shared_fname}" '
-                    f"to convert this PDF to Markdown. The full content will be "
-                    f"returned in a single call."
-                )
-            elif doc_id:
-                msg = (
-                    f"\n[PDF document '{name}' uploaded — {total} pages, "
-                    f"document_id: {doc_id}]\n"
-                    f"Use the read_document_pages tool to read this document "
-                    f"in chunks of 10 pages. Write key findings to the "
-                    f"scratchpad as you go. Stop reading when you have enough "
-                    f"information to answer the user's question."
-                )
-                if stor_path:
-                    msg += (
-                        f"\n[Attachment info: storage_path='{stor_path}', "
-                        f"filename='{name}', mime_type='{mime}']"
-                    )
-                text_parts.append(msg)
-            else:
-                extracted = att.get("extracted_text", "")
-                if extracted:
-                    text_parts.append(f"\n[PDF content – {name}]:\n{extracted}")
-                if stor_path:
-                    text_parts.append(
-                        f"[Attachment info: storage_path='{stor_path}', "
-                        f"filename='{name}', mime_type='{mime}']"
-                    )
-        elif file_type == "document":
-            shared_fname = att.get("shared_filename")
-            doc_id = att.get("document_id")
-            total = att.get("total_pages", 0)
-            stor_path = att.get("storage_path", "")
-            mime = att.get("mime_type", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
-            if shared_fname:
-                from app.utils.config import get_markitdown_shared_dir
-                markitdown_dir = get_markitdown_shared_dir()
-                text_parts.append(
-                    f"\n[Word document '{name}' uploaded for MarkItDown processing, "
-                    f"shared_filename: {shared_fname}]\n"
-                    f"Use the markitdown_convert_to_markdown tool with "
-                    f'uri: "file:///{markitdown_dir.lstrip("/")}/{shared_fname}" '
-                    f"to convert this document to Markdown. The full content will be "
-                    f"returned in a single call."
-                )
-            elif doc_id:
-                msg = (
-                    f"\n[Word document '{name}' uploaded — {total} pages, "
-                    f"document_id: {doc_id}]\n"
-                    f"Use the read_document_pages tool to read this document "
-                    f"in chunks of 10 pages. Write key findings to the "
-                    f"scratchpad as you go. Stop reading when you have enough "
-                    f"information to answer the user's question."
-                )
-                if stor_path:
-                    msg += (
-                        f"\n[Attachment info: storage_path='{stor_path}', "
-                        f"filename='{name}', mime_type='{mime}']"
-                    )
-                text_parts.append(msg)
-            else:
-                doc_text = att.get("extracted_text", "")
-                if doc_text:
-                    text_parts.append(f"\n[Word document content – {name}]:\n{doc_text}")
-                if stor_path:
-                    text_parts.append(
-                        f"[Attachment info: storage_path='{stor_path}', "
-                        f"filename='{name}', mime_type='{mime}']"
-                    )
-
-    combined_text = "\n".join(text_parts)
-
-    if not image_blocks:
-        return HumanMessage(content=combined_text, additional_kwargs=written(message, attachments))
-
-    content: list[dict[str, Any]] = [{"type": "text", "text": combined_text}]
-    content.extend(image_blocks)
-    return HumanMessage(content=content, additional_kwargs=written(message, attachments))
-
-
 def _build_initial_state(
     message: str,
     attachments: list[dict[str, Any]] | None = None,
@@ -171,7 +36,7 @@ def _build_initial_state(
     max_iterations: int = 10,
 ) -> dict[str, Any]:
     """Build a minimal WorkflowState dict for the single-node test graph."""
-    human_msg = _build_human_message(message, attachments)
+    human_msg = build_human_message(message, attachments)
     return {
         "messages": [human_msg],
         "query_parts": {},

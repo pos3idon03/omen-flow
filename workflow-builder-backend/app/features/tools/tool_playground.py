@@ -12,7 +12,7 @@ from langchain_core.messages import (
     ToolMessage,
 )
 
-from app.features.workflow.agent_tester import _build_human_message
+from app.features.workflow.human_message import build_human_message
 
 from app.features.tracing.tracing_projects import get_playground_project_name, project_scope
 from app.features.observability import activity_manager
@@ -344,7 +344,7 @@ async def _generate_plan(
         tool_instructions=tool_instructions,
         tools_summary=tools_summary,
     )
-    human_msg = _build_human_message(prompt, attachments)
+    human_msg = build_human_message(prompt, attachments)
     messages = [
         SystemMessage(content=system),
         human_msg,
@@ -468,7 +468,7 @@ async def run_playground(
     )
     node_label = f"playground-{tool_name}"
 
-    execution_human_msg = _build_human_message(prompt, attachments)
+    execution_human_msg = build_human_message(prompt, attachments)
     messages: list[Any] = [
         SystemMessage(content=execution_system),
         execution_human_msg,

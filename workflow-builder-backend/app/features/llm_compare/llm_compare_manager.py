@@ -14,6 +14,7 @@ from typing import Any, AsyncIterator
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from app.dal import llm_dal, prompt_dal
+from app.features.workflow.human_message import image_block
 from app.features.workflow.llm_provider import init_chat_llm_from_db
 from app.models.prompt import Prompt
 from app.utils.errors import LLMConfigNotFoundError
@@ -62,7 +63,7 @@ async def _resolve_system_prompt(
 
 
 # ---------------------------------------------------------------------------
-# Multimodal message builder (mirrors agent_tester._build_human_message)
+# Multimodal message builder: without the tools that ``build_human_message`` tells an agent about
 # ---------------------------------------------------------------------------
 
 def _build_human_message(
@@ -82,11 +83,7 @@ def _build_human_message(
 
         if file_type == "image":
             url = att.get("image_url") or att.get("file_url", "")
-            if url:
-                image_blocks.append({
-                    "type": "image_url",
-                    "image_url": {"url": url, "detail": "high"},
-                })
+            image_blocks.extend(image_block(url))
             ocr_text = att.get("extracted_text", "")
             if ocr_text:
                 text_parts.append(f"\n[OCR text extracted from {name}]:\n{ocr_text}")

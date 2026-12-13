@@ -26,6 +26,7 @@ from app.features.tracing.tracing_projects import (
     project_scope,
 )
 from app.features.workflow.agent_text import NO_RESPONSE
+from app.features.workflow.human_message import build_human_message
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -46,7 +47,6 @@ async def _invoke_workflow_dry_run(
     """
     from app.features.workflow.workflow_compiler import compile_workflow
     from app.features.workflow.workflow_manager import get_manifest
-    from app.features.workflow.workflow_executor import _build_human_message
 
     manifest = await get_manifest(workflow_id)
     for node in manifest.get("nodes", []):
@@ -60,7 +60,7 @@ async def _invoke_workflow_dry_run(
 
     thread_id = f"sim_v2_{uuid.uuid4().hex[:12]}"
     state_config = manifest.get("state_config", {})
-    human_msg = _build_human_message(message, attachments)
+    human_msg = build_human_message(message, attachments)
 
     query = {
         "messages": [human_msg],
@@ -150,7 +150,6 @@ async def _invoke_agent_dry_run(
         _compile_agent_graph,
         _build_initial_state,
         _build_agent_run_config,
-        _build_human_message,
     )
 
     agent_row = await agent_dal.get_agent(agent_id)

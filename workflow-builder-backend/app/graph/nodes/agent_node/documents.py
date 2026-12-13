@@ -75,7 +75,7 @@ def _extract_text_from_messages(messages: list[Any]) -> str:
 
 
 def extract_document_ids(messages: list[Any]) -> list[str]:
-    """Scan messages for document_id references injected by _build_human_message."""
+    """Scan messages for document_id references injected by build_human_message."""
     ids: list[str] = []
     content = _extract_text_from_messages(messages)
     for line in content.split("\n"):

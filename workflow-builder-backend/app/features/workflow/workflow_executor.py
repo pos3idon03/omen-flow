@@ -31,6 +31,7 @@ from app.features.workflow.agent_text import (
     written,
 )
 from app.features.workflow.attachment_batcher import batch_attachments, resolve_batch_size_from_manifest
+from app.features.workflow.human_message import build_human_message
 from app.features.workflow.memory_retriever import retrieve_relevant_memories
 from app.features.workflow.run_event_stream import (
     is_cancellation_requested,
@@ -879,7 +880,7 @@ def _build_initial_query(
 ) -> dict[str, Any]:
     """The state a run begins with. ``request`` is what the person asked when this goes on with more of the files."""
     state_config = manifest.get("state_config", {})
-    human_msg = _build_human_message(message, attachments)
+    human_msg = build_human_message(message, attachments)
     human_msg.additional_kwargs.update({REQUEST: True} if request is None else written(request, attachments))
     soul_context = soul_context or {}
     query = {
@@ -912,156 +913,6 @@ def _build_initial_query(
     return query
 
 
-def _build_human_message(
-    message: str,
-    attachments: list[dict[str, Any]] | None = None,
-) -> HumanMessage:
-    """Construct a plain or multimodal HumanMessage.
-
-    When attachments are present the ``content`` field becomes a list of
-    content blocks (text + image_url) following the OpenAI multimodal format
-    that LangChain and LiteLLM both support.
-
-    PDFs with a ``document_id`` are not inlined; instead the agent receives
-    instructions to read them iteratively via the ``read_document_pages`` tool.
-    """
-    if not attachments:
-        return HumanMessage(content=message)
-
-    text_parts: list[str] = [message]
-    image_blocks: list[dict[str, Any]] = []
-
-    if len(attachments) > 1:
-        manifest_lines = [
-            f"\n## Attached Files ({len(attachments)} total — you MUST process ALL of them)",
-        ]
-        for i, att in enumerate(attachments, 1):
-            name = att.get("original_name", "file")
-            ftype = att.get("file_type", "unknown")
-            manifest_lines.append(f"{i}. **{name}** ({ftype})")
-        manifest_lines.append(
-            "\nIMPORTANT: You MUST extract or analyze information from EVERY "
-            "file listed above. Do NOT skip any attachment. Present results "
-            "for each file separately in your response."
-        )
-        text_parts.append("\n".join(manifest_lines))
-
-    for att in attachments:
-        file_type = att.get("file_type", "")
-        name = att.get("original_name", "file")
-
-        if file_type == "image":
-            url = att.get("image_url") or att.get("file_url", "")
-            if url:
-                image_blocks.append({
-                    "type": "image_url",
-                    "image_url": {"url": url, "detail": "high"},
-                })
-            ocr_text = att.get("extracted_text", "")
-            if ocr_text:
-                text_parts.append(f"\n[OCR text extracted from {name}]:\n{ocr_text}")
-
-        elif file_type == "voice":
-            transcript = att.get("extracted_text", "")
-            if transcript:
-                text_parts.append(f"\n[Voice message transcription from {name}]:\n{transcript}")
-
-        elif file_type == "excel":
-            content = att.get("extracted_text", "")
-            if content:
-                text_parts.append(f"\n[Excel file content – {name}]:\n{content}")
-            text_parts.append(
-                f"\nThe Excel file '{name}' is available for detailed analysis "
-                f"using the excel_* tools. Note: Some cells may contain formulas. "
-                f"If you need to edit this file, first call excel_inspect_workbook "
-                f"to see the full formula map before making changes."
-            )
-
-        elif file_type == "powerpoint":
-            extracted = att.get("extracted_text", "")
-            if extracted:
-                text_parts.append(f"\n[PowerPoint content – {name}]:\n{extracted}")
-
-        elif file_type == "pdf":
-            shared_fname = att.get("shared_filename")
-            doc_id = att.get("document_id")
-            total = att.get("total_pages", 0)
-            stor_path = att.get("storage_path", "")
-            mime = att.get("mime_type", "application/pdf")
-            if shared_fname:
-                from app.utils.config import get_markitdown_shared_dir
-                markitdown_dir = get_markitdown_shared_dir()
-                text_parts.append(
-                    f"\n[PDF document '{name}' uploaded for MarkItDown processing, "
-                    f"shared_filename: {shared_fname}, "
-                    f'uri: "file:///{markitdown_dir.lstrip("/")}/{shared_fname}"]'
-                )
-            elif doc_id:
-                msg = (
-                    f"\n[PDF document '{name}' uploaded — {total} pages, "
-                    f"document_id: {doc_id}]"
-                )
-                if stor_path:
-                    msg += (
-                        f"\n[Attachment info: storage_path='{stor_path}', "
-                        f"filename='{name}', mime_type='{mime}']"
-                    )
-                text_parts.append(msg)
-            else:
-                pdf_text = att.get("extracted_text", "")
-                if pdf_text:
-                    text_parts.append(f"\n[PDF content – {name}]:\n{pdf_text}")
-                if stor_path:
-                    text_parts.append(
-                        f"[Attachment info: storage_path='{stor_path}', "
-                        f"filename='{name}', mime_type='{mime}']"
-                    )
-
-        elif file_type == "document":
-            shared_fname = att.get("shared_filename")
-            doc_id = att.get("document_id")
-            total = att.get("total_pages", 0)
-            stor_path = att.get("storage_path", "")
-            mime = att.get("mime_type", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
-            if shared_fname:
-                from app.utils.config import get_markitdown_shared_dir
-                markitdown_dir = get_markitdown_shared_dir()
-                text_parts.append(
-                    f"\n[Word document '{name}' uploaded for MarkItDown processing, "
-                    f"shared_filename: {shared_fname}, "
-                    f'uri: "file:///{markitdown_dir.lstrip("/")}/{shared_fname}"]'
-                )
-            elif doc_id:
-                msg = (
-                    f"\n[Word document '{name}' uploaded — {total} pages, "
-                    f"document_id: {doc_id}]"
-                )
-                if stor_path:
-                    msg += (
-                        f"\n[Attachment info: storage_path='{stor_path}', "
-                        f"filename='{name}', mime_type='{mime}']"
-                    )
-                text_parts.append(msg)
-            else:
-                doc_text = att.get("extracted_text", "")
-                if doc_text:
-                    text_parts.append(f"\n[Word document content – {name}]:\n{doc_text}")
-                if stor_path:
-                    text_parts.append(
-                        f"[Attachment info: storage_path='{stor_path}', "
-                        f"filename='{name}', mime_type='{mime}']"
-                    )
-
-    combined_text = "\n".join(text_parts)
-
-    if not image_blocks:
-        return HumanMessage(content=combined_text, additional_kwargs=written(message, attachments))
-
-    content: list[dict[str, Any]] = [{"type": "text", "text": combined_text}]
-    content.extend(image_blocks)
-    return HumanMessage(content=content, additional_kwargs=written(message, attachments))
-
-
 def _build_resume_value(
     human_input: str,
     attachments: list[dict[str, Any]] | None = None,
@@ -1074,7 +925,7 @@ def _build_resume_value(
     if not attachments:
         return human_input
 
-    msg = _build_human_message(human_input, attachments)
+    msg = build_human_message(human_input, attachments)
     return {"input": human_input, "content": msg.content, **written(human_input, attachments)}
 
 
@@ -1121,7 +972,7 @@ def _build_trigger_query(
     run_id: str | None = None,
 ) -> dict[str, Any]:
     state_config = manifest.get("state_config", {})
-    human_msg = _build_human_message(message, attachments)
+    human_msg = build_human_message(message, attachments)
     human_msg.additional_kwargs[REQUEST] = True
     if "text" in event_payload:  # what the person wrote: ``message`` has a line of the app around it
         text = event_payload["text"] or ""
