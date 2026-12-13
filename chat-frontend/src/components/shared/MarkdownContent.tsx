@@ -3,12 +3,15 @@ import remarkGfm from 'remark-gfm';
 import type { ReactNode } from 'react';
 import { isDocumentUrl, isSupabaseSignedUrl, suggestedDownloadFilename } from '../../utils/markdownLinks';
 import { refreshSignedUrl } from '../../api/chat';
+import { VisibleText } from './ActionArguments';
 
 interface MarkdownContentProps {
   content?: string;
   text?: string;
   className?: string;
   variant?: 'default' | 'compact';
+  /** The text can come from anywhere: loads no image, and shows the real address of each link. */
+  untrusted?: boolean;
 }
 
 function handleSignedLinkClick(href: string, e: React.MouseEvent<HTMLAnchorElement>) {
@@ -21,11 +24,41 @@ function handleSignedLinkClick(href: string, e: React.MouseEvent<HTMLAnchorEleme
     .finally(() => { anchor.style.opacity = ''; });
 }
 
+/** The address as the browser will use it: a look-alike host shows its real name. */
+function realAddress(href?: string): string {
+  if (!href) return '';
+  try {
+    return new URL(href, window.location.href).href;
+  } catch {
+    return href;
+  }
+}
+
+function ShownLink({ href, children }: { href?: string; children?: ReactNode }) {
+  const address = realAddress(href);
+  if (!address) return <>{children}</>;
+  // A character in the text before it can turn the direction around: not in here.
+  const shown = <bdi dir="ltr"><VisibleText text={address} /></bdi>;
+  return (
+    <a href={href} target="_blank" rel="noopener noreferrer" className="break-all text-spotify-green underline hover:brightness-110">
+      {children === address ? shown : <>{children} ({shown})</>}
+    </a>
+  );
+}
+
+const untrustedComponents = {
+  a: ShownLink,
+  img: ({ src, alt }: { src?: string; alt?: string }) => (
+    <ShownLink href={src}>Image, not loaded{alt ? `: ${alt}` : ''}</ShownLink>
+  ),
+};
+
 export default function MarkdownContent({
   content,
   text,
   className,
   variant = 'default',
+  untrusted = false,
 }: MarkdownContentProps) {
   const resolvedContent = content ?? text ?? '';
   const containerClass = className
@@ -160,6 +193,7 @@ export default function MarkdownContent({
               />
             </a>
           ),
+          ...(untrusted ? untrustedComponents : {}),
         }}
       >
         {resolvedContent}

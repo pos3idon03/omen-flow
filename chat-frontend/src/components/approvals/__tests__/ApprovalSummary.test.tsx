@@ -107,7 +107,7 @@ describe('ApprovalSummary', () => {
 
     await user.click(screen.getByTestId('section-header-toGive'));
     await waitFor(() => {
-      expect(screen.getByText('Approve Invoice')).toBeInTheDocument();
+      expect(screen.getByText('Invoice')).toBeInTheDocument();
     });
   });
 
@@ -151,7 +151,7 @@ describe('ApprovalSummary', () => {
         {
           id: 'recent-approved',
           workflow_id: 'wf-1',
-          workflow_name: 'WF',
+          workflow_name: 'Recent Approved',
           thread_id: 't1',
           node_name: 'agent',
           title: 'Recent Approved',
@@ -163,7 +163,7 @@ describe('ApprovalSummary', () => {
         {
           id: 'old-approved',
           workflow_id: 'wf-1',
-          workflow_name: 'WF',
+          workflow_name: 'Old Approved',
           thread_id: 't2',
           node_name: 'agent',
           title: 'Old Approved',
@@ -199,7 +199,7 @@ describe('ApprovalSummary', () => {
         {
           id: 'recent-rejected',
           workflow_id: 'wf-1',
-          workflow_name: 'WF',
+          workflow_name: 'Recent Rejected',
           thread_id: 't1',
           node_name: 'agent',
           title: 'Recent Rejected',
@@ -211,7 +211,7 @@ describe('ApprovalSummary', () => {
         {
           id: 'old-rejected',
           workflow_id: 'wf-1',
-          workflow_name: 'WF',
+          workflow_name: 'Old Rejected',
           thread_id: 't2',
           node_name: 'agent',
           title: 'Old Rejected',

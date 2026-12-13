@@ -1,9 +1,13 @@
 import { useRef, useEffect, useState, useCallback, type KeyboardEvent } from 'react';
-import { Send, Loader2, Bot, User, AlertCircle, RotateCcw, ChevronDown, ChevronUp, HelpCircle } from 'lucide-react';
+import { Send, Loader2, Bot, User, AlertCircle, RotateCcw, Square, ChevronDown, ChevronUp, HelpCircle } from 'lucide-react';
 import { useDeepAgentStore, type DeepAgentChatMessage } from '../../stores/deepAgentStore';
 import MarkdownContent from '../shared/MarkdownContent';
 import MessageExportMenu from '../shared/MessageExportMenu';
 import PlanCard from './PlanCard';
+import StepWaits from './StepWaits';
+import Button from '../shared/Button';
+import { terminateDeepAgentRun } from '../../api/deepAgent';
+import { useStop } from '../../hooks/useStop';
 
 function safeString(value: unknown): string {
   if (value == null) return '';
@@ -28,6 +32,28 @@ export default function DeepAgentChat() {
   const reset = useDeepAgentStore((s) => s.reset);
   const runId = useDeepAgentStore((s) => s.runId);
   const reconnectRun = useDeepAgentStore((s) => s.reconnectRun);
+  const waiting = useDeepAgentStore((s) => s.waiting);
+  const leaveWaiting = useDeepAgentStore((s) => s.leaveWaiting);
+
+  const [notice, setNotice] = useState({ text: '', failed: false });
+  const { stopping, stop, reset: forgetStop } = useStop({
+    isWaiting: () => !!waiting,
+    onStopped: () => {}, // its last event says it, with what may be partly done
+    onLeave: (text) => {
+      leaveWaiting();
+      setNotice({ text, failed: false });
+    },
+    onMessage: (text, failed) => setNotice({ text, failed }),
+  });
+  const handleStop = () => {
+    if (!runId) return;
+    setNotice({ text: '', failed: false });
+    void stop(() => terminateDeepAgentRun(runId));
+  };
+
+  useEffect(() => {
+    if (!running) forgetStop();
+  }, [running, forgetStop]);
 
   const [inputText, setInputText] = useState('');
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -80,7 +106,7 @@ export default function DeepAgentChat() {
               {planStatus === 'awaiting_approval' && 'Awaiting approval'}
               {planStatus === 'awaiting_clarification' && 'Needs clarification'}
               {planStatus === 'awaiting_step_clarification' && 'Agent needs info'}
-              {planStatus === 'executing' && 'Executing...'}
+              {planStatus === 'executing' && (waiting ? 'Waiting for a reviewer' : 'Executing...')}
               {planStatus === 'done' && 'Complete'}
               {planStatus === 'error' && 'Error'}
             </span>
@@ -128,11 +154,25 @@ export default function DeepAgentChat() {
         )}
 
         {/* Execution spinner when between steps */}
-        {planStatus === 'executing' && activeStep === null && (
+        {planStatus === 'executing' && activeStep === null && !waiting && (
           <div className="flex items-center gap-2 text-spotify-silver text-sm">
             <Loader2 size={16} className="animate-spin text-spotify-green" />
             Executing plan...
           </div>
+        )}
+
+        {planStatus === 'executing' && runId && !waiting && (
+          <Button size="sm" variant="secondary" onClick={handleStop} disabled={stopping}>
+            <Square size={12} aria-hidden /> {stopping ? 'Stopping...' : 'Stop'}
+          </Button>
+        )}
+
+        {waiting && <StepWaits waiting={waiting} stopping={stopping} onStop={handleStop} onLeave={leaveWaiting} />}
+
+        {notice.text && (
+          <p role={notice.failed ? 'alert' : 'status'} className={`text-sm ${notice.failed ? 'text-spotify-red' : 'text-spotify-silver'}`}>
+            {notice.text}
+          </p>
         )}
 
         {/* Error display */}

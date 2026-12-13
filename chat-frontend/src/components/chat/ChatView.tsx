@@ -1,21 +1,26 @@
+import { useRef } from 'react';
 import { Loader2, MessageSquare } from 'lucide-react';
 import MessageList from './MessageList';
 import ChatInput from './ChatInput';
 import InterruptPrompt from './InterruptPrompt';
 import WorkflowConfirmation from './WorkflowConfirmation';
 import { useChatStore } from '../../stores/chatStore';
-import { openQuestionIn } from '../../stores/runTurn';
+import { isRunningHere, openQuestionIn } from '../../stores/runTurn';
+import { useFocusAfterQuestion } from '../../hooks/useFocusAfterQuestion';
 import { useAuthStore } from '../../stores/authStore';
 
 export default function ChatView() {
   const activeId = useChatStore((s) => s.activeConversationId);
   const selectedJobPositionId = useChatStore((s) => s.selectedJobPositionId);
   const messages = useChatStore((s) => s.getActiveMessages());
-  const running = useChatStore((s) => s.running);
+  const running = useChatStore(isRunningHere);
   const loadingHistory = useChatStore((s) => s.loadingHistory);
   const pendingRouteMatch = useChatStore((s) => s.pendingRouteMatch);
   const notice = useChatStore((s) => s.notice);
   const user = useAuthStore((s) => s.user);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const question = openQuestionIn(messages);
+  useFocusAfterQuestion(!!question, running, boxRef);
 
   const hasJobPosition = !!selectedJobPositionId;
   const canSend = hasJobPosition || !!activeId;
@@ -71,21 +76,13 @@ export default function ChatView() {
     );
   }
 
-  const question = openQuestionIn(messages);
-
   return (
     <div className="flex-1 flex flex-col overflow-hidden bg-white">
-      <MessageList />
+      <MessageList>{question && !running && <InterruptPrompt key={question.id} message={question} />}</MessageList>
 
       {pendingRouteMatch && !running && (
         <div className="shrink-0 border-t border-spotify-gray">
           <WorkflowConfirmation pending={pendingRouteMatch} />
-        </div>
-      )}
-
-      {question && !running && (
-        <div className="shrink-0 border-t border-spotify-gray">
-          <InterruptPrompt message={question} />
         </div>
       )}
 
@@ -98,7 +95,12 @@ export default function ChatView() {
         </p>
       )}
 
-      <ChatInput disabled={!canSend} question={question} />
+      {/* A reviewer answers, not the person here. */}
+      {!(question?.question?.forReviewer && !running) && (
+        <div ref={boxRef} className="shrink-0">
+          <ChatInput disabled={!canSend} question={question} />
+        </div>
+      )}
     </div>
   );
 }

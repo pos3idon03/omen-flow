@@ -28,10 +28,11 @@ export const useApprovalStore = create<ApprovalStore>((set, get) => ({
   error: null,
 
   fetchApprovals: async () => {
-    set({ loading: true, error: null });
+    set({ loading: true });
     try {
       const data = await listApprovals();
       set({
+        error: null,
         toGive: data.to_give,
         toReceive: data.to_receive,
         done: data.done,

@@ -1,9 +1,12 @@
 import type { ChatMessage, Conversation } from '../types/chat';
-import type { Attachment, QuestionFields, SSEEvent } from '../types/execution';
+import type { Attachment, QuestionFields, SSEEvent, StopOutcome } from '../types/execution';
 import type { AgentEvaluation } from '../types/evaluation';
 import type { ChatStore } from './chatStore';
 import { saveMessage, updateConversation, updateMessage } from '../api/history';
 import { pollEvaluation } from '../api/evaluations';
+import { terminateThread } from '../api/chat';
+import { terminateRun } from '../api/runs';
+import { waitForReviewer } from '../api/waitForReviewer';
 import { afterRefusal, isLastEvent, isQuestionOutdated, keptText, questionOf, type Question } from '../utils/runQuestions';
 import { clearActiveRun, updatePersistedRunProgress } from './activeRun';
 import { useApprovalStore } from './approvalStore';
@@ -56,9 +59,30 @@ export const IDLE = {
   activeDocumentProgress: null,
 } satisfies Partial<ChatStore>;
 
+/** Whether the conversation on the screen is the one with the run that is shown. */
+export const isRunningHere = (s: ChatStore) => s.running && s.activeConversationId === s.runningConversationId;
+
 export function generateMsgId(): string {
   return `msg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
+
+/** The runs that are at work, also those of conversations that are not on the screen. */
+const atWork = new Map<string, Turn>();
+
+/** The runs that go on after a reviewer's answer, by conversation. */
+const watches = new Map<string, { runId: string; controller: AbortController }>();
+
+export function stopWatching(convId?: string): void {
+  for (const [id, { controller }] of [...watches]) {
+    if (convId && id !== convId) continue;
+    controller.abort();
+    watches.delete(id);
+  }
+}
+
+/** The latest stop of each conversation. The answer to an older one says nothing about the run that is at work now. */
+const stops = new Map<string, { sent: boolean }>();
+const REQUESTED: StopOutcome[] = ['ended', 'not_yet', 'not_begun'];
 
 /** The message whose question waits for an answer in this conversation. */
 export function openQuestionIn(messages: ChatMessage[]): ChatMessage | null {
@@ -178,6 +202,8 @@ export function conversationsOf(get: Get, set: Set) {
     }
     turn.questionId = message.id;
     if (known) return;
+    if (question.forReviewer && question.runId) watch(turn.convId, question.runId);
+    else stopWatching(turn.convId);
 
     const saved = savedQuestion(message, fields.thread_id ?? find(turn.convId)?.threadId);
     void save(turn, { response: message.content, message_type: 'clarifier', metadata: saved }).then(() => {
@@ -185,7 +211,6 @@ export function conversationsOf(get: Get, set: Set) {
       if (recordId === message.recordId) return;
       patch(turn.convId, (c) => ({ messages: c.messages.map((m) => (m.id === message.id ? { ...m, recordId } : m)) }));
     });
-    if (question.forReviewer) void useApprovalStore.getState().fetchApprovals();
   };
 
   /** Nothing waits for an answer to this question any more. It stays in the conversation, with the reason. */
@@ -196,7 +221,118 @@ export function conversationsOf(get: Get, set: Set) {
     if (turn.recordId) void save(turn, { metadata: savedQuestion(closed, find(convId)?.threadId) });
   };
 
-  return { find, patch, add, save, turnOf, ask, close };
+  const openIn = (convId: string) => openQuestionIn(find(convId)?.messages ?? []);
+
+  /** Changes what is known about the open question. */
+  const note = (convId: string, change: Partial<Question>) => {
+    const open = openIn(convId);
+    if (!open?.question) return;
+    const question = { ...open.question, ...change };
+    patch(convId, (c) => ({ messages: c.messages.map((m) => (m.id === open.id ? { ...m, question } : m)) }));
+  };
+
+  const say = (convId: string, text: string, failed = false) => set({ notice: { conversationId: convId, text, failed } });
+
+  /** Nobody here waits for the open question any more. */
+  const leave = (convId: string, reason: string) => {
+    stopWatching(convId);
+    const open = openIn(convId);
+    if (open) close(convId, open, reason);
+  };
+
+  /** Follows the run that goes on after a reviewer's answer, whatever is on the screen. */
+  const watch = (convId: string, runId: string, otherwise: Partial<Turn> = {}) => {
+    if (watches.get(convId)?.runId === runId) return;
+    stopWatching(convId);
+    // For who answers, and for the arguments: those are not saved with the conversation.
+    void useApprovalStore.getState().fetchApprovals();
+
+    let handlers: ReturnType<typeof turnHandlers> | undefined;
+    const begin = () => {
+      const question = openIn(convId);
+      const turn: Turn = { convId, ...(question ? turnOf(convId, question) : otherwise), runId };
+      beginRun(get, set, convId);
+      patch(convId, () => ({ activeRunId: runId }));
+      return turnHandlers(get, set, turn);
+    };
+    const controller = waitForReviewer(runId, {
+      onEvent: (event) => {
+        handlers ??= begin();
+        handlers.onEvent(event as unknown as SSEEvent);
+        if (!isLastEvent(event.type)) return;
+        if (watches.get(convId)?.runId === runId) watches.delete(convId);
+        handlers.onDone();
+      },
+      onError: (err) => {
+        stopWatching(convId);
+        if (handlers) handlers.onError(err);
+        else {
+          note(convId, { runId: undefined });
+          say(convId, err.message, true);
+        }
+      },
+      onClosed: (reason) => leave(convId, reason),
+      onState: (state) => {
+        if (openIn(convId)?.question?.state !== state) note(convId, { state });
+      },
+    });
+    watches.set(convId, { runId, controller });
+  };
+
+  const setStopping = (convId: string, on: boolean) => {
+    if (get().stopping.has(convId) === on) return;
+    const stopping = new Set(get().stopping);
+    if (on) stopping.add(convId);
+    else stopping.delete(convId);
+    set({ stopping });
+  };
+
+  const forgetStop = (convId: string) => {
+    stops.delete(convId);
+    setStopping(convId, false);
+  };
+
+  /** What ends the run or the question of this conversation. None while the server has not said which run it is. */
+  const stopRequest = (convId: string) => {
+    const threadId = find(convId)?.threadId;
+    const turn = atWork.get(convId);
+    const runId = turn ? turn.runId : openIn(convId)?.question?.runId;
+    if (runId) return () => terminateRun(runId);
+    const isOfThread = turn ? !!turn.agentId : !get().runningConversationIds.has(convId);
+    return threadId && isOfThread ? () => terminateThread(threadId) : null;
+  };
+
+  /** Sends the stop that the person asked for, as soon as there is a run to stop. */
+  const sendStop = async (convId: string) => {
+    const mine = stops.get(convId);
+    const request = mine && !mine.sent ? stopRequest(convId) : null;
+    if (!mine || !request) return;
+    mine.sent = true;
+    try {
+      const { outcome, message } = await request();
+      if (stops.get(convId) !== mine) return;
+      const requested = REQUESTED.includes(outcome);
+      const asks = !get().runningConversationIds.has(convId) && !!openIn(convId);
+      // The last event of a working run says how it ended: that can still be a question.
+      if (!asks && requested) return;
+      forgetStop(convId);
+      if (asks && outcome === 'ended') leave(convId, 'This was stopped.');
+      else if (asks && (outcome === 'over' || outcome === 'unknown')) leave(convId, message);
+      else say(convId, message || 'Nothing was stopped.', !requested);
+    } catch (err) {
+      if (stops.get(convId) !== mine) return;
+      forgetStop(convId);
+      say(convId, (err as Error).message, true);
+    }
+  };
+
+  const stop = (convId: string) => {
+    stops.set(convId, { sent: false });
+    setStopping(convId, true);
+    return sendStop(convId);
+  };
+
+  return { find, patch, add, save, turnOf, ask, close, leave, watch, stop, sendStop, setStopping, forgetStop };
 }
 
 /** Shows the run of a turn as the one that is at work. */
@@ -214,12 +350,17 @@ export function beginRun(get: Get, set: Set, convId: string, startedAt = Date.no
 
 /** What the store does with the events of a run, wherever the run was started. */
 export function turnHandlers(get: Get, set: Set, turn: Turn) {
-  const { find, patch, add, save, turnOf, ask, close } = conversationsOf(get, set);
+  const { find, patch, add, save, turnOf, ask, close, sendStop, setStopping, forgetStop } = conversationsOf(get, set);
   const { convId } = turn;
   const who = turn.agentId ? 'agent' : 'workflow';
   let over = false;
+  atWork.set(convId, turn);
 
   const end = () => {
+    if (atWork.get(convId) === turn) atWork.delete(convId);
+    // A stop that was not answered yet can still end the question.
+    if (openQuestionIn(find(convId)?.messages ?? [])) setStopping(convId, false);
+    else forgetStop(convId);
     const ids = new Set(get().runningConversationIds);
     ids.delete(convId);
     set({ ...(get().runningConversationId === convId ? IDLE : {}), runningConversationIds: ids });
@@ -365,9 +506,11 @@ export function turnHandlers(get: Get, set: Set, turn: Turn) {
 
     if (event.type === 'thread_id' && event.thread_id) {
       const { thread_id } = event;
-      if (find(convId)?.threadId === thread_id) return;
-      patch(convId, () => ({ threadId: thread_id }));
-      updateConversation(convId, { thread_id }).catch(() => {});
+      if (find(convId)?.threadId !== thread_id) {
+        patch(convId, () => ({ threadId: thread_id }));
+        updateConversation(convId, { thread_id }).catch(() => {});
+      }
+      void sendStop(convId);
     } else if (event.type === 'interrupt' || event.type === 'guard_pending') {
       ask(turn, event);
     } else if (event.type === 'done') {

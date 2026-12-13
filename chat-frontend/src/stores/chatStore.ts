@@ -3,10 +3,10 @@ import type { ChatMessage, Conversation, PendingRouteMatch } from '../types/chat
 import type { ApprovalDecision } from '../types/approval';
 import type { Attachment, RoutingStep, DocumentProgress, SSEEvent } from '../types/execution';
 import type { AgentEvaluation, TrajectoryStep } from '../types/evaluation';
-import { uploadAttachment, terminateThread, matchWorkflowRoute, generateChatTitle } from '../api/chat';
+import { uploadAttachment, matchWorkflowRoute, generateChatTitle } from '../api/chat';
 import { fetchWorkflowAvgDuration } from '../api/observability';
 import { resumeAgentChat, streamAgentChat } from '../api/agents';
-import { startRun, resumeRun, subscribeRunEvents, terminateRun, getRunStatus, type StartRunResponse } from '../api/runs';
+import { startRun, resumeRun, subscribeRunEvents, getRunStatus, type StartRunResponse } from '../api/runs';
 import {
   createConversation as apiCreateConversation,
   listConversations as apiListConversations,
@@ -20,8 +20,9 @@ import { fileToDisplayAttachment } from '../utils/attachmentDisplay';
 import { buildNoMatchMessage } from '../utils/noMatchMessage';
 import { clearActiveRun, getPersistedActiveRun, persistActiveRun, type PersistedRun } from './activeRun';
 import {
-  beginRun, conversationsOf, generateMsgId, IDLE, openQuestionIn, restoredQuestion, turnHandlers, type Turn,
+  beginRun, conversationsOf, generateMsgId, IDLE, openQuestionIn, restoredQuestion, stopWatching, turnHandlers, type Turn,
 } from './runTurn';
+import { LEFT_QUESTION } from '../utils/runQuestions';
 
 const PENDING_ROUTE_MATCH_STORAGE_KEY = 'chat-pending-route-match';
 
@@ -84,6 +85,8 @@ export interface ChatStore {
   notice: { conversationId: string; text: string; failed: boolean } | null;
   /** What was sent and not taken by the server: it goes back into the message box. */
   returned: { conversationId: string; text: string; attachments: Attachment[] } | null;
+  /** The conversations whose run was asked to stop and has not said how it ended. */
+  stopping: Set<string>;
   pendingRouteMatch: PendingRouteMatch | null;
   activeTrajectory: TrajectoryStep[];
   runStartedAt: number | null;
@@ -149,7 +152,11 @@ export interface ChatStore {
   /** Gets an action whose arguments are not here, for example after a reload. Decides nothing. */
   reloadInterrupt: () => Promise<void>;
   takeReturned: () => void;
-  subscribeToApprovalRun: (runId: string, threadId: string, workflowId: string) => void;
+  /** Goes on without the answer of a reviewer. The question stays open for them. */
+  leaveInterrupt: () => void;
+  /** Shows what comes after an answer on the approvals page. Returns the conversation, or null when it is not here. */
+  subscribeToApprovalRun: (runId: string, threadId: string, workflowId: string) => string | null;
+  /** Stops the run of the conversation on the screen, or the question that it waits with. */
   stopExecution: () => Promise<void>;
   getActiveConversation: () => Conversation | undefined;
   getActiveMessages: () => ChatMessage[];
@@ -200,7 +207,7 @@ function asError(err: unknown): Error {
 }
 
 export const useChatStore = create<ChatStore>((set, get) => {
-  const { find, patch, add, save, turnOf } = conversationsOf(get, set);
+  const { find, patch, add, save, leave, watch, stop, sendStop, forgetStop } = conversationsOf(get, set);
 
   /** Names a new conversation after its first message. */
   const nameConversation = (convId: string, message: string, workflowId: string | undefined, fallback: string) => {
@@ -254,6 +261,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
       attachments: turn.attachments,
     });
     apiUpdateConversation(convId, { thread_id: run.thread_id })?.catch(() => {});
+    void sendStop(convId);
     set({ controller: subscribeRunEvents(run.run_id, handlers.onEvent, handlers.onError, handlers.onDone) });
   };
 
@@ -262,6 +270,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
     const { activeRoutingSteps, runningConversationId, runningConversationIds } = get();
     const ids = new Set(runningConversationIds);
     ids.delete(convId);
+    forgetStop(convId);
     if (runningConversationId === convId) set(keepSteps ? { ...IDLE, activeRoutingSteps } : IDLE);
     set({ runningConversationIds: ids });
   };
@@ -301,6 +310,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
         typed: decision ? undefined : text,
       },
     };
+    forgetStop(convId);
     const interruptId = asksOnly ? NO_SUCH_QUESTION : question.question?.id;
     beginRun(get, set, convId);
     const handlers = turnHandlers(get, set, turn);
@@ -355,6 +365,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
   hasMore: {},
   notice: null,
   returned: null,
+  stopping: new Set(),
   pendingRouteMatch: null,
   activeTrajectory: [],
   runStartedAt: null,
@@ -433,7 +444,10 @@ export const useChatStore = create<ChatStore>((set, get) => {
               const loaded = (find(savedRun.conversationId)?.messages.length ?? 0) > 0;
               const turn = turnBefore(savedRun);
               turnHandlers(get, set, turn).onEvent(status.last_event as unknown as SSEEvent);
-              if (!loaded) patch(savedRun.conversationId, () => ({ messages: [] }));
+              if (!loaded) {
+                stopWatching(savedRun.conversationId);
+                patch(savedRun.conversationId, () => ({ messages: [] }));
+              }
               await turn.saving;
             }
             clearActiveRun(savedRun.runId);
@@ -528,9 +542,12 @@ export const useChatStore = create<ChatStore>((set, get) => {
         set({ loadingHistory: false });
       }
     }
+    const question = openQuestionIn(find(id)?.messages ?? [])?.question;
+    if (question?.forReviewer && question.runId) watch(id, question.runId);
   },
 
   deleteConversation: async (id) => {
+    stopWatching(id);
     const wasActive = get().activeConversationId === id;
     const conversations = get().conversations.filter((c) => c.id !== id);
     const activeId = wasActive ? null : get().activeConversationId;
@@ -656,6 +673,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
       messageRecordId = record.id;
     } catch { /* non-blocking */ }
 
+    forgetStop(convId);
     beginRun(get, set, convId);
 
     const request = displayContent || text.trim();
@@ -953,6 +971,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
   clearAll: () => {
     const { controller } = get();
     controller?.abort();
+    stopWatching();
     set({
       conversations: [],
       activeConversationId: null,
@@ -979,6 +998,8 @@ export const useChatStore = create<ChatStore>((set, get) => {
       loadingHistory: false,
       hasMore: {},
       notice: null,
+      returned: null,
+      stopping: new Set(),
       pendingRouteMatch: null,
       evaluations: {},
       runningConversationIds: new Set(),
@@ -1036,36 +1057,23 @@ export const useChatStore = create<ChatStore>((set, get) => {
 
   takeReturned: () => set({ returned: null }),
 
+  leaveInterrupt: () => {
+    const { activeConversationId } = get();
+    if (!activeConversationId) return;
+    forgetStop(activeConversationId);
+    leave(activeConversationId, LEFT_QUESTION);
+  },
+
   subscribeToApprovalRun: (runId, threadId, workflowId) => {
-    const conv = get().conversations.find((c) => c.threadId === threadId);
-    if (!conv) return;
-
-    const { id: convId } = conv;
-    navigateToConversation(convId);
-    set({ activeConversationId: convId });
-
-    const question = openQuestionIn(conv.messages);
-    const turn: Turn = {
-      ...(question ? turnOf(convId, question) : { convId, query: '(approval resolved)', workflowId }), runId,
-    };
-    beginRun(get, set, convId);
-    patch(convId, () => ({ activeRunId: runId }));
-    persistActiveRun({
-      conversationId: convId, runId, startedAt: Date.now(), workflowId, message: turn.query, messageRecordId: turn.recordId,
-    });
-    const { onEvent, onError, onDone } = turnHandlers(get, set, turn);
-    set({ controller: subscribeRunEvents(runId, onEvent, onError, onDone) });
+    const convId = get().conversations.find((c) => c.threadId === threadId)?.id;
+    if (!convId) return null;
+    void get().switchConversation(convId).then(() => watch(convId, runId, { query: '(approval resolved)', workflowId }));
+    return convId;
   },
 
   stopExecution: async () => {
-    get().controller?.abort();
-    const conv = get().getActiveConversation();
-    try {
-      if (conv?.activeRunId) await terminateRun(conv.activeRunId);
-      else if (conv?.threadId) await terminateThread(conv.threadId);
-    } catch { /* best-effort */ }
-    if (conv) endRun(conv.id);
-    else set(IDLE);
+    const { activeConversationId } = get();
+    if (activeConversationId) await stop(activeConversationId);
   },
   };
 });

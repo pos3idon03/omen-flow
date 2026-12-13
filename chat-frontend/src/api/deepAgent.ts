@@ -1,5 +1,6 @@
 import apiClient, { getAuthHeaders, refusal } from './client';
 import { streamPost } from './sse';
+import type { StopOutcome } from '../types/execution';
 
 // ── Types ────────────────────────────────────────────────────────
 
@@ -25,7 +26,7 @@ export interface DeepAgentRunStatusResponse {
   run_id: string;
   status: string;
   last_event_id?: string;
-  last_event?: Record<string, unknown>;
+  last_event?: DeepAgentSSEEvent;
 }
 
 export interface DeepAgentSSEEvent {
@@ -61,6 +62,8 @@ export interface DeepAgentSSEEvent {
   step_count?: number;
   completed_count?: number;
   timed_out?: boolean;
+  /** Of a `step_clarification`: a reviewer answers the agent of this step, and the same run goes on. */
+  waits_for_reviewer?: { agent_id: string; thread_id: string };
 }
 
 export interface DeepAgentConversation {
@@ -219,7 +222,7 @@ export async function getDeepAgentRunStatus(
 
 export async function terminateDeepAgentRun(
   runId: string,
-): Promise<{ terminated: boolean; run_id: string; message: string }> {
+): Promise<{ terminated: boolean; run_id: string; message: string; outcome: StopOutcome }> {
   const { data } = await apiClient.post(`/deep-agent/runs/${runId}/terminate`);
   return data;
 }
@@ -233,11 +236,19 @@ export function subscribeDeepAgentRunEvents(
   onError: (err: Error) => void,
   onDone: () => void,
   lastEventId?: string,
+  /** Whether the run only waits: that can take days, and the server closes a quiet stream before. */
+  isWaiting: () => boolean = () => false,
 ): AbortController {
   const controller = new AbortController();
   const baseURL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
   let cursor = lastEventId || '';
   let reconnectAttempts = 0;
+
+  function connectIn(ms: number) {
+    setTimeout(() => {
+      if (!controller.signal.aborted) connect();
+    }, ms);
+  }
 
   function connect() {
     const headers: Record<string, string> = getAuthHeaders();
@@ -279,18 +290,23 @@ export function subscribeDeepAgentRunEvents(
             }
           }
         }
-        onDone();
+        if (isWaiting()) connectIn(SSE_RECONNECT_BASE_DELAY_MS);
+        else onDone();
       })
       .catch((err) => {
         if (err.name === 'AbortError') return;
+        if (err.status >= 400 && err.status < 500) {
+          onError(err);
+          return;
+        }
+        if (isWaiting()) {
+          connectIn(SSE_RECONNECT_BASE_DELAY_MS);
+          return;
+        }
 
         reconnectAttempts++;
         if (reconnectAttempts <= SSE_MAX_RECONNECT_ATTEMPTS && cursor) {
-          const delay =
-            SSE_RECONNECT_BASE_DELAY_MS * Math.pow(2, reconnectAttempts - 1);
-          setTimeout(() => {
-            if (!controller.signal.aborted) connect();
-          }, delay);
+          connectIn(SSE_RECONNECT_BASE_DELAY_MS * Math.pow(2, reconnectAttempts - 1));
         } else {
           onError(
             new Error(

@@ -2,18 +2,8 @@ export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'superseded';
 export type ApprovalDecision = 'approved' | 'rejected';
 
 export interface ApprovalContentPreview {
-  type: 'linkedin_post' | 'email' | 'telegram_message' | 'review' | 'generic';
-  text?: string;
-  image_url?: string;
-  video_url?: string;
-  alt_text?: string;
-  article_url?: string;
-  article_title?: string;
-  visibility?: string;
-  to?: string;
-  subject?: string;
-  body?: string;
-  chat_id?: string;
+  type: 'review' | 'generic';
+  /** What the tool will really get, for a tool that waits for an answer. */
   args?: Record<string, string>;
   /** The arguments are not complete. */
   too_long?: boolean;

@@ -13,6 +13,7 @@ vi.mock('../../../stores/chatStore', () => ({
       uploading: false,
       sendMessage: mockSendMessage,
       stopExecution: vi.fn(),
+      stopping: new Set(),
     }),
 }));
 
@@ -141,7 +142,7 @@ describe('ChatInput deferred upload', () => {
     });
 
     await waitFor(() => {
-      const alertIcons = document.querySelectorAll('.lucide-alert-circle');
+      const alertIcons = document.querySelectorAll('.lucide-circle-alert');
       expect(alertIcons.length).toBeGreaterThan(0);
     });
   });

@@ -62,7 +62,7 @@ export default function MessageBubble({ message }: MessageBubbleProps) {
         )}
 
         {useMarkdown ? (
-          <MarkdownContent text={message.content} />
+          <MarkdownContent text={message.content} untrusted={isInterrupt} />
         ) : isUser && !message.content.trim() ? null : (
           <p className="text-sm whitespace-pre-wrap break-words">{message.content}</p>
         )}
@@ -72,8 +72,12 @@ export default function MessageBubble({ message }: MessageBubbleProps) {
             <p className="mb-1 text-[10px] font-medium uppercase tracking-wider text-amber-700/60">
               Content for review
             </p>
-            <MarkdownContent text={message.interruptContent} className="text-spotify-white" />
+            <MarkdownContent untrusted text={message.interruptContent} className="text-spotify-white" />
           </div>
+        )}
+
+        {message.closedReason && (
+          <p className="mt-2 text-xs font-medium break-words">{message.closedReason}</p>
         )}
 
         {message.workflowName && !isUser && (

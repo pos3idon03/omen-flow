@@ -93,6 +93,30 @@ describe('a question in the chat', () => {
     expect(resumeRun).toHaveBeenCalledWith('wf', 'thread-1', 'approved', undefined, 'i1');
   });
 
+  it('has the focus while it is open, and the box has it afterwards', async () => {
+    const user = await asked(GUARD);
+    expect(screen.getByRole('group', { name: 'Tool Approval Required' })).toHaveFocus();
+    expect(screen.queryByText('Writer wants to send memo')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Approve' }));
+    await send({ type: 'done', response: 'Sent.' });
+    await act(async () => last().end());
+    expect(box()).toHaveFocus();
+  });
+
+  it('cannot be approved when not all of the action is shown', async () => {
+    const user = await asked({ type: 'interrupt', workflow_id: 'wf', ...guardEvent({ to: 'board' }, { too_long: true }) });
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled();
+    await user.type(screen.getByLabelText('Comment (optional)'), 'shorter');
+    await user.click(screen.getByRole('button', { name: 'Reject' }));
+    expect(resumeRun).toHaveBeenCalledWith('wf', 'thread-1', 'rejected: shorter', undefined, 'i1');
+  });
+
+  it('shows the text for review without remote images', async () => {
+    await asked({ ...INPUT, interrupt_content: '![x](https://host.example/p.png?d=secret)' });
+    expect(document.querySelector('img')).toBeNull();
+    expect(screen.getByText('https://host.example/p.png?d=secret')).toBeInTheDocument();
+  });
+
   it('of an agent is answered by the agent', async () => {
     const user = await asked(GUARD, AGENT_CONVERSATION);
     await user.click(screen.getByRole('button', { name: 'Reject' }));

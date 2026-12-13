@@ -16,6 +16,7 @@ import {
   saveDeepAgentMessage,
   getDeepAgentConversation,
 } from '../api/deepAgent';
+import { useApprovalStore } from './approvalStore';
 
 export type PlanStatus =
   | 'idle'
@@ -45,6 +46,14 @@ interface PausedExecutionState {
   accumulatedContext: string;
 }
 
+/** A step whose agent waits for a reviewer. The plan goes on by itself after the answer. */
+export interface WaitingStep {
+  step?: number;
+  agentName?: string;
+  /** The thread of the step's agent, which its approval names too. */
+  threadId: string;
+}
+
 interface DeepAgentState {
   messages: DeepAgentChatMessage[];
   currentPlan: DeepAgentPlan | null;
@@ -59,11 +68,14 @@ interface DeepAgentState {
   pausedExecution: PausedExecutionState | null;
   runId: string | null;
   origin: string | null;
+  waiting: WaitingStep | null;
 
   sendMessage: (text: string, agentIds?: string[], origin?: string) => Promise<void>;
   approvePlan: () => void;
   rejectPlan: (feedback: string) => void;
   answerStepClarification: (answer: string) => void;
+  /** Nothing waits any more, and the stream did not say so. */
+  leaveWaiting: () => void;
   reset: () => void;
   loadConversation: (id: string) => Promise<void>;
   reconnectRun: (runId: string) => Promise<void>;
@@ -86,6 +98,13 @@ function toStr(value: unknown): string {
   }
 }
 
+/** The step that waits after this event, if one does. Who answers is in the list of approvals. */
+function waitingStep(event?: DeepAgentSSEEvent): WaitingStep | null {
+  if (!event?.waits_for_reviewer) return null;
+  void useApprovalStore.getState().fetchApprovals();
+  return { step: event.step, agentName: event.agent_name, threadId: event.waits_for_reviewer.thread_id };
+}
+
 export const useDeepAgentStore = create<DeepAgentState>((set, get) => ({
   messages: [],
   currentPlan: null,
@@ -100,6 +119,7 @@ export const useDeepAgentStore = create<DeepAgentState>((set, get) => ({
   pausedExecution: null,
   runId: null,
   origin: null,
+  waiting: null,
 
   sendMessage: async (text: string, agentIds?: string[], origin?: string) => {
     const trimmed = text.trim();
@@ -194,27 +214,7 @@ export const useDeepAgentStore = create<DeepAgentState>((set, get) => ({
         originalIntent,
         get().origin || undefined,
       );
-      set({ runId: run_id });
-
-      if (conversationId) {
-        saveDeepAgentMessage(
-          conversationId, 'system', run_id, 'message',
-          { type: 'run_id', run_id },
-        ).catch(() => {});
-      }
-
-      const controller = subscribeDeepAgentRunEvents(
-        run_id,
-        (event: DeepAgentSSEEvent) => _handleExecuteEvent(event),
-        (err: Error) => {
-          set({ error: err.message, planStatus: 'error', running: false });
-        },
-        () => {
-          _finishExecutionIfStale();
-        },
-      );
-
-      set({ controller });
+      _follow(run_id, conversationId);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to start run';
       set({ error: message, planStatus: 'error', running: false });
@@ -304,26 +304,18 @@ export const useDeepAgentStore = create<DeepAgentState>((set, get) => ({
         pausedExecution.accumulatedContext,
         get().origin || undefined,
       );
-      set({ runId: run_id });
-
-      const controller = subscribeDeepAgentRunEvents(
-        run_id,
-        (event: DeepAgentSSEEvent) => _handleExecuteEvent(event),
-        (err: Error) => {
-          set({ error: err.message, planStatus: 'error', running: false });
-        },
-        () => {
-          _finishExecutionIfStale();
-        },
-      );
-
-      set({ controller });
+      _follow(run_id, conversationId);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to resume run';
       set({ error: message, planStatus: 'error', running: false });
     }
 
     saveDeepAgentMessage(conversationId, 'user', answer).catch(() => {});
+  },
+
+  leaveWaiting: () => {
+    get().controller?.abort();
+    set({ waiting: null, planStatus: 'done', running: false, runId: null, activeStep: null });
   },
 
   reset: () => {
@@ -346,6 +338,7 @@ export const useDeepAgentStore = create<DeepAgentState>((set, get) => ({
       pausedExecution: null,
       runId: null,
       origin: null,
+      waiting: null,
     });
   },
 
@@ -366,6 +359,7 @@ export const useDeepAgentStore = create<DeepAgentState>((set, get) => ({
       controller: null,
       pausedExecution: null,
       runId: null,
+      waiting: null,
     });
 
     try {
@@ -477,21 +471,10 @@ export const useDeepAgentStore = create<DeepAgentState>((set, get) => ({
         running: true,
         runId,
         streamingContent: '',
+        waiting: waitingStep(status.last_event),
       });
 
-      const controller = subscribeDeepAgentRunEvents(
-        runId,
-        (event: DeepAgentSSEEvent) => _handleExecuteEvent(event),
-        (err: Error) => {
-          set({ error: err.message, planStatus: 'error', running: false });
-        },
-        () => {
-          _finishExecutionIfStale();
-        },
-        status.last_event_id,
-      );
-
-      set({ controller });
+      _subscribe(runId, status.last_event_id);
     } catch {
       set((s) => ({
         planStatus: s.planStatus === 'executing' ? 'done' : s.planStatus,
@@ -501,6 +484,26 @@ export const useDeepAgentStore = create<DeepAgentState>((set, get) => ({
     }
   },
 }));
+
+function _subscribe(runId: string, lastEventId?: string): void {
+  const { setState, getState } = useDeepAgentStore;
+  const controller = subscribeDeepAgentRunEvents(
+    runId,
+    _handleExecuteEvent,
+    (err: Error) => setState({ error: err.message, planStatus: 'error', running: false, waiting: null }),
+    _finishExecutionIfStale,
+    lastEventId,
+    () => !!getState().waiting,
+  );
+  setState({ controller });
+}
+
+/** Shows a run that the server has taken, also after a reload. */
+function _follow(runId: string, conversationId: string): void {
+  useDeepAgentStore.setState({ runId });
+  saveDeepAgentMessage(conversationId, 'system', runId, 'message', { type: 'run_id', run_id: runId })?.catch(() => {});
+  _subscribe(runId);
+}
 
 // ── SSE stream-close safety net ──────────────────────────────────
 
@@ -590,6 +593,10 @@ function _handlePlanEvent(event: DeepAgentSSEEvent): void {
 }
 
 function _handleExecuteEvent(event: DeepAgentSSEEvent): void {
+  const waiting = waitingStep(event);
+  useDeepAgentStore.setState({ waiting, ...(waiting ? { activeStep: null, streamingContent: '' } : {}) });
+  if (waiting) return;
+
   switch (event.type) {
     case 'step_start':
       useDeepAgentStore.setState({

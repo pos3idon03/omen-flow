@@ -13,7 +13,7 @@ let mockRunning = false;
 let mockPendingRouteMatch: Record<string, unknown> | null = null;
 
 vi.mock('../MessageList', () => ({
-  default: () => <div data-testid="message-list">MessageList</div>,
+  default: ({ children }: { children?: React.ReactNode }) => <div data-testid="message-list">{children}</div>,
 }));
 
 vi.mock('../InterruptPrompt', () => ({
@@ -32,12 +32,14 @@ vi.mock('../../../stores/chatStore', () => ({
       activeConversationId: mockActiveConversationId,
       selectedJobPositionId: mockSelectedJobPositionId,
       running: mockRunning,
+      runningConversationId: mockRunning ? mockActiveConversationId : null,
       loadingHistory: mockLoadingHistory,
       pendingRouteMatch: mockPendingRouteMatch,
       getActiveMessages: () => mockMessages,
       uploading: false,
       sendMessage: vi.fn(),
       stopExecution: vi.fn(),
+      stopping: new Set(),
     }),
 }));
 

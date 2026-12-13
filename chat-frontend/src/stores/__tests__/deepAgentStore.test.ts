@@ -479,6 +479,7 @@ describe('deepAgentStore', () => {
         expect.any(Function),
         expect.any(Function),
         'evt-5',
+        expect.any(Function),
       );
     });
 

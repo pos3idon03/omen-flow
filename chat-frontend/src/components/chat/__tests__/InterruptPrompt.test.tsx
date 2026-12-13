@@ -34,7 +34,7 @@ describe('InterruptPrompt', () => {
     await user.click(screen.getByRole('button', { name: 'Reject' }));
     expect(decideInterrupt.mock.lastCall![0]).toBe('rejected');
     expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
-    expect(screen.getByText(/also type what should change/)).toBeInTheDocument();
+    expect(screen.getByText(/or type what should change/)).toBeInTheDocument();
   });
 
   it('leaves a question for a text to the message box', () => {

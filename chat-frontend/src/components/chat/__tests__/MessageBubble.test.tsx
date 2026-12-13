@@ -164,7 +164,7 @@ describe('MessageBubble', () => {
     expect(screen.queryByText('quarterly_financial_report_2026.pdf')).not.toBeInTheDocument();
   });
 
-  it('does not render attachments for assistant messages', () => {
+  it('renders the files of an assistant message', () => {
     const msg: ChatMessage = {
       id: 'a3',
       role: 'assistant',
@@ -176,6 +176,6 @@ describe('MessageBubble', () => {
     };
 
     render(<MessageBubble message={msg} />);
-    expect(screen.queryByText('file.pdf')).not.toBeInTheDocument();
+    expect(screen.getByText('file.pdf')).toBeInTheDocument();
   });
 });

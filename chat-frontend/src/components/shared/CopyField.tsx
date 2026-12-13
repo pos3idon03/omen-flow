@@ -37,7 +37,7 @@ export default function CopyField({ label, value, hint }: CopyFieldProps) {
           onFocus={(e) => e.target.select()}
           className="spotify-input flex-1 min-w-0 font-mono text-xs"
         />
-        <Button type="button" size="sm" variant="secondary" className="min-h-[44px] md:min-h-0" onClick={copy} aria-label={`Copy ${label}`}>
+        <Button type="button" size="sm" variant="secondary" onClick={copy} aria-label={`Copy ${label}`}>
           {status === 'Copied' ? <Check size={12} /> : <Copy size={12} />} Copy
         </Button>
       </div>

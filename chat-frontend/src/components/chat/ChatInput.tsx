@@ -1,6 +1,7 @@
 import { useState, useRef, useCallback, KeyboardEvent, useEffect } from 'react';
 import { Send, Square, Loader2, Paperclip, X, Check, AlertCircle } from 'lucide-react';
 import { useChatStore } from '../../stores/chatStore';
+import { isRunningHere } from '../../stores/runTurn';
 import AttachmentBar, { classifyFile, TYPE_ICONS } from '../shared/AttachmentBar';
 import VoiceRecorder from '../shared/VoiceRecorder';
 import { uploadAttachment } from '../../api/chat';
@@ -28,13 +29,14 @@ export default function ChatInput({ disabled = false, question }: ChatInputProps
   const [pendingFiles, setPendingFiles] = useState<PendingFile[]>([]);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
-  const running = useChatStore((s) => s.running);
+  const running = useChatStore(isRunningHere);
+  const stopping = useChatStore((s) => !!s.activeConversationId && s.stopping.has(s.activeConversationId));
   const sendMessage = useChatStore((s) => s.sendMessage);
   const stopExecution = useChatStore((s) => s.stopExecution);
   const activeId = useChatStore((s) => s.activeConversationId);
   const returned = useChatStore((s) => s.returned);
   const takeReturned = useChatStore((s) => s.takeReturned);
-  const onlyButtons = !!question && (isAboutTool(question.question?.metadata) || !!question.question?.forReviewer);
+  const onlyButtons = !!question && isAboutTool(question.question?.metadata);
 
   const hasAttachments = pendingFiles.length > 0;
   const allUploaded = pendingFiles.every((p) => p.status === 'uploaded');
@@ -205,18 +207,23 @@ export default function ChatInput({ disabled = false, question }: ChatInputProps
 
             {running ? (
               <button
+                type="button"
                 onClick={stopExecution}
-                className="shrink-0 w-9 h-9 flex items-center justify-center rounded-full
-                  bg-spotify-red text-white hover:brightness-110
-                  active:scale-95 transition-all duration-150"
+                disabled={stopping}
+                className="shrink-0 min-w-[44px] h-11 md:min-w-[36px] md:h-9 px-3 flex items-center justify-center gap-1.5
+                  rounded-full bg-spotify-red text-white text-sm font-medium hover:brightness-110
+                  active:scale-95 disabled:opacity-60 disabled:pointer-events-none transition-all duration-150
+                  focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green focus-visible:ring-offset-2"
               >
-                <Square size={16} />
+                <Square size={14} aria-hidden /> {stopping ? 'Stopping...' : 'Stop'}
               </button>
             ) : (hasContent && (
               <button
+                type="button"
+                aria-label="Send"
                 onClick={handleSend}
                 disabled={!canSend}
-                className="shrink-0 w-9 h-9 flex items-center justify-center rounded-full
+                className="shrink-0 w-11 h-11 md:w-9 md:h-9 flex items-center justify-center rounded-full
                   bg-spotify-green text-white
                   hover:bg-spotify-green-light active:scale-95
                   disabled:opacity-50 disabled:pointer-events-none

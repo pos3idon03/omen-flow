@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useId, useRef } from 'react';
 import { X } from 'lucide-react';
 
 interface ModalProps {
@@ -11,6 +11,16 @@ interface ModalProps {
 
 export default function Modal({ open, onClose, title, children, wide }: ModalProps) {
   const overlayRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+
+  // The keyboard starts in the dialog, and goes back to where it was.
+  useEffect(() => {
+    if (!open) return;
+    const before = document.activeElement as HTMLElement | null;
+    if (!panelRef.current?.contains(before)) panelRef.current?.focus();
+    return () => before?.focus?.();
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -32,15 +42,22 @@ export default function Modal({ open, onClose, title, children, wide }: ModalPro
       }}
     >
       <div
-        className={`bg-spotify-darkgray shadow-2xl border border-spotify-gray flex flex-col
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        className={`bg-spotify-darkgray shadow-2xl border border-spotify-gray flex flex-col focus:outline-none
           w-full rounded-t-xl md:rounded-xl max-h-[85vh] md:max-h-[90vh]
           md:mx-4 ${wide ? 'md:max-w-[800px]' : 'md:max-w-[520px]'}`}
       >
         <div className="flex items-center justify-between px-4 md:px-6 py-3 md:py-4 border-b border-spotify-gray">
-          <h2 className="text-base md:text-lg font-bold text-spotify-white pr-2 break-words">{title}</h2>
+          <h2 id={titleId} className="text-base md:text-lg font-bold text-spotify-white pr-2 break-words">{title}</h2>
           <button
+            type="button"
+            aria-label="Close"
             onClick={onClose}
-            className="text-spotify-silver hover:text-spotify-white transition-colors shrink-0"
+            className="min-w-[44px] min-h-[44px] -my-2 -mr-3 flex items-center justify-center rounded-full focus-visible:ring-2 focus-visible:ring-spotify-green text-spotify-silver hover:text-spotify-white transition-colors shrink-0"
           >
             <X size={20} />
           </button>

@@ -13,6 +13,7 @@ vi.mock('../../../stores/chatStore', () => ({
       uploading: false,
       sendMessage: mockSendMessage,
       stopExecution: vi.fn(),
+      stopping: new Set(),
     }),
 }));
 

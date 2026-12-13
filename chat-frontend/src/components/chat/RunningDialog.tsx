@@ -1,5 +1,6 @@
 import { Bot, Loader2, Brain } from 'lucide-react';
 import { useChatStore } from '../../stores/chatStore';
+import { isRunningHere } from '../../stores/runTurn';
 import AgentStepList from './AgentStepList';
 import RunTimer from './RunTimer';
 import RoutingStepList from './RoutingStepList';
@@ -15,9 +16,7 @@ function formatExpectedDuration(ms: number): string {
 }
 
 export default function RunningDialog() {
-  const running = useChatStore((s) => s.running);
-  const activeConversationId = useChatStore((s) => s.activeConversationId);
-  const runningConversationId = useChatStore((s) => s.runningConversationId);
+  const running = useChatStore(isRunningHere);
   const activeNodeName = useChatStore((s) => s.activeNodeName);
   const activeTrajectory = useChatStore((s) => s.activeTrajectory);
   const runStartedAt = useChatStore((s) => s.runStartedAt);
@@ -25,7 +24,7 @@ export default function RunningDialog() {
   const activeDocumentProgress = useChatStore((s) => s.activeDocumentProgress);
   const expectedDuration = useChatStore((s) => s.expectedDuration);
 
-  if (!running || activeConversationId !== runningConversationId) return null;
+  if (!running) return null;
 
   const statusLabel = activeNodeName
     ? `${activeNodeName} reasoning`
