@@ -6,6 +6,7 @@ import * as channelApi from '../api/channels';
 import { useChannelStore } from '../stores/channelStore';
 import { useLLMStore } from '../stores/llmStore';
 import { useUIStore } from '../stores/uiStore';
+import { traces } from './traces';
 import type { TriggerChannel } from '../types/channel';
 
 vi.mock('../api/channels');
@@ -144,9 +145,11 @@ describe('AddChannelModal', () => {
     ['Escape', (user: ReturnType<typeof userEvent.setup>) => user.keyboard('{Escape}')],
   ])('forgets the secrets on %s', async (_how, leave) => {
     const user = userEvent.setup();
+    const left = traces();
     show();
     await fillSlack(user);
     await leave(user);
+    expect(left()).not.toMatch(/xoxb-typed|typed-secret/);
     expect(onClose).toHaveBeenCalled();
     expect(screen.getByLabelText('Bot token')).toHaveValue('');
     expect(screen.getByLabelText('Signing secret')).toHaveValue('');

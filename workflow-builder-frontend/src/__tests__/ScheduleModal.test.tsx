@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import ScheduleModal from '../components/dashboard/ScheduleModal';
@@ -208,5 +208,22 @@ describe('ScheduleModal', () => {
 
     const saveButton = screen.getByText('Set Schedule');
     expect(saveButton).toBeDisabled();
+  });
+
+  describe.each([
+    ['America/Los_Angeles', '2026-03-09T05:00'], ['Europe/Athens', '2026-03-09T14:00'], ['Asia/Kolkata', '2026-03-09T17:30'],
+  ])('in %s', (zone, shown) => {
+    const home = process.env.TZ;
+    beforeEach(() => { process.env.TZ = zone; });
+    afterEach(() => { process.env.TZ = home; });
+
+    it('shows the start in the time of the person, and saves the same moment again', async () => {
+      render(<ScheduleModal {...defaultProps} currentSchedule={makeSchedule({ end_at: '2026-07-01T00:30:00Z' })} />);
+      expect(screen.getByLabelText(/start/i)).toHaveValue(shown);
+      await userEvent.click(screen.getByRole('button', { name: /save|update/i }));
+      expect(mockOnSave).toHaveBeenCalledWith(expect.objectContaining({
+        start_at: '2026-03-09T12:00:00.000Z', end_at: '2026-07-01T00:30:00.000Z',
+      }));
+    });
   });
 });
