@@ -28,7 +28,9 @@ gatewayClient.interceptors.response.use(
       error.response?.data?.message ||
       error.message ||
       'An unexpected error occurred';
-    return Promise.reject(new Error(typeof detail === 'string' ? detail : JSON.stringify(detail)));
+    return Promise.reject(Object.assign(new Error(typeof detail === 'string' ? detail : JSON.stringify(detail)), {
+      status: error.response?.status,
+    }));
   },
 );
 

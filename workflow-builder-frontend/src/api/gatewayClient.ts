@@ -28,7 +28,7 @@ gatewayClient.interceptors.response.use(
     const formatted = formatApiErrorMessage(error.response?.data);
     const message =
       formatted || error.message || 'An unexpected error occurred';
-    return Promise.reject(new Error(message));
+    return Promise.reject(Object.assign(new Error(message), { status: error.response?.status }));
   },
 );
 

@@ -71,6 +71,7 @@ describe('AuthStore', () => {
       accessToken: null,
       user: null,
       hydrated: false,
+      unreachable: false,
     });
   });
 
@@ -158,5 +159,39 @@ describe('AuthStore', () => {
 
     expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBe('old-token');
     expect(useAuthStore.getState().accessToken).toBe('old-token');
+  });
+
+  it.each([
+    ['the network', undefined], ['the server', 503], ['another refusal', 429],
+  ])('keeps the session and the saved runs when the first question fails: %s', async (_what, status) => {
+    localStorage.setItem(AUTH_TOKEN_KEY, 'tok');
+    localStorage.setItem('chat-active-run', '[{"runId":"r"}]');
+    vi.mocked(authApi.fetchMe).mockRejectedValue(Object.assign(new Error('x'), { status }));
+    await useAuthStore.getState().hydrateFromStorage();
+    expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBe('tok');
+    expect(localStorage.getItem('chat-active-run')).toBe('[{"runId":"r"}]');
+    expect(useAuthStore.getState()).toMatchObject({ accessToken: 'tok', hydrated: false, unreachable: true });
+
+    vi.mocked(authApi.fetchMe).mockResolvedValue({ user: mockUser as never });
+    await useAuthStore.getState().hydrateFromStorage();
+    expect(useAuthStore.getState()).toMatchObject({ user: mockUser, hydrated: true, unreachable: false });
+  });
+
+  it.each([401, 403])('signs out and forgets the saved runs on %s', async (status) => {
+    localStorage.setItem(AUTH_TOKEN_KEY, 'tok');
+    localStorage.setItem('chat-active-run', '[{"runId":"r"}]');
+    vi.mocked(authApi.fetchMe).mockRejectedValue(Object.assign(new Error('x'), { status }));
+    await useAuthStore.getState().hydrateFromStorage();
+    expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBeNull();
+    expect(localStorage.getItem('chat-active-run')).toBeNull();
+    expect(useAuthStore.getState()).toMatchObject({ accessToken: null, user: null, hydrated: true });
+  });
+
+  it('goes on with the person that is known when a later question fails', async () => {
+    localStorage.setItem(AUTH_TOKEN_KEY, 'tok');
+    useAuthStore.setState({ user: mockUser as never, accessToken: 'tok', hydrated: true });
+    vi.mocked(authApi.fetchMe).mockRejectedValue(new Error('Network Error'));
+    await useAuthStore.getState().hydrateFromStorage();
+    expect(useAuthStore.getState()).toMatchObject({ user: mockUser, hydrated: true, unreachable: false });
   });
 });

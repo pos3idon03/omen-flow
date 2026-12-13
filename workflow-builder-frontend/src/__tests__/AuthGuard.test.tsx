@@ -1,7 +1,11 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import AuthGuard from '../components/auth/AuthGuard';
+import { fetchMe } from '../api/auth';
+import gatewayClient from '../api/gatewayClient';
+import { AUTH_TOKEN_KEY } from '../constants/auth';
 import { useAuthStore } from '../stores/authStore';
 
 vi.mock('../api/auth', () => ({
@@ -21,6 +25,7 @@ function renderWithRouter(initialEntry = '/') {
   );
 }
 
+const { hydrateFromStorage } = useAuthStore.getState();
 const noopHydrate = async () => {};
 
 describe('AuthGuard', () => {
@@ -58,5 +63,34 @@ describe('AuthGuard', () => {
     });
     renderWithRouter();
     expect(screen.getByText('Protected Content')).toBeInTheDocument();
+  });
+
+  it('does not ask for a sign-in when the server cannot be reached, but tries again', async () => {
+    localStorage.setItem(AUTH_TOKEN_KEY, 'tok');
+    useAuthStore.setState({ hydrateFromStorage });
+    vi.mocked(fetchMe).mockRejectedValueOnce(new Error('Network Error'));
+    renderWithRouter();
+    expect(await screen.findByRole('alert')).toHaveTextContent('You are still signed in');
+    expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBe('tok');
+
+    vi.mocked(fetchMe).mockResolvedValueOnce({ user: { id: 'u', username: 'ana' } as never });
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Protected Content')).toBeInTheDocument();
+  });
+
+  it('asks for a sign-in when the server refuses', async () => {
+    localStorage.setItem(AUTH_TOKEN_KEY, 'tok');
+    useAuthStore.setState({ hydrateFromStorage });
+    vi.mocked(fetchMe).mockRejectedValueOnce(Object.assign(new Error('No.'), { status: 401 }));
+    renderWithRouter();
+    expect(await screen.findByText('SignIn Page')).toBeInTheDocument();
+    expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBeNull();
+  });
+
+  it('a refusal of the gateway has its status', async () => {
+    const refused = gatewayClient.get('/auth/me', {
+      adapter: (config) => Promise.reject(Object.assign(new Error('x'), { config, response: { status: 403, data: { detail: 'No.' } } })),
+    });
+    await expect(refused).rejects.toMatchObject({ message: 'No.', status: 403 });
   });
 });
