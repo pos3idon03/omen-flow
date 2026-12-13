@@ -543,6 +543,18 @@ async def test_a_run_from_its_start(story, name, way):
     agree(f"{name}, {way}", await story.outcome())
 
 
+@pytest.mark.parametrize("way", STARTS)
+@pytest.mark.parametrize("name", [name for name in FROM_THE_START if name.startswith("shutdown")])
+async def test_a_cancel_that_nobody_asked_for_leaves_one_end(story, name, way):
+    """No run stays "running" in Live Runs, and none is called stopped."""
+    await FROM_THE_START[name](story, way)
+    [_, end] = [r["event_type"] for r in story.db.rows("logger_activity") if r["event_type"] != "stream_chunk"]
+    if (await story.run.state()).interrupts:
+        assert end == "workflow_interrupted"
+    else:
+        assert end == ("workflow_completed" if "the end" in name else "workflow_error")
+
+
 # -- an answer -----------------------------------------------------------------------------------------------------------------------
 
 def channel_for(way: str) -> str:

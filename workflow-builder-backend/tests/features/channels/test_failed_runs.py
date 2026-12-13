@@ -282,7 +282,7 @@ async def test_graph_errors_are_logged_by_type(caplog, fake_redis):
         run.query = {}
         with pytest.raises(WorkflowExecutionError):
             async with thread_lock.hold("t-1"):
-                await workflow_executor._run_to_end(run, workflow_executor._DIRECT)
+                await workflow_executor._run_to_end(run, workflow_executor._DIRECT, "workflow_started")
 
     caplog.set_level(logging.DEBUG)
     await fail()

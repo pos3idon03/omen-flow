@@ -284,9 +284,9 @@ class _Run:
     steps: int = 0
     files: list[dict[str, Any]] = field(default_factory=list)
     trace_id: str | None = None
-    ending: bool = False  # it is known whether it asks: what goes wrong from here on is no error of the run
     interrupt: dict[str, Any] | None = None  # the question that it ended with
     question: dict[str, Any] | None = None  # the same as an event has it, with what its approval adds
+    end: asyncio.Task | None = None  # writes the record of its end
 
     @property
     def name(self) -> str:
@@ -314,7 +314,10 @@ class _Run:
         })
 
     async def record_end(self, event_type: str, **more: Any) -> None:
-        await self.record(event_type, finished_at=datetime.now(UTC), **more)
+        """How the run ended, or that it asks. Only the first call counts, and it is written also when cancelled."""
+        if self.end is None:
+            self.end = asyncio.create_task(self.record(event_type, finished_at=datetime.now(UTC), **more))
+            await asyncio.shield(self.end)
 
 
 async def _load(
@@ -340,8 +343,11 @@ async def _context_of(run: _Run) -> dict[str, Any]:
     }
 
 
-async def _take_message(run: _Run, app: pause_gate.AppAnswer) -> None:
-    """Begin with a message: the answer that the thread waits for, as far as ``app`` allows, or a new request."""
+async def _take_message(run: _Run, app: pause_gate.AppAnswer) -> str:
+    """Begin with a message: the answer that the thread waits for, as far as ``app`` allows, or a new request.
+
+    Returns the event type with which the run begins in the activity log.
+    """
     answer = await pause_gate.app_answer(
         run.compiled, run.config, _build_resume_value(run.message, run.attachments), app, run.requester_user_id,
     )
@@ -362,7 +368,7 @@ async def _take_message(run: _Run, app: pause_gate.AppAnswer) -> None:
             **await _context_of(run),
         )
         run.note = thread_lock.current(run.thread_id).note
-    await run.record("workflow_started" if answer is None else "workflow_resumed", source="chat")
+    return "workflow_started" if answer is None else "workflow_resumed"
 
 
 async def _take_answer(run: _Run, app: pause_gate.AppAnswer) -> None:
@@ -466,8 +472,7 @@ async def _execute_workflow(
 ) -> dict[str, Any]:
     attachments = await _ensure_attachments_processed(attachments, workflow_id)
     run = await _load(workflow_id, thread_id, message, attachments, requester_user_id, run_id=run_id)
-    await _take_message(run, app)
-    await _run_to_end(run, _DIRECT_MARKED)
+    await _run_to_end(run, _DIRECT_MARKED, await _take_message(run, app))
     return _result(run)
 
 
@@ -853,8 +858,7 @@ async def execute_from_trigger(
         **await _context_of(run),
     )
     async with _hold(thread_id):
-        await run.record("trigger_started")
-        await _run_to_end(run, _DIRECT)
+        await _run_to_end(run, _DIRECT, "trigger_started", source="trigger")
         logger.info(
             "Trigger execution complete: service=%s, workflow=%s, thread=%s, steps=%d",
             trigger_service, workflow_id, thread_id, run.steps,
@@ -898,8 +902,7 @@ async def _resume_workflow(
         answer_to(channel_question, human_input),
     )
     run.query, run.note = answer.query, answer.note
-    await run.record("workflow_resumed")
-    await _run_to_end(run, _DIRECT)
+    await _run_to_end(run, _DIRECT, "workflow_resumed")
     return _result_for_channel(
         run, _with_note(extract_agent_response(run.outputs) or NOTHING_TO_SHOW, run.note),
     )
@@ -1077,7 +1080,6 @@ async def _end(run: _Run, way: _Way) -> AsyncIterator[dict[str, Any]]:
     """
     held = thread_lock.current(run.thread_id)
     run.interrupt = await reviewer_questions.check_interrupt(run.compiled, run.config)
-    run.ending = True
 
     async def ask() -> dict[str, Any] | None:
         if run.interrupt:
@@ -1153,18 +1155,51 @@ async def _evaluate(run: _Run) -> None:
     )
 
 
-async def _run_to_end(run: _Run, way: _Way) -> None:
-    """``_events`` for a caller who waits for the end: ``run`` has all that came of it then."""
+_LAST_WRITE_SECONDS = 1  # a log that does not answer must not hold up a shutdown
+
+
+async def _end_cancelled(run: _Run, way: _Way, held: thread_lock.Hold) -> dict[str, Any] | None:
+    """Record how a run ended that was cancelled, if nothing says it yet: no run may stay "running".
+
+    It asks, if it has a question, which is returned. Else it failed, unless the user stopped it.
+    ``held`` can have been released since.
+    """
+    from app.features.workflow import stop
+
+    async def look() -> dict[str, Any] | None:
+        question = await reviewer_questions.question_left(run.compiled, run.config, run.thread_id)
+        if question and way.marks_end:
+            run.interrupt = question
+            await _mark_end(run)
+        return question
+
+    try:
+        question = await held.finish(look)  # or what ``_end`` has found, which it does to its end
+    except Exception:  # in ``_end``
+        question = await look()
+    if await was_stopped(held.run_id):
+        await stop.record_stop(
+            run.thread_id, workflow_id=run.workflow_id, workflow_name=run.name, started_at=run.started_at,
+        )
+        return None
+    if run.end:
+        await asyncio.wait({run.end}, timeout=_LAST_WRITE_SECONDS)
+    else:
+        await run.record_end("workflow_interrupted" if question else "workflow_error")
+    return question
+
+
+async def _run_to_end(run: _Run, way: _Way, start: str, source: str = "chat") -> None:
+    """``_events`` for a caller who waits for the end: ``run`` has all that came of it then.
+
+    ``start`` and its ``source`` are the first record of the run.
+    """
     from app.features.workflow.run_event_stream import mark_begun
 
     held = thread_lock.current(run.thread_id)  # also for after its release
 
-    async def ask_cut_off() -> None:
-        run.interrupt = await reviewer_questions.question_left(run.compiled, run.config, run.thread_id)
-        if run.interrupt:
-            await _mark_end(run)
-
     try:
+        await run.record(start, source=source)
         if run.run_id:
             await mark_begun(run.run_id, run.thread_id, run.started_at)
         await _keep_documents(run.attachments, run.thread_id)
@@ -1174,11 +1209,7 @@ async def _run_to_end(run: _Run, way: _Way) -> None:
     except (RunStoppedError, QuestionStoppedError):
         raise  # recorded as the thread is released
     except asyncio.CancelledError:
-        if way.marks_end:
-            if run.run_id:
-                await held.finish(ask_cut_off)
-        elif not run.ending:  # a cancelled run must not stay "running"
-            await run.record_end("workflow_error")
+        await _end_cancelled(run, way, held)
         raise
     except _FailedError as failed:
         logger.error("Run failed: thread=%s error=%s", run.thread_id, type(failed.cause).__name__)
@@ -1187,8 +1218,7 @@ async def _run_to_end(run: _Run, way: _Way) -> None:
             _with_note(text_for_people(failed.cause), failed.note),
         ) from failed.__cause__
     except Exception:
-        if not run.ending:
-            await run.record_end("workflow_error")
+        await run.record_end("workflow_error")
         raise
     finally:
         await _cleanup_ephemeral_stores(run.compiled, run.config)
@@ -1307,9 +1337,8 @@ async def _execute_workflow_to_stream(
 
     run = await _load(workflow_id, thread_id, message, attachments, requester_user_id, run_id=run_id)
     await publish_event(run_id, {"type": "thread_id", "thread_id": thread_id})
-    await _take_message(run, app)
+    await run.record(await _take_message(run, app), source="chat")
     await mark_begun(run_id, thread_id, run.started_at)
-    await _keep_documents(attachments, thread_id)
     return await _run_graph_to_stream(run)
 
 
@@ -1378,8 +1407,7 @@ async def _resume_workflow_to_stream(
         await approval_resume.begin(approval_id, thread_id)
 
     await publish_event(run_id, {"type": "thread_id", "thread_id": thread_id})
-    await run.record("workflow_resumed", source="chat")
-    await _keep_documents(attachments, thread_id)
+    await run.record("workflow_resumed", source="chat")  # cut off before this is done, its job is tried again
     try:
         return await _run_graph_to_stream(run)
     except ApprovalOutOfDateError:
@@ -1400,6 +1428,7 @@ async def _run_graph_to_stream(run: _Run) -> dict[str, Any]:
     run_id, thread_id = run.run_id, run.thread_id
     held = thread_lock.current(thread_id)
     try:
+        await _keep_documents(run.attachments, thread_id)
         async with aclosing(_events(run, _QUEUE)) as events:
             async for event in events:
                 await publish_event(run_id, event)
@@ -1410,26 +1439,16 @@ async def _run_graph_to_stream(run: _Run) -> dict[str, Any]:
             "agent_response": extract_agent_response(run.outputs),
         }
     except asyncio.CancelledError:
-        question = await held.finish(
-            lambda: reviewer_questions.question_left(run.compiled, run.config, thread_id),
-        )
-        stopped = await was_stopped(run_id)
-        if question and not stopped:
+        if question := await _end_cancelled(run, _QUEUE, held):
             await publish_event(run_id, await _question_event(run, held, _QUEUE, question))
-        elif stopped:
-            await stop.record_stop(
-                thread_id, workflow_id=run.workflow_id, workflow_name=run.name, started_at=run.started_at,
-            )
-        else:
-            await run.record_end("workflow_error")
         raise
     except (RunStoppedError, ApprovalOutOfDateError, QuestionStoppedError):
         raise  # told by the caller. A stop is recorded with the release
     except Exception as exc:
         logger.error("Run failed: thread=%s error=%s", thread_id, type(exc).__name__)
+        await run.record_end("workflow_error")
         action_note, _ = await stop.end_failed_step(thread_id)
         said = _with_note(text_for_people(exc), action_note)
-        await run.record_end("workflow_error")
         await held.release()
         await publish_event(run_id, {"type": "error", "message": said, **code_of(exc)})
         await set_run_ttl(run_id)

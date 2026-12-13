@@ -1297,6 +1297,7 @@
  "shutdown after an error, execute": [
   "raised \"CancelledError\"",
   "log workflow_started of chat {}",
+  "log workflow_error of workflow {\"finished_at\": \"<time>\"}",
   "begun ['write', 'slow', 'slow'] acted []",
   "questions 0 next ['slow']",
   "notes 0",
@@ -1318,6 +1319,7 @@
  "shutdown after an error, scheduled": [
   "raised \"CancelledError\"",
   "log workflow_started of chat {}",
+  "log workflow_error of workflow {\"finished_at\": \"<time>\"}",
   "begun ['write', 'slow', 'slow'] acted []",
   "questions 0 next ['slow']",
   "notes 0",
@@ -1349,7 +1351,6 @@
   "log workflow_started of chat {}",
   "log stream_chunk of workflow {\"node_name\": \"write\"}",
   "log workflow_completed of workflow {\"finished_at\": \"<time>\"}",
-  "log workflow_error of workflow {\"finished_at\": \"<time>\"}",
   "evaluation [\"t-1\", \"wf-1\", null, [{\"node\": \"write\", \"response\": \"The mail is ready.\"}], {\"user_message\": \"go\", \"final_response\": \"The mail is ready.\", \"workflow_name\": \"Mailer\", \"phoenix_project\": \"wf-mailer-wf1\"}]",
   "begun ['write'] acted []",
   "questions 0 next []",
@@ -1395,7 +1396,6 @@
   "log stream_chunk of workflow {\"node_name\": \"write\"}",
   "log stream_chunk of workflow {\"node_name\": \"__interrupt__\"}",
   "log workflow_interrupted of workflow {\"finished_at\": \"<time>\"}",
-  "log workflow_interrupted of workflow {\"finished_at\": \"<time>\"}",
   "approval {\"status\": \"pending\", \"node_name\": \"mailer\", \"title\": \"Mailer requires approval\", \"requested_by\": null, \"metadata\": {\"agent_name\": \"mailer\", \"action_type\": \"guard\", \"tool_name\": \"send_mail\", \"tool_display_name\": \"Send Mail\", \"content_preview\": {\"type\": \"generic\", \"args\": {\"to\": \"a@example.com\"}}, \"target_type\": \"workflow\", \"original_input\": {\"query\": \"go\", \"attachments\": []}, \"graph_run_id\": \"<id 4>\"}}",
   "begun ['write', 'ask'] acted []",
   "questions 1 next ['ask']",
@@ -1440,7 +1440,6 @@
   "log workflow_started of chat {}",
   "log stream_chunk of workflow {\"node_name\": \"write\"}",
   "log workflow_completed of workflow {\"finished_at\": \"<time>\"}",
-  "log workflow_error of workflow {\"finished_at\": \"<time>\"}",
   "begun ['write'] acted []",
   "questions 0 next []",
   "notes 0",
@@ -1482,6 +1481,7 @@
  "shutdown at the action, execute": [
   "raised \"CancelledError\"",
   "log workflow_resumed of chat {}",
+  "log workflow_interrupted of workflow {\"finished_at\": \"<time>\"}",
   "begun ['ask'] acted ['send_mail']",
   "questions 1 next ['ask']",
   "notes 0",
@@ -1512,7 +1512,7 @@
  "shutdown at the action, resume": [
   "raised \"CancelledError\"",
   "log workflow_resumed of chat {}",
-  "log workflow_error of chat {\"finished_at\": \"<time>\"}",
+  "log workflow_interrupted of chat {\"finished_at\": \"<time>\"}",
   "begun ['ask'] acted ['send_mail']",
   "questions 1 next ['ask']",
   "notes 0",
@@ -1531,6 +1531,7 @@
  "shutdown at the check, execute": [
   "raised \"CancelledError\"",
   "log workflow_started of chat {}",
+  "log workflow_interrupted of workflow {\"finished_at\": \"<time>\"}",
   "approval {\"status\": \"pending\", \"node_name\": \"mailer\", \"title\": \"Mailer requires approval\", \"requested_by\": null, \"metadata\": {\"agent_name\": \"mailer\", \"action_type\": \"guard\", \"tool_name\": \"send_mail\", \"tool_display_name\": \"Send Mail\", \"content_preview\": {\"type\": \"generic\", \"args\": {\"to\": \"a@example.com\"}}, \"target_type\": \"workflow\", \"original_input\": {\"query\": \"go\", \"attachments\": []}, \"graph_run_id\": \"<id 1>\"}}",
   "begun ['write', 'ask'] acted []",
   "questions 1 next ['ask']",
@@ -1567,7 +1568,7 @@
  "shutdown at the check, trigger": [
   "raised \"CancelledError\"",
   "log trigger_started of trigger {}",
-  "log workflow_error of trigger {\"finished_at\": \"<time>\"}",
+  "log workflow_interrupted of trigger {\"finished_at\": \"<time>\"}",
   "approval {\"status\": \"pending\", \"node_name\": \"mailer\", \"title\": \"Mailer requires approval\", \"requested_by\": null, \"metadata\": {\"agent_name\": \"mailer\", \"action_type\": \"guard\", \"tool_name\": \"send_mail\", \"tool_display_name\": \"Send Mail\", \"content_preview\": {\"type\": \"generic\", \"args\": {\"to\": \"a@example.com\"}}, \"target_type\": \"workflow\", \"original_input\": {\"query\": \"go\", \"attachments\": []}, \"graph_run_id\": \"<id 1>\"}}",
   "begun ['write', 'ask'] acted []",
   "questions 1 next ['ask']",
@@ -1589,7 +1590,7 @@
   "run:r1 {\"type\": \"chunk\", \"node\": \"write\", \"content\": \"The mail is ready.\"}",
   "log workflow_started of chat {}",
   "log stream_chunk of workflow {\"node_name\": \"write\"}",
-  "log workflow_error of workflow {\"finished_at\": \"<time>\"}",
+  "log workflow_completed of workflow {\"finished_at\": \"<time>\"}",
   "begun ['write'] acted []",
   "questions 0 next []",
   "notes 0",
@@ -1608,6 +1609,7 @@
  "shutdown at the end, trigger": [
   "raised \"CancelledError\"",
   "log trigger_started of trigger {}",
+  "log workflow_completed of trigger {\"finished_at\": \"<time>\"}",
   "begun ['write'] acted []",
   "questions 0 next []",
   "notes 0",
@@ -1653,6 +1655,7 @@
  "shutdown at the question, trigger": [
   "raised \"CancelledError\"",
   "log trigger_started of trigger {}",
+  "log workflow_interrupted of trigger {\"finished_at\": \"<time>\"}",
   "approval {\"status\": \"pending\", \"node_name\": \"mailer\", \"title\": \"Mailer requires approval\", \"requested_by\": null, \"metadata\": {\"agent_name\": \"mailer\", \"action_type\": \"guard\", \"tool_name\": \"send_mail\", \"tool_display_name\": \"Send Mail\", \"content_preview\": {\"type\": \"generic\", \"args\": {\"to\": \"a@example.com\"}}, \"target_type\": \"workflow\", \"original_input\": {\"query\": \"New slack event received: {\\\"text\\\": \\\"go\\\"}\", \"attachments\": []}, \"graph_run_id\": \"<id 1>\"}}",
   "begun ['write', 'ask'] acted []",
   "questions 1 next ['ask']",
@@ -1662,6 +1665,7 @@
  "shutdown at work, execute": [
   "raised \"CancelledError\"",
   "log workflow_started of chat {}",
+  "log workflow_error of workflow {\"finished_at\": \"<time>\"}",
   "begun ['write', 'slow'] acted []",
   "questions 0 next ['slow']",
   "notes 0",
@@ -1682,6 +1686,7 @@
  "shutdown at work, scheduled": [
   "raised \"CancelledError\"",
   "log workflow_started of chat {}",
+  "log workflow_error of workflow {\"finished_at\": \"<time>\"}",
   "begun ['write', 'slow'] acted []",
   "questions 0 next ['slow']",
   "notes 0",
@@ -1699,6 +1704,7 @@
  "shutdown before its first step, execute": [
   "raised \"CancelledError\"",
   "log workflow_started of chat {}",
+  "log workflow_error of workflow {\"finished_at\": \"<time>\"}",
   "begun [] acted []",
   "questions 0 next []",
   "notes 0",
@@ -1708,6 +1714,7 @@
   "raised \"CancelledError\"",
   "run:r1 {\"type\": \"thread_id\", \"thread_id\": \"t-1\"}",
   "log workflow_started of chat {}",
+  "log workflow_error of workflow {\"finished_at\": \"<time>\"}",
   "begun [] acted []",
   "questions 0 next []",
   "notes 0",
@@ -1716,6 +1723,7 @@
  "shutdown before its first step, scheduled": [
   "raised \"CancelledError\"",
   "log workflow_started of chat {}",
+  "log workflow_error of workflow {\"finished_at\": \"<time>\"}",
   "begun [] acted []",
   "questions 0 next []",
   "notes 0",
@@ -1768,6 +1776,7 @@
  "shutdown while it asks, trigger": [
   "raised \"CancelledError\"",
   "log trigger_started of trigger {}",
+  "log workflow_interrupted of trigger {\"finished_at\": \"<time>\"}",
   "approval {\"status\": \"pending\", \"node_name\": \"mailer\", \"title\": \"Mailer requires approval\", \"requested_by\": null, \"metadata\": {\"agent_name\": \"mailer\", \"action_type\": \"guard\", \"tool_name\": \"send_mail\", \"tool_display_name\": \"Send Mail\", \"content_preview\": {\"type\": \"generic\", \"args\": {\"to\": \"a@example.com\"}}, \"target_type\": \"workflow\", \"original_input\": {\"query\": \"New slack event received: {\\\"text\\\": \\\"go\\\"}\", \"attachments\": []}, \"graph_run_id\": \"<id 1>\"}}",
   "begun ['ask'] acted []",
   "questions 1 next ['ask']",

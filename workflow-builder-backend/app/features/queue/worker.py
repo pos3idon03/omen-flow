@@ -275,7 +275,7 @@ async def run_scheduled_workflow(
     result, so the first try looks for the mark too.
     """
     from app.features.auth import ownership
-    from app.features.workflow import cut_off_runs, workflow_executor
+    from app.features.workflow import workflow_executor
     from app.features.workflow.run_event_stream import begun_thread, secret_of_job
 
     run_id, thread_id = _scheduled_ids(uuid.uuid4())  # only to record that Redis could not give the job's own
@@ -308,7 +308,7 @@ async def run_scheduled_workflow(
         if ended := await _ended_before(exc, run_id):
             return ended
         logger.error("Scheduled run took too long: workflow=%s schedule=%s", workflow_id, schedule_id)
-        await cut_off_runs.record_interrupted_resume(run_id, workflow_id, thread_id, str(exc))
+        await _record_failed_start(run_id, workflow_id, thread_id, str(exc))
         return {"status": "error", "detail": str(exc)}
     except Exception as exc:
         logger.error(
@@ -319,7 +319,9 @@ async def run_scheduled_workflow(
         return {"status": "error", "detail": text_for_people(exc)}
 
 
-async def _record_failed_start(run_id: str, workflow_id: str, thread_id: str) -> None:
+async def _record_failed_start(
+    run_id: str, workflow_id: str, thread_id: str, message: str = GENERIC_FAILURE_MESSAGE,
+) -> None:
     """Record a scheduled run that failed, unless the run has recorded its end, as it does once it has begun."""
     from app.dal import logger_activity_dal
     from app.features.workflow import cut_off_runs
@@ -330,7 +332,7 @@ async def _record_failed_start(run_id: str, workflow_id: str, thread_id: str) ->
             event_types=["workflow_error", "workflow_completed", "workflow_interrupted", "workflow_terminated"],
         ):
             await cut_off_runs.record_interrupted_resume(
-                run_id, workflow_id, thread_id, GENERIC_FAILURE_MESSAGE,
+                run_id, workflow_id, thread_id, message,
             )
     except Exception as exc:
         logger.error("Scheduled run's failure not fully recorded: run=%s error=%s", run_id, type(exc).__name__)
