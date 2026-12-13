@@ -26,6 +26,7 @@ logger = get_logger(__name__)
 STATE_ATTACHMENT = "awaiting_attachment_summary"
 STATE_CONFIRM = "awaiting_confirm"
 STATE_PICK = "awaiting_pick"
+_WITH_CODE = "shown_with_code"  # in the payload of a row
 
 
 def _format_confirm_message(primary: dict[str, str], alts: list[dict[str, str]], code: str = "") -> str:
@@ -60,14 +61,37 @@ def _format_pick_message(alternatives: list[dict[str, str]], code: str = "") -> 
     return "\n".join(lines)
 
 
-def describe_pending(pending: dict[str, Any], code: str) -> str:
-    """What a pending row asks the sender, when they have to name it with ``code``."""
+def _describe_pending(pending: dict[str, Any], code: str) -> str:
+    """What a pending row asks the sender, who has to name it with ``code`` if there is one."""
     payload = pending.get("payload") or {}
     if pending["state"] == STATE_ATTACHMENT:
-        return f'{_ask_for_summary(payload.get("attachments"))}\n\nReply "{code}" followed by the description.'
+        how = f'\n\nReply "{code}" followed by the description.' if code else ""
+        return _ask_for_summary(payload.get("attachments")) + how
     if pending["state"] == STATE_PICK:
         return _format_pick_message(payload.get("alternatives") or [], code)
     return _format_confirm_message({"name": "", **(payload.get("primary") or {})}, payload.get("alternatives") or [], code)
+
+
+async def show_pending(
+    channel: dict[str, Any],
+    channel_type: str,
+    sender_key: str,
+    pending: dict[str, Any],
+    event_payload: dict[str, Any],
+    code: str = "",
+) -> None:
+    """Send a pending row to the sender again, and store whether it was shown with a ``code``."""
+    async def remember() -> None:
+        payload = {**(pending.get("payload") or {}), _WITH_CODE: bool(code)}
+        await pending_route_selection_dal.update_pending_if_open(pending["id"], pending["state"], {"payload": payload})
+
+    if code:  # before it is sent: a yes must not count when this fails
+        await remember()
+    delivered = await channel_replier.send_channel_message(
+        channel, channel_type, sender_key, _describe_pending(pending, code), event_payload,
+    )
+    if delivered and not code:
+        await remember()
 
 
 def _ask_for_summary(attachments: list[dict[str, Any]] | None) -> str:
@@ -233,8 +257,13 @@ async def handle_pending_selection(
     pending: dict[str, Any],
     message: str,
     event_payload: dict[str, Any],
+    *,
+    by_code: bool = False,
 ) -> dict[str, Any] | None:
-    """Consume or advance this liaison row of the sender with their ``message``. None for an unknown state."""
+    """Consume or advance this liaison row of the sender with their ``message``. None for an unknown state.
+
+    A yes to a proposal that was shown with a code counts only ``by_code``: it may be meant for something else.
+    """
     state = pending["state"]
     payload = pending.get("payload") or {}
 
@@ -294,6 +323,9 @@ async def handle_pending_selection(
             )
 
         if reply in {"yes", "y", "ok", "accept", "sure", "go"}:
+            if payload.get(_WITH_CODE) and not by_code:
+                await show_pending(channel, channel_type, sender_key, pending, event_payload)
+                return {"status": "awaiting_confirm"}
             primary = payload.get("primary") or {}
             wf_id = primary.get("id")
             if not wf_id:

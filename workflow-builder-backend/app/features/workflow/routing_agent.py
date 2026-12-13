@@ -16,9 +16,9 @@ from app.features.workflow import run_origin, sender_answers, workflow_executor
 from app.features.workflow.agent_text import NOTHING_TO_SHOW
 from app.features.workflow.channel_liaison_flow import (
     _execute_selected,
-    describe_pending,
     handle_pending_selection,
     propose_route_and_persist,
+    show_pending,
     start_attachment_summary_gate,
 )
 from app.features.workflow.interrupt_notify import ask, show_action, store_and_notify_trigger_interrupt
@@ -29,7 +29,7 @@ from app.features.workflow.workflows_liaison_internal import (
     route_with_liaison_llm,
     to_liaison_refs,
 )
-from app.features.channels import channel_replier
+from app.features.channels import channel_replier, telegram_mention
 from app.utils.errors import (
     ActionNotShownError,
     ActionTooLongError,
@@ -81,9 +81,20 @@ async def route_incoming_message(
         logger.warning("Telegram message without a sender, nothing is run: channel=%s", channel_id)
         return {"status": "no_sender"}
 
+    ask_again = False
+    if event_payload.get("has_mention"):
+        cleaned = await telegram_mention.without_bot_name(channel, message)
+        if cleaned is None:
+            ask_again = telegram_mention.may_be_short_answer(message)
+        elif not cleaned:
+            return {"status": "ignored"}
+        else:
+            message = cleaned
+        event_payload = {**{k: v for k, v in event_payload.items() if k != "has_mention"}, "text": message}
+
     if sender_key:
         answered = await _answer_what_waits(
-            channel, channel_id, channel_type, sender_key, message, sender_info, event_payload,
+            channel, channel_id, channel_type, sender_key, message, sender_info, event_payload, ask_again=ask_again,
         )
         if answered is not None:
             return answered
@@ -241,11 +252,22 @@ async def _answer_what_waits(
     message: str,
     sender_info: dict[str, Any],
     event_payload: dict[str, Any],
+    *,
+    ask_again: bool = False,
 ) -> dict[str, Any] | None:
     """Pass ``message`` on to what waits for the sender. When that could be more than one thing, ask which.
 
+    With ``ask_again`` nobody can tell what ``message`` says, so it answers nothing.
     Returns None when nothing waits (caller continues to normal routing).
     """
+    async def show_all(with_codes: bool) -> None:
+        for one in waiting:
+            code = one.code if with_codes else ""
+            if one.question:
+                await ask(channel, channel_type, sender_key, one.row, one.question, event_payload, code)
+            else:
+                await show_pending(channel, channel_type, sender_key, one.row, event_payload, code)
+
     try:
         waiting = await sender_answers.waiting_for(channel_id, sender_key)
         asked_before = await sender_answers.ids_asked_before(message, channel_id, sender_key) if waiting else []
@@ -259,17 +281,13 @@ async def _answer_what_waits(
     if not waiting:
         return None
 
+    if ask_again:
+        await show_all(with_codes=len(waiting) > 1)
+        return {"status": "asked_again"}
+
     chosen, answer, by_code = sender_answers.choose(message, waiting, asked_before)
     if chosen is None:
-        for one in waiting:
-            if one.question:
-                await ask(
-                    channel, channel_type, sender_key, one.row, one.question, event_payload, one.code,
-                )
-            else:
-                await channel_replier.send_channel_message(
-                    channel, channel_type, sender_key, describe_pending(one.row, one.code), event_payload,
-                )
+        await show_all(with_codes=True)
         return {"status": "asked_which"}
 
     if chosen.question:
@@ -278,7 +296,7 @@ async def _answer_what_waits(
             channel, channel_id, channel_type, sender_key, record, answer, sender_info, event_payload,
         )
     hitl = await handle_pending_selection(
-        channel, channel_id, channel_type, sender_key, chosen.row, answer, event_payload,
+        channel, channel_id, channel_type, sender_key, chosen.row, answer, event_payload, by_code=by_code,
     )
     if hitl is not None:
         if hitl.get("status") == "routed":

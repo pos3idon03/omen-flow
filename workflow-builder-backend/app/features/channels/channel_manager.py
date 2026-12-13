@@ -4,6 +4,7 @@ Telegram and Slack both connect with a bot token (Slack also with a signing
 secret).
 """
 
+import asyncio
 import os
 import secrets
 import uuid
@@ -485,19 +486,22 @@ async def _telegram_call(
 
 
 _telegram_names: dict[str, str] = {}  # by bot id, for as long as this process runs
+_NAME_TIMEOUT = 5.0  # seconds, for the whole call
 
 
 async def telegram_bot_name(channel: dict[str, Any]) -> str:
-    """The username of the bot, without "@". Empty when Telegram does not say it now."""
+    """The username of the bot, without "@". Empty when Telegram does not say it in time."""
     token = get_secret(channel, "bot_token")
     bot_id = _telegram_bot_id(token)
     if token and bot_id not in _telegram_names:
         try:
-            result = (await _telegram_call(token, "getMe")).get("result") or {}
-        except TriggerActivationError as exc:
+            async with asyncio.timeout(_NAME_TIMEOUT):
+                name = ((await _telegram_call(token, "getMe")).get("result") or {}).get("username")
+        except (TriggerActivationError, TimeoutError) as exc:
             logger.warning("Telegram bot name not read: channel=%s error=%s", channel.get("id"), type(exc).__name__)
             return ""
-        _telegram_names[bot_id] = result.get("username") or ""
+        if name:
+            _telegram_names[bot_id] = name
     return _telegram_names.get(bot_id, "")
 
 

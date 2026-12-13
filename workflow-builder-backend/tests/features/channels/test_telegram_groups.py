@@ -1,5 +1,6 @@
 """In a Telegram group only the person who asked can answer. The updates have the shapes that Telegram sends."""
 
+import asyncio
 import functools
 import json
 from types import SimpleNamespace
@@ -34,11 +35,12 @@ NOT_A_PERSON = {
     "as a channel": {
         "from": {"id": 136817688, "is_bot": True, "first_name": "Channel", "username": "Channel_Bot"}, "sender_chat": NEWS,
     },
-    "linked channel": {
-        "from": {"id": 777000, "is_bot": False, "first_name": "Telegram"}, "sender_chat": NEWS, "is_automatic_forward": True,
-        "forward_from_chat": NEWS, "forward_from_message_id": 5, "forward_date": 1797100000,
-    },
     "nobody": {"from": None},
+}
+# Telegram puts each post of a linked channel into its group.
+LINKED_POST = {
+    "from": {"id": 777000, "is_bot": False, "first_name": "Telegram"}, "sender_chat": NEWS, "is_automatic_forward": True,
+    "forward_from_chat": NEWS, "forward_from_message_id": 5, "forward_date": 1797100000,
 }
 
 
@@ -59,10 +61,12 @@ def telegram(client, telegram_channel, fake_redis, monkeypatch):
     """``await telegram(update)`` delivers it and runs its job. ``posts`` are the messages of the bot."""
     posts, calls, state = [], [], {"getMe": True}
 
-    def answer(request: httpx.Request) -> httpx.Response:
+    async def answer(request: httpx.Request) -> httpx.Response:
         method = request.url.path.rsplit("/", 1)[1]
         calls.append(method)
         if method == "getMe":
+            if state["getMe"] == "slow":
+                await asyncio.sleep(1)
             return httpx.Response(200, json={"ok": state["getMe"], "result": {"id": 123, "is_bot": True, "username": "TheBot"}})
         posts.append(json.loads(request.content))
         return httpx.Response(200, json={"ok": True})
@@ -111,9 +115,14 @@ def asks(telegram, run, fake_db, monkeypatch):  # noqa: F811
 @pytest.fixture
 def new_requests(monkeypatch):
     """What was taken for a new request, and from whom."""
-    seen = []
+    class Seen(list):
+        payloads: list[dict] = []
+
+    seen = Seen()
+    seen.payloads = []
 
     async def propose(**kwargs):
+        seen.payloads.append(kwargs["event_payload"])
         seen.append((kwargs["sender_key"], kwargs["message"]))
         return {"status": "pending_confirmation"}
 
@@ -208,6 +217,14 @@ async def test_who_does_not_write_as_themselves_starts_and_answers_nothing(
     assert len(fake_redis.jobs) == jobs and new_requests == [] and await waiting(run) == {"first"}
 
 
+@GROUPS
+async def test_a_post_of_a_linked_channel_is_ignored_without_a_reply(telegram, asks, run, fake_redis, chat):  # noqa: F811
+    await asks(chat)
+    jobs, posts, more = len(fake_redis.jobs), len(telegram.posts), dict(LINKED_POST)
+    assert await telegram(update(chat, more.pop("from"), "yes", **more)) == "ignored"
+    assert len(fake_redis.jobs) == jobs and len(telegram.posts) == posts and await waiting(run) == {"first"}
+
+
 async def test_a_file_of_an_anonymous_admin_is_not_even_fetched(telegram, fake_db):
     more = dict(NOT_A_PERSON["anonymous admin"])
     body = update(SUPERGROUP, more.pop("from"), None, photo=[{"file_id": "big"}], **more)
@@ -217,7 +234,7 @@ async def test_a_file_of_an_anonymous_admin_is_not_even_fetched(telegram, fake_d
 
 async def test_these_replies_fall_under_the_rate_limit(telegram, monkeypatch, fake_redis):
     monkeypatch.setattr(rate_limiter, "_RATE_LIMIT_PER_SENDER", 2)
-    more = dict(NOT_A_PERSON["linked channel"])
+    more = dict(NOT_A_PERSON["as a channel"])
     body = update(SUPERGROUP, more.pop("from"), "News!", **more)
     assert [await telegram(body) for _ in range(5)] == ["ignored"] * 2 + ["rate_limited"] * 3
     assert [post["text"] for post in telegram.posts][:2] == [AS_YOURSELF] * 2 and len(telegram.posts) == 3
@@ -255,10 +272,11 @@ async def test_the_name_of_somebody_else_stays(telegram, asks, run, text):  # no
     assert await telegram(update(GROUP, ALICE, text)) == "resumed" and run.ran == REJECTED
 
 
-async def test_a_request_is_passed_on_without_the_name(telegram, new_requests, fake_redis):
+async def test_a_request_is_passed_on_without_the_name(telegram, new_requests):
     await telegram(update(GROUP, ALICE, "@thebot write to ann@thebot.example and @thebot2"))
     assert new_requests == [("-4001:42", "write to ann@thebot.example and @thebot2")]
-    assert fake_redis.jobs[0].args[4]["text"] == "write to ann@thebot.example and @thebot2"
+    [payload] = new_requests.payloads
+    assert payload["text"] == "write to ann@thebot.example and @thebot2" and "has_mention" not in payload
 
 
 async def test_only_the_name_of_the_bot_is_no_answer(telegram, asks, run):  # noqa: F811
@@ -281,3 +299,44 @@ async def test_without_the_name_the_text_stays_and_it_is_asked_for_again(telegra
     telegram.state["getMe"] = True
     await telegram(update(GROUP, ALICE, "@thebot hello"))
     assert [text for _, text in new_requests] == ["@thebot hello", "hello"] and "123:abc" not in caplog.text
+
+
+@GROUPS
+@pytest.mark.parametrize("text", ["yes @thebot", "@thebot no", "@thebot yes!", "ok @thebot"])
+@pytest.mark.parametrize("why", [False, "slow"])
+async def test_a_short_answer_is_asked_again_while_the_name_is_unknown(
+    telegram, asks, run, monkeypatch, chat, text, why,  # noqa: F811
+):
+    monkeypatch.setattr(channel_manager, "_NAME_TIMEOUT", 0.01, raising=False)
+    question = await asks(chat)
+    telegram.state["getMe"] = why
+    before = len(telegram.posts)
+    assert await telegram(update(chat, ALICE, text)) == "asked_again"
+    assert run.ran == [] and await waiting(run) == {"first"}
+    assert [post["text"] for post in telegram.posts[before:]] == [question["text"]]
+    assert await telegram(update(chat, ALICE, "yes")) == "resumed" and run.ran == APPROVED
+
+
+async def test_two_open_questions_are_both_asked_again_with_their_codes(telegram, asks, run):  # noqa: F811
+    await asks(GROUP)
+    run.plan = [("send_mail", {"to": "second"})]
+    payload = {"chat_id": "-4001", "chat_type": "group", "from_id": "42", "message_id": "6"}
+    await channel_liaison_flow._execute_selected(
+        telegram.channel, telegram.channel["id"], "telegram", "-4001:42", "wf-1", payload, None,
+    )
+    telegram.state["getMe"] = False
+    before = len(telegram.posts)
+    assert await telegram(update(GROUP, ALICE, "no @thebot")) == "asked_again" and run.ran == []
+    assert ['Reply "yes ' in post["text"] for post in telegram.posts[before:]] == [True, True]
+
+
+async def test_a_longer_answer_is_one_without_the_name_too(telegram, asks, run):  # noqa: F811
+    await asks(GROUP)
+    telegram.state["getMe"] = False
+    assert await telegram(update(GROUP, ALICE, "@thebot please use the other address")) == "resumed" and run.ran == REJECTED
+
+
+async def test_the_webhook_never_waits_for_the_name(client, telegram, fake_redis):
+    telegram.state["getMe"] = "slow"
+    response = await client.post("/webhooks/telegram/secret1", json=update(GROUP, ALICE, "yes @thebot"))
+    assert response.json()["status"] == "accepted" and len(fake_redis.jobs) == 1 and telegram.calls == []

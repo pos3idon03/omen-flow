@@ -232,6 +232,44 @@ async def test_a_yes_is_not_taken_for_the_proposal_either(talk, run, proposal): 
     await yes_is_asked_again(talk, run, "first")
 
 
+async def test_a_bare_yes_starts_no_proposal_that_was_shown_with_a_code(talk, run, proposal):  # noqa: F811
+    """It may be meant for the action, which has just been answered in the app."""
+    await talk.starts(to="first")
+    started = proposal()
+    await talk.says("yes")
+    action, suggestion = map(shown, talk.posts[-2:])
+    await talk.says(f"no {code_in(action)}")
+    before = len(talk.posts)
+    assert await talk.says("Yes") == "awaiting_confirm" and started == []
+    assert len(talk.posts) == before + 1 and "Suggested workflow: Invoices" in shown(talk.posts[-1])
+    assert "Reply YES to run this workflow" in shown(talk.posts[-1]) and code_in(suggestion) not in shown(talk.posts[-1])
+    assert await talk.says("yes") == "routed" and started == ["wf-7"]
+
+
+async def test_the_code_of_a_proposal_works_at_once(talk, run, proposal):  # noqa: F811
+    await talk.starts(to="first")
+    started = proposal()
+    await talk.says("yes")
+    action, suggestion = map(code_in, map(shown, talk.posts[-2:]))
+    await talk.says(f"no {action}")
+    assert await talk.says(f"yes {suggestion}") == "routed" and started == ["wf-7"]
+
+
+async def test_a_proposal_that_was_not_delivered_again_keeps_its_code(talk, run, proposal, monkeypatch):  # noqa: F811
+    await talk.starts(to="first")
+    started = proposal()
+    await talk.says("yes")
+    await talk.says(f"no {code_in(shown(talk.posts[-2]))}")
+
+    async def lost(*args, **kwargs):
+        return False
+
+    with monkeypatch.context() as patch:
+        patch.setattr(channel_liaison_flow.channel_replier, "send_channel_message", lost)
+        await talk.says("yes")
+    assert await talk.says("yes") == "awaiting_confirm" and started == []
+
+
 async def test_a_code_of_a_proposal_that_is_closed_answers_nothing_else(talk, run, proposal):  # noqa: F811
     await talk.starts(to="first")
     proposal()

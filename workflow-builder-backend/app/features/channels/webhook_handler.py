@@ -4,11 +4,10 @@ Routes through the global trigger channel routing agent via a persistent
 Redis/arq job queue.
 """
 
-import re
 from typing import Any
 
 from app.dal import trigger_channel_dal
-from app.features.channels import attachment_fetcher, channel_manager, channel_replier, rate_limit_notice
+from app.features.channels import attachment_fetcher, channel_replier, rate_limit_notice, telegram_mention
 from app.features.channels.channel_secrets import get_secret
 from app.features.queue import queue_manager
 from app.features.workflow.channel_liaison_flow import start_attachment_summary_gate
@@ -70,16 +69,6 @@ async def _refuse_not_a_person(channel: dict[str, Any], event_payload: dict[str,
     return {"status": "ignored", "detail": "not written by a person"}
 
 
-async def _without_bot_name(channel: dict[str, Any], tg_message: dict[str, Any], text: str) -> str:
-    """``text`` without the mentions of this bot, as "@thebot yes" is a yes. Unchanged when its name is not known."""
-    if not any(entity.get("type") == "mention" for entity in tg_message.get("entities") or []):
-        return text
-    name = await channel_manager.telegram_bot_name(channel)
-    if not name:
-        return text
-    return re.sub(rf"(?<!\w)@{re.escape(name)}(?!\w)[,:]?", "", text, flags=re.IGNORECASE).strip()
-
-
 async def handle_telegram_webhook(
     webhook_secret: str, payload: dict[str, Any],
 ) -> dict[str, Any]:
@@ -92,6 +81,8 @@ async def handle_telegram_webhook(
     tg_message = payload.get("message", {})
     if not tg_message:
         return {"status": "ignored", "detail": "no message in update"}
+    if tg_message.get("is_automatic_forward"):
+        return {"status": "ignored", "detail": "post of a linked channel"}
 
     chat, sender = tg_message.get("chat") or {}, tg_message.get("from") or {}
     in_group = chat.get("type") in channel_replier.TELEGRAM_GROUPS
@@ -125,8 +116,8 @@ async def handle_telegram_webhook(
     if not channel_replier.extract_sender_key("telegram", event_payload):
         return {"status": "ignored", "detail": "no sender"}
 
-    if in_group:
-        text = event_payload["text"] = await _without_bot_name(channel, tg_message, text)
+    if in_group and telegram_mention.has_mention(tg_message):
+        event_payload["has_mention"] = True  # the job removes the bot's name: Telegram may have to be asked for it
     sender_info = {
         "chat_id": chat_id,
         "from": from_user,
@@ -139,9 +130,6 @@ async def handle_telegram_webhook(
         tg_attachments = await attachment_fetcher.fetch_telegram_attachments(
             bot_token, tg_message,
         )
-    if in_group and not text and not tg_attachments:
-        return {"status": "ignored", "detail": "nothing was written"}
-
     return await _enqueue_routed_or_attachment_gate(
         channel, "telegram", text, sender_info, event_payload, tg_attachments or None,
     )
