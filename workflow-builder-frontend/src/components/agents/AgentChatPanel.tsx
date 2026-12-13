@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback, useEffect, useLayoutEffect } from 'react';
+import { useState, useRef, useCallback, useEffect, useId, useLayoutEffect } from 'react';
 import { Send, Paperclip, X, Loader2, AlertCircle, MessageSquarePlus, Bot, User, Brain, ChevronDown, ChevronRight } from 'lucide-react';
 import Button from '../shared/Button';
 import ActionArguments, { VisibleText } from '../shared/ActionArguments';
@@ -112,6 +112,7 @@ export default function AgentChatPanel({
   const [streamingToolCalls, setStreamingToolCalls] = useState<string[]>([]);
   const [streamingThinking, setStreamingThinking] = useState<ThinkingEntry[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
+  const loadingId = useId();
   const [error, setError] = useState('');
   const [question, setQuestion] = useState<Question | null>(null);
   const [notice, setNotice] = useState('');
@@ -124,7 +125,10 @@ export default function AgentChatPanel({
   const waitingRef = useRef(waiting);
   waitingRef.current = waiting;
   const followRef = useRef<{ runId: string; controller: AbortController } | null>(null);
-  /** The thread whose messages are on the screen. Null in a new chat, undefined while a run that was left still writes. */
+  /**
+   * The thread whose messages are on the screen. Null in a new chat, undefined when it is neither:
+   * a run that was left still writes, or a history was not loaded.
+   */
   const shownThreadRef = useRef<string | null | undefined>(null);
   /** The thread of the latest run. Another one can be selected while it works. */
   const runThreadRef = useRef<string | null>(null);
@@ -188,20 +192,29 @@ export default function AgentChatPanel({
     clearStreaming();
     clearQuestion();
     setError('');
-    let cancelled = false;
+    let loading = true;
     setLoadingHistory(true);
     getChatHistory(agentId, selectedThreadId)
       .then((res) => {
-        if (cancelled) return;
-        setMessages(res.messages);
+        if (loading) setMessages(res.messages);
       })
-      .catch(() => {
-        if (!cancelled) setMessages([]);
+      .catch((err: Error) => {
+        if (!loading) return;
+        setMessages([]);
+        setError(err.message || 'The conversation could not be loaded.');
       })
       .finally(() => {
-        if (!cancelled) setLoadingHistory(false);
+        if (!loading) return;
+        loading = false;
+        setLoadingHistory(false);
       });
-    return () => { cancelled = true; };
+    return () => {
+      if (!loading) return;
+      loading = false;
+      setLoadingHistory(false);
+      // It is not on the screen, so it is loaded when it is selected again.
+      if (shownThreadRef.current === selectedThreadId) shownThreadRef.current = undefined;
+    };
   }, [selectedThreadId, agentId, running, clearStreaming, clearQuestion]);
 
   const scrollToBottom = useCallback(() => {
@@ -343,7 +356,7 @@ export default function AgentChatPanel({
 
   const handleSend = useCallback(() => {
     if (!message.trim() && attachments.length === 0) return;
-    if (running) return;
+    if (running || loadingHistory) return;
 
     const userMsg = message.trim();
     const sentAttachments = [...attachments];
@@ -397,7 +410,7 @@ export default function AgentChatPanel({
     );
 
     abortRef.current = controller;
-  }, [message, attachments, running, agentId, threadId, handleEvent, refuse, clearStreaming, reset]);
+  }, [message, attachments, running, loadingHistory, agentId, threadId, handleEvent, refuse, clearStreaming, reset]);
 
   const handleStop = () => {
     const runThread = runThreadRef.current;
@@ -490,8 +503,9 @@ export default function AgentChatPanel({
         className="flex-1 overflow-y-auto px-4 py-3 space-y-3 min-h-0"
       >
         {loadingHistory && (
-          <div className="flex justify-center py-4">
-            <Loader2 size={16} className="animate-spin text-spotify-lightgray" />
+          <div role="status" className="flex items-center justify-center gap-2 py-4 text-xs text-spotify-silver">
+            <Loader2 size={16} className="animate-spin" aria-hidden />
+            <span id={loadingId}>Loading the conversation...</span>
           </div>
         )}
         {messages.length === 0 && !running && !error && !loadingHistory && (
@@ -652,7 +666,8 @@ export default function AgentChatPanel({
               aria-label="Message"
               rows={2}
               className="spotify-input w-full resize-none pr-10 text-sm"
-              disabled={running || deciding}
+              disabled={running || deciding || loadingHistory}
+              aria-describedby={loadingHistory ? loadingId : undefined}
             />
             <input
               ref={fileInputRef}
@@ -665,7 +680,7 @@ export default function AgentChatPanel({
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              disabled={running || uploading || deciding}
+              disabled={running || uploading || deciding || loadingHistory}
               className="absolute right-2 bottom-2 text-spotify-lightgray hover:text-spotify-white disabled:opacity-40 transition-colors"
               title="Attach file"
             >
@@ -680,7 +695,8 @@ export default function AgentChatPanel({
             <Button
               size="sm"
               onClick={handleSend}
-              disabled={deciding || (!message.trim() && attachments.length === 0)}
+              disabled={deciding || loadingHistory || (!message.trim() && attachments.length === 0)}
+              aria-describedby={loadingHistory ? loadingId : undefined}
             >
               <Send size={12} />
               Send

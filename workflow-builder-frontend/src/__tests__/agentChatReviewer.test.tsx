@@ -1,10 +1,10 @@
-import { useState } from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { StrictMode, useState } from 'react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, act, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import AgentChatPanel from '../components/agents/AgentChatPanel';
-import { resumeAgentChat, streamAgentChat } from '../api/agents';
+import { getChatHistory, resumeAgentChat, streamAgentChat } from '../api/agents';
 import { followRun } from '../api/runs';
 import { terminateThread } from '../api/execution';
 import { listApprovals } from '../api/approvals';
@@ -376,6 +376,7 @@ describe('AgentChatPanel with a reviewer', () => {
     async function typeYesAfterReload(text = 'yes') {
       const user = userEvent.setup();
       render(<MemoryRouter><AgentChatPanel agentId="a1" selectedThreadId="thread-1" /></MemoryRouter>);
+      await waitFor(() => expect(box()).toBeEnabled());
       await user.type(box(), text);
       await user.click(screen.getByRole('button', { name: /send/i }));
       return user;
@@ -542,6 +543,106 @@ describe('AgentChatPanel with a reviewer', () => {
       });
       expect(screen.queryByText('Written.')).not.toBeInTheDocument();
       expect(screen.queryByText('Write it')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('a history that is still loading', () => {
+    const LOADING = 'Loading the conversation...';
+    const box = () => screen.getByPlaceholderText('Type a message...');
+    type History = Awaited<ReturnType<typeof getChatHistory>>;
+    let loads: Record<string, { done: (text: string) => void; fails: (err: Error) => void }>;
+
+    /** Like the page, with its list of conversations. */
+    function Page() {
+      const [selected, select] = useState<string | null>(null);
+      return (
+        <MemoryRouter>
+          {['thread-a', 'thread-b'].map((id) => <button key={id} onClick={() => select(id)}>{id}</button>)}
+          <AgentChatPanel agentId="a1" selectedThreadId={selected} onThreadChange={select} />
+        </MemoryRouter>
+      );
+    }
+
+    async function open() {
+      loads = {};
+      vi.mocked(getChatHistory).mockImplementation((_agent, id) => new Promise<History>((resolve, reject) => {
+        loads[id] = {
+          done: (content) => resolve({ thread_id: id, messages: [{ id: content, role: 'user', content, tool_calls: [] }] }),
+          fails: reject,
+        };
+      }));
+      const user = userEvent.setup();
+      render(<Page />);
+      await user.type(box(), 'Hello');
+      await user.click(screen.getByRole('button', { name: 'thread-a' }));
+      expect(screen.getByText(LOADING)).toBeInTheDocument();
+      return user;
+    }
+
+    afterEach(() => {
+      vi.mocked(getChatHistory).mockReset().mockResolvedValue({ thread_id: 't', messages: [] });
+    });
+
+    it('lets nothing be sent, says why, and is shown', async () => {
+      const user = await open();
+      const send = screen.getByRole('button', { name: 'Send' });
+      expect(box()).toBeDisabled();
+      expect(box()).toHaveAccessibleDescription(LOADING);
+      expect(send).toBeDisabled();
+      expect(send).toHaveAccessibleDescription(LOADING);
+      await user.type(box(), '{Enter}');
+      await user.click(send);
+      expect(streamAgentChat).not.toHaveBeenCalled();
+
+      await act(async () => loads['thread-a'].done('From A'));
+      expect(screen.getByText('From A')).toBeInTheDocument();
+      expect(screen.queryByText(LOADING)).not.toBeInTheDocument();
+      expect(box()).toBeEnabled();
+      expect(box()).toHaveValue('Hello');
+      expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled();
+    });
+
+    it('leaves nothing behind in a new chat, and loads when it is selected again', async () => {
+      const user = await open();
+      await user.click(screen.getByTitle('Start new chat'));
+      expect(screen.queryByText(LOADING)).not.toBeInTheDocument();
+      expect(box()).toBeEnabled();
+      await act(async () => loads['thread-a'].done('Too late'));
+      expect(screen.queryByText('Too late')).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: 'thread-a' }));
+      await act(async () => loads['thread-a'].done('From A'));
+      expect(screen.getByText('From A')).toBeInTheDocument();
+    });
+
+    it('gives way to another conversation', async () => {
+      const user = await open();
+      await user.click(screen.getByRole('button', { name: 'thread-b' }));
+      await act(async () => loads['thread-a'].done('From A'));
+      expect(screen.queryByText('From A')).not.toBeInTheDocument();
+      expect(screen.getByText(LOADING)).toBeInTheDocument();
+      await act(async () => loads['thread-b'].done('From B'));
+      expect(screen.getByText('From B')).toBeInTheDocument();
+      expect(screen.queryByText(LOADING)).not.toBeInTheDocument();
+      expect(box()).toBeEnabled();
+    });
+
+    it('frees the box and says why when it fails', async () => {
+      await open();
+      await act(async () => loads['thread-a'].fails(new Error('The history is not reachable.')));
+      expect(screen.getByRole('alert')).toHaveTextContent('The history is not reachable.');
+      expect(screen.queryByText(LOADING)).not.toBeInTheDocument();
+      expect(box()).toBeEnabled();
+      expect(box()).not.toHaveAccessibleDescription();
+    });
+
+    it('is loaded also when React runs the effect twice', async () => {
+      vi.mocked(getChatHistory).mockResolvedValue({
+        thread_id: 'thread-a', messages: [{ id: 'm', role: 'user', content: 'From A', tool_calls: [] }],
+      });
+      render(<StrictMode><MemoryRouter><AgentChatPanel agentId="a1" selectedThreadId="thread-a" /></MemoryRouter></StrictMode>);
+      expect(await screen.findByText('From A')).toBeInTheDocument();
+      expect(box()).toBeEnabled();
     });
   });
 
