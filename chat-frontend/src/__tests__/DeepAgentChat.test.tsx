@@ -171,6 +171,9 @@ describe('DeepAgentChat', () => {
 
   it('shows status badge for complete', () => {
     mockPlanStatus = 'done';
+    mockMessages = [{
+      id: 'm', role: 'assistant', content: 'All steps are done.', messageType: 'execution_done', timestamp: '2026-12-01T10:00:00Z',
+    }];
     render(<DeepAgentChat />);
     expect(screen.getByText('Complete')).toBeInTheDocument();
   });

@@ -100,7 +100,7 @@ describe('workflow error/terminated event handling', () => {
       const conv = useChatStore.getState().conversations.find((c) => c.id === 'c1');
       const systemMsgs = conv!.messages.filter((m) => m.role === 'system');
       expect(systemMsgs).toHaveLength(1);
-      expect(systemMsgs[0].content).toContain('terminated due to an error');
+      expect(systemMsgs[0].content).toMatch(/^Error: /);
       expect(systemMsgs[0].content).toContain('CancelledError()');
     });
 
@@ -135,7 +135,7 @@ describe('workflow error/terminated event handling', () => {
       const conv = useChatStore.getState().conversations.find((c) => c.id === 'c1');
       const systemMsgs = conv!.messages.filter((m) => m.role === 'system');
       expect(systemMsgs).toHaveLength(1);
-      expect(systemMsgs[0].content).toContain('terminated before it could complete');
+      expect(systemMsgs[0].content).toContain('may already be partly done');
     });
 
     it('shows fallback message when stream ends without terminal event', async () => {
@@ -172,7 +172,7 @@ describe('workflow error/terminated event handling', () => {
       const conv = useChatStore.getState().conversations.find((c) => c.id === 'c1');
       const systemMsgs = conv!.messages.filter((m) => m.role === 'system');
       expect(systemMsgs).toHaveLength(1);
-      expect(systemMsgs[0].content).toContain('completed without producing a response');
+      expect(systemMsgs[0].content).toContain('before the server said how this ended');
     });
 
     it('does not show fallback when done event was received', async () => {
@@ -308,7 +308,7 @@ describe('workflow error/terminated event handling', () => {
       const conv = useChatStore.getState().conversations.find((c) => c.id === 'c1');
       const systemMsgs = conv!.messages.filter((m) => m.role === 'system');
       expect(systemMsgs).toHaveLength(1);
-      expect(systemMsgs[0].content).toContain('terminated due to an error');
+      expect(systemMsgs[0].content).toMatch(/^Error: /);
     });
 
     it('shows fallback when hydrated run stream ends silently', async () => {
@@ -353,7 +353,7 @@ describe('workflow error/terminated event handling', () => {
       const conv = useChatStore.getState().conversations.find((c) => c.id === 'c1');
       const systemMsgs = conv!.messages.filter((m) => m.role === 'system');
       expect(systemMsgs).toHaveLength(1);
-      expect(systemMsgs[0].content).toContain('completed without producing a response');
+      expect(systemMsgs[0].content).toContain('before the server said how this ended');
     });
   });
 
@@ -394,7 +394,7 @@ describe('workflow error/terminated event handling', () => {
       const conv = useChatStore.getState().conversations.find((c) => c.id === 'c1');
       const systemMsgs = conv!.messages.filter((m) => m.role === 'system');
       expect(systemMsgs).toHaveLength(1);
-      expect(systemMsgs[0].content).toContain('terminated due to an error');
+      expect(systemMsgs[0].content).toMatch(/^Error: /);
       expect(systemMsgs[0].content).toContain('Graph execution failed');
     });
   });

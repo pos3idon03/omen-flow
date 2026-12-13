@@ -35,6 +35,9 @@ export default function DeepAgentChat() {
   const waiting = useDeepAgentStore((s) => s.waiting);
   const leaveWaiting = useDeepAgentStore((s) => s.leaveWaiting);
 
+  /** Whether the plan said so itself. One that cannot be followed any more did not. */
+  const hasEnded = messages[messages.length - 1]?.messageType === 'execution_done';
+
   const [notice, setNotice] = useState({ text: '', failed: false });
   const { stopping, stop, reset: forgetStop } = useStop({
     isWaiting: () => !!waiting,
@@ -89,6 +92,7 @@ export default function DeepAgentChat() {
 
   const showInput =
     planStatus === 'done' ||
+    planStatus === 'stopped' ||
     planStatus === 'error' ||
     planStatus === 'awaiting_clarification' ||
     planStatus === 'awaiting_step_clarification';
@@ -107,7 +111,8 @@ export default function DeepAgentChat() {
               {planStatus === 'awaiting_clarification' && 'Needs clarification'}
               {planStatus === 'awaiting_step_clarification' && 'Agent needs info'}
               {planStatus === 'executing' && (waiting ? 'Waiting for a reviewer' : 'Executing...')}
-              {planStatus === 'done' && 'Complete'}
+              {planStatus === 'done' && (hasEnded ? 'Complete' : 'Ended')}
+              {planStatus === 'stopped' && 'Stopped'}
               {planStatus === 'error' && 'Error'}
             </span>
           )}

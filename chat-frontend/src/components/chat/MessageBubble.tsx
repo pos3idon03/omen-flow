@@ -31,7 +31,7 @@ export default function MessageBubble({ message }: MessageBubbleProps) {
     : isInterrupt
       ? 'bg-amber-50 border border-amber-300 text-amber-900 rounded-bl-md'
       : isSystem
-        ? 'bg-spotify-yellow/10 border border-spotify-yellow/30 text-spotify-yellow rounded-bl-md'
+        ? 'bg-spotify-yellow/10 border border-spotify-yellow/30 text-spotify-white rounded-bl-md'
         : 'bg-spotify-darkgray text-spotify-white border border-spotify-gray rounded-bl-md';
 
   return (

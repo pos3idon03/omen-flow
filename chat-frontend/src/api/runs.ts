@@ -125,7 +125,7 @@ export function subscribeRunEvents(
         else if (!cursor) onError(new Error(`Event stream error: ${err.message}`));
         else if (attempts > SSE_MAX_RECONNECT_ATTEMPTS) {
           onError(new Error(
-            'Connection to the server was lost and could not be re-established. Please refresh and try again.',
+            'The connection to the server was lost. This may still be at work: reload the page to see how it goes on.',
           ));
         } else setTimeout(connect, SSE_RECONNECT_BASE_DELAY_MS * 2 ** (attempts - 1));
       },

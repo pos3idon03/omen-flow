@@ -181,7 +181,7 @@ export function toMessages(records: MessageRecord[]): ChatMessage[] {
       continue;
     }
     const isClarifier = r.message_type === 'clarifier';
-    const isSystemReply = r.message_type === 'error' || r.message_type === 'dismissed';
+    const isSystemReply = ['error', 'terminated', 'dismissed'].includes(r.message_type);
     const responseAttachments = metadata?.response_attachments as Attachment[] | undefined;
     msgs.push({
       id: `${r.id}-r`,

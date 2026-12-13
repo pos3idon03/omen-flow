@@ -26,6 +26,7 @@ export type PlanStatus =
   | 'executing'
   | 'awaiting_step_clarification'
   | 'done'
+  | 'stopped'
   | 'error';
 
 export interface DeepAgentChatMessage {
@@ -432,7 +433,11 @@ export const useDeepAgentStore = create<DeepAgentState>((set, get) => ({
       const hasDone = visible.some((m) => m.messageType === 'execution_done');
       let status: PlanStatus = 'idle';
       if (conv.status === 'completed') status = 'done';
-      else if (conv.status === 'failed') status = 'error';
+      else if (conv.status === 'failed') {
+        // The server stores a plan that the person stopped as a failed one, too.
+        const end = [...visible].reverse().find((m) => m.messageType === 'execution_done');
+        status = end && !end.metadata?.error ? 'stopped' : 'error';
+      }
       else if (conv.status === 'executing') status = 'done';
       else if (hasDone) status = 'done';
       else if (lastPlan) status = 'done';
@@ -510,7 +515,12 @@ function _follow(runId: string, conversationId: string): void {
 function _finishExecutionIfStale(): void {
   const { planStatus } = useDeepAgentStore.getState();
   if (planStatus === 'executing') {
-    useDeepAgentStore.setState({ planStatus: 'done', running: false, runId: null });
+    useDeepAgentStore.setState({
+      error: 'The connection ended before the server said how this plan ended. Open it again to see its results.',
+      planStatus: 'error',
+      running: false,
+      runId: null,
+    });
   } else {
     useDeepAgentStore.setState({ running: false });
   }
@@ -723,7 +733,7 @@ function _handleExecuteEvent(event: DeepAgentSSEEvent): void {
       };
       useDeepAgentStore.setState((s) => ({
         messages: [...s.messages, terminatedMsg],
-        planStatus: 'done',
+        planStatus: 'stopped',
         running: false,
         activeStep: null,
         runId: null,

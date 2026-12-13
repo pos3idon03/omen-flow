@@ -311,7 +311,7 @@ export function subscribeDeepAgentRunEvents(
           onError(
             new Error(
               cursor
-                ? 'Connection lost and could not be re-established. The run continues in the background.'
+                ? 'The connection to the server was lost. The plan may still be at work: open it again to see how it goes on.'
                 : `Event stream error: ${err.message}`,
             ),
           );

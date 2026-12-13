@@ -348,15 +348,28 @@ export function beginRun(get: Get, set: Set, convId: string, startedAt = Date.no
   });
 }
 
+/** Ends the answer of a workflow that was cut off at its step limit (`_CUT_OFF` in the backend). */
+const RESULTS_ABOVE = 'Partial results from completed agents are included above.';
+
+/** The answer of a run, with the results it speaks of. Those came before it, and nobody else keeps them. */
+function withResults(response: string, results: string[]): string {
+  if (!response.includes(RESULTS_ABOVE)) return response;
+  if (results.length > 0) return [...results, response].join('\n\n');
+  return response.replace(` ${RESULTS_ABOVE}`, '');
+}
+
 /** What the store does with the events of a run, wherever the run was started. */
 export function turnHandlers(get: Get, set: Set, turn: Turn) {
   const { find, patch, add, save, turnOf, ask, close, sendStop, setStopping, forgetStop } = conversationsOf(get, set);
   const { convId } = turn;
-  const who = turn.agentId ? 'agent' : 'workflow';
   let over = false;
+  let ended = false;
+  const results: string[] = [];
   atWork.set(convId, turn);
 
-  const end = () => {
+  const end = (isLost = false) => {
+    if (ended) return;
+    ended = true;
     if (atWork.get(convId) === turn) atWork.delete(convId);
     // A stop that was not answered yet can still end the question.
     if (openQuestionIn(find(convId)?.messages ?? [])) setStopping(convId, false);
@@ -365,7 +378,8 @@ export function turnHandlers(get: Get, set: Set, turn: Turn) {
     ids.delete(convId);
     set({ ...(get().runningConversationId === convId ? IDLE : {}), runningConversationIds: ids });
     patch(convId, (c) => (c.activeRunId === turn.runId ? { activeRunId: undefined } : {}));
-    if (turn.runId) clearActiveRun(turn.runId);
+    // After a reload the server can say how a lost run goes on.
+    if (turn.runId && !isLost) clearActiveRun(turn.runId);
   };
 
   /** Steps and thoughts. Another conversation can have taken their place on the screen. */
@@ -463,7 +477,7 @@ export function turnHandlers(get: Get, set: Set, turn: Turn) {
   };
 
   const finish = (event: SSEEvent) => {
-    const response = event.response || '';
+    const response = withResults(event.response || '', results);
     const { runStartedAt, activeTrajectory, expectedDuration } = get();
     const onScreen = get().runningConversationId === convId;
     const name = event.workflow_name || turn.name;
@@ -497,7 +511,13 @@ export function turnHandlers(get: Get, set: Set, turn: Turn) {
   const onEvent = (event: SSEEvent) => {
     if (over) return;
     over = isLastEvent(event.type);
+    handle(event);
+    if (over) end();
+  };
+
+  const handle = (event: SSEEvent) => {
     showProgress(event);
+    if (event.type === 'chunk' && event.content && event.node !== '__system__') results.push(event.content);
 
     if (turn.answers && event.type !== 'error' && event.type !== 'thread_id') {
       turn.answers = undefined;
@@ -521,16 +541,10 @@ export function turnHandlers(get: Get, set: Set, turn: Turn) {
         return;
       }
       const detail = event.message || 'An unexpected error occurred';
-      reportFailure(
-        turn.agentId
-          ? `The agent encountered an error. Please try again.\n\nDetails: ${detail}`
-          : `The workflow was terminated due to an error and could not produce results. Please try again or contact support if the issue persists.\n\nDetails: ${detail}`,
-        'error',
-        { error: detail },
-      );
+      reportFailure(`Error: ${detail}`, 'error', { error: detail });
     } else if (event.type === 'terminated') {
       reportFailure(
-        `The ${who} was terminated before it could complete. No results were produced. You can try sending your message again.`,
+        event.message || 'This was stopped before it ended. An action that was at work may already be partly done.',
         'terminated',
       );
     }
@@ -542,14 +556,14 @@ export function turnHandlers(get: Get, set: Set, turn: Turn) {
     over = true;
     if (isRefusal(err)) refuse(err);
     else add(convId, 'system', `Error: ${err.message}`);
-    end();
+    end(!(err as Error & { status?: number }).status);
   };
 
   const onDone = () => {
     if (!over) {
       over = true;
       reportFailure(
-        `The ${who} completed without producing a response. This may indicate an internal issue. Please try again.`,
+        'The connection ended before the server said how this ended. It may still be at work, or partly done.',
         'error',
         { error: 'no_terminal_event' },
       );

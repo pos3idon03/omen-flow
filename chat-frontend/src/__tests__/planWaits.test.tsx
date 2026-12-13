@@ -30,37 +30,83 @@ const card = () => screen.queryByRole('group', { name: 'Waiting for a reviewer' 
 
 let connections: { push: (event: DeepAgentSSEEvent, id?: string) => Promise<void>; close: () => void; from?: string }[];
 
-describe('a step of a plan that waits for a reviewer', () => {
-  beforeEach(() => {
-    vi.useRealTimers();
-    vi.clearAllMocks();
-    Element.prototype.scrollIntoView = vi.fn();
-    connections = [];
-    vi.mocked(listApprovals).mockResolvedValue({
-      to_give: [], to_receive: [approvalRow({ thread_id: 'step-thread' })], done: [],
+function start() {
+  vi.useRealTimers();
+  vi.clearAllMocks();
+  Element.prototype.scrollIntoView = vi.fn();
+  connections = [];
+  vi.mocked(listApprovals).mockResolvedValue({
+    to_give: [], to_receive: [approvalRow({ thread_id: 'step-thread' })], done: [],
+  });
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+    let out!: ReadableStreamDefaultController;
+    const stream = new ReadableStream({ start: (c) => { out = c; } });
+    connections.push({
+      from: (init!.headers as Record<string, string>)['Last-Event-ID'],
+      push: (event, id = '1-0') => act(async () => {
+        out.enqueue(new TextEncoder().encode(`id: ${id}\ndata: ${JSON.stringify(event)}\n\n`));
+        await new Promise((r) => setTimeout(r));
+      }),
+      close: () => out.close(),
     });
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
-      let out!: ReadableStreamDefaultController;
-      const stream = new ReadableStream({ start: (c) => { out = c; } });
-      connections.push({
-        from: (init!.headers as Record<string, string>)['Last-Event-ID'],
-        push: (event, id = '1-0') => act(async () => {
-          out.enqueue(new TextEncoder().encode(`id: ${id}\ndata: ${JSON.stringify(event)}\n\n`));
-          await new Promise((r) => setTimeout(r));
-        }),
-        close: () => out.close(),
-      });
-      return new Response(stream);
-    });
-    useDeepAgentStore.setState({ ...useDeepAgentStore.getInitialState(), currentPlan: PLAN, conversationId: 'c1' }, true);
+    return new Response(stream);
+  });
+  useDeepAgentStore.setState({ ...useDeepAgentStore.getInitialState(), currentPlan: PLAN, conversationId: 'c1' }, true);
+}
+
+async function execute() {
+  await act(async () => { await useDeepAgentStore.getState().approvePlan(); });
+  render(<MemoryRouter><DeepAgentChat /></MemoryRouter>);
+  return userEvent.setup();
+}
+
+async function waiting() {
+  const user = await execute();
+  await connections[0].push(WAITS, '7-0');
+  return user;
+}
+
+describe('the end of a plan', () => {
+  beforeEach(start);
+
+  it('that was stopped is not called complete', async () => {
+    await execute();
+    await connections[0].push({ type: 'terminated', message: 'Run cancelled by user.' });
+    expect(screen.getByText('Stopped')).toBeInTheDocument();
+    expect(screen.queryByText('Complete')).not.toBeInTheDocument();
   });
 
-  async function waiting() {
-    await act(async () => { await useDeepAgentStore.getState().approvePlan(); });
+  it('is not known when the stream ends without a word', async () => {
+    await execute();
+    await act(async () => { connections[0].close(); await new Promise((r) => setTimeout(r)); });
+    expect(screen.queryByText('Complete')).not.toBeInTheDocument();
+    expect(screen.getByText(/before the server said how this plan ended/)).toBeInTheDocument();
+  });
+
+  it.each([
+    ['Stopped', 'Run was cancelled by user.', undefined], ['Error', 'Execution failed: x', { error: true }],
+  ])('is the same after a reload: %s', async (badge, content, metadata) => {
+    vi.mocked(getDeepAgentConversation).mockResolvedValue({
+      id: 'c1', title: 't', status: 'failed',
+      messages: [{ id: 'm', conversation_id: 'c1', role: 'system', content, message_type: 'execution_done', metadata }],
+    });
     render(<MemoryRouter><DeepAgentChat /></MemoryRouter>);
-    await connections[0].push(WAITS, '7-0');
-    return userEvent.setup();
-  }
+    await act(() => useDeepAgentStore.getState().loadConversation('c1'));
+    expect(screen.getByText(badge)).toBeInTheDocument();
+  });
+
+  it('can be asked for while a step is at work', async () => {
+    const user = await execute();
+    vi.mocked(terminateDeepAgentRun).mockResolvedValue({ terminated: false, run_id: 'run-1', outcome: 'failed', message: 'I could not find out.' });
+    await connections[0].push({ type: 'step_start', step: 1 });
+    await user.click(screen.getByRole('button', { name: 'Stop' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('I could not find out.');
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeEnabled();
+  });
+});
+
+describe('a step of a plan that waits for a reviewer', () => {
+  beforeEach(start);
 
   it('says who answers, and not that the agent needs more information', async () => {
     await waiting();

@@ -85,7 +85,7 @@ describe('subscribeRunEvents reconnection', () => {
     }
 
     await vi.waitFor(() => expect(errorFn).toHaveBeenCalled(), { timeout: 500 });
-    expect(errorFn.mock.calls[0][0].message).toContain('could not be re-established');
+    expect(errorFn.mock.calls[0][0].message).toContain('may still be at work');
   });
 
   it('does not retry when there is no cursor (first connection failure)', async () => {
