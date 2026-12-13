@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { getExtractionProgressUrl } from '../api/rag';
-import { getAuthHeaders } from '../api/client';
+import { getAuthHeaders, refusal } from '../api/client';
 import { readEvents } from '../api/sse';
 import type {
   ExtractionProgressEvent,
@@ -161,10 +161,7 @@ export function useExtractionProgress(
           signal: controller.signal,
         });
 
-        if (!response.ok || !response.body) {
-          setState((prev) => ({ ...prev, isConnected: false }));
-          return;
-        }
+        if (!response.ok) throw await refusal(response, 'The progress could not be loaded');
 
         setState((prev) => ({ ...prev, isConnected: true }));
 

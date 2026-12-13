@@ -16,12 +16,16 @@ apiClient.interceptors.request.use((config) => {
   return config;
 });
 
+function signInAgain(): void {
+  useAuthStore.getState().clearSession();
+  window.location.replace('/signin');
+}
+
 apiClient.interceptors.response.use(
   (response) => response,
   (error) => {
     if (error.response?.status === 401) {
-      useAuthStore.getState().clearSession();
-      window.location.replace('/signin');
+      signInAgain();
       return Promise.reject(error);
     }
     const formatted = formatApiErrorMessage(error.response?.data);
@@ -46,11 +50,15 @@ export function getAuthHeaders(): Record<string, string> {
   return headers;
 }
 
-/** The server's sentence for a refused `fetch`, with its status, code and open question, or the fallback. */
+/**
+ * The server's sentence for a refused `fetch`, with its status, code and open question, or the fallback.
+ * An expired sign-in leads to the sign-in page, as it does for each other request.
+ */
 export async function refusal(
   response: Response,
   fallback: string,
 ): Promise<Error & { status: number; code?: string; question?: object }> {
+  if (response.status === 401) signInAgain();
   const body = await response.json().catch(() => null);
   const message = formatApiErrorMessage(body) ?? `${fallback}: ${response.status}`;
   return Object.assign(new Error(message), { status: response.status, code: body?.code, question: body?.question });

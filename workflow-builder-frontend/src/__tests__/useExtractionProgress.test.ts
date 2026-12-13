@@ -1,13 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { useExtractionProgress } from '../hooks/useExtractionProgress';
+import { AUTH_TOKEN_KEY } from '../constants/auth';
 
 vi.mock('../api/rag', () => ({
   getExtractionProgressUrl: (id: string) => `http://test/rag/${id}/progress`,
-}));
-
-vi.mock('../api/client', () => ({
-  getAuthHeaders: () => ({ Authorization: 'Bearer test-token' }),
 }));
 
 function sseFrame(data: Record<string, unknown>): string {
@@ -35,6 +32,7 @@ function createMockStream(frames: string[]) {
 let fetchMockFn: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
+  localStorage.setItem(AUTH_TOKEN_KEY, 'test-token');
   fetchMockFn = vi.fn();
   vi.stubGlobal('fetch', fetchMockFn);
 });
@@ -237,8 +235,18 @@ describe('useExtractionProgress', () => {
     expect(result.current.isConnected).toBe(false);
   });
 
+  it('leads to the sign-in page when the sign-in has expired', async () => {
+    const replace = vi.fn();
+    vi.stubGlobal('location', { replace });
+    fetchMockFn.mockResolvedValue(new Response('{}', { status: 401 }));
+    renderHook(() => useExtractionProgress('store-1', 'processing'));
+    await tick(50);
+    vi.unstubAllGlobals();
+    expect(replace).toHaveBeenCalledWith('/signin');
+  });
+
   it('sets isConnected false on non-ok response', async () => {
-    mockFetchWithFrames([], 401);
+    fetchMockFn.mockResolvedValue(new Response('{}', { status: 404 }));
 
     const { result } = renderHook(() =>
       useExtractionProgress('store-1', 'processing'),

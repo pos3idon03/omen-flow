@@ -14,6 +14,7 @@ __tests__/MessageExport.test.tsx
 __tests__/approvalRow.ts
 __tests__/approvalText.test.ts
 __tests__/changePassword.test.ts
+__tests__/expiredSignIn.test.ts
 __tests__/formatApiErrorMessage.test.ts
 __tests__/sanitizeRedirect.test.ts
 __tests__/sse.test.ts
