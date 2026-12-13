@@ -241,6 +241,13 @@ class RunNotFoundError(ConversationRefusedError):
         super().__init__("Run not found", status_code=404)
 
 
+class AgentNotAllowedError(ConversationRefusedError):
+    """The caller has no grant for an agent that they want to run."""
+
+    def __init__(self) -> None:
+        super().__init__("Not allowed to use this agent", status_code=403)
+
+
 class OwnerUnknownError(ConversationRefusedError):
     """The store that could tell whose an older conversation is cannot be read."""
 

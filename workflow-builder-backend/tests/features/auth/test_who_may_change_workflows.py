@@ -168,6 +168,7 @@ def test_no_route_of_these_files_is_forgotten():
 
 async def test_chat_users_still_run_workflows_and_agents(client, stored, sign_in, monkeypatch):
     sign_in("Viewer", [{"workflow_id": ID, "access_level": "Executor"}])
+    stored.seed("agent_access", {"user_id": ID, "agent_id": ID})
 
     async def execute(**kwargs):
         return {"thread_id": "t", "workflow_id": ID, "response": "ok", "node_outputs": [], "steps_executed": 1}

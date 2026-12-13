@@ -28,6 +28,7 @@ from app.dtos.agent_dto import (
 )
 from app.features.agents.agent_planner_manager import stream_agent_planner
 from app.features.agents import agent_planner_history
+from app.features.agents.agent_access_manager import ensure_may_use
 from app.features.approvals.approval_settings import validate_approval_settings
 from app.features.auth import ownership
 from app.features.auth.context import AuthContext
@@ -305,6 +306,7 @@ async def chat_stream(
             if request.attachments
             else None
         )
+        await ensure_may_use([agent_id], ctx)
         thread_id = request.thread_id or new_chat_id(agent_id)
         await ownership.claim(thread_id, ctx)
         stream = run_standalone_agent_stream(
@@ -333,6 +335,7 @@ async def resume_chat_stream(
 ):
     """Resume a paused agent after a guard (tool-approval) interrupt."""
     try:
+        await ensure_may_use([agent_id], ctx)
         stream = resume_standalone_agent_stream(
             agent_id=agent_id,
             thread_id=thread_id,

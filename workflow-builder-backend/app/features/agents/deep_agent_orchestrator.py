@@ -29,7 +29,8 @@ from langchain_core.messages import HumanMessage, SystemMessage
 
 from app.utils.config import get_env_int
 
-from app.dal import agent_access_dal, agent_dal, deep_agent_conversation_dal
+from app.dal import agent_dal, deep_agent_conversation_dal
+from app.features.agents.agent_access_manager import list_user_accessible_agent_ids
 from app.utils.llm_compat import detect_vendor
 from app.features.tracing.tracing_projects import (
     get_main_agentic_input_project_name,
@@ -155,9 +156,8 @@ async def _build_agents_catalogue(
     """
     rows = await agent_dal.list_agents()
 
-    if not has_full_access and user_id:
-        allowed_rows = await agent_access_dal.list_access_for_user(user_id)
-        allowed_ids = {str(r["agent_id"]) for r in allowed_rows}
+    if not has_full_access:
+        allowed_ids = await list_user_accessible_agent_ids(user_id)
         rows = [r for r in rows if str(r["id"]) in allowed_ids]
 
     if agent_ids is not None:

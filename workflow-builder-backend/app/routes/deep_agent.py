@@ -22,6 +22,7 @@ from app.dtos.deep_agent_orchestrator_dto import (
     StartDeepAgentRunResponse,
     UpdateDeepAgentConversationRequest,
 )
+from app.features.agents.agent_access_manager import ensure_may_use
 from app.features.agents.deep_agent_orchestrator import (
     stream_execute,
     stream_plan,
@@ -40,6 +41,16 @@ logger = get_logger(__name__)
 router = APIRouter()
 
 NOT_QUEUED = "This cannot be started right now. Please try again in a moment."
+
+
+async def _owner_of_plan_to_run(
+    request: DeepAgentExecuteRequest | DeepAgentResumeRequest | StartDeepAgentRunRequest | ResumeDeepAgentRunRequest,
+    ctx: AuthContext,
+) -> str:
+    """Whom the plan is run for. The client sends the plan, so it may name any agent."""
+    owner = await ownership.require_plan(request.conversation_id, ctx)
+    await ensure_may_use([step.agent_id for step in request.plan.steps], ctx)
+    return owner
 
 
 # ---------------------------------------------------------------------------
@@ -85,7 +96,7 @@ async def execute_stream(
 ):
     """SSE endpoint: execute an approved plan step-by-step."""
     try:
-        owner = await ownership.require_plan(request.conversation_id, ctx)
+        owner = await _owner_of_plan_to_run(request, ctx)
         stream = stream_execute(
             plan=request.plan.model_dump(),
             conversation_id=request.conversation_id,
@@ -112,7 +123,7 @@ async def resume_execute_stream(
 ):
     """SSE endpoint: resume plan execution after a step clarification."""
     try:
-        owner = await ownership.require_plan(request.conversation_id, ctx)
+        owner = await _owner_of_plan_to_run(request, ctx)
         stream = stream_resume_execute(
             plan=request.plan.model_dump(),
             conversation_id=request.conversation_id,
@@ -151,7 +162,7 @@ async def start_run(
     run_id = uuid.uuid4().hex
 
     try:
-        owner = await ownership.require_plan(request.conversation_id, ctx)
+        owner = await _owner_of_plan_to_run(request, ctx)
         await set_run_owner(run_id, owner)
         await enqueue_deep_agent_execute(
             run_id=run_id,
@@ -181,7 +192,7 @@ async def resume_run(
     run_id = uuid.uuid4().hex
 
     try:
-        owner = await ownership.require_plan(request.conversation_id, ctx)
+        owner = await _owner_of_plan_to_run(request, ctx)
         await set_run_owner(run_id, owner)
         await enqueue_deep_agent_resume(
             run_id=run_id,
