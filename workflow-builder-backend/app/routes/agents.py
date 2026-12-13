@@ -33,6 +33,7 @@ from app.features.approvals.approval_settings import validate_approval_settings
 from app.features.auth import ownership
 from app.features.auth.context import AuthContext
 from app.features.auth.dependencies import get_auth_context, require_builder_dep
+from app.features.workflow import deleted_conversations
 from app.features.workflow.agent_tester import (
     new_chat_id,
     run_standalone_agent_stream,
@@ -400,6 +401,7 @@ async def get_chat_history(agent_id: str, thread_id: str):
 async def delete_chat_thread(agent_id: str, thread_id: str):
     """Delete an agent chat thread."""
     await agent_chat_dal.delete_thread(agent_id, thread_id)
+    await deleted_conversations.forget(thread_id)
 
 
 # ---------------------------------------------------------------------------

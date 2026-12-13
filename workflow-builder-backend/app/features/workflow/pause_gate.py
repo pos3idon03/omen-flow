@@ -569,6 +569,13 @@ def _documents_thread(thread_id: str) -> str:
     return f"documents-{thread_id}"
 
 
+async def delete_state(thread_id: str) -> None:
+    """Delete all that is stored for one conversation. Only for the holder of a thread that waits for nothing."""
+    if checkpointer := await get_async_postgres_saver():
+        for stored in (thread_id, _documents_thread(thread_id)):
+            await checkpointer.adelete_thread(stored)
+
+
 async def documents_of(thread_id: str) -> list[str]:
     """The uploaded documents that must be deleted when the workflow run on this thread ends."""
     return (await state_of(_documents_thread(thread_id))).get("ids") or []
