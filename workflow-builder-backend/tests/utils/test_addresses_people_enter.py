@@ -13,7 +13,7 @@ from app.features.rag.embedding_manager import resolve_model_connection
 from app.features.tools import tool_instructions, tool_tester
 from app.features.tools.loaders import mcp
 from app.features.workflow import llm_provider
-from app.utils import url_validator
+from app.utils import image_upload, url_validator
 from app.utils.errors import AddressNotAllowedError
 from app.utils.url_validator import APP_SERVICES, check_service_url, is_safe_url
 
@@ -213,3 +213,72 @@ async def test_a_private_service_may_redirect_within_itself():
 def test_the_worker_has_the_guard_too():
     source = (Path(url_validator.__file__).parents[1] / "features/queue/worker.py").read_text()
     assert "guard_redirects()" in source
+
+
+# -- a name that leads somewhere else after it was checked -----------------------------------
+
+
+@pytest.fixture
+def connected(monkeypatch):
+    """The requests that reach the network. An address in ``down`` takes none."""
+    for name in ("http_proxy", "https_proxy", "all_proxy"):
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.upper(), raising=False)
+
+    async def send(self, request):
+        requests.append(request)
+        if request.url.host in down:
+            raise httpx.ConnectError("no route", request=request)
+        return httpx.Response(200, headers={"content-type": "image/png"}, content=b"png")
+
+    requests, down = [], set()
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", send)
+    return requests, down
+
+
+def leads_to(monkeypatch, *answers):
+    """What the name server says each time, the last one for ever."""
+    said = list(answers)
+    monkeypatch.setattr(url_validator, "_resolve_host", lambda host: said.pop(0) if len(said) > 1 else said[0])
+
+
+async def ask_mcp(url):
+    conn = mcp.build_mcp_connection(url)
+    async with conn["httpx_client_factory"](headers={"a": "b"}) as http:
+        await http.post(conn["url"], json={})
+
+
+async def fetch_picture(url, monkeypatch):
+    async def keep(content, mime, label):
+        return "kept"
+
+    monkeypatch.setattr(image_upload, "_do_upload", keep)
+    return await image_upload._upload_from_http(url, "1")
+
+
+async def test_a_name_that_changes_after_the_check_leads_nowhere(monkeypatch, connected):
+    requests, _ = connected
+    leads_to(monkeypatch, ["8.8.8.8"], ["127.0.0.1"])
+    with pytest.raises(httpx.ConnectError):
+        await ask_mcp("https://tools.example/mcp")
+    leads_to(monkeypatch, ["8.8.8.8"], ["8.8.8.8", "10.0.0.5"])
+    assert await fetch_picture("https://pictures.example/a.png", monkeypatch) is None
+    assert requests == []
+
+
+async def test_it_connects_to_the_address_that_was_checked(monkeypatch, connected):
+    requests, down = connected
+    leads_to(monkeypatch, ["2001:4860:4860::8888", "8.8.8.8"])
+    await ask_mcp("https://tools.example/mcp")
+    [request] = requests
+    assert (request.url.host, request.headers["host"]) == ("8.8.8.8", "tools.example")
+    assert request.extensions["sni_hostname"] == "tools.example", "the certificate is checked for the name"
+    down.add("8.8.8.8")
+    assert await fetch_picture("https://pictures.example/a.png", monkeypatch) == "kept"
+    assert [r.url.host for r in requests[1:]] == ["8.8.8.8", "2001:4860:4860::8888"]
+
+
+async def test_a_named_host_is_still_reached(monkeypatch, connected):
+    monkeypatch.setenv("ALLOWED_PRIVATE_HOSTS", "nas.lan")
+    await ask_mcp("http://nas.lan/mcp")
+    assert [r.url.host for r in connected[0]] == ["nas.lan"]

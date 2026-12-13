@@ -32,7 +32,7 @@ from app.features.shared_files import names
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
 from app.utils.safe_filename import sanitize_filename
-from app.utils.url_validator import is_safe_url
+from app.utils.url_validator import checked_transport, is_safe_url
 
 logger = get_logger(__name__)
 
@@ -200,6 +200,7 @@ async def _upload_from_http(url: str, label: Any) -> str | None:
         async with httpx.AsyncClient(
             timeout=_DOWNLOAD_TIMEOUT,
             follow_redirects=True,
+            transport=checked_transport(),
         ) as client:
             resp = await client.get(url)
             resp.raise_for_status()

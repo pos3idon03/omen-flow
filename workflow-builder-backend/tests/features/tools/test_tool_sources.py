@@ -60,6 +60,7 @@ def test_seeder_builtin_tools_match_instruction_files():
 )
 def test_custom_mcp_connection_by_auth_method(auth_method, api_key, expected):
     conn = mcp.build_mcp_connection("https://mcp.example/mcp", api_key, auth_method)
+    assert conn.pop("httpx_client_factory")
     assert conn == expected
 
 

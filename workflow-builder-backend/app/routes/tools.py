@@ -25,6 +25,21 @@ logger = get_logger(__name__)
 router = APIRouter()
 
 
+def _ensure_key_stays(existing: dict, url: str, api_key: str | None) -> None:
+    """Refuse a new address for a saved key, unless an ``api_key`` is sent too, or ``""`` to remove it."""
+    if not existing.get("api_key") or _address(url) == _address(existing.get("url")):
+        return
+    if api_key != "" and not (api_key or "").strip():
+        raise WorkflowBuilderError(
+            "The URL was changed, so the saved API key was not used for it. Please enter the API key for the new one.",
+            status_code=422,
+        )
+
+
+def _address(url: str | None) -> str:
+    return (url or "").strip().rstrip("/")
+
+
 @router.post("", response_model=ToolResponse, status_code=201)
 async def create_tool(
     request: CreateToolRequest,
@@ -79,6 +94,11 @@ async def update_tool(
             updates["auth_method"] = updates["auth_method"].value
         if updates.get("url"):
             check_service_url(updates["url"])
+        existing = await tool_dal.get_tool(tool_id)
+        if not existing:
+            raise ToolNotFoundError(tool_id)
+        if "url" in updates:
+            _ensure_key_stays(existing, updates["url"], updates.get("api_key"))
         row = await tool_dal.update_tool(tool_id, updates)
         if not row:
             raise ToolNotFoundError(tool_id)

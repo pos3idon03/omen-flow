@@ -1,15 +1,21 @@
 """URL validation utilities to prevent SSRF (Server-Side Request Forgery).
 
 Blocks requests to private networks, loopback addresses, cloud metadata
-endpoints, and link-local ranges.  Resolves hostnames to catch DNS rebinding
-attacks where an external domain points to an internal IP.
+endpoints, and link-local ranges, also when a public name leads there.
+
+A name can lead somewhere else a moment after it was checked. ``checked_transport``
+closes that gap for the HTTP clients that this app makes itself: those of custom
+MCP servers and of pictures. It stays open for models, whose clients are made
+inside LiteLLM and the SDKs of the vendors, and for what another service fetches.
 """
 
+import asyncio
 import functools
 import ipaddress
 import socket
 from typing import Any
 from urllib.parse import urlparse
+from urllib.request import getproxies
 
 import httpx
 
@@ -97,14 +103,6 @@ def is_safe_url(url: str, *, allow_localhost: bool = False) -> bool:
     return True
 
 
-def validate_url(url: str, *, allow_localhost: bool = False) -> None:
-    """Raise ``ValueError`` if *url* is not safe for server-side fetching."""
-    if not is_safe_url(url, allow_localhost=allow_localhost):
-        raise ValueError(
-            f"URL blocked by SSRF policy: {url[:200]}"
-        )
-
-
 def _named_hosts() -> set[str]:
     """Hosts of the own network that the person who runs the app lets through (``ALLOWED_PRIVATE_HOSTS``)."""
     return {h.strip().lower().rstrip(".") for h in get_env("ALLOWED_PRIVATE_HOSTS").split(",") if h.strip()}
@@ -149,3 +147,33 @@ def guard_redirects() -> None:
 
     checked.guarded = True
     httpx._client.BaseClient._build_redirect_request = checked
+
+
+class _CheckedTransport(httpx.AsyncHTTPTransport):
+    """Looks a name up once, refuses it if it leads to the own network, and connects to what it found."""
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        host = request.url.host.lower().rstrip(".")
+        if host in _named_hosts() - APP_SERVICES:
+            return await super().handle_async_request(request)
+        addresses = await asyncio.to_thread(_resolve_host, host)
+        if not addresses:
+            raise httpx.ConnectError("The name of the server was not found", request=request)
+        if host in APP_SERVICES or any(_is_blocked_ip(address) for address in addresses):
+            logger.warning("Connection to a private address refused")
+            raise httpx.ConnectError("An address that may not be used", request=request)
+        error: httpx.TransportError | None = None
+        for address in sorted(addresses, key=lambda a: ":" in a):  # IPv4 first: a container often has no IPv6
+            try:
+                return await super().handle_async_request(httpx.Request(
+                    request.method, request.url.copy_with(host=address), headers=request.headers, stream=request.stream,
+                    extensions={**request.extensions, "sni_hostname": request.url.host},  # the certificate is for the name
+                ))
+            except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+                error = exc
+        raise error  # of the last address
+
+
+def checked_transport() -> httpx.AsyncHTTPTransport | None:
+    """For a client that calls an address which somebody entered. None behind a proxy, which looks names up itself."""
+    return None if getproxies().keys() & {"http", "https", "all"} else _CheckedTransport()
