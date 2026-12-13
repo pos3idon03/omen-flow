@@ -38,6 +38,7 @@ test `the_list_of_rules` fails when a name in this list does not exist.
 | An answer that the graph refuses leaves an end in the activity log | `a_refused_answer_leaves_an_end`: `an_approval`, `an_approved_tool_that_is_gone` |
 | Every tool of a guarded skill asks, except the app's own on a list of exact names | `tools_that_do_not_ask`: `the_listed_tools_do_not_ask_and_only_from_their_own_source`, `without_knowing_the_source_a_listed_name_asks` |
 | A changed, removed or unreadable guard never opens the gate for what already waits | `waiting_question_decides`: `the_answer_counts_when_the_guard_was_removed`, `a_tool_that_could_not_be_loaded_keeps_the_question` |
+| A toolkit that comes back after its guard could not be made is not used without it | `tools_that_do_not_ask`: `a_guarded_toolkit_does_not_come_back_without_its_guard` |
 | Agents ask in every mode: workflow, own chat, plan, deep agent and its subagents | `agent_approvals`: `a_guarded_call_makes_an_approval_and_the_chat_says_it_waits`; `plans_ask`: `a_guarded_step_stops_the_plan_and_says_why`; `deep_mode_asks`: `a_subagent_asks_too` |
 | The answer about a tool that keeps failing is advice and lets nothing through | `each_call_is_asked`: `the_answer_about_a_failing_tool_is_guidance_and_grants_nothing` |
 | The server does not start with a version of LangGraph that it was not checked with | `failed_and_lost_answers`: `neither_program_starts_with_another_library`, `the_library_versions_are_pinned` |
