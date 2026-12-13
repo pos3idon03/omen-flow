@@ -36,6 +36,8 @@ function hexToPixiColor(hex: string): number {
   return parseInt(hex.replace('#', ''), 16);
 }
 
+const chairKey = (color: string) => `chair_dept_${color}`;
+
 function generateTextures(layout: OfficeLayout): void {
   generateFloorWood('floor_main', '#D4A574');
   generateDeskTexture('desk');
@@ -50,16 +52,17 @@ function generateTextures(layout: OfficeLayout): void {
   generateWaterCoolerTexture('water_cooler');
 
   for (const cluster of layout.clusters) {
-    const key = `chair_dept_${cluster.departmentId}`;
-    generateDeptChairTexture(key, cluster.department.color);
+    generateDeptChairTexture(chairKey(cluster.department.color), cluster.department.color);
   }
 }
 
-function getFurnitureTextureKey(furn: PlacedFurniture, _layout: OfficeLayout): string | null {
+function getFurnitureTextureKey(furn: PlacedFurniture, layout: OfficeLayout): string | null {
   switch (furn.kind) {
     case FurnitureKind.DESK: return 'desk';
-    case FurnitureKind.CHAIR:
-      return furn.departmentId ? `chair_dept_${furn.departmentId}` : 'chair';
+    case FurnitureKind.CHAIR: {
+      const cluster = layout.clusters.find((c) => c.departmentId === furn.departmentId);
+      return cluster ? chairKey(cluster.department.color) : 'chair';
+    }
     case FurnitureKind.BOOKSHELF: return 'bookshelf';
     case FurnitureKind.PLANT: return 'plant_0';
     case FurnitureKind.PLANT_SUCCULENT: return 'plant_1';
