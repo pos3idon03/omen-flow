@@ -97,6 +97,7 @@ export default function DeepAgentChat() {
   };
 
   const showInput =
+    (planStatus === 'idle' && !conversationId) ||
     planStatus === 'done' ||
     planStatus === 'stopped' ||
     planStatus === 'left' ||
@@ -128,12 +129,14 @@ export default function DeepAgentChat() {
           )}
         </div>
         <button
+          type="button"
           onClick={reset}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg
+          className="flex min-h-[44px] md:min-h-0 items-center gap-1.5 px-3 py-1.5 rounded-lg
+            focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green
             text-xs text-spotify-silver hover:text-spotify-white
             hover:bg-spotify-gray/30 transition-colors"
         >
-          <RotateCcw size={12} />
+          <RotateCcw size={12} aria-hidden />
           New
         </button>
       </div>
@@ -224,7 +227,8 @@ export default function DeepAgentChat() {
       {/* Input for follow-up after completion or error */}
       {showInput && (
         <div className="px-4 pb-4 pt-2 border-t border-spotify-gray">
-          <div className="rounded-2xl border border-spotify-gray bg-spotify-darkgray px-4 py-3">
+          <div className="rounded-2xl border border-spotify-gray bg-spotify-darkgray px-4 py-3
+            has-[textarea:focus-visible]:ring-2 has-[textarea:focus-visible]:ring-spotify-green">
             <textarea
               ref={textareaRef}
               value={inputText}
@@ -250,7 +254,8 @@ export default function DeepAgentChat() {
                   aria-label="Send"
                   onClick={handleSend}
                   disabled={!canSend}
-                  className="shrink-0 w-8 h-8 flex items-center justify-center rounded-full
+                  className="shrink-0 w-11 h-11 md:w-8 md:h-8 flex items-center justify-center rounded-full
+                    focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green focus-visible:ring-offset-2
                     bg-spotify-green text-white
                     hover:bg-spotify-green-light active:scale-95
                     disabled:opacity-50 disabled:pointer-events-none
@@ -413,8 +418,11 @@ function MessageBubble({ message, isNewestPlan, planNumber }: MessageBubbleProps
         {hasRawOutput && (
           <div className="mt-2 border-t border-spotify-gray/30 pt-1.5">
             <button
+              type="button"
+              aria-expanded={showRawOutput}
               onClick={() => setShowRawOutput(!showRawOutput)}
-              className="flex items-center gap-1 text-[11px] text-spotify-lightgray
+              className="flex min-h-[44px] md:min-h-0 items-center rounded
+                focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green gap-1 text-[11px] text-spotify-lightgray
                 hover:text-spotify-silver transition-colors"
             >
               {showRawOutput ? <ChevronUp size={12} /> : <ChevronDown size={12} />}

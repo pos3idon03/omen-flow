@@ -139,7 +139,8 @@ export default function ChatInput({ disabled = false, question }: ChatInputProps
 
   return (
     <div className="px-4 pb-4 pt-2 bg-spotify-black">
-      <div className="rounded-2xl border border-spotify-gray bg-spotify-darkgray shadow-lg px-4 py-3">
+      <div className="rounded-2xl border border-spotify-gray bg-spotify-darkgray shadow-lg px-4 py-3
+        has-[textarea:focus-visible]:ring-2 has-[textarea:focus-visible]:ring-spotify-green">
         {hasAttachments && (
           <div className="mb-3 space-y-2">
             <div className="flex flex-wrap gap-2">
