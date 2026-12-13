@@ -181,6 +181,48 @@ async def test_a_file_that_is_too_large_is_refused_and_never_cut(manager, worksp
         assert len(await manager.read_file_binary(SESSION_ID, "a.bin")) == 1024 ** 2
 
 
+@pytest.fixture
+async def pipe(workspace):
+    """A named pipe: whoever opens it waits for somebody at its other end."""
+    path = workspace / "a.bin"
+    os.mkfifo(path)
+    yield path
+    other_end = os.open(path, os.O_RDWR | os.O_NONBLOCK)  # lets go whoever still waits, else the tests never end
+    await asyncio.sleep(0.1)
+    os.close(other_end)
+
+
+@pytest.mark.parametrize("name", ["a.bin", "link", "dir"])
+async def test_only_a_file_is_read(manager, workspace, pipe, name):
+    """Code in the sandbox could hold a thread of the service with each pipe that it has read."""
+    (workspace / "link").symlink_to(pipe)
+    (workspace / "dir").mkdir()
+    async with asyncio.timeout(3):
+        with pytest.raises(FileNotFoundError):
+            await manager.read_file_binary(SESSION_ID, name)
+
+
+async def test_reading_a_file_ends_after_its_time(manager, workspace, tmp_path, monkeypatch):
+    """Code in the sandbox can also stop the program that reads."""
+    (program := tmp_path / "head").write_text("#!/bin/sh\nexec sleep 8\n")
+    program.chmod(0o755)
+    (workspace / "a.bin").write_text("x")
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    monkeypatch.setattr(module, "FILE_SECONDS", 0.3, raising=False)
+    async with asyncio.timeout(5):
+        with pytest.raises(module.OutOfTimeError):
+            await manager.read_file_binary(SESSION_ID, "a.bin")
+    assert processes_of_commands() == [] and manager.active_session_count == 1
+
+
+async def test_writing_to_a_pipe_ends_after_its_time(manager, pipe, monkeypatch):
+    monkeypatch.setattr(module, "FILE_SECONDS", 0.3, raising=False)
+    async with asyncio.timeout(5):
+        with pytest.raises(module.OutOfTimeError):
+            await manager.write_file(SESSION_ID, "a.bin", "x")
+    assert processes_of_commands() == []
+
+
 async def test_a_shorter_file_replaces_the_whole_longer_one(manager):
     await manager.write_file(SESSION_ID, "a.txt", "long " * 50_000)
     await manager.write_file(SESSION_ID, "a.txt", "short")

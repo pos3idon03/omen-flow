@@ -37,6 +37,7 @@ SESSION_LABEL, INSTALLATION_LABEL = "sandbox.session", "sandbox.installation"
 
 MAX_OUTPUT_CHARS = 100_000  # of each of the two outputs, with the note that it was cut
 MAX_FILE_BYTES = 50 * 1024 * 1024  # as much as the backend exports
+FILE_SECONDS = 50  # to read or write one. The backend waits for a minute
 
 RUN_VARIABLE = "SANDBOX_RUN"  # in the environment of a command and of all that it starts
 END_TRIES = 3  # of a second each. The backend waits for ten seconds longer than it gives the command
@@ -57,6 +58,10 @@ done
 
 class FileTooLargeError(Exception):
     """More than ``MAX_FILE_BYTES``."""
+
+
+class OutOfTimeError(Exception):
+    """What ran in the sandbox took too long and was ended."""
 
 
 class _Output:
@@ -218,9 +223,19 @@ class ContainerManager:
         session = self._get_session(session_id)
         session.last_used = time.time()
 
+        try:
+            return await self._within(timeout, session, self._docker_exec, command)
+        except OutOfTimeError as exc:
+            return {"stdout": "", "stderr": str(exc), "exit_code": -1, "timed_out": True, "truncated": False}
+
+    async def _within(self, timeout: float, session: SandboxSession, function: Callable[..., Any], *args: Any) -> Any:
+        """Call ``function(container, *args, environment)`` in a thread. After ``timeout`` end what it runs there.
+
+        Code in the sandbox can hold up every command, also ours: with a pipe in place of a file, or by stopping it.
+        """
         run = uuid.uuid4().hex
         running = asyncio.create_task(
-            asyncio.to_thread(self._docker_exec, session.container_id, command, {RUN_VARIABLE: run}),
+            asyncio.to_thread(function, session.container_id, *args, {RUN_VARIABLE: run}),
         )
         await asyncio.wait({running}, timeout=timeout)
         if running.done():
@@ -234,9 +249,9 @@ class ContainerManager:
                 break
         else:
             message += ". It could not be ended, so the sandbox was removed with its files"
-            await self.destroy_session(session_id)
+            await self.destroy_session(session.session_id)
         running.add_done_callback(lambda done: done.cancelled() or done.exception())  # nobody asks for it any more
-        return {"stdout": "", "stderr": message, "exit_code": -1, "timed_out": True, "truncated": False}
+        raise OutOfTimeError(message)
 
     def _end_run(self, container_id: str, run: str) -> None:
         """Kill a command and all that it started. Whether it worked shows when the command returns."""
@@ -279,9 +294,7 @@ class ContainerManager:
         session.last_used = time.time()
         safe_path = self._sanitize_path(path)
         data = content.encode("utf-8")
-        await asyncio.to_thread(
-            self._put_file, session.container_id, safe_path, data,
-        )
+        await self._within(FILE_SECONDS, session, self._put_file, safe_path, data)
         return len(data)
 
     async def write_file_binary(
@@ -291,15 +304,13 @@ class ContainerManager:
         session = self._get_session(session_id)
         session.last_used = time.time()
         safe_path = self._sanitize_path(path)
-        await asyncio.to_thread(
-            self._put_file, session.container_id, safe_path, data,
-        )
+        await self._within(FILE_SECONDS, session, self._put_file, safe_path, data)
         return len(data)
 
     _B64_CHUNK = 65536
 
     def _put_file(
-        self, container_id: str, relative_path: str, data: bytes,
+        self, container_id: str, relative_path: str, data: bytes, environment: dict[str, str],
     ) -> None:
         """Write arbitrary bytes into the container via exec + base64 chunking.
 
@@ -315,13 +326,13 @@ class ContainerManager:
 
         if dir_path not in ("/workspace", "/workspace/", ""):
             mkdir_result = self._docker_exec(
-                container_id, f"mkdir -p {shlex.quote(dir_path)}",
+                container_id, f"mkdir -p {shlex.quote(dir_path)}", environment,
             )
             if mkdir_result["exit_code"] != 0:
                 raise RuntimeError(f"mkdir -p failed: {mkdir_result['stderr']}")
 
         if not data:
-            result = self._docker_exec(container_id, f"touch {quoted_path}")
+            result = self._docker_exec(container_id, f"touch {quoted_path}", environment)
             if result["exit_code"] != 0:
                 raise RuntimeError(f"touch failed: {result['stderr']}")
             return
@@ -334,6 +345,7 @@ class ContainerManager:
             result = self._docker_exec(
                 container_id,
                 f"printf '%s' '{chunk}' | base64 -d {redirect} {quoted_path}",
+                environment,
             )
             if result["exit_code"] != 0:
                 raise RuntimeError(
@@ -357,11 +369,9 @@ class ContainerManager:
         session = self._get_session(session_id)
         session.last_used = time.time()
         safe_path = self._sanitize_path(path)
-        return await asyncio.to_thread(
-            self._get_file_bytes, session.container_id, safe_path,
-        )
+        return await self._within(FILE_SECONDS, session, self._get_file_bytes, safe_path)
 
-    def _get_file_bytes(self, container_id: str, relative_path: str) -> bytes:
+    def _get_file_bytes(self, container_id: str, relative_path: str, environment: dict[str, str]) -> bytes:
         """Read arbitrary bytes from the container via exec + base64.
 
         Uses ``base64`` inside the container instead of ``get_archive``
@@ -371,10 +381,14 @@ class ContainerManager:
         import base64
 
         full_path = f"/workspace/{relative_path}"
+        path = shlex.quote(full_path)
 
         # One more than allowed is read, which shows that there is more
-        command = f"head -c {MAX_FILE_BYTES + 1} {shlex.quote(full_path)} | base64 -w 0; exit ${{PIPESTATUS[0]}}"
-        out, err, exit_code = self._run(container_id, command, 2 * MAX_FILE_BYTES)
+        command = (
+            f"[[ -f {path} ]] || {{ echo 'There is no such file' >&2; exit 1; }}; "
+            f"head -c {MAX_FILE_BYTES + 1} {path} | base64 -w 0; exit ${{PIPESTATUS[0]}}"
+        )
+        out, err, exit_code = self._run(container_id, command, 2 * MAX_FILE_BYTES, environment)
 
         if exit_code != 0:
             raise FileNotFoundError(f"Cannot read {full_path}: {err.text()[0]}")
