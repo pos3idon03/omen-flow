@@ -373,3 +373,21 @@ async def test_an_answer_needs_the_right_to_run_the_workflow(run, client, monkey
     status, body = await says(client, path, "yes", interrupt_id=await run.pause_id())
     assert status == 403 and body == {"detail": "Not allowed to run this workflow"}
     assert run.ran == []
+
+
+@pytest.mark.parametrize("path", QUEUED)
+async def test_a_store_that_is_down_does_not_end_the_question(client, fake_db, fake_redis, monkeypatch, path):
+    """The screens drop a question that has ended. So the answer waits for the worker, with the question it is for."""
+    async def down():
+        return True
+
+    monkeypatch.setattr(pause_gate, "is_store_down", down)
+    status, _ = await says(client, path, "yes", interrupt_id="q-1")
+    assert status == 200 and [j.kwargs["interrupt_id"] for j in fake_redis.jobs] == ["q-1"]
+
+
+@pytest.mark.parametrize("path", ["/workflows/wf-1/execute", "/runs/start"])
+async def test_an_answer_without_a_thread_finds_no_question(run, client, fake_redis, path):
+    status, body = await says(client, path, "yes", interrupt_id="old", thread_id=None)
+    assert status == 409 and (body["detail"], body["code"]) == (NOTHING_ASKED, "no_question_waiting")
+    assert run.texts == [] and fake_redis.jobs == []
