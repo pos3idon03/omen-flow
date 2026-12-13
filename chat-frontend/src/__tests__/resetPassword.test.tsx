@@ -28,7 +28,7 @@ describe('ResetPasswordPage', () => {
         <ResetPasswordPage />
       </MemoryRouter>,
     );
-    expect(screen.getByText('Reset Password')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Reset Password' })).toBeTruthy();
     expect(screen.getByLabelText('New Password')).toBeTruthy();
     expect(screen.getByLabelText('Confirm Password')).toBeTruthy();
   });
@@ -46,7 +46,7 @@ describe('ResetPasswordPage', () => {
     fireEvent.change(screen.getByLabelText('Confirm Password'), {
       target: { value: 'different456' },
     });
-    fireEvent.click(screen.getByText('Reset Password'));
+    fireEvent.click(screen.getByRole('button', { name: 'Reset Password' }));
 
     await waitFor(() => {
       expect(screen.getByText('Passwords do not match')).toBeTruthy();
@@ -70,7 +70,7 @@ describe('ResetPasswordPage', () => {
     fireEvent.change(screen.getByLabelText('Confirm Password'), {
       target: { value: 'newpass123' },
     });
-    fireEvent.click(screen.getByText('Reset Password'));
+    fireEvent.click(screen.getByRole('button', { name: 'Reset Password' }));
 
     await waitFor(() => {
       expect(screen.getByText(/reset successfully/i)).toBeTruthy();

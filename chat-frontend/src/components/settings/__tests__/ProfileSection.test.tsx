@@ -34,10 +34,10 @@ describe('ProfileSection', () => {
     mockRefreshMe.mockResolvedValue(undefined);
   });
 
-  it('renders username and email', () => {
+  it('shows the username in place of a name, and the email, at the top and in the table', () => {
     render(<ProfileSection />);
     expect(screen.getByText('testuser')).toBeInTheDocument();
-    expect(screen.getByText('test@example.com')).toBeInTheDocument();
+    expect(screen.getAllByText('test@example.com')).toHaveLength(2);
   });
 
   it('shows profile info table with username, email, and role', () => {
@@ -185,8 +185,8 @@ describe('ProfileSection', () => {
   it('displays existing display name when set', () => {
     mockUser.display_name = 'Alice Smith';
     render(<ProfileSection />);
-    expect(screen.getByText('Alice Smith')).toBeInTheDocument();
-    expect(screen.getByText('@testuser')).toBeInTheDocument();
+    expect(screen.getAllByText('Alice Smith')).toHaveLength(2);
+    expect(screen.getAllByText('@testuser')).toHaveLength(2);
   });
 
   it('shows remove avatar option when avatar is set', () => {

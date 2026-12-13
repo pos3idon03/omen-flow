@@ -1,146 +1,81 @@
-import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Routes, Route } from 'react-router-dom';
-import React from 'react';
-
-const mockFetchLLMConfigs = vi.fn();
-const mockHydrate = vi.fn().mockResolvedValue(undefined);
-const mockSwitchConversation = vi.fn();
-const mockNavigate = vi.fn();
-
-let mockActiveConversationId: string | null = null;
-let mockConversations: { id: string; title: string; mode: string; messages: unknown[]; createdAt: string }[] = [];
-
-vi.mock('react-router-dom', async () => {
-  const actual = await vi.importActual<typeof import('react-router-dom')>('react-router-dom');
-  return {
-    ...actual,
-    useNavigate: () => mockNavigate,
-  };
-});
-
-vi.mock('../stores/workflowStore', () => ({
-  useWorkflowStore: (sel: (s: Record<string, unknown>) => unknown) =>
-    sel({ fetchWorkflows: vi.fn(), fetchLLMConfigs: mockFetchLLMConfigs }),
-}));
-
-vi.mock('../stores/chatStore', () => ({
-  useChatStore: Object.assign(
-    (sel: (s: Record<string, unknown>) => unknown) =>
-      sel({
-        hydrate: mockHydrate,
-        switchConversation: mockSwitchConversation,
-        activeConversationId: mockActiveConversationId,
-        conversations: mockConversations,
-        deleteConversation: vi.fn(),
-        selectedJobPositionId: null,
-        resetChat: vi.fn(),
-        running: false,
-        loadingHistory: false,
-        pendingRouteMatch: null,
-        getActiveMessages: () => [],
-        uploading: false,
-        sendMessage: vi.fn(),
-        stopExecution: vi.fn(),
-        runningConversationIds: new Set(),
-      }),
-    { setState: vi.fn() },
-  ),
-  setChatNavigate: vi.fn(),
-  clearChatNavigate: vi.fn(),
-}));
-
-vi.mock('../stores/uiStore', () => ({
-  useUIStore: (sel: (s: Record<string, unknown>) => unknown) =>
-    sel({ sidebarOpen: true, toggleSidebar: vi.fn(), isMobile: false, setSidebarOpen: vi.fn() }),
-}));
-
-vi.mock('../stores/authStore', () => ({
-  useAuthStore: (sel: (s: Record<string, unknown>) => unknown) =>
-    sel({
-      user: { id: 'u1', username: 'test@omen.io', email: 'test@omen.io', platform_role: 'admin', workflow_access: [] },
-    }),
-}));
-
-vi.mock('../components/chat/MessageList', () => ({
-  default: () => <div data-testid="message-list">MessageList</div>,
-}));
-
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import ThreadsPage from '../pages/ThreadsPage';
+import { useAuthStore } from '../stores/authStore';
+import { useChatStore } from '../stores/chatStore';
+import { emptyPage } from './chatPage';
+import { forget, history, records } from './chatServer';
 
-function renderWithRouter(initialPath: string) {
-  return render(
-    <MemoryRouter initialEntries={[initialPath]}>
-      <Routes>
-        <Route path="/threads/:conversationId?" element={<ThreadsPage />} />
-      </Routes>
+const listThreads = vi.hoisted(() => vi.fn());
+vi.mock('../api/history', async () => ({ ...(await import('./chatServer')).history, listThreads }));
+vi.mock('../api/llm', () => ({ listLLMConfigs: vi.fn().mockResolvedValue([]) }));
+vi.mock('../api/approvals', () => ({ listApprovals: vi.fn().mockResolvedValue({ to_give: [], to_receive: [], done: [] }) }));
+
+const saved = (id: string, title: string) => ({ id, title, mode: 'manual', created_at: '2026-01-01T10:00:00Z' });
+const Address = () => <output>{useLocation().pathname}</output>;
+const address = () => screen.getByRole('status', { name: '' }).textContent;
+
+function open(path: string) {
+  render(
+    <MemoryRouter initialEntries={[path]}>
+      <Routes><Route path="/threads/:conversationId?" element={<><Address /><ThreadsPage /></>} /></Routes>
     </MemoryRouter>,
   );
 }
 
-describe('URL-based conversation routing (ThreadsPage)', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    mockActiveConversationId = null;
-    mockConversations = [
-      { id: 'conv-abc', title: 'Chat 1', mode: 'manual', messages: [], createdAt: '2026-01-01' },
-      { id: 'conv-def', title: 'Chat 2', mode: 'auto', messages: [], createdAt: '2026-01-02' },
-    ];
+beforeEach(() => {
+  vi.clearAllMocks();
+  forget();
+  emptyPage();
+  Element.prototype.scrollIntoView = vi.fn();
+  useAuthStore.setState({ user: { id: 'u1', username: 'ann', email: 'a@x.com', platform_role: 'Viewer', workflow_access: [] } });
+  history.listConversations.mockResolvedValue([saved('c1', 'First'), saved('c2', 'Second')]);
+  listThreads.mockResolvedValue({
+    threads: ['c1', 'c2'].map((id) => ({
+      id, title: `Title of ${id}`, entity_name: `Workflow of ${id}`, conversation_type: 'workflow', kind: 'chat', query: null,
+      job_role_name: null, created_at: '2026-01-01T10:00:00Z',
+    })),
+    total: 2, has_more: false,
+  });
+  records.push({
+    id: 'r', chat_id: 'c2', query: 'Write the memo', response: 'It is written.', order_number: 1, workflow_name: null,
+    message_type: 'exchange', created_at: '2026-01-01T10:00:00Z', metadata: null,
+  });
+});
+
+describe('the address of a conversation', () => {
+  it('opens it, with its messages and its title, and without the list', async () => {
+    open('/threads/c2');
+    expect(await screen.findByText('It is written.')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Title of c2' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Threads' })).not.toBeInTheDocument();
+    expect(useChatStore.getState().activeConversationId).toBe('c2');
   });
 
-  it('renders the Threads page header', () => {
-    renderWithRouter('/threads');
-    expect(screen.getByText('Threads')).toBeInTheDocument();
+  it('is reached from the list, and the list from it', async () => {
+    open('/threads');
+    await userEvent.click(await screen.findByText('Workflow of c2'));
+    expect(await screen.findByText('It is written.')).toBeInTheDocument();
+    expect(address()).toBe('/threads/c2');
+    await userEvent.click(screen.getByRole('button', { name: 'Back to the threads' }));
+    expect(screen.getByRole('heading', { name: 'Threads' })).toBeInTheDocument();
+    expect(address()).toBe('/threads');
   });
 
-  it('displays conversations in the list', () => {
-    renderWithRouter('/threads');
-    expect(screen.getByText('Chat 1')).toBeInTheDocument();
-    expect(screen.getByText('Chat 2')).toBeInTheDocument();
+  it('that is not of this person leads back to the list', async () => {
+    open('/threads/somebody-elses');
+    expect(await screen.findByText('Workflow of c1')).toBeInTheDocument();
+    expect(address()).toBe('/threads');
+    expect(history.fetchMessages).not.toHaveBeenCalled();
   });
+});
 
-  it('calls switchConversation when navigating to /threads/:conversationId', async () => {
-    renderWithRouter('/threads/conv-abc');
-    await waitFor(() => {
-      expect(mockSwitchConversation).toHaveBeenCalledWith('conv-abc');
-    });
-  });
-
-  it('calls hydrate on mount', () => {
-    renderWithRouter('/threads');
-    expect(mockHydrate).toHaveBeenCalled();
-    expect(mockFetchLLMConfigs).toHaveBeenCalled();
-  });
-
-  it('shows empty state when no conversations exist', () => {
-    mockConversations = [];
-    renderWithRouter('/threads');
-    expect(screen.getByText('No conversations yet')).toBeInTheDocument();
-  });
-
-  it('does not show thread list in detail view (no split panel)', () => {
-    renderWithRouter('/threads/conv-abc');
-    expect(screen.queryByText('Threads')).not.toBeInTheDocument();
-    expect(screen.queryByPlaceholderText('Search conversations...')).not.toBeInTheDocument();
-  });
-
-  it('shows a back button and conversation title in detail view', async () => {
-    renderWithRouter('/threads/conv-abc');
-    await waitFor(() => {
-      expect(screen.getByText('Chat 1')).toBeInTheDocument();
-    });
-    const backButton = screen.getByRole('button', { name: '' });
-    expect(backButton).toBeInTheDocument();
-  });
-
-  it('navigates back to /threads when back button is clicked', async () => {
-    renderWithRouter('/threads/conv-abc');
-    await waitFor(() => {
-      expect(screen.getByText('Chat 1')).toBeInTheDocument();
-    });
-    const buttons = screen.getAllByRole('button');
-    const backBtn = buttons[0];
-    backBtn.click();
-    expect(mockNavigate).toHaveBeenCalledWith('/threads');
-  });
+it('a person without a role asks for nothing', async () => {
+  useAuthStore.setState({ user: { id: 'u1', username: 'ann', email: 'a@x.com', platform_role: null, workflow_access: [] } });
+  open('/threads');
+  expect(screen.getByRole('heading', { name: 'Threads' })).toBeInTheDocument();
+  expect(listThreads).not.toHaveBeenCalled();
+  expect(history.listConversations).not.toHaveBeenCalled();
 });
