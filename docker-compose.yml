@@ -19,6 +19,9 @@
 #
 # Example:  COMPOSE_PROFILES=ollama,mcp docker compose up --build -d
 #
+# Only this computer reaches it. LISTEN_ADDRESS=0.0.0.0 opens the gateway, the backend
+# and the two apps to your network: read "From a phone" in deploy/README.md first.
+#
 # On a server, add docker-compose.server.yml: see "Running on a server" in
 # deploy/README.md. This file alone has public passwords and mock users.
 #
@@ -44,6 +47,8 @@ x-backend-env: &backend-env
   AUTH_SERVICE_KEY: ${AUTH_SERVICE_KEY:-omen-dev-auth-service-key}
   MCP_INTERNAL_API_KEY: ${MCP_INTERNAL_API_KEY:-}
   SANDBOX_API_KEY: ${SANDBOX_API_KEY:-omen-dev-sandbox-key}
+  # The tools say whether code in the sandbox has the internet.
+  SANDBOX_NETWORK: ${SANDBOX_NETWORK:-none}
   REDIS_PASSWORD: ${REDIS_PASSWORD:-omen-dev-redis-password}
   DOCUMENTS_READER_URL: ${DOCUMENTS_READER_URL:-http://documents-reader:8030}
   # Private hosts where models and MCP servers may run. By default this computer.
@@ -61,7 +66,7 @@ services:
         JWT_EXPIRE_DAYS: 7
     container_name: auth-gateway
     ports:
-      - "${AUTH_PORT:-8100}:8100"
+      - "${LISTEN_ADDRESS:-127.0.0.1}:${AUTH_PORT:-8100}:8100"
     env_file:
       - ./deploy/env/auth-gateway.env
       - path: ./auth-gateway/.env
@@ -91,7 +96,7 @@ services:
     build: ./workflow-builder-backend
     container_name: workflow-builder-backend
     ports:
-      - "${BACKEND_PORT:-8000}:8000"
+      - "${LISTEN_ADDRESS:-127.0.0.1}:${BACKEND_PORT:-8000}:8000"
     env_file: *backend-env-files
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -164,7 +169,7 @@ services:
       VITE_SIGNUP_ENABLED: ${SIGNUP_ENABLED:-true}
     # On Windows, use http://127.0.0.1:3000 if localhost fails (IPv6 loopback vs Docker publish).
     ports:
-      - "${BUILDER_FRONTEND_PORT:-3000}:80"
+      - "${LISTEN_ADDRESS:-127.0.0.1}:${BUILDER_FRONTEND_PORT:-3000}:80"
     deploy:
       resources:
         limits:
@@ -184,7 +189,7 @@ services:
       VITE_SIGNUP_ENABLED: ${SIGNUP_ENABLED:-true}
     # On Windows, use http://127.0.0.1:3001 if localhost fails (IPv6 loopback vs Docker publish).
     ports:
-      - "${CHAT_FRONTEND_PORT:-3001}:80"
+      - "${LISTEN_ADDRESS:-127.0.0.1}:${CHAT_FRONTEND_PORT:-3001}:80"
     deploy:
       resources:
         limits:
@@ -574,8 +579,8 @@ services:
       - SANDBOX_CPU_LIMIT=0.5
       - SANDBOX_MAX_SESSIONS=10
       - SESSION_TTL_SECONDS=900
-      # "none" cuts sandbox code off from every network, the internet included.
-      - SANDBOX_NETWORK=${SANDBOX_NETWORK:-bridge}
+      # "none" cuts sandbox code off from every network. "bridge" gives it the internet.
+      - SANDBOX_NETWORK=${SANDBOX_NETWORK:-none}
       - SANDBOX_PIDS_LIMIT=64
       - SECCOMP_PROFILE_PATH=/app/seccomp-sandbox.json
       # Set SANDBOX_RUNTIME=runsc to use gVisor when available

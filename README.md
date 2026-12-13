@@ -138,7 +138,7 @@ The **chat-frontend** provides the chat UI: select workflow, send messages, view
 
 ## Running the Project
 
-- **Docker**: From the repo root, run `docker compose up --build -d`. It needs no `.env` files and no API keys; optional services (Ollama, MCP servers, Neo4j, monitoring, ...) are opt-in profiles. See [`deploy/README.md`](deploy/README.md). Backend: port **8000**; workflow-builder-frontend: **3000**; chat-frontend: **3001**; Redis publishes no port; Neo4j: **7474** (HTTP), **7687** (Bolt); Ollama: **11434**; ARQ UI: **8070** (this computer only); Phoenix UI: **6006**; MCP and sandbox ports as in `docker-compose.yml`.
+- **Docker**: Docker Compose 2.24 or newer. From the repo root, run `docker compose up --build -d`. It needs no `.env` files and no API keys; optional services (Ollama, MCP servers, Neo4j, monitoring, ...) are opt-in profiles. See [`deploy/README.md`](deploy/README.md). Backend: port **8000**; workflow-builder-frontend: **3000**; chat-frontend: **3001**; Redis publishes no port; Neo4j: **7474** (HTTP), **7687** (Bolt); Ollama: **11434**; ARQ UI: **8070** (this computer only); Phoenix UI: **6006**; MCP ports as in `docker-compose.yml`. Everything answers on this computer only, because the accounts of a fresh installation are public. To use the app from a phone at home, [set your own password first](deploy/README.md#from-a-phone-or-another-computer-at-home).
 - **Windows + Docker Desktop (frontends “don’t load” in Chrome)**: Browsers often resolve `localhost` to IPv6 (`::1`). Published container ports are usually reachable on **IPv4 loopback only** (`127.0.0.1`), so `http://localhost:3000` may hang or show `ERR_CONNECTION_RESET` while **`http://127.0.0.1:3000`** (workflow builder) and **`http://127.0.0.1:3001`** (chat) work. If unsure, run `curl -v http://localhost:3000/` vs `curl -v http://127.0.0.1:3000/` from the same machine.
 - **Environment**: Local defaults ship in `deploy/env/`; an optional `.env` per service (e.g. `workflow-builder-backend/.env`) overrides them (DB, Redis, LLM keys). Passwords and secrets belong in env only, not hardcoded.
 - **Worker**: The workflow-worker runs the ARQ worker for queued jobs; ensure Redis is available.
@@ -174,6 +174,29 @@ who write as a channel or as an anonymous admin cannot use it.
 4. Paste the second under **Interactivity & Shortcuts**. The Approve and Reject buttons need it.
 5. Under **App Home**, allow messages from the Messages tab, so that people can write to the bot directly.
 6. Invite the bot to each channel where it should read or post: `/invite @your-bot`.
+
+---
+
+## Tests
+
+GitHub runs all of them on every push (`.github/workflows/tests.yml`). These are the same commands,
+from the repo root.
+
+| Part | Needed | Command |
+| --- | --- | --- |
+| Both frontends | Node 20 | `cd chat-frontend && npm ci && npx tsc -b && npm test`, the same in `workflow-builder-frontend` |
+| Files that both frontends share | | `scripts/check-shared-frontend.sh` |
+| Backend | Python 3.12, pandoc, Pango and Cairo (below) | `cd workflow-builder-backend && pip install -r requirements-dev.txt && python -m pytest` |
+| `auth-gateway`, `documents-reader`, `sandbox-service` | Python 3.12 | `cd auth-gateway && pip install -r requirements.txt && python -m pytest`, the same in the others |
+| `mcp-markitdown` | Python 3.12 | `pip install pytest fastapi httpx "uvicorn[standard]" && python -m pytest mcp-markitdown/tests` |
+| Migrations | Docker | `cd workflow-builder-backend && for t in tests/migrations/run_*.sh; do sh $t \|\| break; done` |
+| Queries in a real Postgres | Docker, the packages of the backend | `cd workflow-builder-backend && PYTHON=python sh tests/postgres/run_old_plan_records.sh` |
+| The whole app in a browser | Docker, Python 3.12 | `e2e/run.sh`, see [e2e/README.md](e2e/README.md) |
+
+Give each Python service a virtual environment of its own. On Debian or Ubuntu the backend needs
+`apt-get install pandoc libpango-1.0-0 libpangoft2-1.0-0 libpangocairo-1.0-0 libcairo2`.
+
+Which test proves which rule: [docs/testing](docs/testing).
 
 ---
 

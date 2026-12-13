@@ -225,11 +225,8 @@ Once healthy, your services will be available at:
 
 ## CI/CD — GitHub Actions
 
-The `.github/workflows/deploy.yml` workflow automates deployments:
-
-**Triggers:**
-- **Tag push** — pushing a `version-*` tag redeploys all services
-- **Manual dispatch** — select a single service (or `all`) from the Actions tab
+The `.github/workflows/deploy.yml` workflow deploys. It starts only by hand: in the
+Actions tab choose **Deploy to Koyeb**, **Run workflow**, and a single service or `all`.
 
 **Pipeline stages:**
 1. **Vulnerability scan** — Trivy scans source dependencies and Dockerfile
@@ -238,11 +235,10 @@ The `.github/workflows/deploy.yml` workflow automates deployments:
 3. **Deploy** — runs `koyeb service redeploy` for the selected services (only
    after both scan jobs pass)
 
-To trigger a deploy:
+From the command line:
 
 ```bash
-git tag version-1.2.3
-git push origin version-1.2.3
+gh workflow run deploy.yml -f service=all
 ```
 
 ## File Structure

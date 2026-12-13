@@ -80,7 +80,7 @@ To close sign-up on your own computer, set `SIGNUP_ENABLED=false` in both the ro
 `.env`, which hides the form, and `auth-gateway/.env`, which refuses it.
 
 Deployment-wide values (ports, shared secrets) come from your shell or a root
-`.env` through Compose interpolation: `JWT_SECRET`, `ENCRYPTION_KEY`,
+`.env` through Compose interpolation: `LISTEN_ADDRESS`, `JWT_SECRET`, `ENCRYPTION_KEY`,
 `AUTH_SERVICE_KEY`, `AUTH_GATEWAY_URL`, `REDIS_PASSWORD`, `SANDBOX_API_KEY`, `SANDBOX_NETWORK`, `MOCK_USERS_JSON`, `APP_ENV`,
 `APP_DB_USER`, `APP_DB_PASSWORD`, `APP_DB_NAME`, `OLLAMA_MEMORY_LIMIT`, and others referenced as `${VAR:-default}`
 in `docker-compose.yml`.
@@ -92,9 +92,8 @@ in `docker-compose.yml`.
 
 ### Ports, Redis and the sandbox
 
-Only the gateway, backend and the two frontends are open to your network. Every
-other published port answers on `127.0.0.1` only. Redis, `app-db` and
-`sandbox-service` publish no port.
+Every published port answers on `127.0.0.1` only, so nothing else in your network
+reaches the app. Redis, `app-db` and `sandbox-service` publish no port.
 
 - **Redis** asks for `REDIS_PASSWORD`. To look inside, run
   `docker exec -it redis redis-cli`, which already knows the password.
@@ -114,6 +113,37 @@ other published port answers on `127.0.0.1` only. Redis, `app-db` and
   server, append it to `COMPOSE_FILE` ([why](#3-start)).
 - **`sandbox-service`** answers only calls with `SANDBOX_API_KEY`. The backend and the
   worker send it, and only they share a network with the service.
+
+### From a phone or another computer at home
+
+> [!WARNING]
+> The passwords of `admin@local` and `dev@local` are public, and so is the default `JWT_SECRET`, with
+> which anyone can sign in without a password. Set both values below first. Do this only in a network
+> that you trust, and never forward these ports in your router. For the internet, use the
+> [server setup](#running-on-a-server).
+
+In the root `.env`, with your own password and with the key that `openssl rand -hex 32` prints:
+
+```
+LISTEN_ADDRESS=0.0.0.0
+JWT_SECRET=<the key>
+MOCK_USERS_JSON=[{"username":"admin","password":"<your password>","email":"admin@local","platform_role":"SuperAdmin"}]
+```
+
+Run `docker compose up -d`. Then open `http://<address of this computer>:3001` (chat) or `:3000`
+(builder) on the phone. `hostname -I` (Linux), `ipconfig` (Windows) or the network settings show the
+address, such as `192.168.1.20`. If nothing opens, allow the two ports in the firewall of the computer.
+
+`LISTEN_ADDRESS` also opens the gateway (8100) and the backend (8000). With the address of this
+computer in your network in place of `0.0.0.0`, only that network reaches it, but `127.0.0.1` no longer works.
+
+### How long a sign-in lasts
+
+Seven days from the password (`JWT_EXPIRE_DAYS`). It ends earlier, on every device, when the password,
+the second factor or the role changes or the person is deleted; whoever changes their own password stays
+signed in there. A change reaches the backend with the next token, so within 15 minutes
+(`ACCESS_TOKEN_MINUTES`). A run or a plan that is under way then still goes on to its end. More in
+[auth-gateway/README.md](../auth-gateway/README.md#when-a-sign-in-ends).
 
 ### Personal bots and the gateway
 
@@ -150,19 +180,21 @@ ALLOWED_PRIVATE_HOSTS=host.docker.internal,gpu.lan,192.168.1.20
 
 ### What sandbox code can reach
 
-Code in the sandbox is cut off from Redis, the databases and `sandbox-service`, but
-it has the internet and can also reach your computer and your local network:
+Nothing: by default it has no network at all. It cannot call web addresses or install
+packages. Python is there with pandas, numpy, scipy, matplotlib, openpyxl, XlsxWriter,
+python-docx and pypdf.
+
+`SANDBOX_NETWORK=bridge` in the root `.env`, then `docker compose up -d`, gives it the internet.
+It stays cut off from Redis, the databases and `sandbox-service`, but the code, which a model
+wrote, can then also send your data anywhere and reach your computer and your local network:
 
 - **Docker Desktop:** every port that is open on your computer, `127.0.0.1` included,
   through `host.docker.internal`. That covers the published ports of this stack (the
   gateway with its public development users, Neo4j, Grafana and the other modules you
   turned on, and `app-db` if you opened its port) and any other program you run.
-- **Docker Engine on Linux:** the ports that are open to your network, so the gateway,
-  backend and frontends, but not those on `127.0.0.1`.
+- **Docker Engine on Linux:** the ports that are open to your network, with `LISTEN_ADDRESS`
+  also the gateway, backend and frontends, but not those on `127.0.0.1`.
 - **Both:** the other devices in your network, such as the router, a NAS or a printer.
-
-If your sandbox code needs no internet, set `SANDBOX_NETWORK=none` in the root `.env`.
-It then reaches nothing, and cannot install packages or call web addresses.
 
 ## Limitations of the local database
 
@@ -246,8 +278,7 @@ COMPOSE_FILE=docker-compose.yml:docker-compose.server.yml:deploy/compose.gpu.yml
 
 If it happens anyway, `AUTH_PROVIDER=real` in `.env` makes the gateway refuse to
 start, so the mock users do not work. That is why the server setup does not start
-without this line. The four main ports are then open on every
-network address until you run plain `docker compose up -d` again.
+without this line.
 
 Check the gateway with `docker logs auth-gateway`. It says
 `Seed admin: ensured SuperAdmin` once the administrator exists.
@@ -315,9 +346,9 @@ docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' gra
 ssh -L 3300:<address>:3000 you@server
 ```
 
-Code in the sandbox can reach the internet, and with it the address where Azure and
-AWS hand out the credentials of the virtual machine (`169.254.169.254`). If the
-code needs no internet, set `SANDBOX_NETWORK=none`. Otherwise give the machine no
+Code in the sandbox has no network. If you give it the internet with
+`SANDBOX_NETWORK=bridge`, it also reaches the address where Azure and AWS hand out the
+credentials of the virtual machine (`169.254.169.254`). Then give the machine no
 managed identity or IAM role. On AWS, also require IMDSv2 with a hop limit of 1.
 
 ### 6. Redis services
@@ -343,6 +374,13 @@ If `.env` misses another value that the new version needs, the start stops and n
 Update the backend, the worker and both frontends together, as this command does:
 an older page cannot answer the approvals of a newer backend. People who have the
 builder or the chat open must reload the page.
+
+From a version before sign-ins had an end (gateway migration `007`):
+
+- Put a new `JWT_SECRET` in `.env`. Older tokens last for days, and the gateway would still renew
+  them. Everybody signs in once more.
+- `.env` still has `SANDBOX_NETWORK=bridge` from the older example. Change it to `none`, unless the
+  code in the sandbox needs the internet. With the `sandbox` profile, build `sandbox-base` again.
 
 `db-migrate` applies new migrations, and the gateway its own when it starts. If
 `sandbox-service/Dockerfile.sandbox` changed, build `sandbox-base` again (step 3).

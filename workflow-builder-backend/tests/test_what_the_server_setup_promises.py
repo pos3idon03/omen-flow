@@ -12,6 +12,7 @@ from app.utils import encryption
 ROOT = Path(__file__).resolve().parents[2]
 pytestmark = pytest.mark.skipif(not (ROOT / "docker-compose.yml").exists(), reason="only the backend is here")
 
+ADDRESS = "${LISTEN_ADDRESS:-127.0.0.1}:"
 OPEN = {"auth-gateway", "workflow-builder-backend", "workflow-builder-frontend", "chat-frontend"}
 # Public values of the development setup that a server must replace.
 SECRETS = {
@@ -41,9 +42,22 @@ def required(name: str) -> set[str]:
     return set(re.findall(r"\$\{(\w+):\?", re.sub(r"(?m)^\s*#.*$", "", (ROOT / name).read_text())))
 
 
-def test_at_home_only_the_four_are_open_to_the_network():
-    found = ports("docker-compose.yml")
-    assert {name for name, published in found.items() if not all(p.startswith("127.0.0.1:") for p in published)} == OPEN
+def test_at_home_nothing_is_open_to_the_network_and_one_variable_opens_the_four():
+    """The accounts of a fresh installation are public, so whoever reaches it is its administrator."""
+    for name, published in ports("docker-compose.yml").items():
+        assert all(p.startswith(ADDRESS if name in OPEN else "127.0.0.1:") for p in published), name
+    assert OPEN <= set(ports("docker-compose.yml"))
+
+
+def test_sandbox_code_has_no_network_unless_somebody_turns_it_on():
+    found = services("docker-compose.yml")
+    assert "SANDBOX_NETWORK=${SANDBOX_NETWORK:-none}" in found["sandbox-service"]["environment"]
+    for name in ("workflow-builder-backend", "workflow-worker"):  # they tell the agent what its code can reach
+        assert found[name]["environment"]["SANDBOX_NETWORK"] == "${SANDBOX_NETWORK:-none}"
+    for example in ("deploy/server.env.example", "deployment/.env.template"):
+        assert re.findall(r"(?m)^SANDBOX_NETWORK=(.*)$", (ROOT / example).read_text()) == ["none"], example
+    code = (ROOT / "sandbox-service/app/services/container_manager.py").read_text()
+    assert re.findall(r'"SANDBOX_NETWORK", "(\w+)"', code) == ["none"]
 
 
 def test_redis_the_databases_and_the_sandbox_publish_nothing():

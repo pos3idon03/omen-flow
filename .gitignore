@@ -24,5 +24,4 @@ gcp-oauth.keys.json
 __pycache__
 debug-*.log
 *.pyc
-test-reports
 .venv
