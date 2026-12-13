@@ -1,11 +1,11 @@
 """Workflow compilation, execution, streaming, and thread management endpoints."""
 
-import json
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
+from app.features.auth import ownership
 from app.features.auth.context import AuthContext
 from app.features.auth.dependencies import get_auth_context
 from app.dtos.execution_dto import (
@@ -22,7 +22,9 @@ from app.dtos.execution_dto import (
 )
 from app.features.workflow import workflow_executor
 from app.features.workflow.pause_gate import AppAnswer
+from app.features.workflow.run_event_stream import set_run_owner
 from app.features.workflow.workflow_compiler import compile_workflow
+from app.routes.owned import may_follow, own_run, own_thread, sse_of_run
 from app.routes.refusal import Refusal
 from app.utils.errors import ConversationRefusedError, WorkflowBuilderError
 from app.utils.logger import get_logger
@@ -63,10 +65,12 @@ async def execute_workflow(
                 detail="Not allowed to run this workflow",
             )
         attachments = [a.model_dump() for a in request.attachments] if request.attachments else None
+        thread_id = request.thread_id or workflow_executor.new_thread_id()
+        await ownership.claim(thread_id, ctx)
         result = await workflow_executor.execute_workflow(
             workflow_id=workflow_id,
             message=request.message,
-            thread_id=request.thread_id,
+            thread_id=thread_id,
             attachments=attachments,
             requester_user_id=ctx.user_id,
             app=AppAnswer(request.interrupt_id, ctx.can_manage_roles()),
@@ -90,10 +94,12 @@ async def execute_workflow_stream(
                 detail="Not allowed to run this workflow",
             )
         attachments = [a.model_dump() for a in request.attachments] if request.attachments else None
+        thread_id = request.thread_id or workflow_executor.new_thread_id()
+        await ownership.claim(thread_id, ctx)
         stream = workflow_executor.execute_workflow_stream(
             workflow_id=workflow_id,
             message=request.message,
-            thread_id=request.thread_id,
+            thread_id=thread_id,
             attachments=attachments,
             requester_user_id=ctx.user_id,
             app=AppAnswer(request.interrupt_id, ctx.can_manage_roles()),
@@ -107,7 +113,9 @@ async def execute_workflow_stream(
         raise HTTPException(status_code=e.status_code, detail=e.message)
 
 
-@router.post("/threads/{thread_id}/resume", response_model=ExecuteWorkflowResponse)
+@router.post(
+    "/threads/{thread_id}/resume", response_model=ExecuteWorkflowResponse, dependencies=[Depends(own_thread)],
+)
 async def resume_workflow(
     thread_id: str,
     request: ResumeWorkflowRequest,
@@ -134,7 +142,7 @@ async def resume_workflow(
         raise Refusal(e)
 
 
-@router.post("/threads/{thread_id}/resume/stream")
+@router.post("/threads/{thread_id}/resume/stream", dependencies=[Depends(own_thread)])
 async def resume_workflow_stream(
     thread_id: str,
     request: ResumeWorkflowRequest,
@@ -165,21 +173,19 @@ async def resume_workflow_stream(
         raise HTTPException(status_code=e.status_code, detail=e.message)
 
 
-@router.post("/threads/{thread_id}/terminate", response_model=TerminateResponse)
-async def terminate_thread(
-    thread_id: str,
-    _: AuthContext = Depends(get_auth_context),
-):
+@router.post(
+    "/threads/{thread_id}/terminate", response_model=TerminateResponse, dependencies=[Depends(own_thread)],
+)
+async def terminate_thread(thread_id: str):
     """Terminate an in-flight thread and its workflow run."""
     result = await workflow_executor.terminate_workflow(thread_id)
     return TerminateResponse(**result)
 
 
-@router.get("/threads/{thread_id}/history", response_model=ThreadHistoryResponse)
-async def get_thread_history(
-    thread_id: str,
-    _: AuthContext = Depends(get_auth_context),
-):
+@router.get(
+    "/threads/{thread_id}/history", response_model=ThreadHistoryResponse, dependencies=[Depends(own_thread)],
+)
+async def get_thread_history(thread_id: str):
     """Return conversation history for a thread."""
     return ThreadHistoryResponse(
         thread_id=thread_id,
@@ -215,10 +221,11 @@ async def start_run(
             )
 
     run_id = uuid.uuid4().hex
-    thread_id = request.thread_id or f"thread_{uuid.uuid4().hex[:12]}"
+    thread_id = request.thread_id or workflow_executor.new_thread_id()
     attachments = [a.model_dump() for a in request.attachments] if request.attachments else None
 
     try:
+        await set_run_owner(run_id, await ownership.claim(thread_id, ctx))
         await enqueue_user_workflow(
             run_id=run_id,
             workflow_id=request.workflow_id,
@@ -252,6 +259,7 @@ async def resume_run(
     attachments = [a.model_dump() for a in request.attachments] if request.attachments else None
 
     try:
+        await set_run_owner(run_id, await ownership.require(request.thread_id, ctx))
         await enqueue_user_resume(
             run_id=run_id,
             workflow_id=request.workflow_id,
@@ -274,23 +282,12 @@ async def resume_run(
 async def stream_run_events(
     run_id: str,
     request: Request,
-    _: AuthContext = Depends(get_auth_context),
+    followed: bool = Depends(may_follow),
 ):
     """SSE endpoint that streams events from a queued run. Supports reconnection
     via the standard ``Last-Event-ID`` header."""
-    from app.features.workflow.run_event_stream import subscribe_events, KEEPALIVE_EVENT_TYPE
-
-    last_event_id = request.headers.get("Last-Event-ID", "0")
-
-    async def event_generator():
-        async for entry_id, event in subscribe_events(run_id, last_event_id):
-            if event.get("type") == KEEPALIVE_EVENT_TYPE:
-                yield ": keepalive\n\n"
-                continue
-            yield f"id: {entry_id}\ndata: {json.dumps(event, default=str)}\n\n"
-
     return StreamingResponse(
-        event_generator(),
+        sse_of_run(run_id, request.headers.get("Last-Event-ID", "0"), followed),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
     )
@@ -299,22 +296,19 @@ async def stream_run_events(
 @router.get("/runs/{run_id}/status", response_model=RunStatusResponse)
 async def get_run_status(
     run_id: str,
-    _: AuthContext = Depends(get_auth_context),
+    followed: bool = Depends(may_follow),
 ):
     """Quick poll endpoint to check the current state of a queued run."""
     from app.features.workflow.run_event_stream import get_run_status as _get_status
 
-    result = await _get_status(run_id)
+    result = await _get_status(run_id) if followed else None
     if result is None:
         return RunStatusResponse(run_id=run_id, status="pending")
     return RunStatusResponse(**result)
 
 
-@router.post("/runs/{run_id}/terminate", response_model=TerminateResponse)
-async def terminate_run(
-    run_id: str,
-    _: AuthContext = Depends(get_auth_context),
-):
+@router.post("/runs/{run_id}/terminate", response_model=TerminateResponse, dependencies=[Depends(own_run)])
+async def terminate_run(run_id: str):
     """Stop a queued or running run, or one that waits for an answer, which then counts no more."""
     from app.features.workflow import stop
     from app.features.workflow.run_event_stream import get_run_status as _get_status

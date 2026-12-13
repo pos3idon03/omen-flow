@@ -12,7 +12,7 @@ from app.graph.nodes.agent_node import factory, reviewed_calls
 from app.utils.errors import NoQuestionError
 from tests.features.approvals.agent_kit import agent_config, asks, call
 from tests.features.approvals.test_a_stopped_run_never_acts import MAIL, PARTLY, SEND, for_the_sender, typed
-from tests.features.approvals.test_agent_approvals import chat  # noqa: F401
+from tests.features.approvals.test_agent_approvals import USER, chat  # noqa: F401
 from tests.features.approvals.test_nobody_asked import statuses
 from tests.features.approvals.test_plans_ask import plan, three_steps  # noqa: F401
 from tests.features.approvals.test_stop_and_shutdown import job
@@ -144,7 +144,7 @@ async def test_a_step_that_failed_after_the_agent_was_done_is_not_repeated(
     assert team.ran == [SEND] and PARTLY in str(chat.events)
 
 
-async def test_a_plan_does_not_repeat_it(plan, chat, team, rows, answer, crash, cut_off):  # noqa: F811
+async def test_a_plan_does_not_repeat_it(plan, chat, team, fake_db, rows, answer, crash, cut_off):  # noqa: F811
     """The plan has failed. What is typed in the chat of its agent, on the same thread, repeats nothing."""
     three_steps(team, "Fine.")
     await plan()
@@ -153,5 +153,7 @@ async def test_a_plan_does_not_repeat_it(plan, chat, team, rows, answer, crash, 
     await answer()
     again()
     assert team.ran == [SEND] and plan.status() == "failed" and await plan.go_on() == []
+    for row in fake_db.rows("conversation_owners"):
+        row["user_id"] = USER  # the one who chats
     await chat(message="no, stop", thread_id=thread)
     assert team.ran == [SEND] and PARTLY in str(chat.events)

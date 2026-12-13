@@ -32,12 +32,14 @@ QUEUE_PREFIX = "thread_queue:"
 PLANS_PREFIX = "plan_runs:"
 PLAN_ASKED_PREFIX = "plan_asked:"
 PLANS_BEGUN_PREFIX = "plans_begun:"
+RUN_OWNER_PREFIX = "run_owner:"
 RUN_TTL_SECONDS = 3600
 # Longer than a job can live: an answer is queued up to a day after it was given
 # (approval_resume.REQUEUE_UNTIL), arq starts a job up to a day after it was
 # queued, and the longest one then runs for 4 hours.
 BEGUN_TTL_SECONDS = 3 * 24 * 3600
 PLANS_TTL_SECONDS = 30 * 24 * 3600  # a plan may wait for its reviewer much longer than a job lives
+RUN_OWNER_TTL_SECONDS = PLANS_TTL_SECONDS  # no record of a run is kept for longer
 STOP_CHECK_SECONDS = 0.5
 STOP_ANSWER_SECONDS = 5
 TERMINAL_EVENT_TYPES = frozenset({"done", "interrupted", "interrupt", "terminated", "error"})
@@ -177,6 +179,16 @@ async def begun_at(run_id: str) -> datetime | None:
     """When the graph of this run began, if it did."""
     time, _ = await _begun(run_id)
     return datetime.fromisoformat(time) if time else None
+
+
+async def set_run_owner(run_id: str, user_id: str) -> None:
+    """Store whom the conversation of a run belongs to (see ``auth.ownership``). Before its job is queued."""
+    await redis_manager.redis.set(f"{RUN_OWNER_PREFIX}{run_id}", user_id, ex=RUN_OWNER_TTL_SECONDS)
+
+
+async def run_owner(run_id: str) -> str | None:
+    """See ``set_run_owner``. None for a run that nothing is known about."""
+    return await redis_manager.redis.get(f"{RUN_OWNER_PREFIX}{run_id}")
 
 
 async def mark_queued(run_id: str, thread_id: str, asker: str | None = None) -> None:

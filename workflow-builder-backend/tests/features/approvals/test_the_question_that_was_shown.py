@@ -198,7 +198,7 @@ async def test_the_conversation_so_far_does_not_hide_an_approval(run, client, mo
 # -- who is told -------------------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("user_id,role,told", [
-    (USER, "Builder", True), (OTHER, "Builder", False), (OTHER, "Admin", True), (OTHER, "SuperAdmin", True),
+    (USER, "Builder", True), (OTHER, "Admin", True), (OTHER, "SuperAdmin", True), (OTHER, "Builder", False),
 ])
 @pytest.mark.parametrize("path", PLAIN + QUEUED + STREAMS)
 async def test_only_the_starter_and_an_administrator_are_told_the_action(
@@ -208,8 +208,13 @@ async def test_only_the_starter_and_an_administrator_are_told_the_action(
     await start(run, SECRET)
     is_user(monkeypatch, user_id, role)
     caplog.set_level(logging.DEBUG)
-    status, body = await says(client, path, "yes")
-    assert is_refused(status, body) and ("question" in body) is told
+    if told:
+        status, body = await says(client, path, "yes")
+        assert is_refused(status, body) and "question" in body
+    else:
+        response = await client.post(path, json={"workflow_id": "wf-1", "thread_id": "t-1", "message": "yes", "input": "yes"})
+        body = response.json()
+        assert response.status_code == 404 and body == {"detail": "Conversation not found"}
     assert ("purple-elephant" in json.dumps(body)) is told and "purple-elephant" not in caplog.text
 
 
@@ -217,12 +222,16 @@ async def test_only_the_starter_and_an_administrator_are_told_the_action(
 async def test_the_worker_tells_nobody_else_either(run, client, fake_redis, monkeypatch, caplog, role, told):
     for_the_sender(monkeypatch)
     await start(run, SEND, SECRET)
-    is_user(monkeypatch, OTHER, role)
-    _, body = await says(client, "/runs/start", "yes", interrupt_id=await run.pause_id())
+    """Not even if a job of somebody else got past the route."""
+    from app.features.queue.queue_manager import enqueue_user_workflow
+
+    await enqueue_user_workflow(
+        "r2", "wf-1", "yes", "t-1", user_id=OTHER, interrupt_id=await run.pause_id(), is_admin=role == "Admin",
+    )
     await run.replace_pause()
     caplog.set_level(logging.DEBUG)
     await run_job(fake_redis)
-    last = fake_redis.events(body["run_id"])[-1]
+    last = fake_redis.events("r2")[-1]
     assert last["code"] == "question_not_shown" and ("question" in last) is told
     assert "purple-elephant" not in caplog.text
 
@@ -341,11 +350,11 @@ async def test_an_agent_takes_a_no_without_an_id(chat, team, asked_in_chat, path
 
 
 @pytest.mark.parametrize("path", AGENT)
-async def test_another_user_is_not_told_what_an_agent_asks(chat, asked_in_chat, monkeypatch, path):  # noqa: F811
+async def test_another_user_is_not_told_what_an_agent_asks(client, chat, asked_in_chat, monkeypatch, path):  # noqa: F811
     await asked_in_chat()
     is_user(monkeypatch, OTHER)
-    await chat(**said(path, "approved"))
-    assert chat.events[-1] == {"type": "error", "message": READ_IT, "code": "question_not_shown"}
+    response = await client.post(path, json={**said(path, "approved"), "thread_id": "t-1"})
+    assert response.status_code == 404 and response.json() == {"detail": "Conversation not found"}
 
 
 # -- questions for a reviewer ----------------------------------------------------------------------------------------------------
@@ -445,7 +454,7 @@ async def test_an_answer_needs_the_right_to_run_the_workflow(run, client, monkey
 
 
 @pytest.mark.parametrize("path", ROUTED)
-async def test_a_store_that_is_down_does_not_end_the_question(client, monkeypatch, no_router, path):
+async def test_a_store_that_is_down_does_not_end_the_question(client, fake_db, monkeypatch, no_router, path):
     """The screens drop a question that has ended."""
     async def down():
         return True

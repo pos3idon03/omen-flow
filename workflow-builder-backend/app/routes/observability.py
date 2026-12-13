@@ -1,6 +1,6 @@
 """Database-backed workflow observability endpoints."""
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
 from app.dtos.observability_dto import (
     AgentDetailResponse,
@@ -19,6 +19,7 @@ from app.dtos.observability_dto import (
     WorkflowDetailResponse,
     WorkflowListResponse,
 )
+from app.features.auth.dependencies import require_builder_dep
 from app.features.observability import activity_manager
 from app.utils.logger import get_logger
 
@@ -127,7 +128,11 @@ async def get_live_runs():
         raise HTTPException(status_code=500, detail="Failed to fetch live runs")
 
 
-@router.post("/live-runs/{thread_id}/force-stop", response_model=ForceStopResponse)
+@router.post(
+    "/live-runs/{thread_id}/force-stop",
+    response_model=ForceStopResponse,
+    dependencies=[Depends(require_builder_dep)],
+)
 async def force_stop_live_run(thread_id: str):
     """Force-stop a workflow run that appears stuck or interrupted."""
     try:

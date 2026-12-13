@@ -6,7 +6,7 @@ from app.features.workflow import channel_liaison_flow, workflow_executor
 
 
 @pytest.fixture
-def captured(monkeypatch: pytest.MonkeyPatch) -> dict:
+def captured(monkeypatch: pytest.MonkeyPatch, fake_db) -> dict:
     seen: dict = {}
 
     async def fake_execute(workflow_id, service, payload, **kwargs):

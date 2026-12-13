@@ -23,6 +23,7 @@ from app.features.tracing.tracing_projects import (
     get_agent_testing_project_name,
     project_scope,
 )
+from app.features.auth import ownership
 from app.features.observability import activity_manager
 from app.features.workflow import pause_gate, run_origin, stop, thread_lock
 from app.features.workflow.agent_text import NO_RESPONSE, reply_in, written
@@ -647,6 +648,10 @@ async def _retrieve_soul_context_safe(agent_row: dict[str, Any]) -> str:
 # ---------------------------------------------------------------------------
 
 
+def new_chat_id(agent_id: str) -> str:
+    return f"ag-{agent_id[:8]}-{uuid.uuid4().hex[:8]}"
+
+
 async def run_standalone_agent_stream(
     agent_id: str,
     message: str,
@@ -662,6 +667,9 @@ async def run_standalone_agent_stream(
     app: pause_gate.AppAnswer = pause_gate.AppAnswer(),
 ) -> AsyncIterator[str]:
     """Run a standalone agent with persistent chat and stream the response via SSE.
+
+    A route claims its ``thread_id`` first. Without one, as for a step of a plan, this gives the
+    requester a new conversation.
 
     Reuses ``create_agent_node`` for identical behaviour to workflow execution.
     Each standalone agent traces to its own Phoenix project ``ag-{name}-{id8}``
@@ -683,7 +691,9 @@ async def run_standalone_agent_stream(
     agent_row = await agent_dal.get_agent(agent_id)
     if not agent_row:
         raise WorkflowBuilderError(f"Standalone agent '{agent_id}' not found", status_code=404)
-    thread_id = thread_id or f"ag-{agent_id[:8]}-{uuid.uuid4().hex[:8]}"
+    if not thread_id:
+        thread_id = new_chat_id(agent_id)
+        await ownership.record(thread_id, requester_user_id)
 
     async def events() -> AsyncIterator[str]:
         async with _typed_turn(thread_id):

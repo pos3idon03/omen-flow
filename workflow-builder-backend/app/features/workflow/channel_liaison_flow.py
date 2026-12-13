@@ -7,6 +7,7 @@ import uuid
 from typing import Any
 
 from app.dal import pending_route_selection_dal
+from app.features.auth import ownership
 from app.features.channels import channel_replier
 from app.features.workflow import run_origin, workflow_executor
 from app.features.workflow.agent_text import NOTHING_TO_SHOW
@@ -121,6 +122,7 @@ async def _execute_selected(
         "Trigger execution: channel=%s user_id=%s", channel_id, trigger_user_id,
     )
     thread_id, run_id = workflow_executor.new_trigger_thread_id(), workflow_executor.new_graph_run_id()
+    await ownership.record(thread_id, trigger_user_id)
     has_origin = bool(sender_key) and await _record_origin(
         channel, channel_id, channel_type, sender_key, workflow_id, event_payload, thread_id, run_id,
     )

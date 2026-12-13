@@ -29,6 +29,7 @@ from typing import Any
 from app.dal import approval_dal, deep_agent_conversation_dal
 from app.features.agents import deep_agent_orchestrator
 from app.features.approvals import approval_manager, approval_resume
+from app.features.auth.ownership import PLAN_THREAD
 from app.features.queue import queue_manager
 from app.features.workflow import pause_gate
 from app.features.workflow.checkpoint_pool import is_store_down
@@ -61,17 +62,16 @@ NOT_KNOWN = (
 PLAN_ENDED = "This request is out of date: the plan that asked for it has ended, so nothing was approved."
 WENT_ON = "This request is out of date: the plan went on without this step, so nothing was approved."
 CLOSED_TEXT = "This plan has ended, so the action that waited for a reviewer was not run."
-_PLAN_THREAD = "deep-agent-exec-"
 FAILED_TEXT = "This step failed after the reviewer's answer, so the plan was stopped."
 
 
 def plan_thread(conversation_id: str) -> str:
     """The thread under which the activity log, and so Live Runs, has the plans of a conversation. No graph runs on it."""
-    return f"{_PLAN_THREAD}{conversation_id}"
+    return f"{PLAN_THREAD}{conversation_id}"
 
 
 def is_plan_thread(thread_id: str) -> bool:
-    return thread_id.startswith(_PLAN_THREAD)
+    return thread_id.startswith(PLAN_THREAD)
 
 
 async def runs_on(thread_id: str) -> list[str]:

@@ -269,6 +269,7 @@ async def run_scheduled_workflow(
     It can be queued anew an hour after the job ended, when arq forgets the
     result, so the first try looks for the mark too.
     """
+    from app.features.auth import ownership
     from app.features.workflow import workflow_executor
     from app.features.workflow.run_event_stream import begun_thread, secret_of_job
 
@@ -285,6 +286,7 @@ async def run_scheduled_workflow(
         return {"status": await _record_cut_off(ctx, run_id, workflow_id, thread_id)}
 
     try:
+        await ownership.record(thread_id, None)
         result = await _within(_RUN_LIMIT, workflow_executor.execute_workflow(
             workflow_id,
             prompt or "Scheduled run",

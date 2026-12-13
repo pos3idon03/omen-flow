@@ -47,6 +47,11 @@ async def get_thread_messages(
     return result.data
 
 
+async def has_messages(thread_id: str) -> bool:
+    """Whether any agent has talked on this thread."""
+    return bool(db_manager.table(TABLE).select("id").eq("thread_id", thread_id).limit(1).execute().data)
+
+
 async def list_threads(agent_id: str) -> list[dict[str, Any]]:
     """Return all messages grouped by thread, newest thread first."""
     result = (

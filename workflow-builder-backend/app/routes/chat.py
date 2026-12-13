@@ -5,6 +5,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 
+from app.features.auth import ownership
 from app.features.auth.context import AuthContext
 from app.features.auth.dependencies import get_auth_context
 from app.dal import job_position_dal, workflow_dal
@@ -32,8 +33,10 @@ from app.dtos.execution_dto import ExecuteWorkflowResponse, ResumeWorkflowReques
 from app.features.workflow import chat_router
 from app.features.workflow import chat_history
 from app.features.workflow import chat_title_generator
+from app.features.workflow.workflow_executor import new_thread_id
 from app.features.workflow.pause_gate import AppAnswer
 from app.features.workflow.workflows_liaison_internal.types import RoutingContextInput
+from app.routes.owned import own_thread
 from app.routes.refusal import Refusal
 from app.utils.errors import WorkflowBuilderError
 from app.utils.logger import get_logger
@@ -173,10 +176,12 @@ async def route_chat_message(
         attachments = [a.model_dump() for a in body.attachments] if body.attachments else None
         summaries = body.attachment_summaries
         conv_history = [h.model_dump() for h in body.conversation_history] if body.conversation_history else None
+        thread_id = body.thread_id or new_thread_id()
+        await ownership.claim(thread_id, ctx)
         result = await chat_router.route_and_execute(
             message=body.message,
             llm_config_id=body.llm_config_id,
-            thread_id=body.thread_id,
+            thread_id=thread_id,
             attachments=attachments,
             allowed_execute_workflow_ids=_executor_workflow_ids(ctx),
             requester_user_id=ctx.user_id,
@@ -198,10 +203,12 @@ async def route_chat_message_stream(
     try:
         attachments = [a.model_dump() for a in body.attachments] if body.attachments else None
         conv_history = [h.model_dump() for h in body.conversation_history] if body.conversation_history else None
+        thread_id = body.thread_id or new_thread_id()
+        await ownership.claim(thread_id, ctx)
         stream = chat_router.route_and_execute_stream(
             message=body.message,
             llm_config_id=body.llm_config_id,
-            thread_id=body.thread_id,
+            thread_id=thread_id,
             attachments=attachments,
             allowed_execute_workflow_ids=_executor_workflow_ids(ctx),
             requester_user_id=ctx.user_id,
@@ -218,7 +225,7 @@ async def route_chat_message_stream(
         raise HTTPException(status_code=e.status_code, detail=e.message)
 
 
-@router.post("/threads/{thread_id}/resume/stream")
+@router.post("/threads/{thread_id}/resume/stream", dependencies=[Depends(own_thread)])
 async def resume_chat_stream(
     thread_id: str,
     body: ResumeWorkflowRequest,
@@ -387,7 +394,10 @@ async def list_messages(
     ctx: AuthContext = Depends(get_auth_context),
 ):
     """List messages in a conversation with pagination."""
-    await chat_history.get_conversation(chat_id, user_id=ctx.user_id)
+    try:
+        await chat_history.get_conversation(chat_id, user_id=ctx.user_id)
+    except WorkflowBuilderError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
     result = await chat_history.list_messages(chat_id, limit=limit, offset=offset)
     return PaginatedMessagesResponse(
         messages=[MessageResponse(**m) for m in result["messages"]],

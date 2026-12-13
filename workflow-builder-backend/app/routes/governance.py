@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
+from app.features.auth.dependencies import require_builder_dep
 from app.features.governance.audit_logger import get_audit_chain_hash
 from app.features.governance.governance_service import is_governance_enabled
 from app.features.governance.kill_switch import (
@@ -34,7 +35,7 @@ class GovernanceHealthResponse(BaseModel):
     compliance_grade: str | None
 
 
-@router.post("/kill/{workflow_id}", response_model=KillResponse)
+@router.post("/kill/{workflow_id}", response_model=KillResponse, dependencies=[Depends(require_builder_dep)])
 async def kill_workflow_endpoint(workflow_id: str, body: KillRequest) -> KillResponse:
     """Immediately terminate a running workflow execution."""
     found = kill_workflow(workflow_id, body.reason)

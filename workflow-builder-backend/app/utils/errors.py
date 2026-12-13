@@ -227,6 +227,27 @@ class QuestionNotReadError(ConversationRefusedError):
         )
 
 
+class ConversationNotFoundError(ConversationRefusedError):
+    """It does not exist, or the caller may not know that it does."""
+
+    def __init__(self) -> None:
+        super().__init__("Conversation not found", status_code=404)
+
+
+class RunNotFoundError(ConversationRefusedError):
+    """``ConversationNotFoundError`` for a run."""
+
+    def __init__(self) -> None:
+        super().__init__("Run not found", status_code=404)
+
+
+class OwnerUnknownError(ConversationRefusedError):
+    """The store that could tell whose an older conversation is cannot be read."""
+
+    def __init__(self) -> None:
+        super().__init__("This conversation cannot be opened right now. Please try again in a moment.", status_code=503)
+
+
 class ThreadBusyError(ConversationRefusedError):
     """The thread already has a run."""
 

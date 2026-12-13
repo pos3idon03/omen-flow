@@ -17,7 +17,7 @@ from app.graph.nodes.agent_node import factory, llm_setup, reviewed_calls, tool_
 from app.graph.state import WorkflowState
 from app.utils.errors import ApprovalOutOfDateError, ReviewerRequiredError
 from tests.features.approvals.agent_kit import IN_APP, agent_config, asks, call, one_agent
-from tests.features.approvals.test_agent_approvals import asks_then, chat  # noqa: F401
+from tests.features.approvals.test_agent_approvals import USER, asks_then, chat  # noqa: F401
 
 SEND = ("send_mail", {"to": "a@example.com"})
 MAIL = {"to": "a@example.com"}
@@ -418,7 +418,7 @@ async def test_a_failed_read_is_not_taken_for_a_deleted_agent(chat, team, rows, 
 # -- conversations from before agents had approvals --------------------------------------------------------------------------------
 
 
-async def test_an_old_question_that_nobody_was_asked_does_not_block_the_chat(chat, agents, team, rows):  # noqa: F811
+async def test_an_old_question_that_nobody_was_asked_does_not_block_the_chat(chat, agents, team, fake_db, rows):  # noqa: F811
     async def old_agent(state):
         return {"actions": [interrupt({"type": "guard", "node": "Mailer", "tool_name": "send_mail", "prompt": "?"})]}
 
@@ -429,6 +429,7 @@ async def test_an_old_question_that_nobody_was_asked_does_not_block_the_chat(cha
     await old.compile(checkpointer=agents).ainvoke(
         {"messages": [("user", "Send it")]}, {"configurable": {"thread_id": "t-1"}},
     )
+    fake_db.seed("conversation_owners", {"thread_id": "t-1", "user_id": USER})
     assert await chat("hello") == ["error"]
     assert "It was not run" in chat.events[0]["message"] and rows() == []
     team.says("Hello.")

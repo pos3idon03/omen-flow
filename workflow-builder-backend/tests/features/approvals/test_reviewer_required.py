@@ -23,9 +23,17 @@ SEND = ("send_mail", {"to": "a@example.com"})
 DELETE = ("delete_record", {"id": "7"})
 
 
-def user(monkeypatch, role) -> None:
+def user(monkeypatch, fake_db, role) -> None:
+    """The one whose conversation it is."""
     ctx = AuthContext(unrestricted=False, user_id=str(uuid.uuid4()), platform_role=role)
     monkeypatch.setattr(AuthContext, "dev_unrestricted", classmethod(lambda cls: ctx))
+    fake_db.seed("conversation_owners", {"thread_id": "t-1", "user_id": ctx.user_id})
+
+
+def kept(fake_db) -> str:
+    """Every row but those of the activity log and of the owners, which the first look at an older thread stores."""
+    others = {k: v for k, v in fake_db.tables.items() if k not in ("logger_activity", "conversation_owners")}
+    return json.dumps(others, default=str)
 
 
 def events(response) -> list[dict]:
@@ -70,11 +78,11 @@ async def unchanged(run, fake_db, fake_redis, slack):
     """Pause the run, and check afterwards that nothing at all has changed."""
     await run.start(SEND, DELETE)
     before = await run.snapshot()
-    rows = json.dumps({k: v for k, v in fake_db.tables.items() if k != "logger_activity"}, default=str)
+    rows = kept(fake_db)
     activity, sent = len(fake_db.rows("logger_activity")), len(slack.sent)
     yield
     assert await run.snapshot() == before and run.ran == []
-    assert json.dumps({k: v for k, v in fake_db.tables.items() if k != "logger_activity"}, default=str) == rows
+    assert kept(fake_db) == rows
     assert len(fake_db.rows("logger_activity")) == activity and len(slack.sent) == sent
     assert fake_redis.jobs == []
 
@@ -96,8 +104,8 @@ async def test_a_typed_answer_is_refused_in_a_stream(agent, unchanged, client, n
 
 
 @pytest.mark.parametrize("role", ["Builder", "Admin", "SuperAdmin"])
-async def test_no_role_may_skip_the_reviewer(unchanged, client, monkeypatch, role):
-    user(monkeypatch, role)
+async def test_no_role_may_skip_the_reviewer(unchanged, client, fake_db, monkeypatch, role):
+    user(monkeypatch, fake_db, role)
     path, body = JSON_ROUTES["resume"]
     assert (await client.post(path, json=body)).status_code == 409
 
