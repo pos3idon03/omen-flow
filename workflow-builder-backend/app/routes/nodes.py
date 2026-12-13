@@ -5,6 +5,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 
+from app.features.auth.context import AuthContext
 from app.features.auth.dependencies import require_builder_dep
 from app.dal import node_dal
 from app.dtos.edge_dto import EdgeResponse
@@ -140,11 +141,10 @@ async def delete_node(workflow_id: str, node_id: str):
         raise HTTPException(status_code=e.status_code, detail=e.message)
 
 
-@router.post(
-    "/{workflow_id}/nodes/{node_id}/test/stream",
-    dependencies=[Depends(require_builder_dep)],
-)
-async def test_node_stream(workflow_id: str, node_id: str, request: TestNodeRequest):
+@router.post("/{workflow_id}/nodes/{node_id}/test/stream")
+async def test_node_stream(
+    workflow_id: str, node_id: str, request: TestNodeRequest, ctx: AuthContext = Depends(require_builder_dep),
+):
     """Stream agent node test output as server-sent events."""
     try:
         attachments = [a.model_dump() for a in request.attachments] if request.attachments else None
@@ -152,6 +152,7 @@ async def test_node_stream(workflow_id: str, node_id: str, request: TestNodeRequ
             node_id=node_id,
             message=request.message,
             attachments=attachments,
+            requester_user_id=ctx.user_id,
         )
         return StreamingResponse(
             stream,

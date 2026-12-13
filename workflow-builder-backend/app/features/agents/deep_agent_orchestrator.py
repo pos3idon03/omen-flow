@@ -38,11 +38,13 @@ from app.features.tracing.tracing_projects import (
     project_scope,
 )
 from app.features.settings.settings_manager import get_system_llm_config
+from app.features.templates.template_manager import begin_with_templates
 from app.features.workflow.llm_provider import init_chat_llm_from_db
 from app.features.workflow.prompt_builder import build_date_context
 from app.features.observability import activity_manager
 from app.utils.errors import RunStoppedError, code_of, text_for_people
 from app.utils.logger import get_logger
+from app.utils.run_thread import as_run
 
 logger = get_logger(__name__)
 
@@ -1119,11 +1121,14 @@ async def execute_plan_to_stream(
     step_response: str | None = None,
     completed_before: int = 0,
     begun_id: str | None = None,
+    goes_on: bool = False,
 ) -> dict[str, Any]:
     """Execute an approved plan and publish events to a Redis Stream.
 
     With ``step_response`` the first step has been done already, with this
     result, after ``completed_before`` others. For ``begun_id`` see ``_Execution``.
+    A plan that ``goes_on`` keeps what it made of the templates. The step that asked
+    can be its first one, so the number of the step does not tell.
 
     Called by the arq worker so execution runs independently of any HTTP
     connection. The frontend subscribes to the stream for real-time updates.
@@ -1143,6 +1148,8 @@ async def execute_plan_to_stream(
         completed=completed_before,
         begun_id=begun_id,
     )
+    if not goes_on:
+        await as_run({"configurable": {"thread_id": run.thread_id}}, begin_with_templates())
     await _publish_all(run_id, _execute(run))
     return run.result
 
@@ -1188,4 +1195,5 @@ async def resume_execute_to_stream(
         step_response=step_response,
         completed_before=completed_before,
         begun_id=begun_id,
+        goes_on=True,
     )

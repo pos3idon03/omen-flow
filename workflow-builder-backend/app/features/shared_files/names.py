@@ -11,6 +11,7 @@ exchange files through one flat folder, by name. So that two people never meet t
   neither the model nor a reviewer sees it. A run works on a copy with such a name of what
   it was sent (``give``) and of a template: what one conversation does to it, no other one
   sees. No other upload opens for it, whoever knows the name.
+- A template lies there once as ``original_template_<id>.<ext>``, which only the server writes.
 """
 
 import asyncio
@@ -33,7 +34,7 @@ from app.utils.safe_filename import sanitize_filename, sanitize_for_mcp
 logger = get_logger(__name__)
 
 _RANDOM = re.compile(r"[0-9a-f]{32}(?=[_.])")
-_TEMPLATE = re.compile(r"template_[0-9a-f-]{36}\.")
+_TEMPLATE = re.compile(r"template_([0-9a-f-]{36})\.(.+)")
 FILE_ARGUMENTS = frozenset({"filename", "output_filename", "logo_path", "template_path", "image_path"})
 
 
@@ -45,15 +46,18 @@ def _path(name: str) -> str:
 
 
 def upload_name(storage_path: str | None, original_name: str) -> str | None:
-    """What an upload is called in the shared folder. None when it is none of the app's uploads."""
-    random = _RANDOM.match(PurePosixPath(storage_path or "").name)
-    if not random:
+    """What an upload is called in the shared folder. None when it is none of the app's uploads.
+
+    The random part stands for the whole path. Whoever puts that of somebody else's upload into a path of
+    their own gets another name.
+    """
+    if not storage_path or not _RANDOM.match(PurePosixPath(storage_path).name):
         return None
     try:
         name = sanitize_filename(original_name)
     except ValueError:
         name = "file"
-    return sanitize_for_mcp(f"{random.group()}_{name}")
+    return sanitize_for_mcp(f"{hashlib.sha256(storage_path.encode()).hexdigest()[:32]}_{name}")
 
 
 def shown_name(name: str) -> str:
@@ -107,12 +111,12 @@ def _with_tag(name: str) -> str:
     return sanitize_for_mcp(f"{_tag()}_{name}")
 
 
-def _copy(name: str) -> None:
+def _copy(name: str, source: str | None = None) -> None:
     """Let the calling run have a file as its own. What it has made of it already stays."""
     if os.path.isfile(_path(_with_tag(name))):
         return
     try:
-        with open(_path(name), "rb") as f:
+        with open(_path(source or name), "rb") as f:
             _write(_with_tag(name), f.read())
     except FileNotFoundError:
         pass
@@ -129,12 +133,43 @@ def give(attachments: list[dict[str, Any]] | None) -> None:
             logger.warning("A run goes on without a file that it was sent: %s", type(exc).__name__)
 
 
-def forget_templates() -> None:
-    """Let the calling run begin with the templates as they are, not with what an earlier request made of them."""
-    tag = f"{_tag()}_"
+def original(template: str) -> str:
+    """What the untouched file of a template is called. Not as the runs know it: they once wrote in that very file."""
+    return f"original_{template}"
+
+
+def template_id(template: str) -> str:
+    return _TEMPLATE.match(template)[1]
+
+
+def changed_templates() -> list[str]:
+    """The copies of templates that earlier requests made something of. A copy that nobody changed goes away."""
+    tag, changed = f"{_tag()}_", []
     for path in Path(get_shared_files_dir()).glob(f"{tag}template_*"):
-        if _TEMPLATE.match(path.name.removeprefix(tag)):
+        name = path.name.removeprefix(tag)
+        if not _TEMPLATE.match(name):
+            continue
+        source = Path(_path(original(name)))
+        if source.is_file() and source.read_bytes() == path.read_bytes():
             path.unlink(missing_ok=True)
+        else:
+            changed.append(name)
+    return changed
+
+
+def keep_as_document(template: str, title: str) -> None:
+    """Give a changed copy a name of its own: ``<title>_<the id's first part><random>.<ext>``."""
+    title = re.sub(r"\W+", "_", title)[:60]
+    document = f"{title}_{template_id(template)[:6]}{uuid.uuid4().hex[:6]}.{_TEMPLATE.match(template)[2]}"
+    os.rename(_path(_with_tag(template)), _path(_with_tag(document)))
+
+
+def documents_of(template: str) -> list[str]:
+    """What earlier requests of this conversation made of a template, the one that was changed last at the end."""
+    tag = f"{_tag()}_"
+    name = re.compile(rf"{tag}(.+_)?{template_id(template)[:6]}[0-9a-f]{{6}}\..+")
+    found = [path for path in Path(get_shared_files_dir()).glob(f"{tag}*") if name.fullmatch(path.name)]
+    return [path.name.removeprefix(tag) for path in sorted(found, key=lambda path: path.stat().st_mtime)]
 
 
 def own_name(name: str) -> str:
@@ -144,7 +179,7 @@ def own_name(name: str) -> str:
     """
     plain = sanitize_for_mcp(without_tag(name))
     if _TEMPLATE.match(plain):
-        _copy(plain)
+        _copy(plain, original(plain))
     return _with_tag(plain)
 
 

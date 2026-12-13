@@ -25,7 +25,10 @@ def asks(*calls: dict[str, Any]) -> AIMessage:
 
 
 class ScriptedModel(BaseChatModel):
-    """Says what is in ``script``, in order; ``seen`` holds what it was given each time."""
+    """Says what is in ``script``, in order; ``seen`` holds what it was given each time.
+
+    A function in the script gets the messages and returns what the model says to them.
+    """
 
     script: list[Any] = []
     seen: list[Any] = []
@@ -45,6 +48,7 @@ class ScriptedModel(BaseChatModel):
         if not self.script:
             raise AssertionError("the model was called more often than expected")
         said = self.script.pop(0)
+        said = said(messages) if callable(said) else said
         message = AIMessage(content=said) if isinstance(said, str) else said
         return ChatResult(generations=[ChatGeneration(message=message)])
 

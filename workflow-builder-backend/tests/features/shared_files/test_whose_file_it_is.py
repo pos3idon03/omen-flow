@@ -154,7 +154,19 @@ def test_the_model_is_told_the_name_that_the_tools_know(kind, mime):
     content = build_human_message(
         "Go", [{"file_type": kind, "mime_type": mime, "original_name": "Αναφορά 2026.x", "storage_path": path}],
     ).content
-    assert f"know 'Αναφορά 2026.x' under the filename {'a' * 32}_Αναφορά_2026.x]" in content
+    name = names.upload_name(path, "Αναφορά 2026.x")
+    assert name.endswith("_Αναφορά_2026.x") and f"know 'Αναφορά 2026.x' under the filename {name}]" in content
+
+
+async def test_a_path_with_the_random_part_of_another_upload_opens_nothing(office, send):
+    """The path lies in the folder of the sender, so the owner check lets it through."""
+    anns = await send("ann", b"Ann's", "a.docx", DOCX)
+    path = anns["storage_path"].replace("people/ann/", "people/ben/")
+    whose.check_read([{"storage_path": path}], "ben")
+    bens = {**anns, "storage_path": path}
+    await begin("t-2", bens)
+    for name in (called(bens), called(anns)):
+        assert "not found" in await office("t-2", "word_read", filename=name)
 
 
 async def test_a_file_of_a_bot_has_an_owner_and_a_name_of_its_own(monkeypatch, stored):
@@ -554,11 +566,11 @@ RUNS = {
     "workflow": lambda sent, who: workflow_executor.execute_workflow("wf-1", "go", "t-1", sent, who),
     "queue": lambda sent, who: workflow_executor.execute_workflow_to_stream("r-1", "wf-1", "go", "t-1", sent, who),
     "agent": lambda sent, who: stream(agent_tester.run_standalone_agent_stream("a-1", "go", "t-1", sent, who)),
+    "node": lambda sent, who: stream(node_tester.run_agent_node_test_stream("n-1", "go", sent, who)),
 }
 
 
-TESTS = {  # they know no person
-    "node": lambda sent, who: stream(node_tester.run_agent_node_test_stream("n-1", "go", sent)),
+TESTS = {
     "playground": lambda sent, who: tool_playground.run_playground("w-1", "go", attachments=sent),
 }
 
@@ -588,6 +600,14 @@ async def test_a_run_reads_no_file_of_somebody_else(begun, send, monkeypatch, ki
     except WorkflowBuilderError as refused:
         assert "not one of your uploads" in refused.message
     assert begun == read == []
+
+
+async def test_the_test_of_a_node_knows_who_sent_the_file(client, send, begun, monkeypatch):
+    attachment = await send("ann", b"Ann's")
+    monkeypatch.setattr(node_tester, "_build_initial_state", lambda *args, **kwargs: {"messages": []})
+    body = {"message": "go", "attachments": [attachment]}
+    response = await client.post("/workflows/wf-1/nodes/n-1/test/stream", json=body)
+    assert response.status_code == 200 and '"type": "done"' in response.text
 
 
 # -- files that a text names -----------------------------------------------------------------------------------

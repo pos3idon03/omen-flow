@@ -17,6 +17,7 @@ from app.dal import llm_dal
 from app.features.observability import activity_manager
 from app.features.observability.activity_manager import STEP_LIMIT
 from app.features.shared_files import names, whose
+from app.features.templates.template_manager import begin_with_templates
 from app.features.tracing.tracing_integration import flush_traces
 from app.features.tracing.tracing_projects import get_workflow_project_name, project_scope
 from app.features.workflow import pause_gate, reviewer_questions, run_origin, thread_lock
@@ -360,7 +361,7 @@ async def _take_message(run: _Run, app: pause_gate.AppAnswer) -> str:
         run.query, run.note = answer.query, answer.note
     else:
         await run_origin.begin_app_request(run.thread_id)
-        await as_run(run.config, asyncio.to_thread(names.forget_templates))
+        await as_run(run.config, begin_with_templates())
         run.query = _build_initial_query(
             run.message,
             run.manifest,

@@ -26,6 +26,7 @@ from app.features.tracing.tracing_projects import (
 from app.features.auth import ownership
 from app.features.observability import activity_manager
 from app.features.shared_files import names, whose
+from app.features.templates.template_manager import begin_with_templates
 from app.features.workflow import pause_gate, reviewer_questions, run_origin, stop, thread_lock
 from app.features.workflow.agent_text import NO_RESPONSE, reply_in
 from app.features.workflow.checkpoint_pool import get_async_postgres_saver
@@ -157,11 +158,6 @@ async def _use_files_of_plan(run_config: dict[str, Any], thread_id: str, query: 
     state = query if isinstance(query, dict) and FILES_OF in query else await pause_gate.state_of(thread_id)
     if files_of := state.get(FILES_OF):
         run_config["configurable"][FILES_OF] = files_of
-
-
-def _is_later_step(waits_for: dict[str, Any] | None) -> bool:
-    """Whether an agent goes on with a plan that has begun: what the steps before it made is still wanted."""
-    return bool(waits_for) and waits_for["step_number"] != waits_for["plan"]["steps"][0].get("step_number", 0)
 
 
 # ---------------------------------------------------------------------------
@@ -329,9 +325,8 @@ async def _agent_events(
                         text = extract_text_content(output.content)
                         if not text:
                             logger.info(
-                                "on_chat_model_end: empty text from content_type=%s, repr=%.300s",
+                                "on_chat_model_end: empty text from content_type=%s",
                                 type(output.content).__name__,
-                                repr(output.content)[:300],
                             )
                         if text and not _dedup_text(text):
                             if has_tools:
@@ -737,8 +732,8 @@ async def _run_agent_stream(
     await _save_message(agent_id, thread_id, "user", message, attachments=[a for a in (attachments or [])])
 
     await _use_files_of_plan(run_config, thread_id, query)
-    if answer is None and not _is_later_step(waits_for):
-        await as_run(run_config, asyncio.to_thread(names.forget_templates))
+    if answer is None and waits_for is None:  # a plan does it once, before its first step
+        await as_run(run_config, begin_with_templates())
     await as_run(run_config, asyncio.to_thread(names.give, attachments))
     stream = _stream_graph_events(
         compiled,

@@ -13,7 +13,7 @@ from app.dal import node_dal
 from app.utils.llm_compat import detect_vendor
 from app.features.tracing.tracing_projects import get_testing_project_name, project_scope
 from app.features.observability import activity_manager
-from app.features.shared_files import names
+from app.features.shared_files import names, whose
 from app.features.workflow.agent_text import NO_RESPONSE
 from app.features.workflow.human_message import build_human_message
 from app.graph.nodes.agent_node import create_agent_node
@@ -54,6 +54,7 @@ async def run_agent_node_test_stream(
     node_id: str,
     message: str,
     attachments: list[dict[str, Any]] | None = None,
+    requester_user_id: str | None = None,
 ) -> AsyncIterator[str]:
     """Run a saved agent node in isolation and stream the response via SSE.
 
@@ -77,6 +78,7 @@ async def run_agent_node_test_stream(
 
     from app.features.channels.file_processor import needs_processing, process_raw_attachment
     if attachments and any(needs_processing(a) for a in attachments):
+        whose.check_read(attachments, requester_user_id)
         from app.features.workflow.pdf_policy import normalize_pdf_ocr_mode, resolve_llm_for_ocr
         ocr_mode = normalize_pdf_ocr_mode(config.get("pdf_ocr_mode"))
         llm_kw: dict[str, Any] = {}
@@ -237,4 +239,4 @@ async def _log_node_test_activity(
             finished_at=datetime.now(UTC),
         )
     except Exception as exc:
-        logger.warning("Failed to log node test activity: %s", exc)
+        logger.warning("Failed to log node test activity: %s", type(exc).__name__)
