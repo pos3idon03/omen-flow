@@ -7,7 +7,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from app.dal import tool_dal
 from app.features.tools.loaders.mcp import (
     REMOTE_MCP_SERVERS,
-    build_mcp_connection,
+    get_custom_tools,
     internal_mcp_headers,
 )
 from app.utils.errors import ToolNotFoundError
@@ -24,32 +24,21 @@ async def _get_tool_config(tool_id: str) -> dict[str, Any]:
     return tool
 
 
-def _resolve_mcp_connection(cfg: dict[str, Any]) -> dict[str, Any]:
-    """Build the MultiServerMCPClient connection dict for a tool config.
-
-    Handles built-in MCP tools (using REMOTE_MCP_SERVERS) and custom MCP
-    tools (using the url field, with auth per ``auth_method``).
-    """
+async def _get_mcp_tools(cfg: dict[str, Any]) -> list[Any]:
+    """Connect to the bundled MCP service or the custom server of a tool, and return the list of LangChain tools."""
     name = cfg.get("name", "mcp_tool")
     source_key = (cfg.get("source_tool") or "").replace("_toolkit", "")
     if source_key in REMOTE_MCP_SERVERS:
-        return {name: {
+        from langchain_mcp_adapters.client import MultiServerMCPClient
+
+        return await MultiServerMCPClient({name: {
             "url": REMOTE_MCP_SERVERS[source_key], "transport": "streamable_http", "headers": internal_mcp_headers(),
-        }}
+        }}).get_tools()
     if not cfg.get("url"):
         raise ValueError(f"Tool '{name}' has no MCP URL configured")
-    return {name: build_mcp_connection(
-        cfg["url"], cfg.get("api_key") or "", cfg.get("auth_method") or "api_key_query",
-    )}
-
-
-async def _get_mcp_tools(cfg: dict[str, Any]) -> list[Any]:
-    """Connect to the MCP server and return the list of LangChain tools."""
-    from langchain_mcp_adapters.client import MultiServerMCPClient
-
-    conn = _resolve_mcp_connection(cfg)
-    client = MultiServerMCPClient(conn)
-    return await client.get_tools()
+    return await get_custom_tools(
+        name, cfg["url"], cfg.get("api_key") or "", cfg.get("auth_method") or "api_key_query",
+    )
 
 
 async def list_mcp_tools(tool_id: str) -> list[dict[str, str]]:

@@ -1,9 +1,15 @@
 """MCP loading: the bundled MCP services and custom MCP servers by URL."""
 
 import asyncio
+import functools
 import os
 from typing import Any
+from urllib.parse import parse_qsl, quote, urlsplit
 
+import httpx
+from langchain_core.tools import ToolException
+
+from app.features.channels.channel_secrets import scrub
 from app.utils.config import get_env_int
 from app.utils.logger import get_logger
 from app.utils.url_validator import check_service_url
@@ -143,25 +149,67 @@ def build_mcp_connection(
     return conn
 
 
+def _told(exc: BaseException) -> str:
+    """The text of an error. For a group of them, which the MCP library raises, what is in it."""
+    if isinstance(exc, BaseExceptionGroup):
+        return "; ".join(_told(e) for e in exc.exceptions)
+    return str(exc) or type(exc).__name__
+
+
+async def get_custom_tools(name: str, url: str, api_key: str = "", auth_method: str = "api_key_query") -> list[Any]:
+    """The tools of a custom MCP server.
+
+    Errors of the HTTP client quote the address, and the key can stand in it. So the
+    errors that come from here, and later from the tools, are without it.
+    """
+    from langchain_mcp_adapters.client import MultiServerMCPClient
+
+    conn = build_mcp_connection(url, api_key, auth_method)
+    sent = httpx.URL(conn["url"])  # as the errors quote it
+    secrets = (
+        api_key, quote(api_key), quote(api_key, safe=""), sent.password, sent.userinfo.decode(),
+        urlsplit(conn["url"]).query, sent.query.decode(),
+        *(value for _, value in parse_qsl(sent.query.decode()) if len(value) >= 8),  # not the 1 of "?v=1"
+    )
+
+    def cleaned(exc: Exception) -> Exception:
+        text = _told(exc)
+        clean = scrub(text, *secrets)
+        if clean == text and not isinstance(exc, BaseExceptionGroup):
+            return exc
+        return ToolException(clean) if isinstance(exc, ToolException) else ConnectionError(clean)
+
+    def without_key(call: Any) -> Any:
+        @functools.wraps(call)
+        async def run(*args: Any, **kwargs: Any) -> Any:
+            try:
+                return await call(*args, **kwargs)
+            except Exception as exc:
+                error = cleaned(exc)
+            raise error
+
+        return run
+
+    tools = await without_key(MultiServerMCPClient({name: conn}).get_tools)()
+    for tool in tools:
+        tool.coroutine = without_key(tool.coroutine)
+    return tools
+
+
 async def load_mcp_tool(cfg: dict[str, Any]) -> Any | None:
     url = cfg.get("url", "")
-    api_key = cfg.get("api_key", "")
+    api_key = cfg.get("api_key") or ""
     auth_method = cfg.get("auth_method", "api_key_query")
     if not url:
         logger.warning("Tool '%s' has no URL, skipping", cfg.get("name"))
         return None
 
     try:
-        from langchain_mcp_adapters.client import MultiServerMCPClient
-
+        check_service_url(url)  # no use in trying again
         name = cfg.get("name", "mcp_tool")
-
-        async def _connect() -> list[Any]:
-            conn = build_mcp_connection(url, api_key, auth_method)
-            client = MultiServerMCPClient({name: conn})
-            return await client.get_tools()
-
-        loaded = await load_mcp_tools_with_retry(name, _connect)
+        loaded = await load_mcp_tools_with_retry(
+            name, functools.partial(get_custom_tools, name, url, api_key, auth_method),
+        )
         logger.info("Loaded %d tools from MCP server '%s'", len(loaded), name)
         return loaded
     except Exception as e:

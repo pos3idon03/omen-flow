@@ -6,7 +6,7 @@ from typing import Any
 from app.dal import tool_dal
 from app.features.tools.loaders.mcp import (
     REMOTE_MCP_SERVERS,
-    build_mcp_connection,
+    get_custom_tools,
     internal_mcp_headers,
 )
 from app.features.tracing.tracing_projects import get_playground_project_name, project_scope
@@ -27,7 +27,7 @@ async def test_tool_connection(
     if not tool:
         raise ToolNotFoundError(tool_id)
 
-    effective_key = api_key_override or tool.get("api_key", "")
+    effective_key = api_key_override or tool.get("api_key") or ""
     tool_type = tool.get("tool_type", "mcp")
     source = tool.get("source_tool", "")
 
@@ -116,11 +116,7 @@ async def _test_mcp(
     if not url:
         return _fail("MCP tool has no URL configured")
     try:
-        from langchain_mcp_adapters.client import MultiServerMCPClient
-
-        conn = build_mcp_connection(url, api_key, auth_method)
-        client = MultiServerMCPClient({name: conn})
-        tools = await client.get_tools()
+        tools = await get_custom_tools(name, url, api_key, auth_method)
         return _success(
             f"Connected to MCP server, found {len(tools)} tool(s)",
             {"tool_count": len(tools), "tools": _tools_info(tools)},

@@ -53,6 +53,8 @@ def setup_logging(level: int = logging.INFO) -> None:
 
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("httpcore").setLevel(logging.WARNING)
+    # Logs errors with the address, and the key of a server can stand in it. The app gets the error too.
+    logging.getLogger("mcp.client.streamable_http").setLevel(logging.CRITICAL)
 
     _schema_logger_names = [
         "langchain_google_genai._function_utils",

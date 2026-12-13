@@ -160,9 +160,19 @@ async def test_a_tool_is_not_saved_tested_or_used_with_it(client, fake_db, monke
         await tool_instructions.list_mcp_tools("t")
 
 
-def test_the_bundled_services_are_not_affected():
-    [conn] = tool_instructions._resolve_mcp_connection({"name": "x", "source_tool": "excel_toolkit"}).values()
-    assert conn["url"] == mcp.REMOTE_MCP_SERVERS["excel"]
+async def test_the_bundled_services_are_not_affected(fake_db, monkeypatch):
+    class Client:
+        def __init__(self, connections):
+            called.extend(c["url"] for c in connections.values())
+
+        async def get_tools(self):
+            return []
+
+    called = []
+    monkeypatch.setattr("langchain_mcp_adapters.client.MultiServerMCPClient", Client)
+    fake_db.seed("tools", {"id": "t", "name": "x", "source_tool": "excel_toolkit", "url": "", "api_key": ""})
+    assert await tool_instructions.list_mcp_tools("t") == [] and await mcp.load_excel_toolkit({}) == []
+    assert called == [mcp.REMOTE_MCP_SERVERS["excel"]] * 2
 
 
 # -- redirects ----------------------------------------------------------------------------
