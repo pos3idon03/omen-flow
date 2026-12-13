@@ -3,7 +3,7 @@
 import logging
 from functools import lru_cache
 
-from pydantic import AliasChoices, Field, model_validator
+from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _INSECURE_DEFAULTS = frozenset({"change-me-in-production", "dev-jwt-secret-change-me"})
@@ -27,6 +27,8 @@ class Settings(BaseSettings):
         default=7,
         validation_alias=AliasChoices("JWT_EXPIRE_DAYS", "jwt_expire_days"),
     )
+    # The backend asks with it what a user may do. Empty: nobody can ask
+    auth_service_key: str = ""
     auth_provider: str = "real"  # real | mock
 
     mock_users_json: str = "[]"
@@ -63,6 +65,11 @@ class Settings(BaseSettings):
     # Token / OTP lifetimes
     otp_expiry_minutes: int = 5
     reset_token_expiry_minutes: int = 15
+
+    @field_validator("auth_service_key")
+    @classmethod
+    def _only_spaces_are_no_key(cls, value: str) -> str:
+        return value.strip()
 
     @model_validator(mode="after")
     def _warn_insecure_jwt_secret(self) -> "Settings":

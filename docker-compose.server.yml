@@ -20,6 +20,7 @@
 
 x-app-env: &app-env
   APP_ENV: production
+  ENFORCE_AUTH: "true"
   WEBHOOK_BASE_URL: ${WEBHOOK_BASE_URL:?see deploy/server.env.example}
   ALLOWED_PRIVATE_HOSTS: ${ALLOWED_PRIVATE_HOSTS:-}
 
@@ -30,6 +31,7 @@ services:
     environment:
       APP_ENV: production
       JWT_SECRET: ${JWT_SECRET:?see deploy/server.env.example}
+      AUTH_SERVICE_KEY: ${AUTH_SERVICE_KEY:?see deploy/server.env.example}
       # From .env, so that it also counts when this file is left out by mistake.
       AUTH_PROVIDER: ${AUTH_PROVIDER:?see deploy/server.env.example}
       # With AUTH_PROVIDER=mock nobody can sign in.
@@ -53,7 +55,6 @@ services:
       - "127.0.0.1:${BACKEND_PORT:-8000}:8000"
     environment:
       <<: *app-env
-      ENFORCE_AUTH: "true"
       CORS_ORIGINS: ${CORS_ORIGINS:?see deploy/server.env.example}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?see deploy/server.env.example}
       MCP_INTERNAL_API_KEY: ${MCP_INTERNAL_API_KEY:?see deploy/server.env.example}

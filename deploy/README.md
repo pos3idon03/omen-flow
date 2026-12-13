@@ -81,7 +81,7 @@ To close sign-up on your own computer, set `SIGNUP_ENABLED=false` in both the ro
 
 Deployment-wide values (ports, shared secrets) come from your shell or a root
 `.env` through Compose interpolation: `JWT_SECRET`, `ENCRYPTION_KEY`,
-`REDIS_PASSWORD`, `SANDBOX_API_KEY`, `SANDBOX_NETWORK`, `MOCK_USERS_JSON`, `APP_ENV`,
+`AUTH_SERVICE_KEY`, `AUTH_GATEWAY_URL`, `REDIS_PASSWORD`, `SANDBOX_API_KEY`, `SANDBOX_NETWORK`, `MOCK_USERS_JSON`, `APP_ENV`,
 `APP_DB_USER`, `APP_DB_PASSWORD`, `APP_DB_NAME`, `OLLAMA_MEMORY_LIMIT`, and others referenced as `${VAR:-default}`
 in `docker-compose.yml`.
 
@@ -114,6 +114,17 @@ other published port answers on `127.0.0.1` only. Redis, `app-db` and
   server, append it to `COMPOSE_FILE` ([why](#3-start)).
 - **`sandbox-service`** answers only calls with `SANDBOX_API_KEY`. The backend and the
   worker send it, and only they share a network with the service.
+
+### Personal bots and the gateway
+
+A person's own Slack or Telegram bot starts only the workflows that they may run at that
+moment. For this the backend and the worker ask the gateway, at `AUTH_GATEWAY_URL`, with
+`AUTH_SERVICE_KEY`. All three need the same key. If it is missing or wrong, or the gateway
+does not answer, personal bots start nothing and say so. Shared bots and schedules do
+not ask.
+
+With `ENFORCE_AUTH=false` nothing is asked and a personal bot may start everything, as
+everybody may in the app.
 
 ### Models and MCP servers in your own network
 
@@ -250,7 +261,8 @@ put this in `/etc/caddy/Caddyfile`. Caddy gets the certificates by itself.
 (omen) {
 	# Not for strangers: metrics, the state of the queue, the API description.
 	# The other /api/webhooks addresses stay open: Slack and Telegram call them.
-	@closed path /api/metrics /api/webhooks/queue/status /api/docs* /api/redoc* /api/openapi.json
+	# /internal is only for the backend, which asks the gateway directly.
+	@closed path /internal/* /api/metrics /api/webhooks/queue/status /api/docs* /api/redoc* /api/openapi.json
 	respond @closed 404
 }
 
@@ -266,7 +278,8 @@ chat.example.com {
 ```
 
 The frontends pass `/api` to the backend and `/auth` to the gateway, so the proxy
-needs nothing else. With this file, `WEBHOOK_BASE_URL` is
+needs nothing else. If you do put the gateway itself (port 8100) behind a proxy, pass on
+only `/auth/*` and `/admin/*`, never `/internal/*`. With this file, `WEBHOOK_BASE_URL` is
 `https://builder.example.com/api`.
 
 Answers arrive as server-sent events, which the proxy must not hold back. Caddy
@@ -319,8 +332,13 @@ Make a backup first.
 
 ```bash
 git pull
+# New: the key with which the backend asks the gateway (adds it once)
+grep -q '^AUTH_SERVICE_KEY=.' .env || printf '\nAUTH_SERVICE_KEY=%s\n' "$(openssl rand -hex 32)" >> .env
 docker compose up -d --build
 ```
+
+If `.env` misses another value that the new version needs, the start stops and names it.
+`deploy/server.env.example` describes all of them.
 
 Update the backend, the worker and both frontends together, as this command does:
 an older page cannot answer the approvals of a newer backend. People who have the
