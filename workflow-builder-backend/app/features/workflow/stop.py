@@ -358,7 +358,7 @@ async def _end(thread_id: str, run_id: str | None) -> str | None:
         record,
         tell_the_chat,
         tell_the_sender,
-        lambda: workflow_executor.delete_documents(thread_id),
+        lambda: workflow_executor.delete_leftovers(thread_id),
     ):
         try:
             await step()

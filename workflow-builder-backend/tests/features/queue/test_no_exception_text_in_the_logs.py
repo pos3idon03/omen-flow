@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from app.dal import vector_dal
 from app.features.agents import deep_agent_orchestrator
 from app.features.channels import file_processor
 from app.features.evaluation import evaluation_manager
@@ -78,7 +79,8 @@ async def test_what_goes_wrong_around_a_run(monkeypatch, caplog, what):
         monkeypatch.setattr(do, "retrieve_relevant_memories", fails)
         assert await do._retrieve_memories_safe("wf-1", "go") == ""
     elif what == "store":
-        await do._cleanup_ephemeral_stores(SimpleNamespace(aget_state=fails), {})
+        monkeypatch.setattr(vector_dal, "delete_embeddings_for_store", fails)
+        await do._delete_store("s-1", None)
     else:
         monkeypatch.setattr(file_processor, "process_raw_attachment", fails)
         raw = [{"original_name": "a.pdf", "file_type": "pdf"}]

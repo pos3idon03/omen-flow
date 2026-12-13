@@ -120,7 +120,7 @@ async def test_a_question_that_a_crash_left_without_an_approval_is_asked(
 async def test_a_shutdown_as_it_asks_keeps_the_question(run, scheduled, rows, monkeypatch, moment):
     run.plan = [SEND]
     gate = slow(monkeypatch, *(
-        (approval_manager, "create_approval") if moment == "asks" else (workflow_executor, "_cleanup_ephemeral_stores")
+        (approval_manager, "create_approval") if moment == "asks" else (workflow_executor, "delete_leftovers")
     ))
     attempt = await scheduled.due()
     task = attempt()
@@ -146,12 +146,16 @@ async def test_a_shutdown_during_the_step_that_asked_keeps_the_question(run, sch
     assert [r["status"] for r in rows()] == ["pending"] and scheduled.records() == ["started", "interrupted"]
 
 
-@pytest.mark.parametrize("where", ["_cleanup_ephemeral_stores", "_dispatch_memory_extraction"])
+@pytest.mark.parametrize("where", ["delete_leftovers", "_dispatch_memory_extraction"])
 async def test_a_shutdown_after_the_end_changes_nothing(run, scheduled, monkeypatch, where):
     gate, attempt = slow(monkeypatch, workflow_executor, where), await scheduled.due()
     task = attempt()
     await reached(gate)
-    await shut_down(task)
+    task.cancel()
+    await asyncio.sleep(0.02)
+    gate.go.set()  # the thread is not given back before the files are deleted
+    with pytest.raises(asyncio.CancelledError):
+        await ended(task)
     assert await ended(attempt(2)) == {"status": "already_finished"}
     assert scheduled.records() == ["started", "completed"] and run.texts == ["go"]
 

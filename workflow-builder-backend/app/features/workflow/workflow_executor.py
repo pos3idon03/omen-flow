@@ -393,7 +393,7 @@ async def _hold(thread_id: str, run_id: str | None = None) -> AsyncIterator[thre
     async def end() -> None:
         await stop.end_if_stopped(thread_id, run_id, held.answers)
         await stop.end_cut_off_action(thread_id)
-        await delete_documents(thread_id)
+        await delete_leftovers(thread_id)
 
     run_id = run_id or uuid.uuid4().hex  # so that a stop of the thread finds every run
     async with thread_lock.hold(
@@ -582,7 +582,7 @@ def _extract_document_ids_from_attachments(
 
 
 async def _keep_documents(attachments: list[dict[str, Any]] | None, thread_id: str) -> None:
-    """Remember the uploaded documents that the graph is about to read, for ``delete_documents``.
+    """Remember the uploaded documents that the graph is about to read, for ``delete_leftovers``.
 
     A failure is only logged: the documents-reader forgets them by itself after a while.
     """
@@ -596,58 +596,38 @@ async def _keep_documents(attachments: list[dict[str, Any]] | None, thread_id: s
         logger.warning("Documents not remembered: thread=%s error=%s", thread_id, type(exc).__name__)
 
 
-async def delete_documents(thread_id: str) -> None:
-    """Delete the uploaded documents of a run that has ended, however it did. Only for the holder of the thread.
+async def delete_leftovers(thread_id: str) -> None:
+    """Delete the uploaded documents and the temporary store of a run that has ended, however it did.
 
-    Nothing happens while the run can go on, for example after an approval: it may read them then.
+    Nothing happens while the run can go on, for example after an approval: it may
+    read them then. Only for the holder of the thread.
     """
     doc_ids = await pause_gate.documents_of(thread_id)
-    if doc_ids and not await pause_gate.can_go_on(thread_id):
+    store = ((await pause_gate.state_of(thread_id)).get("agent_data") or {}).get("__doc_ingestion__")
+    if not (doc_ids or store) or await pause_gate.can_go_on(thread_id):
+        return
+    if doc_ids:
         await cleanup_document_resources(doc_ids, thread_id)
         await pause_gate.set_documents(thread_id, [])
+    if isinstance(store, dict) and store.get("store_id"):
+        await _delete_store(store["store_id"], store.get("thread_id"))
 
 
-async def _cleanup_ephemeral_stores(
-    compiled: Any,
-    config: dict[str, Any],
-) -> None:
-    """Clean up document ingestion stores after a workflow run.
+async def _delete_store(store_id: str, thread_id: str | None) -> None:
+    """Delete a document ingestion store with its embeddings. One with a ``thread_id`` is kept for its conversation.
 
-    Thread-scoped stores (those with a ``thread_id``) are kept alive so
-    subsequent messages in the same conversation can still query previously
-    ingested documents.  Only truly ephemeral stores (no ``thread_id``) are
-    deleted along with their embeddings.
+    A failure is only logged.
     """
+    from app.dal import rag_dal, vector_dal
+
     try:
-        state = await compiled.aget_state(config)
-        if not state or not state.values:
-            return
-        agent_data = state.values.get("agent_data", {})
-        ingestion_data = agent_data.get("__doc_ingestion__")
-        if not ingestion_data or not isinstance(ingestion_data, dict):
-            return
-        store_id = ingestion_data.get("store_id")
-        if not store_id:
-            return
-
-        thread_id = ingestion_data.get("thread_id")
         if thread_id:
-            from app.dal import rag_dal
             await rag_dal.update_store(store_id, {"status": "ready"})
-            logger.info(
-                "Thread-scoped store %s kept alive for thread %s",
-                store_id, thread_id,
-            )
+            logger.info("Thread-scoped store %s kept alive for thread %s", store_id, thread_id)
             return
-
-        from app.dal import rag_dal, vector_dal
-
         deleted_embeds = await vector_dal.delete_embeddings_for_store(store_id)
         await rag_dal.delete_store(store_id)
-        logger.info(
-            "Cleaned up ephemeral store %s: %d embeddings deleted",
-            store_id, deleted_embeds,
-        )
+        logger.info("Cleaned up ephemeral store %s: %d embeddings deleted", store_id, deleted_embeds)
     except Exception as exc:
         logger.warning("Ephemeral store cleanup failed: %s", type(exc).__name__)
 
@@ -1220,8 +1200,6 @@ async def _run_to_end(run: _Run, way: _Way, start: str, source: str = "chat") ->
     except Exception:
         await run.record_end("workflow_error")
         raise
-    finally:
-        await _cleanup_ephemeral_stores(run.compiled, run.config)
 
 
 def _for_channel(messages: list[Any], response: Any) -> dict[str, str]:

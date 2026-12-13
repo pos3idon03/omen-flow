@@ -381,7 +381,7 @@
   "begun ['read', 'ask'] acted []",
   "questions 1 next ['ask']",
   "notes 0",
-  "stores ['processing'] documents ['doc-1']"
+  "stores ['processing', 'processing'] documents ['doc-1']"
  ],
  "asks with a store, queue": [
   "result {\"status\": \"interrupted\", \"thread_id\": \"t-1\", \"interrupted\": true, \"interrupt_id\": \"<id 1>\", \"interrupt_prompt\": \"mailer wants to send mail\", \"interrupt_node\": \"mailer\", \"interrupt_type\": \"guard\", \"notification_channel\": \"approvals_page\", \"tool_name\": \"send_mail\", \"tool_args\": {\"to\": \"a@example.com\"}, \"slack_tool_args\": {\"to\": \"a@example.com\"}, \"tool_call_id\": \"send_mail\", \"args_digest\": \"<id 2>\", \"agent_name\": \"mailer\", \"tool_display_name\": \"Send Mail\", \"approval_metadata\": {\"agent_name\": \"mailer\", \"action_type\": \"guard\", \"tool_name\": \"send_mail\", \"tool_display_name\": \"Send Mail\", \"content_preview\": {\"type\": \"generic\", \"args\": {\"to\": \"a@example.com\"}}}, \"resume_run_id\": \"<id 3>\"}",
@@ -408,7 +408,7 @@
   "begun ['read', 'ask'] acted []",
   "questions 1 next ['ask']",
   "notes 0",
-  "stores ['processing'] documents ['doc-1']"
+  "stores ['processing', 'processing'] documents ['doc-1']"
  ],
  "asks with a store, trigger": [
   "result {\"thread_id\": \"t-1\", \"workflow_id\": \"wf-1\", \"response\": \"No response generated\", \"agent_response\": \"\", \"node_outputs\": [{\"node\": \"read\"}, {\"node\": \"__interrupt__\"}], \"steps_executed\": 2, \"interrupted\": true, \"interrupt_id\": \"<id 1>\", \"interrupt_prompt\": \"mailer wants to send mail\", \"interrupt_node\": \"mailer\", \"interrupt_type\": \"guard\", \"notification_channel\": \"approvals_page\", \"tool_name\": \"send_mail\", \"tool_args\": {\"to\": \"a@example.com\"}, \"slack_tool_args\": {\"to\": \"a@example.com\"}, \"tool_call_id\": \"send_mail\", \"args_digest\": \"<id 2>\", \"agent_name\": \"mailer\", \"tool_display_name\": \"Send Mail\", \"approval_metadata\": {\"agent_name\": \"mailer\", \"action_type\": \"guard\", \"tool_name\": \"send_mail\", \"tool_display_name\": \"Send Mail\", \"content_preview\": {\"type\": \"generic\", \"args\": {\"to\": \"a@example.com\"}}}, \"workflow_name\": \"Mailer\"}",
@@ -418,7 +418,7 @@
   "begun ['read', 'ask'] acted []",
   "questions 1 next ['ask']",
   "notes 0",
-  "stores ['processing'] documents ['doc-1']"
+  "stores ['processing', 'processing'] documents ['doc-1']"
  ],
  "ends with a thought, execute": [
   "result {\"thread_id\": \"t-1\", \"workflow_id\": \"wf-1\", \"response\": \"Let me look\", \"node_outputs\": [{\"node\": \"write\", \"response\": \"The mail is ready.\"}, {\"node\": \"mailer\", \"response\": \" Let me look \", \"agent_response\": \"\"}], \"steps_executed\": 2}",
@@ -448,7 +448,7 @@
   "begun ['write', 'mailer'] acted []",
   "questions 0 next []",
   "notes 0",
-  "stores ['processing', 'processing'] documents ['doc-1']"
+  "stores ['processing'] documents ['doc-1']"
  ],
  "ends with a thought, scheduled": [
   "result {\"thread_id\": \"t-1\", \"workflow_id\": \"wf-1\", \"response\": \"Let me look\", \"node_outputs\": [{\"node\": \"write\", \"response\": \"The mail is ready.\"}, {\"node\": \"mailer\", \"response\": \" Let me look \", \"agent_response\": \"\"}], \"steps_executed\": 2}",
@@ -682,7 +682,7 @@
   "begun ['read', 'mailer'] acted []",
   "questions 0 next ['mailer']",
   "notes 0",
-  "stores ['processing', 'processing'] documents ['doc-1']"
+  "stores ['processing'] documents ['doc-1']"
  ],
  "fails with a store, scheduled": [
   "raised [\"WorkflowExecutionError\", \"Execution failed: Something went wrong. Please try again.\", 500]",
@@ -735,7 +735,7 @@
   "begun ['read', 'mailer', 'write', '_evaluator'] acted []",
   "questions 0 next []",
   "notes 0",
-  "stores ['processing', 'processing'] documents []"
+  "stores ['ready', 'processing'] documents []"
  ],
  "full run, scheduled": [
   "result {\"thread_id\": \"t-1\", \"workflow_id\": \"wf-1\", \"response\": \"The mail is ready.\", \"node_outputs\": [{\"node\": \"read\"}, {\"node\": \"mailer\", \"response\": [{\"type\": \"text\", \"text\": \" In parts \"}], \"generated_files\": [{\"filename\": \"a.pdf\", \"url\": \"/files/a.pdf\"}]}, {\"node\": \"write\", \"response\": \"The mail is ready.\"}, {\"node\": \"_evaluator\", \"response\": \"[Evaluation] Step 1 passed.\", \"agent_response\": \"\"}], \"steps_executed\": 4}",
@@ -1974,7 +1974,7 @@
   "begun ['write', 'read', 'slow'] acted []",
   "questions 0 next ['slow']",
   "notes 0",
-  "stores ['processing', 'processing'] documents ['doc-1']"
+  "stores ['processing'] documents ['doc-1']"
  ],
  "shutdown with a store, scheduled": [
   "raised \"CancelledError\"",
@@ -2633,7 +2633,7 @@
   "begun ['read', 'ask'] acted []",
   "questions 0 next ['ask']",
   "notes 0",
-  "stores ['processing', 'processing'] documents ['doc-1']"
+  "stores ['processing'] documents ['doc-1']"
  ],
  "stop while it waits with a store, scheduled": [
   "result {\"thread_id\": \"t-1\", \"workflow_id\": \"wf-1\", \"response\": \"No response generated\", \"node_outputs\": [{\"node\": \"read\"}, {\"node\": \"__interrupt__\"}], \"steps_executed\": 2, \"interrupted\": true, \"interrupt_id\": \"<id 1>\", \"interrupt_prompt\": \"mailer wants to send mail\", \"interrupt_node\": \"mailer\", \"interrupt_type\": \"guard\", \"notification_channel\": \"approvals_page\", \"tool_name\": \"send_mail\", \"tool_args\": {\"to\": \"a@example.com\"}, \"slack_tool_args\": {\"to\": \"a@example.com\"}, \"tool_call_id\": \"send_mail\", \"args_digest\": \"<id 2>\", \"agent_name\": \"mailer\", \"tool_display_name\": \"Send Mail\", \"approval_metadata\": {\"agent_name\": \"mailer\", \"action_type\": \"guard\", \"tool_name\": \"send_mail\", \"tool_display_name\": \"Send Mail\", \"content_preview\": {\"type\": \"generic\", \"args\": {\"to\": \"a@example.com\"}}}}",
@@ -2748,7 +2748,7 @@
   "begun ['write', 'read', 'slow'] acted []",
   "questions 0 next ['slow']",
   "notes 0",
-  "stores ['processing', 'processing'] documents ['doc-1']"
+  "stores ['processing'] documents ['doc-1']"
  ],
  "stop with a store, scheduled": [
   "stop {\"terminated\": true, \"thread_id\": \"t-1\", \"message\": \"Cancellation requested.\", \"outcome\": \"not_yet\"}",

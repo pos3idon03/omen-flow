@@ -576,6 +576,22 @@ async def test_a_cancel_that_nobody_asked_for_leaves_one_end(story, name, way):
         assert end == ("workflow_completed" if "the end" in name else "workflow_error")
 
 
+@pytest.mark.parametrize("over", ["approved", "rejected", "stop"])
+@pytest.mark.parametrize("way", STARTS)
+async def test_a_temporary_store_lives_until_the_run_is_over(story, way, over):
+    """The agent may read it after the answer."""
+    def stores() -> list[str]:
+        return [r["id"] for r in story.db.rows("rag_stores")]
+
+    await asks_with_a_store(story, way)
+    assert stores() == ["s-1", "s-2"]
+    if over == "stop":
+        await workflow_executor.terminate_workflow("t-1")
+    else:
+        await story.go("approval", over)
+    assert stores() == ["s-1"]
+
+
 # -- an answer -----------------------------------------------------------------------------------------------------------------------
 
 def channel_for(way: str) -> str:
