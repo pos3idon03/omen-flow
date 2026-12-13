@@ -30,9 +30,14 @@ def text_for_people(exc: BaseException) -> str:
     return exc.message if isinstance(exc, WorkflowBuilderError) and exc.for_people else UNEXPECTED_MESSAGE
 
 
-def code_of(exc: BaseException) -> dict[str, str]:
-    """The ``code`` of ``exc`` as a field, to add to the response or the event that has its text. Empty without one."""
+def code_of(exc: BaseException) -> dict[str, Any]:
+    """The ``code`` of ``exc`` as a field, to add to the response or the event that has its text. Empty without one.
+
+    ``QuestionNotShownError`` adds the question that is to be shown, when it has one.
+    """
     code = exc.code if isinstance(exc, WorkflowBuilderError) else ""
+    if isinstance(exc, QuestionNotShownError) and exc.question:
+        return {"code": code, "question": exc.question}
     return {"code": code} if code else {}
 
 
@@ -125,6 +130,16 @@ class ActionNotShownError(ConversationRefusedError):
     def __init__(self, question: dict[str, Any]) -> None:
         self.question = question
         super().__init__("This action was not shown yet, so it was not approved.", status_code=409)
+
+
+class QuestionNotShownError(ConversationRefusedError):
+    """The answer did not name the question that is open now. ``question`` is that one, for who may read it."""
+
+    code = "question_not_shown"
+
+    def __init__(self, question: dict[str, Any] | None = None) -> None:
+        self.question = question
+        super().__init__("This action waits for your answer. Read it first, then answer again.", status_code=409)
 
 
 class QuestionClosedError(ConversationRefusedError):

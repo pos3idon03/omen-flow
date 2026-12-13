@@ -325,12 +325,14 @@ async def execute_workflow(
     attachments: list[dict[str, Any]] | None = None,
     requester_user_id: str | None = None,
     run_id: str | None = None,
+    app: pause_gate.AppAnswer = pause_gate.AppAnswer(),
 ) -> dict[str, Any]:
     """Execute a compiled workflow and return the full response.
 
     If the given ``thread_id`` waits for an answer from the chat, the message
-    is that answer. A run that stopped without a question is not continued: the
-    message starts a new request, with the conversation so far as its context.
+    is that answer, as far as ``app`` allows (see ``pause_gate.app_answer``).
+    A run that stopped without a question is not continued: the message starts
+    a new request, with the conversation so far as its context.
 
     A job gives its ``run_id``. On it is stored that the graph began, and how the
     run ended or that it asked: all that a retry of the job needs to know.
@@ -338,7 +340,7 @@ async def execute_workflow(
     thread_id = thread_id or new_thread_id()
     async with _typed_turn(thread_id, run_id):
         return await _execute_workflow(
-            workflow_id, message, thread_id, attachments, requester_user_id, run_id,
+            workflow_id, message, thread_id, attachments, requester_user_id, run_id, app,
         )
 
 
@@ -349,6 +351,7 @@ async def _execute_workflow(
     attachments: list[dict[str, Any]] | None,
     requester_user_id: str | None,
     run_id: str | None,
+    app: pause_gate.AppAnswer,
 ) -> dict[str, Any]:
     from app.features.workflow.run_event_stream import mark_begun, publish_event
 
@@ -360,7 +363,9 @@ async def _execute_workflow(
     batch_size = resolve_batch_size_from_manifest(manifest)
     batches = batch_attachments(attachments, batch_size)
 
-    answer = await pause_gate.typed_answer(compiled, config, _build_resume_value(message, attachments))
+    answer = await pause_gate.app_answer(
+        compiled, config, _build_resume_value(message, attachments), app, requester_user_id,
+    )
     if answer is not None:
         logger.info("Auto-resuming interrupted thread %s", thread_id)
         await run_origin.hand_over_to_app(thread_id)
@@ -520,6 +525,7 @@ async def execute_workflow_stream(
     thread_id: str | None = None,
     attachments: list[dict[str, Any]] | None = None,
     requester_user_id: str | None = None,
+    app: pause_gate.AppAnswer = pause_gate.AppAnswer(),
 ) -> AsyncIterator[str]:
     """Execute a workflow with SSE streaming. The message counts as in ``execute_workflow``."""
     thread_id = thread_id or new_thread_id()
@@ -527,7 +533,7 @@ async def execute_workflow_stream(
     async def events() -> AsyncIterator[str]:
         async with _typed_turn(thread_id):
             async with aclosing(_execute_workflow_stream(
-                workflow_id, message, thread_id, attachments, requester_user_id,
+                workflow_id, message, thread_id, attachments, requester_user_id, app,
             )) as run:
                 async for event in run:
                     yield event
@@ -543,6 +549,7 @@ async def _execute_workflow_stream(
     thread_id: str,
     attachments: list[dict[str, Any]] | None,
     requester_user_id: str | None,
+    app: pause_gate.AppAnswer,
 ) -> AsyncIterator[str]:
     held = thread_lock.current(thread_id)
     attachments = await _ensure_attachments_processed(attachments, workflow_id)
@@ -553,7 +560,9 @@ async def _execute_workflow_stream(
     batch_size = resolve_batch_size_from_manifest(manifest)
     batches = batch_attachments(attachments, batch_size)
 
-    answer = await pause_gate.typed_answer(compiled, config, _build_resume_value(message, attachments))
+    answer = await pause_gate.app_answer(
+        compiled, config, _build_resume_value(message, attachments), app, requester_user_id,
+    )
     if answer is not None:
         logger.info("Auto-resuming interrupted thread %s (stream)", thread_id)
         await run_origin.hand_over_to_app(thread_id)
@@ -1256,15 +1265,17 @@ async def resume_workflow(
     requester_user_id: str | None = None,
     *,
     channel_question: dict[str, Any] | None = None,
+    app: pause_gate.AppAnswer = pause_gate.AppAnswer(),
 ) -> dict[str, Any]:
     """Answer the question a workflow waits with. ``NoQuestionError`` when it asked nothing.
 
+    ``app`` says which question was shown (see ``pause_gate.app_answer``).
     ``channel_question`` is the record of the question that the sender answers in a channel (see
     ``interrupt_notify.answer_to``). ``agent_response`` is as in ``execute_from_trigger``.
     """
     async with _typed_turn(thread_id):
         return await _resume_workflow(
-            workflow_id, thread_id, human_input, attachments, requester_user_id, channel_question,
+            workflow_id, thread_id, human_input, attachments, requester_user_id, channel_question, app,
         )
 
 
@@ -1275,6 +1286,7 @@ async def _resume_workflow(
     attachments: list[dict[str, Any]] | None,
     requester_user_id: str | None,
     channel_question: dict[str, Any] | None,
+    app: pause_gate.AppAnswer,
 ) -> dict[str, Any]:
     from app.features.workflow.interrupt_notify import answer_to
 
@@ -1283,9 +1295,11 @@ async def _resume_workflow(
     started_at = datetime.now(UTC)
 
     resume_value = _build_resume_value(human_input, attachments)
-    choose = answer_to(channel_question, human_input) if channel_question else None
-    answer = await pause_gate.typed_resume(compiled, config, resume_value, choose)
-    if not channel_question:
+    if channel_question:
+        choose = answer_to(channel_question, human_input)
+        answer = await pause_gate.typed_resume(compiled, config, resume_value, choose)
+    else:
+        answer = await pause_gate.app_resume(compiled, config, resume_value, app, requester_user_id)
         await run_origin.hand_over_to_app(thread_id)
     await activity_manager.log_event(
         workflow_id=workflow_id,
@@ -1367,13 +1381,14 @@ async def resume_workflow_stream(
     human_input: str,
     attachments: list[dict[str, Any]] | None = None,
     requester_user_id: str | None = None,
+    app: pause_gate.AppAnswer = pause_gate.AppAnswer(),
 ) -> AsyncIterator[str]:
     """``resume_workflow`` with SSE streaming."""
 
     async def events() -> AsyncIterator[str]:
         async with _typed_turn(thread_id):
             async with aclosing(_resume_workflow_stream(
-                workflow_id, thread_id, human_input, attachments, requester_user_id,
+                workflow_id, thread_id, human_input, attachments, requester_user_id, app,
             )) as run:
                 async for event in run:
                     yield event
@@ -1389,13 +1404,14 @@ async def _resume_workflow_stream(
     human_input: str,
     attachments: list[dict[str, Any]] | None,
     requester_user_id: str | None,
+    app: pause_gate.AppAnswer,
 ) -> AsyncIterator[str]:
     compiled, manifest = await _get_or_compile(workflow_id)
     config = _build_run_config(thread_id, manifest, workflow_id)
     started_at = datetime.now(UTC)
 
     resume_value = _build_resume_value(human_input, attachments)
-    answer = await pause_gate.typed_resume(compiled, config, resume_value)
+    answer = await pause_gate.app_resume(compiled, config, resume_value, app, requester_user_id)
     await run_origin.hand_over_to_app(thread_id)
     await activity_manager.log_event(
         workflow_id=workflow_id,
@@ -2181,6 +2197,7 @@ async def execute_workflow_to_stream(
     thread_id: str | None = None,
     attachments: list[dict[str, Any]] | None = None,
     requester_user_id: str | None = None,
+    app: pause_gate.AppAnswer = pause_gate.AppAnswer(),
 ) -> dict[str, Any]:
     """Execute a workflow and publish events to a Redis Stream.
 
@@ -2194,7 +2211,7 @@ async def execute_workflow_to_stream(
         async with _typed_turn(thread_id, run_id) as held:
             held.watched = True
             return await _execute_workflow_to_stream(
-                run_id, workflow_id, message, thread_id, attachments, requester_user_id,
+                run_id, workflow_id, message, thread_id, attachments, requester_user_id, app,
             )
 
     return await _until_stopped(run_id, thread_id, run())
@@ -2231,6 +2248,7 @@ async def _execute_workflow_to_stream(
     thread_id: str,
     attachments: list[dict[str, Any]] | None,
     requester_user_id: str | None,
+    app: pause_gate.AppAnswer,
 ) -> dict[str, Any]:
     from app.features.workflow.run_event_stream import mark_begun, publish_event
 
@@ -2245,7 +2263,9 @@ async def _execute_workflow_to_stream(
 
     await publish_event(run_id, {"type": "thread_id", "thread_id": thread_id})
 
-    answer = await pause_gate.typed_answer(compiled, config, _build_resume_value(message, attachments))
+    answer = await pause_gate.app_answer(
+        compiled, config, _build_resume_value(message, attachments), app, requester_user_id,
+    )
     if answer is not None:
         logger.info("Auto-resuming interrupted thread %s (stream-to-redis)", thread_id)
         await run_origin.hand_over_to_app(thread_id)
@@ -2298,12 +2318,14 @@ async def resume_workflow_to_stream(
     requester_user_id: str | None = None,
     approval_id: str | None = None,
     interrupt_id: str | None = None,
+    is_admin: bool = False,
 ) -> dict[str, Any]:
     """Resume an interrupted workflow and publish events to a Redis Stream.
 
     With ``approval_id`` the answer is for the pause ``interrupt_id`` only;
     ``ApprovalOutOfDateError`` is raised, and nothing runs, when that has ended.
-    Without it the answer was typed, and counts as in ``resume_workflow``.
+    Without it the answer was typed, and counts as in ``resume_workflow``;
+    ``interrupt_id`` and ``is_admin`` are as in ``pause_gate.AppAnswer`` then.
     """
     turn = _hold(thread_id, run_id) if approval_id else _typed_turn(thread_id, run_id)
 
@@ -2312,7 +2334,7 @@ async def resume_workflow_to_stream(
             held.watched = held.answers = True
             return await _resume_workflow_to_stream(
                 run_id, workflow_id, thread_id, human_input, attachments, requester_user_id,
-                approval_id, interrupt_id,
+                approval_id, interrupt_id, is_admin,
             )
 
     return await _until_stopped(run_id, thread_id, run())
@@ -2327,6 +2349,7 @@ async def _resume_workflow_to_stream(
     requester_user_id: str | None,
     approval_id: str | None,
     interrupt_id: str | None,
+    is_admin: bool,
 ) -> dict[str, Any]:
     from app.features.approvals import approval_resume
     from app.features.workflow.run_event_stream import mark_begun, publish_event
@@ -2345,7 +2368,8 @@ async def _resume_workflow_to_stream(
     if approval_id:
         answer = await pause_gate.approval_answer(compiled, config, interrupt_id, resume_value)
     else:
-        answer = await pause_gate.typed_resume(compiled, config, resume_value)
+        app = pause_gate.AppAnswer(interrupt_id, is_admin)
+        answer = await pause_gate.app_resume(compiled, config, resume_value, app, requester_user_id)
         await run_origin.hand_over_to_app(thread_id)
     await mark_begun(run_id, thread_id, started_at)  # only for its time: an approval knows if it was used
     if approval_id:

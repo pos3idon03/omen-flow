@@ -21,6 +21,7 @@ from app.dtos.execution_dto import (
     TerminateResponse,
 )
 from app.features.workflow import workflow_executor
+from app.features.workflow.pause_gate import AppAnswer
 from app.features.workflow.workflow_compiler import compile_workflow
 from app.routes.refusal import Refusal
 from app.utils.errors import ConversationRefusedError, WorkflowBuilderError
@@ -68,6 +69,7 @@ async def execute_workflow(
             thread_id=request.thread_id,
             attachments=attachments,
             requester_user_id=ctx.user_id,
+            app=AppAnswer(request.interrupt_id, ctx.can_manage_roles()),
         )
         return ExecuteWorkflowResponse(**result)
     except WorkflowBuilderError as e:
@@ -94,6 +96,7 @@ async def execute_workflow_stream(
             thread_id=request.thread_id,
             attachments=attachments,
             requester_user_id=ctx.user_id,
+            app=AppAnswer(request.interrupt_id, ctx.can_manage_roles()),
         )
         return StreamingResponse(
             stream,
@@ -124,6 +127,7 @@ async def resume_workflow(
             human_input=request.input,
             attachments=attachments,
             requester_user_id=ctx.user_id,
+            app=AppAnswer(request.interrupt_id, ctx.can_manage_roles()),
         )
         return ExecuteWorkflowResponse(**result)
     except WorkflowBuilderError as e:
@@ -150,6 +154,7 @@ async def resume_workflow_stream(
             human_input=request.input,
             attachments=attachments,
             requester_user_id=ctx.user_id,
+            app=AppAnswer(request.interrupt_id, ctx.can_manage_roles()),
         )
         return StreamingResponse(
             stream,
@@ -221,6 +226,8 @@ async def start_run(
             thread_id=thread_id,
             attachments=attachments,
             user_id=ctx.user_id,
+            interrupt_id=request.interrupt_id,
+            is_admin=ctx.can_manage_roles(),
         )
     except ConversationRefusedError as exc:
         raise Refusal(exc)
@@ -252,6 +259,8 @@ async def resume_run(
             human_input=request.input,
             attachments=attachments,
             user_id=ctx.user_id,
+            interrupt_id=request.interrupt_id,
+            is_admin=ctx.can_manage_roles(),
         )
     except ConversationRefusedError as exc:
         raise Refusal(exc)

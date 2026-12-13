@@ -76,14 +76,21 @@ async def enqueue_user_workflow(
     thread_id: str | None = None,
     attachments: list[dict[str, Any]] | None = None,
     user_id: str | None = None,
+    *,
+    interrupt_id: str | None = None,
+    is_admin: bool = False,
 ) -> dict[str, Any]:
     """Enqueue a user-initiated workflow execution.
 
+    ``interrupt_id`` and ``is_admin`` are as in ``pause_gate.AppAnswer``.
     Raises ``ReviewerRequiredError`` when the thread waits for a reviewer,
-    ``ActionTooLongError`` when the message would approve what could not be shown
-    in full, and ``ThreadBusyError`` while it still has a run.
+    ``QuestionNotShownError`` when it waits for an answer to another question than
+    ``interrupt_id``, ``NoQuestionError`` when that one is gone, ``ActionTooLongError``
+    when the message would approve what could not be shown in full, and ``ThreadBusyError`` while it still has a run.
     """
-    await pause_gate.ensure_typed_allowed(thread_id, message)
+    await pause_gate.ensure_typed_allowed(
+        thread_id, message, pause_gate.AppAnswer(interrupt_id, is_admin), user_id,
+    )
     await thread_lock.ensure_free(thread_id)
     if await backpressure.is_overloaded():
         raise BackpressureError()
@@ -100,6 +107,8 @@ async def enqueue_user_workflow(
         thread_id,
         attachments,
         user_id,
+        interrupt_id=interrupt_id,
+        is_admin=is_admin,
     )
     logger.info("Enqueued user workflow: job=%s run=%s workflow=%s", job.job_id, run_id, workflow_id)
     return {"job_id": job.job_id, "run_id": run_id}
@@ -120,20 +129,24 @@ async def enqueue_user_resume(
     job_id: str | None = None,
     approval_id: str | None = None,
     interrupt_id: str | None = None,
+    is_admin: bool = False,
     target_type: str = "workflow",
 ) -> dict[str, Any]:
     """Enqueue a user-initiated resume of a workflow, or of the agent with the id ``workflow_id``.
 
     ``job_id`` makes queueing idempotent: an id that already exists counts as queued.
-    ``interrupt_id`` is the only pause the job may answer, for ``approval_id``.
+    ``interrupt_id`` is the only pause the job may answer, for ``approval_id``. For
+    a typed answer it and ``is_admin`` are as in ``pause_gate.AppAnswer``.
     Raises ``QueueReplyLostError`` when the job may have been stored; after any
     other error it was certainly not. Without an approval the answer was typed:
-    ``ReviewerRequiredError`` and ``ActionTooLongError`` as in
-    ``enqueue_user_workflow``, ``ThreadBusyError`` while the thread still has a
+    ``ReviewerRequiredError``, ``QuestionNotShownError`` and ``ActionTooLongError``
+    as in ``enqueue_user_workflow``, ``ThreadBusyError`` while the thread still has a
     run, ``NoQuestionError`` when nothing was asked.
     """
     if not approval_id:
-        await pause_gate.ensure_typed_allowed(thread_id, human_input)
+        await pause_gate.ensure_typed_allowed(
+            thread_id, human_input, pause_gate.AppAnswer(interrupt_id, is_admin), user_id,
+        )
         await thread_lock.ensure_free(thread_id)
         await pause_gate.ensure_question(thread_id)
     if await backpressure.is_overloaded():
@@ -142,7 +155,8 @@ async def enqueue_user_resume(
     if not approval_id:  # an approval says itself which question it is for
         await mark_queued(run_id, thread_id, await owner_of(thread_id))
     pool = redis_manager.arq_pool
-    answered = {"approval_id": approval_id, "interrupt_id": interrupt_id} if approval_id else {}
+    answered: dict[str, Any] = {"interrupt_id": interrupt_id}
+    answered |= {"approval_id": approval_id} if approval_id else {"is_admin": is_admin}
     if target_type != "workflow":
         answered["target_type"] = target_type
     try:

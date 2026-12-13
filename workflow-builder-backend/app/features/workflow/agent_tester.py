@@ -657,6 +657,7 @@ async def run_standalone_agent_stream(
     workflow_name_override: str | None = None,
     waits_for: dict[str, Any] | None = None,
     can_wait: bool = True,
+    app: pause_gate.AppAnswer = pause_gate.AppAnswer(),
 ) -> AsyncIterator[str]:
     """Run a standalone agent with persistent chat and stream the response via SSE.
 
@@ -675,6 +676,7 @@ async def run_standalone_agent_stream(
 
     ``waits_for`` is the plan step this run belongs to (see ``waiting_steps``).
     Without ``can_wait`` no reviewer can be asked, and guarded tools are refused.
+    ``app`` says which question the message answers (see ``pause_gate.app_answer``).
     """
     agent_row = await agent_dal.get_agent(agent_id)
     if not agent_row:
@@ -686,7 +688,7 @@ async def run_standalone_agent_stream(
             async with aclosing(_run_agent_stream(
                 agent_row, agent_id, message, thread_id, attachments, requester_user_id,
                 project_name_override, timeout_seconds, source_override, workflow_name_override,
-                waits_for, can_wait,
+                waits_for, can_wait, app,
             )) as run:
                 async for event in run:
                     yield event
@@ -709,6 +711,7 @@ async def _run_agent_stream(
     workflow_name_override: str | None,
     waits_for: dict[str, Any] | None,
     can_wait: bool,
+    app: pause_gate.AppAnswer,
 ) -> AsyncIterator[str]:
     from app.features.channels.file_processor import needs_processing, process_raw_attachment
     if attachments and any(needs_processing(a) for a in attachments):
@@ -756,7 +759,7 @@ async def _run_agent_stream(
     # - Pending question → the user message answers it
     # - Checkpointer available → only new message (checkpoint has history)
     # - No checkpointer → full history from DB (guards won't pause)
-    answer = await pause_gate.typed_answer(compiled, run_config, message)
+    answer = await pause_gate.app_answer(compiled, run_config, message, app, requester_user_id)
     if answer is None:
         await run_origin.begin_app_request(thread_id)
     else:
@@ -829,6 +832,7 @@ async def resume_standalone_agent_stream(
     decision: str,
     feedback: str | None = None,
     requester_user_id: str | None = None,
+    app: pause_gate.AppAnswer = pause_gate.AppAnswer(),
 ) -> AsyncIterator[str]:
     """Answer, in the chat, a question of a standalone agent that needs no reviewer.
 
@@ -844,7 +848,7 @@ async def resume_standalone_agent_stream(
     async def events() -> AsyncIterator[str]:
         async with _typed_turn(thread_id):
             async with aclosing(
-                _resume_agent_stream(agent_row, agent_id, thread_id, decision, feedback, requester_user_id),
+                _resume_agent_stream(agent_row, agent_id, thread_id, decision, feedback, requester_user_id, app),
             ) as run:
                 async for event in run:
                     yield event
@@ -861,6 +865,7 @@ async def _resume_agent_stream(
     decision: str,
     feedback: str | None,
     requester_user_id: str | None,
+    app: pause_gate.AppAnswer,
 ) -> AsyncIterator[str]:
     config = agent_row.get("config", {}) or {}
     agent_name = agent_row.get("name", "standalone_agent")
@@ -890,7 +895,7 @@ async def _resume_agent_stream(
     else:
         human_input = "rejected"
 
-    answer = await pause_gate.typed_resume(compiled, run_config, human_input)
+    answer = await pause_gate.app_resume(compiled, run_config, human_input, app, requester_user_id)
     await run_origin.hand_over_to_app(thread_id)
     if answer.note:
         yield _sse_event({"type": "chunk", "content": answer.note})

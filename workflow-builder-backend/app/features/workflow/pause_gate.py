@@ -34,6 +34,7 @@ from app.utils.errors import (
     ApprovalOutOfDateError,
     NoQuestionError,
     QuestionClosedError,
+    QuestionNotShownError,
     QuestionUnknownError,
     ReviewerRequiredError,
     ThreadBusyError,
@@ -77,6 +78,14 @@ class Continuation:
 
     query: Command | None
     note: str = ""  # for the sender, when the text was not used
+
+
+@dataclass(frozen=True)
+class AppAnswer:
+    """What the app sends along with a typed text."""
+
+    interrupt_id: str | None = None  # of the question on the screen
+    is_admin: bool = False  # may read the question of a run that someone else started
 
 
 @dataclass(frozen=True)
@@ -224,8 +233,42 @@ def _approves_unseen(pause: WaitingPause, value: Any) -> bool:
     return is_too_long(shown) and is_approval(value)
 
 
-async def ensure_typed_allowed(thread_id: str | None, text: str = "") -> None:
-    """Refuse early, before files are processed or a job is queued. ``text`` is what was typed, if it is queued.
+# The questions that are answered with a text of one's own. Any other one lets an action or a result through.
+_TEXT_QUESTIONS = ("input", "clarification")
+
+
+def _answers_unshown(pause: WaitingPause, value: Any, app: AppAnswer) -> bool:
+    """Whether ``value`` was sent without having been shown this question."""
+    from app.graph.nodes.agent_node.reviewed_calls import is_clear_rejection
+
+    if app.interrupt_id:
+        return app.interrupt_id != pause.id
+    kind = pause.value.get("type", "input") if isinstance(pause.value, dict) else "input"
+    return kind not in _TEXT_QUESTIONS and not is_clear_rejection(value)
+
+
+async def _not_shown(
+    thread_id: str, pause: WaitingPause, app: AppAnswer, user_id: str | None,
+) -> QuestionNotShownError:
+    """The refusal. It holds the question, as its event did, for who started the run and for an administrator."""
+    from app.features.workflow.workflow_executor import describe_pause
+
+    state = await state_of(thread_id)
+    if not app.is_admin and (not user_id or user_id != state.get("requester_user_id")):
+        return QuestionNotShownError()
+    asker = "agent_id" if state.get("agent_id") else "workflow_id"
+    return QuestionNotShownError({
+        "type": "interrupt", "thread_id": thread_id, asker: state.get(asker),
+        **describe_pause(pause.id, pause.value),
+    })
+
+
+async def ensure_typed_allowed(
+    thread_id: str | None, text: str = "", app: AppAnswer | None = None, user_id: str | None = None,
+) -> None:
+    """Refuse early, before files are processed or a job is queued.
+
+    ``text``, ``app`` and ``user_id`` are what was typed and by whom, if it is queued.
 
     ``typed_answer`` decides again when the run continues. A reviewer who was
     never asked, because the run was cut off, is asked now. When nobody can be
@@ -239,6 +282,11 @@ async def ensure_typed_allowed(thread_id: str | None, text: str = "") -> None:
             raise QuestionClosedError()
     if pauses and all(needs_reviewer(pause) for pause in pauses):
         raise ReviewerRequiredError()
+    for_sender = [pause for pause in pauses or [] if not needs_reviewer(pause)]
+    if app and for_sender and all(not p.answered and _answers_unshown(p, text, app) for p in for_sender):
+        raise await _not_shown(thread_id, for_sender[0], app, user_id)
+    if app and app.interrupt_id and pauses == []:
+        raise NoQuestionError()
     if pauses and all(not pause.answered and _approves_unseen(pause, text) for pause in pauses):
         raise ActionTooLongError()
 
@@ -301,6 +349,45 @@ async def typed_resume(
 ) -> Continuation:
     """``typed_answer`` for callers that only answer. ``NoQuestionError`` when nothing was asked."""
     answer = await typed_answer(compiled, config, value, choose)
+    if answer is None:
+        raise NoQuestionError()
+    return answer
+
+
+class _NotShown(Exception):
+    def __init__(self, pause: WaitingPause) -> None:
+        self.pause = pause
+
+
+async def app_answer(
+    compiled: Any, config: dict[str, Any], value: Any, app: AppAnswer, user_id: str | None,
+) -> Continuation | None:
+    """``typed_answer`` for a message of ``user_id`` in the app, which answers only the question it was shown.
+
+    Raises ``QuestionNotShownError`` when it was shown another one, or none and it
+    needed to be. A message that names a question is never a new request:
+    ``NoQuestionError`` when nothing is asked any more.
+    """
+    def choose(pauses: list[WaitingPause]) -> WaitingPause:
+        pause = next((p for p in pauses if p.id == app.interrupt_id), pauses[0])
+        if not needs_reviewer(pause) and _answers_unshown(pause, value, app):
+            raise _NotShown(pause)
+        return pause
+
+    try:
+        answer = await typed_answer(compiled, config, value, choose)
+    except _NotShown as exc:
+        raise await _not_shown(config["configurable"]["thread_id"], exc.pause, app, user_id) from None
+    if answer is None and app.interrupt_id:
+        raise NoQuestionError()
+    return answer
+
+
+async def app_resume(
+    compiled: Any, config: dict[str, Any], value: Any, app: AppAnswer, user_id: str | None,
+) -> Continuation:
+    """``app_answer`` for callers that only answer. ``NoQuestionError`` when nothing was asked."""
+    answer = await app_answer(compiled, config, value, app, user_id)
     if answer is None:
         raise NoQuestionError()
     return answer

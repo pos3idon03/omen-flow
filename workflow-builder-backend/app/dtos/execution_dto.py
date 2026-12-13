@@ -5,6 +5,7 @@ from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field
 
+from app.dtos.answer_dto import AnswerRequest
 from app.dtos.attachment_dto import AttachmentPayload
 
 
@@ -21,7 +22,7 @@ class CompileWorkflowResponse(BaseModel):
     edge_count: int = Field(..., description="Number of edges in the compiled graph", examples=[6])
 
 
-class ExecuteWorkflowRequest(BaseModel):
+class ExecuteWorkflowRequest(AnswerRequest):
     """Synchronously execute a compiled workflow."""
 
     message: str = Field(
@@ -76,7 +77,7 @@ class ExecuteWorkflowResponse(BaseModel):
     )
 
 
-class ResumeWorkflowRequest(BaseModel):
+class ResumeWorkflowRequest(AnswerRequest):
     """Resume a workflow that was interrupted at a human-in-the-loop node."""
 
     workflow_id: str = Field(
@@ -149,7 +150,7 @@ class TerminateResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-class StartRunRequest(BaseModel):
+class StartRunRequest(AnswerRequest):
     """Enqueue a new workflow run for asynchronous execution."""
 
     workflow_id: str = Field(
@@ -197,7 +198,7 @@ class StartRunResponse(BaseModel):
     )
 
 
-class ResumeRunRequest(BaseModel):
+class ResumeRunRequest(AnswerRequest):
     """Resume an interrupted queue-based run with a human response."""
 
     workflow_id: str = Field(

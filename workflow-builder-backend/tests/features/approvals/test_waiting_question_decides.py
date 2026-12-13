@@ -24,8 +24,9 @@ MAIL = {"to": "a@example.com"}
 TASK = asks(call("task", "t1", description="Send it", subagent_type="research-subtask"))
 
 
-async def say(text="go"):
-    return await workflow_executor.execute_workflow("wf-1", text, thread_id="t-1")
+async def say(text="go", shown=None):
+    app = pause_gate.AppAnswer(shown)
+    return await workflow_executor.execute_workflow("wf-1", text, thread_id="t-1", app=app)
 
 
 def remove(team, name):
@@ -129,11 +130,11 @@ async def test_a_typed_answer_to_a_removed_tool_ends_the_question_too(deep, team
     in_chat = {"enabled": True, "notification_channel": "chat"}
     await deep.use(guard=in_chat)
     team.says(asks(call("send_mail", "c1", **MAIL)))
-    await say()
+    shown = (await say())["interrupt_id"]
     remove(team, "send_mail")
     await deep.use(guard=in_chat)
     with pytest.raises(ApprovalOutOfDateError):
-        await say("yes")
+        await say("yes", shown)
     team.says("Hello.")
     assert (await say("again")).get("interrupted") is not True and team.ran == []
 

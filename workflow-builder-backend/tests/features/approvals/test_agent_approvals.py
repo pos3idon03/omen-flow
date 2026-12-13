@@ -114,7 +114,8 @@ async def test_a_question_that_needs_no_reviewer_is_answered_by_typing(chat, tea
     agent = fake_db.rows("standalone_agents")[0]
     agent["config"]["skill_approval_configs"]["mail"] = {"enabled": True, "notification_channel": "chat"}
     assert (await chat())[-1] == "interrupt" and rows() == []
-    assert (await chat(path="/agents/a-1/chat/t-1/resume", decision="approved"))[-1] == "interrupt"
+    shown = chat.events[-1]["interrupt_id"]
+    assert (await chat(path="/agents/a-1/chat/t-1/resume", decision="approved", interrupt_id=shown))[-1] == "interrupt"
     assert team.ran == [SEND] and [r["requested_by"] for r in rows()] == [USER]
 
 

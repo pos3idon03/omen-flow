@@ -6,6 +6,7 @@ from typing import Any, Optional
 
 from pydantic import BaseModel, Field
 
+from app.dtos.answer_dto import AnswerRequest
 from app.dtos.attachment_dto import AttachmentPayload
 
 
@@ -89,7 +90,7 @@ class AgentListResponse(BaseModel):
     total: int = Field(..., description="Total number of agents matching the query")
 
 
-class AgentChatRequest(BaseModel):
+class AgentChatRequest(AnswerRequest):
     """Send a message to an agent's chat thread."""
 
     message: str = Field(
@@ -108,7 +109,7 @@ class AgentChatRequest(BaseModel):
     )
 
 
-class AgentResumeRequest(BaseModel):
+class AgentResumeRequest(AnswerRequest):
     """Resume an agent paused at a guard checkpoint."""
 
     decision: str = Field(

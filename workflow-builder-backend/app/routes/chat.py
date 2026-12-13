@@ -32,6 +32,7 @@ from app.dtos.execution_dto import ExecuteWorkflowResponse, ResumeWorkflowReques
 from app.features.workflow import chat_router
 from app.features.workflow import chat_history
 from app.features.workflow import chat_title_generator
+from app.features.workflow.pause_gate import AppAnswer
 from app.features.workflow.workflows_liaison_internal.types import RoutingContextInput
 from app.routes.refusal import Refusal
 from app.utils.errors import WorkflowBuilderError
@@ -179,6 +180,7 @@ async def route_chat_message(
             attachments=attachments,
             allowed_execute_workflow_ids=_executor_workflow_ids(ctx),
             requester_user_id=ctx.user_id,
+            app=AppAnswer(body.interrupt_id, ctx.can_manage_roles()),
             attachment_summaries=summaries,
             conversation_history=conv_history,
         )
@@ -203,6 +205,7 @@ async def route_chat_message_stream(
             attachments=attachments,
             allowed_execute_workflow_ids=_executor_workflow_ids(ctx),
             requester_user_id=ctx.user_id,
+            app=AppAnswer(body.interrupt_id, ctx.can_manage_roles()),
             attachment_summaries=body.attachment_summaries,
             conversation_history=conv_history,
         )
@@ -235,6 +238,7 @@ async def resume_chat_stream(
             human_input=body.input,
             attachments=attachments,
             requester_user_id=ctx.user_id,
+            app=AppAnswer(body.interrupt_id, ctx.can_manage_roles()),
         )
         return StreamingResponse(
             stream,

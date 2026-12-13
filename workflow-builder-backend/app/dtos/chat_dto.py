@@ -4,6 +4,7 @@ from typing import Any, Optional
 
 from pydantic import BaseModel, Field
 
+from app.dtos.answer_dto import AnswerRequest
 from app.dtos.attachment_dto import AttachmentPayload
 
 
@@ -22,7 +23,7 @@ class ConversationHistoryEntry(BaseModel):
     )
 
 
-class ChatRouteRequest(BaseModel):
+class ChatRouteRequest(AnswerRequest):
     """Request body for POST /chat/route — auto-route a message to the best workflow."""
 
     message: str = Field(

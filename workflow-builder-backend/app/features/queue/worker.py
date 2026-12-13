@@ -378,14 +378,17 @@ async def run_user_workflow(
     thread_id: str | None = None,
     attachments: list[dict[str, Any]] | None = None,
     user_id: str | None = None,
+    interrupt_id: str | None = None,
+    is_admin: bool = False,
 ) -> dict[str, Any]:
     """Execute a user-initiated workflow via the Redis Streams event bus.
 
     A retry (``job_try`` > 1, after a worker shutdown) runs only when the graph
     had not begun and the user had not stopped the run. Otherwise, and after
-    ``RUN_TRIES``, it tells the user, who can ask again.
+    ``RUN_TRIES``, it tells the user, who can ask again. ``interrupt_id`` and
+    ``is_admin`` are as in ``pause_gate.AppAnswer``.
     """
-    from app.features.workflow import workflow_executor
+    from app.features.workflow import pause_gate, workflow_executor
     from app.features.workflow.run_event_stream import begun_thread, terminal_status
 
     job_try = ctx.get("job_try", 1)
@@ -403,6 +406,7 @@ async def run_user_workflow(
             thread_id=thread_id,
             attachments=attachments,
             requester_user_id=user_id,
+            app=pause_gate.AppAnswer(interrupt_id, is_admin),
         ))
         logger.info("User workflow complete: run=%s workflow=%s", run_id, workflow_id)
         return result
@@ -507,6 +511,7 @@ async def run_user_resume(
     approval_id: str | None = None,
     interrupt_id: str | None = None,
     target_type: str = "workflow",
+    is_admin: bool = False,
 ) -> dict[str, Any]:
     """Resume an interrupted workflow via the Redis Streams event bus.
 
@@ -515,11 +520,13 @@ async def run_user_resume(
     that agent then goes on in a job of its own.
 
     ``approval_id`` and ``interrupt_id`` name the approval this answers and the
-    only pause it may answer. A retry (``job_try`` > 1, after a worker
-    shutdown) resumes nothing, because the first try may already have acted on
-    the answer, unless the approval shows that it never began and the user had
-    not stopped it. A resume for an approval that cannot begin yet raises
-    ``Retry``: the answer is not lost.
+    only pause it may answer. Without an approval the answer was typed, and
+    ``interrupt_id`` and ``is_admin`` are as in ``pause_gate.AppAnswer``.
+
+    A retry (``job_try`` > 1, after a worker shutdown) resumes nothing, because
+    the first try may already have acted on the answer, unless the approval shows
+    that it never began and the user had not stopped it. A resume for an approval
+    that cannot begin yet raises ``Retry``: the answer is not lost.
 
     A workflow that was started in a channel tells the outcome of an approval there.
     """
@@ -527,7 +534,7 @@ async def run_user_resume(
 
     result = await _run_user_resume(
         ctx, run_id, workflow_id, thread_id, human_input, attachments, user_id,
-        approval_id, interrupt_id, target_type,
+        approval_id, interrupt_id, target_type, is_admin,
     )
     if target_type == "agent":
         await after_answer(workflow_id, thread_id, run_id, approval_id, result)
@@ -547,6 +554,7 @@ async def _run_user_resume(
     approval_id: str | None,
     interrupt_id: str | None,
     target_type: str,
+    is_admin: bool,
 ) -> dict[str, Any]:
     from app.features.approvals import approval_resume
     from app.features.workflow import agent_tester, workflow_executor
@@ -554,7 +562,7 @@ async def _run_user_resume(
 
     resume = (
         partial(agent_tester.resume_agent_to_stream, agent_id=workflow_id) if target_type == "agent"
-        else partial(workflow_executor.resume_workflow_to_stream, workflow_id=workflow_id)
+        else partial(workflow_executor.resume_workflow_to_stream, workflow_id=workflow_id, is_admin=is_admin)
     )
     try:
         if approval_id and not await was_stopped(run_id):  # a stopped run says so itself, below

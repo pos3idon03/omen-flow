@@ -11,6 +11,7 @@ import json
 from typing import Any, AsyncIterator
 
 from app.features.workflow import workflow_executor
+from app.features.workflow.pause_gate import AppAnswer
 from app.features.workflow.workflows_liaison_internal import (
     CHAT_CHANNEL,
     fetch_candidate_workflows,
@@ -71,6 +72,7 @@ async def route_and_execute(
     requester_user_id: str | None = None,
     attachment_summaries: str | None = None,
     conversation_history: list[dict[str, str]] | None = None,
+    app: AppAnswer = AppAnswer(),
 ) -> dict[str, Any]:
     """Pick the best workflow via liaison LLM, then execute (non-streaming)."""
     gate = needs_attachment_summary(
@@ -106,7 +108,8 @@ async def route_and_execute(
             status_code=404,
         )
 
-    enriched_message = build_annotated_message(message, conversation_history)
+    # An answer is passed on as it was typed: with more around it, a yes would be none.
+    enriched_message = message if app.interrupt_id else build_annotated_message(message, conversation_history)
 
     return await workflow_executor.execute_workflow(
         workflow_id=result.primary_workflow_id,
@@ -114,6 +117,7 @@ async def route_and_execute(
         thread_id=thread_id,
         attachments=attachments,
         requester_user_id=requester_user_id,
+        app=app,
     )
 
 
@@ -138,6 +142,7 @@ async def route_and_execute_stream(
     requester_user_id: str | None = None,
     attachment_summaries: str | None = None,
     conversation_history: list[dict[str, str]] | None = None,
+    app: AppAnswer = AppAnswer(),
 ) -> AsyncIterator[str]:
     """Pick the best workflow via liaison LLM, then stream execution via SSE."""
     gate = needs_attachment_summary(
@@ -191,7 +196,8 @@ async def route_and_execute_stream(
     yield _routing_step_event("matched", f"Selected workflow: {matched_name}", 3, 3)
     yield f"data: {json.dumps({'type': 'routed', 'workflow_id': matched_id, 'workflow_name': matched_name})}\n\n"
 
-    enriched_message = build_annotated_message(message, conversation_history)
+    # An answer is passed on as it was typed: with more around it, a yes would be none.
+    enriched_message = message if app.interrupt_id else build_annotated_message(message, conversation_history)
 
     try:
         async for chunk in workflow_executor.execute_workflow_stream(
@@ -200,6 +206,7 @@ async def route_and_execute_stream(
             thread_id=thread_id,
             attachments=attachments,
             requester_user_id=requester_user_id,
+            app=app,
         ):
             yield chunk
     except asyncio.CancelledError:
@@ -213,6 +220,7 @@ async def resume_and_stream(
     human_input: str,
     attachments: list[dict[str, Any]] | None = None,
     requester_user_id: str | None = None,
+    app: AppAnswer = AppAnswer(),
 ) -> AsyncIterator[str]:
     """Resume an interrupted workflow in the chat context with SSE streaming."""
     try:
@@ -222,6 +230,7 @@ async def resume_and_stream(
             human_input=human_input,
             attachments=attachments,
             requester_user_id=requester_user_id,
+            app=app,
         ):
             yield chunk
     except asyncio.CancelledError:

@@ -243,7 +243,7 @@ async def test_a_cancelled_run_writes_the_terminal_event(monkeypatch, fake_redis
     async def asked(*a, **k):
         return pause_gate.Continuation(None)
 
-    monkeypatch.setattr(pause_gate, "typed_resume", asked)
+    monkeypatch.setattr(pause_gate, "app_resume", asked)
     monkeypatch.setattr(workflow_executor.activity_manager, "log_event", log_event)
     monkeypatch.setattr(workflow_executor, "_get_or_compile", compiled)
     monkeypatch.setattr(workflow_executor, "_build_run_config", lambda *a, **k: {})

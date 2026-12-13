@@ -35,6 +35,7 @@ from app.features.workflow.agent_tester import (
     run_standalone_agent_stream,
     resume_standalone_agent_stream,
 )
+from app.features.workflow.pause_gate import AppAnswer
 from app.utils.errors import WorkflowBuilderError
 from app.utils.logger import get_logger
 
@@ -302,6 +303,7 @@ async def chat_stream(
             thread_id=request.thread_id,
             attachments=attachments,
             requester_user_id=ctx.user_id,
+            app=AppAnswer(request.interrupt_id, ctx.can_manage_roles()),
         )
         return StreamingResponse(
             stream,
@@ -327,6 +329,7 @@ async def resume_chat_stream(
             decision=request.decision,
             feedback=request.feedback,
             requester_user_id=ctx.user_id,
+            app=AppAnswer(request.interrupt_id, ctx.can_manage_roles()),
         )
         return StreamingResponse(
             stream,

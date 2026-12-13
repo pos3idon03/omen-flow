@@ -40,16 +40,23 @@ def for_the_sender(monkeypatch) -> None:
     monkeypatch.setattr(pause_gate, "REVIEWER_CHANNELS", frozenset())
 
 
-def typed(kind: str, text: str = "approved", run_id: str = "r2"):
+async def question_on_screen() -> str | None:
+    """The id that the app sends along with a text."""
+    return next((pause.id for pause in await pause_gate.open_pauses("t-1")), None)
+
+
+async def typed(kind: str, text: str = "approved", run_id: str = "r2"):
+    shown = {"interrupt_id": await question_on_screen()}
     if kind == "execute":
-        return worker.run_user_workflow({"job_try": 1}, run_id, "wf-1", text, "t-1")
-    return worker.run_user_resume({"job_try": 1}, run_id, "wf-1", "t-1", text)
+        return await worker.run_user_workflow({"job_try": 1}, run_id, "wf-1", text, "t-1", **shown)
+    return await worker.run_user_resume({"job_try": 1}, run_id, "wf-1", "t-1", text, **shown)
 
 
 async def send(client, kind: str, text: str = "approved") -> str:
     """Queue a typed message through the app. Returns its run."""
     path, body = ("/runs/start", {"message": text}) if kind == "execute" else ("/runs/resume", {"input": text})
-    response = await client.post(path, json={"workflow_id": "wf-1", "thread_id": "t-1", **body})
+    shown = {"interrupt_id": await question_on_screen()}
+    response = await client.post(path, json={"workflow_id": "wf-1", "thread_id": "t-1", **body, **shown})
     assert response.status_code == 200
     return response.json()["run_id"]
 
@@ -107,7 +114,10 @@ async def test_an_answer_in_preparation_on_the_older_routes(run, client, monkeyp
     await job()
     gate = slow(monkeypatch, workflow_executor, "_get_or_compile")
     path = "/workflows/wf-1/execute" if "resume" not in send_it else "/threads/t-1/resume"
-    body = {"message": "approved", "thread_id": "t-1", "workflow_id": "wf-1", "input": "approved"}
+    body = {
+        "message": "approved", "thread_id": "t-1", "workflow_id": "wf-1", "input": "approved",
+        "interrupt_id": await run.pause_id(),
+    }
     task = asyncio.create_task(client.post(path + ("/stream" if "stream" in send_it else ""), json=body))
     await reached(gate)
     assert (await press(client, "/runs/r1/terminate"))[0]
@@ -360,9 +370,10 @@ async def test_a_run_at_work_is_stopped_whatever_started_it(
         for_the_sender(monkeypatch)
         run.plan = [SEND]
         await job()
+    shown = pause_gate.AppAnswer(await question_on_screen())
     run.plan, run.before["act" if kind == "resume" else "agent"] = [SEND, DELETE], gate
     start = {
-        "job": job, "resume": lambda: workflow_executor.resume_workflow("wf-1", "t-1", "approved"),
+        "job": job, "resume": lambda: workflow_executor.resume_workflow("wf-1", "t-1", "approved", app=shown),
         "execute": lambda: workflow_executor.execute_workflow("wf-1", "go", thread_id="t-1"),
         "stream": lambda: collect(workflow_executor.execute_workflow_stream("wf-1", "go", thread_id="t-1")),
         "trigger": lambda: workflow_executor.execute_from_trigger("wf-1", "slack", {"text": "go"}),

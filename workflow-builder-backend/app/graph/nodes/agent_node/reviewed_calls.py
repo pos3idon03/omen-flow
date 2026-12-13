@@ -14,6 +14,7 @@ checkpointer of its own, which makes LangGraph use that one.
 
 import hashlib
 import json
+import re
 from typing import Any, Awaitable, Callable, TypedDict
 
 from langchain_core.messages import HumanMessage, ToolMessage
@@ -63,6 +64,11 @@ def is_rejected(message: Any) -> bool:
 
 def is_approval(answer: Any) -> bool:
     return _decision(answer)[0]
+
+
+def is_clear_rejection(answer: Any) -> bool:
+    """Whether ``answer`` says no, and is not just some text. A text that does not approve rejects too."""
+    return re.match(r"(no|reject|rejected)\b", str(answer).strip(), re.IGNORECASE) is not None
 
 
 def not_run(call: dict[str, Any], reason: str, **extra: Any) -> ToolMessage:
