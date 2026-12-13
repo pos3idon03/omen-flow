@@ -138,6 +138,7 @@ app really has, so a new route without a decision fails there.
 | What people write is not in the logs of the worker, nor is the text of an exception | `worker_logs`: `start_and_success_lines_hide_the_message`; `no_exception_text_in_the_logs`: `a_job_that_fails` |
 | Without a good `ENCRYPTION_KEY` nothing is stored in the clear | `what_the_server_setup_promises`: `without_a_good_key_nothing_is_stored_in_the_clear`, `another_key_does_not_open_it` |
 | The history of a tool holds no key and no address | `versions_of_prompts`: `the_history_of_a_tool_holds_no_key_and_no_address` |
+| The key of an MCP server goes only to the address that it was saved for | `key_of_an_mcp_server`: `a_new_address_does_not_get_the_saved_key` |
 
 ## Addresses
 
@@ -149,6 +150,7 @@ app really has, so a new route without a decision fails there.
 | A `response_url` leads to Slack only | `slack_client`: `post_response_refuses_other_hosts`, `post_response_does_not_follow_redirects` |
 | A search that would leave the own search engine is not sent | `searxng_queries`: `a_query_that_leads_elsewhere_is_refused` |
 | An exported document opens no file of the server and no inner address | `a_document_holds_only_the_text`: `no_way_to_write_it_opens_a_file_of_the_server`, `no_address_of_the_own_network_is_asked` |
+| A name that leads into the own network only after it was checked is not reached. Only for MCP servers and pictures: a model can still be one | `addresses_people_enter`: `a_name_that_changes_after_the_check_leads_nowhere`, `it_connects_to_the_address_that_was_checked` |
 
 ## Documents, files and knowledge bases
 
