@@ -654,7 +654,7 @@ export function PipelineResult({
 
       {hasError ? (
         <pre className="bg-gray-900 border border-red-300 rounded p-3 overflow-x-auto">
-          <code className="text-xs text-red-300 font-mono whitespace-pre-wrap break-words">{data.answer}</code>
+          <code className="text-xs text-[#FCA5A5] font-mono whitespace-pre-wrap break-words">{data.answer}</code>
         </pre>
       ) : (
         <p className={`text-sm text-spotify-silver rounded p-3 ${fStatus === 'success' ? 'bg-eval-success-bg' : 'bg-spotify-black/30'}`}>
