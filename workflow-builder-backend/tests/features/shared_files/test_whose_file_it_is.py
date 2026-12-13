@@ -159,6 +159,38 @@ async def test_a_file_of_a_bot_has_an_owner_and_a_name_of_its_own(monkeypatch, s
     assert folders == {"c-1": "channels/c-1", "c-2": "people/ann"} and len(stored) == 2
 
 
+async def test_the_log_holds_no_name_and_no_text_of_a_file(send, monkeypatch, caplog):
+    """Each way to read a file breaks, with an exception that quotes the file."""
+    import io
+
+    import fitz
+
+    caplog.set_level("DEBUG", "app.features.channels.file_processor")
+    page = fitz.open()
+    page.new_page()
+    pages = io.BytesIO()
+    page.save(pages)
+
+    async def quotes(*args, **kwargs):
+        raise ConnectionError("salary of Ann")
+
+    def no_address():
+        return "http://salary.invalid:\x00"
+
+    monkeypatch.setattr(file_processor, "get_documents_reader_url", no_address)
+    monkeypatch.setattr(file_processor, "_extract_single_image", quotes)
+    sent = [await send("ann", pages.getvalue(), "salary.pdf", PDF), await send("ann", b"x", "salary.docx", DOCX)]
+    for attachment in sent:
+        await file_processor.process_raw_attachment(attachment)
+    await file_processor._process_pdf_llm_ocr(pages.getvalue(), "salary.pdf", "m", "k")
+    await file_processor._process_pdf_llm_ocr(b"salary", "salary.pdf", "m", "k")
+    monkeypatch.setattr(storage_dal, "download_file", quotes)
+    await file_processor.process_raw_attachment(sent[0])
+
+    said = [r.getMessage() for r in caplog.records if r.name == "app.features.channels.file_processor"]
+    assert len(said) >= 5 and "salary" not in " ".join(said).lower()
+
+
 # -- what a client sends ----------------------------------------------------------------------------------------
 
 ANNS = f"people/ann/pdf/{'a' * 32}_offer.pdf"
@@ -172,6 +204,12 @@ FOREIGN = {
     "a name in the shared folder": {"shared_filename": "offer.pdf"},
     "a document of the reader": {"document_id": "d" * 32},
 }
+
+
+def request_with(attachment: dict) -> dict:
+    """A request that is complete, so only its attachment can be what is refused."""
+    described = {"file_url": "https://x", "file_type": "pdf", "mime_type": PDF, "original_name": "offer.pdf"}
+    return {"workflow_id": "wf-1", "message": "go", "thread_id": "t-1", "attachments": [{**described, **attachment}]}
 
 
 def _routes_that_take_files():
@@ -217,19 +255,21 @@ async def test_no_route_takes_a_file_of_somebody_else(client, as_role, fake_redi
 
 @pytest.mark.parametrize("sent", FOREIGN.values(), ids=FOREIGN)
 @pytest.mark.parametrize("headers", [{"content-type": "application/json"}, {"content-type": "text/plain"}, {}])
-async def test_no_way_to_name_it_is_taken(client, as_role, sent, headers):
+async def test_no_way_to_name_it_is_taken(client, as_role, fake_redis, sent, headers):
     import json
 
     as_role("Builder", "ben")
-    body = json.dumps({"message": "go", "attachments": [sent]}).encode()
+    body = json.dumps(request_with(sent)).encode()
     response = await client.post("/runs/start", content=body, headers=headers)
     assert response.status_code == 422 and "not one of your uploads" in response.text
+    assert fake_redis.jobs == []
 
 
-async def test_the_own_upload_is_taken(send, client):
+async def test_the_own_upload_is_taken(send, client, fake_redis):
     attachment = await send("ben", b"Ben")
-    response = await client.post("/runs/start", json={"message": "go", "attachments": [attachment]})
-    assert "not one of your uploads" not in response.text
+    response = await client.post("/runs/start", json=request_with(attachment))
+    assert response.status_code == 200, response.text
+    assert len(fake_redis.jobs) == 1
 
 
 # -- new addresses ----------------------------------------------------------------------------------------------
