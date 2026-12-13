@@ -1,6 +1,7 @@
 import apiClient, { getAuthHeaders, refusal } from './client';
 import { API_URL, readEvents } from './sse';
 import type { Attachment, SSEEvent, StopOutcome } from '../types/execution';
+import { isRefused } from '../utils/failedRequest';
 import { isLastEvent } from '../utils/runQuestions';
 
 export type RunEvent = { type: string; [key: string]: unknown };
@@ -86,12 +87,6 @@ function connectToRun(
     });
 
   return controller;
-}
-
-/** Whether the server has refused, so that asking again would not help. */
-function isRefused(err: Error): boolean {
-  const status = (err as Error & { status?: number }).status ?? 0;
-  return status >= 400 && status < 500;
 }
 
 const SSE_MAX_RECONNECT_ATTEMPTS = 5;

@@ -7,6 +7,7 @@ import { pollEvaluation } from '../api/evaluations';
 import { terminateThread } from '../api/chat';
 import { terminateRun } from '../api/runs';
 import { waitForReviewer } from '../api/waitForReviewer';
+import { isLost, isRefused, LOST_REQUEST } from '../utils/failedRequest';
 import { afterRefusal, isLastEvent, isQuestionOutdated, keptText, questionOf, type Question } from '../utils/runQuestions';
 import { clearActiveRun, updatePersistedRunProgress } from './activeRun';
 import { useApprovalStore } from './approvalStore';
@@ -24,6 +25,8 @@ export interface Turn {
   attachments?: Attachment[];
   runId?: string;
   startedAt?: number;
+  /** The request is on its way: from now on only its reply says whether the server has taken it. */
+  isSent?: boolean;
   /** What its events come through. Each run has its own. */
   stream?: AbortController;
   /** Exactly one of them answers. */
@@ -527,8 +530,12 @@ export function turnHandlers(get: Get, set: Set, turn: Turn) {
     if (threadId) pollEvaluation(threadId).then((result) => result && find(convId) && show(result)).catch(() => {});
   };
 
-  const isRefusal = (reason: SSEEvent | Error) =>
-    (!!turn.answers && !turn.answers.queued) || isQuestionOutdated(reason);
+  const isRefusal = (reason: SSEEvent | Error) => {
+    if (isQuestionOutdated(reason)) return true;
+    if (!turn.answers || turn.answers.queued) return false;
+    // Without a message nothing was answered, so nothing can have been taken.
+    return !turn.answers.messageId || !isLost(reason);
+  };
 
   const onEvent = (event: SSEEvent) => {
     if (over || !isWanted()) return;
@@ -576,20 +583,24 @@ export function turnHandlers(get: Get, set: Set, turn: Turn) {
   const onError = (err: Error) => {
     if (over || !isWanted()) return;
     over = true;
+    // After a reload the server can say how the run goes on, and until then nothing else is saved.
+    const canAskLater = !!turn.runId && !isRefused(err);
+    const text = turn.isSent && isLost(err) ? LOST_REQUEST : `Error: ${err.message}`;
     if (isRefusal(err)) refuse(err);
-    else add(convId, 'system', `Error: ${err.message}`);
-    end(!(err as Error & { status?: number }).status);
+    else if (canAskLater) add(convId, 'system', `Error: ${err.message}`);
+    else reportFailure(text, 'error', { error: err.message });
+    end(canAskLater);
   };
 
   const onDone = () => {
     if (!isWanted()) return;
     if (!over) {
       over = true;
-      reportFailure(
-        'The connection ended before the server said how this ended. It may still be at work, or partly done.',
-        'error',
-        { error: 'no_terminal_event' },
-      );
+      const text = 'The connection ended before the server said how this ended. It may still be at work, or partly done.';
+      if (turn.runId) add(convId, 'system', `${text} Reload the page to see how it goes on.`);
+      else reportFailure(text, 'error', { error: 'no_terminal_event' });
+      end(!!turn.runId);
+      return;
     }
     end();
   };

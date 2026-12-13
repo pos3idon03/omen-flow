@@ -6,7 +6,7 @@ import type { AgentEvaluation, TrajectoryStep } from '../types/evaluation';
 import { uploadAttachment, matchWorkflowRoute, generateChatTitle } from '../api/chat';
 import { fetchWorkflowAvgDuration } from '../api/observability';
 import { resumeAgentChat, streamAgentChat } from '../api/agents';
-import { startRun, resumeRun, subscribeRunEvents, getRunStatus, type StartRunResponse } from '../api/runs';
+import { startRun, resumeRun, subscribeRunEvents, getRunStatus, type RunStatusResponse, type StartRunResponse } from '../api/runs';
 import {
   createConversation as apiCreateConversation,
   listConversations as apiListConversations,
@@ -24,7 +24,9 @@ import {
   type Turn,
 } from './runTurn';
 import { sameSession } from './session';
-import { LEFT_QUESTION } from '../utils/runQuestions';
+import { isStillQueued } from '../api/waitForReviewer';
+import { isRefused } from '../utils/failedRequest';
+import { ANSWERED_LONG_AGO, LEFT_QUESTION } from '../utils/runQuestions';
 
 const PENDING_ROUTE_MATCH_STORAGE_KEY = 'chat-pending-route-match';
 
@@ -74,6 +76,12 @@ function routingSteps(steps: [step: string, detail: string][], isDone: boolean):
     step, detail, stepNumber: i + 1, totalSteps: 3, status: isDone || i < steps.length - 1 ? 'completed' : 'active',
   }));
 }
+
+/** For a run whose last event is gone. */
+const UNKNOWN_END: SSEEvent = {
+  type: 'error',
+  message: 'It is not known how this ended. The server keeps that only for an hour. It may be done, or partly done.',
+};
 
 /** Names no question, so the server refuses the answer and says which question is open. */
 const NO_SUCH_QUESTION = 'not-shown';
@@ -329,6 +337,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
       attachments,
       agentId,
       workflowId,
+      isSent: true,
       answers: {
         question,
         messageId: asksOnly ? undefined : add(convId, 'user', text, { attachments }).id,
@@ -390,37 +399,45 @@ export const useChatStore = create<ChatStore>((set, get) => {
     /** Another page can have picked it up in the meantime, or the person has signed out. */
     const isTaken = () => !isMine() || isBusy(convId);
     if (isTaken()) return;
+    let status: RunStatusResponse;
     try {
-      const status = await getRunStatus(runId);
+      status = await getRunStatus(runId);
+    } catch (err) {
+      // Without an answer nothing is known, and it is asked for again later.
+      if (isMine() && isRefused(err)) clearActiveRun(runId);
+      return;
+    }
+    if (isTaken()) return;
+
+    const isAtWork = ['running', 'queued'].includes(status.status) || (status.status === 'pending' && isStillQueued(run.startedAt));
+    if (isAtWork) {
+      // Whoever has opened another conversation stays there.
+      if (get().activeConversationId) await loadHistory(convId);
+      else await get().switchConversation(convId);
       if (isTaken()) return;
-      if (status.status === 'running' || status.status === 'queued') {
-        // Whoever has opened another conversation stays there.
-        if (get().activeConversationId) await loadHistory(convId);
-        else await get().switchConversation(convId);
-        if (isTaken()) return;
-        const turn = turnBefore(run);
-        beginRun(get, set, convId, run.startedAt);
-        patch(convId, () => ({ activeRunId: runId }));
-        if (get().runningConversationId === convId) {
-          set({ activeNodeName: run.activeNodeName ?? null, activeTrajectory: run.activeTrajectory ?? [] });
-        }
-        if (run.workflowId) loadExpectedDuration(convId, run.workflowId);
-        const { onEvent, onError, onDone } = turnHandlers(get, set, turn);
-        turn.stream = subscribeRunEvents(runId, onEvent, onError, onDone, status.last_event_id);
-        return;
+      const turn = turnBefore(run);
+      beginRun(get, set, convId, run.startedAt);
+      patch(convId, () => ({ activeRunId: runId }));
+      if (get().runningConversationId === convId) {
+        set({ activeNodeName: run.activeNodeName ?? null, activeTrajectory: run.activeTrajectory ?? [] });
       }
-      if (run.messageRecordId && status.last_event) {
-        // It ended while nobody looked. The history is loaded later, so it only has to be in there.
-        const loaded = (find(convId)?.messages.length ?? 0) > 0;
-        const turn = turnBefore(run);
-        turnHandlers(get, set, turn).onEvent(status.last_event as unknown as SSEEvent);
-        if (!loaded) {
-          stopWatching(convId);
-          patch(convId, () => ({ messages: [] }));
-        }
-        await turn.saving;
+      if (run.workflowId) loadExpectedDuration(convId, run.workflowId);
+      const { onEvent, onError, onDone } = turnHandlers(get, set, turn);
+      turn.stream = subscribeRunEvents(runId, onEvent, onError, onDone, status.last_event_id);
+      return;
+    }
+
+    if (run.messageRecordId) {
+      // It ended while nobody looked. The history is loaded later, so it only has to be in there.
+      const loaded = (find(convId)?.messages.length ?? 0) > 0;
+      const turn = turnBefore(run);
+      turnHandlers(get, set, turn).onEvent((status.last_event as unknown as SSEEvent | undefined) ?? UNKNOWN_END);
+      if (!loaded) {
+        stopWatching(convId);
+        patch(convId, () => ({ messages: [] }));
       }
-    } catch { /* it is forgotten */ }
+      await turn.saving;
+    }
     if (isMine()) clearActiveRun(runId);
   };
 
@@ -985,6 +1002,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
     try {
       await prepare(turn, files, handlers.isWanted, { workflowId });
       if (!handlers.isWanted()) return;
+      turn.isSent = true;
       const run = await startRun(workflowId, message, threadId, turn.attachments);
       if (handlers.isWanted()) follow(turn, run, handlers);
     } catch (err) {
@@ -1004,6 +1022,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
     try {
       await prepare(turn, files, isWanted);
       if (!isWanted()) return;
+      turn.isSent = true;
       turn.stream = streamAgentChat(agentId, message, onEvent, onError, onDone, threadId, turn.attachments);
     } catch (err) {
       onError(asError(err));
@@ -1027,7 +1046,8 @@ export const useChatStore = create<ChatStore>((set, get) => {
     const { activeConversationId } = get();
     if (!activeConversationId) return;
     forgetStop(activeConversationId);
-    leave(activeConversationId, LEFT_QUESTION);
+    const isExpired = openQuestionIn(get().getActiveMessages())?.question?.state === 'expired';
+    leave(activeConversationId, isExpired ? ANSWERED_LONG_AGO : LEFT_QUESTION);
   },
 
   subscribeToApprovalRun: (runId, threadId, workflowId) => {

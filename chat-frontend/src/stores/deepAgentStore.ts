@@ -16,6 +16,8 @@ import {
   saveDeepAgentMessage,
   getDeepAgentConversation,
 } from '../api/deepAgent';
+import { isStillQueued } from '../api/waitForReviewer';
+import { isLost, LOST_REQUEST } from '../utils/failedRequest';
 import { useApprovalStore } from './approvalStore';
 import { sameSession } from './session';
 
@@ -28,6 +30,10 @@ export type PlanStatus =
   | 'awaiting_step_clarification'
   | 'done'
   | 'stopped'
+  /** The person does not wait for the reviewer. The plan goes on after the answer. */
+  | 'left'
+  /** Nobody could say how it stands. */
+  | 'unknown'
   | 'error';
 
 export interface DeepAgentChatMessage {
@@ -77,14 +83,15 @@ interface DeepAgentState {
   approvePlan: () => Promise<void>;
   rejectPlan: (feedback: string) => void;
   answerStepClarification: (answer: string) => Promise<void>;
-  /** Nothing waits any more, and the stream did not say so. */
-  leaveWaiting: () => void;
+  /** Goes on without the plan that waits for a reviewer. `isOver`: it does not wait any more, says the server. */
+  leaveWaiting: (isOver?: boolean) => void;
   /** Stops the plan on the screen, and begins anew. */
   reset: () => void;
   /** Takes the plan from the screen. It goes on. */
   clear: () => void;
   loadConversation: (id: string) => Promise<void>;
-  reconnectRun: (runId: string) => Promise<void>;
+  /** Shows how this run goes on, or how it ended. `stored` is what its conversation says. */
+  reconnectRun: (runId: string, stored?: { status: PlanStatus; askedAt?: number }) => Promise<void>;
 }
 
 let _idCounter = 0;
@@ -127,6 +134,9 @@ const NOTHING = {
   origin: null,
   waiting: null,
 } satisfies Partial<DeepAgentState>;
+
+/** How a run of a plan has ended, by its status. */
+const ENDS: Record<string, PlanStatus | undefined> = { done: 'done', error: 'error', terminated: 'stopped' };
 
 /** Counts the plans that were on the screen. */
 let view = 0;
@@ -275,9 +285,9 @@ export const useDeepAgentStore = create<DeepAgentState>((set, get) => ({
     ));
   },
 
-  leaveWaiting: () => {
+  leaveWaiting: (isOver = false) => {
     get().controller?.abort();
-    set({ waiting: null, planStatus: 'done', running: false, runId: null, activeStep: null });
+    set({ waiting: null, planStatus: isOver ? 'done' : 'left', running: false, runId: null, activeStep: null });
   },
 
   reset: () => {
@@ -303,6 +313,7 @@ export const useDeepAgentStore = create<DeepAgentState>((set, get) => ({
       const conv = await getDeepAgentConversation(id);
       if (!isHere()) return;
       let activeRunId: string | null = null;
+      let askedAt: number | undefined;
       const hydrated: DeepAgentChatMessage[] = (conv.messages || []).map((m) => {
         let plan: DeepAgentPlan | undefined;
         let questions: string[] | undefined;
@@ -328,6 +339,7 @@ export const useDeepAgentStore = create<DeepAgentState>((set, get) => ({
         const meta = m.metadata as Record<string, unknown> | undefined;
         if (meta?.type === 'run_id' && typeof meta.run_id === 'string') {
           activeRunId = meta.run_id;
+          askedAt = m.created_at ? Date.parse(m.created_at) : undefined;
         }
 
         if (m.message_type === 'step_result' && meta?.raw_output && typeof meta.raw_output === 'string') {
@@ -367,68 +379,53 @@ export const useDeepAgentStore = create<DeepAgentState>((set, get) => ({
 
       const lastPlan = [...visible].reverse().find((m) => m.messageType === 'plan');
       const lastUserMsg = [...visible].reverse().find((m) => m.role === 'user');
-      const hasDone = visible.some((m) => m.messageType === 'execution_done');
+      // A run that has an end after it is over, whatever its conversation says.
+      const lastMark = [...hydrated].reverse().find((m) => m.metadata?.type === 'run_id' || m.messageType === 'execution_done');
+      const isOver = lastMark?.messageType === 'execution_done';
       let status: PlanStatus = 'idle';
-      if (conv.status === 'completed') status = 'done';
-      else if (conv.status === 'failed') {
-        // The server stores a plan that the person stopped as a failed one, too.
-        const end = [...visible].reverse().find((m) => m.messageType === 'execution_done');
-        status = end && !end.metadata?.error ? 'stopped' : 'error';
-      }
-      else if (conv.status === 'executing') status = 'done';
-      else if (hasDone) status = 'done';
+      // The server stores a plan that the person stopped as a failed one, too.
+      if (isOver) status = lastMark.metadata?.error ? 'error' : lastMark.role === 'system' ? 'stopped' : 'done';
+      else if (conv.status === 'completed') status = 'done';
+      else if (conv.status === 'failed') status = 'error';
+      else if (conv.status === 'executing') status = 'unknown';
       else if (lastPlan) status = 'done';
+      const runToAskFor = isOver ? null : activeRunId;
 
       set({
         messages: visible,
         currentPlan: lastPlan?.plan || null,
-        planStatus: status,
+        planStatus: runToAskFor ? 'idle' : status,
         originalIntent: lastUserMsg?.content || '',
         conversationId: id,
-        runId: activeRunId,
+        runId: runToAskFor,
       });
 
-      if (activeRunId) {
-        await get().reconnectRun(activeRunId);
-      }
+      if (runToAskFor) await get().reconnectRun(runToAskFor, { status, askedAt });
     } catch (err) {
       if (isHere()) set({ error: 'Failed to load conversation', planStatus: 'error' });
     }
   },
 
-  reconnectRun: async (runId: string) => {
+  reconnectRun: async (runId, stored = { status: 'unknown' }) => {
     const isHere = sameView();
     /** Not when another plan is on the screen by now, or when this one is followed already. */
     const isWanted = () => isHere() && !(get().running && get().controller);
     if (!isWanted()) return;
-    try {
-      const status = await getDeepAgentRunStatus(runId);
-      if (!isWanted()) return;
-      if (status.status === 'done' || status.status === 'error' || status.status === 'terminated') {
-        set((s) => ({
-          planStatus: s.planStatus === 'executing' ? 'done' : s.planStatus,
-          running: false,
-          runId: null,
-        }));
-        return;
-      }
+    const status = await getDeepAgentRunStatus(runId).catch(() => null);
+    if (!isWanted()) return;
 
-      set({
-        planStatus: 'executing',
-        running: true,
-        runId,
-        streamingContent: '',
-        waiting: waitingStep(status.last_event),
-      });
-
+    const last = status?.last_event;
+    const ended = ENDS[status?.status ?? ''];
+    if (ended || last?.type === 'execution_paused') {
+      set({ running: false, runId: ended ? null : runId, ...(ended ? { planStatus: ended } : {}) });
+      if (last) _handleExecuteEvent(last);
+    } else if (status?.status === 'running' || (status?.status === 'pending' && isStillQueued(stored.askedAt))) {
+      set({ planStatus: 'executing', running: true, runId, streamingContent: '', waiting: waitingStep(last) });
       _subscribe(runId, status.last_event_id);
-    } catch {
-      if (!isWanted()) return;
-      set((s) => ({
-        planStatus: s.planStatus === 'executing' ? 'done' : s.planStatus,
-        running: false,
-        runId: null,
-      }));
+    } else {
+      // Without an answer, what is stored can be older than this run.
+      const planStatus = status ? stored.status : 'unknown';
+      set({ planStatus, running: false, runId: planStatus === 'unknown' ? runId : null });
     }
   },
 }));
@@ -493,7 +490,8 @@ async function _run(conversationId: string, failure: string, request: () => Prom
     _subscribe(run_id);
   } catch (err) {
     if (!isHere()) return;
-    useDeepAgentStore.setState({ error: err instanceof Error ? err.message : failure, planStatus: 'error', running: false });
+    const error = isLost(err) ? LOST_REQUEST : err instanceof Error ? err.message : failure;
+    useDeepAgentStore.setState({ error, planStatus: 'error', running: false });
   }
 }
 
@@ -506,7 +504,6 @@ function _finishExecutionIfStale(): void {
       error: 'The connection ended before the server said how this plan ended. Open it again to see its results.',
       planStatus: 'error',
       running: false,
-      runId: null,
     });
   } else {
     useDeepAgentStore.setState({ running: false });

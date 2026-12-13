@@ -36,7 +36,7 @@ function ReviewerAnswers({ message }: { message: ChatMessage }) {
       onLeave={leave}
     >
       <ActionReview metadata={metadata} fallback={<PlainText text={question?.text || message.content} />} />
-      {approval && <p className="text-sm text-spotify-white">{whoAnswers(approval)}</p>}
+      {approval?.status === 'pending' && <p className="text-sm text-spotify-white">{whoAnswers(approval)}</p>}
     </WaitingForReviewer>
   );
 }

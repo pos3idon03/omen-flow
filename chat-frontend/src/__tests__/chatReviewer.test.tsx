@@ -6,7 +6,7 @@ import ChatView from '../components/chat/ChatView';
 import { streamAgentChat } from '../api/agents';
 import { listApprovals } from '../api/approvals';
 import { terminateThread } from '../api/chat';
-import { followRun, startRun, subscribeRunEvents, terminateRun } from '../api/runs';
+import { followRun, getRunStatus, startRun, subscribeRunEvents, terminateRun } from '../api/runs';
 import { stopWatching } from '../stores/runTurn';
 import { useChatStore } from '../stores/chatStore';
 import { approvalRow, failureEvent, guardEvent, RUN_OF_ROW, reviewerWaitsError } from './approvalRow';
@@ -91,6 +91,19 @@ describe('a question for a reviewer', () => {
     expect(box()).toBeEnabled();
     expect(records).toHaveLength(1);
     expect(records[0]).toMatchObject({ query: 'Write it', response: 'Sent.', message_type: 'exchange' });
+  });
+
+  it('can be left when it was answered so long ago that the rest is gone', async () => {
+    list('done', { status: 'approved', resolved_at: new Date(Date.now() - 2 * 3_600_000).toISOString() });
+    vi.mocked(getRunStatus).mockResolvedValue({ run_id: RUN_OF_ROW, status: 'pending' });
+    const user = await waiting();
+    expect(screen.getByRole('group', { name: 'A reviewer has answered' })).toHaveTextContent(/rest cannot be shown here/);
+    expect(screen.queryByText(/appears here|answers this/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Leave' }));
+    expect(box()).toBeEnabled();
+    expect(screen.queryByText(/can still answer it/)).not.toBeInTheDocument();
+    expect(screen.getByText(/A reviewer has answered this/)).toBeInTheDocument();
   });
 
   it('waits again when the next question has a run of its own', async () => {

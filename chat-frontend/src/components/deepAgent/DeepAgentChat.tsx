@@ -31,7 +31,8 @@ export default function DeepAgentChat() {
   const sendMessage = useDeepAgentStore((s) => s.sendMessage);
   const reset = useDeepAgentStore((s) => s.reset);
   const runId = useDeepAgentStore((s) => s.runId);
-  const reconnectRun = useDeepAgentStore((s) => s.reconnectRun);
+  const conversationId = useDeepAgentStore((s) => s.conversationId);
+  const loadConversation = useDeepAgentStore((s) => s.loadConversation);
   const waiting = useDeepAgentStore((s) => s.waiting);
   const leaveWaiting = useDeepAgentStore((s) => s.leaveWaiting);
 
@@ -43,7 +44,7 @@ export default function DeepAgentChat() {
     isWaiting: () => !!waiting,
     onStopped: () => {}, // its last event says it, with what may be partly done
     onLeave: (text) => {
-      leaveWaiting();
+      leaveWaiting(true);
       setNotice({ text, failed: false });
     },
     onMessage: (text, failed) => setNotice({ text, failed }),
@@ -67,10 +68,10 @@ export default function DeepAgentChat() {
   }, [messages, streamingContent]);
 
   useEffect(() => {
-    if (runId && !running) {
-      reconnectRun(runId);
-    }
-    // Only run on mount (runId available at initial render after page refresh)
+    // The stream was lost, or the plan was left: the server may know more by now.
+    const wasLost = planStatus === 'left' || (!!runId && (planStatus === 'unknown' || planStatus === 'error'));
+    if (conversationId && wasLost) void loadConversation(conversationId);
+    // Only when the page is opened again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -93,6 +94,8 @@ export default function DeepAgentChat() {
   const showInput =
     planStatus === 'done' ||
     planStatus === 'stopped' ||
+    planStatus === 'left' ||
+    planStatus === 'unknown' ||
     planStatus === 'error' ||
     planStatus === 'awaiting_clarification' ||
     planStatus === 'awaiting_step_clarification';
@@ -113,6 +116,8 @@ export default function DeepAgentChat() {
               {planStatus === 'executing' && (waiting ? 'Waiting for a reviewer' : 'Executing...')}
               {planStatus === 'done' && (hasEnded ? 'Complete' : 'Ended')}
               {planStatus === 'stopped' && 'Stopped'}
+              {planStatus === 'left' && 'Waiting for a reviewer'}
+              {planStatus === 'unknown' && 'Not known'}
               {planStatus === 'error' && 'Error'}
             </span>
           )}
@@ -172,7 +177,22 @@ export default function DeepAgentChat() {
           </Button>
         )}
 
-        {waiting && <StepWaits waiting={waiting} stopping={stopping} onStop={handleStop} onLeave={leaveWaiting} />}
+        {waiting && <StepWaits waiting={waiting} stopping={stopping} onStop={handleStop} onLeave={() => leaveWaiting()} />}
+
+        {planStatus === 'left' && (
+          <p role="status" className="text-sm text-spotify-silver">
+            You left this plan. It goes on by itself after the answer. Open it again to see the rest.
+          </p>
+        )}
+
+        {planStatus === 'unknown' && (
+          <div role="status" className="flex flex-wrap items-center gap-3 text-sm text-spotify-silver">
+            <p>It is not known whether this plan is still at work or has ended.</p>
+            <Button size="sm" variant="secondary" onClick={() => conversationId && void loadConversation(conversationId)}>
+              Check again
+            </Button>
+          </div>
+        )}
 
         {notice.text && (
           <p role={notice.failed ? 'alert' : 'status'} className={`text-sm ${notice.failed ? 'text-spotify-red' : 'text-spotify-silver'}`}>

@@ -159,6 +159,17 @@ describe('a step of a plan that waits for a reviewer', () => {
     expect(screen.queryByRole('button', { name: /Stop/ })).not.toBeInTheDocument();
   });
 
+  it('can be left, and goes on', async () => {
+    const user = await waiting();
+    await user.click(screen.getByRole('button', { name: 'Leave' }));
+    expect(card()).not.toBeInTheDocument();
+    expect(screen.getByText('Waiting for a reviewer')).toBeInTheDocument();
+    expect(screen.getByText(/goes on by itself after the answer/)).toBeInTheDocument();
+    expect(screen.getByRole('textbox')).toBeEnabled();
+    await user.click(screen.getByRole('button', { name: 'New' }));
+    expect(terminateDeepAgentRun).not.toHaveBeenCalled();
+  });
+
   it('is left with the reason when the run was over', async () => {
     const user = await waiting();
     vi.mocked(terminateDeepAgentRun).mockResolvedValue({ terminated: false, run_id: 'run-1', outcome: 'over', message: 'This run is over.' });

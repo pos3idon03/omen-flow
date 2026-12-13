@@ -17,7 +17,7 @@ export default function StepWaits({ waiting, stopping, onStop, onLeave }: StepWa
   const toReceive = useApprovalStore((s) => s.toReceive);
   const approval = [...toGive, ...toReceive].find((a) => a.thread_id === waiting.threadId);
   return (
-    <WaitingForReviewer goesOnHere stopping={stopping} onStop={onStop} onLeave={onLeave}>
+    <WaitingForReviewer goesOnHere canLeave stopping={stopping} onStop={onStop} onLeave={onLeave}>
       <p className="text-sm text-spotify-white break-words">
         {waiting.step != null && `Step ${waiting.step}: `}{waiting.agentName || 'The agent'} waits for an approval.
       </p>
