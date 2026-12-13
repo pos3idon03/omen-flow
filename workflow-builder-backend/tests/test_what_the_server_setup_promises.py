@@ -51,6 +51,11 @@ def test_redis_the_databases_and_the_sandbox_publish_nothing():
     assert closed <= set(services("docker-compose.yml")) and not closed & set(ports("docker-compose.yml"))
 
 
+def test_the_sandboxes_carry_the_name_that_compose_knows_this_installation_by():
+    """Else the service of another installation could take them for its own, and remove them."""
+    assert "SANDBOX_INSTALLATION=${COMPOSE_PROJECT_NAME:-}" in services("docker-compose.yml")["sandbox-service"]["environment"]
+
+
 def test_a_server_publishes_the_four_for_its_proxy_and_nothing_else():
     """A service that publishes a port at home has to say what becomes of it on a server."""
     server = ports("docker-compose.server.yml")

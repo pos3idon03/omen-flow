@@ -32,7 +32,7 @@ async def create_session():
 @router.post(
     "/{session_id}/exec",
     response_model=ExecResponse,
-    responses={404: {"model": ErrorResponse}},
+    responses={400: {"model": ErrorResponse}, 404: {"model": ErrorResponse}},
 )
 async def exec_command(session_id: str, req: ExecRequest):
     try:
@@ -42,6 +42,8 @@ async def exec_command(session_id: str, req: ExecRequest):
         return ExecResponse(**result)
     except KeyError:
         raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 

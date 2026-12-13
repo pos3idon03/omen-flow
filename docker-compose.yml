@@ -565,6 +565,8 @@ services:
       - ./sandbox-service/seccomp-sandbox.json:/app/seccomp-sandbox.json:ro
     environment:
       - SANDBOX_IMAGE=sandbox-base:latest
+      # Marks its containers, so that at its start it removes only those that it left itself.
+      - SANDBOX_INSTALLATION=${COMPOSE_PROJECT_NAME:-}
       - SANDBOX_TIMEOUT=30
       - SANDBOX_MEMORY_LIMIT=256m
       - SANDBOX_CPU_LIMIT=0.5

@@ -8,7 +8,7 @@ class CreateSessionResponse(BaseModel):
 
 
 class ExecRequest(BaseModel):
-    command: str = Field(..., max_length=4096)
+    command: str = Field(..., description="Up to 4096 characters, without NUL. Any other is refused with 400.")
     timeout: int = Field(default=30, ge=1, le=120)
 
 

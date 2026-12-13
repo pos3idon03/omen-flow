@@ -1,10 +1,17 @@
 """Code of a model runs locked in, for a limited time, and one conversation never sees the files of another."""
 
+import asyncio
 import json
+import os
+import signal
+import subprocess
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+from docker.errors import APIError
 
 from app.services import container_manager as module
 from app.services.container_manager import ContainerManager
@@ -41,12 +48,67 @@ async def test_each_conversation_has_its_own(manager, fake_docker):
 
 # -- limits ------------------------------------------------------------------------------------------------------------------------------
 
-async def test_a_command_that_never_ends_is_given_up(manager, monkeypatch):
-    go_on = threading.Event()
-    monkeypatch.setattr(manager, "_docker_exec", lambda *_args: go_on.wait(5))
-    result = await manager.exec_command(SESSION_ID, "sleep infinity", timeout=0)
-    go_on.set()
-    assert result["timed_out"] and result["exit_code"] != 0 and "timed out" in result["stderr"]
+def processes_of_commands() -> list[str]:
+    found = []
+    for process in Path("/proc").glob("[0-9]*"):
+        try:
+            if f"{module.RUN_VARIABLE}=".encode() in (process / "environ").read_bytes():
+                found.append((process / "cmdline").read_text())
+        except OSError:
+            pass  # of somebody else, or gone
+    return found
+
+
+@pytest.mark.parametrize("command", [
+    "sleep 8", "sleep 8 | cat", "trap '' TERM; sleep 8", "sleep 8 & sleep 8", "setsid sleep 8 & wait", "sleep 8 & exit 0",
+])
+async def test_a_command_that_ran_out_of_time_is_ended_with_all_it_started(manager, command):
+    result = await manager.exec_command(SESSION_ID, command, timeout=0.3)
+    assert result["timed_out"] and result["exit_code"] != 0 and result["stderr"] == "Command timed out after 0.3s"
+    assert processes_of_commands() == [] and manager.active_session_count == 1
+
+
+async def test_another_command_at_the_same_time_goes_on(manager):
+    other = asyncio.create_task(manager.exec_command(SESSION_ID, "sleep 1; echo done"))
+    assert (await manager.exec_command(SESSION_ID, "sleep 8", timeout=0.3))["timed_out"]
+    assert (await other)["stdout"] == "done\n"
+
+
+async def test_commands_that_never_end_do_not_block_each_other(manager):
+    """There are fewer threads than commands, and each command holds one until it is ended."""
+    asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(2))
+    async with asyncio.timeout(5):
+        results = await asyncio.gather(*(manager.exec_command(SESSION_ID, "sleep 8", timeout=0.3) for _ in range(4)))
+    assert all(result["timed_out"] for result in results) and processes_of_commands() == []
+    assert (await manager.exec_command(SESSION_ID, "echo ok"))["stdout"] == "ok\n"
+
+
+async def test_a_command_that_cannot_be_ended_takes_its_sandbox_with_it(manager, monkeypatch):
+    stopped, go_on = [], threading.Event()
+    monkeypatch.setattr(module, "END_TRIES", 1)
+    monkeypatch.setattr(manager, "_docker_exec", lambda *_args: go_on.wait(8))  # the attempt to end it hangs too
+    monkeypatch.setattr(manager, "_stop_container", lambda container: (stopped.append(container), go_on.set()))
+    result = await manager.exec_command(SESSION_ID, "a fork bomb", timeout=0)
+    assert result["timed_out"] and "removed" in result["stderr"]
+    assert stopped == ["container-1"] and manager.active_session_count == 0
+
+
+async def test_what_was_ended_leaves_nothing_behind(manager, fake_docker):
+    """The first process of a container gets the orphans, and has to clear them away. They count for ``pids_limit``."""
+    await manager.create_session()
+
+    def orphan():
+        if os.fork() == 0:
+            os._exit(0)
+
+    first = subprocess.Popen(fake_docker.started[0]["command"], preexec_fn=orphan, start_new_session=True)
+    try:
+        await asyncio.sleep(0.3)
+        states = subprocess.run(["ps", "-o", "stat=", "--ppid", str(first.pid)], capture_output=True, text=True).stdout
+        assert first.poll() is None and "Z" not in states
+    finally:
+        os.killpg(first.pid, signal.SIGKILL)
+        first.wait()
 
 
 @pytest.mark.parametrize("command", ["echo \0", "x" * (ContainerManager._MAX_COMMAND_LENGTH + 1)])
@@ -112,3 +174,51 @@ async def test_the_end_of_the_service_stops_all(manager, monkeypatch):
     monkeypatch.setattr(manager, "_stop_container", stopped.append)
     await manager.shutdown()
     assert stopped == ["container-1"] and manager.active_session_count == 0
+
+
+# -- what an earlier process left --------------------------------------------------------------------------------------------------------
+
+@pytest.fixture
+def left(fake_docker):
+    """Containers on this computer. Only the first two are of this installation, ``omen``."""
+    fake_docker.labels = {
+        "ours": {"sandbox.session": "a", "sandbox.installation": "omen"},
+        "ours too": {"sandbox.session": "b", "sandbox.installation": "omen", "com.docker.compose.project": "x"},
+        "of another installation": {"sandbox.session": "c", "sandbox.installation": "omen-e2e"},
+        "from before there was a name": {"sandbox.session": "d"},
+        "no sandbox": {"sandbox.installation": "omen"},
+        "of somebody else": {"com.docker.compose.project": "omen"},
+        "without labels": {},
+    }
+    return fake_docker.labels
+
+
+async def test_at_the_start_only_its_own_are_removed(manager, left, monkeypatch):
+    monkeypatch.setattr(module, "SANDBOX_INSTALLATION", "omen")
+    others = [name for name in left if not name.startswith("ours")]
+    assert await manager.remove_leftovers() == 2 and list(left) == others
+
+
+async def test_without_a_name_none_is_removed(manager, left, monkeypatch):
+    monkeypatch.setattr(module, "SANDBOX_INSTALLATION", "")
+    before = list(left)
+    assert await manager.remove_leftovers() == 0 and list(left) == before
+
+
+@pytest.mark.parametrize("name,labels", [("omen", {"sandbox.installation": "omen"}), ("", {})])
+async def test_a_sandbox_carries_the_name_of_its_installation(manager, fake_docker, monkeypatch, name, labels):
+    monkeypatch.setattr(module, "SANDBOX_INSTALLATION", name)
+    session_id = await manager.create_session()
+    assert fake_docker.started[0]["labels"] == {"sandbox.session": session_id, **labels}
+
+
+async def test_one_that_cannot_be_removed_holds_up_no_other(manager, fake_docker, monkeypatch):
+    def remove(force):
+        raise APIError("is being removed already")
+
+    removed = []
+    monkeypatch.setattr(module, "SANDBOX_INSTALLATION", "omen")
+    monkeypatch.setattr(fake_docker.containers, "list", lambda **_: [
+        SimpleNamespace(remove=remove), SimpleNamespace(remove=lambda force: removed.append(force)),
+    ])
+    assert await manager.remove_leftovers() == 1 and removed == [True]

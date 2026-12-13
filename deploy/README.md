@@ -344,8 +344,18 @@ Update the backend, the worker and both frontends together, as this command does
 an older page cannot answer the approvals of a newer backend. People who have the
 builder or the chat open must reload the page.
 
-`db-migrate` applies new migrations. If `sandbox-service/Dockerfile.sandbox`
-changed, build `sandbox-base` again (step 3).
+`db-migrate` applies new migrations, and the gateway its own when it starts. If
+`sandbox-service/Dockerfile.sandbox` changed, build `sandbox-base` again (step 3).
+
+With the `sandbox` profile: at its start `sandbox-service` removes the sandboxes that it
+left behind when it was stopped. It knows them by the name of the Compose project. Those
+of older versions carry no name and stay. Remove them once, before `docker compose up`,
+if no other installation uses the same Docker:
+
+```bash
+docker compose stop sandbox-service
+docker ps -aq --filter label=sandbox.session | xargs -r docker rm -f
+```
 
 ### 8. Backups
 

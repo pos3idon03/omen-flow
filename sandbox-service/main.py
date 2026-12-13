@@ -30,6 +30,11 @@ async def _cleanup_loop() -> None:
 async def lifespan(_app: FastAPI):
     if not auth.SANDBOX_API_KEY:
         logger.error("SANDBOX_API_KEY is not set: every request except /health is refused")
+    try:
+        if removed := await container_manager.remove_leftovers():
+            print(f"Removed {removed} sandbox(es) that an earlier process left")
+    except Exception as exc:
+        logger.error("Sandboxes that an earlier process left could not be looked for: %s", type(exc).__name__)
     task = asyncio.create_task(_cleanup_loop())
     yield
     task.cancel()

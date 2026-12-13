@@ -2,17 +2,22 @@
 
 import asyncio
 import json
+import logging
 import os
 import posixpath
 import shlex
 import time
 import uuid
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import docker
 from docker.errors import NotFound, APIError
+
+logger = logging.getLogger(__name__)
 
 SANDBOX_IMAGE = os.environ.get("SANDBOX_IMAGE", "sandbox-base:latest")
 SANDBOX_MEMORY_LIMIT = os.environ.get("SANDBOX_MEMORY_LIMIT", "256m")
@@ -26,6 +31,25 @@ SECCOMP_PROFILE_PATH = os.environ.get(
     "SECCOMP_PROFILE_PATH",
     str(Path(__file__).resolve().parents[2] / "seccomp-sandbox.json"),
 )
+# Tells the sandboxes of this installation from those of others that use the same Docker.
+SANDBOX_INSTALLATION = os.environ.get("SANDBOX_INSTALLATION", "")
+SESSION_LABEL, INSTALLATION_LABEL = "sandbox.session", "sandbox.installation"
+
+RUN_VARIABLE = "SANDBOX_RUN"  # in the environment of a command and of all that it starts
+END_TRIES = 3  # of a second each. The backend waits for ten seconds longer than it gives the command
+# Kills whatever has the variable $run. With builtins only: a command may have used up the processes of its sandbox.
+_END_RUN = """{
+for try in {1..500}; do
+  found=
+  for process in /proc/[0-9]*; do
+    mapfile -d '' -t variables < "$process/environ" || continue
+    for variable in "${variables[@]}"; do
+      [[ $variable == "$run" ]] && found=1 && kill -9 "${process#/proc/}"
+    done
+  done
+  [[ $found ]] || exit 0
+done
+} 2> /dev/null"""
 
 
 @dataclass
@@ -43,6 +67,8 @@ class ContainerManager:
         self._client: docker.DockerClient | None = None
         self._sessions: dict[str, SandboxSession] = {}
         self._lock = asyncio.Lock()
+        # Threads of their own: each running command holds one of the others until it is ended.
+        self._enders = ThreadPoolExecutor(4, "end")
 
     @property
     def client(self) -> docker.DockerClient:
@@ -65,8 +91,33 @@ class ContainerManager:
             for session in surplus:
                 del self._sessions[session.session_id]
         for session in surplus:  # without the lock: to stop a container takes seconds
-            await asyncio.to_thread(self._stop_container, session.container_id)
+            await self._end(self._stop_container, session.container_id)
         return session_id
+
+    async def _end(self, function: Callable[..., Any], *args: Any) -> Any:
+        return await asyncio.get_running_loop().run_in_executor(self._enders, function, *args)
+
+    async def remove_leftovers(self) -> int:
+        """Remove the sandboxes that an earlier process of this installation left. Returns their number.
+
+        Only for the start, before there are any of its own. Without a name of the installation nothing is removed:
+        they could be of another one.
+        """
+        if not SANDBOX_INSTALLATION:
+            logger.warning("SANDBOX_INSTALLATION is not set: sandboxes that an earlier process left are not removed")
+            return 0
+        return await self._end(self._remove_leftovers)
+
+    def _remove_leftovers(self) -> int:
+        removed = 0
+        labels = [SESSION_LABEL, f"{INSTALLATION_LABEL}={SANDBOX_INSTALLATION}"]
+        for container in self.client.containers.list(all=True, filters={"label": labels}, ignore_removed=True):
+            try:
+                container.remove(force=True)
+                removed += 1
+            except APIError as exc:
+                logger.warning("A sandbox that was left could not be removed: %s", type(exc).__name__)
+        return removed
 
     def _load_seccomp_profile(self) -> str | None:
         """Load the seccomp JSON profile and return it as a string for Docker."""
@@ -84,6 +135,10 @@ class ContainerManager:
         if seccomp_json:
             security_opts.append(f"seccomp={seccomp_json}")
 
+        labels = {SESSION_LABEL: session_id}
+        if SANDBOX_INSTALLATION:
+            labels[INSTALLATION_LABEL] = SANDBOX_INSTALLATION
+
         kwargs: dict[str, Any] = {
             "image": SANDBOX_IMAGE,
             "name": f"sandbox-{session_id}",
@@ -100,8 +155,9 @@ class ContainerManager:
             },
             "working_dir": "/workspace",
             "user": "sandbox",
-            "command": ["sleep", "infinity"],
-            "labels": {"sandbox.session": session_id},
+            # The first process gets the orphans of all commands. Unlike "sleep" alone, bash clears them away.
+            "command": ["bash", "-c", "while :; do sleep infinity; done"],
+            "labels": labels,
             "security_opt": security_opts,
             "cap_drop": ["ALL"],
             "pids_limit": SANDBOX_PIDS_LIMIT,
@@ -113,7 +169,7 @@ class ContainerManager:
         container = self.client.containers.run(**kwargs)
         return container
 
-    _MAX_COMMAND_LENGTH = 100_000
+    _MAX_COMMAND_LENGTH = 4096
 
     async def exec_command(
         self,
@@ -125,29 +181,43 @@ class ContainerManager:
         session = self._get_session(session_id)
         session.last_used = time.time()
 
-        try:
-            result = await asyncio.wait_for(
-                asyncio.to_thread(
-                    self._docker_exec, session.container_id, command,
-                ),
-                timeout=timeout,
-            )
-            return result
-        except asyncio.TimeoutError:
-            return {
-                "stdout": "",
-                "stderr": f"Command timed out after {timeout}s",
-                "exit_code": -1,
-                "timed_out": True,
-            }
+        run = uuid.uuid4().hex
+        running = asyncio.create_task(
+            asyncio.to_thread(self._docker_exec, session.container_id, command, {RUN_VARIABLE: run}),
+        )
+        await asyncio.wait({running}, timeout=timeout)
+        if running.done():
+            return running.result()
 
-    def _docker_exec(self, container_id: str, command: str) -> dict[str, Any]:
+        message = f"Command timed out after {timeout}s"
+        for _ in range(END_TRIES):  # more than one: Docker may start it only now
+            ending = asyncio.ensure_future(self._end(self._end_run, session.container_id, run))
+            await asyncio.wait({running, ending}, timeout=1)
+            if running.done():
+                break
+        else:
+            message += ". It could not be ended, so the sandbox was removed with its files"
+            await self.destroy_session(session_id)
+        running.add_done_callback(lambda done: done.cancelled() or done.exception())  # nobody asks for it any more
+        return {"stdout": "", "stderr": message, "exit_code": -1, "timed_out": True}
+
+    def _end_run(self, container_id: str, run: str) -> None:
+        """Kill a command and all that it started. Whether it worked shows when the command returns."""
+        try:
+            self._docker_exec(container_id, f"run={RUN_VARIABLE}={run}\n{_END_RUN}")
+        except (APIError, OSError) as exc:  # OSError: Docker does not answer
+            logger.warning("A command could not be ended: %s", type(exc).__name__)
+
+    def _docker_exec(
+        self, container_id: str, command: str, environment: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
         container = self.client.containers.get(container_id)
         exec_result = container.exec_run(
             cmd=["bash", "-c", command],
             workdir="/workspace",
             user="sandbox",
             demux=True,
+            environment=environment,
         )
         stdout_bytes, stderr_bytes = exec_result.output or (b"", b"")
         return {
@@ -277,7 +347,7 @@ class ContainerManager:
         async with self._lock:
             session = self._sessions.pop(session_id, None)
         if session:
-            await asyncio.to_thread(self._stop_container, session.container_id)
+            await self._end(self._stop_container, session.container_id)
 
     def _stop_container(self, container_id: str) -> None:
         try:

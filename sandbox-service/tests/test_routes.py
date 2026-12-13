@@ -6,6 +6,8 @@ import pytest
 import main
 from app import auth
 from app.routes import sessions
+from app.services import container_manager
+from app.services.container_manager import ContainerManager
 
 SID = "s1"
 KEY = "made-up-test-key"
@@ -107,3 +109,31 @@ async def test_path_outside_the_workspace_is_a_bad_request(client):
     ]
 
     assert [a.status_code for a in answers] == [400, 400, 400, 400]
+
+
+@pytest.mark.parametrize("command", ["echo \0", "x" * (ContainerManager._MAX_COMMAND_LENGTH + 1)])
+async def test_a_command_that_cannot_be_is_a_bad_request(client, command):
+    answer = await client.post(f"/sessions/{SID}/exec", json={"command": command}, headers=HEADERS)
+    assert answer.status_code == 400 and answer.json()["detail"].startswith("Command")
+
+
+async def test_the_longest_command_is_accepted(client):
+    command = "true #".ljust(ContainerManager._MAX_COMMAND_LENGTH, "x")
+    assert (await client.post(f"/sessions/{SID}/exec", json={"command": command}, headers=HEADERS)).status_code == 200
+
+
+async def test_the_start_removes_what_was_left_before_it_takes_calls(client, manager, fake_docker, monkeypatch):
+    monkeypatch.setattr(container_manager, "SANDBOX_INSTALLATION", "omen")
+    fake_docker.labels = {"old": {"sandbox.session": "a", "sandbox.installation": "omen"}}
+    async with main.lifespan(main.app):
+        assert fake_docker.labels == {}
+
+
+async def test_it_also_starts_while_docker_does_not_answer(client, manager, monkeypatch, caplog):
+    async def down():
+        raise ConnectionError
+
+    monkeypatch.setattr(manager, "remove_leftovers", down)
+    async with main.lifespan(main.app):
+        assert (await client.get("/health")).status_code == 200
+    assert "ConnectionError" in caplog.text
