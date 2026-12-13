@@ -39,7 +39,7 @@ def service(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
         if request.url.path.endswith("/write"):
             files[session] = request.content.decode()
             return httpx.Response(200, json={"path": "a.txt", "bytes_written": 1})
-        if TOO_LARGE in files[session] and request.method == "GET":
+        if TOO_LARGE in files[session] and request.url.path.endswith("/read-binary"):
             return httpx.Response(413, json={"detail": "more than 50 MB"})
         if request.url.path.endswith("/exec"):
             return httpx.Response(200, json=ran)
@@ -55,9 +55,8 @@ def service(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
     return files
 
 
-@pytest.fixture
-def use():
-    """Uses a tool in a conversation, in a graph that all conversations share."""
+def start():
+    """As a new process. What it gives uses a tool in a conversation, in a graph that all conversations share."""
     tools = {t.name: t for t in sandbox_tool.create_sandbox_tools()[0]}
 
     async def step(state: MessagesState, config: RunnableConfig) -> dict:
@@ -74,10 +73,15 @@ def use():
     return run
 
 
+@pytest.fixture
+def use():
+    return start()
+
+
 async def test_a_conversation_does_not_see_the_files_of_another(service, use):
     await use("anna", "write_file", path="a.txt", content="secret of Anna")
 
-    assert await use("ben", "read_file", path="a.txt") == "File not found: /workspace/a.txt"
+    assert (await use("ben", "read_file", path="a.txt")).endswith("File not found: /workspace/a.txt")
     assert "secret of Anna" in await use("anna", "read_file", path="a.txt")
     assert len(service) == 2
 
@@ -87,7 +91,7 @@ async def test_a_sandbox_that_has_expired_is_replaced(service, use):
     service.clear()
 
     said = await use("anna", "write_file", path="a.txt", content="new")
-    assert "files that were in /workspace before are gone" in said and "Wrote 1 bytes to /workspace/a.txt" in said
+    assert "new and empty sandbox" in said and "they are gone" in said and "Wrote 1 bytes to /workspace/a.txt" in said
     assert "new" in await use("anna", "read_file", path="a.txt")
     assert "gone" not in await use("anna", "read_file", path="a.txt"), "it is told once"
 
@@ -97,7 +101,19 @@ async def test_the_file_that_went_with_the_sandbox_is_not_just_missing(service, 
     await use("anna", "write_file", path="a.txt", content="old")
     service.clear()
     said = await use("anna", tool, path="a.txt")
-    assert "before are gone" in said and "File not found" in said
+    assert "they are gone" in said and "File not found" in said
+
+
+@pytest.mark.parametrize("tool,args", [
+    ("run_command", {"command": "ls"}), ("write_file", {"path": "b.txt", "content": "x"}),
+    ("read_file", {"path": "a.txt"}), ("export_file", {"path": "a.txt"}),
+])
+async def test_after_a_restart_of_the_worker_the_agent_is_told_too(service, tool, args):
+    """A new process does not know that the conversation had a sandbox, so it says it at the first use."""
+    await start()("anna", "write_file", path="a.txt", content="old")
+    restarted = start()
+    assert "they are gone" in await restarted("anna", tool, **args)
+    assert "gone" not in await restarted("anna", tool, **args), "it is told once"
 
 
 async def test_an_export_goes_to_its_conversation_and_not_into_the_shared_folder(monkeypatch, service, use, tmp_path):
@@ -115,10 +131,9 @@ async def test_an_export_goes_to_its_conversation_and_not_into_the_shared_folder
     assert [p.name for p in tmp_path.iterdir()] == ["a.txt"] and (tmp_path / "a.txt").read_text() == "of somebody else"
 
 
-@pytest.mark.parametrize("tool", ["read_file", "export_file"])
-async def test_a_file_that_is_too_large_is_told_with_the_limit(service, use, tool):
+async def test_a_file_that_is_too_large_is_told_with_the_limit(service, use):
     await use("anna", "write_file", path="a.txt", content=TOO_LARGE)
-    said = await use("anna", tool, path="a.txt")
+    said = await use("anna", "export_file", path="a.txt")
     assert "too large" in said and "50 MB" in said and "smaller" in said
 
 

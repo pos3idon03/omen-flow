@@ -61,9 +61,10 @@ _EXTENDED_MIME_MAP: dict[str, str] = {
 }
 
 
-_REPLACED = (
-    "[The sandbox of this conversation had ended, so a new and empty one was started. "
-    "The files that were in /workspace before are gone. Make them again if you need them.]\n"
+# Also for the first one: after a restart nothing here knows whether the conversation had another before.
+_NEW = (
+    "[A new and empty sandbox was started for this conversation. "
+    "If earlier messages made files in /workspace before, they are gone. Make them again if you need them.]\n"
 )
 
 
@@ -103,7 +104,7 @@ def sandbox_client(timeout: float) -> httpx.AsyncClient:
 
 def _too_large(path: str) -> str:
     return (
-        f"/workspace/{path} is too large: a file of at most {MAX_EXPORT_SIZE // 1024 ** 2} MB can be read or exported. "
+        f"/workspace/{path} is too large: a file of at most {MAX_EXPORT_SIZE // 1024 ** 2} MB can be exported. "
         "Make it smaller first, for example with fewer rows, as a compressed file or in several parts."
     )
 
@@ -137,16 +138,16 @@ class SandboxSession:
     async def request(self, method: str, path: str, timeout: float, **kwargs: Any) -> tuple[httpx.Response, str]:
         """Call the sandbox of this conversation. One that the service has ended is replaced.
 
-        The second value is what the model has to know about that, or nothing.
+        The second value is what the model has to know about a new one, or nothing.
         """
-        note = ""
+        note = "" if current_thread() in self._sessions else _NEW
         async with sandbox_client(timeout=timeout) as client:
             sid = await self.ensure_session()
             resp = await client.request(method, f"{SANDBOX_SERVICE_URL}/sessions/{sid}{path}", **kwargs)
             if resp.status_code == 404 and f"Session '{sid}' not found" in resp.text:
                 if self._sessions.get(current_thread()) == sid:
                     del self._sessions[current_thread()]
-                sid, note = await self.ensure_session(), _REPLACED
+                sid, note = await self.ensure_session(), _NEW
                 resp = await client.request(method, f"{SANDBOX_SERVICE_URL}/sessions/{sid}{path}", **kwargs)
         return resp, note
 
@@ -223,8 +224,6 @@ def create_sandbox_tools(
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code == 404:
                 return f"{note}File not found: /workspace/{path}"
-            if exc.response.status_code == 413:
-                return _too_large(path)
             logger.error("Sandbox read_file error: %s", exc.response.text[:300])
             return f"Sandbox read error: {exc.response.status_code}"
         except Exception as exc:
