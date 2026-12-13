@@ -11,7 +11,7 @@ docker compose up --build -d
 
 Then open <http://127.0.0.1:3000> (builder) or <http://127.0.0.1:3001> (chat).
 On Windows use `127.0.0.1`, not `localhost` (IPv6 loopback vs Docker publish).
-Sign in with a mock user: `admin` / `admin123` or `dev` / `dev12345`.
+Sign in with a mock user: `admin@local` / `admin123` or `dev@local` / `dev12345`.
 
 Requires Docker Compose 2.24 or newer (optional `env_file` entries).
 
