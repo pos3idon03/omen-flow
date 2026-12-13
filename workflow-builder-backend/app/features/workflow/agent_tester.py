@@ -253,7 +253,7 @@ async def _extract_response_from_state(
             return text
         logger.warning("State fallback: no reply found in %d messages", len(messages))
     except Exception as exc:
-        logger.warning("Failed to extract response from graph state: %s", exc)
+        logger.warning("Failed to extract response from graph state: %s", type(exc).__name__)
     return ""
 
 
@@ -419,7 +419,7 @@ async def _agent_events(
             workflow_name_override=workflow_name_override,
         )
     except Exception as exc:
-        logger.warning("Failed to log agent test activity: %s", exc)
+        logger.warning("Failed to log agent test activity: %s", type(exc).__name__)
 
 
 async def save_reply(agent_id: str, thread_id: str, text: str, tool_names: list[str]) -> None:
@@ -522,7 +522,7 @@ async def _retrieve_agent_memories_safe(
             tool_ids=tool_ids or [],
         )
     except Exception as exc:
-        logger.warning("Agent memory retrieval failed (non-fatal): %s", exc)
+        logger.warning("Agent memory retrieval failed (non-fatal): %s", type(exc).__name__)
         return ""
 
 
@@ -553,7 +553,7 @@ async def _retrieve_soul_context_safe(agent_row: dict[str, Any]) -> str:
         result = await retrieve_soul_context(manifest)
         return result.get("soul_summary", "")
     except Exception as exc:
-        logger.warning("Agent SOUL retrieval failed (non-fatal): %s", exc)
+        logger.warning("Agent SOUL retrieval failed (non-fatal): %s", type(exc).__name__)
         return ""
 
 
@@ -1017,4 +1017,4 @@ async def _log_agent_test_activity(
             finished_at=datetime.now(UTC),
         )
     except Exception as exc:
-        logger.warning("Failed to log standalone agent test activity: %s", exc)
+        logger.warning("Failed to log standalone agent test activity: %s", type(exc).__name__)

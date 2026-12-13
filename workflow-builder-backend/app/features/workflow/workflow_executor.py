@@ -634,20 +634,24 @@ async def _delete_store(store_id: str, thread_id: str | None) -> None:
         logger.warning("Ephemeral store cleanup failed: %s", type(exc).__name__)
 
 
+def max_iterations(manifest: dict[str, Any]) -> int:
+    """How many rounds a run of this workflow may take. Four steps of the graph count as one."""
+    return (manifest.get("state_config") or {}).get("max_iterations", 25)
+
+
 def _build_run_config(
     thread_id: str,
     manifest: dict[str, Any],
     workflow_id: str,
 ) -> dict[str, Any]:
     """Build the LangGraph run config with per-workflow Phoenix project metadata."""
-    state_config = manifest.get("state_config", {})
     project_name = get_workflow_project_name(
         manifest.get("name", ""), workflow_id,
     )
 
     return {
         "configurable": {"thread_id": thread_id, **pause_gate.STRICT_RESUME},
-        "recursion_limit": state_config.get("max_iterations", 25) * 4,
+        "recursion_limit": max_iterations(manifest) * 4,
         "metadata": {
             "workflow_id": workflow_id,
             "workflow_name": manifest.get("name", ""),
@@ -669,14 +673,13 @@ def _build_initial_query(
     memory_context: str = "",
 ) -> dict[str, Any]:
     """The state a run begins with."""
-    state_config = manifest.get("state_config", {})
     human_msg = build_human_message(message, attachments)
     human_msg.additional_kwargs[REQUEST] = True
     soul_context = soul_context or {}
-    query = {
+    return {
         "messages": [human_msg],
         "query_parts": {},
-        "max_iterations": state_config.get("max_iterations", 20),
+        "max_iterations": max_iterations(manifest),
         "invocations": Overwrite({}),  # each request counts for itself
         "actions": [],
         "current_turn": 0,
@@ -698,7 +701,6 @@ def _build_initial_query(
         "not_carried_out": [],
         "agent_feedback": Overwrite({}),
     }
-    return query
 
 
 def _build_resume_value(
@@ -750,53 +752,21 @@ def _build_trigger_query(
     manifest: dict[str, Any],
     attachments: list[dict[str, Any]] | None = None,
     channel_meta: dict[str, str] | None = None,
-    soul_context: dict[str, str] | None = None,
     *,
-    thread_id: str,
-    workflow_id: str,
-    workflow_name: str,
-    requester_user_id: str | None = None,
-    memory_context: str = "",
     run_id: str | None = None,
+    **about: Any,
 ) -> dict[str, Any]:
-    state_config = manifest.get("state_config", {})
-    human_msg = build_human_message(message, attachments)
-    human_msg.additional_kwargs[REQUEST] = True
+    """``_build_initial_query`` for an event of a channel. ``about`` is what that one takes by name."""
+    query = _build_initial_query(message, manifest, attachments, **about)
     if "text" in event_payload:  # what the person wrote: ``message`` has a line of the app around it
         text = event_payload["text"] or ""
-        human_msg.additional_kwargs.update({WRITTEN: text} | written(text, attachments))
-    soul_context = soul_context or {}
-
-    trigger_context: dict[str, Any] = {**event_payload}
-    if channel_meta:
-        trigger_context.update(channel_meta)
-
-    return {
-        "messages": [human_msg],
-        "query_parts": {},
-        "max_iterations": state_config.get("max_iterations", 20),
-        "invocations": Overwrite({}),  # each request counts for itself
-        "actions": [],
-        "current_turn": 0,
-        "thread_id": thread_id,
-        "run_id": run_id or new_graph_run_id(),
-        "workflow_id": workflow_id,
-        "agent_id": "",
-        "waits_for": None,
-        "workflow_name": workflow_name,
-        "channel_id": (channel_meta or {}).get("_channel_id", ""),
-        "channel_type": (channel_meta or {}).get("_channel_type", "trigger"),
-        "soul_summary": soul_context.get("soul_summary", ""),
-        "memory_context": memory_context,
-        "next_nodes": [],
-        "trigger_context": trigger_context,
-        "requester_user_id": requester_user_id or "",
-        "plan": [],
-        "step_index": 0,
-        "evaluation_status": "",
-        "replan_context": "",
-        "not_carried_out": [],
-        "agent_feedback": Overwrite({}),
+        query["messages"][0].additional_kwargs.update({WRITTEN: text} | written(text, attachments))
+    channel_meta = channel_meta or {}
+    return query | {
+        "run_id": run_id or query["run_id"],
+        "channel_id": channel_meta.get("_channel_id", ""),
+        "channel_type": channel_meta.get("_channel_type", "trigger"),
+        "trigger_context": {**event_payload, **channel_meta},
     }
 
 

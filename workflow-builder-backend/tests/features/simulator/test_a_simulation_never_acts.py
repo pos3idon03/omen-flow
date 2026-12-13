@@ -6,11 +6,11 @@ import pytest
 from langchain_core.messages import HumanMessage
 from langgraph.checkpoint.memory import MemorySaver
 
-from app.features.simulator.suite_runner import run_suite_inline
 from app.features.workflow import agent_tester, workflow_compiler, workflow_manager
 from app.graph.nodes import code_exec_agent, document_ingestion_node
 from app.graph.nodes.agent_node import factory
 from tests.features.approvals.agent_kit import Team, agent_config, asks, call, one_agent
+from tests.features.simulator.suites import run_suite
 
 MAIL = call("send_mail", "c1", to="a@example.com")
 
@@ -43,7 +43,7 @@ def simulate(fake_db, monkeypatch, team):
             "id": "s-1", "entity_type": kind, "entity_id": "a-1", "settings": {"run_static_analysis": False},
             "scenarios": [{"input_message": text}],
         })
-        return (await run_suite_inline("s-1"))["results"][0]
+        return (await run_suite("s-1"))["results"][0]
 
     return run
 

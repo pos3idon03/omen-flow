@@ -25,9 +25,9 @@ from app.features.tracing.tracing_projects import (
     SIMULATOR_PROJECT,
     project_scope,
 )
+from app.features.workflow import workflow_executor
 from app.features.workflow.agent_text import NO_RESPONSE
 from app.features.workflow.human_message import build_human_message
-from app.features.workflow.workflow_executor import extract_agent_response
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -60,13 +60,12 @@ async def _invoke_workflow_dry_run(
     compiled, manifest = await compile_workflow(workflow_id, manifest=manifest)
 
     thread_id = f"sim_v2_{uuid.uuid4().hex[:12]}"
-    state_config = manifest.get("state_config", {})
     human_msg = build_human_message(message, attachments)
 
     query = {
         "messages": [human_msg],
         "query_parts": {},
-        "max_iterations": state_config.get("max_iterations", 20),
+        "max_iterations": workflow_executor.max_iterations(manifest),
         "invocations": {},
         "actions": [],
         "current_turn": 0,
@@ -82,7 +81,7 @@ async def _invoke_workflow_dry_run(
 
     config = {
         "configurable": {"thread_id": thread_id},
-        "recursion_limit": state_config.get("max_iterations", 25) * 4,
+        "recursion_limit": workflow_executor.max_iterations(manifest) * 4,
     }
 
     node_outputs: list[dict[str, Any]] = []
@@ -106,14 +105,14 @@ async def _invoke_workflow_dry_run(
                                     break
                     node_outputs.append(output)
         except Exception as exc:
-            logger.warning("Workflow dry-run invocation failed: %s", exc)
+            logger.warning("Workflow dry-run invocation failed: %s", type(exc).__name__)
             node_outputs.append({
                 "node": "__error__",
                 "response": f"Execution error: {exc}",
             })
 
     latency = time.monotonic() - t0
-    return extract_agent_response(node_outputs) or NO_RESPONSE, latency, trace_collector.get_traces()
+    return workflow_executor.extract_agent_response(node_outputs) or NO_RESPONSE, latency, trace_collector.get_traces()
 
 
 async def _invoke_agent_dry_run(
@@ -166,7 +165,7 @@ async def _invoke_agent_dry_run(
         try:
             await compiled.ainvoke(state, config=run_config)
         except Exception as exc:
-            logger.warning("Agent dry-run invocation failed: %s", exc)
+            logger.warning("Agent dry-run invocation failed: %s", type(exc).__name__)
 
     latency = time.monotonic() - t0
 
@@ -182,7 +181,7 @@ async def _invoke_agent_dry_run(
                 if content and content.strip():
                     return content.strip(), latency, trace_collector.get_traces()
     except Exception as exc:
-        logger.warning("Failed to extract agent state: %s", exc)
+        logger.warning("Failed to extract agent state: %s", type(exc).__name__)
 
     return NO_RESPONSE, latency, trace_collector.get_traces()
 
@@ -298,7 +297,7 @@ async def run_suite_stream(
                     entity_id, input_message, input_attachments,
                 )
         except Exception as exc:
-            logger.error("Scenario %d execution failed: %s", idx, exc)
+            logger.error("Scenario %d execution failed: %s", idx, type(exc).__name__)
             actual_output = f"Execution error: {exc}"
             latency_s = 0.0
             traces = []
@@ -308,7 +307,7 @@ async def run_suite_stream(
             try:
                 trace_eval = await evaluate_trace(traces, evaluators, actual_output)
             except Exception as exc:
-                logger.warning("Trace evaluation failed for scenario %d: %s", idx, exc)
+                logger.warning("Trace evaluation failed for scenario %d: %s", idx, type(exc).__name__)
 
         scenario_passed = True
         eval_score = 1.0
@@ -371,22 +370,3 @@ async def run_suite_stream(
         "total": len(scenarios),
         "summary": summary,
     })
-
-
-async def run_suite_inline(suite_id: str, run_label: str | None = None) -> dict[str, Any]:
-    """Non-streaming variant — runs all scenarios and returns the final result."""
-    results: list[str] = []
-    async for event_str in run_suite_stream(suite_id, run_label):
-        results.append(event_str)
-
-    last_event = results[-1] if results else ""
-    if last_event.startswith("data: "):
-        try:
-            data = json.loads(last_event[6:].strip())
-            if data.get("type") == "done":
-                run = await dal.get_run(data["run_id"])
-                return run or data
-            return data
-        except json.JSONDecodeError:
-            pass
-    return {"status": "failed", "message": "No valid result produced"}

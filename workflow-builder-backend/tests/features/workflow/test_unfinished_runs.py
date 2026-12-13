@@ -1,6 +1,7 @@
 """What the supervisor leaves to the writer, a run that reached its step limit, and texts made to keep the worker busy."""
 
 import asyncio
+import json
 import signal
 from contextlib import contextmanager, suppress
 from types import SimpleNamespace
@@ -252,11 +253,11 @@ async def test_the_limit_is_recorded_whatever_the_app_called(run, app, limited, 
     assert rows() == [] and fake_db.rows("pending_interrupts") == []
 
 
-async def test_the_person_still_gets_the_text_in_the_app(run, client, fake_db, fake_redis, limited):  # noqa: F811
+async def test_the_person_still_gets_the_text_in_the_app(run, app, fake_db, fake_redis, limited):  # noqa: F811
     limited(2)
     chain(run, *SAYS)
-    fake_db.seed("workflows", {"id": WF, "name": "Mailer"})
-    shown = (await client.post(f"/workflows/{WF}/execute", json={"message": "go", "thread_id": "t-1"})).text
+    await app("queue", "t-1", "go")
+    shown = json.dumps(fake_redis.events(fake_redis.jobs[-1].args[0]))
     assert "maximum complexity" in shown and "draft 0" in shown and "went wrong" not in shown
 
 
@@ -480,6 +481,15 @@ def test_a_message_from_a_channel_begins_a_request():
         "new", {}, {}, thread_id="t-1", workflow_id="wf-1", workflow_name="Mailer",
     )["messages"]
     assert final_response_node._agent_outputs([asked("old"), reply("0"), message]) == []
+
+
+@pytest.mark.parametrize("state_config,rounds", [({}, 25), (None, 25), ({"max_iterations": 7}, 7)])
+def test_the_limit_of_a_workflow_is_one_number(state_config, rounds):
+    manifest = {"name": "Mailer", "state_config": state_config}
+    about = {"thread_id": "t-1", "workflow_id": "wf-1", "workflow_name": "Mailer"}
+    assert workflow_executor._build_run_config("t-1", manifest, "wf-1")["recursion_limit"] == rounds * 4
+    assert workflow_executor._build_initial_query("go", manifest, **about)["max_iterations"] == rounds
+    assert workflow_executor._build_trigger_query("go", {}, manifest, **about)["max_iterations"] == rounds
 
 
 def test_what_is_put_together_for_a_model_changes_no_stored_message():
