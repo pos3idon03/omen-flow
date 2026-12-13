@@ -98,6 +98,7 @@ jobs:
           cache-dependency-path: workflow-builder-backend/requirements.txt
       - run: sh tests/migrations/run_078.sh
       - run: sh tests/migrations/run_080.sh
+      - run: sh tests/migrations/run_081.sh
       - run: pip install -r requirements.txt
       - run: PYTHON=python sh tests/postgres/run_old_plan_records.sh
 
