@@ -67,7 +67,7 @@ async def test_every_other_one_is(client, saved, way, config):
 def two_agents(config: dict) -> dict:
     nodes = [
         {"id": "s", "node_type": "start", "name": "s"},
-        {"id": NODE, "node_type": "agent", "name": "Writer", "config": config},
+        {"id": NODE, "node_type": "agent", "name": "Writer", "config": dict(config)},  # the compiler writes into it
         {"id": AGENT, "node_type": "agent", "name": "Sender", "config": {}},
     ]
     edges = [{"id": f"{a}{b}", "source_id": a, "target_id": b} for a, b in (("s", NODE), (NODE, AGENT))]
