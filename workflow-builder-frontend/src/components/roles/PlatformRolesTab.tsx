@@ -313,7 +313,7 @@ export default function PlatformRolesTab() {
                                       <button
                                         type="button"
                                         onClick={() => void handleResetMfa(u)}
-                                        className="text-spotify-silver hover:text-spotify-orange transition-colors"
+                                        className="text-spotify-silver hover:text-orange-400 transition-colors"
                                         title="Reset MFA"
                                       >
                                         <ShieldOff size={15} />
@@ -348,7 +348,7 @@ export default function PlatformRolesTab() {
                                       <button
                                         type="button"
                                         onClick={() => void handleResetMfa(u)}
-                                        className="text-spotify-silver hover:text-spotify-orange transition-colors"
+                                        className="text-spotify-silver hover:text-orange-400 transition-colors"
                                         title="Reset MFA"
                                       >
                                         <ShieldOff size={15} />
