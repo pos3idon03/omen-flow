@@ -35,6 +35,9 @@ SECCOMP_PROFILE_PATH = os.environ.get(
 SANDBOX_INSTALLATION = os.environ.get("SANDBOX_INSTALLATION", "")
 SESSION_LABEL, INSTALLATION_LABEL = "sandbox.session", "sandbox.installation"
 
+MAX_OUTPUT_CHARS = 100_000  # of each of the two outputs, with the note that it was cut
+MAX_FILE_BYTES = 50 * 1024 * 1024  # as much as the backend exports
+
 RUN_VARIABLE = "SANDBOX_RUN"  # in the environment of a command and of all that it starts
 END_TRIES = 3  # of a second each. The backend waits for ten seconds longer than it gives the command
 # Kills whatever has the variable $run. With builtins only: a command may have used up the processes of its sandbox.
@@ -50,6 +53,40 @@ for try in {1..500}; do
   [[ $found ]] || exit 0
 done
 } 2> /dev/null"""
+
+
+class FileTooLargeError(Exception):
+    """More than ``MAX_FILE_BYTES``."""
+
+
+class _Output:
+    """The beginning of an output. The rest is counted and thrown away, so that no command fills the memory here."""
+
+    def __init__(self, limit: int) -> None:
+        self._limit = limit
+        self._kept = bytearray()
+        self._size = 0
+
+    def add(self, chunk: bytes | None) -> None:
+        if chunk:
+            self._size += len(chunk)
+            self._kept += chunk[:self._limit - len(self._kept)]
+
+    @property
+    def is_cut(self) -> bool:
+        return self._size > self._limit
+
+    @property
+    def content(self) -> bytes:
+        return bytes(self._kept)
+
+    def text(self) -> tuple[str, bool]:
+        """Not more than ``MAX_OUTPUT_CHARS``, and whether something is missing. Then the text says so itself."""
+        text = self.content.decode("utf-8", errors="replace")
+        if not self.is_cut and len(text) <= MAX_OUTPUT_CHARS:
+            return text, False
+        note = f"\n[Cut here: this is only the beginning of {self._size} bytes]"
+        return text[:MAX_OUTPUT_CHARS - len(note)] + note, True
 
 
 @dataclass
@@ -199,7 +236,7 @@ class ContainerManager:
             message += ". It could not be ended, so the sandbox was removed with its files"
             await self.destroy_session(session_id)
         running.add_done_callback(lambda done: done.cancelled() or done.exception())  # nobody asks for it any more
-        return {"stdout": "", "stderr": message, "exit_code": -1, "timed_out": True}
+        return {"stdout": "", "stderr": message, "exit_code": -1, "timed_out": True, "truncated": False}
 
     def _end_run(self, container_id: str, run: str) -> None:
         """Kill a command and all that it started. Whether it worked shows when the command returns."""
@@ -211,21 +248,29 @@ class ContainerManager:
     def _docker_exec(
         self, container_id: str, command: str, environment: dict[str, str] | None = None,
     ) -> dict[str, Any]:
-        container = self.client.containers.get(container_id)
-        exec_result = container.exec_run(
-            cmd=["bash", "-c", command],
-            workdir="/workspace",
-            user="sandbox",
-            demux=True,
-            environment=environment,
-        )
-        stdout_bytes, stderr_bytes = exec_result.output or (b"", b"")
+        out, err, exit_code = self._run(container_id, command, 4 * MAX_OUTPUT_CHARS, environment)  # UTF-8: 4 at most
+        (stdout, out_cut), (stderr, err_cut) = out.text(), err.text()
         return {
-            "stdout": (stdout_bytes or b"").decode("utf-8", errors="replace")[:100_000],
-            "stderr": (stderr_bytes or b"").decode("utf-8", errors="replace")[:100_000],
-            "exit_code": exec_result.exit_code,
+            "stdout": stdout,
+            "stderr": stderr,
+            "exit_code": exit_code,
             "timed_out": False,
+            "truncated": out_cut or err_cut,
         }
+
+    def _run(
+        self, container_id: str, command: str, limit: int, environment: dict[str, str] | None = None,
+    ) -> tuple[_Output, _Output, int]:
+        """Run a command and read what it prints as it comes. Keeps ``limit`` bytes of each output."""
+        docker_api = self.client.api
+        run = docker_api.exec_create(
+            container_id, ["bash", "-c", command], workdir="/workspace", user="sandbox", environment=environment,
+        )["Id"]
+        out, err = _Output(limit), _Output(limit)
+        for stdout, stderr in docker_api.exec_start(run, stream=True, demux=True):
+            out.add(stdout)
+            err.add(stderr)
+        return out, err, docker_api.exec_inspect(run)["ExitCode"]
 
     async def write_file(
         self, session_id: str, path: str, content: str,
@@ -327,21 +372,17 @@ class ContainerManager:
 
         full_path = f"/workspace/{relative_path}"
 
-        container = self.client.containers.get(container_id)
-        exec_result = container.exec_run(
-            cmd=["bash", "-c", f"base64 {shlex.quote(full_path)}"],
-            workdir="/workspace",
-            user="sandbox",
-            demux=True,
-        )
-        stdout_bytes, stderr_bytes = exec_result.output or (b"", b"")
+        # One more than allowed is read, which shows that there is more
+        command = f"head -c {MAX_FILE_BYTES + 1} {shlex.quote(full_path)} | base64 -w 0; exit ${{PIPESTATUS[0]}}"
+        out, err, exit_code = self._run(container_id, command, 2 * MAX_FILE_BYTES)
 
-        if exec_result.exit_code != 0:
-            stderr = (stderr_bytes or b"").decode("utf-8", errors="replace")
-            raise FileNotFoundError(f"Cannot read {full_path}: {stderr}")
+        if exit_code != 0:
+            raise FileNotFoundError(f"Cannot read {full_path}: {err.text()[0]}")
 
-        encoded = (stdout_bytes or b"").decode("ascii").strip()
-        return base64.b64decode(encoded)
+        data = base64.b64decode(out.content)
+        if len(data) > MAX_FILE_BYTES:
+            raise FileTooLargeError(f"{full_path} has more than {MAX_FILE_BYTES // 1024 ** 2} MB")
+        return data
 
     async def destroy_session(self, session_id: str) -> None:
         async with self._lock:
@@ -354,8 +395,10 @@ class ContainerManager:
             container = self.client.containers.get(container_id)
             container.stop(timeout=5)
             container.remove(force=True)
-        except (NotFound, APIError):
-            pass
+        except NotFound:
+            pass  # it is gone already
+        except APIError as exc:
+            logger.warning("Sandbox container %s could not be removed: %s", container_id[:12], exc)
 
     async def cleanup_expired(self) -> int:
         """Remove sessions that have exceeded their TTL. Returns count removed."""

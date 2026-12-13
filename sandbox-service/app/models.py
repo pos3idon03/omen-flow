@@ -17,6 +17,7 @@ class ExecResponse(BaseModel):
     stderr: str
     exit_code: int
     timed_out: bool = False
+    truncated: bool = Field(default=False, description="An output was too long and was cut. Its text ends with a note.")
 
 
 class WriteFileRequest(BaseModel):

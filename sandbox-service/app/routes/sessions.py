@@ -15,7 +15,7 @@ from app.models import (
     ReadFileBinaryResponse,
     ErrorResponse,
 )
-from app.services.container_manager import container_manager
+from app.services.container_manager import FileTooLargeError, container_manager
 
 router = APIRouter(prefix="/sessions", tags=["sessions"])
 
@@ -113,7 +113,7 @@ async def read_file(session_id: str, path: str):
 @router.get(
     "/{session_id}/files/read-binary",
     response_model=ReadFileBinaryResponse,
-    responses={404: {"model": ErrorResponse}},
+    responses={404: {"model": ErrorResponse}, 413: {"model": ErrorResponse}},
 )
 async def read_file_binary(session_id: str, path: str):
     try:
@@ -127,6 +127,8 @@ async def read_file_binary(session_id: str, path: str):
         raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found")
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
+    except FileTooLargeError as exc:
+        raise HTTPException(status_code=413, detail=str(exc))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:

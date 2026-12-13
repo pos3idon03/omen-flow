@@ -6,6 +6,7 @@ something visible here, which a check on the command text could miss.
 """
 
 import os
+import selectors
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,19 +21,45 @@ SESSION_ID = "s1"
 class FakeContainer:
     id = "container-1"
 
-    def __init__(self, workspace: Path) -> None:
-        self._workspace = workspace
-
     def stop(self, timeout):
         pass
 
     def remove(self, force):
         pass
 
-    def exec_run(self, cmd, workdir, user, demux, environment=None):
+
+class FakeApi:
+    """``docker.APIClient`` as far as it runs commands."""
+
+    def __init__(self, workspace: Path) -> None:
+        self._workspace = workspace
+        self._runs: list[subprocess.Popen] = []
+
+    def exec_create(self, container, cmd, workdir, user, environment=None):
         real = [part.replace("/workspace", str(self._workspace)) for part in cmd]
-        done = subprocess.run(real, cwd=self._workspace, capture_output=True, timeout=10, env=os.environ | (environment or {}))
-        return SimpleNamespace(output=(done.stdout, done.stderr), exit_code=done.returncode)
+        self._runs.append(subprocess.Popen(
+            real, cwd=self._workspace, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=os.environ | (environment or {}),
+        ))
+        return {"Id": len(self._runs) - 1}
+
+    def exec_start(self, exec_id, stream, demux):
+        assert stream and demux, "else the whole output is in the memory of the service"
+        run = self._runs[exec_id]
+        with selectors.DefaultSelector() as both:
+            both.register(run.stdout, selectors.EVENT_READ)
+            both.register(run.stderr, selectors.EVENT_READ)
+            while both.get_map():
+                for key, _ in both.select():
+                    chunk = key.fileobj.read1(32768)
+                    if not chunk:
+                        both.unregister(key.fileobj)
+                    elif key.fileobj is run.stdout:
+                        yield chunk, None
+                    else:
+                        yield None, chunk
+
+    def exec_inspect(self, exec_id):
+        return {"ExitCode": self._runs[exec_id].wait(10)}
 
 
 class FakeDocker:
@@ -41,7 +68,8 @@ class FakeDocker:
     def __init__(self, workspace: Path) -> None:
         self.started: list[dict] = []
         self.labels: dict[str, dict[str, str]] = {}
-        self._container = FakeContainer(workspace)
+        self._container = FakeContainer()
+        self.api = FakeApi(workspace)
         self.containers = SimpleNamespace(
             get=lambda _id: self._container, run=self._run, list=self._list,
         )

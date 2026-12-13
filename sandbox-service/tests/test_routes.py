@@ -122,6 +122,19 @@ async def test_the_longest_command_is_accepted(client):
     assert (await client.post(f"/sessions/{SID}/exec", json={"command": command}, headers=HEADERS)).status_code == 200
 
 
+async def test_a_file_that_is_too_large(client, workspace, monkeypatch):
+    monkeypatch.setattr(container_manager, "MAX_FILE_BYTES", 1024 ** 2)
+    (workspace / "a.bin").write_bytes(b"x" * (1024 ** 2 + 1))
+    answer = await client.get(f"/sessions/{SID}/files/read-binary", params={"path": "a.bin"}, headers=HEADERS)
+    assert answer.status_code == 413 and "more than 1 MB" in answer.json()["detail"]
+
+
+async def test_the_answer_says_that_the_output_was_cut(client):
+    for command, cut in (("echo short", False), ("yes | head -c 200000", True)):
+        answer = await client.post(f"/sessions/{SID}/exec", json={"command": command}, headers=HEADERS)
+        assert answer.json()["truncated"] is cut
+
+
 async def test_the_start_removes_what_was_left_before_it_takes_calls(client, manager, fake_docker, monkeypatch):
     monkeypatch.setattr(container_manager, "SANDBOX_INSTALLATION", "omen")
     fake_docker.labels = {"old": {"sandbox.session": "a", "sandbox.installation": "omen"}}

@@ -6,6 +6,7 @@ import os
 import signal
 import subprocess
 import threading
+import tracemalloc
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
@@ -131,6 +132,34 @@ async def test_both_outputs_and_the_code_come_back(manager):
     assert (result["stdout"], result["stderr"], result["exit_code"], result["timed_out"]) == ("Ω😀\n", "no\n", 3, False)
 
 
+@pytest.mark.parametrize("command,kept,size", [
+    (f"head -c {module.MAX_OUTPUT_CHARS} /dev/zero | tr '\\0' x", "x", None),
+    (f"head -c {module.MAX_OUTPUT_CHARS + 1} /dev/zero | tr '\\0' x", "x", module.MAX_OUTPUT_CHARS + 1),
+    ("yes Ω | head -c 3000000", "Ω", 3_000_000),
+])
+@pytest.mark.parametrize("output", ["stdout", "stderr"])
+async def test_a_long_output_is_cut_and_says_so(manager, command, kept, size, output):
+    result = await manager.exec_command(SESSION_ID, f"({command}) {'>&2' if output == 'stderr' else ''}; exit 3")
+    text = result[output]
+    assert text.startswith(kept) and len(text) == module.MAX_OUTPUT_CHARS and result["exit_code"] == 3
+    assert result["truncated"] is bool(size)
+    assert text.endswith(f"[Cut here: this is only the beginning of {size} bytes]") is bool(size)
+
+
+async def test_an_endless_output_does_not_fill_the_memory_of_the_service(manager):
+    tracemalloc.start()
+    try:
+        result = await manager.exec_command(SESSION_ID, "yes", timeout=1)
+        assert result["timed_out"] and tracemalloc.get_traced_memory()[1] < 20_000_000
+    finally:
+        tracemalloc.stop()
+
+
+async def test_a_file_that_is_cut_says_so_too(manager):
+    await manager.write_file(SESSION_ID, "a.txt", "x" * 200_000)
+    assert (await manager.read_file(SESSION_ID, "a.txt")).endswith("[Cut here: this is only the beginning of 200000 bytes]")
+
+
 # -- files -------------------------------------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("size", [0, 1, 2, 3, 49151, 49152, 49153, 200_001])
@@ -139,6 +168,17 @@ async def test_a_file_comes_back_as_it_was(manager, size):
     data = bytes(number % 256 for number in range(size))
     assert await manager.write_file_binary(SESSION_ID, "dir/a.bin", data) == size
     assert await manager.read_file_binary(SESSION_ID, "dir/a.bin") == data
+
+
+@pytest.mark.parametrize("more", [0, 1])
+async def test_a_file_that_is_too_large_is_refused_and_never_cut(manager, workspace, monkeypatch, more):
+    monkeypatch.setattr(module, "MAX_FILE_BYTES", 1024 ** 2)
+    (workspace / "a.bin").write_bytes(b"x" * (1024 ** 2 + more))
+    if more:
+        with pytest.raises(module.FileTooLargeError, match="more than 1 MB"):
+            await manager.read_file_binary(SESSION_ID, "a.bin")
+    else:
+        assert len(await manager.read_file_binary(SESSION_ID, "a.bin")) == 1024 ** 2
 
 
 async def test_a_shorter_file_replaces_the_whole_longer_one(manager):
@@ -174,6 +214,15 @@ async def test_the_end_of_the_service_stops_all(manager, monkeypatch):
     monkeypatch.setattr(manager, "_stop_container", stopped.append)
     await manager.shutdown()
     assert stopped == ["container-1"] and manager.active_session_count == 0
+
+
+async def test_one_that_cannot_be_stopped_is_told_in_the_log(manager, fake_docker, monkeypatch, caplog):
+    def fails(timeout):
+        raise APIError("the daemon is busy")
+
+    monkeypatch.setattr(fake_docker._container, "stop", fails, raising=False)
+    await manager.destroy_session(SESSION_ID)
+    assert "container-1" in caplog.text and "the daemon is busy" in caplog.text
 
 
 # -- what an earlier process left --------------------------------------------------------------------------------------------------------
