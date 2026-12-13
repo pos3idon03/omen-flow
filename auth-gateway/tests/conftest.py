@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import bcrypt
 import httpx
 import pytest
-from supabase_auth.errors import AuthApiError
+from supabase_auth.errors import AuthRetryableError
 
 from app.config import get_settings
 from app.dal import database
@@ -94,7 +94,7 @@ def real(start, monkeypatch):
 
     def update_user(user_id: str, change: dict):
         if gate.supabase_down:
-            raise AuthApiError("down at postgresql://secret", 502, None)
+            raise AuthRetryableError("down at postgresql://secret", 502)
         if "password" in change:
             email = next(email for email, (known, _) in gate.passwords.items() if known == user_id)
             gate.passwords[email] = (user_id, change["password"])

@@ -195,7 +195,7 @@ class UpdateProfileRequest(BaseModel):
     )
 
 
-class TwoFactorDisableRequest(BaseModel):
+class PasswordConfirmation(BaseModel):
     password: str = Field(
         ..., min_length=1,
         description="Current password to confirm the sensitive action",

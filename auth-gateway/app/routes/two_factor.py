@@ -8,8 +8,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from app.config import get_settings
 from app.dtos.auth_dto import (
     NewSignInResponse,
+    PasswordConfirmation,
     TokenUser,
-    TwoFactorDisableRequest,
     TwoFactorRegenerateCodesResponse,
     TwoFactorSetupResponse,
     TwoFactorStatusResponse,
@@ -32,6 +32,16 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth/2fa", tags=["2fa"])
 
 
+async def _require_password(user: TokenUser, password: str) -> None:
+    """A token alone, which may be stolen, changes nothing about the second factor."""
+    if get_settings().auth_provider == "mock":
+        raise HTTPException(status_code=501, detail="Not available in mock mode")
+    try:
+        await verify_credentials(user.email, password)
+    except SupabaseAuthError:
+        raise HTTPException(status_code=400, detail="Invalid password") from None
+
+
 @router.get("/status", response_model=TwoFactorStatusResponse)
 async def two_factor_status(
     user: Annotated[TokenUser, Depends(get_current_user)],
@@ -45,12 +55,11 @@ async def two_factor_status(
 @limiter.limit("3/minute")
 async def two_factor_setup(
     request: Request,
+    body: PasswordConfirmation,
     user: Annotated[TokenUser, Depends(get_current_user)],
 ) -> TwoFactorSetupResponse:
-    """Start TOTP setup and return the QR URI, secret, and recovery codes."""
-    settings = get_settings()
-    if settings.auth_provider == "mock":
-        raise HTTPException(status_code=501, detail="Not available in mock mode")
+    """Start TOTP setup (requires password confirmation) and return the QR URI, secret, and recovery codes."""
+    await _require_password(user, body.password)
     try:
         result = await initiate_setup(user.id, user.email)
     except TwoFactorError as exc:
@@ -81,19 +90,11 @@ async def two_factor_verify_setup(
 @limiter.limit("3/minute")
 async def two_factor_regenerate_codes(
     request: Request,
-    body: TwoFactorDisableRequest,
+    body: PasswordConfirmation,
     user: Annotated[TokenUser, Depends(get_current_user)],
 ) -> TwoFactorRegenerateCodesResponse:
     """Regenerate recovery codes (requires password confirmation)."""
-    settings = get_settings()
-    if settings.auth_provider == "mock":
-        raise HTTPException(status_code=501, detail="Not available in mock mode")
-
-    try:
-        await verify_credentials(user.email, body.password)
-    except SupabaseAuthError:
-        raise HTTPException(status_code=400, detail="Invalid password") from None
-
+    await _require_password(user, body.password)
     try:
         codes = await regenerate_recovery_codes(user.id)
     except TwoFactorError as exc:
@@ -105,19 +106,11 @@ async def two_factor_regenerate_codes(
 @limiter.limit("3/minute")
 async def two_factor_disable(
     request: Request,
-    body: TwoFactorDisableRequest,
+    body: PasswordConfirmation,
     user: Annotated[TokenUser, Depends(get_current_user)],
 ) -> dict:
     """Disable two-factor authentication after password confirmation. Every other sign-in of the person ends."""
-    settings = get_settings()
-    if settings.auth_provider == "mock":
-        raise HTTPException(status_code=501, detail="Not available in mock mode")
-
-    try:
-        await verify_credentials(user.email, body.password)
-    except SupabaseAuthError:
-        raise HTTPException(status_code=400, detail="Invalid password") from None
-
+    await _require_password(user, body.password)
     try:
         token = await disable_2fa(user.id)
     except TwoFactorError as exc:

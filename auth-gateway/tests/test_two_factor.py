@@ -20,7 +20,7 @@ LOGIN = {"email": "ann@example.com", "password": PASSWORD}
 @pytest.fixture
 async def ann(real):
     """Ann, with the second factor on. Has her ``secret`` and ``codes``."""
-    setup = (await real.by(ANN, "POST", "/auth/2fa/setup")).json()
+    setup = (await real.by(ANN, "POST", "/auth/2fa/setup", password=PASSWORD)).json()
     real.secret, real.codes = setup["secret"], setup["recovery_codes"]
     real.code = lambda: pyotp.TOTP(real.secret).now()
     answer = await real.by(ANN, "POST", "/auth/2fa/verify-setup", code=real.code())
@@ -97,15 +97,26 @@ async def test_new_recovery_codes_end_the_old_ones(ann):
 
 
 async def test_a_recovery_code_of_somebody_else_does_not_count(ann):
-    other = (await ann.by(BOB, "POST", "/auth/2fa/setup")).json()["recovery_codes"]
+    other = (await ann.by(BOB, "POST", "/auth/2fa/setup", password=PASSWORD)).json()["recovery_codes"]
     assert (await ann.verify(other[0])).status_code == 401
 
 
 async def test_a_setup_that_was_not_finished_asks_for_no_code(real):
-    await real.by(ANN, "POST", "/auth/2fa/setup")
+    await real.by(ANN, "POST", "/auth/2fa/setup", password=PASSWORD)
     assert "access_token" in (await real.send("POST", "/auth/login", **LOGIN)).json()
     assert (await real.by(ANN, "POST", "/auth/2fa/verify-setup", code="abcdef")).status_code == 400
     assert (await real.by(ANN, "GET", "/auth/2fa/status")).json()["enabled"] is False
+
+
+async def test_it_is_switched_on_only_with_the_password(real):
+    """Else whoever has got hold of a token puts their own second factor there, and the owner is locked out."""
+    for password in ("wrong", " ", PASSWORD + " "):
+        answer = await real.by(ANN, "POST", "/auth/2fa/setup", password=password)
+        assert (answer.status_code, answer.json()) == (400, {"detail": "Invalid password"})
+    for body in ({}, {"password": ""}):
+        assert (await real.by(ANN, "POST", "/auth/2fa/setup", **body)).status_code == 422
+    assert real.pool.rows("auth_gateway.two_factor_settings") == [] == real.pool.rows("auth_gateway.recovery_codes")
+    assert (await real.by(ANN, "POST", "/auth/2fa/setup", password=PASSWORD)).status_code == 200
 
 
 async def test_nothing_is_confirmed_without_a_setup(real):
@@ -165,7 +176,7 @@ async def test_a_token_for_any_other_purpose_is_no_access_token(ann, path):
 async def test_a_new_setup_does_not_switch_it_off(ann):
     """Whoever has got hold of a token must not get rid of the second factor."""
     before = ann.pool.rows("auth_gateway.two_factor_settings"), ann.pool.rows("auth_gateway.recovery_codes")
-    answer = await ann.by(ANN, "POST", "/auth/2fa/setup")
+    answer = await ann.by(ANN, "POST", "/auth/2fa/setup", password=PASSWORD)
     assert answer.status_code == 409 and "password" in answer.json()["detail"] and "secret" not in answer.json()
     assert "access_token" not in (await ann.send("POST", "/auth/login", **LOGIN)).json()
     assert before == (ann.pool.rows("auth_gateway.two_factor_settings"), ann.pool.rows("auth_gateway.recovery_codes"))
@@ -173,12 +184,12 @@ async def test_a_new_setup_does_not_switch_it_off(ann):
 
 async def test_a_new_setup_is_possible_once_it_was_switched_off(ann):
     await ann.by(ANN, "DELETE", "/auth/2fa", password=PASSWORD)
-    assert (await ann.by(ANN, "POST", "/auth/2fa/setup")).status_code == 200
+    assert (await ann.by(ANN, "POST", "/auth/2fa/setup", password=PASSWORD)).status_code == 200
 
 
 async def test_a_setup_that_was_not_finished_can_be_started_again(real):
-    first = (await real.by(ANN, "POST", "/auth/2fa/setup")).json()
-    second = (await real.by(ANN, "POST", "/auth/2fa/setup")).json()
+    first = (await real.by(ANN, "POST", "/auth/2fa/setup", password=PASSWORD)).json()
+    second = (await real.by(ANN, "POST", "/auth/2fa/setup", password=PASSWORD)).json()
     old, new = (pyotp.TOTP(setup["secret"]).now() for setup in (first, second))
     assert (await real.by(ANN, "POST", "/auth/2fa/verify-setup", code=old)).status_code == 400
     assert (await real.by(ANN, "POST", "/auth/2fa/verify-setup", code=new)).status_code == 200
@@ -200,7 +211,7 @@ async def test_a_number_from_before_the_last_one_does_not_count(ann):
 
 
 async def test_the_number_of_the_setup_does_not_sign_in(real):
-    setup = (await real.by(ANN, "POST", "/auth/2fa/setup")).json()
+    setup = (await real.by(ANN, "POST", "/auth/2fa/setup", password=PASSWORD)).json()
     code = pyotp.TOTP(setup["secret"]).now()
     assert (await real.by(ANN, "POST", "/auth/2fa/verify-setup", code=code)).status_code == 200
     token = (await real.send("POST", "/auth/login", **LOGIN)).json()["challenge_token"]
@@ -271,7 +282,7 @@ async def test_a_right_code_forgets_the_wrong_ones(ann):
 
 async def test_without_the_password_nobody_is_locked_out(ann):
     """Neither with a made-up step between password and code, nor with one's own."""
-    await ann.by(BOB, "POST", "/auth/2fa/setup")
+    await ann.by(BOB, "POST", "/auth/2fa/setup", password=PASSWORD)
     own = await create_login_challenge(BOB, time.time())
     for token in ["made up", own] * 10:
         await ann.verify("wrong recovery", token)

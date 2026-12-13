@@ -7,6 +7,7 @@ import jwt
 import pyotp
 import pytest
 
+from app.dal import sign_in_dal
 from app.features.auth import supabase_auth
 from app.utils import jwt_tokens
 from tests.conftest import ANN, BOB, BOSS, PASSWORD, REAL
@@ -109,6 +110,30 @@ async def test_a_sign_in_with_the_old_password_at_the_same_moment_does_not_count
     assert (await login(real)).status_code == 401
 
 
+@pytest.mark.parametrize("way", ["change", "reset"])
+@pytest.mark.parametrize("fails_at", [1, 2])
+async def test_no_old_sign_in_is_left_when_the_database_fails_on_the_way(devices, monkeypatch, way, fails_at):
+    """Either the password stays as it was, or the sign-ins from before it have ended."""
+    end_all, calls = sign_in_dal.end_all, []
+
+    async def fails(conn, user_id):
+        calls.append(user_id)
+        if len(calls) == fails_at:
+            raise OSError("the database is gone")
+        return await end_all(conn, user_id)
+
+    await devices.send("POST", "/auth/forgot-password", email="ann@example.com")
+    link = devices.mail[-1][1].partition("?token=")[2]
+    with monkeypatch.context() as patch, pytest.raises(OSError):
+        patch.setattr(sign_in_dal, "end_all", fails)
+        if way == "change":
+            await devices.send("POST", "/auth/change-password", devices.laptop, old_password=PASSWORD, new_password=NEW)
+        else:
+            await devices.send("POST", "/auth/reset-password", token=link, new_password=NEW)
+    is_changed = devices.passwords["ann@example.com"][1] == NEW
+    assert is_changed is (fails_at == 2) and await devices.counts(devices.phone) is not is_changed
+
+
 async def test_the_others_stay_signed_in(devices):
     of_bob = devices.token(BOB)
     await devices.send("POST", "/auth/change-password", devices.laptop, old_password=PASSWORD, new_password=NEW)
@@ -118,7 +143,7 @@ async def test_the_others_stay_signed_in(devices):
 # -- the second factor ---------------------------------------------------------------------------------------------------
 
 async def test_the_second_factor_ends_the_others_when_it_goes_on_and_off(devices):
-    secret = (await devices.send("POST", "/auth/2fa/setup", devices.laptop)).json()["secret"]
+    secret = (await devices.send("POST", "/auth/2fa/setup", devices.laptop, password=PASSWORD)).json()["secret"]
     assert await devices.counts(devices.phone), "nothing has changed yet"
     on = await devices.send("POST", "/auth/2fa/verify-setup", devices.laptop, code=pyotp.TOTP(secret).now())
     assert not await devices.counts(devices.phone) and not await devices.counts(devices.laptop)
@@ -133,7 +158,7 @@ async def test_the_second_factor_ends_the_others_when_it_goes_on_and_off(devices
 
 
 async def test_a_step_between_password_and_code_from_before_a_change_lets_nobody_in(devices):
-    secret = (await devices.send("POST", "/auth/2fa/setup", devices.laptop)).json()["secret"]
+    secret = (await devices.send("POST", "/auth/2fa/setup", devices.laptop, password=PASSWORD)).json()["secret"]
     laptop = (await devices.send(
         "POST", "/auth/2fa/verify-setup", devices.laptop, code=pyotp.TOTP(secret).now(),
     )).json()["access_token"]
@@ -145,7 +170,7 @@ async def test_a_step_between_password_and_code_from_before_a_change_lets_nobody
 
 
 async def test_an_administrator_who_resets_it_ends_the_sign_ins(devices):
-    secret = (await devices.send("POST", "/auth/2fa/setup", devices.laptop)).json()["secret"]
+    secret = (await devices.send("POST", "/auth/2fa/setup", devices.laptop, password=PASSWORD)).json()["secret"]
     on = await devices.send("POST", "/auth/2fa/verify-setup", devices.laptop, code=pyotp.TOTP(secret).now())
     await devices.by(BOSS, "POST", f"/admin/users/{ANN}/reset-mfa", as_role="Admin")
     assert not await devices.counts(on.json()["access_token"])

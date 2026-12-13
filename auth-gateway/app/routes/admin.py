@@ -142,8 +142,8 @@ async def delete_user(
     sb = database.get_supabase()
     try:
         sb.auth.admin.delete_user(str(user_id))
-    except AuthApiError as exc:
-        logger.warning("Supabase delete_user failed: %s", exc.message)
+    except Exception as exc:  # whatever it was, they are still there. A Supabase that is down is no AuthApiError
+        logger.warning("Supabase delete_user failed: %s", exc)
         await roles.give_back(user_id, role)
         raise HTTPException(status_code=500, detail="Failed to delete user") from None
 

@@ -2,7 +2,9 @@
 
 from types import SimpleNamespace
 
+import httpx
 import pytest
+from supabase_auth import SyncGoTrueClient
 from supabase_auth.errors import AuthApiError
 
 from app.dal import database
@@ -79,13 +81,19 @@ async def test_an_admin_still_decides_about_everybody_else(real):
         assert (await change(real, BOSS, how, BOB)).is_success
 
 
-async def test_who_could_not_be_deleted_keeps_their_role(real, monkeypatch):
-    def fails(user_id):
-        raise AuthApiError("down", 502, None)
+@pytest.mark.parametrize("status", [None, 502, 500, 403], ids=["no answer", "502", "500", "403"])
+async def test_who_could_not_be_deleted_keeps_their_role(real, monkeypatch, status):
+    """With the client of Supabase itself, which has another error for a server that is down."""
+    def answer(request: httpx.Request) -> httpx.Response:
+        if status is None:
+            raise httpx.ConnectError("refused at postgresql://secret")
+        return httpx.Response(status, json={"msg": "down at postgresql://secret"})
 
+    client = SyncGoTrueClient(url="https://x.example", http_client=httpx.Client(transport=httpx.MockTransport(answer)))
     real.has_role(ANN, "SuperAdmin")
-    monkeypatch.setattr(database._supabase.auth.admin, "delete_user", fails)
-    assert (await change(real, ANN, "delete the person", BOSS)).status_code == 500
+    monkeypatch.setattr(database._supabase.auth.admin, "delete_user", client.admin.delete_user)
+    answered = await change(real, ANN, "delete the person", BOSS)
+    assert (answered.status_code, answered.json()) == (500, {"detail": "Failed to delete user"})
     assert role_of(real, BOSS) == "Admin"
 
 

@@ -6,6 +6,8 @@ import logging
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
+import asyncpg
+
 from app.config import get_settings
 from app.dal import database, sign_in_dal, user_dal, verification_dal
 from app.features.auth import sign_in
@@ -38,19 +40,23 @@ async def change_password(
     except SupabaseAuthError:
         raise PasswordServiceError("Current password is incorrect", 400)
 
-    sb = database.get_supabase()
-    try:
-        sb.auth.admin.update_user_by_id(
-            str(user_id),
-            {"password": new_password},
-        )
-    except Exception as exc:
-        logger.exception("Supabase update_user_by_id failed for %s", user_id)
-        raise PasswordServiceError("Failed to update password", 500) from exc
-
     pool = await database.get_pool()
     async with pool.acquire() as conn:
+        await _end_and_set(conn, user_id, new_password, "The password could not be changed. Please sign in again.")
         return await sign_in.end_others(conn, user_id)
+
+
+async def _end_and_set(conn: asyncpg.Connection, user_id: UUID, password: str, failed: str) -> None:
+    """End every sign-in, then set the password: if the database fails after that, no old sign-in is left.
+
+    The caller ends them once more, for one that began with the old password in between.
+    """
+    await sign_in_dal.end_all(conn, user_id)
+    try:
+        database.get_supabase().auth.admin.update_user_by_id(str(user_id), {"password": password})
+    except Exception as exc:
+        logger.exception("Supabase did not set the password of %s", user_id)
+        raise PasswordServiceError(failed, 500) from exc
 
 
 async def request_password_reset(email: str) -> None:
@@ -99,17 +105,7 @@ async def reset_password(token: str, new_password: str) -> None:
             raise PasswordServiceError("Invalid or expired reset token", 400)
 
         user_id = code_row["user_id"]
-
-        sb = database.get_supabase()
-        try:
-            sb.auth.admin.update_user_by_id(
-                str(user_id),
-                {"password": new_password},
-            )
-        except Exception as exc:
-            logger.exception("Supabase update password failed for %s", user_id)
-            raise PasswordServiceError("Failed to reset password", 500) from exc
-
+        await _end_and_set(conn, user_id, new_password, "Failed to reset password")
         await sign_in_dal.end_all(conn, user_id)
         await verification_dal.mark_used(conn, code_row["id"])
         await verification_dal.invalidate_codes_for_user(
