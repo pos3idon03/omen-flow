@@ -14,6 +14,7 @@ from typing import Any
 
 import httpx
 from langchain_core.tools import StructuredTool
+from langgraph.config import get_config
 
 from app.dal import storage_dal
 from app.utils.config import get_shared_files_dir
@@ -28,6 +29,7 @@ SANDBOX_SERVICE_URL = os.environ.get(
 SANDBOX_API_KEY = os.environ.get("SANDBOX_API_KEY", "").strip()
 
 MAX_EXPORT_SIZE = 50 * 1024 * 1024  # 50 MB
+_MAX_REMEMBERED = 200  # conversations per workflow; the service itself keeps far fewer
 
 _EXTENDED_MIME_MAP: dict[str, str] = {
     ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -78,47 +80,60 @@ def sandbox_client(timeout: float) -> httpx.AsyncClient:
     )
 
 
-class SandboxSession:
-    """Manages a lazily-created sandbox session that persists across tool calls.
+def _conversation() -> str:
+    """The thread of the run that calls a tool. Outside of a run there is only one."""
+    try:
+        return get_config()["configurable"].get("thread_id") or ""
+    except RuntimeError:
+        return ""
 
-    The session is created on first use and destroyed via ``cleanup()``.
-    An asyncio.Lock guards creation so that concurrent tool calls
-    (parallel_tool_calls=True) share a single session instead of
-    each racing to create its own container.
+
+class SandboxSession:
+    """The sandbox of each conversation, made when it is first used.
+
+    The tools belong to a compiled workflow, which all people share, so a
+    session must not: one person would read the files of another.
+    The lock keeps parallel tool calls from making a container each.
     """
 
     def __init__(self) -> None:
-        self._session_id: str | None = None
+        self._sessions: dict[str, str] = {}
         self._lock = asyncio.Lock()
 
-    @property
-    def session_id(self) -> str | None:
-        return self._session_id
-
     async def ensure_session(self) -> str:
-        if self._session_id:
-            return self._session_id
+        conversation = _conversation()
         async with self._lock:
-            if self._session_id:
-                return self._session_id
-            async with sandbox_client(timeout=30) as client:
-                resp = await client.post(f"{SANDBOX_SERVICE_URL}/sessions")
-                resp.raise_for_status()
-                self._session_id = resp.json()["session_id"]
-            logger.info("Created sandbox session: %s", self._session_id)
-        return self._session_id
+            if conversation not in self._sessions:
+                async with sandbox_client(timeout=30) as client:
+                    resp = await client.post(f"{SANDBOX_SERVICE_URL}/sessions")
+                    resp.raise_for_status()
+                while len(self._sessions) >= _MAX_REMEMBERED:  # the service ended the oldest long ago
+                    del self._sessions[next(iter(self._sessions))]
+                self._sessions[conversation] = resp.json()["session_id"]
+                logger.info("Created sandbox session: %s", self._sessions[conversation])
+            return self._sessions[conversation]
+
+    async def request(self, method: str, path: str, timeout: float, **kwargs: Any) -> httpx.Response:
+        """Call the sandbox of this conversation. One that the service has ended is replaced."""
+        async with sandbox_client(timeout=timeout) as client:
+            sid = await self.ensure_session()
+            resp = await client.request(method, f"{SANDBOX_SERVICE_URL}/sessions/{sid}{path}", **kwargs)
+            if resp.status_code == 404 and f"Session '{sid}' not found" in resp.text:
+                if self._sessions.get(_conversation()) == sid:
+                    del self._sessions[_conversation()]
+                sid = await self.ensure_session()
+                resp = await client.request(method, f"{SANDBOX_SERVICE_URL}/sessions/{sid}{path}", **kwargs)
+        return resp
 
     async def cleanup(self) -> None:
-        if not self._session_id:
-            return
-        sid = self._session_id
-        self._session_id = None
-        try:
-            async with sandbox_client(timeout=15) as client:
-                await client.delete(f"{SANDBOX_SERVICE_URL}/sessions/{sid}")
-            logger.info("Destroyed sandbox session: %s", sid)
-        except Exception as exc:
-            logger.warning("Failed to destroy sandbox session %s: %s", sid, exc)
+        sessions, self._sessions = list(self._sessions.values()), {}
+        for sid in sessions:
+            try:
+                async with sandbox_client(timeout=15) as client:
+                    await client.delete(f"{SANDBOX_SERVICE_URL}/sessions/{sid}")
+                logger.info("Destroyed sandbox session: %s", sid)
+            except Exception as exc:
+                logger.warning("Failed to destroy sandbox session %s: %s", sid, exc)
 
 
 def create_sandbox_tools(
@@ -133,15 +148,10 @@ def create_sandbox_tools(
     async def _run_command(command: str, timeout: int = 30) -> str:
         """Execute a shell command in the sandbox and return the output."""
         try:
-            sid = await sandbox.ensure_session()
             payload: dict[str, Any] = {"command": command, "timeout": min(timeout, 120)}
-            async with sandbox_client(timeout=timeout + 10) as client:
-                resp = await client.post(
-                    f"{SANDBOX_SERVICE_URL}/sessions/{sid}/exec",
-                    json=payload,
-                )
-                resp.raise_for_status()
-                data = resp.json()
+            resp = await sandbox.request("POST", "/exec", timeout + 10, json=payload)
+            resp.raise_for_status()
+            data = resp.json()
 
             parts: list[str] = []
             if data.get("stdout"):
@@ -165,15 +175,9 @@ def create_sandbox_tools(
     async def _write_file(path: str, content: str) -> str:
         """Write a file to /workspace in the sandbox container."""
         try:
-            sid = await sandbox.ensure_session()
-            payload = {"path": path, "content": content}
-            async with sandbox_client(timeout=30) as client:
-                resp = await client.post(
-                    f"{SANDBOX_SERVICE_URL}/sessions/{sid}/files/write",
-                    json=payload,
-                )
-                resp.raise_for_status()
-                data = resp.json()
+            resp = await sandbox.request("POST", "/files/write", 30, json={"path": path, "content": content})
+            resp.raise_for_status()
+            data = resp.json()
             return f"Wrote {data['bytes_written']} bytes to /workspace/{data['path']}"
         except httpx.HTTPStatusError as exc:
             logger.error("Sandbox write_file error: %s", exc.response.text[:300])
@@ -185,14 +189,9 @@ def create_sandbox_tools(
     async def _read_file(path: str) -> str:
         """Read a file from /workspace in the sandbox container."""
         try:
-            sid = await sandbox.ensure_session()
-            async with sandbox_client(timeout=30) as client:
-                resp = await client.get(
-                    f"{SANDBOX_SERVICE_URL}/sessions/{sid}/files/read",
-                    params={"path": path},
-                )
-                resp.raise_for_status()
-                data = resp.json()
+            resp = await sandbox.request("GET", "/files/read", 30, params={"path": path})
+            resp.raise_for_status()
+            data = resp.json()
             return data["content"]
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code == 404:
@@ -206,17 +205,11 @@ def create_sandbox_tools(
     async def _export_file(path: str) -> str:
         """Export a file from the sandbox to cloud storage and return a download link."""
         try:
-            sid = await sandbox.ensure_session()
-
-            async with sandbox_client(timeout=60) as client:
-                resp = await client.get(
-                    f"{SANDBOX_SERVICE_URL}/sessions/{sid}/files/read-binary",
-                    params={"path": path},
-                )
-                if resp.status_code == 404:
-                    return f"File not found in sandbox: /workspace/{path}"
-                resp.raise_for_status()
-                data = resp.json()
+            resp = await sandbox.request("GET", "/files/read-binary", 60, params={"path": path})
+            if resp.status_code == 404:
+                return f"File not found in sandbox: /workspace/{path}"
+            resp.raise_for_status()
+            data = resp.json()
 
             file_bytes = base64.b64decode(data["content_base64"])
             file_size = len(file_bytes)
