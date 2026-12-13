@@ -174,6 +174,15 @@ describe('useExtractionProgress', () => {
     expect(onComplete).toHaveBeenCalledTimes(1);
   });
 
+  it('reports a fault of the page instead of hiding it', async () => {
+    const report = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const fault = new Error('x is undefined');
+    mockFetchWithFrames([sseFrame({ type: 'extraction_status', stage: 'completed', timestamp: 1 })]);
+    renderHook(() => useExtractionProgress('store-1', 'processing', { onComplete: () => { throw fault; } }));
+    await tick(50);
+    expect(report).toHaveBeenCalledWith(expect.anything(), fault);
+  });
+
   it('handles cancelled terminal stage', async () => {
     const onComplete = vi.fn();
 

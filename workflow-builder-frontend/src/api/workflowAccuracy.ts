@@ -1,4 +1,5 @@
-import apiClient, { getAuthHeaders } from './client';
+import apiClient from './client';
+import { streamPost } from './sse';
 import type { Attachment } from '../types/execution';
 import type {
   GoldenScenario,
@@ -6,8 +7,6 @@ import type {
   AccuracyRunListItem,
   RunProgressEvent,
 } from '../types/simulator';
-
-const BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
 
 // ---------------------------------------------------------------------------
 // Golden scenarios
@@ -85,40 +84,7 @@ export async function startAccuracyRun(
     scenario_ids: options?.scenario_ids ?? null,
   };
 
-  const response = await fetch(`${BASE_URL}/workflows/${workflowId}/accuracy/run`, {
-    method: 'POST',
-    headers: getAuthHeaders(),
-    body: JSON.stringify(body),
+  return new Promise((resolve, reject) => {
+    streamPost(`/workflows/${workflowId}/accuracy/run`, body, onEvent, reject, resolve, 'Accuracy run failed');
   });
-
-  if (!response.ok) {
-    throw new Error(`Accuracy run failed: ${response.statusText}`);
-  }
-
-  const reader = response.body?.getReader();
-  if (!reader) throw new Error('No response body');
-
-  const decoder = new TextDecoder();
-  let buffer = '';
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split('\n');
-    buffer = lines.pop() || '';
-
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (trimmed.startsWith('data: ')) {
-        try {
-          const parsed: RunProgressEvent = JSON.parse(trimmed.slice(6));
-          onEvent(parsed);
-        } catch {
-          // skip unparseable lines
-        }
-      }
-    }
-  }
 }

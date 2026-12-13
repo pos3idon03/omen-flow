@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import * as api from '../api/simulator';
+import { NO_LAST_EVENT } from '../utils/failedRequest';
 import type {
   SimulatorSuite,
   SimulatorRun,
@@ -240,6 +241,7 @@ export const useSimulatorV2Store = create<SimulatorV2Store>((set, get) => ({
             break;
         }
       }, { run_label: runLabel });
+      if (get().running) throw new Error(NO_LAST_EVENT);
     } catch (err) {
       log('error', (err as Error).message);
       set({ running: false, runProgress: null, error: (err as Error).message });

@@ -7,6 +7,7 @@ import type {
   RunProgressEvent,
 } from '../types/simulator';
 import * as api from '../api/workflowAccuracy';
+import { NO_LAST_EVENT } from '../utils/failedRequest';
 
 interface RunProgress {
   completed: number;
@@ -117,6 +118,7 @@ export const useSimulatorStore = create<SimulatorStore>((set, get) => ({
             break;
         }
       }, { run_label: runLabel });
+      if (get().running) throw new Error(NO_LAST_EVENT);
     } catch (err) {
       set({ running: false, runProgress: null, error: (err as Error).message });
     }

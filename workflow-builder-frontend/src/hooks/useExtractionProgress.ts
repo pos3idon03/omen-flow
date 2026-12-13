@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { getExtractionProgressUrl } from '../api/rag';
 import { getAuthHeaders } from '../api/client';
+import { readEvents } from '../api/sse';
 import type {
   ExtractionProgressEvent,
   DocumentStage,
@@ -108,36 +109,6 @@ function applyEvent(
   }
 }
 
-/**
- * Parse SSE frames from a raw text chunk. Handles partial lines across calls
- * by returning the leftover buffer.
- */
-function parseSSEChunk(
-  buffer: string,
-  chunk: string,
-  onEvent: (data: string) => void,
-): string {
-  const text = buffer + chunk;
-  const parts = text.split('\n');
-  let leftover = parts.pop() ?? '';
-
-  let pendingData = '';
-  for (const line of parts) {
-    if (line.startsWith('data: ')) {
-      pendingData = line.slice(6);
-    } else if (line === '' && pendingData) {
-      onEvent(pendingData);
-      pendingData = '';
-    }
-  }
-
-  if (pendingData) {
-    leftover = `data: ${pendingData}\n${leftover}`;
-  }
-
-  return leftover;
-}
-
 export function useExtractionProgress(
   storeId: string,
   storeStatus: string,
@@ -197,40 +168,18 @@ export function useExtractionProgress(
 
         setState((prev) => ({ ...prev, isConnected: true }));
 
-        const reader = response.body.getReader();
-        const decoder = new TextDecoder();
-        let sseBuffer = '';
-        let terminated = false;
-
-        while (!terminated) {
-          const { done, value } = await reader.read();
-          if (done) break;
-
-          const text = decoder.decode(value, { stream: true });
-          sseBuffer = parseSSEChunk(sseBuffer, text, (raw) => {
-            let data: ExtractionProgressEvent;
-            try {
-              data = JSON.parse(raw);
-            } catch {
-              return;
-            }
-
-            setState((prev) => applyEvent(prev, data));
-
-            if (
-              data.type === 'extraction_status' &&
-              TERMINAL_STAGES.has(data.stage)
-            ) {
-              terminated = true;
-              onCompleteRef.current?.();
-            }
-          });
-        }
-
-        reader.cancel().catch(() => {});
-      } catch (err: unknown) {
-        if (err instanceof DOMException && err.name === 'AbortError') return;
-        setState((prev) => ({ ...prev, isConnected: false }));
+        await readEvents<ExtractionProgressEvent>(response, (data) => {
+          if (controller.signal.aborted) return;
+          setState((prev) => applyEvent(prev, data));
+          if (data.type === 'extraction_status' && TERMINAL_STAGES.has(data.stage)) {
+            controller.abort();
+            onCompleteRef.current?.();
+          }
+        });
+      } catch (err) {
+        if ((err as Error).name === 'AbortError') return;
+        console.error('The progress of the extraction cannot be shown any more.', err);
+        if (!controller.signal.aborted) setState((prev) => ({ ...prev, isConnected: false }));
       }
     })();
 

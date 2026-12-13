@@ -1,4 +1,4 @@
-import apiClient, { getAuthHeaders } from './client';
+import apiClient from './client';
 import type {
   CompileResponse,
   ExecuteRequest,
@@ -23,60 +23,6 @@ export async function executeWorkflow(
     req
   );
   return data;
-}
-
-export function streamExecution(
-  workflowId: string,
-  req: ExecuteRequest,
-  onEvent: (event: { type: string; [key: string]: unknown }) => void,
-  onError: (err: Error) => void,
-  onDone: () => void
-): AbortController {
-  const controller = new AbortController();
-  const baseURL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
-
-  fetch(`${baseURL}/workflows/${workflowId}/execute/stream`, {
-    method: 'POST',
-    headers: getAuthHeaders(),
-    body: JSON.stringify(req),
-    signal: controller.signal,
-  })
-    .then(async (response) => {
-      if (!response.ok) {
-        throw new Error(`Stream failed: ${response.status}`);
-      }
-      const reader = response.body?.getReader();
-      if (!reader) throw new Error('No readable stream');
-
-      const decoder = new TextDecoder();
-      let buffer = '';
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop() || '';
-
-        for (const line of lines) {
-          if (line.startsWith('data: ')) {
-            try {
-              const parsed = JSON.parse(line.slice(6));
-              onEvent(parsed);
-            } catch {
-              /* skip non-JSON lines */
-            }
-          }
-        }
-      }
-      onDone();
-    })
-    .catch((err) => {
-      if (err.name !== 'AbortError') onError(err);
-    });
-
-  return controller;
 }
 
 export type PdfOcrMode = 'paddleocr' | 'pymupdf' | 'markitdown' | 'llm_ocr';
