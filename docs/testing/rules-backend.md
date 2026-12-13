@@ -90,6 +90,8 @@ app really has, so a new route without a decision fails there.
 | With the guard for personal data the model gets none of it, also beside a picture | `personal_data_stays_here`: `the_model_never_gets_it`, `one_that_looks_like_two_kinds_leaves_no_rest`, `also_with_a_picture_and_after_tools_were_bound` |
 | Live Runs shows every open run once, also those from Slack and Telegram, and can stop them | `live_runs`: `all_runs_are_there_above_a_thousand_records`, `a_thread_is_what_its_newest_record_says`, `a_run_from_a_channel_is_shown_and_stopped` |
 | A stop is the last that the app hears of a run, also when its question is being told just then | `every_way_to_run`: `a_run_from_its_start` |
+| Planning has an end on record, also when the browser was closed meanwhile | `planning_ends`: `a_browser_that_closes_while_it_thinks_leaves_an_end`, `one_that_closes_between_two_events_does_too` |
+| The limit of a workflow is one number, with one default | `unfinished_runs`: `the_limit_of_a_workflow_is_one_number` |
 
 ## Plans
 
@@ -139,6 +141,7 @@ app really has, so a new route without a decision fails there.
 | Without a good `ENCRYPTION_KEY` nothing is stored in the clear | `what_the_server_setup_promises`: `without_a_good_key_nothing_is_stored_in_the_clear`, `another_key_does_not_open_it` |
 | The history of a tool holds no key and no address | `versions_of_prompts`: `the_history_of_a_tool_holds_no_key_and_no_address` |
 | The key of an MCP server goes only to the address that it was saved for | `key_of_an_mcp_server`: `a_new_address_does_not_get_the_saved_key` |
+| The text of an unexpected error is in no answer of a route. What the MCP server of a builder says is, without keys | `texts_of_errors`: `the_text_of_an_unexpected_error_is_in_no_answer` |
 
 ## Addresses
 
@@ -259,6 +262,7 @@ app really has, so a new route without a decision fails there.
 | Files of the documents-reader are kept for seven days at most | reader `documents_are_kept`: `a_file_is_kept_for_seven_days` |
 | A fault does not end a clean-up for good | `old_files_go`: `a_fault_does_not_end_the_clean_up`; reader `documents_are_kept`: `the_cleanup_goes_on_after_an_error` |
 | The stored state of a conversation goes with it, but not while a run is at work or a reviewer may still answer. A chat takes no thread of somebody else with it | `deleted_conversations`: `a_deleted_agent_chat_leaves_nothing`, `what_a_reviewer_may_still_answer_stays`, `a_run_at_work_keeps_its_state`, `a_question_to_the_user_ends_with_the_conversation`, `a_chat_takes_only_a_thread_of_its_owner_with_it` |
+| A plan whose question nobody answers is not kept for ever. One that waits for a reviewer is | `planning_ends`: `a_plan_whose_question_nobody_answers_is_not_kept_for_ever` |
 
 ## What a server needs to start
 
