@@ -126,3 +126,47 @@ async def test_the_model_can_still_ask_for_the_link(flow, files, team, rows, ans
     assert (await say())["interrupted"] and team.ran == []
     await answer()
     assert team.ran == ["a.xlsx"]
+
+
+# -- a toolkit that could not be loaded when the agent was made, and can be when it gets a file ---------------------------------
+
+
+@pytest.fixture
+def reader(team, monkeypatch):
+    """MarkItDown is back by the time an agent gets a file. ``team.ran`` has what it read."""
+    async def read(uri: str) -> str:
+        team.ran.append(uri)
+        return "its text"
+
+    async def load(*args, **kwargs):
+        metadata = [{"tool_id": "files", "name": "MarkItDown", "source_tool": "markitdown_toolkit", "tool_names": []}]
+        return list(team.tools), [], metadata, {}, ["markitdown_toolkit"]
+
+    async def back(_cfg):
+        return [StructuredTool.from_function(coroutine=read, name=READ, description="reads a file")]
+
+    monkeypatch.setattr(factory, "load_tools_and_instructions", load)
+    monkeypatch.setattr("app.features.tools.loaders.mcp.load_markitdown_toolkit", back)
+
+
+READ = "markitdown_convert_to_markdown"
+A_FILE = "Read it. [Document: a.docx, shared_filename: a.docx]"
+
+
+@pytest.mark.parametrize("mode,settings,read", [
+    ("solo", {"skill_approval_configs": {"files": IN_APP}}, []),
+    ("plan_execute", {"skill_approval_configs": {"files": IN_APP}}, []),
+    ("deep_agent", {"skill_approval_configs": {"files": IN_APP}}, []),
+    ("deep_agent", {"skill_approval_configs": {}, "deep_agent_config": {"interrupt_tools": ["files"]}}, []),
+    ("solo", {"skill_approval_configs": {"files": {"enabled": False}}}, ["a.docx"]),
+    ("deep_agent", {"skill_approval_configs": {}}, ["a.docx"]),
+])
+async def test_a_guarded_toolkit_does_not_come_back_without_its_guard(flow, reader, team, mode, settings, read, monkeypatch):
+    async def plan(**kwargs):
+        return [], ["Read the file"]
+
+    monkeypatch.setattr("app.graph.nodes.plan_execute_agent._generate_plan", plan)
+    await flow.compile(one_agent(agent_config(mode, **settings)))
+    team.says(asks(call(READ, "c1", uri="a.docx")), *["I am done."] * 6)
+    await say(A_FILE)
+    assert team.ran == read

@@ -457,6 +457,10 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
         node_name=node_name,
     )
 
+    reviewed = {i for i, guard in ({} if dry_run else skill_approval_configs or {}).items() if guard and guard.get("enabled")}
+    # A toolkit of these that was not loaded has no names, so nothing above guards its tools: it must not come back later.
+    reviewed_sources = {m.get("source_tool") for m in tool_metadata if m.get("tool_id") in reviewed | set(interrupt_tools)}
+
     async def agent_node(state: WorkflowState) -> dict[str, Any]:
         async def run_call(call: dict[str, Any]) -> Any:
             [message] = await execute_tool_calls(
@@ -743,7 +747,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                 has_markitdown = any(
                     n.startswith("markitdown_") for n in run_tool_map
                 )
-                if not has_markitdown:
+                if not has_markitdown and "markitdown_toolkit" not in reviewed_sources:
                     from app.features.tools.loaders.mcp import load_markitdown_toolkit
                     try:
                         md_tools = usable(await load_markitdown_toolkit({}) or [], "markitdown_toolkit")

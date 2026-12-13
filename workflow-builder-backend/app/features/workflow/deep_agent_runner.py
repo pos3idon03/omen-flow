@@ -743,12 +743,9 @@ def _build_compressed_tool(inner: Any) -> Any:
     try:
         compressed = _Compressed.__new__(_Compressed)
         compressed.__dict__.update(inner.__dict__)
-        if hasattr(inner, "__pydantic_fields_set__"):
-            object.__setattr__(
-                compressed,
-                "__pydantic_fields_set__",
-                inner.__pydantic_fields_set__,
-            )
+        for part in ("__pydantic_fields_set__", "__pydantic_extra__", "__pydantic_private__"):
+            kept = getattr(inner, part, None)
+            object.__setattr__(compressed, part, dict(kept) if isinstance(kept, dict) else kept)
         return compressed
     except Exception as exc:
         logger.warning(
