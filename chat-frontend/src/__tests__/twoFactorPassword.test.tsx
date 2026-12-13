@@ -91,6 +91,7 @@ it('says with the focus which step the person is at', async () => {
   await userEvent.click(await button('Continue'));
   await userEvent.type(screen.getByLabelText('Verification Code'), '123456{Enter}');
   expect(await title('Two-factor authentication is enabled')).toHaveFocus();
+  expect(screen.getByText(/2 recovery codes remaining/)).toBeInTheDocument();
 });
 
 it('leaves the focus where it is when the page is opened', async () => {

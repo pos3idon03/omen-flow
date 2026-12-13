@@ -215,6 +215,7 @@ function TwoFactorSection() {
     setLoading(true);
     try {
       await authApi.verifySetup2FA(code);
+      setRecoveryCodesRemaining(recoveryCodes.length);
       setStep('enabled');
       addToast('Two-factor authentication enabled', 'success');
       setCode('');
@@ -366,7 +367,7 @@ function TwoFactorSection() {
           <button
             type="button"
             onClick={() => { setStep('show-qr'); setCode(''); setError(null); }}
-            className="px-4 py-2 rounded bg-spotify-gray text-spotify-silver text-sm hover:text-white"
+            className="px-4 py-2 rounded bg-spotify-gray text-spotify-silver text-sm hover:text-spotify-white"
           >
             Back
           </button>
