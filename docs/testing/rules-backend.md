@@ -199,7 +199,7 @@ app really has, so a new route without a decision fails there.
 | --- | --- |
 | A wrong password and an unknown person get the same answer | gateway `sign_in`: `a_wrong_password_and_an_unknown_person_get_the_same_answer` |
 | The password alone is not enough with a second factor | gateway `two_factor`: `the_password_alone_gives_no_token`; `which_token_signs_in`: `the_password_alone_is_not_enough_with_a_second_factor` |
-| The same for the gateway's own routes. **Broken today**, marked as a known fault | gateway `two_factor`: `the_challenge_cannot_be_exchanged_for_an_access_token`, `the_challenge_is_no_access_token` |
+| The same for the gateway's own routes, and for a token of any other purpose | gateway `two_factor`: `the_challenge_cannot_be_exchanged_for_an_access_token`, `the_challenge_is_no_access_token`, `a_token_for_any_other_purpose_is_no_access_token` |
 | A new setup does not switch the second factor off, and a number counts once. **Broken today**, marked as known faults | gateway `two_factor`: `a_new_setup_does_not_switch_it_off`, `a_number_counts_once` |
 | A recovery code counts once, and only for its owner | gateway `two_factor`: `a_recovery_code_counts_once`, `a_recovery_code_of_somebody_else_does_not_count` |
 | A link for a new password works once, for fifteen minutes, and nobody learns who has an account | gateway `password_reset`: `a_link_works_once`, `a_link_lasts_fifteen_minutes`, `the_answer_does_not_say_who_has_an_account` |

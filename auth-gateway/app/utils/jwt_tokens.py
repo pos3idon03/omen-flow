@@ -37,5 +37,9 @@ def issue_access_token(
 
 
 def decode_token(token: str) -> dict[str, Any]:
+    """The claims of a finished sign-in. A token for one step of it names its ``purpose`` and signs nobody in."""
     settings = get_settings()
-    return jwt.decode(token, settings.jwt_secret, algorithms=["HS256"])
+    claims = jwt.decode(token, settings.jwt_secret, algorithms=["HS256"])
+    if "purpose" in claims:
+        raise jwt.InvalidTokenError("not an access token")
+    return claims

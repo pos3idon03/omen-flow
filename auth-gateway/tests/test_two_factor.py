@@ -137,17 +137,23 @@ async def test_no_other_token_is_taken_for_the_challenge(ann):
         assert (await ann.verify(ann.code(), token)).status_code == 401
 
 
-@pytest.mark.xfail(strict=True, reason="known fault: /auth/me gives a full access token for the challenge")
 async def test_the_challenge_cannot_be_exchanged_for_an_access_token(ann):
     """Else the password alone is enough after all."""
     answer = await ann.send("GET", "/auth/me", await ann.challenge())
     assert answer.status_code == 401
 
 
-@pytest.mark.xfail(strict=True, raises=KeyError, reason="known fault: a server error instead of 401")
 @pytest.mark.parametrize("path", ["/auth/2fa/status", "/admin/users"])
 async def test_the_challenge_is_no_access_token(ann, path):
     assert (await ann.send("GET", path, await ann.challenge())).status_code == 401
+
+
+@pytest.mark.parametrize("path", ["/auth/me", "/auth/2fa/status", "/admin/users"])
+async def test_a_token_for_any_other_purpose_is_no_access_token(ann, path):
+    claims = {"sub": ANN, "username": "ann", "platform_role": "Admin", "exp": int(time.time()) + 60}
+    for purpose, status in (({"purpose": "something_new"}, 401), ({"purpose": None}, 401), ({}, 200)):
+        token = jwt.encode(claims | purpose, get_settings().jwt_secret, "HS256")
+        assert (await ann.send("GET", path, token)).status_code == status
 
 
 @pytest.mark.xfail(strict=True, reason="known fault: a new setup replaces the one in use, and asks for no password")
