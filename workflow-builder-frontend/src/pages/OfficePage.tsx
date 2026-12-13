@@ -292,7 +292,7 @@ export default function OfficePage() {
                         className="w-3 h-3 rounded-full shrink-0"
                         style={{ backgroundColor: dept.color }}
                       />
-                      <span className="text-sm text-spotify-white font-medium flex-1 truncate">
+                      <span className="text-sm text-spotify-white font-medium flex-1 truncate" title={dept.name}>
                         {dept.name}
                       </span>
                       <span className="text-[10px] text-spotify-lightgray">

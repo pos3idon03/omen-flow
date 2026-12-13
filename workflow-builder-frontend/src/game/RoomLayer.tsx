@@ -8,6 +8,7 @@ import { Container, Sprite, Text, Graphics } from 'pixi.js';
 import type { Application as PixiApp } from 'pixi.js';
 import { FurnitureKind, type OfficeLayout, type PlacedFurniture } from './types';
 import { TILE_SIZE } from './tileMap';
+import { fitLabel } from './fitLabel';
 import {
   getTexture,
   generateFloorWood,
@@ -169,6 +170,13 @@ export default function RoomLayer({ layout, app, parent, scale }: RoomLayerProps
       });
       nameLabel.anchor.set(0, 0.5);
       nameLabel.position.set(cx, cy + 12);
+      // A long name stops at the edge of its zone; the full one shows where the pointer rests on it.
+      const cut = fitLabel(nameLabel, cluster.department.name, (cluster.x + cluster.width) * SCALED_TILE - cx - 8);
+      if (cut) {
+        nameLabel.eventMode = 'static';
+        nameLabel.on('pointerover', () => { app.canvas.title = cluster.department.name; });
+        nameLabel.on('pointerout', () => { app.canvas.title = ''; });
+      }
       uiLayer.addChild(nameLabel);
 
       // Agent count

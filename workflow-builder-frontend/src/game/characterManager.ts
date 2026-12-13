@@ -8,8 +8,11 @@ import gsap from 'gsap';
 import type { OfficeAgent, AgentStatusEvent } from '../types/department';
 import { CharacterState, type Seat } from './types';
 import { getCharacterParts, hashString } from './assetLoader';
+import { fitLabel } from './fitLabel';
 
 const CHAR_SCALE = 0.45;
+/** Seats are 240 wide: a name wider than this would run into the one at the next desk. */
+const NAME_MAX_WIDTH = 200;
 const LABEL_FONT = 'IBM Plex Sans, system-ui, -apple-system, sans-serif';
 
 const LABEL_STYLE = {
@@ -101,6 +104,7 @@ export function createCharacter(
   const nameLabel = new Text({ text: agent.node_name, style: LABEL_STYLE });
   nameLabel.anchor.set(0.5, 0.5);
   nameLabel.position.set(0, labelY);
+  fitLabel(nameLabel, agent.node_name, NAME_MAX_WIDTH);
   container.addChild(nameLabel);
 
   const labelW = nameLabel.width + 14;
@@ -285,6 +289,7 @@ export function showTooltip(container: Container, agent: OfficeAgent): void {
   });
   t1.anchor.set(0.5, 0);
   t1.position.set(0, -94);
+  fitLabel(t1, agent.node_name, tooltipW - 16);
   tooltipContainer.addChild(t1);
 
   const t2 = new Text({

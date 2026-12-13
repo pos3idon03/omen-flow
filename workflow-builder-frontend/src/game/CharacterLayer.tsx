@@ -64,12 +64,14 @@ const CharacterLayer = forwardRef<CharacterLayerHandle, CharacterLayerProps>(
         mc.bodyContainer.on('pointerover', () => {
           mc.bodyContainer.alpha = 0.85;
           showTooltip(mc.container, agent);
+          app.canvas.title = agent.node_name;
         });
         mc.bodyContainer.on('pointerout', () => {
           if (mc.state === 'idle') {
             mc.bodyContainer.alpha = 1;
           }
           hideTooltip(mc.container);
+          app.canvas.title = '';
         });
 
         entityLayer.addChild(mc.container);
