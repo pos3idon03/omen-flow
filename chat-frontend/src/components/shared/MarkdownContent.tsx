@@ -143,7 +143,8 @@ export default function MarkdownContent({
           em: ({ children }: { children?: ReactNode }) => <em className="italic">{children}</em>,
           del: ({ children }: { children?: ReactNode }) => <del className="opacity-80">{children}</del>,
           code: ({ children, className: codeClassName }: { children?: ReactNode; className?: string }) => {
-            const isBlock = codeClassName?.startsWith('language-');
+            // Also one without a language: only a block keeps its line breaks.
+            const isBlock = codeClassName?.startsWith('language-') || String(children).includes('\n');
             if (isBlock) {
               return (
                 <pre className="bg-spotify-black/50 rounded-lg p-3 overflow-x-auto my-2 text-xs">
