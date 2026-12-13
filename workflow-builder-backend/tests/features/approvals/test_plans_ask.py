@@ -85,6 +85,23 @@ async def test_the_answer_ends_the_step_and_the_plan_goes_on(plan, team, answer,
     assert any("Looked." in str(m.content) and "Mail sent." in str(m.content) for m in last_task)
 
 
+@pytest.mark.parametrize("end,details", [
+    ("done", {"step_count": 3, "completed_count": 3}), ("stopped", {}), ("failed", {"error": True}),
+])
+async def test_the_end_of_a_plan_names_its_run(plan, team, answer, client, fake_db, end, details):
+    three_steps(team)
+    await plan()
+    if end == "done":
+        await answer()
+        await plan.go_on()
+    elif end == "stopped":
+        await client.post("/deep-agent/runs/r1/terminate")
+    else:
+        await deep_agent_orchestrator.record_interrupted_resume("r1", "conv-1", "u", None, "cut off")
+    [said] = [m for m in fake_db.rows("deep_agent_messages") if m["message_type"] == "execution_done"]
+    assert said["metadata"] == {"run_id": "r1", **details}
+
+
 async def test_a_second_guarded_call_keeps_the_plan_waiting(plan, team, rows, answer):
     three_steps(team, asks(call("send_mail", "c2", to="a@example.com")), "Mail sent.", "Noted.")
     await plan()

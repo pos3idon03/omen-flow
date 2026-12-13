@@ -1280,7 +1280,7 @@ async def _record_failed_execution(
         conversation_id, "system",
         f"Execution failed: {error[:500]}",
         "execution_done",
-        {"error": True},
+        {"error": True, "run_id": run_id},
     )
     await _update_conversation_status(conversation_id, user_id, "failed")
     await activity_manager.log_event(
@@ -1312,6 +1312,7 @@ async def _record_stopped_execution(
     if not told and (note or not newer):
         await _persist_message(
             conversation_id, "system", f"Run was cancelled by user. {note}".rstrip(), "execution_done",
+            {"run_id": run_id},
         )
     if not newer:
         await _update_conversation_status(conversation_id, user_id, "failed")
@@ -1564,7 +1565,7 @@ async def execute_plan_to_stream(
         conversation_id, "assistant",
         completion_note,
         "execution_done",
-        {"step_count": total_steps, "completed_count": executed_count},
+        {"step_count": total_steps, "completed_count": executed_count, "run_id": run_id},
     )
     await _update_conversation_status(conversation_id, user_id, "completed")
     await activity_manager.log_event(

@@ -56,7 +56,7 @@ async def test_a_deep_agent_resume_that_had_begun_is_recorded_as_failed_and_not_
     assert result == {"status": "restarted"} and ran == []
     assert fake_redis.events("run-2") == [{"type": "error", "content": worker.RESTARTED_MESSAGE}]
     [message] = fake_db.rows("deep_agent_messages")
-    assert worker.RESTARTED_MESSAGE in message["content"] and message["metadata"] == {"error": True}
+    assert worker.RESTARTED_MESSAGE in message["content"] and message["metadata"] == {"error": True, "run_id": "run-2"}
     assert message["message_type"] == "execution_done"
     assert fake_db.rows("deep_agent_conversations")[0]["status"] == "failed"
     assert [e["event_type"] for e in fake_db.rows("logger_activity")] == ["workflow_error"]
