@@ -6,8 +6,8 @@ from langchain_core.messages import HumanMessage, SystemMessage
 
 from app.dal import tool_dal
 from app.features.tools.loaders.mcp import (
-    INTERNAL_MCP_KEYS,
     REMOTE_MCP_SERVERS,
+    build_mcp_connection,
     internal_mcp_headers,
 )
 from app.utils.errors import ToolNotFoundError
@@ -28,47 +28,19 @@ def _resolve_mcp_connection(cfg: dict[str, Any]) -> dict[str, Any]:
     """Build the MultiServerMCPClient connection dict for a tool config.
 
     Handles built-in MCP tools (using REMOTE_MCP_SERVERS) and custom MCP
-    tools (using the url field).  Auth is applied as a Bearer header for
-    built-in servers and per ``auth_method`` for custom ones.
+    tools (using the url field, with auth per ``auth_method``).
     """
-    source = cfg.get("source_tool", "")
-    api_key = cfg.get("api_key", "")
     name = cfg.get("name", "mcp_tool")
-
-    if source:
-        source_key = source.replace("_toolkit", "")
-        url = REMOTE_MCP_SERVERS.get(source_key, REMOTE_MCP_SERVERS.get(source, ""))
-        if not url:
-            url = cfg.get("url", "")
-    else:
-        url = cfg.get("url", "")
-
-    if not url:
+    source_key = (cfg.get("source_tool") or "").replace("_toolkit", "")
+    if source_key in REMOTE_MCP_SERVERS:
+        return {name: {
+            "url": REMOTE_MCP_SERVERS[source_key], "transport": "streamable_http", "headers": internal_mcp_headers(),
+        }}
+    if not cfg.get("url"):
         raise ValueError(f"Tool '{name}' has no MCP URL configured")
-
-    conn: dict[str, Any] = {
-        "url": url,
-        "transport": "streamable_http",
-    }
-
-    if api_key:
-        if not source:
-            auth_method = cfg.get("auth_method") or "api_key_query"
-            if auth_method == "bearer":
-                conn["headers"] = {"Authorization": f"Bearer {api_key}"}
-            else:
-                separator = "&" if "?" in url else "?"
-                conn["url"] = f"{url}{separator}apikey={api_key}"
-        else:
-            conn["headers"] = {"Authorization": f"Bearer {api_key}"}
-
-    source_key = source.replace("_toolkit", "") if source else ""
-    if source_key in INTERNAL_MCP_KEYS:
-        internal_headers = internal_mcp_headers()
-        if internal_headers:
-            conn.setdefault("headers", {}).update(internal_headers)
-
-    return {name: conn}
+    return {name: build_mcp_connection(
+        cfg["url"], cfg.get("api_key") or "", cfg.get("auth_method") or "api_key_query",
+    )}
 
 
 async def _get_mcp_tools(cfg: dict[str, Any]) -> list[Any]:

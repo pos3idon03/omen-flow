@@ -155,6 +155,8 @@ async def extract_text_with_ocr_api(
     """
     import httpx
 
+    from app.features.workflow.llm_provider import check_model_address
+
     base_url = (api_base or "https://api.mistral.ai").rstrip("/")
     model_name = model.split("/", 1)[-1] if "/" in model else model
     url = f"{base_url}/v1/ocr"
@@ -174,6 +176,7 @@ async def extract_text_with_ocr_api(
     }
 
     try:
+        check_model_address(model.split("/", 1)[0], api_base)
         async with httpx.AsyncClient(timeout=120) as client:
             resp = await client.post(url, json=payload, headers=headers)
             resp.raise_for_status()

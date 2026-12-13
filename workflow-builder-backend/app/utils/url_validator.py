@@ -5,40 +5,40 @@ endpoints, and link-local ranges.  Resolves hostnames to catch DNS rebinding
 attacks where an external domain points to an internal IP.
 """
 
+import functools
 import ipaddress
 import socket
+from typing import Any
 from urllib.parse import urlparse
 
+import httpx
+
+from app.utils.config import get_env
+from app.utils.errors import AddressNotAllowedError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-_BLOCKED_NETWORKS = [
-    ipaddress.ip_network("10.0.0.0/8"),
-    ipaddress.ip_network("172.16.0.0/12"),
-    ipaddress.ip_network("192.168.0.0/16"),
-    ipaddress.ip_network("127.0.0.0/8"),
-    ipaddress.ip_network("169.254.0.0/16"),
-    ipaddress.ip_network("0.0.0.0/8"),
-    ipaddress.ip_network("::1/128"),
-    ipaddress.ip_network("fe80::/10"),
-    ipaddress.ip_network("fc00::/7"),
-    ipaddress.ip_network("::ffff:127.0.0.0/104"),
-    ipaddress.ip_network("::ffff:10.0.0.0/104"),
-    ipaddress.ip_network("::ffff:172.16.0.0/108"),
-    ipaddress.ip_network("::ffff:192.168.0.0/112"),
-]
+# The services of docker-compose.yml. ``ALLOWED_PRIVATE_HOSTS`` cannot name them. A model server is not among them.
+APP_SERVICES = frozenset({
+    "app-db", "arq-ui", "auth-gateway", "cadvisor", "chat-frontend", "checkpoint-db", "db-migrate",
+    "documents-reader", "gotenberg", "grafana", "loki", "mcp-drawio", "mcp-excel", "mcp-markitdown", "mcp-pdf",
+    "mcp-powerpoint", "mcp-word", "neo4j", "phoenix", "phoenix-db", "postgrest", "prometheus", "promtail", "redis",
+    "redis-exporter", "sandbox-service", "searxng", "supabase-gateway", "workflow-builder-backend",
+    "workflow-builder-frontend", "workflow-worker",
+})
 
 _ALLOWED_SCHEMES = {"http", "https"}
 
 
 def _is_blocked_ip(ip_str: str) -> bool:
-    """Return True if *ip_str* falls within any blocked network range."""
+    """Return True unless *ip_str* is an address of the public internet. False for a host name."""
     try:
         addr = ipaddress.ip_address(ip_str)
     except ValueError:
         return False
-    return any(addr in net for net in _BLOCKED_NETWORKS)
+    addr = getattr(addr, "ipv4_mapped", None) or addr
+    return not addr.is_global or addr.is_multicast
 
 
 def _resolve_host(hostname: str) -> list[str]:
@@ -79,13 +79,8 @@ def is_safe_url(url: str, *, allow_localhost: bool = False) -> bool:
     if allow_localhost:
         return True
 
-    try:
-        addr = ipaddress.ip_address(hostname)
-        if any(addr in net for net in _BLOCKED_NETWORKS):
-            return False
-        return True
-    except ValueError:
-        pass
+    if _is_blocked_ip(hostname):
+        return False
 
     resolved_ips = _resolve_host(hostname)
     if not resolved_ips:
@@ -108,3 +103,49 @@ def validate_url(url: str, *, allow_localhost: bool = False) -> None:
         raise ValueError(
             f"URL blocked by SSRF policy: {url[:200]}"
         )
+
+
+def _named_hosts() -> set[str]:
+    """Hosts of the own network that the person who runs the app lets through (``ALLOWED_PRIVATE_HOSTS``)."""
+    return {h.strip().lower().rstrip(".") for h in get_env("ALLOWED_PRIVATE_HOSTS").split(",") if h.strip()}
+
+
+def is_service_url_allowed(url: str) -> bool:
+    """Whether a model or an MCP server may be at this address, which somebody entered in the app."""
+    try:
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").lower().rstrip(".")
+    except (ValueError, AttributeError, TypeError):
+        return False
+    if host in APP_SERVICES or parsed.scheme not in _ALLOWED_SCHEMES:
+        return False
+    return host in _named_hosts() or is_safe_url(url)
+
+
+def check_service_url(url: str) -> None:
+    """Raise ``AddressNotAllowedError`` unless ``is_service_url_allowed``."""
+    if not is_service_url_allowed(url):
+        raise AddressNotAllowedError()
+
+
+def guard_redirects() -> None:
+    """Let no HTTP client of this process follow a redirect to where ``is_service_url_allowed`` says no.
+
+    The clients that call models are made inside LiteLLM and the SDKs of the vendors,
+    which follow redirects and offer no way to check them. All of them use httpx.
+    A service may redirect within itself.
+    """
+    build = httpx._client.BaseClient._build_redirect_request
+    if getattr(build, "guarded", False):
+        return
+
+    @functools.wraps(build)
+    def checked(self: Any, request: httpx.Request, response: httpx.Response) -> httpx.Request:
+        redirect = build(self, request, response)
+        if redirect.url.host != request.url.host and not is_service_url_allowed(str(redirect.url)):
+            logger.warning("Redirect to a private address not followed")
+            raise httpx.RequestError("Redirect to an address that may not be used", request=request)
+        return redirect
+
+    checked.guarded = True
+    httpx._client.BaseClient._build_redirect_request = checked

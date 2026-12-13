@@ -4,13 +4,16 @@ import os
 import re
 import time
 from typing import Any
+from urllib.parse import urlsplit
 
 from langchain_core.messages import HumanMessage
 from langchain_litellm import ChatLiteLLM
 
 from app.features.tracing.tracing_projects import get_llm_ping_project_name, project_scope
+from app.utils.config import get_model_servers
 from app.utils.errors import KeyForAnotherAddressError, LLMConnectionError
 from app.utils.logger import get_logger
+from app.utils.url_validator import check_service_url
 
 logger = get_logger(__name__)
 
@@ -140,11 +143,22 @@ async def resolve_llm_config(llm_config: dict[str, Any]) -> dict[str, Any]:
     return llm_config
 
 
+def check_model_address(vendor_name: str | None, base_url: str | None) -> None:
+    """Raise ``AddressNotAllowedError`` for an address in the app's own network (``check_service_url``)."""
+    address = (base_url or "").strip()
+    if not address or ((vendor_name or "").strip().lower() in _VERTEX_VENDORS and _GCP_LOCATION_RE.fullmatch(address)):
+        return
+    if urlsplit(address)[:2] in [urlsplit(server)[:2] for server in get_model_servers()]:
+        return
+    check_service_url(address)
+
+
 async def validate_model_address(config: dict[str, Any]) -> None:
-    """Refuse to save an agent or a node whose model has a saved key for another address."""
+    """Refuse to save an agent or a node whose model is at an address that it may not use, or not with the saved key."""
     llm_config = config.get("llm_config")
     if isinstance(llm_config, dict):
-        await resolve_llm_config(llm_config)
+        resolved = await resolve_llm_config(llm_config)
+        check_model_address(_extract_vendor(resolved), _extract_base_url(resolved))
 
 
 def _maybe_wrap_pii(
@@ -295,6 +309,7 @@ def init_chat_llm_from_db(
     model_kwargs: dict[str, Any] = {}
     base_url = _extract_base_url(row)
     if base_url:
+        check_model_address(_extract_vendor(row), base_url)
         kwargs["api_base"] = base_url
     if row.get("api_key"):
         kwargs["api_key"] = row["api_key"]

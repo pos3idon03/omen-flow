@@ -19,10 +19,12 @@ from app.routes import register_routers
 from app.routes.refusal import Refusal, refusal_handler
 from app.utils.config import get_cors_origins
 from app.utils.log_masking import MaskWebhookPathFilter, mask_path
+from app.utils.url_validator import guard_redirects
 
 logger = logging.getLogger(__name__)
 
 logging.getLogger("uvicorn.access").addFilter(MaskWebhookPathFilter())
+guard_redirects()
 
 
 @asynccontextmanager

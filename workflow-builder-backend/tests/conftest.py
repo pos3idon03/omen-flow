@@ -22,6 +22,12 @@ from app.main import app  # noqa: E402
 from tests.fakes import FakeDB, FakeRedisHandle  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def no_dns(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test asks a name server. A name nobody knows is not refused."""
+    monkeypatch.setattr("app.utils.url_validator._resolve_host", lambda host: [])
+
+
 @pytest.fixture
 def fake_db(monkeypatch: pytest.MonkeyPatch) -> FakeDB:
     fake = FakeDB()

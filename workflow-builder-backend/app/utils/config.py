@@ -64,6 +64,11 @@ def get_llm_api_base(model: str) -> str:
     return ""
 
 
+def get_model_servers() -> list[str]:
+    """Addresses of model servers that belong to this installation, set by whoever runs it."""
+    return [a for a in (get_env("LLM_API_BASE"), get_env("OLLAMA_API_BASE", DEFAULT_OLLAMA_API_BASE)) if a]
+
+
 def get_llm_config() -> dict[str, Any]:
     """LLM configuration from environment variables.
 

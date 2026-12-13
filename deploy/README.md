@@ -115,6 +115,28 @@ other published port answers on `127.0.0.1` only. Redis, `app-db` and
 - **`sandbox-service`** answers only calls with `SANDBOX_API_KEY`. The backend and the
   worker send it, and only they share a network with the service.
 
+### Models and MCP servers in your own network
+
+Builders enter the addresses of models and MCP servers in the app. The backend refuses
+an address in a private network when it is saved, tested and used, also after a
+redirect. Otherwise such an address could lead to Redis or the databases.
+
+To use Ollama, LM Studio or an MCP server in your own network, name its host in
+`ALLOWED_PRIVATE_HOSTS` in the root `.env`, then run `docker compose up -d`:
+
+```
+ALLOWED_PRIVATE_HOSTS=host.docker.internal,gpu.lan,192.168.1.20
+```
+
+- Write host names or IP addresses without ports, separated by commas.
+- On your own computer the default is `host.docker.internal`, which is the computer
+  itself. Keep it in the list when you add others. On a server the list is empty.
+- `host.docker.internal` covers every port of that computer that containers can reach.
+- The services of `docker-compose.yml`, such as `redis` or `postgrest`, are refused even
+  when they are in the list.
+- The bundled MCP services, and the model server in `OLLAMA_API_BASE` or `LLM_API_BASE`,
+  need no entry.
+
 ### What sandbox code can reach
 
 Code in the sandbox is cut off from Redis, the databases and `sandbox-service`, but

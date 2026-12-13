@@ -15,7 +15,7 @@ from app.dtos.exchange_dto import (
 )
 from app.features.approvals.approval_settings import validate_approval_settings
 from app.features.workflow.llm_provider import validate_model_address
-from app.utils.errors import KeyForAnotherAddressError, WorkflowBuilderError
+from app.utils.errors import AddressNotAllowedError, KeyForAnotherAddressError, WorkflowBuilderError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -239,7 +239,7 @@ async def _check_llm_reference(
         return
     try:
         await validate_model_address(config)
-    except KeyForAnotherAddressError as exc:
+    except (KeyForAnotherAddressError, AddressNotAllowedError) as exc:
         warnings.append(ImportWarning(
             entity_type="node", entity_name=entity_name, field="llm_config.base_url", message=exc.message,
         ))

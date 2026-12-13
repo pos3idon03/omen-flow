@@ -42,6 +42,8 @@ x-backend-env: &backend-env
   SANDBOX_API_KEY: ${SANDBOX_API_KEY:-omen-dev-sandbox-key}
   REDIS_PASSWORD: ${REDIS_PASSWORD:-omen-dev-redis-password}
   DOCUMENTS_READER_URL: ${DOCUMENTS_READER_URL:-http://documents-reader:8030}
+  # Private hosts where models and MCP servers may run. By default this computer.
+  ALLOWED_PRIVATE_HOSTS: ${ALLOWED_PRIVATE_HOSTS-host.docker.internal}
 
 services:
   # ===========================================================================

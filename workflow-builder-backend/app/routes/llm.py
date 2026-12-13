@@ -17,6 +17,7 @@ from app.features.auth.dependencies import require_builder_dep
 from app.features.llm_compare.llm_compare_manager import stream_llm_compare
 from app.features.llm_vendor.vendor_manager import _normalize_vendor_name
 from app.features.workflow.llm_provider import (
+    check_model_address,
     key_fits,
     test_connection,
     test_embedding_connection,
@@ -92,6 +93,8 @@ async def create_llm_config(request: CreateLLMConfigRequest):
         )
         resolved_api_key = copied_key if copied_key else (request.api_key or "").strip()
 
+        check_model_address(vendor_name, request.base_url)
+
         data = {
             "id": str(uuid.uuid4()),
             "vendor_name": vendor_name,
@@ -140,6 +143,7 @@ async def update_llm_config(config_id: str, request: UpdateLLMConfigRequest):
         updates["name"] = next_model_name
 
         base_url = updates.get("base_url", existing.get("base_url"))
+        check_model_address(next_vendor_name, base_url)
         copied_key = await _resolve_copied_credentials(copy_from_id, next_vendor_name, base_url)
         if copied_key:
             updates["api_key"] = copied_key
@@ -177,6 +181,7 @@ async def test_llm_connection(config_id: str):
         row = await llm_dal.get_llm_config(config_id)
         if not row:
             raise LLMConfigNotFoundError(config_id)
+        check_model_address(row.get("vendor_name"), row.get("base_url"))
         llm_test_config = _row_to_llm_config(row)
         if row.get("type") == "embedding":
             result = await test_embedding_connection(llm_test_config)

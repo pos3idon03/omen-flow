@@ -9,6 +9,7 @@ from app.features.tools.tool_manager import (
 from app.features.settings.settings_manager import NON_CHAT_TYPES
 from app.features.workflow.llm_provider import (
     build_llm_from_config_row,
+    check_model_address,
     init_chat_llm_from_db,
     init_google_chat_llm,
     init_google_chat_llm_default,
@@ -71,6 +72,7 @@ async def build_llm(
                 llm_config.get("base_url")
                 or (llm_config.get("llm") or {}).get("base_url")
             )
+            check_model_address(llm_config.get("vendor_name"), api_base)
             logger.info(
                 "Agent LLM '%s' is an OpenAI image model — using "
                 "OpenAIImageChatWrapper (Images API) instead of chat completions",

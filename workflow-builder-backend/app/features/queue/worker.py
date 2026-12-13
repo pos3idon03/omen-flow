@@ -27,8 +27,10 @@ from app.utils.errors import (
     text_for_people,
 )
 from app.utils.logger import get_logger
+from app.utils.url_validator import guard_redirects
 
 logger = get_logger(__name__)
+guard_redirects()
 
 
 def _redis_settings() -> RedisSettings:

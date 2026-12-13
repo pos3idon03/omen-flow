@@ -89,6 +89,18 @@ class KeyForAnotherAddressError(WorkflowBuilderError):
         )
 
 
+class AddressNotAllowedError(WorkflowBuilderError):
+    """Somebody entered an address for a model or an MCP server that leads into the app's own network."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "This address cannot be used: it must begin with http:// or https:// and must not lead to a private "
+            "network. For a server in your own network, whoever runs the app can add its host name to "
+            "ALLOWED_PRIVATE_HOSTS.",
+            status_code=422,
+        )
+
+
 class QuestionUnknownError(WorkflowBuilderError):
     """Nobody can tell whether a run waits for an answer, so it must not be taken for finished."""
 

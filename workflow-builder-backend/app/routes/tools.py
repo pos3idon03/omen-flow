@@ -19,6 +19,7 @@ from app.features.tools.tool_tester import test_tool_connection
 from app.features.versioning import version_service
 from app.utils.errors import WorkflowBuilderError, ToolNotFoundError
 from app.utils.logger import get_logger
+from app.utils.url_validator import check_service_url
 
 logger = get_logger(__name__)
 router = APIRouter()
@@ -31,6 +32,8 @@ async def create_tool(
 ):
     """Register a new MCP or external tool integration."""
     try:
+        if request.url:
+            check_service_url(request.url)
         data = {
             "id": str(uuid.uuid4()),
             "name": request.name,
@@ -74,6 +77,8 @@ async def update_tool(
             updates["tool_type"] = updates["tool_type"].value
         if "auth_method" in updates:
             updates["auth_method"] = updates["auth_method"].value
+        if updates.get("url"):
+            check_service_url(updates["url"])
         row = await tool_dal.update_tool(tool_id, updates)
         if not row:
             raise ToolNotFoundError(tool_id)

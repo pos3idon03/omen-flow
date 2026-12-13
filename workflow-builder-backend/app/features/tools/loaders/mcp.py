@@ -6,6 +6,7 @@ from typing import Any
 
 from app.utils.config import get_env_int
 from app.utils.logger import get_logger
+from app.utils.url_validator import check_service_url
 
 logger = get_logger(__name__)
 
@@ -13,10 +14,6 @@ MCP_TOOL_LOAD_RETRIES: int = get_env_int("MCP_TOOL_LOAD_RETRIES", 3)
 MCP_TOOL_LOAD_RETRY_DELAY: float = float(os.environ.get("MCP_TOOL_LOAD_RETRY_DELAY", "1.0"))
 
 MCP_INTERNAL_API_KEY: str = os.environ.get("MCP_INTERNAL_API_KEY", "")
-
-INTERNAL_MCP_KEYS = frozenset({
-    "drawio", "excel", "markitdown", "word", "powerpoint", "pdf",
-})
 
 DRAWIO_MCP_URL = os.environ.get("DRAWIO_MCP_URL", "http://mcp-drawio:8018")
 EXCEL_MCP_URL = os.environ.get("EXCEL_MCP_URL", "http://mcp-excel:8023")
@@ -133,7 +130,11 @@ def build_mcp_url(base_url: str, api_key: str = "") -> str:
 def build_mcp_connection(
     url: str, api_key: str = "", auth_method: str = "api_key_query",
 ) -> dict[str, Any]:
-    """Build a MultiServerMCPClient connection dict respecting auth_method."""
+    """Build a MultiServerMCPClient connection dict for a custom server, respecting auth_method.
+
+    Raises ``AddressNotAllowedError`` for an address in the app's own network.
+    """
+    check_service_url(url)
     conn: dict[str, Any] = {"url": url, "transport": "streamable_http"}
     if auth_method == "bearer" and api_key:
         conn["headers"] = {"Authorization": f"Bearer {api_key}"}
