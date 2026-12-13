@@ -87,9 +87,9 @@ export default function TwoFactorSection() {
       <div className="space-y-3">
         <div className="flex items-center gap-2">
           <span className="inline-block w-2 h-2 rounded-full bg-green-400" />
-          <h3 ref={titleRef} tabIndex={-1} className="rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green text-sm text-spotify-white">
+          <h2 ref={titleRef} tabIndex={-1} className="rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green text-sm text-spotify-white">
             Two-factor authentication is enabled
-          </h3>
+          </h2>
         </div>
         <p className="text-xs text-spotify-lightgray">
           Authenticator app configured &middot; {recoveryCodesRemaining} recovery codes remaining
@@ -120,9 +120,9 @@ export default function TwoFactorSection() {
   if (step === 'show-qr') {
     return (
       <div className="space-y-4">
-        <h3 ref={titleRef} tabIndex={-1} className="rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green text-sm font-medium text-spotify-white">
+        <h2 ref={titleRef} tabIndex={-1} className="rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green text-sm font-medium text-spotify-white">
           Scan the QR code
-        </h3>
+        </h2>
         <p className="text-sm text-spotify-silver">
           Scan the QR code with your authenticator app (e.g. Google Authenticator, Authy).
         </p>
@@ -172,9 +172,9 @@ export default function TwoFactorSection() {
   if (step === 'verify-code') {
     return (
       <form onSubmit={handleVerify} className="space-y-3">
-        <h3 ref={titleRef} tabIndex={-1} className="rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green text-sm font-medium text-spotify-white">
+        <h2 ref={titleRef} tabIndex={-1} className="rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green text-sm font-medium text-spotify-white">
           Confirm with a code
-        </h3>
+        </h2>
         <p className="text-sm text-spotify-silver">
           Enter the 6-digit code from your authenticator app to confirm setup.
         </p>
