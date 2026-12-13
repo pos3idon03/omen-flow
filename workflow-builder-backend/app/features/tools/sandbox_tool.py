@@ -15,11 +15,11 @@ from weakref import WeakValueDictionary
 
 import httpx
 from langchain_core.tools import StructuredTool
-from langgraph.config import get_config
 
 from app.dal import storage_dal
 from app.utils.config import sandbox_has_network
 from app.utils.logger import get_logger
+from app.utils.run_thread import current_thread
 from app.utils.safe_filename import sanitize_for_mcp
 
 logger = get_logger(__name__)
@@ -108,14 +108,6 @@ def _too_large(path: str) -> str:
     )
 
 
-def _conversation() -> str:
-    """The thread of the run that calls a tool. Outside of a run there is only one."""
-    try:
-        return get_config()["configurable"].get("thread_id") or ""
-    except RuntimeError:
-        return ""
-
-
 class SandboxSession:
     """The sandbox of each conversation, made when it is first used.
 
@@ -129,7 +121,7 @@ class SandboxSession:
         self._locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 
     async def ensure_session(self) -> str:
-        conversation = _conversation()
+        conversation = current_thread()
         lock = self._locks.setdefault(conversation, asyncio.Lock())
         async with lock:
             if conversation not in self._sessions:
@@ -152,8 +144,8 @@ class SandboxSession:
             sid = await self.ensure_session()
             resp = await client.request(method, f"{SANDBOX_SERVICE_URL}/sessions/{sid}{path}", **kwargs)
             if resp.status_code == 404 and f"Session '{sid}' not found" in resp.text:
-                if self._sessions.get(_conversation()) == sid:
-                    del self._sessions[_conversation()]
+                if self._sessions.get(current_thread()) == sid:
+                    del self._sessions[current_thread()]
                 sid, note = await self.ensure_session(), _REPLACED
                 resp = await client.request(method, f"{SANDBOX_SERVICE_URL}/sessions/{sid}{path}", **kwargs)
         return resp, note

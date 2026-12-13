@@ -1,6 +1,7 @@
 """Every conversation has a sandbox of its own, although all people share the tools of a compiled workflow."""
 
 import asyncio
+import base64
 import contextvars
 import itertools
 import re
@@ -12,6 +13,7 @@ from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph import START, MessagesState, StateGraph
 
+from app.dal import storage_dal
 from app.features.tools import code_executor, sandbox_tool
 from app.graph.nodes import code_exec_agent
 
@@ -43,7 +45,8 @@ def service(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
             return httpx.Response(200, json=ran)
         if not files[session]:
             return httpx.Response(404, json={"detail": "File not found: a.txt"})
-        return httpx.Response(200, json={"path": "a.txt", "content": files[session]})
+        encoded = base64.b64encode(files[session].encode()).decode()
+        return httpx.Response(200, json={"path": "a.txt", "content": files[session], "content_base64": encoded})
 
     real_client = httpx.AsyncClient
     monkeypatch.setattr(
@@ -97,6 +100,21 @@ async def test_the_file_that_went_with_the_sandbox_is_not_just_missing(service, 
     assert "before are gone" in said and "File not found" in said
 
 
+async def test_an_export_goes_to_its_conversation_and_not_into_the_shared_folder(monkeypatch, service, use, tmp_path):
+    async def upload(data, name, content_type, folder):
+        paths.append(storage_dal._build_storage_path(name, folder))
+        return {"signed_url": "https://files.example/a"}
+
+    paths = []
+    monkeypatch.setenv("SHARED_FILES_DIR", str(tmp_path))
+    monkeypatch.setattr(storage_dal, "upload_file", upload)
+    (tmp_path / "a.txt").write_text("of somebody else")
+    await use("anna", "write_file", path="a.txt", content="mine")
+    assert await use("anna", "export_file", path="a.txt") == "[a.txt](https://files.example/a)"
+    assert paths[0].startswith("agent-outputs/anna/sandbox/")
+    assert [p.name for p in tmp_path.iterdir()] == ["a.txt"] and (tmp_path / "a.txt").read_text() == "of somebody else"
+
+
 @pytest.mark.parametrize("tool", ["read_file", "export_file"])
 async def test_a_file_that_is_too_large_is_told_with_the_limit(service, use, tool):
     await use("anna", "write_file", path="a.txt", content=TOO_LARGE)
@@ -120,7 +138,7 @@ async def test_a_slow_start_holds_up_no_other_conversation(monkeypatch):
         return httpx.Response(201, json={"session_id": conversation.get()})
 
     conversation = contextvars.ContextVar("conversation")
-    monkeypatch.setattr(sandbox_tool, "_conversation", conversation.get)
+    monkeypatch.setattr(sandbox_tool, "current_thread", conversation.get)
     monkeypatch.setattr(sandbox_tool, "sandbox_client", lambda timeout: httpx.AsyncClient(
         transport=httpx.MockTransport(answer)))
     session = sandbox_tool.SandboxSession()
