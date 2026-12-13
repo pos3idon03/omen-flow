@@ -393,7 +393,7 @@ async def _update_conversation_status(
 
 
 async def _persist_step_result(conversation_id: str, step_num: int, agent_name: str, went: _Went) -> None:
-    """Persist the result of a completed execution step."""
+    """Persist how a step of the plan went."""
     clarification = went.clarification
     if clarification:
         await _persist_message(
@@ -410,13 +410,11 @@ async def _persist_step_result(conversation_id: str, step_num: int, agent_name: 
         return
 
     raw_result, summary = went.raw_result, went.summary
-    is_error = not summary and raw_result.startswith("Step timed out")
-
-    if is_error:
+    if went.error:
         await _persist_message(
             conversation_id,
             role="system",
-            content=f"Step {step_num} error: {raw_result}",
+            content=f"Step {step_num} error: {went.error}",
             message_type="step_result",
             metadata={"step": step_num, "error": True},
         )
@@ -425,7 +423,7 @@ async def _persist_step_result(conversation_id: str, step_num: int, agent_name: 
         await _persist_message(
             conversation_id,
             role="assistant",
-            content=summary or raw_result,
+            content=summary,
             message_type="step_result",
             metadata={
                 "step": step_num,
@@ -591,9 +589,17 @@ class _Went:
 
     raw_result: str = "(no output)"
     summary: str = ""  # empty when it failed or asks
+    error: str | None = None  # why it failed, as the app is told. The plan goes on
     clarification: dict[str, Any] | None = None  # what it asks the user
     waiting: bool = False  # for a reviewer
     failed: str | None = None  # why the plan cannot go on
+
+    def for_the_next(self, step_num: int, agent_name: str) -> str:
+        """What the steps after it are told."""
+        if not self.error:
+            return f"\nResult from step {step_num} ({agent_name}): {self.raw_result[:4000]}\n"
+        said = f" It had said before that: {self.raw_result[:4000]}" if self.raw_result else ""
+        return f"\nStep {step_num} ({agent_name}) failed: {self.error}{said}\n"
 
 
 @dataclass
@@ -655,7 +661,8 @@ async def _run_step(run: _Execution, step: dict[str, Any]) -> AsyncIterator[dict
     ``step_clarification`` if the agent asks the user something, or ``step_error``.
 
     Each step may take ``_get_step_timeout``. After that it is done with what the
-    agent has said so far, or failed if that is not much.
+    agent has said so far, or failed if that is not much. A step that failed
+    has no ``step_done``, whatever its agent had said.
     """
     from app.features.agents import waiting_steps
     from app.features.workflow.agent_tester import run_standalone_agent_stream
@@ -682,7 +689,7 @@ async def _run_step(run: _Execution, step: dict[str, Any]) -> AsyncIterator[dict
     tools_were_called: bool = False
     question: dict[str, Any] | None = None
     may_wait = False
-    went_wrong = False
+    error: str | None = None
 
     step_span_ctx = (
         run.tracer.start_as_current_span(
@@ -734,10 +741,7 @@ async def _run_step(run: _Execution, step: dict[str, Any]) -> AsyncIterator[dict
                     elif event_type == "interrupt":
                         question = event
                     elif event_type == "error":
-                        went_wrong, may_wait = True, bool(event.get("may_wait"))
-                        yield {
-                            "type": "step_error", "step": step_num, "content": event.get("message", "Agent error"),
-                        }
+                        error, may_wait = event.get("message") or "Agent error", bool(event.get("may_wait"))
                     elif event_type == "terminated":
                         timed_out = True
 
@@ -752,39 +756,44 @@ async def _run_step(run: _Execution, step: dict[str, Any]) -> AsyncIterator[dict
                 "Deep agent step %d (%s) failed: %s",
                 step_num, agent_name, type(exc).__name__,
             )
-            went_wrong = True
-            yield {"type": "step_error", "step": step_num, "content": STEP_FAILED_MESSAGE}
+            error = error or STEP_FAILED_MESSAGE
 
     if question:
         run.went.failed = await waiting_steps.begin_waiting(waits_for, question)
         run.went.waiting = not run.went.failed
         return
+    if error:
+        yield {"type": "step_error", "step": step_num, "content": error}
     if may_wait:
         run.went.failed = waiting_steps.NOT_KNOWN
         return
-    if timed_out or went_wrong:
+    if timed_out or error:
         # The plan goes on. The agent may have asked all the same, just before it was cut off.
         await waiting_steps.close_questions(run.run_id, "plan_went_on", waiting_steps.WENT_ON)
 
+    said = "".join(step_text_parts) or "".join(thinking_parts)
+    if error:
+        run.went = _Went(said, error=error)
+        return
+
     if timed_out:
-        partial = "".join(step_text_parts) or "".join(thinking_parts) or ""
-        if len(partial) > _PARTIAL_OUTPUT_THRESHOLD:
-            note = f"(Step timed out after {step_timeout}s — partial output shown)\n\n{partial}"
-            run.went = _Went(partial, note)
+        if len(said) > _PARTIAL_OUTPUT_THRESHOLD:
+            note = f"(Step timed out after {step_timeout}s — partial output shown)\n\n{said}"
+            run.went = _Went(said, note)
             yield {
                 "type": "step_done",
                 "step": step_num,
                 "result": note,
-                "raw_output": partial,
+                "raw_output": said,
                 "timed_out": True,
             }
             return
 
         timeout_msg = (
             f"Step timed out after {step_timeout}s."
-            + (f" Partial output: {partial[:500]}" if partial else "")
+            + (f" Partial output: {said[:500]}" if said else "")
         )
-        run.went = _Went(timeout_msg)
+        run.went = _Went("", error=timeout_msg)
         yield {"type": "step_error", "step": step_num, "content": timeout_msg}
         return
 
@@ -815,7 +824,7 @@ async def _report_step(
             f"The agent indicated intent to proceed but did not invoke any tools."
         )
         logger.warning("Incomplete deep-agent step detected: %s", error_msg)
-        run.went = _Went(raw_result)
+        run.went = _Went(raw_result, error=error_msg)
         return {"type": "step_error", "step": step_num, "content": error_msg}
 
     run.went = _Went(raw_result, raw_result)
@@ -826,8 +835,8 @@ async def _execute(run: _Execution) -> AsyncIterator[dict[str, Any]]:
     """Execute an approved plan step by step, and tell the app. ``run.result`` is what its job returns.
 
     All agent calls trace under a single parent span in the
-    ``main-agentic-input`` Phoenix project. Each step emits ``step_done`` with
-    both a summary and the full ``raw_output``.
+    ``main-agentic-input`` Phoenix project. A step that worked emits ``step_done``
+    with both a summary and the full ``raw_output``. After one that failed the plan goes on.
 
     If an agent asks the user something, the plan pauses with ``execution_paused``.
     The events of a step are sent as it works, not told here: a stop cuts them off with it.
@@ -903,10 +912,7 @@ async def _execute(run: _Execution) -> AsyncIterator[dict[str, Any]]:
                         run.result = {"status": "waiting", "waiting_at_step": step_num}
                         return
 
-                    run.context += (
-                        f"\nResult from step {step_num} ({agent_name}): "
-                        f"{went.raw_result[:4000]}\n"
-                    )
+                    run.context += went.for_the_next(step_num, agent_name)
                     await _persist_step_result(run.conversation_id, step_num, agent_name, went)
                     if went.summary:
                         run.completed += 1

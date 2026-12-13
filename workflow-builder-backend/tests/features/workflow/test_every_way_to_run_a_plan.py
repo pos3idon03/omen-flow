@@ -131,6 +131,24 @@ async def test_a_plan(story, name):
     agree(f"{name}, worker", await story.outcome())
 
 
+@pytest.mark.parametrize("name", [
+    "agent error", "agent error without words", "agent raises", "agent raises a sentence", "too long, with little",
+    "too long, with nothing", "only says what it will do",
+])
+async def test_a_step_that_failed_is_a_failed_step(story, name):
+    await story.go([list(step) for step in AGENTS[name]])
+
+    told = [event for event in story.redis.events("r1") if event.get("step") == 1]
+    assert [event["type"] for event in told if event["type"] != "step_start"] == ["step_error"]
+    why = told[-1]["content"]
+    saved = story.db.rows("deep_agent_messages")[0]  # what the app shows after a reload is what it showed before
+    assert (saved["role"], saved["message_type"], saved["content"]) == ("system", "step_result", f"Step 1 error: {why}")
+    assert saved["metadata"]["error"] is True
+    assert f"Step 1 (Ann) failed: {why}" in json.loads(story.given[1].removeprefix("agent "))["message"]
+    done = story.redis.events("r1")[-1]
+    assert (done["summary"], done["completed_count"]) == ("Completed 2 of 3 steps.", 2)
+
+
 async def test_a_plan_without_steps(story):
     await story.go([], {"steps": []})
     agree("no steps, worker", await story.outcome())
