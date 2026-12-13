@@ -2,8 +2,6 @@
 
 import asyncio
 import json
-import pathlib
-import re
 import uuid
 
 import pytest
@@ -240,11 +238,32 @@ async def test_which_settings_need_a_reviewer(run, monkeypatch, fake_db, configu
             await workflow_executor.resume_workflow("wf-1", "t-5", "the blue one")
 
 
-async def test_a_deep_agent_never_continues_a_paused_thread(monkeypatch):
+@pytest.mark.parametrize("answers", [False, True])
+@pytest.mark.parametrize("on_worker", [False, True])
+async def test_a_deep_agent_never_continues_a_paused_thread(fake_db, fake_redis, monkeypatch, on_worker, answers):
     """Its steps start agents without naming a thread, so each step is a new one."""
-    source = pathlib.Path(deep_agent_orchestrator.__file__).read_text()
-    calls = re.findall(r"run_standalone_agent_stream\((.*?)\n            \)", source, re.S)
-    assert len(calls) == 2 and all("thread_id" not in c for c in calls)
+    given = []
+
+    async def agent(**kwargs):
+        given.append(kwargs)
+        yield f"data: {json.dumps({'type': 'done', 'response': 'Done.'})}\n\n"
+
+    async def no_model():
+        raise RuntimeError
+
+    monkeypatch.setattr(agent_tester, "run_standalone_agent_stream", agent)
+    monkeypatch.setattr(deep_agent_orchestrator, "_get_llm_with_fallback", no_model)
+    fake_db.seed("deep_agent_conversations", {"id": "conv-1", "user_id": "u", "status": "planning"})
+    steps = [{"step_number": n, "agent_id": f"a-{n}", "agent_name": "Ann", "description": "go"} for n in (1, 2)]
+    plan = {"plan": {"steps": steps}, "conversation_id": "conv-1", "user_id": "u", "original_intent": "go"}
+    if answers:
+        plan |= {"resume_from_step": 1, "user_answer": "yes"}
+    do = deep_agent_orchestrator
+    if on_worker:
+        await (do.resume_execute_to_stream if answers else do.execute_plan_to_stream)(run_id="r1", **plan)
+    else:
+        _ = [e async for e in (do.stream_resume_execute if answers else do.stream_execute)(**plan)]
+    assert [g["agent_id"] for g in given] == ["a-1", "a-2"] and all("thread_id" not in g for g in given)
 
 
 async def test_typing_while_the_reviewer_clicks_changes_nothing(run, fake_db, slack, slack_channel, work):

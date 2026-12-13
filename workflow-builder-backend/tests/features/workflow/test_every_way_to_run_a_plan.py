@@ -80,7 +80,7 @@ class PlanStory:
                 run = do.execute_plan_to_stream if answer is None else do.resume_execute_to_stream
                 self.told.append(f"result {json.dumps(await run(run_id='r1' if answer is None else 'r2', **given))}")
         except BaseException as exc:
-            self.told.append(f"raised {type(exc).__name__} {exc}")
+            self.told.append(f"raised {type(exc).__name__} {exc}".replace(runs.SECRET, "<its text>"))
             if isinstance(exc, asyncio.CancelledError):
                 raise
 
@@ -236,6 +236,23 @@ async def test_a_stream_that_is_cut_off(story):
     await asyncio.wait({task}, timeout=4)
     assert task.done()
     agree("cut off, stream", await story.outcome())
+
+
+@pytest.mark.parametrize("kind", ["step_start", "tool_call", "step_done", "step_clarification", "execution_paused", "done"])
+async def test_a_worker_that_cannot_tell_an_event(story, monkeypatch, kind):
+    """Redis fails once, for the first event of this kind."""
+    real, failed = run_event_stream.publish_event, []
+
+    async def publish(run_id, event):
+        if event["type"] == kind and not failed:
+            failed.append(1)
+            raise BROKEN
+        return await real(run_id, event)
+
+    monkeypatch.setattr(run_event_stream, "publish_event", publish)
+    await story.go("worker", [CALLS, ends(ASKS) if kind in ("step_clarification", "execution_paused") else DONE, DONE])
+    assert failed
+    agree(f"cannot tell {kind}, worker", await story.outcome())
 
 
 def agree(case: str, lines: list[str]) -> None:
