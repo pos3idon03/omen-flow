@@ -274,12 +274,14 @@ async def _hold(thread_id: str, run_id: str | None = None) -> AsyncIterator[thre
     """The thread for one run. A question of a run that is cut off gets its approval first.
 
     A question that the agent itself can no longer use an answer to is ended, and
-    so is every question of a run that the user stopped.
+    so is every question of a run that the user stopped, or that failed after an
+    approved action.
     """
     from app.features.workflow import stop
 
     async def end() -> None:
         await stop.end_if_stopped(thread_id, run_id, held.answers)
+        await stop.end_cut_off_action(thread_id)
         await delete_documents(thread_id)
 
     run_id = run_id or uuid.uuid4().hex  # so that a stop of the thread finds every run
@@ -1525,8 +1527,10 @@ async def _stream_graph(
 
     ``note`` is told to the sender first and again with the response. The thread
     is released before the event that ends the run; ``last`` is False while
-    another batch of files follows.
+    another batch of files follows. A step is tried again as in ``_run_graph``.
     """
+    from app.features.workflow import stop
+
     phoenix_project = config.get("metadata", {}).get("phoenix_project", "")
     yield _sse_event({"type": "thread_id", "thread_id": thread_id})
     if note:
@@ -1699,7 +1703,8 @@ async def _stream_graph(
     except (ApprovalOutOfDateError, ConversationRefusedError):
         raise
     except Exception as exc:
-        if _has_checkpointer(compiled):
+        action_note, may_repeat = await stop.end_failed_step(thread_id)
+        if may_repeat and _has_checkpointer(compiled):
             logger.warning(
                 "Stream error for thread %s, attempting auto-resume from checkpoint: %s",
                 thread_id, exc,
@@ -1764,9 +1769,10 @@ async def _stream_graph(
                 started_at=started_at,
                 finished_at=datetime.now(UTC),
             )
-            if last:
+            if last or not may_repeat:
                 await held.release()
-            yield _sse_event({"type": "done", "response": f"Workflow error: {text_for_people(exc)}"})
+            said = _with_note(f"Workflow error: {text_for_people(exc)}", action_note)
+            yield _sse_event({"type": "done", "response": said})
     finally:
         if _active_run_tasks.get(thread_id) is task:  # or the next run has begun
             del _active_run_tasks[thread_id]
@@ -1855,8 +1861,11 @@ async def _run_graph(
     """Run the graph to completion and return (node_outputs, steps, interrupt_data).
 
     When the graph has an active checkpointer and a transient error occurs,
-    one auto-resume attempt is made from the last checkpoint before giving up.
+    one auto-resume attempt is made from the last checkpoint before giving up,
+    but not when the failed step may have done an approved action.
     """
+    from app.features.workflow import stop
+
     phoenix_project = config.get("metadata", {}).get("phoenix_project", "")
     held = thread_lock.current(config["configurable"]["thread_id"])
     node_outputs: list[dict[str, Any]] = []
@@ -1886,7 +1895,8 @@ async def _run_graph(
             interrupt = await _check_interrupt(compiled, config)
             return node_outputs, steps, interrupt
 
-        if _has_checkpointer(compiled):
+        note, may_repeat = await stop.end_failed_step(held.thread_id)
+        if may_repeat and _has_checkpointer(compiled):
             logger.warning(
                 "Graph execution error after %d steps, attempting auto-resume from checkpoint: %s",
                 steps, type(e).__name__,
@@ -1909,7 +1919,7 @@ async def _run_graph(
                 raise WorkflowExecutionError(text_for_people(e)) from resume_exc
         else:
             logger.error("Graph execution error: %s", type(e).__name__)
-            raise WorkflowExecutionError(text_for_people(e))
+            raise WorkflowExecutionError(_with_note(text_for_people(e), note))
 
     interrupt = await _check_interrupt(compiled, config)
     if not interrupt:
@@ -2447,9 +2457,9 @@ async def _ask_again(approval: dict[str, Any], agent_not_loaded: bool = False) -
     from app.features.workflow import stop
 
     pause = await pause_gate.find_waiting_pause(approval["thread_id"], approval["interrupt_data"])
-    if pause is None or pause.answered or await stop.end_if_stopped(
+    if pause is None or await stop.end_if_stopped(
         approval["thread_id"], approval_resume.run_id_of(approval), answers=True,
-    ):
+    ) or await stop.end_cut_off_action(approval["thread_id"]) or pause.answered:
         return
     target_type = approval_resume.target_of(approval)
     if not await _is_wanted(target_type, approval["workflow_id"], approval["thread_id"]):
@@ -2527,13 +2537,13 @@ async def _ensure_reviewer_asked(thread_id: str) -> bool:
     Only for the holder of the thread: a run at work may be about to store the
     approval, or to use the answer. Nothing happens while an approval is open.
     Returns True when nobody can be asked, so the question was ended. That of a
-    run that the user stopped is ended too.
+    run that the user stopped, or that failed after an approved action, is ended too.
     """
     from app.features.approvals import approval_resume
     from app.features.workflow import stop
 
     paused = await pause_gate.reviewer_question(thread_id)
-    if paused is None or await stop.end_if_stopped(thread_id):
+    if paused is None or await stop.end_if_stopped(thread_id) or await stop.end_cut_off_action(thread_id):
         return False
     state = paused.state
     target_type, target_id = _who_asks(state)
@@ -2857,6 +2867,8 @@ async def _run_graph_to_stream(
 
     except Exception as exc:
         logger.error("Unhandled error in _run_graph_to_stream: %s", type(exc).__name__)
+        action_note, _ = await stop.end_failed_step(thread_id)
+        said = _with_note(text_for_people(exc), action_note)
         await activity_manager.log_event(
             workflow_id=wf_meta_id,
             workflow_name=wf_meta_name,
@@ -2867,9 +2879,9 @@ async def _run_graph_to_stream(
             finished_at=datetime.now(UTC),
         )
         await held.release()
-        await publish_event(run_id, {"type": "error", "message": text_for_people(exc)})
+        await publish_event(run_id, {"type": "error", "message": said})
         await set_run_ttl(run_id)
-        return {"status": "error", "thread_id": thread_id, "error": text_for_people(exc)}
+        return {"status": "error", "thread_id": thread_id, "error": said, "cut_off": action_note}
 
 
 _EVALUATOR_NODES = ("_seq_eval_", "_eval_")  # their notes are no answers

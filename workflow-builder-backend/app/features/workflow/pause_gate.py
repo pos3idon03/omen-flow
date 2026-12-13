@@ -14,8 +14,9 @@ thread belongs to no workflow, so a graph other than the one that paused sees no
 pause, and its run would silently replace it.
 
 An approved action runs once for its approval. When its step failed afterwards,
-nothing says how far it came, so no text goes on from there: the question is
-ended first (``stop.end_cut_off_action``).
+nothing says how far it came, so nothing goes on from there, not even an answer
+to another question of that moment: the graph would run the failed step again.
+The run ends instead (``stop.end_cut_off_action``).
 """
 
 from collections.abc import Callable
@@ -59,6 +60,8 @@ _SENT_STEPS = "__pregel_tasks"  # steps started with Send
 _CHECKPOINTER = "__pregel_checkpointer"  # in the "configurable" of a step that can pause
 _GIVEN = "__pregel_resume_map"  # there too: the answers this run was started with, by pause
 _ANSWERED_STEP = "answered_step"  # our own, there too: the step of the outermost graph that this run answers
+
+_CUT_OFF = "cut_off"  # the mark of the note that ``end_questions`` adds
 
 REVIEWER_CHANNELS = frozenset({"approvals_page", "slack"})
 
@@ -302,7 +305,8 @@ async def ensure_typed_allowed(
     from app.features.workflow import workflow_executor
 
     pauses = await _ensure_not_stopped(thread_id)
-    if pauses and any(needs_reviewer(pause) for pause in pauses):
+    cut_off = any(may_have_acted(pause) for pause in pauses or [])  # ended, and told, as the message takes the thread
+    if pauses and not cut_off and any(needs_reviewer(pause) for pause in pauses):
         if await workflow_executor.repair_question(thread_id):
             raise QuestionClosedError()
     if pauses and all(needs_reviewer(pause) for pause in pauses):
@@ -429,10 +433,20 @@ async def approval_answer(
     compiled: Any, config: dict[str, Any], interrupt_id: str | None, value: Any,
 ) -> Continuation:
     """The command that gives an approval's answer to its own pause, and to no other."""
-    pauses = await waiting_pauses(compiled.checkpointer, config["configurable"]["thread_id"])
+    thread_id = config["configurable"]["thread_id"]
+    await ensure_nothing_cut_off(thread_id)
+    pauses = await waiting_pauses(compiled.checkpointer, thread_id)
     if interrupt_id not in pauses or pauses[interrupt_id].answered:
         raise ApprovalOutOfDateError()
     return Continuation(_resume(config, pauses[interrupt_id], value))
+
+
+async def ensure_nothing_cut_off(thread_id: str) -> None:
+    """Refuse a reviewer's answer when an approved action of the same moment may have run (see the top)."""
+    from app.features.workflow import stop
+
+    if note := stop.note_on(await cut_off_actions(thread_id)):
+        raise ApprovalOutOfDateError(stop.why_refused(note))
 
 
 # What an approval showed, as _check_interrupt names it and as the node gave it.
@@ -494,11 +508,17 @@ async def _write_state(thread_id: str, schema: Any, values: dict[str, Any] | Non
 async def end_questions(thread_id: str, note: str = "") -> None:
     """Let the thread wait for nothing any more. What has been said stays. Only for the holder of the thread.
 
-    ``note`` is added to what has been said: the next run reads it.
+    ``note``, about an approved action that was cut off, is added to what has been said: the next run reads it.
     """
     await _write_state(thread_id, WorkflowState, None, END)
     if note:
-        await _write_state(thread_id, WorkflowState, {"messages": [agent_text.note(note)]}, "nothing")
+        await _write_state(thread_id, WorkflowState, {"messages": [agent_text.note(note, **{_CUT_OFF: True})]}, "nothing")
+
+
+async def last_note(thread_id: str) -> str:
+    """The ``note`` of ``end_questions``, when nothing has been said after it."""
+    said = (await state_of(thread_id)).get("messages") or []
+    return said[-1].content if said and said[-1].additional_kwargs.get(_CUT_OFF) else ""
 
 
 class _PlanRun(TypedDict):

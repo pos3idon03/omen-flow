@@ -43,7 +43,7 @@ from app.features.workflow.run_event_stream import (
     was_stopped,
     was_thread_stopped,
 )
-from app.utils.errors import RunLockUnavailableError, ThreadBusyError
+from app.utils.errors import OUT_OF_DATE_MESSAGE, RunLockUnavailableError, ThreadBusyError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -388,24 +388,65 @@ def _partly_done(asked: Any) -> str:
     )
 
 
-async def end_cut_off_action(thread_id: str) -> str:
-    """End the questions of a step that failed after an approval, before a message uses the thread.
+def note_on(actions: list[pause_gate.WaitingPause]) -> str:
+    """What to say about ``pause_gate.cut_off_actions``. Empty without any."""
+    return " ".join(dict.fromkeys(_partly_done(action.value) for action in actions))
 
-    Only for the holder of the thread. Returns what to tell the sender, which the
-    conversation keeps. Empty, with nothing changed, when no approved action may have run.
+
+def why_refused(note: str) -> str:
+    """What whoever answers another question of that moment reads."""
+    return f"{OUT_OF_DATE_MESSAGE} {note}"
+
+
+async def end_cut_off_action(thread_id: str) -> str:
+    """End what a thread waits for, when a step of it failed after its approved action may have run.
+
+    Nothing may go on from there: the graph would run that step again, whichever of
+    its questions is answered. Only for the holder of the thread. Returns the note
+    that its conversation keeps, and that the channel which started the run was
+    sent. Empty, with nothing changed, when there is no such action.
     """
     from app.features.workflow import agent_tester
 
-    actions = await pause_gate.cut_off_actions(thread_id)
-    if not actions:
+    note = note_on(await pause_gate.cut_off_actions(thread_id))
+    if not note:
         return ""
-    note = " ".join(dict.fromkeys(_partly_done(action.value) for action in actions))
     agent_id = (await pause_gate.state_of(thread_id)).get("agent_id")
     await pause_gate.end_questions(thread_id, note)
-    await approval_manager.close_for_thread(thread_id, "out_of_date")  # what else the step had asked
+    logger.warning("A step failed after its approved action, its run was ended: thread=%s", thread_id)
+    for step in (
+        lambda: approval_manager.close_for_thread(thread_id, "plan_ended", why_refused(note)),
+        lambda: run_origin.tell_cut_off(thread_id, note),
+    ):
+        try:
+            await step()
+        except Exception as exc:  # the question has ended, so no answer counts
+            logger.error("Cut off action not fully told: thread=%s error=%s", thread_id, type(exc).__name__)
     if agent_id:
         await agent_tester.save_reply(agent_id, thread_id, note, [])
     return note
+
+
+async def end_failed_step(thread_id: str) -> tuple[str, bool]:
+    """``end_cut_off_action`` for a run whose step has just failed, and whether the step may be tried again.
+
+    Not when nobody can tell whether it has acted.
+    """
+    try:
+        note = await end_cut_off_action(thread_id)
+        return note, not note
+    except Exception as exc:
+        logger.error("Failed step not checked, not tried again: thread=%s error=%s", thread_id, type(exc).__name__)
+        return "", False
+
+
+async def finish_cut_off(thread_id: str) -> str:
+    """``end_cut_off_action`` for a thread that nobody holds. Empty when somebody does: they do it."""
+    try:
+        async with thread_lock.hold(thread_id) as held:
+            return await held.finish(lambda: end_cut_off_action(thread_id))
+    except (ThreadBusyError, RunLockUnavailableError):
+        return ""
 
 
 async def _end_questions(thread_id: str, note: str) -> None:

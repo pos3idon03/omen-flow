@@ -55,6 +55,7 @@ class Steps:
 
     def __init__(self) -> None:
         self.plan: list[str] = [REVIEWER]
+        self.kind = "input"  # of every question
         self.reply = "Memo ready"
         self.fails = self.fails_early = False
         # Awaited as the step that asks begins, once it has its answer, and before the reply is written.
@@ -72,7 +73,7 @@ class Steps:
             if number >= len(self.plan):
                 return {}
             got = interrupt({
-                "type": "input", "prompt": f"Question {number}?", "node": "ask",
+                "type": self.kind, "prompt": f"Question {number}?", "node": "ask",
                 "notification_channel": self.plan[number],
             })
             if self.acts:
@@ -258,7 +259,7 @@ async def test_a_typed_answer_that_leads_to_an_approval_keeps_the_origin(start, 
     assert await said() == ["Question 0?", "Memo ready"] and origins() == []
 
 
-@pytest.mark.parametrize("decision,line", [("approved", FAILED), ("rejected", REJECTED)])
+@pytest.mark.parametrize("decision,line", [("approved", PARTLY), ("rejected", REJECTED)])
 @pytest.mark.parametrize("how", ["returned", "raised"])
 async def test_a_failure_is_reported(start, steps, answer, said, origins, monkeypatch, decision, line, how):  # noqa: F811
     await start(REVIEWER)
@@ -369,6 +370,37 @@ async def test_a_shutdown_after_which_the_reviewer_is_asked_again(
     assert len(rows("pending")) == 1 and await said() == [] and len(origins()) == 1
     await answer()
     assert await said() == ["Memo ready"] and origins() == []
+
+
+async def test_a_cut_off_action_is_told_to_telegram(steps, telegram_channel, answer, origins, monkeypatch):  # noqa: F811
+    told = []
+
+    async def send(channel, channel_type, sender_key, text, payload):
+        told.append((channel_type, sender_key, text))
+        return True
+
+    monkeypatch.setattr(channel_replier, "send_channel_message", send)
+    await channel_liaison_flow._execute_selected(
+        telegram_channel, "chan-tg-1", "telegram", "1001", "wf-1", {"chat_id": "1001", "message_id": "7"}, None,
+    )
+    steps.fails = True
+    await answer()
+    await asyncio.gather(*run_origin._sending)
+    assert told == [("telegram", "1001", PARTLY)] and origins() == []
+
+
+async def test_a_cut_off_action_that_the_sender_approved_is_told_once(start, steps, said, origins):
+    steps.kind = "guard"
+    await start(ASKER)
+    acted = []
+
+    async def act():
+        acted.append(1)
+
+    steps.acts, steps.fails = act, True
+    out = await routing_agent.route_incoming_message("chan-sl-1", "slack", "yes", {}, PAYLOAD)
+    assert out["status"] == "resume_error" and acted == [1]
+    assert (await said())[1:] == [PARTLY] and origins() == []
 
 
 @pytest.mark.parametrize("decision,line", [("approved", FAILED), ("rejected", REJECTED)])

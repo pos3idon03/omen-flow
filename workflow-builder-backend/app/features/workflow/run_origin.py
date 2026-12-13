@@ -271,7 +271,8 @@ async def deliver_resumed_result(*, thread_id: str, human_input: str, result: di
     try:
         origin, status = await run_origin_dal.get_origin(thread_id), result.get("status")
         if origin is None:
-            if status in ("completed", "interrupted", "restarted") or _is_failure(result):
+            told = result.get("cut_off")  # by ``tell_cut_off``
+            if not told and (status in ("completed", "interrupted", "restarted") or _is_failure(result)):
                 logger.warning(
                     "Outcome not told, its conversation is not known any more: thread=%s status=%s", thread_id, status,
                 )
@@ -296,6 +297,13 @@ async def tell_stopped(thread_id: str, note: str = "") -> None:
         return
     if origin := await run_origin_dal.take_origin(thread_id):
         _send_later(origin, f"{STOPPED_MESSAGE} {note}".strip())
+
+
+async def tell_cut_off(thread_id: str, note: str) -> None:
+    """``tell_stopped`` for a run that failed after an approved action, which ``note`` is about."""
+    origin = await run_origin_dal.get_origin(thread_id) if thread_id.startswith(THREAD_PREFIX) else None
+    if origin and await _state_of_its_run(origin) is not None and (origin := await run_origin_dal.take_origin(thread_id)):
+        _send_later(origin, note)
 
 
 def _send_later(origin: dict[str, Any], text: str) -> None:

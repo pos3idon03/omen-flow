@@ -329,6 +329,24 @@ async def _record_failed_start(run_id: str, workflow_id: str, thread_id: str) ->
         logger.error("Scheduled run's failure not fully recorded: run=%s error=%s", run_id, type(exc).__name__)
 
 
+async def _with_last_note(text: str, thread_id: str | None) -> str:
+    """``text``, for a run that did not end by itself, with what must be known about its approved action."""
+    from app.features.workflow import pause_gate
+
+    try:
+        note = await pause_gate.last_note(thread_id) if thread_id else ""
+    except Exception as exc:
+        logger.error("Last note not read: thread=%s error=%s", thread_id, type(exc).__name__)
+        note = ""
+    return f"{text} {note}".strip()
+
+
+async def _text_of(exc: Exception, thread_id: str | None) -> str:
+    """What the user reads about a run that failed. Only our own time limit cuts one off at work."""
+    text = text_for_people(exc)
+    return await _with_last_note(text, thread_id) if isinstance(exc, RunTooLongError) else text
+
+
 async def _record_cut_off(
     ctx: dict, run_id: str, workflow_id: str, thread_id: str, target_type: str = "workflow",
 ) -> str:
@@ -359,7 +377,8 @@ async def _record_cut_off(
             end = None  # recorded, or the thread is another run's now
     if not await terminal_status(run_id):
         await workflow_executor.record_interrupted_resume(
-            run_id, workflow_id, thread_id, RESTARTED_MESSAGE, target_type, event_type=end, stopped=stopped,
+            run_id, workflow_id, thread_id, await _with_last_note(RESTARTED_MESSAGE, thread_id), target_type,
+            event_type=end, stopped=stopped,
         )
     return "terminated" if stopped else "restarted"
 
@@ -416,8 +435,9 @@ async def run_user_workflow(
         logger.error("User workflow failed: run=%s workflow=%s error=%s", run_id, workflow_id, type(exc).__name__)
         from app.features.workflow.run_event_stream import publish_event
 
-        await publish_event(run_id, {"type": "error", "message": text_for_people(exc), **code_of(exc)})
-        return {"status": "error", "detail": text_for_people(exc)}
+        said = await _text_of(exc, thread_id)
+        await publish_event(run_id, {"type": "error", "message": said, **code_of(exc)})
+        return {"status": "error", "detail": said}
 
 
 async def run_evaluation(
@@ -618,9 +638,10 @@ async def _run_user_resume(
         )
         from app.features.workflow.run_event_stream import publish_event
 
-        await publish_event(run_id, {"type": "error", "message": text_for_people(exc), **code_of(exc)})
+        said = await _text_of(exc, thread_id)
+        await publish_event(run_id, {"type": "error", "message": said, **code_of(exc)})
         refused = {"refused": True} if isinstance(exc, ConversationRefusedError) else {}  # nothing has changed
-        return {"status": "error", "detail": text_for_people(exc), **refused}
+        return {"status": "error", "detail": said, **refused}
 
 
 async def run_rag_extraction(ctx: dict, store_id: str) -> dict[str, Any]:

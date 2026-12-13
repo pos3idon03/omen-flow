@@ -289,6 +289,25 @@ async def _ensure_not_stopped(approval: dict[str, Any]) -> None:
     raise ApprovalOutOfDateError()
 
 
+async def _ensure_nothing_cut_off(approval: dict[str, Any]) -> None:
+    """Refuse an answer when another approved action of that moment may have run and its step failed.
+
+    The run is ended now, if that failed until now. When nobody can tell in time the worker decides, as for the pause.
+    """
+    from app.features.workflow import stop
+
+    try:
+        async with asyncio.timeout(PAUSE_CHECK_SECONDS):
+            if not await pause_gate.cut_off_actions(approval["thread_id"]):
+                return
+            note = await stop.finish_cut_off(approval["thread_id"])
+    except Exception as exc:
+        logger.warning("Failed steps not checked: approval=%s error=%s", approval["id"], type(exc).__name__)
+        return
+    if note:
+        raise ApprovalOutOfDateError(stop.why_refused(note))
+
+
 async def _ensure_plan_waits(approval: dict[str, Any]) -> None:
     """Refuse an answer that the plan behind the approval no longer waits for.
 
@@ -424,6 +443,7 @@ async def resolve_approval(
     await _ensure_plan_waits(row)  # first, as it can say best why the answer comes too late
     pause = await _current_pause(row)
     await _ensure_not_stopped(row)
+    await _ensure_nothing_cut_off(row)
     if decision == "approved":
         _ensure_shown_whole(row, resolved_via)
     await _close_others(row, pause)

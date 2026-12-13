@@ -225,6 +225,8 @@ async def after_answer(
         return
     else:
         message = ApprovalOutOfDateError().message if status == "out_of_date" else FAILED_TEXT
+        if note := ended.get("cut_off"):
+            message = f"{message} {note}"
     await deep_agent_orchestrator.record_interrupted_resume(
         step["run_id"], step["conversation_id"], step["user_id"], step["origin"], message,
     )

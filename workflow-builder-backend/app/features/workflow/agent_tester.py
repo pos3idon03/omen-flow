@@ -24,7 +24,7 @@ from app.features.tracing.tracing_projects import (
     project_scope,
 )
 from app.features.observability import activity_manager
-from app.features.workflow import pause_gate, run_origin, thread_lock
+from app.features.workflow import pause_gate, run_origin, stop, thread_lock
 from app.features.workflow.agent_text import NO_RESPONSE, reply_in, written
 from app.features.workflow.checkpoint_pool import get_async_postgres_saver
 from app.features.workflow.run_event_stream import (
@@ -44,6 +44,7 @@ from app.features.workflow.workflow_executor import (
     _refusals_as_events,
     _typed_turn,
     _until_stopped,
+    _with_note,
     new_graph_run_id,
 )
 from app.features.workflow.memory_retriever import retrieve_relevant_memories
@@ -565,7 +566,8 @@ async def _stream_graph_events(
     except Exception as exc:
         logger.error("Standalone agent execution failed: %s", type(exc).__name__)
         unknown = {"may_wait": True} if isinstance(exc, QuestionUnknownError) else {}
-        yield _sse_event({"type": "error", "message": text_for_people(exc), **unknown})
+        action_note, _ = await stop.end_failed_step(options["thread_id"])
+        yield _sse_event({"type": "error", "message": _with_note(text_for_people(exc), action_note), **unknown})
 
 
 # ---------------------------------------------------------------------------
@@ -957,6 +959,7 @@ async def _reject_without_agent(
     """End the question of a rejected action. That needs no agent, only its comment on it is missing."""
     from app.features.approvals import approval_resume
 
+    await pause_gate.ensure_nothing_cut_off(thread_id)
     pause = await pause_gate.find_waiting_pause(thread_id, {"interrupt_id": interrupt_id})
     if pause is None or pause.answered:
         raise ApprovalOutOfDateError()
@@ -1029,10 +1032,12 @@ async def _resume_agent_to_stream(
         raise exc if isinstance(exc, ApprovalOutOfDateError) else ApprovalOutOfDateError() from None
     except Exception as exc:
         logger.error("Agent resume failed: agent=%s thread=%s error=%s", agent_id, thread_id, type(exc).__name__)
+        action_note, _ = await stop.end_failed_step(thread_id)
+        said = _with_note(text_for_people(exc), action_note)
         await held.release()
-        await publish_event(run_id, {"type": "error", "message": text_for_people(exc)})
+        await publish_event(run_id, {"type": "error", "message": said})
         await set_run_ttl(run_id)
-        return {"status": "error", "thread_id": thread_id, "error": text_for_people(exc)}
+        return {"status": "error", "thread_id": thread_id, "error": said, "cut_off": action_note}
     if last["type"] == "done":
         return {"status": "completed", "thread_id": thread_id, "response": last["response"]}
     return {**last, "status": "interrupted"}

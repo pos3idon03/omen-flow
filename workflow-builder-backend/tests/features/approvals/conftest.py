@@ -8,7 +8,7 @@ from langgraph.types import Command, interrupt
 from app.features.approvals.approval_manager import resolve_approval
 from app.features.evaluation.task_judge import TaskValidationResult
 from app.features.queue import worker
-from app.features.workflow import agent_tester, checkpoint_pool, pause_gate, workflow_compiler, workflow_executor
+from app.features.workflow import agent_tester, checkpoint_pool, pause_gate, stop, workflow_compiler, workflow_executor
 from app.graph.nodes import evaluator_node, sequential_evaluator_node
 from app.graph.nodes.agent_node.reviewed_calls import answer_call
 from app.graph.nodes.agent_node.tool_execution import build_guard_data
@@ -189,6 +189,21 @@ def answer(rows, work):
         return (await work())[0], row
 
     return give
+
+
+@pytest.fixture
+def cut_off(monkeypatch):
+    """The worker is killed just after the step has failed: nothing is ended or told."""
+    async def killed(*args, **kwargs):
+        raise ConnectionError("killed")
+
+    real = stop.end_cut_off_action
+
+    def begin():
+        monkeypatch.setattr(stop, "end_cut_off_action", killed)
+        return lambda: monkeypatch.setattr(stop, "end_cut_off_action", real)
+
+    return begin
 
 
 @pytest.fixture
