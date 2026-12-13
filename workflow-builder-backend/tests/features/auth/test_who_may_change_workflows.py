@@ -13,7 +13,7 @@ from app.routes import (
     versions, workflows,
 )
 
-ID = str(uuid.uuid4())
+ID = "00000000-0000-0000-0000-0000000000a1"
 BUILD = [
     ("POST", "/workflows"), ("PUT", f"/workflows/{ID}"), ("DELETE", f"/workflows/{ID}"),
     ("PATCH", f"/workflows/{ID}/guardrails"),

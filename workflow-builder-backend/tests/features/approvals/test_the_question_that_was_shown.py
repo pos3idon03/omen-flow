@@ -159,7 +159,7 @@ async def test_what_is_too_long_is_shown_but_never_approved(run, client, monkeyp
 
 @pytest.mark.parametrize("user_id,role,told", [
     (USER, "Builder", True), (OTHER, "Admin", True), (OTHER, "SuperAdmin", True), (OTHER, "Builder", False),
-])
+], ids=["the starter", "an admin", "a superadmin", "another builder"])  # USER differs in each process
 @pytest.mark.parametrize("path", ROUTES)
 async def test_only_the_starter_and_an_administrator_are_told_the_action(
     run, client, monkeypatch, caplog, path, user_id, role, told,

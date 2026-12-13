@@ -67,7 +67,7 @@ async def test_a_copied_address_is_not_used_when_the_configuration_has_none(conf
     assert used(await resolve_llm_config(inline)) == ("openai/gpt", None, "sk-saved")
 
 
-@pytest.mark.parametrize("gone", [str(uuid.uuid4()), "of-another-installation"])
+@pytest.mark.parametrize("gone", ["00000000-0000-0000-0000-0000000000a2", "of-another-installation"])
 async def test_without_its_configuration_the_old_rule_holds(config, gone):
     await config()
     with pytest.raises(WorkflowBuilderError) as refused:
@@ -168,7 +168,7 @@ async def test_a_key_of_its_own_goes_where_the_agent_says(config):
 
 # -- saving ---------------------------------------------------------------------------
 
-ID = str(uuid.uuid4())
+ID = "00000000-0000-0000-0000-0000000000a3"
 
 
 @pytest.fixture
