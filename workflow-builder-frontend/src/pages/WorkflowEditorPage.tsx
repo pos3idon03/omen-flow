@@ -4,6 +4,7 @@ import { ReactFlowProvider } from '@xyflow/react';
 import { useWorkflowStore } from '../stores/workflowStore';
 import { useFlowStore } from '../stores/flowStore';
 import { useUIStore } from '../stores/uiStore';
+import { useCanBuild } from '../hooks/useRole';
 import TopBar from '../components/layout/TopBar';
 import FlowCanvas from '../components/editor/FlowCanvas';
 import NodePalette from '../components/editor/NodePalette';
@@ -29,6 +30,7 @@ export default function WorkflowEditorPage() {
   const fetchWorkflow = useWorkflowStore((s) => s.fetchWorkflow);
   const loading = useWorkflowStore((s) => s.loading);
   const addToast = useUIStore((s) => s.addToast);
+  const canBuild = useCanBuild();
 
   const setWorkflowId = useFlowStore((s) => s.setWorkflowId);
   const loadFromApi = useFlowStore((s) => s.loadFromApi);
@@ -218,7 +220,7 @@ export default function WorkflowEditorPage() {
       </TopBar>
 
       <div className="flex-1 flex overflow-hidden">
-        <NodePalette onAddNode={handleAddNode} />
+        {canBuild && <NodePalette onAddNode={handleAddNode} />}
         <div className="flex-1 flex flex-col min-w-0">
           <div className="flex-1 min-h-0">
             <FlowCanvas onNodeDoubleClick={handleNodeDoubleClick} />

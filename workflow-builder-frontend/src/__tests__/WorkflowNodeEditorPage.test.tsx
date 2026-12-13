@@ -13,6 +13,7 @@ import { useChannelStore } from '../stores/channelStore';
 import { useDepartmentStore } from '../stores/departmentStore';
 import { useTemplateStore } from '../stores/templateStore';
 import type { NodeResponse } from '../types/node';
+import { asRole } from './asRole';
 
 vi.mock('../api/nodes', () => ({
   updateNode: vi.fn().mockResolvedValue(undefined),
@@ -147,6 +148,7 @@ function renderPage(nodeId: string) {
 describe('WorkflowNodeEditorPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    asRole('Builder');
     seedStores();
   });
 

@@ -2,6 +2,7 @@ import { useEffect, useState, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useWorkflowStore } from '../stores/workflowStore';
 import { useUIStore } from '../stores/uiStore';
+import { useCanBuild } from '../hooks/useRole';
 import { updateNode } from '../api/nodes';
 import { getSupervisorDefaultPrompt } from '../utils/nodeDefaults';
 import TopBar from '../components/layout/TopBar';
@@ -17,6 +18,7 @@ export default function WorkflowNodeEditorPage() {
   const { workflowId, nodeId } = useParams<{ workflowId: string; nodeId: string }>();
   const navigate = useNavigate();
   const addToast = useUIStore((s) => s.addToast);
+  const canBuild = useCanBuild();
 
   const currentWorkflow = useWorkflowStore((s) => s.currentWorkflow);
   const fetchWorkflow = useWorkflowStore((s) => s.fetchWorkflow);
@@ -139,7 +141,7 @@ export default function WorkflowNodeEditorPage() {
           className="flex-1 flex flex-col overflow-hidden"
           style={{ userSelect: dragging ? 'none' : 'auto' }}
         >
-          {isAgent ? (
+          {isAgent && canBuild ? (
             <>
               <div
                 className="overflow-y-auto p-6"

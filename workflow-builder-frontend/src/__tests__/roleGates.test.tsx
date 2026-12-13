@@ -2,11 +2,13 @@ import type { ReactElement } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import AgentsPage from '../pages/AgentsPage';
 import DashboardPage from '../pages/DashboardPage';
 import PromptsPage from '../pages/PromptsPage';
 import ToolsPage from '../pages/ToolsPage';
+import WorkflowEditorPage from '../pages/WorkflowEditorPage';
+import WorkflowNodeEditorPage from '../pages/WorkflowNodeEditorPage';
 import NodeConfigPanel from '../components/editor/NodeConfigPanel';
 import RolesManagement from '../components/roles/RolesManagement';
 import VersionHistoryPanel from '../components/versioning/VersionHistoryPanel';
@@ -94,6 +96,46 @@ describe.each(PAGES)('the %s page', (_name, page, changing, reading) => {
     show(page());
     for (const name of changing) expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
     for (const name of reading) expect(screen.getByRole('button', { name })).toBeInTheDocument();
+  });
+});
+
+describe('a workflow', () => {
+  beforeEach(() => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+    useFlowStore.setState({ selectedNodeId: null, nodes: [], edges: [] });
+    useWorkflowStore.setState({
+      currentWorkflow: {
+        id: 'w', name: 'Flow', description: '', created_at: '', updated_at: null, edges: [],
+        state_config: null, memory_config: null,
+        nodes: [{
+          id: 'n', workflow_id: 'w', node_type: 'agent', name: 'Writer', description: '', config: {}, department_id: null,
+        }],
+      } as never,
+      fetchWorkflow: nothing,
+    });
+  });
+
+  const at = (path: string) => render(
+    <MemoryRouter initialEntries={[path]}>
+      <Routes>
+        <Route path="/workflows/:id" element={<WorkflowEditorPage />} />
+        <Route path="/workflows/:workflowId/nodes/:nodeId" element={<WorkflowNodeEditorPage />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+
+  it.each([['Builder', true], ['Viewer', false]])('offers the role %s to add nodes: %s', (role, can) => {
+    asRole(role);
+    at('/workflows/w');
+    expect(!!screen.queryByRole('button', { name: /^Supervisor/ })).toBe(can);
+    expect(screen.getByRole('button', { name: 'Execute' })).toBeInTheDocument();
+  });
+
+  it.each([['Builder', true], ['Viewer', false]])('offers the role %s to test a node: %s', (role, can) => {
+    asRole(role);
+    at('/workflows/w/nodes/n');
+    expect(!!screen.queryByText(/Send a test query/)).toBe(can);
+    expect(screen.getByDisplayValue('Writer')).toBeInTheDocument();
   });
 });
 
