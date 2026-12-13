@@ -1,6 +1,7 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { Send, Paperclip, X, Loader2, AlertCircle, Brain, ChevronDown, ChevronRight } from 'lucide-react';
 import Button from '../shared/Button';
+import { useKeptText } from '../../hooks/useKeptText';
 import ChatMarkdown from '../shared/ChatMarkdown';
 import MessageExportMenu from '../shared/MessageExportMenu';
 import { uploadAttachment } from '../../api/execution';
@@ -78,6 +79,7 @@ export default function NodeTestPanel({
   workflowId,
 }: NodeTestPanelProps) {
   const [message, setMessage] = useState('');
+  useKeptText(message, setMessage);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [uploading, setUploading] = useState(false);
   const [running, setRunning] = useState(false);

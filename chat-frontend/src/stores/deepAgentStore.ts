@@ -19,6 +19,7 @@ import {
 import { isStillQueued } from '../api/waitForReviewer';
 import { isConversationGone, isLost, isNotTaken, isRefused, LOST_REQUEST } from '../utils/failedRequest';
 import { approvalOf, isNote, isSamePlan, newestPlan, NOTE, plansOfRuns, SAVES_APPROVAL } from '../utils/storedPlan';
+import { keepRefused } from '../utils/signInEnd';
 import { useApprovalStore } from './approvalStore';
 import { sameSession } from './session';
 
@@ -183,7 +184,8 @@ export const useDeepAgentStore = create<DeepAgentState>((set, get) => ({
         if (!isHere()) return null;
         conversationId = conv.id;
         set({ conversationId });
-      } catch {
+      } catch (err) {
+        _keepText(err, trimmed);
         if (isHere()) set({ error: 'Failed to create conversation', planStatus: 'error' });
         return null;
       }
@@ -525,6 +527,13 @@ function _listen(open: (isHere: () => boolean) => AbortController): void {
   setState({ controller: open(sameView()) });
 }
 
+/** A text that was sent last, and refused because the sign-in has ended, waits for the next sign-in. */
+function _keepText(err: unknown, text?: string): void {
+  if ((err as { status?: number }).status !== 401) return;
+  const [last] = useDeepAgentStore.getState().messages.slice(-1);
+  keepRefused(text ?? (last?.role === 'user' ? last.content : ''));
+}
+
 /** Asks for a plan, with all that was said before. */
 function _makePlan(intent: string, conversationId: string | null, agentIds?: string[], origin?: string): void {
   const { getState, setState } = useDeepAgentStore;
@@ -539,11 +548,14 @@ function _makePlan(intent: string, conversationId: string | null, agentIds?: str
     intent,
     history,
     _whileHere(isHere, (event: DeepAgentSSEEvent) => _handlePlanEvent(event, conversationId)),
-    _whileHere(isHere, (err: Error) => setState({
-      error: err.message, planStatus: 'error', running: false,
-      // The next request begins a new one.
-      ...(isConversationGone(err) ? { conversationId: null } : {}),
-    })),
+    _whileHere(isHere, (err: Error) => {
+      _keepText(err);
+      setState({
+        error: err.message, planStatus: 'error', running: false,
+        // The next request begins a new one.
+        ...(isConversationGone(err) ? { conversationId: null } : {}),
+      });
+    }),
     _whileHere(isHere, () => setState({ running: false })),
     conversationId ?? undefined,
     agentIds,
@@ -581,6 +593,7 @@ async function _run(conversationId: string, failure: string, request: () => Prom
     // Its approval is saved already: without an end nobody would know after a reload that it never began.
     if (isOver && isMine()) _save(conversationId, 'system', refusal, 'execution_done', { error: true }).catch(() => {});
     if (!isHere()) return;
+    _keepText(err);
     if (err instanceof NotWaiting) return useDeepAgentStore.getState().loadConversation(conversationId);
     if (err instanceof NotStarted) {
       useDeepAgentStore.setState({ error: err.message, planStatus: 'awaiting_approval', running: false });

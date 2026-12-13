@@ -3,6 +3,7 @@ import { Send, Paperclip, X, Loader2, AlertCircle, MessageSquarePlus, Bot, User,
 import Button from '../shared/Button';
 import ActionArguments, { VisibleText } from '../shared/ActionArguments';
 import ActionReview, { ActionReviewCard } from '../shared/ActionReview';
+import { useKeptText } from '../../hooks/useKeptText';
 import ChatMarkdown from '../shared/ChatMarkdown';
 import MessageAttachments from '../shared/MessageAttachments';
 import MessageExportMenu from '../shared/MessageExportMenu';
@@ -105,6 +106,7 @@ export default function AgentChatPanel({
   onThreadChange,
 }: AgentChatPanelProps) {
   const [message, setMessage] = useState('');
+  useKeptText(message, setMessage);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [uploading, setUploading] = useState(false);
   const [running, setRunning] = useState(false);

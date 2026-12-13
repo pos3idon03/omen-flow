@@ -8,6 +8,7 @@ import StepWaits from './StepWaits';
 import Button from '../shared/Button';
 import { terminateDeepAgentRun } from '../../api/deepAgent';
 import { useStop } from '../../hooks/useStop';
+import { useKeptText } from '../../hooks/useKeptText';
 
 function safeString(value: unknown): string {
   if (value == null) return '';
@@ -74,6 +75,7 @@ export default function DeepAgentChat() {
   }, [running, forgetStop]);
 
   const [inputText, setInputText] = useState('');
+  useKeptText(inputText, setInputText);
   const bottomRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 

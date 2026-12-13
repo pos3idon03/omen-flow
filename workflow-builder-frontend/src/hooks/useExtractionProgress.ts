@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { getExtractionProgressUrl } from '../api/rag';
-import { getAuthHeaders, refusal } from '../api/client';
+import { fetchSignedIn, refusal } from '../api/client';
 import { readEvents } from '../api/sse';
 import type {
   ExtractionProgressEvent,
@@ -153,11 +153,8 @@ export function useExtractionProgress(
 
     (async () => {
       try {
-        const response = await fetch(url, {
-          headers: {
-            ...getAuthHeaders(),
-            Accept: 'text/event-stream',
-          },
+        const response = await fetchSignedIn(url, {
+          headers: { Accept: 'text/event-stream' },
           signal: controller.signal,
         });
 

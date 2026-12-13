@@ -1,6 +1,6 @@
 import axios from 'axios';
 import { AUTH_TOKEN_KEY } from '../constants/auth';
-import { useAuthStore } from '../stores/authStore';
+import { renewSignIn, sendAgain } from '../stores/signIn';
 import { formatApiErrorMessage } from '../utils/formatApiErrorMessage';
 
 const apiClient = axios.create({
@@ -16,17 +16,12 @@ apiClient.interceptors.request.use((config) => {
   return config;
 });
 
-function signInAgain(): void {
-  useAuthStore.getState().clearSession();
-  window.location.replace('/signin');
-}
-
 apiClient.interceptors.response.use(
   (response) => response,
-  (error) => {
+  async (error) => {
     if (error.response?.status === 401) {
-      signInAgain();
-      return Promise.reject(new Error('Session expired. Redirecting to sign in.'));
+      const answer = await sendAgain(apiClient, error);
+      if (answer) return answer;
     }
     const formatted = formatApiErrorMessage(error.response?.data);
     const message =
@@ -50,15 +45,19 @@ export function getAuthHeaders(): Record<string, string> {
   return headers;
 }
 
-/**
- * The server's sentence for a refused `fetch`, with its status, code and open question, or the fallback.
- * An expired sign-in leads to the sign-in page, as it does for each other request.
- */
+/** `fetch` as the person who is signed in. Asks once more when the token had run out and there is a new one. */
+export async function fetchSignedIn(url: string, init: RequestInit = {}): Promise<Response> {
+  const ask = () => fetch(url, { ...init, headers: { ...getAuthHeaders(), ...(init.headers as Record<string, string>) } });
+  const sent = localStorage.getItem(AUTH_TOKEN_KEY);
+  const response = await ask();
+  return response.status === 401 && (await renewSignIn(sent)) ? ask() : response;
+}
+
+/** The server's sentence for a refused `fetch`, with its status, code and open question, or the fallback. */
 export async function refusal(
   response: Response,
   fallback: string,
 ): Promise<Error & { status: number; code?: string; question?: object }> {
-  if (response.status === 401) signInAgain();
   const body = await response.json().catch(() => null);
   const message = formatApiErrorMessage(body) ?? `${fallback}: ${response.status}`;
   return Object.assign(new Error(message), { status: response.status, code: body?.code, question: body?.question });

@@ -1,7 +1,12 @@
 import axios from 'axios';
 import { AUTH_TOKEN_KEY } from '../constants/auth';
-import { useAuthStore } from '../stores/authStore';
+import { sendAgain } from '../stores/signIn';
 import { formatApiErrorMessage } from '../utils/formatApiErrorMessage';
+
+/** Here a 401 is about what was typed, or is the answer whether the sign-in has ended. */
+const ASKS_WHO = new Set([
+  '/auth/login', '/auth/signup', '/auth/2fa/verify', '/auth/forgot-password', '/auth/reset-password', '/auth/me',
+]);
 
 /** Same-origin calls to auth-gateway: /auth/* and /admin/* */
 const gatewayClient = axios.create({
@@ -19,11 +24,10 @@ gatewayClient.interceptors.request.use((config) => {
 
 gatewayClient.interceptors.response.use(
   (response) => response,
-  (error) => {
-    if (error.response?.status === 401 && !error.config?.url?.startsWith('/auth/')) {
-      useAuthStore.getState().clearSession();
-      window.location.replace('/signin');
-      return Promise.reject(error);
+  async (error) => {
+    if (error.response?.status === 401 && !ASKS_WHO.has(error.config?.url)) {
+      const answer = await sendAgain(gatewayClient, error);
+      if (answer) return answer;
     }
     const formatted = formatApiErrorMessage(error.response?.data);
     const message =

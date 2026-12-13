@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Bot, Loader2, Send, User, Wrench } from 'lucide-react';
 import Button from '../shared/Button';
+import { useKeptText } from '../../hooks/useKeptText';
 import ChatMarkdown from '../shared/ChatMarkdown';
 import MessageExportMenu from '../shared/MessageExportMenu';
 import ConversationExportMenu from '../shared/ConversationExportMenu';
@@ -47,6 +48,7 @@ export default function AgentPlannerChatPanel({
 }: AgentPlannerChatPanelProps) {
   const [messages, setMessages] = useState<ChatLine[]>([]);
   const [input, setInput] = useState(initialIntent);
+  useKeptText(input, setInput);
   const [running, setRunning] = useState(false);
   const [phase, setPhase] = useState<string>('');
   const [phaseLog, setPhaseLog] = useState<string[]>([]);
@@ -217,6 +219,8 @@ export default function AgentPlannerChatPanel({
       },
       (err) => {
         if (!isOver) fail(err.message);
+        // The sign-in has ended: the text waits in the box for the next one.
+        if ((err as { status?: number }).status === 401) setInput((now) => now || lastIntentRef.current);
         setRunning(false);
       },
       () => {

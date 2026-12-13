@@ -49,7 +49,7 @@ const TURNED_AWAY = new Set([
 
 /** Whether the server cannot do this now, or not for this person: what was sent can be sent again. */
 export function isTurnedAway(err: unknown): boolean {
-  return [403, 503].includes(statusOf(err)) || TURNED_AWAY.has(codeOf(err));
+  return [401, 403, 503].includes(statusOf(err)) || TURNED_AWAY.has(codeOf(err));
 }
 
 export const NO_LAST_EVENT =

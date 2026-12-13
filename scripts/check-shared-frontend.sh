@@ -22,6 +22,7 @@ __tests__/formatApiErrorMessage.test.ts
 __tests__/greyContrast.test.ts
 __tests__/pagePolicy.test.ts
 __tests__/sanitizeRedirect.test.ts
+__tests__/signInAgain.test.tsx
 __tests__/sse.test.ts
 __tests__/traces.ts
 __tests__/waitForReviewer.test.ts
@@ -42,10 +43,13 @@ components/shared/WaitingForReviewer.tsx
 hooks/useFocusAfterQuestion.ts
 hooks/useDialog.ts
 hooks/useFocusIfLost.ts
+hooks/useKeptText.ts
 hooks/usePicture.ts
 hooks/useStop.ts
 pages/ForgotPasswordPage.tsx
 pages/ResetPasswordPage.tsx
+pages/SignInPage.tsx
+stores/signIn.ts
 utils/actionReview.ts
 utils/approvalText.ts
 utils/closedQuestion.ts
@@ -55,6 +59,7 @@ utils/formatApiErrorMessage.ts
 utils/runQuestions.ts
 utils/runtimeConfig.ts
 utils/sanitizeRedirect.ts
+utils/signInEnd.ts
 utils/stopOutcome.ts
 utils/visibleText.ts
 FILES

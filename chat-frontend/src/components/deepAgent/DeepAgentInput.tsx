@@ -1,9 +1,11 @@
 import { useState, useRef, useCallback, type KeyboardEvent } from 'react';
 import { Send, Sparkles, Loader2 } from 'lucide-react';
 import { useDeepAgentStore } from '../../stores/deepAgentStore';
+import { useKeptText } from '../../hooks/useKeptText';
 
 export default function DeepAgentInput() {
   const [text, setText] = useState('');
+  useKeptText(text, setText);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const running = useDeepAgentStore((s) => s.running);
   const sendMessage = useDeepAgentStore((s) => s.sendMessage);

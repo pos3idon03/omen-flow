@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import gatewayClient from '../api/gatewayClient';
 import { renderHook, act } from '@testing-library/react';
 import { useExtractionProgress } from '../hooks/useExtractionProgress';
 import { AUTH_TOKEN_KEY } from '../constants/auth';
@@ -235,14 +236,15 @@ describe('useExtractionProgress', () => {
     expect(result.current.isConnected).toBe(false);
   });
 
-  it('leads to the sign-in page when the sign-in has expired', async () => {
-    const replace = vi.fn();
-    vi.stubGlobal('location', { replace });
-    fetchMockFn.mockResolvedValue(new Response('{}', { status: 401 }));
-    renderHook(() => useExtractionProgress('store-1', 'processing'));
+  it('goes on with a new token when the old one has run out', async () => {
+    localStorage.setItem(AUTH_TOKEN_KEY, 'old');
+    vi.spyOn(gatewayClient, 'get').mockResolvedValue({ data: { user: { id: 'u' }, access_token: 'new' } });
+    fetchMockFn.mockResolvedValueOnce(new Response('{}', { status: 401 })).mockResolvedValue(new Response(new ReadableStream()));
+    const { result } = renderHook(() => useExtractionProgress('store-1', 'processing'));
     await tick(50);
-    vi.unstubAllGlobals();
-    expect(replace).toHaveBeenCalledWith('/signin');
+    expect(fetchMockFn.mock.calls.map(([, init]) => init.headers.Authorization)).toEqual(['Bearer old', 'Bearer new']);
+    expect(result.current.isConnected).toBe(true);
+    localStorage.clear();
   });
 
   it('sets isConnected false on non-ok response', async () => {

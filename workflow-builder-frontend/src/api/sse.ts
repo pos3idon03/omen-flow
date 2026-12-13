@@ -1,4 +1,4 @@
-import { getAuthHeaders, refusal } from './client';
+import { fetchSignedIn, refusal } from './client';
 import { inOtherWords, isRefused } from '../utils/failedRequest';
 
 export const API_URL: string = import.meta.env.VITE_API_URL || 'http://localhost:8000';
@@ -52,9 +52,8 @@ export function streamPost<E>(
 ): AbortController {
   const controller = new AbortController();
 
-  fetch(`${API_URL}${path}`, {
+  fetchSignedIn(`${API_URL}${path}`, {
     method: 'POST',
-    headers: getAuthHeaders(),
     body: JSON.stringify(body),
     signal: controller.signal,
   })
@@ -79,10 +78,9 @@ export function getEvents<E>(
   lastEventId?: string,
 ): AbortController {
   const controller = new AbortController();
-  const headers = getAuthHeaders();
-  if (lastEventId) headers['Last-Event-ID'] = lastEventId;
+  const headers: Record<string, string> = lastEventId ? { 'Last-Event-ID': lastEventId } : {};
 
-  fetch(`${API_URL}${path}`, { method: 'GET', headers, signal: controller.signal })
+  fetchSignedIn(`${API_URL}${path}`, { method: 'GET', headers, signal: controller.signal })
     .then(async (response) => {
       if (!response.ok) throw await refusal(response, 'Event stream failed');
       await readEvents(response, onEvent);

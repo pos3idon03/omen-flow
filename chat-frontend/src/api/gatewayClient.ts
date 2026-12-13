@@ -1,6 +1,11 @@
 import axios from 'axios';
 import { AUTH_TOKEN_KEY } from '../constants/auth';
-import { useAuthStore } from '../stores/authStore';
+import { sendAgain } from '../stores/signIn';
+
+/** Here a 401 is about what was typed, or is the answer whether the sign-in has ended. */
+const ASKS_WHO = new Set([
+  '/auth/login', '/auth/signup', '/auth/2fa/verify', '/auth/forgot-password', '/auth/reset-password', '/auth/me',
+]);
 
 const gatewayClient = axios.create({
   baseURL: '',
@@ -17,11 +22,10 @@ gatewayClient.interceptors.request.use((config) => {
 
 gatewayClient.interceptors.response.use(
   (response) => response,
-  (error) => {
-    if (error.response?.status === 401 && !error.config?.url?.startsWith('/auth/')) {
-      useAuthStore.getState().clearSession();
-      window.location.replace('/signin');
-      return new Promise(() => {});
+  async (error) => {
+    if (error.response?.status === 401 && !ASKS_WHO.has(error.config?.url)) {
+      const answer = await sendAgain(gatewayClient, error);
+      if (answer) return answer;
     }
     const detail =
       error.response?.data?.detail ||

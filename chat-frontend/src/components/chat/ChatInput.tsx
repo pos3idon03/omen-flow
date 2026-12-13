@@ -9,6 +9,7 @@ import { isAboutTool } from '../../utils/actionReview';
 import type { ChatMessage } from '../../types/chat';
 import type { Attachment } from '../../types/execution';
 import { firstPress } from '../../utils/firstPress';
+import { useKeptText } from '../../hooks/useKeptText';
 
 type UploadStatus = 'uploading' | 'uploaded' | 'error';
 
@@ -27,6 +28,7 @@ interface ChatInputProps {
 
 export default function ChatInput({ disabled = false, question }: ChatInputProps) {
   const [text, setText] = useState('');
+  useKeptText(text, setText);
   const [pendingFiles, setPendingFiles] = useState<PendingFile[]>([]);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
