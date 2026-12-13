@@ -34,6 +34,7 @@ vi.mock('../api/evaluations', () => ({
 }));
 
 import { useChatStore } from '../stores/chatStore';
+import { dropRuns } from '../stores/runTurn';
 import { subscribeRunEvents, getRunStatus } from '../api/runs';
 import { listConversations } from '../api/history';
 import type { SSEEvent } from '../types/execution';
@@ -44,7 +45,6 @@ function resetStore() {
     activeConversationId: null,
     running: false,
     runStartedAt: null,
-    controller: null,
     streamingContent: '',
     activeNodeName: null,
     activeThinking: [],
@@ -62,6 +62,7 @@ function resetStore() {
 describe('done-event deduplication', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    dropRuns();
     localStorage.clear();
     resetStore();
   });
@@ -119,30 +120,31 @@ describe('done-event deduplication', () => {
     expect(assistantMsgs[0].content).toBe('Final answer');
   });
 
-  it('aborts existing controller before creating new subscription in hydrate', async () => {
+  it('does not follow a run a second time when another page hydrates', async () => {
     const runId = `run-abort-${Date.now()}`;
     localStorage.setItem(
       'chat-active-run',
       JSON.stringify({ conversationId: 'c1', runId, startedAt: Date.now() }),
     );
 
-    const existingCtrl = new AbortController();
     useChatStore.setState({
       conversations: [
         { id: 'c1', title: 'Chat', mode: 'manual' as const, messages: [], createdAt: '2026-01-01T00:00:00Z' },
       ],
       activeConversationId: 'c1',
-      controller: existingCtrl,
     });
 
     (listConversations as Mock).mockResolvedValue([
       { id: 'c1', title: 'Chat', mode: 'manual', created_at: '2026-01-01T00:00:00Z' },
     ]);
     (getRunStatus as Mock).mockResolvedValue({ status: 'running', last_event_id: null });
-    (subscribeRunEvents as Mock).mockReturnValue(new AbortController());
+    const stream = new AbortController();
+    (subscribeRunEvents as Mock).mockReturnValue(stream);
 
     await useChatStore.getState().hydrate();
+    await useChatStore.getState().hydrate();
 
-    expect(existingCtrl.signal.aborted).toBe(true);
+    expect(subscribeRunEvents).toHaveBeenCalledTimes(1);
+    expect(stream.signal.aborted).toBe(false);
   });
 });

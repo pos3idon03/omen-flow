@@ -47,19 +47,20 @@ vi.mock('../../api/evaluations', () => ({
 }));
 
 import { useChatStore } from '../chatStore';
+import { dropRuns } from '../runTurn';
 import { getRunStatus, subscribeRunEvents } from '../../api/runs';
 import { updateMessage, saveMessage } from '../../api/history';
 
 describe('hydrate message recovery', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    dropRuns();
     localStorage.clear();
     useChatStore.setState({
       conversations: [],
       activeConversationId: null,
       running: false,
       runStartedAt: null,
-      controller: null,
       activeRoutingSteps: [],
       activeDocumentProgress: null,
       expectedDuration: null,

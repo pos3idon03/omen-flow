@@ -41,7 +41,6 @@ describe('chatStore.resetChat', () => {
       activeNodeName: null,
       activeThinking: [],
       activeToolCalls: [],
-      controller: null,
       loadingHistory: false,
       hasMore: {},
       pendingRouteMatch: null,
@@ -56,6 +55,7 @@ describe('chatStore.resetChat', () => {
       activeThinking: ['thinking...'],
       activeToolCalls: ['search'],
       pendingRouteMatch: {
+        conversationId: 'conv-1',
         userMessage: 'hello',
         matchedWorkflow: { id: 'wf-1', name: 'Test', description: '' },
         alternatives: [],
@@ -74,18 +74,6 @@ describe('chatStore.resetChat', () => {
     expect(state.activeToolCalls).toEqual([]);
     expect(state.pendingRouteMatch).toBeNull();
     expect(state.running).toBe(false);
-    expect(state.controller).toBeNull();
-  });
-
-  it('aborts the active controller', () => {
-    const ctrl = new AbortController();
-    const abortSpy = vi.spyOn(ctrl, 'abort');
-    useChatStore.setState({ controller: ctrl, activeConversationId: 'conv-1' });
-
-    useChatStore.getState().resetChat();
-
-    expect(abortSpy).toHaveBeenCalled();
-    expect(useChatStore.getState().controller).toBeNull();
   });
 
   it('preserves the conversations list', () => {

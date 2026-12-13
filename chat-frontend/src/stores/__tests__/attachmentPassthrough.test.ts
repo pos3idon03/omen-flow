@@ -93,7 +93,6 @@ describe('auto-routing attachment passthrough', () => {
       uploading: false,
       streamingContent: '',
       activeNodeName: null,
-      controller: null,
       pendingRouteMatch: null,
     });
   });

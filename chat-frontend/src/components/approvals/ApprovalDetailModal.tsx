@@ -29,6 +29,12 @@ export default function ApprovalDetailModal({ approval, open, onClose, readOnly 
   );
 }
 
+/** What became of it. Somebody else can answer or close it while the dialog is open. */
+function outcomeOf(approval: Approval): string {
+  if (approval.status === 'pending') return '';
+  return approval.status === 'superseded' ? closedReason(approval) : `This was ${approval.status}.`;
+}
+
 function ApprovalDetail({ approval, onClose, readOnly }: { approval: Approval; onClose: () => void; readOnly: boolean }) {
   const resolveApproval = useApprovalStore((s) => s.resolveApproval);
   const fetchApprovals = useApprovalStore((s) => s.fetchApprovals);
@@ -37,6 +43,7 @@ function ApprovalDetail({ approval, onClose, readOnly }: { approval: Approval; o
   const [error, setError] = useState('');
 
   const { metadata } = approval;
+  const canAnswer = !readOnly && approval.status === 'pending';
   const isAgent = metadata?.target_type === 'agent';
   const agentName = isAgent ? approval.workflow_name : metadata?.agent_name || approval.node_name;
   const date = approval.created_at
@@ -69,14 +76,15 @@ function ApprovalDetail({ approval, onClose, readOnly }: { approval: Approval; o
         {date && <span className={FACT}><Clock size={12} className="shrink-0" aria-hidden />{date}</span>}
       </div>
 
-      {approval.status === 'superseded' && <p className="text-sm text-spotify-white">{closedReason(approval)}</p>}
+      {/* Always there, so that a change is read out while the dialog is open. */}
+      <p role="status" className="text-sm text-spotify-white empty:sr-only">{outcomeOf(approval)}</p>
 
       {metadata?.original_input && <OriginalInputSection input={metadata.original_input} />}
 
       <ActionReview
         metadata={metadata ?? null}
         fallback={<Description approval={approval} />}
-        onAnswer={readOnly ? undefined : answer}
+        onAnswer={canAnswer ? answer : undefined}
       />
 
       {readOnly && approval.status === 'pending' && (

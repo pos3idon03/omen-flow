@@ -169,7 +169,8 @@ export default function ThreadsPage() {
 
     if (deepAgentIds.has(conversationId)) {
       setActiveDeepAgentId(conversationId);
-      loadDeepConv(conversationId);
+      // This runs with every message of any conversation: a plan that is here already goes on.
+      if (useDeepAgentStore.getState().conversationId !== conversationId) loadDeepConv(conversationId);
       return;
     }
 

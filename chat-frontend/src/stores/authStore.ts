@@ -5,6 +5,8 @@ import * as authApi from '../api/auth';
 import { useChatStore } from './chatStore';
 import { useWorkflowStore } from './workflowStore';
 import { useApprovalStore } from './approvalStore';
+import { useDeepAgentStore } from './deepAgentStore';
+import { endSession } from './session';
 
 interface AuthState {
   accessToken: string | null;
@@ -28,7 +30,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   clearSession: () => {
     localStorage.removeItem(AUTH_TOKEN_KEY);
+    endSession();
     set({ accessToken: null, user: null });
+    useDeepAgentStore.getState().clear();
     useChatStore.getState().clearAll();
     useWorkflowStore.getState().reset();
     useApprovalStore.getState().reset();
@@ -44,8 +48,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         if (access_token) localStorage.setItem(AUTH_TOKEN_KEY, access_token);
         set({ user, accessToken: effectiveToken, hydrated: true });
       } catch {
-        localStorage.removeItem(AUTH_TOKEN_KEY);
-        set({ accessToken: null, user: null, hydrated: true });
+        // With the saved runs: the next person to sign in can be another one.
+        get().clearSession();
+        set({ hydrated: true });
       }
     } else {
       set({ hydrated: true });

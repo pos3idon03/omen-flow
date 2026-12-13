@@ -15,7 +15,7 @@ export default function ChatView() {
   const messages = useChatStore((s) => s.getActiveMessages());
   const running = useChatStore(isRunningHere);
   const loadingHistory = useChatStore((s) => s.loadingHistory);
-  const pendingRouteMatch = useChatStore((s) => s.pendingRouteMatch);
+  const proposal = useChatStore((s) => (s.pendingRouteMatch?.conversationId === s.activeConversationId ? s.pendingRouteMatch : null));
   const notice = useChatStore((s) => s.notice);
   const user = useAuthStore((s) => s.user);
   const boxRef = useRef<HTMLDivElement>(null);
@@ -24,7 +24,7 @@ export default function ChatView() {
 
   const hasJobPosition = !!selectedJobPositionId;
   const canSend = hasJobPosition || !!activeId;
-  const isEmpty = messages.length === 0 && !running && !pendingRouteMatch;
+  const isEmpty = messages.length === 0 && !running && !proposal;
   const isLoading = isEmpty && (loadingHistory || !!activeId);
   const isWelcome = isEmpty && !isLoading;
 
@@ -80,9 +80,9 @@ export default function ChatView() {
     <div className="flex-1 flex flex-col overflow-hidden bg-white">
       <MessageList>{question && !running && <InterruptPrompt key={question.id} message={question} />}</MessageList>
 
-      {pendingRouteMatch && !running && (
+      {proposal && !running && (
         <div className="shrink-0 border-t border-spotify-gray">
-          <WorkflowConfirmation pending={pendingRouteMatch} />
+          <WorkflowConfirmation pending={proposal} />
         </div>
       )}
 

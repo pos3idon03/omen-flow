@@ -56,7 +56,6 @@ describe('pending message persistence', () => {
       running: false,
       runningConversationIds: new Set(),
       runStartedAt: null,
-      controller: null,
       streamingContent: '',
       activeThinking: [],
       activeToolCalls: [],
@@ -83,7 +82,7 @@ describe('pending message persistence', () => {
   it('includes messageRecordId in persisted active run', async () => {
     await useChatStore.getState().sendMessage('Run analysis');
 
-    const persisted = JSON.parse(localStorage.getItem(ACTIVE_RUN_STORAGE_KEY)!);
+    const [persisted] = JSON.parse(localStorage.getItem(ACTIVE_RUN_STORAGE_KEY)!);
     expect(persisted.messageRecordId).toBe('msg-db-1');
     expect(persisted.message).toBe('Run analysis');
   });

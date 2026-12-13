@@ -63,7 +63,6 @@ function seedConversation() {
     selectedJobPositionId: 'jp-1',
     running: false,
     runStartedAt: null,
-    controller: null,
     streamingContent: '',
     activeThinking: [],
     activeToolCalls: [],
@@ -124,11 +123,9 @@ describe('startFreshChat', () => {
     expect(ids.has('c2')).toBe(true);
   });
 
-  it('preserves the SSE controller (does not abort background runs) but clears running UI state', () => {
+  it('clears running UI state', () => {
     seedConversation();
-    const ctrl = new AbortController();
     useChatStore.setState({
-      controller: ctrl,
       running: true,
       runStartedAt: Date.now(),
       runningConversationId: 'c1',
@@ -136,8 +133,6 @@ describe('startFreshChat', () => {
 
     useChatStore.getState().startFreshChat();
 
-    expect(useChatStore.getState().controller).toBe(ctrl);
-    expect(ctrl.signal.aborted).toBe(false);
     expect(useChatStore.getState().running).toBe(false);
     expect(useChatStore.getState().runStartedAt).toBeNull();
     expect(useChatStore.getState().runningConversationId).toBeNull();
@@ -242,7 +237,6 @@ describe('sendMessage skips routing when workflow is explicitly selected on a po
       selectedJobPositionId: 'jp-1',
       running: false,
       runStartedAt: null,
-      controller: null,
       streamingContent: '',
       activeThinking: [],
       activeToolCalls: [],
@@ -274,7 +268,6 @@ describe('sendMessage skips routing when workflow is explicitly selected on a po
       selectedJobPositionId: 'jp-1',
       running: false,
       runStartedAt: null,
-      controller: null,
       streamingContent: '',
       activeThinking: [],
       activeToolCalls: [],
@@ -306,7 +299,6 @@ describe('sendMessage skips routing when workflow is explicitly selected on a po
       selectedJobPositionId: 'jp-1',
       running: false,
       runStartedAt: null,
-      controller: null,
       streamingContent: '',
       activeThinking: [],
       activeToolCalls: [],
@@ -347,7 +339,6 @@ describe('sendMessage skips routing when workflow is explicitly selected on a po
       selectedJobPositionId: 'jp-1',
       running: false,
       runStartedAt: null,
-      controller: null,
       streamingContent: '',
       activeThinking: [],
       activeToolCalls: [],
@@ -389,7 +380,6 @@ describe('sendMessage skips routing when workflow is explicitly selected on a po
       selectedJobPositionId: 'jp-1',
       running: false,
       runStartedAt: null,
-      controller: null,
       streamingContent: '',
       activeThinking: [],
       activeToolCalls: [],

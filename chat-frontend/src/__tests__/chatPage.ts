@@ -1,5 +1,6 @@
 import type { Conversation } from '../types/chat';
 import { useChatStore } from '../stores/chatStore';
+import { dropRuns } from '../stores/runTurn';
 
 export const CONVERSATION: Conversation = {
   id: 'c1', title: 'Memo', mode: 'manual', workflowId: 'wf', threadId: 'thread-1', messages: [], createdAt: '2026-12-01T10:00:00Z',
@@ -11,10 +12,14 @@ export const AGENT_CONVERSATION: Conversation = {
 const before = useChatStore.getState();
 
 /** A page that was just opened and has loaded nothing. */
-export const emptyPage = () => useChatStore.setState({ ...before, runningConversationIds: new Set() }, true);
+export function emptyPage() {
+  dropRuns();
+  useChatStore.setState({ ...before, runningConversationIds: new Set() }, true);
+}
 
 /** A page that was just opened with this conversation. What the server has stored stays. */
 export async function openPage(conversation: Conversation, ...others: Conversation[]) {
+  dropRuns();
   useChatStore.setState({
     ...before, conversations: [conversation, ...others].map((c) => ({ ...c, messages: [] })),
     activeConversationId: conversation.id, runningConversationIds: new Set(), selectedJobPositionId: 'jp',

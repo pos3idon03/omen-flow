@@ -34,6 +34,8 @@ export interface Conversation {
   jobPositionId?: string;
   agentId?: string;
   conversationType?: 'workflow' | 'agent' | 'free_planning';
+  /** The conversation with the plan that was made for this one. */
+  planId?: string;
 }
 
 export interface WorkflowMatch {
@@ -49,6 +51,8 @@ export interface RouteMatchResponse {
 }
 
 export interface PendingRouteMatch {
+  /** Where it was asked for. It is shown, run and saved only there. */
+  conversationId: string;
   userMessage: string;
   documentContext?: string;
   files?: File[];

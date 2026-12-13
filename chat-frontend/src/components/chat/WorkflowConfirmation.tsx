@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { CheckCircle, X, Send, Workflow, MessageCircleQuestion } from 'lucide-react';
 import { useChatStore } from '../../stores/chatStore';
+import { isRunningHere } from '../../stores/runTurn';
 import type { PendingRouteMatch } from '../../types/chat';
 
 interface WorkflowConfirmationProps {
@@ -16,7 +17,7 @@ export default function WorkflowConfirmation({ pending }: WorkflowConfirmationPr
   const confirmWorkflow = useChatStore((s) => s.confirmWorkflow);
   const rejectWorkflow = useChatStore((s) => s.rejectWorkflow);
   const submitRoutingClarification = useChatStore((s) => s.submitRoutingClarification);
-  const running = useChatStore((s) => s.running);
+  const running = useChatStore(isRunningHere);
   const selectAlternative = useChatStore((s) => s.selectAlternative);
   const cancelRouteMatch = useChatStore((s) => s.cancelRouteMatch);
 

@@ -46,7 +46,6 @@ describe('chatStore active conversation (URL-driven)', () => {
       activeNodeName: null,
       activeThinking: [],
       activeToolCalls: [],
-      controller: null,
       loadingHistory: false,
       hasMore: {},
       pendingRouteMatch: null,

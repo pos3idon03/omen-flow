@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { listApprovals, resolveApproval as apiResolve } from '../api/approvals';
 import type { Approval } from '../types/approval';
+import { sameSession } from './session';
 
 interface ApprovalStore {
   toGive: Approval[];
@@ -28,9 +29,11 @@ export const useApprovalStore = create<ApprovalStore>((set, get) => ({
   error: null,
 
   fetchApprovals: async () => {
+    const isMine = sameSession();
     set({ loading: true });
     try {
       const data = await listApprovals();
+      if (!isMine()) return;
       set({
         error: null,
         toGive: data.to_give,
@@ -38,7 +41,7 @@ export const useApprovalStore = create<ApprovalStore>((set, get) => ({
         done: data.done,
       });
     } catch (err) {
-      set({ error: err instanceof Error ? err.message : 'Failed to load approvals' });
+      if (isMine()) set({ error: err instanceof Error ? err.message : 'Failed to load approvals' });
     } finally {
       set({ loading: false });
     }

@@ -10,6 +10,7 @@ import { waitForReviewer } from '../api/waitForReviewer';
 import { afterRefusal, isLastEvent, isQuestionOutdated, keptText, questionOf, type Question } from '../utils/runQuestions';
 import { clearActiveRun, updatePersistedRunProgress } from './activeRun';
 import { useApprovalStore } from './approvalStore';
+import { sameSession } from './session';
 
 type Get = () => ChatStore;
 type Set = (partial: Partial<ChatStore>) => void;
@@ -22,6 +23,9 @@ export interface Turn {
   recordId?: string;
   attachments?: Attachment[];
   runId?: string;
+  startedAt?: number;
+  /** What its events come through. Each run has its own. */
+  stream?: AbortController;
   /** Exactly one of them answers. */
   workflowId?: string;
   agentId?: string;
@@ -49,7 +53,6 @@ export const IDLE = {
   running: false,
   runStartedAt: null,
   runningConversationId: null,
-  controller: null,
   streamingContent: '',
   activeNodeName: null,
   activeThinking: [],
@@ -66,8 +69,11 @@ export function generateMsgId(): string {
   return `msg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-/** The runs that are at work, also those of conversations that are not on the screen. */
+/** The runs that are at work by conversation, also of those that are not on the screen. */
 const atWork = new Map<string, Turn>();
+
+/** Whether a run of this conversation is followed already. */
+export const isBusy = (convId: string) => atWork.has(convId);
 
 /** The runs that go on after a reviewer's answer, by conversation. */
 const watches = new Map<string, { runId: string; controller: AbortController }>();
@@ -82,6 +88,19 @@ export function stopWatching(convId?: string): void {
 
 /** The latest stop of each conversation. The answer to an older one says nothing about the run that is at work now. */
 const stops = new Map<string, { sent: boolean }>();
+
+/** Stops to read the run of this conversation, or every run. The runs themselves go on. */
+export function dropRuns(convId?: string): void {
+  stopWatching(convId);
+  for (const [id, turn] of [...atWork]) {
+    if (convId && id !== convId) continue;
+    atWork.delete(id);
+    turn.stream?.abort();
+  }
+  if (convId) stops.delete(convId);
+  else stops.clear();
+}
+
 const REQUESTED: StopOutcome[] = ['ended', 'not_yet', 'not_begun'];
 
 /** The message whose question waits for an answer in this conversation. */
@@ -161,7 +180,8 @@ export function conversationsOf(get: Get, set: Set) {
   /** Saves in the one record of the turn, in the order of the calls. */
   const save = (turn: Turn, { metadata, ...record }: Record<string, unknown>): Promise<void> => {
     const full = { ...record, metadata: { query_attachments: turn.attachments ?? [], ...(metadata as object) } };
-    const saving = turn.saving ? turn.saving.then(() => write(turn, full)) : write(turn, full);
+    const isMine = sameSession();
+    const saving = turn.saving ? turn.saving.then(() => (isMine() ? write(turn, full) : undefined)) : write(turn, full);
     turn.saving = saving;
     void saving.then(() => {
       if (turn.saving === saving) turn.saving = undefined;
@@ -335,15 +355,17 @@ export function conversationsOf(get: Get, set: Set) {
   return { find, patch, add, save, turnOf, ask, close, leave, watch, stop, sendStop, setStopping, forgetStop };
 }
 
-/** Shows the run of a turn as the one that is at work. */
+/** Shows the run of this conversation as the one that is at work. */
+export const shownRun = (convId: string, startedAt = atWork.get(convId)?.startedAt ?? null) => ({
+  ...IDLE, running: true, runStartedAt: startedAt, runningConversationId: convId,
+});
+
+/** A run begins in this conversation. It is shown, unless the run on the screen is another one. */
 export function beginRun(get: Get, set: Set, convId: string, startedAt = Date.now()): void {
+  const { activeConversationId, runningConversationId } = get();
+  const isBehind = convId !== activeConversationId && !!runningConversationId && runningConversationId === activeConversationId;
   set({
-    ...IDLE,
-    running: true,
-    runStartedAt: startedAt,
-    runningConversationId: convId,
-    completionData: null,
-    notice: null,
+    ...(isBehind ? {} : { ...shownRun(convId, startedAt), completionData: null, notice: null }),
     runningConversationIds: new Set(get().runningConversationIds).add(convId),
   });
 }
@@ -363,14 +385,14 @@ export function turnHandlers(get: Get, set: Set, turn: Turn) {
   const { find, patch, add, save, turnOf, ask, close, sendStop, setStopping, forgetStop } = conversationsOf(get, set);
   const { convId } = turn;
   let over = false;
-  let ended = false;
   const results: string[] = [];
+  turn.startedAt ??= Date.now();
   atWork.set(convId, turn);
+  /** Not after the person has signed out, the conversation was deleted or the turn has ended. */
+  const isWanted = () => atWork.get(convId) === turn;
 
   const end = (isLost = false) => {
-    if (ended) return;
-    ended = true;
-    if (atWork.get(convId) === turn) atWork.delete(convId);
+    atWork.delete(convId);
     // A stop that was not answered yet can still end the question.
     if (openQuestionIn(find(convId)?.messages ?? [])) setStopping(convId, false);
     else forgetStop(convId);
@@ -478,7 +500,7 @@ export function turnHandlers(get: Get, set: Set, turn: Turn) {
 
   const finish = (event: SSEEvent) => {
     const response = withResults(event.response || '', results);
-    const { runStartedAt, activeTrajectory, expectedDuration } = get();
+    const { activeTrajectory, expectedDuration } = get();
     const onScreen = get().runningConversationId === convId;
     const name = event.workflow_name || turn.name;
     const message = result('assistant', response, {
@@ -488,7 +510,7 @@ export function turnHandlers(get: Get, set: Set, turn: Turn) {
     if (onScreen) {
       set({
         completionData: {
-          actualDuration: runStartedAt ? Date.now() - runStartedAt : 0, stepsCount: activeTrajectory.length, expectedDuration,
+          actualDuration: Date.now() - turn.startedAt!, stepsCount: activeTrajectory.length, expectedDuration,
         },
       });
     }
@@ -502,14 +524,14 @@ export function turnHandlers(get: Get, set: Set, turn: Turn) {
       set({ evaluations: { ...get().evaluations, [message.id]: evaluation } });
     show({ threadId: '', traceId: event.trace_id || null, overallScore: null, dimensions: [], pathTaken, status: 'pending' });
     const threadId = find(convId)?.threadId;
-    if (threadId) pollEvaluation(threadId).then((result) => result && show(result)).catch(() => {});
+    if (threadId) pollEvaluation(threadId).then((result) => result && find(convId) && show(result)).catch(() => {});
   };
 
   const isRefusal = (reason: SSEEvent | Error) =>
     (!!turn.answers && !turn.answers.queued) || isQuestionOutdated(reason);
 
   const onEvent = (event: SSEEvent) => {
-    if (over) return;
+    if (over || !isWanted()) return;
     over = isLastEvent(event.type);
     handle(event);
     if (over) end();
@@ -552,7 +574,7 @@ export function turnHandlers(get: Get, set: Set, turn: Turn) {
 
   /** For a request that failed and for a stream that cannot be read any more. */
   const onError = (err: Error) => {
-    if (over) return;
+    if (over || !isWanted()) return;
     over = true;
     if (isRefusal(err)) refuse(err);
     else add(convId, 'system', `Error: ${err.message}`);
@@ -560,6 +582,7 @@ export function turnHandlers(get: Get, set: Set, turn: Turn) {
   };
 
   const onDone = () => {
+    if (!isWanted()) return;
     if (!over) {
       over = true;
       reportFailure(
@@ -571,5 +594,5 @@ export function turnHandlers(get: Get, set: Set, turn: Turn) {
     end();
   };
 
-  return { onEvent, onError, onDone };
+  return { onEvent, onError, onDone, isWanted };
 }

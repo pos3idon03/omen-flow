@@ -139,7 +139,7 @@ describe('ChatView', () => {
 
   it('renders WorkflowConfirmation at the bottom when pending', () => {
     mockActiveConversationId = 'c-1';
-    mockPendingRouteMatch = { workflowId: 'wf-1', workflowName: 'Test' };
+    mockPendingRouteMatch = { conversationId: 'c-1' };
     mockMessages = [{ id: 'm1', role: 'user', content: 'hello' }];
     render(
       <MemoryRouter>

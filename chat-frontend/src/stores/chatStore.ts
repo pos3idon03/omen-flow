@@ -18,10 +18,12 @@ import {
 import type { MessageRecord } from '../api/history';
 import { fileToDisplayAttachment } from '../utils/attachmentDisplay';
 import { buildNoMatchMessage } from '../utils/noMatchMessage';
-import { clearActiveRun, getPersistedActiveRun, persistActiveRun, type PersistedRun } from './activeRun';
+import { clearActiveRun, forgetActiveRuns, getPersistedRuns, persistActiveRun, type PersistedRun } from './activeRun';
 import {
-  beginRun, conversationsOf, generateMsgId, IDLE, openQuestionIn, restoredQuestion, stopWatching, turnHandlers, type Turn,
+  beginRun, conversationsOf, dropRuns, IDLE, isBusy, openQuestionIn, restoredQuestion, shownRun, stopWatching, turnHandlers,
+  type Turn,
 } from './runTurn';
+import { sameSession } from './session';
 import { LEFT_QUESTION } from '../utils/runQuestions';
 
 const PENDING_ROUTE_MATCH_STORAGE_KEY = 'chat-pending-route-match';
@@ -54,10 +56,23 @@ function getPersistedPendingRouteMatch(): PendingRouteMatch | null {
   try {
     const raw = localStorage.getItem(PENDING_ROUTE_MATCH_STORAGE_KEY);
     if (!raw) return null;
-    return JSON.parse(raw);
+    const match = JSON.parse(raw);
+    // An older one does not say which conversation it is of.
+    return match?.conversationId ? match : null;
   } catch {
     return null;
   }
+}
+
+const ANALYZING: [string, string] = ['analyzing', 'Analyzing your request…'];
+const EVALUATING: [string, string] = ['evaluating', 'Evaluating available workflows…'];
+const matched = (name: string): [string, string] => ['matched', `Selected: ${name}`];
+
+/** The steps of a search for a workflow. All but the last are done. */
+function routingSteps(steps: [step: string, detail: string][], isDone: boolean): RoutingStep[] {
+  return steps.map(([step, detail], i) => ({
+    step, detail, stepNumber: i + 1, totalSteps: 3, status: isDone || i < steps.length - 1 ? 'completed' : 'active',
+  }));
 }
 
 /** Names no question, so the server refuses the answer and says which question is open. */
@@ -78,7 +93,6 @@ export interface ChatStore {
   activeNodeName: string | null;
   activeThinking: string[];
   activeToolCalls: string[];
-  controller: AbortController | null;
   loadingHistory: boolean;
   hasMore: Record<string, boolean>;
   /** A sentence about a conversation that is not part of it, for example why an answer was refused. */
@@ -207,7 +221,7 @@ function asError(err: unknown): Error {
 }
 
 export const useChatStore = create<ChatStore>((set, get) => {
-  const { find, patch, add, save, leave, watch, stop, sendStop, forgetStop } = conversationsOf(get, set);
+  const { find, patch, add, save, close, leave, watch, stop, sendStop, forgetStop } = conversationsOf(get, set);
 
   /** Names a new conversation after its first message. */
   const nameConversation = (convId: string, message: string, workflowId: string | undefined, fallback: string) => {
@@ -217,19 +231,21 @@ export const useChatStore = create<ChatStore>((set, get) => {
       apiUpdateConversation(convId, { title }).catch(() => {});
     };
     if (find(convId)?.title !== 'New Chat') return;
-    generateChatTitle(message, get().selectedJobPositionId ?? undefined, workflowId)
+    generateChatTitle(message, find(convId)?.jobPositionId ?? get().selectedJobPositionId ?? undefined, workflowId)
       .then(rename)
       .catch(() => rename(fallback));
   };
 
-  const loadExpectedDuration = (workflowId: string) => {
+  const loadExpectedDuration = (convId: string, workflowId: string) => {
     fetchWorkflowAvgDuration(workflowId).then((result) => {
-      if (result.avg_duration_ms) set({ expectedDuration: result.avg_duration_ms * 1.15 });
+      if (result.avg_duration_ms && get().runningConversationId === convId) set({ expectedDuration: result.avg_duration_ms * 1.15 });
     }).catch(() => {});
   };
 
   /** Uploads the files of a new request, and saves it so that it is there after a reload. */
-  const prepare = async (turn: Turn, files: File[] | undefined, options: { workflowId?: string }) => {
+  const prepare = async (
+    turn: Turn, files: File[] | undefined, isWanted: () => boolean, options: { workflowId?: string } = {},
+  ) => {
     if (!turn.attachments?.length && files?.length) {
       set({ uploading: true });
       try {
@@ -238,6 +254,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
       } finally {
         set({ uploading: false });
       }
+      if (!isWanted()) return;
     }
     const { attachments, messageId, convId } = turn;
     if (messageId && attachments?.length) {
@@ -254,7 +271,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
     persistActiveRun({
       conversationId: convId,
       runId: run.run_id,
-      startedAt: get().runStartedAt ?? undefined,
+      startedAt: turn.startedAt,
       workflowId: turn.workflowId,
       message: turn.query,
       messageRecordId: turn.recordId,
@@ -262,7 +279,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
     });
     apiUpdateConversation(convId, { thread_id: run.thread_id })?.catch(() => {});
     void sendStop(convId);
-    set({ controller: subscribeRunEvents(run.run_id, handlers.onEvent, handlers.onError, handlers.onDone) });
+    turn.stream = subscribeRunEvents(run.run_id, handlers.onEvent, handlers.onError, handlers.onDone);
   };
 
   /** The request is over before a run has begun. */
@@ -289,14 +306,22 @@ export const useChatStore = create<ChatStore>((set, get) => {
   const answer = async ({ text, decision, feedback, attachments, asksOnly = false }: Answer) => {
     const conv = get().getActiveConversation();
     const question = conv && openQuestionIn(conv.messages);
-    if (!question || !conv.threadId || get().runningConversationIds.has(conv.id)) return;
+    if (!question || get().runningConversationIds.has(conv.id)) return;
 
     const { id: convId, threadId } = conv;
     const agentId = question.askedBy?.agentId ?? (conv.conversationType === 'agent' ? conv.agentId : undefined);
     const workflowId = agentId
       ? undefined
-      : question.askedBy?.workflowId || conv.workflowId || get().selectedWorkflowId || undefined;
-    if (!agentId && !workflowId) return;
+      : question.askedBy?.workflowId || conv.workflowId;
+    if (!threadId || (!agentId && !workflowId)) {
+      const reason = 'This question cannot be answered: it is not known any more who asked it.';
+      close(convId, question, reason);
+      set({
+        notice: { conversationId: convId, text: `${reason} You can send your text as a new request.`, failed: true },
+        ...(decision ? {} : { returned: { conversationId: convId, text, attachments: attachments ?? [] } }),
+      });
+      return;
+    }
 
     const turn: Turn = {
       convId,
@@ -314,21 +339,20 @@ export const useChatStore = create<ChatStore>((set, get) => {
     const interruptId = asksOnly ? NO_SUCH_QUESTION : question.question?.id;
     beginRun(get, set, convId);
     const handlers = turnHandlers(get, set, turn);
-    const { onEvent, onError, onDone } = handlers;
+    const { onEvent, onError, onDone, isWanted } = handlers;
 
     if (agentId) {
-      set({
-        controller: decision
-          ? resumeAgentChat(agentId, threadId, decision, feedback, onEvent, onError, onDone, interruptId)
-          : streamAgentChat(agentId, text, onEvent, onError, onDone, threadId, attachments, interruptId),
-      });
+      turn.stream = decision
+        ? resumeAgentChat(agentId, threadId, decision, feedback, onEvent, onError, onDone, interruptId)
+        : streamAgentChat(agentId, text, onEvent, onError, onDone, threadId, attachments, interruptId);
       return;
     }
     try {
       const run = await resumeRun(workflowId!, threadId, text, attachments, interruptId);
+      if (!isWanted()) return;
       turn.answers!.queued = true;
       await save(turn, { response: '', message_type: 'pending' });
-      follow(turn, run, handlers);
+      if (isWanted()) follow(turn, run, handlers);
     } catch (err) {
       onError(asError(err));
     }
@@ -343,7 +367,90 @@ export const useChatStore = create<ChatStore>((set, get) => {
       ?? [...(find(run.conversationId)?.messages ?? [])].reverse().find((m) => m.role === 'user')?.content,
     attachments: run.attachments,
     workflowId: run.workflowId,
+    startedAt: run.startedAt,
   });
+
+  /** Gets the latest messages of a conversation that has none here. What was added meanwhile stays. */
+  const loadHistory = async (convId: string) => {
+    if (find(convId)?.messages.length !== 0) return;
+    set({ loadingHistory: true });
+    try {
+      const result = await apiFetchMessages(convId, 5, 0);
+      const loaded = toMessages(result.messages);
+      patch(convId, (c) => ({ messages: [...loaded, ...c.messages.filter((m) => !loaded.some((known) => known.id === m.id))] }));
+      set({ hasMore: { ...get().hasMore, [convId]: result.has_more } });
+    } catch { /* the page shows what it has */ }
+    set({ loadingHistory: false });
+  };
+
+  /** Shows a run again that was at work before a reload, or what came of it. */
+  const pickUp = async (run: PersistedRun) => {
+    const { conversationId: convId, runId } = run;
+    const isMine = sameSession();
+    /** Another page can have picked it up in the meantime, or the person has signed out. */
+    const isTaken = () => !isMine() || isBusy(convId);
+    if (isTaken()) return;
+    try {
+      const status = await getRunStatus(runId);
+      if (isTaken()) return;
+      if (status.status === 'running' || status.status === 'queued') {
+        // Whoever has opened another conversation stays there.
+        if (get().activeConversationId) await loadHistory(convId);
+        else await get().switchConversation(convId);
+        if (isTaken()) return;
+        const turn = turnBefore(run);
+        beginRun(get, set, convId, run.startedAt);
+        patch(convId, () => ({ activeRunId: runId }));
+        if (get().runningConversationId === convId) {
+          set({ activeNodeName: run.activeNodeName ?? null, activeTrajectory: run.activeTrajectory ?? [] });
+        }
+        if (run.workflowId) loadExpectedDuration(convId, run.workflowId);
+        const { onEvent, onError, onDone } = turnHandlers(get, set, turn);
+        turn.stream = subscribeRunEvents(runId, onEvent, onError, onDone, status.last_event_id);
+        return;
+      }
+      if (run.messageRecordId && status.last_event) {
+        // It ended while nobody looked. The history is loaded later, so it only has to be in there.
+        const loaded = (find(convId)?.messages.length ?? 0) > 0;
+        const turn = turnBefore(run);
+        turnHandlers(get, set, turn).onEvent(status.last_event as unknown as SSEEvent);
+        if (!loaded) {
+          stopWatching(convId);
+          patch(convId, () => ({ messages: [] }));
+        }
+        await turn.saving;
+      }
+    } catch { /* it is forgotten */ }
+    if (isMine()) clearActiveRun(runId);
+  };
+
+  /** Steps of the search for a workflow. They are shown only with the run of this conversation. */
+  const showRouting = (convId: string, steps: [step: string, detail: string][], isDone = false) => {
+    if (get().runningConversationId !== convId) return;
+    set({ activeRoutingSteps: routingSteps(steps, isDone) });
+  };
+
+  const dropProposal = () => {
+    set({ pendingRouteMatch: null });
+    clearPendingRouteMatch();
+  };
+
+  /** Runs the request of the proposal with this workflow, in its own conversation. */
+  const runProposal = (workflowId: string, name?: string) => {
+    const pending = get().pendingRouteMatch;
+    if (!pending) return;
+    const { conversationId, userMessage, attachments, files, documentContext, userMessageId, messageRecordId } = pending;
+    dropProposal();
+    void get()._executeWorkflow(
+      workflowId, userMessage, name, attachments, files, documentContext, userMessageId, messageRecordId, conversationId,
+    );
+  };
+
+  /** What was said before in a conversation, for the search for a workflow. */
+  const historyOf = (messages: ChatMessage[]) => {
+    const said = messages.filter((m) => m.role === 'user' || m.role === 'assistant').map(({ role, content }) => ({ role, content }));
+    return said.length > 0 ? said : undefined;
+  };
 
   return {
   conversations: [],
@@ -360,7 +467,6 @@ export const useChatStore = create<ChatStore>((set, get) => {
   activeNodeName: null,
   activeThinking: [],
   activeToolCalls: [],
-  controller: null,
   loadingHistory: false,
   hasMore: {},
   notice: null,
@@ -378,13 +484,16 @@ export const useChatStore = create<ChatStore>((set, get) => {
   runningConversationId: null,
 
   hydrate: async () => {
+    const isMine = sameSession();
     try {
       const convs = await apiListConversations();
+      if (!isMine()) return;
       const existing = get().conversations;
       const existingById = new Map(existing.map((c) => [c.id, c]));
       const conversations: Conversation[] = convs.map((c) => {
         const prev = existingById.get(c.id);
         return {
+          ...prev,
           id: c.id,
           title: c.title,
           mode: c.mode as 'manual' | 'auto',
@@ -402,67 +511,38 @@ export const useChatStore = create<ChatStore>((set, get) => {
         if (!apiIds.has(prev.id)) conversations.unshift(prev);
       }
       set({ conversations });
-
-      const savedRouteMatch = getPersistedPendingRouteMatch();
-      if (savedRouteMatch) {
-        set({
-          pendingRouteMatch: savedRouteMatch,
-          activeRoutingSteps: savedRouteMatch.matchedWorkflow
-            ? [
-                { step: 'analyzing', detail: 'Analyzing your request…', stepNumber: 1, totalSteps: 3, status: 'completed' },
-                { step: 'evaluating', detail: 'Evaluating available workflows…', stepNumber: 2, totalSteps: 3, status: 'completed' },
-                { step: 'matched', detail: `Selected: ${savedRouteMatch.matchedWorkflow.name}`, stepNumber: 3, totalSteps: 3, status: 'completed' },
-              ]
-            : [],
-        });
-      }
-
-      const savedRun = getPersistedActiveRun();
-      if (savedRun) {
-        try {
-          const status = await getRunStatus(savedRun.runId);
-          if (status.status === 'running' || status.status === 'queued') {
-            const hydrateConvId = savedRun.conversationId;
-            if (get().activeConversationId !== hydrateConvId) {
-              await get().switchConversation(hydrateConvId);
-            }
-            const existingCtrl = get().controller;
-            beginRun(get, set, hydrateConvId, savedRun.startedAt);
-            patch(hydrateConvId, () => ({ activeRunId: savedRun.runId }));
-            set({
-              activeNodeName: savedRun.activeNodeName ?? null,
-              activeTrajectory: savedRun.activeTrajectory ?? [],
-            });
-            if (savedRun.workflowId) loadExpectedDuration(savedRun.workflowId);
-
-            existingCtrl?.abort();
-            const { onEvent, onError, onDone } = turnHandlers(get, set, turnBefore(savedRun));
-            set({ controller: subscribeRunEvents(savedRun.runId, onEvent, onError, onDone, status.last_event_id) });
-          } else {
-            if (savedRun.messageRecordId && status.last_event) {
-              // It ended while nobody looked. The history is loaded later, so it only has to be in there.
-              const loaded = (find(savedRun.conversationId)?.messages.length ?? 0) > 0;
-              const turn = turnBefore(savedRun);
-              turnHandlers(get, set, turn).onEvent(status.last_event as unknown as SSEEvent);
-              if (!loaded) {
-                stopWatching(savedRun.conversationId);
-                patch(savedRun.conversationId, () => ({ messages: [] }));
-              }
-              await turn.saving;
-            }
-            clearActiveRun(savedRun.runId);
-          }
-        } catch {
-          clearActiveRun(savedRun.runId);
-        }
-      }
     } catch {
-      /* backend unavailable — start with empty list */
+      return; // backend unavailable: start with what is here
     }
+
+    // The one on the page still has its files.
+    const proposal = get().pendingRouteMatch ? null : getPersistedPendingRouteMatch();
+    if (proposal) {
+      set({
+        pendingRouteMatch: proposal,
+        ...(get().running ? {} : {
+          activeRoutingSteps: proposal.matchedWorkflow
+            ? routingSteps([ANALYZING, EVALUATING, matched(proposal.matchedWorkflow.name)], true)
+            : [],
+        }),
+      });
+    }
+
+    // The latest one first: it is shown, when nothing else is.
+    for (const run of getPersistedRuns().reverse()) await pickUp(run);
   },
 
   createConversation: async () => {
-    const { mode, selectedWorkflowId, selectedJobPositionId, positionMode, selectedAgentId } = get();
+    const { mode, selectedWorkflowId, selectedJobPositionId, positionMode, selectedAgentId, activeConversationId } = get();
+    const isMine = sameSession();
+    /** Opens it, unless the person has opened another one in the meantime. */
+    const open = (local: Conversation) => {
+      if (!isMine()) return local.id;
+      const stays = get().activeConversationId !== activeConversationId;
+      set({ conversations: [local, ...get().conversations], ...(stays ? {} : { activeConversationId: local.id }) });
+      if (!stays) navigateToConversation(local.id);
+      return local.id;
+    };
     const convType = positionMode === 'agents' ? 'agent'
       : positionMode === 'free_planning' ? 'free_planning'
       : 'workflow';
@@ -475,7 +555,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
         conversation_type: convType as 'workflow' | 'agent' | 'free_planning',
         agent_id: selectedAgentId ?? undefined,
       });
-      const local: Conversation = {
+      return open({
         id: conv.id,
         title: conv.title,
         mode: conv.mode as 'manual' | 'auto',
@@ -486,17 +566,10 @@ export const useChatStore = create<ChatStore>((set, get) => {
         jobPositionId: conv.job_position_id ?? undefined,
         agentId: conv.agent_id ?? undefined,
         conversationType: (conv.conversation_type as 'workflow' | 'agent' | 'free_planning') ?? undefined,
-      };
-      set({
-        conversations: [local, ...get().conversations],
-        activeConversationId: conv.id,
       });
-      navigateToConversation(conv.id);
-      return conv.id;
     } catch {
-      const fallbackId = `local-${Date.now()}`;
-      const local: Conversation = {
-        id: fallbackId,
+      return open({
+        id: `local-${Date.now()}`,
         title: 'New Chat',
         mode,
         workflowId: selectedWorkflowId ?? undefined,
@@ -505,13 +578,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
         jobPositionId: selectedJobPositionId ?? undefined,
         agentId: selectedAgentId ?? undefined,
         conversationType: convType as 'workflow' | 'agent' | 'free_planning',
-      };
-      set({
-        conversations: [local, ...get().conversations],
-        activeConversationId: fallbackId,
       });
-      navigateToConversation(fallbackId);
-      return fallbackId;
     }
   },
 
@@ -521,33 +588,18 @@ export const useChatStore = create<ChatStore>((set, get) => {
       activeConversationId: id,
       streamingContent: '',
       // One run is shown at a time: from now on this one.
-      ...(runsHere ? { ...IDLE, controller: get().controller, running: true, runningConversationId: id } : {}),
+      ...(runsHere ? shownRun(id) : {}),
     });
-
-    const conv = get().conversations.find((c) => c.id === id);
-    if (conv && conv.messages.length === 0) {
-      set({ loadingHistory: true });
-      try {
-        const result = await apiFetchMessages(id, 5, 0);
-        const messages = toMessages(result.messages);
-        const conversations = get().conversations.map((c) =>
-          c.id === id ? { ...c, messages } : c,
-        );
-        set({
-          conversations,
-          hasMore: { ...get().hasMore, [id]: result.has_more },
-          loadingHistory: false,
-        });
-      } catch {
-        set({ loadingHistory: false });
-      }
-    }
+    await loadHistory(id);
     const question = openQuestionIn(find(id)?.messages ?? [])?.question;
     if (question?.forReviewer && question.runId) watch(id, question.runId);
   },
 
   deleteConversation: async (id) => {
-    stopWatching(id);
+    dropRuns(id);
+    forgetActiveRuns(id);
+    endRun(id);
+    if (get().pendingRouteMatch?.conversationId === id) dropProposal();
     const wasActive = get().activeConversationId === id;
     const conversations = get().conversations.filter((c) => c.id !== id);
     const activeId = wasActive ? null : get().activeConversationId;
@@ -621,7 +673,11 @@ export const useChatStore = create<ChatStore>((set, get) => {
 
     const state = get();
     const { mode, selectedLlmConfigId } = state;
+    const isMine = sameSession();
     const convId = state.activeConversationId ?? await get().createConversation();
+    /** Not after the person has signed out or deleted the conversation. */
+    const isHere = () => isMine() && !!find(convId);
+    if (!isHere()) return;
 
     const existingConv = get().conversations.find((c) => c.id === convId);
     const isFollowUp = existingConv && existingConv.messages.length > 0;
@@ -653,7 +709,6 @@ export const useChatStore = create<ChatStore>((set, get) => {
         : undefined;
 
     const userMsg = add(convId, 'user', displayContent, { attachments: displayAttachments });
-    const say = (role: 'system' | 'assistant', content: string) => add(convId, role, content);
 
     {
       const currentConv = get().conversations.find((c) => c.id === convId);
@@ -672,11 +727,19 @@ export const useChatStore = create<ChatStore>((set, get) => {
       });
       messageRecordId = record.id;
     } catch { /* non-blocking */ }
+    if (!isHere()) return;
 
     forgetStop(convId);
     beginRun(get, set, convId);
 
     const request = displayContent || text.trim();
+    /** Answers the request itself: no run comes of it. */
+    const reply = (role: 'system' | 'assistant', content: string, type: 'error' | 'no_match') => {
+      add(convId, role, content);
+      endRun(convId);
+      const turn: Turn = { convId, query: request, recordId: messageRecordId, attachments: preUploaded };
+      void save(turn, { response: content, message_type: type });
+    };
     const topic = text.trim() || documentContext || 'Chat';
     const uploads = !preUploaded && inputFiles.length > 0 ? inputFiles : undefined;
     nameConversation(convId, topic, selectedWorkflowId ?? undefined, topic.slice(0, 40));
@@ -688,24 +751,30 @@ export const useChatStore = create<ChatStore>((set, get) => {
 
     if (selectedJobPositionId && positionMode === 'free_planning') {
       endRun(convId);
-      const { getJobPosition } = await import('../api/jobPositions');
       try {
+        const { getJobPosition } = await import('../api/jobPositions');
         const pos = await getJobPosition(selectedJobPositionId);
+        if (!isHere()) return;
         const agentIds = pos.agents.map((a) => a.id);
         if (agentIds.length === 0) {
-          say('system', 'No agents are allocated to this job position. Please allocate agents in the workflow builder first.');
+          reply('system', 'No agents are allocated to this job position. Please allocate agents in the workflow builder first.', 'error');
           return;
         }
 
         const { useDeepAgentStore } = await import('./deepAgentStore');
-        await useDeepAgentStore.getState().sendMessage(request, agentIds, 'free_planning');
-
-        const deepConvId = useDeepAgentStore.getState().conversationId;
-        if (_navigate && deepConvId) {
-          _navigate(`/deep-agent/${deepConvId}`);
-        }
+        const plans = useDeepAgentStore.getState();
+        const known = find(convId)?.planId;
+        // The plan on the screen can be of another conversation.
+        if (known && known !== plans.conversationId) await plans.loadConversation(known);
+        else if (!known) plans.clear();
+        if (!isHere()) return;
+        const planId = await plans.sendMessage(request, agentIds, 'free_planning');
+        if (!isHere()) return;
+        if (!planId) throw new Error(useDeepAgentStore.getState().error ?? 'The plan could not be started');
+        patch(convId, () => ({ planId }));
+        if (get().activeConversationId === convId) _navigate?.(`/deep-agent/${planId}`);
       } catch (err) {
-        say('system', `Free planning failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
+        if (isHere()) reply('system', `Free planning failed: ${err instanceof Error ? err.message : 'Unknown error'}`, 'error');
       }
       return;
     }
@@ -716,85 +785,52 @@ export const useChatStore = create<ChatStore>((set, get) => {
     if (selectedWorkflowId && (selectedJobPositionId || isFollowUp)) return execute(selectedWorkflowId);
 
     if (mode === 'auto') {
-      set({ activeRoutingSteps: [
-        { step: 'analyzing', detail: 'Analyzing your request…', stepNumber: 1, totalSteps: 3, status: 'active' },
-      ] });
+      showRouting(convId, [ANALYZING, EVALUATING]);
       try {
-        const conv = get().getActiveConversation();
-        const prevMessages = (conv?.messages ?? [])
-          .filter((m) => m.role === 'user' || m.role === 'assistant')
-          .slice(0, -1)
-          .map((m) => ({ role: m.role, content: m.content }));
-
-        set({ activeRoutingSteps: [
-          { step: 'analyzing', detail: 'Analyzing your request…', stepNumber: 1, totalSteps: 3, status: 'completed' },
-          { step: 'evaluating', detail: 'Evaluating available workflows…', stepNumber: 2, totalSteps: 3, status: 'active' },
-        ] });
-
         const matchResult = await matchWorkflowRoute(
           request,
           selectedLlmConfigId ?? undefined,
           {
             documentContext,
-            conversationHistory: prevMessages.length > 0 ? prevMessages : undefined,
+            conversationHistory: historyOf((find(convId)?.messages ?? []).filter((m) => m.id !== userMsg.id)),
             jobPositionId: selectedJobPositionId ?? undefined,
           },
         );
+        if (!isHere()) return;
 
         if (!matchResult.matched_workflow) {
-          const noMatchContent = buildNoMatchMessage(matchResult.available_workflows ?? []);
-          say('assistant', noMatchContent);
-          endRun(convId);
-          apiSaveMessage(convId, {
-            query: request,
-            response: noMatchContent,
-            message_type: 'no_match',
-          }).catch(() => {});
+          reply('assistant', buildNoMatchMessage(matchResult.available_workflows ?? []), 'no_match');
           return;
         }
 
-        set({
-          activeRoutingSteps: [
-            { step: 'analyzing', detail: 'Analyzing your request…', stepNumber: 1, totalSteps: 3, status: 'completed' },
-            { step: 'evaluating', detail: 'Evaluating available workflows…', stepNumber: 2, totalSteps: 3, status: 'completed' },
-            { step: 'matched', detail: `Selected: ${matchResult.matched_workflow.name}`, stepNumber: 3, totalSteps: 3, status: 'completed' },
-          ],
-        });
+        showRouting(convId, [ANALYZING, EVALUATING, matched(matchResult.matched_workflow.name)], true);
 
         if (selectedJobPositionId) {
           return execute(matchResult.matched_workflow.id, matchResult.matched_workflow.name);
-        } else {
-          const routeMatch: PendingRouteMatch = {
-              userMessage: request,
-              documentContext,
-              files: uploads,
-              attachments: preUploaded,
-              matchedWorkflow: matchResult.matched_workflow,
-              alternatives: matchResult.alternatives,
-              rejected: false,
-              userMessageId: userMsg.id,
-              messageRecordId,
-          };
-          endRun(convId, true);
-          set({ pendingRouteMatch: routeMatch });
-          persistPendingRouteMatch(routeMatch);
         }
+        const routeMatch: PendingRouteMatch = {
+          conversationId: convId,
+          userMessage: request,
+          documentContext,
+          files: uploads,
+          attachments: preUploaded,
+          matchedWorkflow: matchResult.matched_workflow,
+          alternatives: matchResult.alternatives,
+          rejected: false,
+          userMessageId: userMsg.id,
+          messageRecordId,
+        };
+        endRun(convId, true);
+        set({ pendingRouteMatch: routeMatch });
+        persistPendingRouteMatch(routeMatch);
       } catch (err) {
-        const errContent = `Routing failed: ${err instanceof Error ? err.message : 'Unknown error'}`;
-        say('system', errContent);
-        endRun(convId);
-        apiSaveMessage(convId, {
-          query: request,
-          response: errContent,
-          message_type: 'error',
-        }).catch(() => {});
+        if (isHere()) reply('system', `Routing failed: ${err instanceof Error ? err.message : 'Unknown error'}`, 'error');
       }
       return;
     }
 
     if (!selectedWorkflowId) {
-      say('system', 'Please select a workflow first.');
-      endRun(convId);
+      reply('system', 'Please select a workflow first.', 'error');
       return;
     }
 
@@ -802,23 +838,8 @@ export const useChatStore = create<ChatStore>((set, get) => {
   },
 
   confirmWorkflow: async () => {
-    const pending = get().pendingRouteMatch;
-    if (!pending?.matchedWorkflow) return;
-
-    const { matchedWorkflow, userMessage, attachments, files, documentContext, userMessageId, messageRecordId } = pending;
-    set({ pendingRouteMatch: null });
-    clearPendingRouteMatch();
-
-    get()._executeWorkflow(
-      matchedWorkflow.id,
-      userMessage,
-      matchedWorkflow.name,
-      attachments,
-      files,
-      documentContext,
-      userMessageId,
-      messageRecordId,
-    );
+    const workflow = get().pendingRouteMatch?.matchedWorkflow;
+    if (workflow) runProposal(workflow.id, workflow.name);
   },
 
   rejectWorkflow: (reason) => {
@@ -834,17 +855,14 @@ export const useChatStore = create<ChatStore>((set, get) => {
     const trimmed = clarificationText.trim();
     if (!pending?.matchedWorkflow || !trimmed) return;
 
-    const { selectedLlmConfigId } = get();
-    const clarConvId = get().activeConversationId;
-    set({ running: true, runStartedAt: Date.now(), runningConversationId: clarConvId });
+    const convId = pending.conversationId;
+    /** Not after it was dismissed, or replaced by a newer one. */
+    const isPending = () => get().pendingRouteMatch === pending;
+    beginRun(get, set, convId);
     try {
-      const conv = get().getActiveConversation();
-      const prevMessages = (conv?.messages ?? [])
-        .filter((m) => m.role === 'user' || m.role === 'assistant')
-        .map((m) => ({ role: m.role, content: m.content }));
       const matchResult = await matchWorkflowRoute(
         pending.userMessage,
-        selectedLlmConfigId ?? undefined,
+        get().selectedLlmConfigId ?? undefined,
         {
           documentContext: pending.documentContext,
           attachmentSummaries: pending.documentContext,
@@ -853,73 +871,40 @@ export const useChatStore = create<ChatStore>((set, get) => {
             prior_suggested_workflow_name: pending.matchedWorkflow.name,
             clarification_notes: trimmed,
           },
-          conversationHistory: prevMessages.length > 0 ? prevMessages : undefined,
+          conversationHistory: historyOf(find(convId)?.messages ?? []),
         },
       );
-      const reRouted: PendingRouteMatch = {
+      if (isPending()) {
+        const reRouted: PendingRouteMatch = {
           ...pending,
           matchedWorkflow: matchResult.matched_workflow,
           alternatives: matchResult.alternatives,
           rejected: false,
           rejectionReason: undefined,
-      };
-      set({ running: false, runStartedAt: null, runningConversationId: null, pendingRouteMatch: reRouted });
-      persistPendingRouteMatch(reRouted);
-    } catch (err) {
-      const errMsg: ChatMessage = {
-        id: generateMsgId(),
-        role: 'system',
-        content: `Clarification routing failed: ${err instanceof Error ? err.message : 'Unknown error'}`,
-        timestamp: new Date().toISOString(),
-      };
-      const convId = get().activeConversationId;
-      if (convId) {
-        const conversations = get().conversations.map((c) =>
-          c.id === convId ? { ...c, messages: [...c.messages, errMsg] } : c,
-        );
-        set({ conversations });
+        };
+        set({ pendingRouteMatch: reRouted });
+        persistPendingRouteMatch(reRouted);
       }
-      set({ running: false, runStartedAt: null, runningConversationId: null });
+    } catch (err) {
+      if (isPending()) add(convId, 'system', `Clarification routing failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
     }
+    // A run that began there in the meantime goes on.
+    if (!isBusy(convId)) endRun(convId);
   },
 
-  selectAlternative: async (workflowId) => {
-    const pending = get().pendingRouteMatch;
-    if (!pending) return;
-
-    const alt = pending.alternatives.find((a) => a.id === workflowId);
-    const wfName = alt?.name;
-    const { userMessage, attachments, files, documentContext, userMessageId, messageRecordId } = pending;
-    set({ pendingRouteMatch: null });
-    clearPendingRouteMatch();
-
-    get()._executeWorkflow(
-      workflowId,
-      userMessage,
-      wfName,
-      attachments,
-      files,
-      documentContext,
-      userMessageId,
-      messageRecordId,
-    );
-  },
+  selectAlternative: async (workflowId) =>
+    runProposal(workflowId, get().pendingRouteMatch?.alternatives.find((a) => a.id === workflowId)?.name),
 
   cancelRouteMatch: () => {
     const pending = get().pendingRouteMatch;
-    const convId = get().activeConversationId;
-    if (pending && convId) {
-      const response = pending.matchedWorkflow
-        ? `Suggested workflow "${pending.matchedWorkflow.name}" was dismissed.`
-        : 'No existing Workflow meets your request.';
-      apiSaveMessage(convId, {
-        query: pending.userMessage,
-        response,
-        message_type: 'dismissed',
-      }).catch(() => {});
-    }
-    set({ pendingRouteMatch: null });
-    clearPendingRouteMatch();
+    if (!pending) return;
+    const { conversationId, userMessage, messageRecordId, attachments, matchedWorkflow } = pending;
+    const response = matchedWorkflow
+      ? `Suggested workflow "${matchedWorkflow.name}" was dismissed.`
+      : 'No existing Workflow meets your request.';
+    const turn: Turn = { convId: conversationId, query: userMessage, recordId: messageRecordId, attachments };
+    void save(turn, { response, message_type: 'dismissed' });
+    dropProposal();
   },
 
   startFreshChat: () => {
@@ -944,34 +929,13 @@ export const useChatStore = create<ChatStore>((set, get) => {
   },
 
   resetChat: () => {
-    const { controller } = get();
-    controller?.abort();
-    set({
-      activeConversationId: null,
-      streamingContent: '',
-      activeNodeName: null,
-      activeThinking: [],
-      activeToolCalls: [],
-      activeTrajectory: [],
-      activeRoutingSteps: [],
-      activeDocumentProgress: null,
-      expectedDuration: null,
-      completionData: null,
-      notice: null,
-      pendingRouteMatch: null,
-      running: false,
-      runStartedAt: null,
-      runningConversationId: null,
-      controller: null,
-    });
+    get().startFreshChat();
     navigateToConversation(null);
-    clearPendingRouteMatch();
   },
 
   clearAll: () => {
-    const { controller } = get();
-    controller?.abort();
-    stopWatching();
+    dropRuns();
+    forgetActiveRuns();
     set({
       conversations: [],
       activeConversationId: null,
@@ -994,7 +958,6 @@ export const useChatStore = create<ChatStore>((set, get) => {
       activeDocumentProgress: null,
       expectedDuration: null,
       completionData: null,
-      controller: null,
       loadingHistory: false,
       hasMore: {},
       notice: null,
@@ -1017,11 +980,13 @@ export const useChatStore = create<ChatStore>((set, get) => {
     const turn: Turn = { convId, query: message, recordId, attachments, messageId, workflowId, name: workflowName };
     nameConversation(convId, message, workflowId, workflowName || message.slice(0, 40));
     beginRun(get, set, convId);
-    loadExpectedDuration(workflowId);
+    loadExpectedDuration(convId, workflowId);
     const handlers = turnHandlers(get, set, turn);
     try {
-      await prepare(turn, files, { workflowId });
-      follow(turn, await startRun(workflowId, message, threadId, turn.attachments), handlers);
+      await prepare(turn, files, handlers.isWanted, { workflowId });
+      if (!handlers.isWanted()) return;
+      const run = await startRun(workflowId, message, threadId, turn.attachments);
+      if (handlers.isWanted()) follow(turn, run, handlers);
     } catch (err) {
       handlers.onError(asError(err));
     }
@@ -1035,10 +1000,11 @@ export const useChatStore = create<ChatStore>((set, get) => {
     const turn: Turn = { convId, query: message, recordId, attachments, messageId, agentId, name: agentName };
     nameConversation(convId, message, undefined, agentName || message.slice(0, 40));
     beginRun(get, set, convId);
-    const { onEvent, onError, onDone } = turnHandlers(get, set, turn);
+    const { onEvent, onError, onDone, isWanted } = turnHandlers(get, set, turn);
     try {
-      await prepare(turn, files, {});
-      set({ controller: streamAgentChat(agentId, message, onEvent, onError, onDone, threadId, turn.attachments) });
+      await prepare(turn, files, isWanted);
+      if (!isWanted()) return;
+      turn.stream = streamAgentChat(agentId, message, onEvent, onError, onDone, threadId, turn.attachments);
     } catch (err) {
       onError(asError(err));
     }
@@ -1067,7 +1033,9 @@ export const useChatStore = create<ChatStore>((set, get) => {
   subscribeToApprovalRun: (runId, threadId, workflowId) => {
     const convId = get().conversations.find((c) => c.threadId === threadId)?.id;
     if (!convId) return null;
-    void get().switchConversation(convId).then(() => watch(convId, runId, { query: '(approval resolved)', workflowId }));
+    void get().switchConversation(convId).then(() => {
+      if (find(convId)) watch(convId, runId, { query: '(approval resolved)', workflowId });
+    });
     return convId;
   },
 

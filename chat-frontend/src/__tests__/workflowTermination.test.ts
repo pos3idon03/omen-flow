@@ -44,7 +44,6 @@ function resetStore() {
     activeConversationId: null,
     running: false,
     runStartedAt: null,
-    controller: null,
     streamingContent: '',
     activeNodeName: null,
     activeThinking: [],
