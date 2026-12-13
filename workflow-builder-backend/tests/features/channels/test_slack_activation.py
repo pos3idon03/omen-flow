@@ -459,19 +459,6 @@ async def test_activation_logs_do_not_hold_secrets(client, fake_db, slack_api, c
 
 # -- review fixes: access control on /channels ------------------------------------
 
-@pytest.fixture
-def as_role(monkeypatch):
-    from app.features.auth.context import AuthContext
-
-    def use(role: str, user_id: str = "role-user"):
-        monkeypatch.setattr(
-            AuthContext, "dev_unrestricted",
-            classmethod(lambda cls: cls(unrestricted=False, user_id=user_id, platform_role=role)),
-        )
-
-    return use
-
-
 async def test_viewer_can_read_shared_channels_but_not_setup_urls(client, fake_db, identity, as_role):
     created = await activate_shared_slack(client)
     cid = created.json()["id"]

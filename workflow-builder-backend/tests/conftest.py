@@ -49,6 +49,20 @@ async def client():
 
 
 @pytest.fixture
+def as_role(monkeypatch: pytest.MonkeyPatch):
+    """Make every request come from a signed-in user with this platform role."""
+    from app.features.auth.context import AuthContext
+
+    def use(role: str, user_id: str = "role-user") -> None:
+        monkeypatch.setattr(
+            AuthContext, "dev_unrestricted",
+            classmethod(lambda cls: cls(unrestricted=False, user_id=user_id, platform_role=role)),
+        )
+
+    return use
+
+
+@pytest.fixture
 def telegram_channel(fake_db: FakeDB) -> dict:
     """An active shared Telegram channel (token ``123:abc``, stored encrypted) whose webhook secret is ``secret1``."""
     row = {

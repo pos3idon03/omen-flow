@@ -2,7 +2,7 @@
 
 import uuid
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 
 from app.dal import llm_dal, llm_vendor_dal
@@ -13,6 +13,7 @@ from app.dtos.llm_dto import (
     TestLLMConnectionResponse,
 )
 from app.dtos.llm_compare_dto import LLMCompareRequest
+from app.features.auth.dependencies import require_builder_dep
 from app.features.llm_compare.llm_compare_manager import stream_llm_compare
 from app.features.llm_vendor.vendor_manager import _normalize_vendor_name
 from app.features.workflow.llm_provider import (
@@ -171,7 +172,7 @@ async def test_llm_connection(config_id: str):
         raise HTTPException(status_code=e.status_code, detail=e.message)
 
 
-@router.post("/configs/compare/stream")
+@router.post("/configs/compare/stream", dependencies=[Depends(require_builder_dep)])
 async def compare_stream(request: LLMCompareRequest):
     """SSE endpoint that streams an LLM response for a single config."""
     try:
