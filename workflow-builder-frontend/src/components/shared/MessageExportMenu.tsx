@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { Download, FileText, Globe, FileType, Presentation, Loader2 } from 'lucide-react';
 import { exportMessage, type ExportFormat } from '../../api/export';
+import { useUIStore } from '../../stores/uiStore';
 
 interface MessageExportMenuProps {
   markdown: string;
@@ -14,6 +15,7 @@ const FORMAT_OPTIONS: { format: ExportFormat; label: string; icon: typeof FileTe
 ];
 
 export default function MessageExportMenu({ markdown }: MessageExportMenuProps) {
+  const addToast = useUIStore((s) => s.addToast);
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState<ExportFormat | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -35,8 +37,8 @@ export default function MessageExportMenu({ markdown }: MessageExportMenuProps) 
     try {
       const result = await exportMessage({ markdown, format });
       window.open(result.signed_url, '_blank', 'noopener,noreferrer');
-    } catch {
-      /* silently fail — axios interceptor handles toast */
+    } catch (err) {
+      addToast((err as Error).message, 'error');
     } finally {
       setLoading(null);
       setOpen(false);
