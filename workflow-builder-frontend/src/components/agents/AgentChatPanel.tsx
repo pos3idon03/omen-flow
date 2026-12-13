@@ -17,6 +17,7 @@ import {
   afterRefusal, ANSWERED_LONG_AGO, isLastEvent, isQuestionOutdated, keptText, LEFT_QUESTION, questionOf, type Question,
 } from '../../utils/runQuestions';
 import { isAboutTool } from '../../utils/actionReview';
+import { isLost, isNotTaken, LOST_REQUEST, NO_LAST_EVENT } from '../../utils/failedRequest';
 import type { ApprovalDecision } from '../../types/approval';
 import type { AgentChatEvent, AgentChatMessage } from '../../types/agent';
 import type { Attachment } from '../../types/execution';
@@ -272,18 +273,18 @@ export default function AgentChatPanel({
     [clearStreaming, clearQuestion, stopFollowing],
   );
 
-  /** For an 'error' event and for a request that was refused. `answered` is the question whose answer it refuses. */
+  /** For an 'error' event and for a request that failed. `open` is the question that is certainly still open. */
   const refuse = useCallback(
-    (reason: { message?: string }, answered: Question | null = null) => {
-      const next = afterRefusal(answered, reason);
+    (reason: { message?: string }, open: Question | null = null) => {
+      const next = afterRefusal(open, reason);
       if (next) show(next);
-      setError(reason.message || 'Agent execution failed');
+      setError(isLost(reason) ? LOST_REQUEST : reason.message || 'Agent execution failed');
     },
     [show],
   );
 
   const handleEvent = useCallback(
-    (event: AgentChatEvent, answered: Question | null = null) => {
+    (event: AgentChatEvent) => {
       // A question can still be ended by a stop that was not answered yet.
       if (event.type === 'interrupt') settle();
       else if (isLastEvent(event.type)) reset();
@@ -320,13 +321,44 @@ export default function AgentChatPanel({
         clearStreaming();
         setNotice(event.message || 'This was stopped.');
       } else if (event.type === 'error') {
-        refuse(event, answered);
+        refuse(event);
       }
     },
     [onThreadChange, clearStreaming, show, refuse, settle, reset],
   );
   const handleEventRef = useRef(handleEvent);
   handleEventRef.current = handleEvent;
+
+  /** Shows what comes of a request. `onFailure` gets an 'error' event, or the error of the request. */
+  const listen = useCallback((
+    open: (onEvent: (event: AgentChatEvent) => void, onError: (err: Error) => void, onDone: () => void) => AbortController,
+    onFailure: (reason: AgentChatEvent | Error) => void,
+  ) => {
+    let isOver = false;
+    let isFree = false;
+    const free = () => {
+      if (!isFree) setRunning(false);
+      isFree = true;
+    };
+    abortRef.current = open(
+      (event) => {
+        // The first event of a question says as much as its last one.
+        if (isLastEvent(event.type) || event.type === 'guard_pending') isOver = true;
+        if (event.type === 'error') {
+          onFailure(event);
+          free();
+        } else handleEvent(event);
+      },
+      (err) => {
+        if (!isOver) onFailure(err);
+        free();
+      },
+      () => {
+        if (!isOver) setError(NO_LAST_EVENT);
+        free();
+      },
+    );
+  }, [handleEvent]);
 
   const handleUpload = useCallback(
     async (files: FileList | null) => {
@@ -390,27 +422,14 @@ export default function AgentChatPanel({
     setMessage('');
     setAttachments([]);
 
-    const controller = streamAgentChat(
-      agentId,
-      userMsg,
-      threadId,
-      sentAttachments,
-      (event) => {
-        if (event.type === 'error') takeBack(event);
-        handleEvent(event);
-      },
-      (err) => {
-        takeBack(err);
-        refuse(err);
-        setRunning(false);
-      },
-      () => {
-        setRunning(false);
+    listen(
+      (...handlers) => streamAgentChat(agentId, userMsg, threadId, sentAttachments, ...handlers),
+      (reason) => {
+        takeBack(reason);
+        refuse(reason);
       },
     );
-
-    abortRef.current = controller;
-  }, [message, attachments, running, loadingHistory, agentId, threadId, handleEvent, refuse, clearStreaming, reset]);
+  }, [message, attachments, running, loadingHistory, agentId, threadId, listen, refuse, clearStreaming, reset]);
 
   const handleStop = () => {
     const runThread = runThreadRef.current;
@@ -428,8 +447,6 @@ export default function AgentChatPanel({
       if (!threadId || running) return;
 
       const feedback = decision === 'rejected' ? comment : undefined;
-      // The question, until its answer is accepted.
-      let answered = question;
       setQuestion(null);
       reset();
       runThreadRef.current = threadId;
@@ -438,26 +455,13 @@ export default function AgentChatPanel({
       setError('');
       setNotice('');
 
-      abortRef.current = resumeAgentChat(
-        agentId,
-        threadId,
-        decision,
-        feedback,
-        (event: AgentChatEvent) => {
-          if (event.type !== 'error' && event.type !== 'thread_id') answered = null;
-          handleEvent(event, answered);
-        },
-        (err) => {
-          refuse(err, answered);
-          setRunning(false);
-        },
-        () => {
-          setRunning(false);
-        },
-        question?.id,
+      listen(
+        (...handlers) => resumeAgentChat(agentId, threadId, decision, feedback, ...handlers, question?.id),
+        // Only a refused request has certainly not taken the answer.
+        (reason) => refuse(reason, isNotTaken(reason) ? question : null),
       );
     },
-    [agentId, threadId, running, question, handleEvent, refuse, clearStreaming, reset],
+    [agentId, threadId, running, question, listen, refuse, clearStreaming, reset],
   );
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -559,7 +563,7 @@ export default function AgentChatPanel({
         ))}
 
         {/* Streaming response */}
-        {(streamingResponse || streamingThinking.length > 0 || (running && !streamingResponse)) && (
+        {(streamingResponse || streamingThinking.length > 0 || running) && (
           <div className="flex gap-2 justify-start">
             <div className="w-6 h-6 rounded-full bg-spotify-green/20 flex items-center justify-center shrink-0 mt-0.5">
               <Bot size={12} className="text-spotify-green" />
@@ -580,9 +584,8 @@ export default function AgentChatPanel({
                   ))}
                 </div>
               )}
-              {streamingResponse ? (
-                <ChatMarkdown content={streamingResponse} />
-              ) : (
+              {streamingResponse && <ChatMarkdown content={streamingResponse} />}
+              {running && !streamingResponse && (
                 <div className="flex items-center gap-2 text-purple-400">
                   <Loader2 size={12} className="animate-spin" />
                   <span className="text-xs">

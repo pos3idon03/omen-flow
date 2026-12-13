@@ -495,14 +495,29 @@ describe('AgentChatPanel with a reviewer', () => {
       expect(box()).toBeEnabled();
     });
 
-    it('keeps the question after another refusal, also when an event came before it', async () => {
+    it('keeps the question after another refusal of the request', async () => {
+      await approveOldQuestion();
+      await act(async () => chatFails(Object.assign(new Error('This conversation is busy.'), { status: 409 })));
+      expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled();
+    });
+
+    it('does not ask again when the agent fails at once after the answer', async () => {
       await approveOldQuestion();
       await act(async () => {
         chat({ type: 'thread_id', thread_id: 'thread-1' });
-        chat({ type: 'error', message: 'This conversation is busy.' });
+        chat({ type: 'error', message: 'The model is not reachable.' });
         chatEnds();
       });
-      expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled();
+      expect(screen.getByRole('alert')).toHaveTextContent('The model is not reachable.');
+      expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+      expect(box()).toBeEnabled();
+    });
+
+    it('does not say that the answer failed when the connection was lost', async () => {
+      await approveOldQuestion();
+      await act(async () => chatFails(new TypeError('Failed to fetch')));
+      expect(screen.getByRole('alert')).toHaveTextContent('The server may have received this');
+      expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
     });
 
     it('gives a message back when the question had to be ended', async () => {
@@ -681,6 +696,41 @@ describe('AgentChatPanel with a reviewer', () => {
     }
   });
 
+  it('says it when the stream ends without a last event, and keeps what was said', async () => {
+    await start();
+    await act(async () => {
+      chat({ type: 'chunk', content: 'Half a memo' });
+      chatEnds();
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent('The connection ended before the server said how this ended.');
+    expect(screen.getByText('Half a memo')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Type a message...')).toBeEnabled();
+  });
+
+  it.each([
+    ['an answer', { type: 'done', response: 'Hello' }], ['a stop', { type: 'terminated' }],
+  ] as [string, AgentChatEvent][])('says nothing of the connection after %s, also when that drops then', async (_what, event) => {
+    await start();
+    await act(async () => {
+      chat(event);
+      chatFails(new TypeError('Failed to fetch'));
+    });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Type a message...')).toBeEnabled();
+  });
+
+  it('shows no spinner beside an error', async () => {
+    await start();
+    await act(async () => chat({ type: 'thinking', content: 'Let me see.' }));
+    expect(screen.getByText('Executing...')).toBeInTheDocument();
+    await act(async () => chat({ type: 'error', message: 'No model.' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('No model.');
+    expect(screen.queryByText(/Executing|Reasoning\.\.\./)).not.toBeInTheDocument();
+    expect(screen.getByText('Let me see.')).toBeInTheDocument();
+    await act(async () => chatEnds());
+    expect(screen.getByRole('alert')).toHaveTextContent('No model.');
+  });
+
   describe('a question in the chat', () => {
     const NONE = 'There is no question waiting for an answer. Send a new message to continue.';
 
@@ -704,7 +754,7 @@ describe('AgentChatPanel with a reviewer', () => {
 
     it('comes back when the answer was not passed on', async () => {
       await answerInChat();
-      await act(async () => chatFails(new Error('Your answer could not be passed on. Please try again.')));
+      await act(async () => chatFails(Object.assign(new Error('Your answer could not be passed on. Please try again.'), { status: 503 })));
       expect(screen.getByRole('alert')).toHaveTextContent('could not be passed on');
       expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument();
     });

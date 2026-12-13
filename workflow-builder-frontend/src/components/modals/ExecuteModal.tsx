@@ -12,6 +12,7 @@ import { waitForReviewer, type ReviewState } from '../../api/waitForReviewer';
 import { useFocusAfterQuestion } from '../../hooks/useFocusAfterQuestion';
 import { useStop } from '../../hooks/useStop';
 import { followRun, resumeRun, startRun, terminateRun, type RunEvent, type StartRunResponse } from '../../api/runs';
+import { isLost, LOST_REQUEST } from '../../utils/failedRequest';
 import {
   afterRefusal, ANSWERED_LONG_AGO, isLastEvent, keptText, LEFT_QUESTION, questionOf, type Question,
 } from '../../utils/runQuestions';
@@ -251,7 +252,7 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
       if (starting.stop) handleStop();
     } catch (err) {
       if (startRef.current !== starting) return;
-      setError((err as Error).message || 'Failed to start run');
+      setError(isLost(err) ? LOST_REQUEST : (err as Error).message || 'Failed to start run');
       refuse(err, question);
       setRunning(false);
     }

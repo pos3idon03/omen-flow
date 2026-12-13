@@ -92,6 +92,17 @@ describe('ExecuteModal', () => {
     expect(screen.getByLabelText('Your answer')).toHaveValue('2026');
   });
 
+  it('says that the server may have received a request when the connection was lost', async () => {
+    const lost = Object.assign(new Error('Network Error'), { code: 'ERR_NETWORK' });
+    vi.mocked(startRun).mockRejectedValueOnce(lost);
+    const user = await start();
+    expect(await screen.findByRole('alert')).toHaveTextContent('The server may have received this');
+    expect(screen.getByLabelText('Message')).toHaveValue('Go');
+    vi.mocked(startRun).mockRejectedValueOnce(Object.assign(new Error('The queue is full.'), { status: 503 }));
+    await user.click(screen.getByRole('button', { name: /run/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/^The queue is full.$/);
+  });
+
   it('shows an error event', async () => {
     await start();
     await tell({ type: 'error', message: 'The model is not reachable.' });

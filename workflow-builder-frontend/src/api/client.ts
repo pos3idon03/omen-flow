@@ -30,6 +30,7 @@ apiClient.interceptors.response.use(
       error.message ||
       'An unexpected error occurred';
     return Promise.reject(Object.assign(new Error(message), {
+      status: error.response?.status,
       code: error.response?.data?.code ?? error.code,
       question: error.response?.data?.question,
     }));
