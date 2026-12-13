@@ -2,7 +2,7 @@ import { useRef, useState, useCallback } from 'react';
 import { Paperclip, X, Image, FileSpreadsheet, Presentation, Mic, FileText } from 'lucide-react';
 
 const ACCEPTED_TYPES =
-  '.jpg,.jpeg,.png,.gif,.webp,.xlsx,.xls,.pptx,.ppt,.mp3,.wav,.ogg,.webm,.pdf';
+  '.jpg,.jpeg,.png,.gif,.webp,.xlsx,.xls,.pptx,.ppt,.mp3,.wav,.ogg,.webm,.pdf,.docx,.doc';
 
 const TYPE_ICONS: Record<string, React.ElementType> = {
   image: Image,

@@ -14,6 +14,7 @@ __tests__/MessageExport.test.tsx
 __tests__/VoiceRecorder.test.tsx
 __tests__/approvalRow.ts
 __tests__/approvalText.test.ts
+__tests__/attachmentBar.test.tsx
 __tests__/changePassword.test.ts
 __tests__/dialogFocus.test.tsx
 __tests__/expiredSignIn.test.ts
