@@ -1,5 +1,5 @@
 import type { ChatMessage, Conversation } from '../types/chat';
-import type { Attachment, QuestionFields, SSEEvent, StopOutcome } from '../types/execution';
+import type { Attachment, QuestionFields, SSEEvent } from '../types/execution';
 import type { AgentEvaluation } from '../types/evaluation';
 import type { ChatStore } from './chatStore';
 import { saveMessage, updateConversation, updateMessage } from '../api/history';
@@ -9,6 +9,7 @@ import { terminateRun } from '../api/runs';
 import { waitForReviewer } from '../api/waitForReviewer';
 import { isLost, isNotTaken, isRefused, LOST_REQUEST } from '../utils/failedRequest';
 import { afterRefusal, isLastEvent, isQuestionOutdated, keptText, questionOf, type Question } from '../utils/runQuestions';
+import { showStop } from '../utils/stopOutcome';
 import { clearActiveRun, updatePersistedRunProgress } from './activeRun';
 import { useApprovalStore } from './approvalStore';
 import { sameSession } from './session';
@@ -103,8 +104,6 @@ export function dropRuns(convId?: string): void {
   if (convId) stops.delete(convId);
   else stops.clear();
 }
-
-const REQUESTED: StopOutcome[] = ['ended', 'not_yet', 'not_begun'];
 
 /** The message whose question waits for an answer in this conversation. */
 export function openQuestionIn(messages: ChatMessage[]): ChatMessage | null {
@@ -332,16 +331,15 @@ export function conversationsOf(get: Get, set: Set) {
     if (!mine || !request) return;
     mine.sent = true;
     try {
-      const { outcome, message } = await request();
+      const answer = await request();
       if (stops.get(convId) !== mine) return;
-      const requested = REQUESTED.includes(outcome);
       const asks = !get().runningConversationIds.has(convId) && !!openIn(convId);
-      // The last event of a working run says how it ended: that can still be a question.
-      if (!asks && requested) return;
-      forgetStop(convId);
-      if (asks && outcome === 'ended') leave(convId, 'This was stopped.');
-      else if (asks && (outcome === 'over' || outcome === 'unknown')) leave(convId, message);
-      else say(convId, message || 'Nothing was stopped.', !requested);
+      const isShown = showStop(answer, asks, {
+        onStopped: () => leave(convId, 'This was stopped.'),
+        onLeave: (reason) => leave(convId, reason),
+        onMessage: (text, failed) => say(convId, text, failed),
+      });
+      if (isShown) forgetStop(convId);
     } catch (err) {
       if (stops.get(convId) !== mine) return;
       forgetStop(convId);
