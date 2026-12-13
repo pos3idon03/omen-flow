@@ -24,7 +24,7 @@ export default function MessageBubble({ message }: MessageBubbleProps) {
       ? 'bg-amber-500'
       : isSystem
         ? 'bg-spotify-yellow'
-        : 'bg-spotify-gray border border-spotify-lightgray';
+        : 'bg-spotify-gray border border-spotify-line';
 
   const bubbleBg = isUser
     ? 'bg-spotify-green text-white rounded-br-md'

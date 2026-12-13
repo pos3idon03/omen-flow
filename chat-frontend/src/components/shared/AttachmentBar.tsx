@@ -74,7 +74,7 @@ export default function AttachmentBar({ files, onAdd, onRemove, disabled, hideFi
           ${
             dragOver
               ? 'bg-spotify-green/20 text-spotify-green'
-              : 'bg-spotify-gray text-spotify-silver hover:text-spotify-white hover:bg-spotify-lightgray/30'
+              : 'bg-spotify-gray text-spotify-silver hover:text-spotify-white hover:bg-spotify-line/30'
           }`}
       >
         <Paperclip size={12} />

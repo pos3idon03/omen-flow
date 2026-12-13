@@ -90,7 +90,7 @@ export default function VersionHistoryPanel({
                 {/* Timeline dot + line */}
                 <div className="flex flex-col items-center shrink-0 w-4">
                   <div className={`w-2.5 h-2.5 rounded-full shrink-0 ${
-                    idx === 0 ? 'bg-spotify-green' : 'bg-spotify-lightgray'
+                    idx === 0 ? 'bg-spotify-green' : 'bg-spotify-line'
                   }`} />
                   {idx < versions.length - 1 && (
                     <div className="w-px flex-1 bg-spotify-gray mt-1" />

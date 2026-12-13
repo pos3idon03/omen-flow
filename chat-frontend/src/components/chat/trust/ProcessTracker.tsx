@@ -36,7 +36,7 @@ export default function ProcessTracker({ pathTaken, activeNode }: ProcessTracker
               </span>
             </div>
             {!isLast && (
-              <div className="w-3 h-px bg-spotify-lightgray/50" />
+              <div className="w-3 h-px bg-spotify-line/50" />
             )}
           </div>
         );

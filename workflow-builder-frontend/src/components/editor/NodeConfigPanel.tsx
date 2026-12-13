@@ -99,7 +99,7 @@ export default function NodeConfigPanel({ onEditNode }: NodeConfigPanelProps) {
             <div>
               <p className="text-xs text-spotify-lightgray uppercase tracking-wider mb-1">Status</p>
               <span
-                className={`inline-flex items-center gap-1.5 text-xs font-medium ${config?.is_active ? 'text-green-400' : 'text-gray-400'}`}
+                className={`inline-flex items-center gap-1.5 text-xs font-medium ${config?.is_active ? 'text-green-400' : 'text-spotify-lightgray'}`}
               >
                 <span className={`w-2 h-2 rounded-full ${config?.is_active ? 'bg-green-500' : 'bg-gray-500'}`} />
                 {config?.is_active ? 'Active' : 'Inactive'}

@@ -207,7 +207,7 @@ export default function OfficePage() {
         <button
           aria-label={panelOpen ? 'Hide the departments' : 'Show the departments'}
           onClick={() => setPanelOpen(!panelOpen)}
-          className="absolute right-0 top-1/2 -translate-y-1/2 z-10 bg-spotify-gray hover:bg-spotify-lightgray text-spotify-white p-1 rounded-l-md transition-all"
+          className="absolute right-0 top-1/2 -translate-y-1/2 z-10 bg-spotify-gray hover:bg-spotify-line text-spotify-white p-1 rounded-l-md transition-all"
           style={{ right: panelOpen ? '320px' : '0' }}
         >
           {panelOpen ? <ChevronRight size={16} /> : <ChevronLeft size={16} />}
@@ -224,7 +224,7 @@ export default function OfficePage() {
 
             <div className="flex-1 overflow-y-auto p-3 space-y-2">
               {formOpen && (
-                <div className="bg-spotify-gray rounded-lg p-3 space-y-3 border border-spotify-lightgray/30">
+                <div className="bg-spotify-gray rounded-lg p-3 space-y-3 border border-spotify-line/30">
                   <p className="text-xs font-medium text-spotify-silver">
                     {editingDept ? 'Edit Department' : 'New Department'}
                   </p>

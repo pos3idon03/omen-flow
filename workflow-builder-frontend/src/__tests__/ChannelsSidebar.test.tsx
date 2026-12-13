@@ -74,7 +74,7 @@ describe('ChannelsSidebar', () => {
 
     const toggle = screen.getByTitle('Activate');
     expect(toggle).toBeInTheDocument();
-    expect(toggle).toHaveClass('bg-spotify-lightgray/40');
+    expect(toggle).toHaveClass('bg-spotify-line/40');
   });
 
   it('shows toggle in active state when channel is active', () => {

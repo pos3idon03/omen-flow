@@ -26,7 +26,7 @@ const statusConfig = {
     icon: Ban,
     badge: 'Closed',
     badgeClass: 'bg-spotify-gray text-spotify-silver',
-    borderClass: 'border-l-spotify-lightgray',
+    borderClass: 'border-l-spotify-line',
   },
 } as const;
 

@@ -18,6 +18,7 @@ __tests__/changePassword.test.ts
 __tests__/dialogFocus.test.tsx
 __tests__/expiredSignIn.test.ts
 __tests__/formatApiErrorMessage.test.ts
+__tests__/greyContrast.test.ts
 __tests__/sanitizeRedirect.test.ts
 __tests__/sse.test.ts
 __tests__/traces.ts

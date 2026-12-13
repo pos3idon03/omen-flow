@@ -57,7 +57,7 @@ export default function EdgeModal({
           ]}
         />
 
-        <p className="text-xs text-spotify-silver/70 leading-relaxed">
+        <p className="text-xs text-spotify-silver leading-relaxed">
           <strong className="text-spotify-silver">Normal:</strong> Best for
           sequential agent chains. Includes automatic quality evaluation and
           retry between agents.

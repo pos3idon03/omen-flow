@@ -36,7 +36,7 @@ export default function RunningDialog() {
       data-testid="running-dialog"
     >
       <div className="flex gap-3">
-        <div className="shrink-0 w-8 h-8 rounded-full flex items-center justify-center bg-spotify-gray border border-spotify-lightgray">
+        <div className="shrink-0 w-8 h-8 rounded-full flex items-center justify-center bg-spotify-gray border border-spotify-line">
           <Bot size={16} className="text-spotify-silver" />
         </div>
         <div className="rounded-2xl rounded-bl-md px-4 py-3 bg-spotify-darkgray border border-spotify-gray max-w-[85%]">

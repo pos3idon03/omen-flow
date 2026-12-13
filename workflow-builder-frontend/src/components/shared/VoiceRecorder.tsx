@@ -84,7 +84,7 @@ export default function VoiceRecorder({ onRecorded, disabled }: VoiceRecorderPro
         ${
           recording
             ? 'bg-spotify-red text-white animate-pulse'
-            : 'bg-spotify-gray text-spotify-silver hover:text-spotify-white hover:bg-spotify-lightgray/30'
+            : 'bg-spotify-gray text-spotify-silver hover:text-spotify-white hover:bg-spotify-line/30'
         }`}
     >
       {recording ? (

@@ -189,7 +189,7 @@ export default function Dropdown({
           bg-spotify-black border text-sm text-left
           transition-all duration-150 outline-none
           ${open ? 'border-spotify-green ring-1 ring-spotify-green/30' : 'border-spotify-gray'}
-          ${disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer hover:border-spotify-lightgray'}
+          ${disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer hover:border-spotify-line'}
           focus:border-spotify-green focus:ring-1 focus:ring-spotify-green/30`}
       >
         {icon && (

@@ -34,7 +34,7 @@ export default function ToolsRequiringApproval({ tools, skills, selected, onChan
               className={`px-2 py-0.5 rounded-full text-[11px] border transition-colors ${
                 on
                   ? 'bg-spotify-green/20 border-spotify-green text-spotify-green'
-                  : 'bg-transparent border-spotify-lightgray text-spotify-silver hover:border-spotify-green/50'
+                  : 'bg-transparent border-spotify-line text-spotify-silver hover:border-spotify-green/50'
               }`}
             >
               {byId.get(id)?.name ?? id}

@@ -114,7 +114,7 @@ export default function ApprovalColumn({
             type="button"
             onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
             disabled={currentPage === 1}
-            className="px-2 py-1 rounded border border-spotify-lightgray/30 disabled:opacity-40 disabled:cursor-not-allowed"
+            className="px-2 py-1 rounded border border-spotify-line/30 disabled:opacity-40 disabled:cursor-not-allowed"
           >
             Prev
           </button>
@@ -125,7 +125,7 @@ export default function ApprovalColumn({
             type="button"
             onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
             disabled={currentPage === totalPages}
-            className="px-2 py-1 rounded border border-spotify-lightgray/30 disabled:opacity-40 disabled:cursor-not-allowed"
+            className="px-2 py-1 rounded border border-spotify-line/30 disabled:opacity-40 disabled:cursor-not-allowed"
           >
             Next
           </button>

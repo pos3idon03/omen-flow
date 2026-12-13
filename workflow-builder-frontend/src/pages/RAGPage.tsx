@@ -205,7 +205,7 @@ export default function RAGPage() {
                 className={`flex flex-col items-center gap-2 p-4 rounded-lg border-2 transition-all text-left ${
                   mode === 'vector'
                     ? 'border-blue-400 bg-blue-500/10'
-                    : 'border-spotify-gray hover:border-spotify-lightgray'
+                    : 'border-spotify-gray hover:border-spotify-line'
                 }`}
               >
                 <Database size={24} className={mode === 'vector' ? 'text-blue-400' : 'text-spotify-lightgray'} />
@@ -220,7 +220,7 @@ export default function RAGPage() {
                 className={`flex flex-col items-center gap-2 p-4 rounded-lg border-2 transition-all text-left ${
                   mode === 'graph'
                     ? 'border-spotify-green bg-spotify-green/10'
-                    : 'border-spotify-gray hover:border-spotify-lightgray'
+                    : 'border-spotify-gray hover:border-spotify-line'
                 }`}
               >
                 <GitBranch size={24} className={mode === 'graph' ? 'text-spotify-green' : 'text-spotify-lightgray'} />

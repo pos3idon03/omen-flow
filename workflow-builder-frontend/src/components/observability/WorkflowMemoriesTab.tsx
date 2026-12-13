@@ -509,7 +509,7 @@ export default function WorkflowMemoriesTab({ workflowId }: Props) {
                   placeholder="Describe the knowledge or correction this workflow should always remember..."
                   maxLength={500}
                   rows={4}
-                  className="w-full bg-spotify-gray text-spotify-white text-sm rounded-lg px-3 py-2 border border-spotify-gray focus:border-spotify-green outline-none resize-none placeholder:text-spotify-lightgray/50"
+                  className="w-full bg-spotify-gray text-spotify-white text-sm rounded-lg px-3 py-2 border border-spotify-gray focus:border-spotify-green outline-none resize-none placeholder:text-spotify-lightgray"
                 />
                 <p className="text-[10px] text-spotify-lightgray mt-1 text-right">
                   {createModal.content.length}/500

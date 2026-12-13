@@ -25,9 +25,9 @@ const show = (sidebarOpen: boolean, isMobile: boolean) => {
 
 it('names the buttons that open and close the menu on a phone', async () => {
   show(false, true);
-  expect(screen.getByRole('complementary', { hidden: true })).toHaveClass('invisible');
+  expect(screen.getByRole('dialog', { name: 'Menu', hidden: true })).toHaveClass('invisible');
   await userEvent.click(screen.getByRole('button', { name: 'Open the menu' }));
-  expect(screen.getByRole('complementary')).not.toHaveClass('invisible');
+  expect(screen.getByRole('dialog', { name: 'Menu' })).not.toHaveClass('invisible');
   await userEvent.click(screen.getByRole('button', { name: 'Close the menu' }));
   expect(useUIStore.getState().sidebarOpen).toBe(false);
 });

@@ -75,7 +75,7 @@ export default function DataIngestionTab({ store, onRefresh }: Props) {
           className={`border-2 border-dashed rounded-xl p-10 text-center transition-colors cursor-pointer ${
             dragOver
               ? 'border-spotify-green bg-spotify-green/5'
-              : 'border-spotify-gray hover:border-spotify-lightgray'
+              : 'border-spotify-gray hover:border-spotify-line'
           }`}
           onClick={() => document.getElementById('rag-file-input')?.click()}
         >

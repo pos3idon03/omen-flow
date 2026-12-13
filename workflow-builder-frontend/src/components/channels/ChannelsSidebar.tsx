@@ -150,7 +150,7 @@ export default function ChannelsSidebar({ collapsed }: ChannelsSidebarProps) {
                     aria-label={ch.name}
                     disabled={togglingId === ch.id}
                     className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
-                      ch.is_active ? 'bg-spotify-green' : 'bg-spotify-lightgray/40'
+                      ch.is_active ? 'bg-spotify-green' : 'bg-spotify-line/40'
                     }`}
                     title={ch.is_active ? 'Deactivate' : 'Activate'}
                   >
@@ -178,7 +178,7 @@ export default function ChannelsSidebar({ collapsed }: ChannelsSidebarProps) {
               {collapsed && (
                 <span
                   className={`absolute right-2 top-1/2 -translate-y-1/2 w-1.5 h-1.5 rounded-full ${
-                    ch.is_active ? 'bg-spotify-green' : 'bg-spotify-lightgray'
+                    ch.is_active ? 'bg-spotify-green' : 'bg-spotify-line'
                   }`}
                 />
               )}
