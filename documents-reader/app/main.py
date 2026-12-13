@@ -4,7 +4,6 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
 
 from app.features.pdf_store import start_cleanup_task
 from app.routes.ocr import router as ocr_router
@@ -37,13 +36,6 @@ def _run_shutdown() -> None:
 
 
 app = FastAPI(title="Documents Reader", version="2.0.0", lifespan=lifespan)
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
 
 app.include_router(pdf_router, prefix="/pdf", tags=["pdf"])
 app.include_router(ocr_router, prefix="/ocr", tags=["ocr"])

@@ -148,3 +148,11 @@ def test_which_pages_are_given(client, start_at, count, numbers, more):
 def test_pages_that_cannot_be(client, query):
     document_id = send(client, a_pdf("a")).json()["document_id"]
     assert client.get(f"/pdf/{document_id}/pages", params=query).status_code == 422
+
+
+def test_no_website_reads_what_the_service_has():
+    """Only the backend asks it. A page that is open in somebody's browser gets no leave to read an answer."""
+    from app.main import app
+
+    answer = TestClient(app).get("/health", headers={"Origin": "https://other.example"})
+    assert answer.status_code == 200 and "access-control-allow-origin" not in answer.headers

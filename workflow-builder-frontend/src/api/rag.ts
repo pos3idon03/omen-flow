@@ -103,7 +103,7 @@ export async function getGraphSample(storeId: string): Promise<GraphSample> {
 }
 
 export function getExtractionProgressUrl(storeId: string): string {
-  const base = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+  const base = import.meta.env.VITE_API_URL || '/api';
   return `${base}/rag/${storeId}/progress`;
 }
 

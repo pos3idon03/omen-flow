@@ -1,7 +1,7 @@
 import { fetchSignedIn, refusal } from './client';
 import { inOtherWords, isRefused } from '../utils/failedRequest';
 
-export const API_URL: string = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+export const API_URL: string = import.meta.env.VITE_API_URL || '/api';
 
 /** An error event, with the sentence that a refused request with its code gets. The server puts its own in either field. */
 function worded<E>(event: E): E {

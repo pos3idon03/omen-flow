@@ -56,7 +56,7 @@ beforeEach(() => {
   apiClient.defaults.adapter = adapter;
   gatewayClient.defaults.adapter = adapter;
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
-    const path = `/${String(url).split('/').slice(3).join('/')}`.replace(/^\/api/, '');
+    const path = new URL(String(url), 'http://localhost').pathname.replace(/^\/api/, '');
     const found = statusFor(path, (init!.headers as Record<string, string>).Authorization);
     return new Response(found === 200 ? 'data: {"type":"done"}\n' : '{}', { status: found });
   });
