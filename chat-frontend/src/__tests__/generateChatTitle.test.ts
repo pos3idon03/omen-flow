@@ -200,7 +200,7 @@ describe('_executeWorkflow title generation', () => {
     useChatStore.getState()._executeWorkflow(
       'wf-1',
       'Process invoices for Q1',
-      'Invoice Processor',
+      { name: 'Invoice Processor' },
     );
 
     await new Promise((r) => setTimeout(r, 10));
@@ -219,7 +219,7 @@ describe('_executeWorkflow title generation', () => {
     useChatStore.getState()._executeWorkflow(
       'wf-1',
       'Process invoices',
-      'Invoice Processor',
+      { name: 'Invoice Processor' },
     );
 
     await new Promise((r) => setTimeout(r, 50));
@@ -257,7 +257,7 @@ describe('_executeWorkflow title generation', () => {
     useChatStore.getState()._executeWorkflow(
       'wf-1',
       'Process invoices',
-      'Invoice Processor',
+      { name: 'Invoice Processor' },
     );
 
     await new Promise((r) => setTimeout(r, 50));

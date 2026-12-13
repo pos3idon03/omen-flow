@@ -131,7 +131,7 @@ describe('two runs at work, and another page is opened', () => {
     vi.mocked(getRunStatus).mockReturnValue(new Promise(() => {}));
     await openPage(AGENT, CONVERSATION);
     await s().sendMessage('Hi');
-    void s()._executeWorkflow('wf', 'Write it', undefined, undefined, undefined, undefined, undefined, undefined, 'c1');
+    void s()._executeWorkflow('wf', 'Write it', { conversationId: 'c1' });
     expect(isRunningHere(s())).toBe(true);
     await s().switchConversation('c1');
     expect(isRunningHere(s())).toBe(true);

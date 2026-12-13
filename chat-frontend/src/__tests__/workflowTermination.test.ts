@@ -90,7 +90,7 @@ describe('workflow error/terminated event handling', () => {
         selectedJobPositionId: null,
       });
 
-      useChatStore.getState()._executeWorkflow('wf-1', 'start', 'Test Workflow');
+      useChatStore.getState()._executeWorkflow('wf-1', 'start', { name: 'Test Workflow' });
 
       await vi.waitFor(() => expect(capturedOnEvent).not.toBeNull());
 
@@ -125,7 +125,7 @@ describe('workflow error/terminated event handling', () => {
         activeConversationId: 'c1',
       });
 
-      useChatStore.getState()._executeWorkflow('wf-1', 'start', 'Test Workflow');
+      useChatStore.getState()._executeWorkflow('wf-1', 'start', { name: 'Test Workflow' });
 
       await vi.waitFor(() => expect(capturedOnEvent).not.toBeNull());
 
@@ -161,7 +161,7 @@ describe('workflow error/terminated event handling', () => {
         activeConversationId: 'c1',
       });
 
-      useChatStore.getState()._executeWorkflow('wf-1', 'start', 'Test Workflow');
+      useChatStore.getState()._executeWorkflow('wf-1', 'start', { name: 'Test Workflow' });
 
       await vi.waitFor(() => expect(capturedOnDone).not.toBeNull());
 
@@ -198,7 +198,7 @@ describe('workflow error/terminated event handling', () => {
         activeConversationId: 'c1',
       });
 
-      useChatStore.getState()._executeWorkflow('wf-1', 'start', 'Test Workflow');
+      useChatStore.getState()._executeWorkflow('wf-1', 'start', { name: 'Test Workflow' });
 
       await vi.waitFor(() => expect(capturedOnDone).not.toBeNull());
 
@@ -237,7 +237,7 @@ describe('workflow error/terminated event handling', () => {
         activeConversationId: 'c1',
       });
 
-      useChatStore.getState()._executeWorkflow('wf-1', 'start', 'Test Workflow');
+      useChatStore.getState()._executeWorkflow('wf-1', 'start', { name: 'Test Workflow' });
 
       await vi.waitFor(() => expect(capturedOnEvent).not.toBeNull());
 

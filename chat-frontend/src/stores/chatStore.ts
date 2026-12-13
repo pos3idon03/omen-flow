@@ -87,6 +87,19 @@ const UNKNOWN_END: SSEEvent = {
 /** Names no question, so the server refuses the answer and says which question is open. */
 const NO_SUCH_QUESTION = 'not-shown';
 
+interface ExecuteOptions {
+  /** Of the workflow or agent. */
+  name?: string;
+  attachments?: Attachment[];
+  /** They are uploaded first, when there are no attachments. */
+  files?: File[];
+  /** The message of the request, and the record in which it is saved. */
+  messageId?: string;
+  recordId?: string;
+  /** Where it was sent: another conversation can be selected by now. */
+  conversationId?: string;
+}
+
 export interface ChatStore {
   conversations: Conversation[];
   activeConversationId: string | null;
@@ -149,29 +162,8 @@ export interface ChatStore {
   startFreshChat: () => void;
   resetChat: () => void;
   clearAll: () => void;
-  _executeWorkflow: (
-    workflowId: string,
-    message: string,
-    workflowName?: string,
-    attachments?: Attachment[],
-    files?: File[],
-    documentContext?: string,
-    userMessageId?: string,
-    existingMessageRecordId?: string,
-    /** Where it was sent: another conversation can be selected by now. */
-    conversationId?: string,
-  ) => Promise<void>;
-  _executeAgent: (
-    agentId: string,
-    message: string,
-    agentName?: string,
-    attachments?: Attachment[],
-    files?: File[],
-    userMessageId?: string,
-    existingMessageRecordId?: string,
-    /** Where it was sent: another conversation can be selected by now. */
-    conversationId?: string,
-  ) => Promise<void>;
+  _executeWorkflow: (workflowId: string, message: string, options?: ExecuteOptions) => Promise<void>;
+  _executeAgent: (agentId: string, message: string, options?: ExecuteOptions) => Promise<void>;
   /** Answers the open question with a text. */
   resumeInterrupt: (input: string, attachments?: Attachment[]) => Promise<void>;
   /** Answers the open question with a button. */
@@ -189,6 +181,36 @@ export interface ChatStore {
   getActiveMessages: () => ChatMessage[];
   getRunningConversations: () => Conversation[];
 }
+
+/** No conversation is on the screen. */
+const NO_CONVERSATION = {
+  ...IDLE,
+  activeConversationId: null,
+  expectedDuration: null,
+  completionData: null,
+  notice: null,
+  pendingRouteMatch: null,
+} satisfies Partial<ChatStore>;
+
+/** The data of a page that has loaded nothing. Sign-out goes back to it. */
+const initialState = () => ({
+  ...NO_CONVERSATION,
+  conversations: [],
+  mode: 'manual',
+  positionMode: 'workflows',
+  selectedWorkflowId: null,
+  selectedAgentId: null,
+  selectedLlmConfigId: null,
+  selectedJobPositionId: null,
+  uploading: false,
+  loadingHistory: false,
+  historyErrors: {},
+  hasMore: {},
+  returned: null,
+  stopping: new Set<string>(),
+  evaluations: {},
+  runningConversationIds: new Set<string>(),
+}) satisfies Partial<ChatStore>;
 
 export function toMessages(records: MessageRecord[]): ChatMessage[] {
   const msgs: ChatMessage[] = [];
@@ -470,11 +492,11 @@ export const useChatStore = create<ChatStore>((set, get) => {
   const runProposal = (workflowId: string, name?: string) => {
     const pending = get().pendingRouteMatch;
     if (!pending) return;
-    const { conversationId, userMessage, attachments, files, documentContext, userMessageId, messageRecordId } = pending;
+    const { conversationId, userMessage, attachments, files, userMessageId, messageRecordId } = pending;
     dropProposal();
-    void get()._executeWorkflow(
-      workflowId, userMessage, name, attachments, files, documentContext, userMessageId, messageRecordId, conversationId,
-    );
+    void get()._executeWorkflow(workflowId, userMessage, {
+      name, attachments, files, messageId: userMessageId, recordId: messageRecordId, conversationId,
+    });
   };
 
   /** What was said before in a conversation, for the search for a workflow. */
@@ -484,36 +506,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
   };
 
   return {
-  conversations: [],
-  activeConversationId: null,
-  mode: 'manual',
-  positionMode: 'workflows',
-  selectedWorkflowId: null,
-  selectedAgentId: null,
-  selectedLlmConfigId: null,
-  selectedJobPositionId: null,
-  running: false,
-  uploading: false,
-  streamingContent: '',
-  activeNodeName: null,
-  activeThinking: [],
-  activeToolCalls: [],
-  loadingHistory: false,
-  historyErrors: {},
-  hasMore: {},
-  notice: null,
-  returned: null,
-  stopping: new Set(),
-  pendingRouteMatch: null,
-  activeTrajectory: [],
-  runStartedAt: null,
-  evaluations: {},
-  activeRoutingSteps: [],
-  activeDocumentProgress: null,
-  expectedDuration: null,
-  completionData: null,
-  runningConversationIds: new Set(),
-  runningConversationId: null,
+  ...initialState(),
 
   hydrate: async () => {
     const isMine = sameSession();
@@ -794,11 +787,14 @@ export const useChatStore = create<ChatStore>((set, get) => {
     };
     const topic = text.trim() || documentContext || 'Chat';
     const uploads = !preUploaded && inputFiles.length > 0 ? inputFiles : undefined;
+    const sent: ExecuteOptions = {
+      attachments: preUploaded, files: uploads, messageId: userMsg.id, recordId: messageRecordId, conversationId: convId,
+    };
     nameConversation(convId, topic, selectedWorkflowId ?? undefined, topic.slice(0, 40));
 
     if ((selectedJobPositionId && positionMode === 'agents' && selectedAgentId) ||
         (isFollowUp && selectedAgentId && existingConv.conversationType === 'agent')) {
-      return get()._executeAgent(selectedAgentId, request, undefined, preUploaded, uploads, userMsg.id, messageRecordId, convId);
+      return get()._executeAgent(selectedAgentId, request, sent);
     }
 
     if (selectedJobPositionId && positionMode === 'free_planning') {
@@ -837,7 +833,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
     }
 
     const execute = (workflowId: string, name?: string) =>
-      get()._executeWorkflow(workflowId, request, name, preUploaded, uploads, documentContext, userMsg.id, messageRecordId, convId);
+      get()._executeWorkflow(workflowId, request, { ...sent, name });
 
     if (selectedWorkflowId && (selectedJobPositionId || isFollowUp)) return execute(selectedWorkflowId);
 
@@ -965,23 +961,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
   },
 
   startFreshChat: () => {
-    set({
-      activeConversationId: null,
-      running: false,
-      runStartedAt: null,
-      runningConversationId: null,
-      streamingContent: '',
-      activeNodeName: null,
-      activeThinking: [],
-      activeToolCalls: [],
-      activeTrajectory: [],
-      activeRoutingSteps: [],
-      activeDocumentProgress: null,
-      expectedDuration: null,
-      completionData: null,
-      notice: null,
-      pendingRouteMatch: null,
-    });
+    set(NO_CONVERSATION);
     clearPendingRouteMatch();
   },
 
@@ -993,50 +973,17 @@ export const useChatStore = create<ChatStore>((set, get) => {
   clearAll: () => {
     dropRuns();
     forgetActiveRuns();
-    set({
-      conversations: [],
-      activeConversationId: null,
-      mode: 'manual',
-      positionMode: 'workflows',
-      selectedWorkflowId: null,
-      selectedAgentId: null,
-      selectedLlmConfigId: null,
-      selectedJobPositionId: null,
-      running: false,
-      runStartedAt: null,
-      runningConversationId: null,
-      uploading: false,
-      streamingContent: '',
-      activeNodeName: null,
-      activeThinking: [],
-      activeToolCalls: [],
-      activeTrajectory: [],
-      activeRoutingSteps: [],
-      activeDocumentProgress: null,
-      expectedDuration: null,
-      completionData: null,
-      loadingHistory: false,
-      historyErrors: {},
-      hasMore: {},
-      notice: null,
-      returned: null,
-      stopping: new Set(),
-      pendingRouteMatch: null,
-      evaluations: {},
-      runningConversationIds: new Set(),
-    });
+    set(initialState());
     clearPendingRouteMatch();
   },
 
-  _executeWorkflow: async (
-    workflowId, message, workflowName, attachments, files, _documentContext, messageId, recordId, conversationId,
-  ) => {
+  _executeWorkflow: async (workflowId, message, { files, conversationId, ...request } = {}) => {
     const convId = conversationId ?? get().activeConversationId;
     if (!convId) return;
 
     const threadId = find(convId)?.threadId;
-    const turn: Turn = { convId, query: message, recordId, attachments, messageId, workflowId, name: workflowName };
-    nameConversation(convId, message, workflowId, workflowName || message.slice(0, 40));
+    const turn: Turn = { ...request, convId, query: message, workflowId };
+    nameConversation(convId, message, workflowId, request.name || message.slice(0, 40));
     beginRun(get, set, convId);
     loadExpectedDuration(convId, workflowId);
     const handlers = turnHandlers(get, set, turn);
@@ -1051,13 +998,13 @@ export const useChatStore = create<ChatStore>((set, get) => {
     }
   },
 
-  _executeAgent: async (agentId, message, agentName, attachments, files, messageId, recordId, conversationId) => {
+  _executeAgent: async (agentId, message, { files, conversationId, ...request } = {}) => {
     const convId = conversationId ?? get().activeConversationId;
     if (!convId) return;
 
     const threadId = find(convId)?.threadId;
-    const turn: Turn = { convId, query: message, recordId, attachments, messageId, agentId, name: agentName };
-    nameConversation(convId, message, undefined, agentName || message.slice(0, 40));
+    const turn: Turn = { ...request, convId, query: message, agentId };
+    nameConversation(convId, message, undefined, request.name || message.slice(0, 40));
     beginRun(get, set, convId);
     const { onEvent, onError, onDone, isWanted } = turnHandlers(get, set, turn);
     try {
