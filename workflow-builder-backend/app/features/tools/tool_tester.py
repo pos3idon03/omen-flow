@@ -4,7 +4,11 @@ import os
 from typing import Any
 
 from app.dal import tool_dal
-from app.features.tools.loaders.mcp import build_mcp_connection
+from app.features.tools.loaders.mcp import (
+    REMOTE_MCP_SERVERS,
+    build_mcp_connection,
+    internal_mcp_headers,
+)
 from app.features.tracing.tracing_projects import get_playground_project_name, project_scope
 from app.utils.errors import ToolNotFoundError
 from app.utils.logger import get_logger
@@ -43,56 +47,37 @@ async def test_tool_connection(
 
 
 async def _dispatch_builtin_test(source_tool: str, api_key: str) -> dict[str, Any]:
+    key = source_tool.removesuffix("_toolkit")
+    if key in REMOTE_MCP_SERVERS:
+        return await _test_bundled_mcp(key)
+    if source_tool == "file_download_toolkit":
+        return _success("Runs inside the backend: no connection test needed.")
     tester = _BUILTIN_TESTERS.get(source_tool)
     if not tester:
         return _fail(f"No test handler for built-in tool '{source_tool}'")
     return await tester(api_key)
 
 
-async def _test_drawio(_api_key: str) -> dict[str, Any]:
-    """Verify Draw.io MCP server connectivity by listing available tools."""
-    drawio_url = os.environ.get("DRAWIO_MCP_URL", "http://mcp-drawio:8018")
+async def _test_bundled_mcp(key: str) -> dict[str, Any]:
+    """List the tools of one bundled MCP service (key in ``REMOTE_MCP_SERVERS``)."""
     try:
         from langchain_mcp_adapters.client import MultiServerMCPClient
 
-        mcp_client = MultiServerMCPClient({
-            "drawio": {
-                "url": f"{drawio_url}/mcp",
+        client = MultiServerMCPClient({
+            key: {
+                "url": REMOTE_MCP_SERVERS[key],
                 "transport": "streamable_http",
+                "headers": internal_mcp_headers(),
             },
         })
-        tools = await mcp_client.get_tools()
+        tools = await client.get_tools()
         return _success(
-            f"Draw.io MCP connected, found {len(tools)} tool(s)",
+            f"Connected, found {len(tools)} tool(s)",
             {"tool_count": len(tools), "tools": _tools_info(tools)},
         )
     except Exception as e:
-        logger.warning("Draw.io test failed: %s", e)
-        return _fail(f"Draw.io MCP connection failed: {e}")
-
-
-async def _test_markitdown(_api_key: str) -> dict[str, Any]:
-    """Verify MarkItDown MCP server connectivity by listing available tools."""
-    markitdown_url = os.environ.get(
-        "MARKITDOWN_MCP_URL", "http://mcp-markitdown:8024"
-    )
-    try:
-        from langchain_mcp_adapters.client import MultiServerMCPClient
-
-        mcp_client = MultiServerMCPClient({
-            "markitdown": {
-                "url": f"{markitdown_url}/mcp",
-                "transport": "streamable_http",
-            },
-        })
-        tools = await mcp_client.get_tools()
-        return _success(
-            f"MarkItDown MCP connected, found {len(tools)} tool(s)",
-            {"tool_count": len(tools), "tools": _tools_info(tools)},
-        )
-    except Exception as e:
-        logger.warning("MarkItDown test failed: %s", e)
-        return _fail(f"MarkItDown MCP connection failed: {e}")
+        logger.warning("Test of the bundled MCP service '%s' failed: %s", key, e)
+        return _fail(f"MCP connection failed: {e}")
 
 
 async def _test_searxng(_api_key: str) -> dict[str, Any]:
@@ -114,8 +99,6 @@ async def _test_searxng(_api_key: str) -> dict[str, Any]:
 
 
 _BUILTIN_TESTERS: dict[str, Any] = {
-    "drawio_toolkit": _test_drawio,
-    "markitdown_toolkit": _test_markitdown,
     "searxng_search": _test_searxng,
     "searxng_academic_search": _test_searxng,
     "searxng_news_search": _test_searxng,

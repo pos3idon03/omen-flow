@@ -11,6 +11,7 @@ langgraph-checkpoint-postgres>=3.0.0,<4  # stores what the gate reads
 psycopg[binary,pool]>=3.2
 supabase>=2.0.0
 langchain-mcp-adapters>=0.1.0
+mcp>=1.24,<2  # langchain-mcp-adapters does not work with 2.x
 langchain-community>=0.2.0
 langchain-google-genai>=4.0.0
 google-genai>=1.63.0
