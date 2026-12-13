@@ -2,10 +2,12 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import AgentChatSidebar from '../components/agents/AgentChatSidebar';
 
-const mockThreads = [
-  { thread_id: 'thread-1', last_message: 'Hello agent', last_role: 'user', last_at: '2026-01-01' },
-  { thread_id: 'thread-2', last_message: 'How does this work?', last_role: 'user', last_at: '2026-01-02' },
-];
+const { mockThreads } = vi.hoisted(() => ({
+  mockThreads: [
+    { thread_id: 'thread-1', last_message: 'Hello agent', last_role: 'user', last_at: '2026-01-01' },
+    { thread_id: 'thread-2', last_message: 'How does this work?', last_role: 'user', last_at: '2026-01-02' },
+  ],
+}));
 
 vi.mock('../api/agents', () => ({
   listChatThreads: vi.fn().mockResolvedValue(mockThreads),

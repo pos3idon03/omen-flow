@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useRef } from 'react';
 import { NavLink, Link, useLocation } from 'react-router-dom';
 import type { LucideIcon } from 'lucide-react';
 import {
@@ -96,24 +96,46 @@ interface CategoryGroupProps {
   onToggle: () => void;
 }
 
-function CategoryGroup({ category, sidebarOpen, expanded, onToggle }: CategoryGroupProps) {
-  const location = useLocation();
-  const hasActiveChild = category.items.some((item) =>
-    location.pathname.startsWith(item.to),
-  );
+/** A group of the collapsed sidebar. Its links open beside it, under the mouse or with a press. */
+function CollapsedGroup({ category, hasActiveChild }: { category: NavCategory; hasActiveChild: boolean }) {
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  /** Where the links are. The menu scrolls, so they would be cut off inside it. */
+  const [at, setAt] = useState<{ top: number; left: number } | null>(null);
 
-  if (!sidebarOpen) {
-    return (
-      <div className="relative group">
-        <button
-          className={`flex items-center justify-center w-full py-2.5 mx-0 px-0 transition-colors ${
-            hasActiveChild ? 'text-spotify-white' : 'text-spotify-silver hover:text-spotify-white'
-          }`}
-          title={category.label}
-        >
-          <category.icon size={20} className="shrink-0" />
-        </button>
-        <div className="absolute left-full top-0 ml-2 hidden group-hover:block z-50">
+  const open = () => {
+    const { top, right } = buttonRef.current!.getBoundingClientRect();
+    setAt({ top, left: right });
+  };
+  const close = () => setAt(null);
+
+  return (
+    <div
+      onMouseEnter={open}
+      onMouseLeave={close}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) close();
+      }}
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape' || !at) return;
+        buttonRef.current?.focus();
+        close();
+      }}
+    >
+      <button
+        ref={buttonRef}
+        type="button"
+        // The mouse has opened it on its way here. A press of a key has no detail.
+        onClick={(e) => (at && e.detail === 0 ? close() : open())}
+        aria-expanded={!!at}
+        className={`flex items-center justify-center w-full py-2.5 mx-0 px-0 transition-colors ${
+          hasActiveChild ? 'text-spotify-white' : 'text-spotify-silver hover:text-spotify-white'
+        }`}
+        title={category.label}
+      >
+        <category.icon size={20} className="shrink-0" />
+      </button>
+      {at && (
+        <div className="fixed z-50 pl-2" style={at}>
           <div className="bg-spotify-darkgray border border-spotify-gray rounded-lg shadow-lg py-2 min-w-[180px]">
             <span className="block px-3 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-spotify-lightgray">
               {category.label}
@@ -122,6 +144,7 @@ function CategoryGroup({ category, sidebarOpen, expanded, onToggle }: CategoryGr
               <NavLink
                 key={item.to}
                 to={item.to}
+                onClick={close}
                 className={({ isActive }) =>
                   `flex items-center gap-2 px-3 py-2 text-sm transition-colors ${
                     isActive
@@ -136,9 +159,18 @@ function CategoryGroup({ category, sidebarOpen, expanded, onToggle }: CategoryGr
             ))}
           </div>
         </div>
-      </div>
-    );
-  }
+      )}
+    </div>
+  );
+}
+
+function CategoryGroup({ category, sidebarOpen, expanded, onToggle }: CategoryGroupProps) {
+  const location = useLocation();
+  const hasActiveChild = category.items.some((item) =>
+    location.pathname.startsWith(item.to),
+  );
+
+  if (!sidebarOpen) return <CollapsedGroup category={category} hasActiveChild={hasActiveChild} />;
 
   return (
     <div>

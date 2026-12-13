@@ -1,10 +1,11 @@
 import { useEffect, useState, useCallback } from 'react';
-import { MessageSquare, Plus, Trash2, Loader2 } from 'lucide-react';
+import { Plus, Loader2 } from 'lucide-react';
 import {
   listPlannerConversations,
   deletePlannerConversation,
 } from '../../api/agents';
 import type { PlannerConversation } from '../../types/agent';
+import ConversationRow from './ConversationRow';
 
 interface AgentPlannerSidebarProps {
   activeConversationId: string | null;
@@ -37,8 +38,7 @@ export default function AgentPlannerSidebar({
     load();
   }, [load, refreshKey]);
 
-  const handleDelete = async (id: string, e: React.MouseEvent) => {
-    e.stopPropagation();
+  const handleDelete = async (id: string) => {
     try {
       await deletePlannerConversation(id);
       setConversations((prev) => prev.filter((c) => c.id !== id));
@@ -70,26 +70,13 @@ export default function AgentPlannerSidebar({
           </div>
         )}
         {conversations.map((conv) => (
-          <div
+          <ConversationRow
             key={conv.id}
-            onClick={() => onSelect(conv.id)}
-            className={`group flex items-center gap-2 px-3 py-2.5 mx-2 rounded-md cursor-pointer
-              transition-colors text-sm
-              ${conv.id === activeConversationId
-                ? 'bg-spotify-gray text-spotify-white'
-                : 'text-spotify-silver hover:text-spotify-white hover:bg-spotify-gray/50'
-              }`}
-          >
-            <MessageSquare size={14} className="shrink-0" />
-            <span className="flex-1 truncate">{conv.title}</span>
-            <button
-              onClick={(e) => handleDelete(conv.id, e)}
-              className="opacity-0 group-hover:opacity-100 text-spotify-lightgray
-                hover:text-spotify-red transition-opacity"
-            >
-              <Trash2 size={12} />
-            </button>
-          </div>
+            title={conv.title}
+            active={conv.id === activeConversationId}
+            onSelect={() => onSelect(conv.id)}
+            onDelete={() => handleDelete(conv.id)}
+          />
         ))}
         {!loading && conversations.length === 0 && (
           <p className="px-3 py-4 text-xs text-spotify-lightgray text-center">
