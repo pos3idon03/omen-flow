@@ -78,6 +78,7 @@ function NavItemLink({ item, sidebarOpen }: { item: NavItem; sidebarOpen: boolea
   return (
     <NavLink
       to={item.to}
+      title={sidebarOpen ? undefined : item.label}
       className={({ isActive }) =>
         `${LINK_BASE} ${isActive ? LINK_ACTIVE : LINK_INACTIVE}`
       }
@@ -143,6 +144,7 @@ function CategoryGroup({ category, sidebarOpen, expanded, onToggle }: CategoryGr
     <div>
       <button
         onClick={onToggle}
+        aria-expanded={expanded}
         className={`${LINK_BASE} w-full text-left ${
           hasActiveChild
             ? 'text-spotify-white'
@@ -220,7 +222,9 @@ export default function Sidebar() {
           </Link>
         )}
         <button
+          type="button"
           onClick={toggle}
+          aria-label={open ? 'Collapse the sidebar' : 'Expand the sidebar'}
           className="ml-auto text-spotify-silver hover:text-spotify-white transition-colors"
         >
           {open ? <ChevronLeft size={18} /> : <ChevronRight size={18} />}
@@ -261,6 +265,7 @@ export default function Sidebar() {
         <button
           type="button"
           onClick={handleLogout}
+          title={open ? undefined : 'Sign out'}
           className={`flex items-center gap-2 w-full rounded-md px-2 py-2 text-sm text-spotify-silver hover:text-spotify-white hover:bg-spotify-gray/50 transition-colors ${
             open ? '' : 'justify-center'
           }`}

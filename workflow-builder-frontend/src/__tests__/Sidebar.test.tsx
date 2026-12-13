@@ -131,6 +131,8 @@ describe('Sidebar', () => {
 
       const compareLink = screen.getByText('LLM Compare');
       expect(compareLink.closest('[class*="max-h-96"]')).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'LLM Hub' })).toHaveAttribute('aria-expanded', 'true');
+      expect(screen.getByRole('button', { name: 'AI Automation' })).toHaveAttribute('aria-expanded', 'false');
     });
 
     it('hides children again when category is re-collapsed', async () => {
@@ -164,6 +166,14 @@ describe('Sidebar', () => {
     it('hides brand text when collapsed', () => {
       renderSidebar();
       expect(screen.queryByText('OMEN AWB')).not.toBeInTheDocument();
+    });
+
+    it('still names its buttons and links when collapsed', async () => {
+      renderSidebar();
+      expect(screen.getByRole('button', { name: 'Sign out' })).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'Approvals' })).toBeInTheDocument();
+      await userEvent.click(screen.getByRole('button', { name: 'Expand the sidebar' }));
+      expect(screen.getByRole('button', { name: 'Collapse the sidebar' })).toBeInTheDocument();
     });
 
     it('hides nav item labels when collapsed', () => {
