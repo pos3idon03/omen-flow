@@ -1,14 +1,17 @@
 """The text of an exception can hold a prompt, an address or a key: jobs and plans log its type only."""
 
 import logging
+from types import SimpleNamespace
 
 import pytest
 
 from app.features.agents import deep_agent_orchestrator
+from app.features.channels import file_processor
 from app.features.evaluation import evaluation_manager
 from app.features.queue import worker
+from app.features.queue.redis_pool import redis_manager
 from app.features.queue.tasks import memory_consolidation_task
-from app.features.workflow import agent_tester, memory_extractor
+from app.features.workflow import agent_tester, memory_extractor, workflow_executor
 
 TEXT = "purple-elephant at http://key@host"
 
@@ -58,3 +61,26 @@ async def test_a_plan_that_fails(fake_db, fake_redis, monkeypatch, caplog, broke
 async def fails_at_once(*args, **kwargs):
     await fails()
     yield ""
+
+
+@pytest.mark.parametrize("what", ["evaluation", "memory extraction", "memories", "store", "attachment"])
+async def test_what_goes_wrong_around_a_run(monkeypatch, caplog, what):
+    """None of these stops the run, so the log is the only place that tells."""
+    caplog.set_level(logging.DEBUG)
+    do = workflow_executor
+    if what == "evaluation":
+        monkeypatch.setattr(evaluation_manager, "trigger_evaluation", fails)
+        await do._dispatch_evaluation("t-1", "wf-1", None, [])
+    elif what == "memory extraction":
+        monkeypatch.setattr(redis_manager, "_arq_pool", SimpleNamespace(enqueue_job=fails))
+        await do._dispatch_memory_extraction("wf-1", "t-1", [])
+    elif what == "memories":
+        monkeypatch.setattr(do, "retrieve_relevant_memories", fails)
+        assert await do._retrieve_memories_safe("wf-1", "go") == ""
+    elif what == "store":
+        await do._cleanup_ephemeral_stores(SimpleNamespace(aget_state=fails), {})
+    else:
+        monkeypatch.setattr(file_processor, "process_raw_attachment", fails)
+        raw = [{"original_name": "a.pdf", "file_type": "pdf"}]
+        assert await do._ensure_attachments_processed(raw, "wf-1") == raw
+    assert "ValueError" in caplog.text and "purple-elephant" not in caplog.text

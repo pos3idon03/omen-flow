@@ -105,7 +105,7 @@ async def _dispatch_evaluation(
             node_outputs=node_outputs,
         )
     except Exception as exc:
-        logger.warning("Evaluation dispatch failed (non-fatal): %s", exc)
+        logger.warning("Evaluation dispatch failed (non-fatal): %s", type(exc).__name__)
 
 
 async def _dispatch_memory_extraction(
@@ -131,7 +131,7 @@ async def _dispatch_memory_extraction(
         )
         logger.info("Enqueued memory extraction: workflow=%s thread=%s", workflow_id, thread_id)
     except Exception as exc:
-        logger.warning("Memory extraction dispatch failed (non-fatal): %s", exc)
+        logger.warning("Memory extraction dispatch failed (non-fatal): %s", type(exc).__name__)
 
 _active_run_tasks: dict[str, asyncio.Task] = {}
 _compiled_cache: dict[str, tuple[Any, dict[str, Any], str]] = {}
@@ -241,7 +241,7 @@ async def _ensure_attachments_processed(
             )
             processed[idx] = enriched
         except Exception as exc:
-            logger.warning("Failed to process attachment %s: %s", filename, exc)
+            logger.warning("Failed to process attachment %s: %s", filename, type(exc).__name__)
 
         if publish_fn and run_id:
             await publish_fn(run_id, {
@@ -582,7 +582,7 @@ async def _retrieve_memories_safe(
             tool_ids=tool_ids or [],
         )
     except Exception as exc:
-        logger.warning("Memory retrieval failed (non-fatal): %s", exc)
+        logger.warning("Memory retrieval failed (non-fatal): %s", type(exc).__name__)
         return ""
 
 
@@ -712,7 +712,7 @@ async def _cleanup_ephemeral_stores(
             store_id, deleted_embeds,
         )
     except Exception as exc:
-        logger.warning("Ephemeral store cleanup failed: %s", exc)
+        logger.warning("Ephemeral store cleanup failed: %s", type(exc).__name__)
 
 
 def _build_run_config(
