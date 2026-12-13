@@ -583,7 +583,7 @@ async def run_playground(
                     continue
 
                 try:
-                    result = await tool.ainvoke(tc_args)
+                    result = await tool.ainvoke(tc_args, {"configurable": {"thread_id": thread_id}})
                     result_str = result if isinstance(result, str) else str(result)
                     steps.append({
                         "tool_name": tc_name,

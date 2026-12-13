@@ -10,6 +10,7 @@ import httpx
 from langchain_core.tools import ToolException
 
 from app.features.channels.channel_secrets import scrub
+from app.features.shared_files import names
 from app.utils.config import get_env_int
 from app.utils.logger import get_logger
 from app.utils.url_validator import check_service_url
@@ -106,6 +107,9 @@ def _internal_toolkit_loader(key: str, label: str) -> Any:
 
             loaded = await load_mcp_tools_with_retry(key, _connect)
             namespace_tool_list(loaded, key)
+            if key != "drawio":  # the others read and write files of the shared folder, by name
+                for tool in loaded:
+                    names.keep_to_own_files(tool)
             logger.info("Loaded %d tools from %s MCP", len(loaded), label)
             return loaded
         except Exception as e:

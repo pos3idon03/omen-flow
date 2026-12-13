@@ -8,6 +8,7 @@ from typing import Any
 
 from langchain_core.messages import HumanMessage
 
+from app.features.shared_files.names import upload_name
 from app.features.workflow.agent_text import written
 from app.utils.config import get_markitdown_shared_dir
 from app.utils.logger import get_logger
@@ -25,6 +26,15 @@ def image_block(url: str) -> list[dict[str, Any]]:
         logger.warning("Image of an attachment left out: its address may not be fetched")
         return []
     return [{"type": "image_url", "image_url": {"url": url, "detail": "high"}}]
+
+
+def _known_to_tools(attachment: dict[str, Any]) -> str:
+    """The line that says what the file tools call a file. It has a name of its own in the folder they share."""
+    name = attachment.get("original_name", "file")
+    known = upload_name(attachment.get("storage_path"), name)
+    if not known or attachment.get("file_type") == "voice" or attachment.get("shared_filename"):
+        return ""
+    return f"\n[The tools for Word, Excel, PowerPoint and PDF files know '{name}' under the filename {known}]"
 
 
 def build_human_message(
@@ -62,6 +72,8 @@ def build_human_message(
         text_parts.append("\n".join(manifest_lines))
 
     for att in attachments:
+        if line := _known_to_tools(att):
+            text_parts.append(line)
         file_type = att.get("file_type", "")
         name = att.get("original_name", "file")
 
@@ -107,6 +119,11 @@ def build_human_message(
                     f"shared_filename: {shared_fname}, "
                     f'uri: "file:///{markitdown_dir.lstrip("/")}/{shared_fname}"]'
                 )
+                if stor_path:
+                    text_parts.append(
+                        f"[Attachment info: storage_path='{stor_path}', "
+                        f"filename='{name}', mime_type='{mime}']"
+                    )
             elif doc_id:
                 msg = (
                     f"\n[PDF document '{name}' uploaded — {total} pages, "
@@ -142,6 +159,11 @@ def build_human_message(
                     f"shared_filename: {shared_fname}, "
                     f'uri: "file:///{markitdown_dir.lstrip("/")}/{shared_fname}"]'
                 )
+                if stor_path:
+                    text_parts.append(
+                        f"[Attachment info: storage_path='{stor_path}', "
+                        f"filename='{name}', mime_type='{mime}']"
+                    )
             elif doc_id:
                 msg = (
                     f"\n[Word document '{name}' uploaded — {total} pages, "

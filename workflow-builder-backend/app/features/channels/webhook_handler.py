@@ -9,6 +9,7 @@ from typing import Any
 from app.features.channels import attachment_fetcher, channel_replier, pairing, rate_limit_notice, telegram_mention
 from app.features.channels.channel_secrets import get_secret
 from app.features.queue import queue_manager
+from app.features.shared_files.whose import folder_of_channel
 from app.features.workflow.channel_liaison_flow import start_attachment_summary_gate
 from app.features.workflow.workflows_liaison_internal import needs_attachment_summary
 from app.utils.errors import BackpressureError, RateLimitExceededError
@@ -124,7 +125,7 @@ async def handle_telegram_webhook(
     bot_token = get_secret(channel, "bot_token")
     if bot_token:
         tg_attachments = await attachment_fetcher.fetch_telegram_attachments(
-            bot_token, tg_message,
+            bot_token, tg_message, folder=folder_of_channel(channel),
         )
     return await _enqueue_routed_or_attachment_gate(
         channel, "telegram", text, sender_info, event_payload, tg_attachments or None,

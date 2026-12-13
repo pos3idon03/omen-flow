@@ -28,6 +28,7 @@ import httpx
 from langchain_core.messages import AIMessage
 
 from app.dal import storage_dal
+from app.features.shared_files import names
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
 from app.utils.safe_filename import sanitize_filename
@@ -328,23 +329,12 @@ def _mime_for_filename(filename: str) -> str:
 
 
 def _find_on_shared_volume(filename: str) -> str | None:
-    """Locate *filename* on the shared Docker volume.
-
-    Returns the full path if the file exists, otherwise ``None``.
-    The filename is sanitized to prevent path traversal.
-    """
-    from app.utils.config import get_shared_files_dir
-
+    """The full path of the file that this run calls *filename*, or ``None`` when it has none."""
     try:
-        safe_name = sanitize_filename(filename)
+        path = names.own_path(filename)
     except ValueError:
         return None
-
-    shared_dir = get_shared_files_dir()
-    candidate = os.path.join(shared_dir, safe_name)
-    if os.path.isfile(candidate):
-        return candidate
-    return None
+    return path if os.path.isfile(path) else None
 
 
 async def _upload_shared_file_to_storage(
@@ -461,4 +451,4 @@ async def _resolve_shared_file(url: str, filename: str) -> str | None:
         )
         return None
 
-    return await _upload_shared_file_to_storage(filepath, filename)
+    return await _upload_shared_file_to_storage(filepath, names.shown_name(filename))

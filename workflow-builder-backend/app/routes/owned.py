@@ -1,13 +1,15 @@
-"""Dependencies for routes whose path names a conversation or a run: only its owner and administrators get in."""
+"""Dependencies for routes that name a conversation, a run or a file: only its owner and administrators get in."""
 
 import json
 from collections.abc import AsyncIterator, Awaitable
 
-from fastapi import Depends
+from fastapi import Depends, Request
 
 from app.features.auth import ownership
 from app.features.auth.context import AuthContext
 from app.features.auth.dependencies import get_auth_context
+from app.features.rag import rag_manager
+from app.features.shared_files import whose
 from app.features.workflow import run_event_stream
 from app.routes.refusal import Refusal
 from app.utils.errors import WorkflowBuilderError
@@ -36,6 +38,26 @@ async def own_run(run_id: str, ctx: AuthContext = Depends(get_auth_context)) -> 
 async def may_follow(run_id: str, ctx: AuthContext = Depends(get_auth_context)) -> bool:
     """False for a run that nobody knows any more: it is pending and has no events."""
     return await _or_refuse(ownership.may_follow_run(run_id, ctx))
+
+
+async def own_store(store_id: str, ctx: AuthContext = Depends(get_auth_context)) -> None:
+    """A knowledge base made from a conversation is only for those who may read that. The others are for everybody."""
+    await _or_refuse(rag_manager.require_store(store_id, ctx))
+
+
+async def own_attachments(request: Request, ctx: AuthContext = Depends(get_auth_context)) -> None:
+    """For every route, also a new one: an attachment in the body is an upload of the caller."""
+    kind = request.headers.get("content-type", "").lower()
+    if request.method == "GET" or kind.startswith(("multipart/", "application/x-www-form-urlencoded")):
+        return  # a form has no attachments, and its stream is read already
+    try:
+        body = await request.json()
+    except ValueError:  # no body, or none that a route will accept
+        return
+    try:
+        whose.check_sent(body, ctx)
+    except WorkflowBuilderError as exc:
+        raise Refusal(exc)
 
 
 async def sse_of_run(run_id: str, last_event_id: str, followed: bool) -> AsyncIterator[str]:

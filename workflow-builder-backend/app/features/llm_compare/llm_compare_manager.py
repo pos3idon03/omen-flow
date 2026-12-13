@@ -8,10 +8,13 @@ loop.
 
 from __future__ import annotations
 
+import asyncio
 import json
+import uuid
 from typing import Any, AsyncIterator
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.runnables.config import set_config_context
 
 from app.dal import llm_dal, prompt_dal
 from app.features.workflow.human_message import image_block
@@ -149,15 +152,16 @@ async def _load_tools(tool_ids: list[str]) -> tuple[list[Any], dict[str, Any]]:
 async def _execute_tool_calls_simple(
     tool_calls: list[dict[str, Any]],
     tool_map: dict[str, Any],
+    thread_id: str,
 ) -> list[Any]:
     """Execute tool calls and return ToolMessage results."""
     from app.graph.nodes.agent_node.tool_execution import execute_tool_calls
 
-    return await execute_tool_calls(
-        tool_calls,
-        tool_map,
-        "llm_compare",
-    )
+    # There is no graph here, and the tools ask the config whose files they may use.
+    with set_config_context({"configurable": {"thread_id": thread_id}}) as context:
+        return await asyncio.create_task(
+            execute_tool_calls(tool_calls, tool_map, "llm_compare"), context=context,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -213,6 +217,7 @@ async def stream_llm_compare(
                     yield _sse_event({"type": "token", "content": content})
         else:
             rounds = 0
+            thread_id = f"compare-{uuid.uuid4().hex}"
             while rounds < MAX_TOOL_ROUNDS:
                 rounds += 1
                 response: AIMessage = await llm.ainvoke(messages)
@@ -241,7 +246,7 @@ async def stream_llm_compare(
 
                 messages.append(response)
                 tool_results = await _execute_tool_calls_simple(
-                    response.tool_calls, tool_map,
+                    response.tool_calls, tool_map, thread_id,
                 )
                 for tr in tool_results:
                     yield _sse_event({

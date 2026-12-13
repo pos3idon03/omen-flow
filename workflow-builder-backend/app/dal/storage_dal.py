@@ -12,6 +12,7 @@ under high concurrency).
 
 import asyncio
 import os
+import re
 import unicodedata
 import uuid
 from typing import Any
@@ -21,12 +22,15 @@ import httpx
 
 from app.dal.database import db_manager
 from app.utils.logger import get_logger
+from app.utils.run_thread import current_thread, path_part
+from app.utils.safe_filename import sanitize_for_mcp
 
 logger = get_logger(__name__)
 
 # Supabase project must define this bucket (Storage → New bucket). Override via SUPABASE_STORAGE_BUCKET if needed.
 _default_bucket = "attachments"
 BUCKET_NAME = (os.getenv("SUPABASE_STORAGE_BUCKET") or _default_bucket).strip() or _default_bucket
+MADE_BY_RUNS = "agent-outputs"  # the folder for what the tools of a run make
 SIGNED_URL_EXPIRY = 3600
 _SIGN_RETRIES = 3
 _SIGN_RETRY_DELAY = 1.0
@@ -204,19 +208,25 @@ async def _verify_signed_url(url: str) -> bool:
         return False
 
 
+def _ascii(text: str) -> str:
+    return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+
+
 def _build_storage_path(original_name: str, folder: str = "") -> str:
-    """Build a collision-free storage path from the original filename."""
-    safe_name = original_name.replace(" ", "_")
+    """A path of its own for every file: ``<folder>/<random>_<name>``, in letters that any storage takes.
+
+    The folder says whose the file is (see ``shared_files.whose``). What a run makes
+    goes into the one of its conversation, whichever tool made it.
+    """
     try:
-        safe_name.encode("ascii")
-    except UnicodeEncodeError:
-        stem, _, ext = safe_name.rpartition(".")
-        ascii_stem = unicodedata.normalize("NFKD", stem or safe_name)
-        ascii_stem = ascii_stem.encode("ascii", "ignore").decode("ascii")
-        ascii_stem = ascii_stem.strip("_.- ") or "file"
-        safe_name = f"{ascii_stem}.{ext}" if ext else ascii_stem
-    uid_prefix = uuid.uuid4().hex[:8]
-    unique_name = f"{uid_prefix}_{safe_name}"
+        stem, ext = os.path.splitext(sanitize_for_mcp(original_name))
+    except ValueError:
+        stem, ext = "", ""
+    name = re.sub(r"[^A-Za-z0-9._-]", "_", (_ascii(stem).strip("_.-") or "file") + _ascii(ext))
+    first, _, rest = folder.partition("/")
+    if first == MADE_BY_RUNS:
+        folder = "/".join(part for part in (first, path_part(current_thread()), rest) if part)
+    unique_name = f"{uuid.uuid4().hex}_{name}"
     return f"{folder}/{unique_name}" if folder else unique_name
 
 
@@ -282,8 +292,8 @@ async def upload_file(
 
     Returns dict with ``path`` (storage key) and ``signed_url``.
     The original filename is preserved in the storage path so that
-    browsers display a human-readable name on download.  A short UUID
-    prefix prevents collisions between files that share the same name.
+    browsers display a human-readable name on download.  A random prefix
+    keeps files that share the same name apart.
     """
     storage_path = _build_storage_path(original_name, folder)
 

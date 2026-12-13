@@ -116,8 +116,8 @@ async def test_telegram_attachment_without_text_asks_for_a_description(
 ):
     processed: list[tuple[bytes, str, str]] = []
 
-    async def fake_process_file(data: bytes, filename: str, mime: str) -> Any:
-        processed.append((data, filename, mime))
+    async def fake_process_file(data: bytes, filename: str, mime: str, *, folder: str) -> Any:
+        processed.append((data, filename, mime, folder))
         return SimpleNamespace(
             model_dump=lambda: {"filename": filename, "description": "a photo"},
         )
@@ -127,7 +127,7 @@ async def test_telegram_attachment_without_text_asks_for_a_description(
 
     resp = await client.post("/webhooks/telegram/secret1", json=update, headers=telegram_headers("secret1"))
 
-    assert processed == [(b"jpeg-bytes", "photo.jpg", "image/jpeg")]
+    assert processed == [(b"jpeg-bytes", "photo.jpg", "image/jpeg", "channels/chan-tg-1")]
     assert telegram_api.gets[0][1] == {"file_id": "big"}
     assert "/file/bot123:abc/photos/p1.jpg" in telegram_api.gets[1][0]
     # No job yet: the user is asked to describe the file, and the processed

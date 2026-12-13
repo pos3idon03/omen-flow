@@ -2,23 +2,22 @@
 and return signed download URLs as markdown links."""
 
 import asyncio
+import contextvars
 import os
 from typing import Any
 
 from langchain_core.tools import StructuredTool
 
 from app.dal import storage_dal
+from app.features.shared_files import names
 from app.utils.config import (
     get_download_file_wait_base_seconds,
     get_download_file_wait_retries,
-    get_shared_files_dir,
 )
 from app.utils.logger import get_logger
 from app.utils.safe_filename import sanitize_for_mcp
 
 logger = get_logger(__name__)
-
-SHARED_DIR = get_shared_files_dir()
 
 MIME_MAP: dict[str, str] = {
     ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -90,22 +89,28 @@ async def _wait_for_file(path: str, safe_name: str) -> None:
             return
 
     raise FileNotFoundError(
-        f"File '{safe_name}' not found in shared volume at {SHARED_DIR}. "
+        f"File '{safe_name}' not found among the files of this conversation. "
         f"Make sure the file was created before requesting a download link."
     )
 
 
 async def _upload_and_get_link(filename: str, category: str) -> str:
-    """Read a file from the shared volume, upload to Supabase, return a markdown link."""
+    """Read a file of this run from the shared volume, upload to Supabase, return a markdown link.
+
+    It is gone from the volume then, except for the run's copy of an upload, which the
+    agent may go on changing. The upload itself is never touched.
+    """
     safe_name = sanitize_for_mcp(filename)
     category = _resolve_category(safe_name, category)
 
-    path = os.path.join(SHARED_DIR, safe_name)
+    path = await asyncio.to_thread(names.own_path, safe_name)
     await _wait_for_file(path, safe_name)
 
     with open(path, "rb") as f:
         file_bytes = f.read()
 
+    keep = names.is_upload(safe_name)
+    safe_name = names.shown_name(safe_name)
     content_type = _resolve_mime(safe_name)
     folder = f"agent-outputs/{category}"
 
@@ -118,6 +123,8 @@ async def _upload_and_get_link(filename: str, category: str) -> str:
 
     logger.info("Uploaded agent output '%s' → %s", safe_name, folder)
 
+    if keep:
+        return f"[{safe_name}]({signed_url})"
     try:
         os.unlink(path)
         logger.info("Cleaned up shared-volume file '%s'", path)
@@ -133,7 +140,8 @@ def _sync_upload(filename: str, category: str) -> str:
     if loop.is_running():
         import concurrent.futures
         with concurrent.futures.ThreadPoolExecutor() as pool:
-            future = pool.submit(asyncio.run, _upload_and_get_link(filename, category))
+            in_this_run = contextvars.copy_context().run
+            future = pool.submit(in_this_run, asyncio.run, _upload_and_get_link(filename, category))
             return future.result()
     return loop.run_until_complete(_upload_and_get_link(filename, category))
 

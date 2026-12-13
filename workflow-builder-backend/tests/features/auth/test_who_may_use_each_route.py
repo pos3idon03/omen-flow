@@ -108,7 +108,6 @@ TABLE = {
         GET /runs/{run_id}/status
         POST /runs/{run_id}/terminate
         POST /attachments/upload
-        POST /attachments/process
         GET /chat/workflows
         POST /chat/route/match
         POST /chat/conversations

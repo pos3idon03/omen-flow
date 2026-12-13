@@ -71,8 +71,12 @@ def has_telegram_file(tg_message: dict[str, Any]) -> bool:
 async def fetch_telegram_attachments(
     bot_token: str,
     tg_message: dict[str, Any],
+    *,
+    folder: str,
 ) -> list[dict[str, Any]]:
     """Download attachments from a Telegram message and process them.
+
+    ``folder`` says whose they are (see ``shared_files.whose``).
 
     Uses the Bot API ``getFile`` + file download endpoints.
     Returns a list of ``AttachmentPayload.model_dump()`` dicts.
@@ -110,7 +114,7 @@ async def fetch_telegram_attachments(
                 dl_resp.raise_for_status()
                 file_bytes = dl_resp.content
 
-                payload = await process_file(file_bytes, filename, mime_type)
+                payload = await process_file(file_bytes, filename, mime_type, folder=folder)
                 results.append(payload.model_dump())
                 logger.info("Processed Telegram attachment: %s (%s)", filename, mime_type)
             except Exception as exc:

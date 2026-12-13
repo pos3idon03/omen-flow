@@ -28,7 +28,7 @@ async def _use_both(channel: dict) -> None:
     await channel_manager._delete_telegram_webhook(channel)
     await channel_replier.send_channel_message(channel, "telegram", "hi", {"chat_id": "7"})
     await attachment_fetcher.fetch_telegram_attachments(
-        "123:abc", {"document": {"file_id": "f", "file_name": "a.pdf", "mime_type": "application/pdf"}})
+        "123:abc", {"document": {"file_id": "f", "file_name": "a.pdf", "mime_type": "application/pdf"}}, folder="channels/c")
 
 
 async def test_the_real_services_are_asked_by_default(asked, telegram_channel, monkeypatch):

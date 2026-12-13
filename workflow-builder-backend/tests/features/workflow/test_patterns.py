@@ -15,7 +15,7 @@ from tests.features.workflow.test_unfinished_runs import LONG, quick
 SIGNED = ("https://", "a.co", "/storage/v1/object/sign/", "b")
 LINK = ("[", "a", "](", *SIGNED, ")")
 GEMINI = ("[", "a", "](", "https://generativelanguage.googleapis.com/", "b", ")")
-FILE = ("shared_filename:", " ", "a.pdf", ", ", "uri:")
+FILE = ("storage_path='", "a", "', filename='", "b", "', mime_type=")
 STORED = {"b.pdf": "https://a.co/storage/v1/object/sign/b.pdf?token=c"}
 TEXT = ("[", "PDF content", " ", "-", " a", "]:\n", "b", "\n[")
 

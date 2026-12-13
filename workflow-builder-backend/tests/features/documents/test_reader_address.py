@@ -13,15 +13,14 @@ COMPOSE = pathlib.Path(__file__).parents[4] / "docker-compose.yml"
 
 
 @pytest.mark.parametrize("use,asked", [
-    (lambda: file_processor._process_pdf(b"x", "a.pdf"), "POST /pdf/upload"),
-    (lambda: file_processor._process_document(b"x", "a.docx"), "POST /pdf/upload"),
+    (lambda: file_processor._process_pdf(b"x", "a.pdf", shared_name=None), "POST /pdf/upload"),
+    (lambda: file_processor._process_document(b"x", "a.docx", shared_name=None), "POST /pdf/upload"),
     (lambda: ocr_extractor._ocr_via_documents_reader(b"x", "a.png"), "POST /ocr/image"),
     (lambda: document_reader_tool.create_read_document_pages_tool().ainvoke({"document_id": "d"}), "GET /pdf/d/pages"),
     (lambda: document_reader_tool.create_get_document_info_tool().ainvoke({"document_id": "d"}), "GET /pdf/d/metadata"),
     (lambda: document_reader_tool.delete_document("d"), "DELETE /pdf/d"),
 ])
-async def test_everyone_asks_the_same_reader(reader, monkeypatch, tmp_path, use, asked):
-    monkeypatch.setattr(file_processor, "SHARED_VOLUME_DIR", str(tmp_path))
+async def test_everyone_asks_the_same_reader(reader, use, asked):
     reader.documents["d"] = "text"
     await use()
     assert reader.asked == [asked]

@@ -305,7 +305,7 @@ async def test_failed_attachment_download_does_not_log_the_token(monkeypatch, ca
     monkeypatch.setattr(attachment_fetcher, "httpx", _raising(_url_error()))
     msg = {"photo": [{"file_id": "f"}]}
     with caplog.at_level(logging.DEBUG):
-        assert await attachment_fetcher.fetch_telegram_attachments(TOKEN, msg) == []
+        assert await attachment_fetcher.fetch_telegram_attachments(TOKEN, msg, folder="channels/c") == []
     assert "SECRET" not in caplog.text
 
 
@@ -332,7 +332,7 @@ async def test_failed_attachment_status_error_does_not_log_the_token(monkeypatch
     monkeypatch.setattr(attachment_fetcher, "httpx", _Stub)
     with caplog.at_level(logging.DEBUG):
         out = await attachment_fetcher.fetch_telegram_attachments(
-            TOKEN, {"photo": [{"file_id": "f"}]},
+            TOKEN, {"photo": [{"file_id": "f"}]}, folder="channels/c",
         )
     assert out == []
     assert "SECRET" not in caplog.text

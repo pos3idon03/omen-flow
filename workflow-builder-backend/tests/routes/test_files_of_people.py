@@ -1,9 +1,12 @@
 """Files that people send along and fetch: kinds, sizes, names, and nothing outside the shared folder."""
 
+import uuid
+
 import pytest
 
 from app.dal import storage_dal
 from app.features.channels import file_processor
+from app.features.shared_files import names
 from app.features.tools import file_download_tool
 
 MB = 1024 * 1024
@@ -16,12 +19,13 @@ def stored(monkeypatch, tmp_path):
     files: dict[str, bytes] = {}
 
     async def upload(file_bytes, filename, content_type, folder=""):
-        files[f"{folder}/{filename}"] = file_bytes
-        return {"path": f"{folder}/{filename}", "signed_url": f"https://storage.example/{len(files)}"}
+        path = f"{folder}/{uuid.uuid4().hex}_{filename}"
+        files[path] = file_bytes
+        return {"path": path, "signed_url": f"https://storage.example/{len(files)}"}
 
     (tmp_path / "shared").mkdir()
     monkeypatch.setattr(storage_dal, "upload_file", upload)
-    monkeypatch.setattr(file_processor, "SHARED_VOLUME_DIR", str(tmp_path / "shared"))
+    monkeypatch.setenv("SHARED_FILES_DIR", str(tmp_path / "shared"))
     return files
 
 
@@ -52,7 +56,7 @@ async def test_any_name_is_stored_in_the_folder_and_nowhere_else(upload, stored,
     assert response.status_code == 200 and len(stored) == 1
     assert "/" not in response.json()["attachment"]["original_name"]
     outside = [p for p in tmp_path.rglob("*") if p.is_file() and p.parent != tmp_path / "shared"]
-    assert outside == [] and len(list((tmp_path / "shared").iterdir())) <= 1
+    assert outside == [] and len(list((tmp_path / "shared").iterdir())) == 1
 
 
 async def test_the_storage_is_down(upload, monkeypatch):
@@ -67,8 +71,7 @@ async def test_the_storage_is_down(upload, monkeypatch):
 # -- a file that an agent made, which its tool puts in the storage ------------------------------------------------------------------------
 
 @pytest.fixture
-def give(monkeypatch, tmp_path):
-    monkeypatch.setattr(file_download_tool, "SHARED_DIR", str(tmp_path / "shared"))
+def give(monkeypatch):
     monkeypatch.setenv("DOWNLOAD_FILE_WAIT_RETRIES", "0")
     tools = {tool.name: tool for tool in file_download_tool.create_file_download_tools()}
     return lambda name: tools["get_pdf_download_link"].ainvoke({"filename": name})
@@ -83,7 +86,7 @@ async def test_nothing_outside_the_shared_folder_is_given(give, stored, tmp_path
 
 
 async def test_a_file_stays_until_it_is_in_the_storage(give, stored, tmp_path, monkeypatch):
-    file = tmp_path / "shared" / "report.pdf"
+    file = tmp_path / "shared" / names.own_name("report.pdf")
     file.write_bytes(b"report")
     with monkeypatch.context() as patch:
         async def down(*args, **kwargs):

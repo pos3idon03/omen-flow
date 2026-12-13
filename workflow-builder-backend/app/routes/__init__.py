@@ -3,6 +3,7 @@
 from fastapi import Depends, FastAPI
 
 from app.features.auth.dependencies import require_platform_user_dep
+from app.routes.owned import own_attachments
 from app.routes.health import router as health_router
 from app.routes.workflows import router as workflow_router
 from app.routes.nodes import router as node_router
@@ -47,7 +48,7 @@ from app.routes.versions import (
 
 
 def register_routers(app: FastAPI) -> None:
-    _p = [Depends(require_platform_user_dep)]
+    _p = [Depends(require_platform_user_dep), Depends(own_attachments)]
 
     app.include_router(health_router, tags=["Health"])
     app.include_router(workflow_router, prefix="/workflows", tags=["Workflows"], dependencies=_p)

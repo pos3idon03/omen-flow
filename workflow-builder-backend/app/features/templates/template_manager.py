@@ -1,15 +1,14 @@
 """Orchestration layer for document template operations."""
 
-import os
 from typing import Any, Optional
 
 from app.dal import templates_dal, storage_dal
+from app.features.shared_files import names
 from app.models.template import (
     CATEGORY_ALLOWED_EXTENSIONS,
     MAX_TEMPLATE_SIZE,
     TemplateCategory,
 )
-from app.utils.config import get_shared_files_dir
 from app.utils.errors import WorkflowBuilderError
 from app.utils.logger import get_logger
 from app.utils.safe_filename import sanitize_filename
@@ -164,9 +163,6 @@ async def get_templates_for_node(template_ids: list[str]) -> list[dict[str, Any]
     return rows
 
 
-_SHARED_DIR = get_shared_files_dir()
-
-
 async def download_templates_to_shared(
     template_ids: list[str],
 ) -> list[dict[str, Any]]:
@@ -190,13 +186,8 @@ async def download_templates_to_shared(
         if storage_path:
             try:
                 file_bytes = await storage_dal.download_file(storage_path)
-                dest = os.path.join(_SHARED_DIR, local_filename)
-                os.makedirs(_SHARED_DIR, exist_ok=True)
-                with open(dest, "wb") as fh:
-                    fh.write(file_bytes)
-                logger.info(
-                    "Downloaded template '%s' → %s", row.get("name"), dest,
-                )
+                names.put_template(local_filename, file_bytes)
+                logger.info("Downloaded template '%s' → %s", row.get("name"), local_filename)
             except Exception as exc:
                 logger.warning(
                     "Failed to download template '%s' to shared volume: %s",

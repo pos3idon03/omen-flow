@@ -184,7 +184,7 @@ def _kept(evaluation: str) -> int:
 def test_the_patterns_still_find_what_they_are_for():
     files: list = []
     document_ingestion_node._collect_shared_file_refs(
-        "[PDF content - a b.pdf]:\nLine [1]\nLine 2\n[PDF document 'c.pdf' uploaded, shared_filename: c.pdf, uri: \"x\"]", files,
+        "[PDF content - a b.pdf]:\nLine [1]\nLine 2\n[Attachment info: storage_path='people/u/x_c.pdf', filename='c.pdf', mime_type='x']", files,
     )
     assert {f["original_name"] for f in files} == {"a b.pdf", "c.pdf"}
     assert next(f for f in files if f["original_name"] == "a b.pdf")["pre_extracted_text"] == "Line [1]\nLine 2"

@@ -88,7 +88,7 @@ async def test_a_renewal_that_could_not_be_stored_does_not_cut_the_bot_off(clien
 
 @pytest.fixture
 def photo(monkeypatch, telegram_api):  # noqa: F811
-    async def read(data, filename, mime):
+    async def read(data, filename, mime, *, folder):
         return SimpleNamespace(model_dump=lambda: {"filename": filename})
 
     monkeypatch.setattr(attachment_fetcher, "process_file", read)

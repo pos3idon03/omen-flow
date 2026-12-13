@@ -45,8 +45,8 @@ class AttachmentPayload(BaseModel):
     )
     storage_path: Optional[str] = Field(
         None,
-        description="Internal storage path for cleanup",
-        examples=["attachments/org_abc/report.pdf"],
+        description="Where the storage has the file. Its first folders say whose it is",
+        examples=["people/5b1c.../pdf/0f3a..._report.pdf"],
     )
     document_id: Optional[str] = Field(
         None,
@@ -61,7 +61,7 @@ class AttachmentPayload(BaseModel):
     shared_filename: Optional[str] = Field(
         None,
         description="Filename on the shared volume for MarkItDown-based document processing",
-        examples=["tmp_abc123_report.pdf"],
+        examples=["0f3a..._report.pdf"],
     )
 
 
@@ -78,33 +78,13 @@ class UploadResponse(BaseModel):
     )
 
 
-class ProcessAttachmentRequest(BaseModel):
-    """Request to process a previously uploaded (raw) attachment."""
-
-    attachment: AttachmentPayload = Field(
-        description="Raw attachment metadata from a deferred upload.",
-    )
-    pdf_ocr_mode: str = Field(
-        default="pymupdf",
-        description="PDF extraction engine: pymupdf, paddleocr, markitdown, or llm_ocr",
-    )
-    workflow_id: Optional[str] = Field(
-        None,
-        description="Workflow ID for resolving pdf_ocr_mode and LLM config",
-    )
-    agent_id: Optional[str] = Field(
-        None,
-        description="Agent ID for resolving LLM config when using llm_ocr",
-    )
-
-
 class RefreshUrlRequest(BaseModel):
     """Request to generate a fresh signed URL for an existing stored file."""
 
     storage_path: Optional[str] = Field(
         None,
         description="Direct storage path (preferred). Exactly one of storage_path or signed_url is required.",
-        examples=["attachments/org_abc/report.pdf"],
+        examples=["people/5b1c.../pdf/0f3a..._report.pdf"],
     )
     signed_url: Optional[str] = Field(
         None,
