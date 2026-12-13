@@ -20,6 +20,8 @@ function end(ended: string | null): void {
     if (token() !== ended) return;
     const { user, clearSession } = useAuthStore.getState();
     const path = window.location.pathname;
+    // Until the page is gone the guard shows that it loads, and does not go to the sign-in page itself.
+    useAuthStore.setState({ hydrated: false });
     clearSession();
     noteEnd(user?.id, path);
     window.location.replace('/signin');

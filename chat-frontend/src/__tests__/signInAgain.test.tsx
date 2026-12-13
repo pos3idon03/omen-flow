@@ -1,15 +1,17 @@
 import { useState } from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import SignInPage from '../pages/SignInPage';
-import { login } from '../api/auth';
+import AuthGuard from '../components/auth/AuthGuard';
+import { fetchMe, login } from '../api/auth';
+import apiClient from '../api/client';
 import { useKeptText } from '../hooks/useKeptText';
 import { useAuthStore } from '../stores/authStore';
 import { keepRefused, noteEnd, takeKept } from '../utils/signInEnd';
 
-vi.mock('../api/auth', async (original) => ({ ...(await original<typeof import('../api/auth')>()), login: vi.fn() }));
+vi.mock('../api/auth', () => ({ login: vi.fn(), fetchMe: vi.fn(), isTwoFactorChallenge: () => false }));
 
 const SENTENCE = /Your sign-in has ended\. Please sign in again/;
 const person = (id: string) => ({ id, username: id, email: `${id}@x.com`, platform_role: 'Builder', workflow_access: [] });
@@ -37,6 +39,31 @@ describe('after a sign-in has ended', () => {
     localStorage.clear();
     sessionStorage.clear();
     window.history.replaceState({}, '', '/position/3');
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('the page is left once: nothing shows the sign-in page before it loads', async () => {
+    const replace = vi.fn();
+    vi.stubGlobal('location', { pathname: '/position/3', replace });
+    useAuthStore.getState().setSession('t', person('ann') as never);
+    vi.mocked(fetchMe).mockResolvedValueOnce({ user: person('ann') as never });
+    render(
+      <MemoryRouter initialEntries={['/position/3']}>
+        <Routes>
+          <Route path="/signin" element={<p>Sign in</p>} />
+          <Route element={<AuthGuard />}><Route path="/position/3" element={<p>The position</p>} /></Route>
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText('The position')).toBeInTheDocument();
+    vi.mocked(fetchMe).mockRejectedValue(Object.assign(new Error('Ended'), { status: 401 }));
+    await expect(apiClient.get('/x', {
+      adapter: (config) => Promise.reject(Object.assign(new Error('x'), { config, response: { status: 401, data: {} } })),
+    })).rejects.toMatchObject({ status: 401 });
+    await vi.waitFor(() => expect(replace).toHaveBeenCalledWith('/signin'));
+    expect(await screen.findByText('Loading…')).toBeInTheDocument();
+    expect(screen.queryByText('Sign in')).not.toBeInTheDocument();
   });
 
   it('the sign-in page says so, and leads back to where the person was', async () => {
