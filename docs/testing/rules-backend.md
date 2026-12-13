@@ -193,6 +193,9 @@ app really has, so a new route without a decision fails there.
 | Files are written and read in the workspace only | sandbox `paths`: `path_outside_the_workspace_is_refused` |
 | A bundled MCP server asks for the key. All five have the same check | mcp `key`: `every_server_has_the_same_check_and_uses_it`, `without_the_key_nothing_comes_through`, `the_host_header_cannot_pretend_to_be_the_health_check` |
 | It starts at once, and ends when its program does not answer | mcp `start`: `a_server_that_answers_is_used`, `a_server_that_never_answers_ends_the_proxy` |
+| The agent is told when its sandbox was replaced and its files are gone, when an output was cut, and what is too large | `sandbox_sessions`: `a_sandbox_that_has_expired_is_replaced`, `the_file_that_went_with_the_sandbox_is_not_just_missing`, `the_agent_sees_that_an_output_was_cut`, `a_file_that_is_too_large_is_told_with_the_limit` |
+| The agent knows what its sandbox has, if it can load more, and which package could not be installed | `sandbox_sessions`: `the_agent_knows_what_is_there_and_if_it_can_load_more`, `a_package_that_cannot_be_installed_is_told_to_the_agent` |
+| The start of one sandbox holds up no other conversation | `sandbox_sessions`: `a_slow_start_holds_up_no_other_conversation` |
 
 ## Schedules
 
