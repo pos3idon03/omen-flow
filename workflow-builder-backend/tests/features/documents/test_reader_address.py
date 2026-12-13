@@ -42,3 +42,14 @@ def test_compose_gives_the_worker_the_same_address_as_the_backend():
         for name in ("workflow-builder-backend", "workflow-worker")
     )
     assert backend and worker == backend
+
+
+@pytest.mark.skipif(not COMPOSE.exists(), reason="the container has only the backend")
+def test_compose_keeps_the_files_of_the_reader_in_a_volume_of_its_own():
+    compose = yaml.safe_load(COMPOSE.read_text())
+    users = {
+        (name, mount) for name, service in compose["services"].items()
+        for mount in service.get("volumes", []) if str(mount).startswith("documents-reader-data:")
+    }
+    assert users == {("documents-reader", "documents-reader-data:/app/data/documents")}
+    assert "documents-reader-data" in compose["volumes"]

@@ -351,6 +351,8 @@ services:
       - "127.0.0.1:8030:8030"
     volumes:
       - shared-files:/app/data/shared
+      # The text of files that a run still reads. It may wait days for an approval.
+      - documents-reader-data:/app/data/documents
       - ./documents-reader/app:/app/app
       - ./documents-reader/tests:/app/tests
       - paddlex-models:/root/.paddlex/official_models
@@ -764,6 +766,7 @@ networks:
 volumes:
   app-db-data:
   shared-files:
+  documents-reader-data:
   neo4j-data:
   ollama-data:
   redis-data:

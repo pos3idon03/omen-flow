@@ -12,6 +12,7 @@ from app.dtos.pdf_dto import (
     PdfUploadResponse,
 )
 from app.features.pdf_store import (
+    DocumentNotSavedError,
     delete_document,
     get_metadata,
     get_pages,
@@ -64,6 +65,8 @@ async def upload_document(
 
     try:
         doc = store_document(file_bytes, filename, method=method)
+    except DocumentNotSavedError as exc:
+        raise HTTPException(status_code=507, detail=str(exc))
     except Exception as exc:
         raise HTTPException(
             status_code=422,
@@ -102,7 +105,7 @@ async def read_metadata(document_id: str):
 
 @router.delete("/{document_id}", status_code=204)
 async def remove_document(document_id: str):
-    """Delete a stored document to free memory."""
+    """Delete a stored document."""
     deleted = delete_document(document_id)
     if not deleted:
         raise HTTPException(status_code=404, detail="Document not found")

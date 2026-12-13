@@ -316,6 +316,7 @@ changed, build `sandbox-base` again (step 3).
 | `checkpoint-db` | Paused runs, waiting plans and approvals |
 | `redis` volume | The job queue, and waiting plans |
 | `shared-files` volume | Files and the version history of workflows |
+| `documents-reader-data` volume | Files that waiting runs still have to read, for up to 7 days, with the `ocr` profile |
 | `neo4j` volume | Graph RAG, with the `graph` profile |
 | The Supabase project | Accounts and roles. See its own backup settings |
 
@@ -333,6 +334,10 @@ docker run --rm --volumes-from redis -v "$B:/backup" alpine \
   tar czf /backup/redis.tar.gz -C /data .
 docker run --rm --volumes-from workflow-worker -v "$B:/backup" alpine \
   tar czf /backup/shared-files.tar.gz -C /app/data/shared .
+
+# Only with the ocr profile:
+docker run --rm --volumes-from documents-reader -v "$B:/backup" alpine \
+  tar czf /backup/documents.tar.gz -C /app/data/documents .
 
 # Only with the graph profile. Neo4j must not run while its files are copied.
 docker compose stop neo4j
@@ -354,7 +359,7 @@ same version of the code as the backup, and run this in the repository.
 > [!WARNING]
 > This overwrites the `.env` files in the repository, with every key and password
 > in them, and replaces both databases. Do not run it over data you still need: the
-> Redis, shared and Neo4j files would be mixed with those of the backup. The first
+> Redis, shared, document and Neo4j files would be mixed with those of the backup. The first
 > command keeps a copy of the present `.env` files in your home folder.
 
 ```bash
@@ -369,6 +374,9 @@ docker run --rm --volumes-from redis -v "$B:/backup" alpine \
   tar xzf /backup/redis.tar.gz -C /data
 docker run --rm --volumes-from workflow-worker -v "$B:/backup" alpine \
   tar xzf /backup/shared-files.tar.gz -C /app/data/shared
+# Only with the ocr profile:
+docker run --rm --volumes-from documents-reader -v "$B:/backup" alpine \
+  tar xzf /backup/documents.tar.gz -C /app/data/documents
 # Only with the graph profile:
 docker run --rm --volumes-from neo4j -v "$B:/backup" alpine \
   tar xzf /backup/neo4j.tar.gz -C /data

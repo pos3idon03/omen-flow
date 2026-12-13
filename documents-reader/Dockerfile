@@ -14,7 +14,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY app ./app
 COPY main.py .
 
-RUN mkdir -p /app/data/shared
+RUN mkdir -p /app/data/shared /app/data/documents
 
 ENV PYTHONUNBUFFERED=1
 
