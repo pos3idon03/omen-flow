@@ -5,7 +5,9 @@ import {
   deletePlannerConversation,
 } from '../../api/agents';
 import type { PlannerConversation } from '../../types/agent';
+import { useUIStore } from '../../stores/uiStore';
 import ConversationRow from './ConversationRow';
+import ListFailed from './ListFailed';
 
 interface AgentPlannerSidebarProps {
   activeConversationId: string | null;
@@ -22,13 +24,16 @@ export default function AgentPlannerSidebar({
 }: AgentPlannerSidebarProps) {
   const [conversations, setConversations] = useState<PlannerConversation[]>([]);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const addToast = useUIStore((s) => s.addToast);
 
   const load = useCallback(async () => {
+    setFailed(false);
     try {
       const res = await listPlannerConversations();
       setConversations(res.conversations);
     } catch {
-      /* best effort */
+      setFailed(true);
     } finally {
       setLoading(false);
     }
@@ -46,7 +51,7 @@ export default function AgentPlannerSidebar({
         onNewChat();
       }
     } catch {
-      /* best effort */
+      addToast('The conversation could not be deleted. It is still in the list; try again.', 'error');
     }
   };
 
@@ -78,7 +83,8 @@ export default function AgentPlannerSidebar({
             onDelete={() => handleDelete(conv.id)}
           />
         ))}
-        {!loading && conversations.length === 0 && (
+        {failed && <ListFailed what="conversations" onRetry={() => { setLoading(true); void load(); }} />}
+        {!loading && !failed && conversations.length === 0 && (
           <p className="px-3 py-4 text-xs text-spotify-lightgray text-center">
             No conversations yet
           </p>

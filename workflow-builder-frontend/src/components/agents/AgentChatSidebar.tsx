@@ -4,6 +4,7 @@ import { listChatThreads, deleteChatThread } from '../../api/agents';
 import { useUIStore } from '../../stores/uiStore';
 import type { AgentThreadSummary } from '../../types/agent';
 import ConversationRow from './ConversationRow';
+import ListFailed from './ListFailed';
 
 interface AgentChatSidebarProps {
   agentId: string;
@@ -22,14 +23,16 @@ export default function AgentChatSidebar({
 }: AgentChatSidebarProps) {
   const [threads, setThreads] = useState<AgentThreadSummary[]>([]);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
   const addToast = useUIStore((s) => s.addToast);
 
   const load = useCallback(async () => {
+    setFailed(false);
     try {
       const result = await listChatThreads(agentId);
       setThreads(result);
     } catch {
-      /* best effort */
+      setFailed(true);
     } finally {
       setLoading(false);
     }
@@ -79,7 +82,8 @@ export default function AgentChatSidebar({
             onDelete={() => handleDelete(t.thread_id)}
           />
         ))}
-        {!loading && threads.length === 0 && (
+        {failed && <ListFailed what="threads" onRetry={() => { setLoading(true); void load(); }} />}
+        {!loading && !failed && threads.length === 0 && (
           <p className="px-3 py-4 text-xs text-spotify-lightgray text-center">
             No threads yet
           </p>

@@ -635,6 +635,13 @@ export const useChatStore = create<ChatStore>((set, get) => {
   },
 
   deleteConversation: async (id) => {
+    // The server first: a failure leaves the conversation, its run and its place on the screen as they were.
+    try {
+      await apiDeleteConversation(id);
+    } catch (err) {
+      // A conversation the server no longer knows is gone, which is what was asked for.
+      if ((err as { status?: number } | null)?.status !== 404) throw err;
+    }
     dropRuns(id);
     forgetActiveRuns(id);
     endRun(id);
@@ -645,11 +652,6 @@ export const useChatStore = create<ChatStore>((set, get) => {
     set({ conversations, activeConversationId: activeId });
     if (wasActive) {
       navigateToConversation(null);
-    }
-    try {
-      await apiDeleteConversation(id);
-    } catch {
-      /* best-effort */
     }
   },
 

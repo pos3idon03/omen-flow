@@ -13,6 +13,7 @@ import { useChatStore, setChatNavigate, clearChatNavigate } from '../stores/chat
 import { useDeepAgentStore } from '../stores/deepAgentStore';
 import { useWorkflowStore } from '../stores/workflowStore';
 import { useAuthStore } from '../stores/authStore';
+import { useUIStore } from '../stores/uiStore';
 import { listThreads, type UnifiedThreadRecord, type ThreadsFilterParams } from '../api/history';
 import { deleteDeepAgentConversation } from '../api/deepAgent';
 import { endOfDay, startOfDay } from '../utils/dateFilters';
@@ -52,6 +53,7 @@ export default function ThreadsPage() {
   const conversations = useChatStore((s) => s.conversations);
   const loadDeepConv = useDeepAgentStore((s) => s.loadConversation);
   const user = useAuthStore((s) => s.user);
+  const addToast = useUIStore((s) => s.addToast);
 
   const [hydrated, setHydrated] = useState(false);
   const [allThreads, setAllThreads] = useState<UnifiedThreadRecord[]>([]);
@@ -201,23 +203,22 @@ export default function ThreadsPage() {
 
   const handleDelete = useCallback(
     async (t: UnifiedThreadRecord) => {
-      if (t.kind === 'deep_agent') {
-        try {
+      try {
+        if (t.kind === 'deep_agent') {
           await deleteDeepAgentConversation(t.id);
-          setAllThreads((prev) => prev.filter((d) => d.id !== t.id));
           if (activeDeepAgentId === t.id) {
             setActiveDeepAgentId(null);
             navigate('/threads', { replace: true });
           }
-        } catch {
-          /* non-critical */
+        } else {
+          await deleteConversation(t.id);
         }
-      } else {
-        deleteConversation(t.id);
         setAllThreads((prev) => prev.filter((d) => d.id !== t.id));
+      } catch {
+        addToast(`The thread "${t.entity_name || t.title || 'Not Defined'}" could not be deleted. It is still in the list; try again.`, 'error');
       }
     },
-    [deleteConversation, activeDeepAgentId, navigate],
+    [deleteConversation, activeDeepAgentId, navigate, addToast],
   );
 
   const isDeepAgentDetail = !!conversationId && activeDeepAgentId === conversationId;
