@@ -125,12 +125,12 @@ async def delete_store(store_id: str) -> bool:
     try:
         await neo4j_dal.clear_store_data(store_id, database=neo4j_db)
     except Exception as e:
-        logger.warning("Failed to clear Neo4j data for store %s: %s", store_id, e)
+        logger.warning("Failed to clear Neo4j data for store %s: %s", store_id, type(e).__name__)
 
     try:
         await vector_dal.delete_embeddings_for_store(store_id)
     except Exception as e:
-        logger.warning("Failed to delete embeddings for store %s: %s", store_id, e)
+        logger.warning("Failed to delete embeddings for store %s: %s", store_id, type(e).__name__)
 
     documents = await rag_dal.list_documents(store_id)
     for doc in documents:
@@ -174,8 +174,8 @@ async def upload_document(
     await rag_dal.increment_store_counters(store_id, doc_delta=1)
 
     logger.info(
-        "Uploaded document '%s' to store %s (%d bytes, type=%s)",
-        filename, store_id, len(file_bytes), content_type,
+        "Uploaded document %s to store %s (%d bytes, type=%s)",
+        doc["id"], store_id, len(file_bytes), content_type,
     )
     return doc
 

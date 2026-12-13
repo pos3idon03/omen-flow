@@ -269,8 +269,8 @@ async def validate_agent_task(
     retry_instruction = str(data.get("retry_instruction", ""))[:2000]
 
     logger.info(
-        "Task judge verdict for agent '%s': satisfied=%s reason=%s",
-        node_name, satisfied, reason[:120],
+        "Task judge verdict for agent '%s': satisfied=%s",
+        node_name, satisfied,
     )
 
     return TaskValidationResult(

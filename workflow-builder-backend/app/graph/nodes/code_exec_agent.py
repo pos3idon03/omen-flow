@@ -199,7 +199,7 @@ async def run_code_exec(
         try:
             await executor.cleanup()
         except Exception as exc:
-            logger.warning("Agent '%s': sandbox cleanup failed: %s", node_name, exc)
+            logger.warning("Agent '%s': sandbox cleanup failed: %s", node_name, type(exc).__name__)
 
     return all_new_messages, "success", []
 

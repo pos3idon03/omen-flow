@@ -102,8 +102,8 @@ async def run_rag_extraction(ctx: dict, store_id: str) -> dict[str, Any]:
                 )
 
             logger.info(
-                "Processing document %d/%d: '%s' (%d bytes, type=%s)",
-                idx, doc_total, doc_name,
+                "Processing document %d/%d: %s (%d bytes, type=%s)",
+                idx, doc_total, doc["id"],
                 doc.get("file_size", 0), doc.get("file_type", "unknown"),
             )
 
@@ -129,10 +129,10 @@ async def run_rag_extraction(ctx: dict, store_id: str) -> dict[str, Any]:
                     "document_name": doc_name,
                     "error_message": "Download failed",
                 })
-                logger.warning("Skipping document '%s': download failed", doc_name)
+                logger.warning("Skipping document %s: download failed", doc["id"])
                 continue
 
-            logger.info("Downloaded '%s': %d bytes", doc_name, len(file_bytes))
+            logger.info("Downloaded %s: %d bytes", doc["id"], len(file_bytes))
 
             await publish_event(store_id, {
                 "type": "document_progress",
@@ -149,8 +149,8 @@ async def run_rag_extraction(ctx: dict, store_id: str) -> dict[str, Any]:
                 remove_stop_words=config.preprocessing.remove_stop_words,
             )
             logger.info(
-                "Document '%s' text: %d chars raw -> %d chars after preprocessing",
-                doc_name, len(raw_text), len(processed_text),
+                "Document %s text: %d chars raw -> %d chars after preprocessing",
+                doc["id"], len(raw_text), len(processed_text),
             )
 
             await publish_event(store_id, {
@@ -215,10 +215,10 @@ async def run_rag_extraction(ctx: dict, store_id: str) -> dict[str, Any]:
             })
 
             logger.info(
-                "Document %d/%d '%s' complete: %d chunks, %d embeddings "
+                "Document %d/%d %s complete: %d chunks, %d embeddings "
                 "(embed %.1fs, doc total %.1fs) | overall %.1fs | "
                 "ETA remaining docs: %.1fs (~%.0fm)",
-                idx, doc_total, doc_name, len(chunks), embedded,
+                idx, doc_total, doc["id"], len(chunks), embedded,
                 embed_elapsed, doc_elapsed, overall_elapsed,
                 doc_eta, doc_eta / 60,
             )
@@ -360,7 +360,7 @@ async def run_rag_extraction(ctx: dict, store_id: str) -> dict[str, Any]:
         total_elapsed = time.monotonic() - t_start
         logger.error(
             "Extraction failed for store %s after %.2fs: %s",
-            store_id, total_elapsed, e, exc_info=True,
+            store_id, total_elapsed, type(e).__name__,
         )
         await rag_dal.update_store(store_id, {
             "status": "error",
@@ -396,7 +396,7 @@ async def _download_document(storage_path: str) -> bytes | None:
         data = bucket.download(storage_path)
         return data
     except Exception as e:
-        logger.error("Failed to download %s: %s", storage_path, e)
+        logger.error("Failed to download a document: %s", type(e).__name__)
         return None
 
 

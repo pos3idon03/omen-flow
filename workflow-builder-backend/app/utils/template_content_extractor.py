@@ -47,11 +47,11 @@ def extract_template_markdown(file_bytes: bytes, filename: str) -> str:
             os.unlink(tmp_path)
 
         logger.info(
-            "MarkItDown extracted %d chars from '%s'", len(text), filename,
+            "MarkItDown extracted %d chars", len(text),
         )
         return text
     except Exception as exc:
-        logger.warning("MarkItDown extraction failed for '%s': %s", filename, exc)
+        logger.warning("MarkItDown extraction failed: %s", type(exc).__name__)
         return ""
 
 
@@ -143,10 +143,8 @@ async def summarize_large_content(
             summary = response.choices[0].message.content.strip()
         except Exception as exc:
             logger.warning(
-                "LLM summarisation failed for section '%s' of template '%s': %s",
-                heading or "(intro)",
-                template_name,
-                exc,
+                "LLM summarisation failed for a section of a template: %s",
+                type(exc).__name__,
             )
             summary = body
 
@@ -156,8 +154,7 @@ async def summarize_large_content(
 
     result = "\n\n".join(summarised_parts)
     logger.info(
-        "Summarised template '%s': %d → %d chars",
-        template_name,
+        "Summarised a template: %d → %d chars",
         len(markdown_text),
         len(result),
     )
@@ -202,9 +199,8 @@ async def extract_and_prepare_content(
         return await summarize_large_content(text, template_name)
     except Exception as exc:
         logger.warning(
-            "Summarisation failed for '%s', storing raw content: %s",
-            template_name,
-            exc,
+            "Summarisation of a template failed, storing raw content: %s",
+            type(exc).__name__,
         )
         return text
 
@@ -224,16 +220,14 @@ def _extract_excel_template(file_bytes: bytes, filename: str) -> str:
         result = extract_excel_content(file_bytes, filename)
         if result.startswith(_EXCEL_ERROR_PREFIX):
             logger.warning(
-                "Excel extraction returned error for template '%s', "
+                "Excel extraction returned an error for a template, "
                 "falling back to MarkItDown",
-                filename,
             )
             return extract_template_markdown(file_bytes, filename)
         return result
     except Exception as exc:
         logger.warning(
-            "Excel extraction failed for template '%s', falling back to MarkItDown: %s",
-            filename,
-            exc,
+            "Excel extraction failed for a template, falling back to MarkItDown: %s",
+            type(exc).__name__,
         )
         return extract_template_markdown(file_bytes, filename)

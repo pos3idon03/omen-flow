@@ -111,7 +111,7 @@ async def generate_synthetic_questions(
         generated += 1
 
         if _is_duplicate(qa["question"], existing_questions):
-            logger.info("Skipping duplicate question: %s", qa["question"][:60])
+            logger.info("Skipping a duplicate question")
             rejected += 1
             continue
 
@@ -176,7 +176,7 @@ async def _sample_source_material(
                 "metadata": row.get("metadata", {}),
             })
     except Exception as e:
-        logger.warning("Failed to sample chunks: %s", e)
+        logger.warning("Failed to sample chunks: %s", type(e).__name__)
 
     try:
         neo4j_db = get_database_name()
@@ -195,7 +195,7 @@ async def _sample_source_material(
                     "metadata": t,
                 })
     except Exception as e:
-        logger.warning("Failed to sample triples: %s", e)
+        logger.warning("Failed to sample triples: %s", type(e).__name__)
 
     random.shuffle(samples)
     return samples[:max_samples]
@@ -252,7 +252,7 @@ async def _generate_one(
                 data["source_chunk_ids"] = [sample["id"]]
             return data
     except Exception as e:
-        logger.warning("Generation failed for sample %s: %s", sample["id"], e)
+        logger.warning("Generation failed for sample %s: %s", sample["id"], type(e).__name__)
     return None
 
 
@@ -288,5 +288,5 @@ async def _validate_one(
         result = json.loads(raw)
         return bool(result.get("valid", False))
     except Exception as e:
-        logger.warning("Validation failed: %s", e)
+        logger.warning("Validation failed: %s", type(e).__name__)
         return False

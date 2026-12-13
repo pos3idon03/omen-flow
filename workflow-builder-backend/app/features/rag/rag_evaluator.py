@@ -402,7 +402,7 @@ async def _acompletion_with_fallback(
     except Exception as primary_err:
         logger.warning(
             "LLM call failed with model %s: %s — falling back to system primary",
-            model, primary_err,
+            model, type(primary_err).__name__,
         )
         try:
             fallback_model = await get_system_llm_model_string("primary")
@@ -416,7 +416,7 @@ async def _acompletion_with_fallback(
                     **kwargs,
                 )
         except Exception as fallback_err:
-            logger.error("Fallback LLM call also failed: %s", fallback_err)
+            logger.error("Fallback LLM call also failed: %s", type(fallback_err).__name__)
         raise primary_err
 
 
@@ -468,7 +468,7 @@ async def _generate_answer(
         tokens = response.usage.total_tokens if response.usage else 0
         return answer, tokens
     except Exception as e:
-        logger.error("Answer generation failed: %s", e)
+        logger.error("Answer generation failed: %s", type(e).__name__)
         return f"Error generating answer: {e}", 0
 
 
@@ -528,5 +528,5 @@ async def _score_faithfulness(
         )
         return 0.0
     except Exception as e:
-        logger.warning("Faithfulness scoring failed: %s", e)
+        logger.warning("Faithfulness scoring failed: %s", type(e).__name__)
         return 0.0

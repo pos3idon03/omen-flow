@@ -610,7 +610,7 @@ async def _retry_gemini_model(
             if transient_failures >= _TRANSIENT_MAX_RETRIES:
                 logger.error(
                     "Agent '%s' [%s]: transient LLM error persisted after %d attempts: %s",
-                    node_name, model_label, transient_failures, exc,
+                    node_name, model_label, transient_failures, type(exc).__name__,
                 )
                 raise
 
@@ -625,7 +625,7 @@ async def _retry_gemini_model(
             wait = delay + jitter
             logger.warning(
                 "Agent '%s' [%s]: transient LLM error (attempt %d/%d), retrying in %.1fs: %s",
-                node_name, model_label, transient_failures, _TRANSIENT_MAX_RETRIES, wait, exc,
+                node_name, model_label, transient_failures, _TRANSIENT_MAX_RETRIES, wait, type(exc).__name__,
             )
             await asyncio.sleep(wait)
 
@@ -666,7 +666,7 @@ class GeminiInvokeStrategy(InvokeStrategy):
 
             logger.warning(
                 "Agent '%s': primary Gemini LLM failed (%s: %s), trying fallback models",
-                node_name, type(primary_exc).__name__, primary_exc,
+                node_name, type(primary_exc).__name__, type(primary_exc).__name__,
             )
             last_exc = primary_exc
             from app.utils.llm_compat.fallback_sanitizer import sanitize_messages_for_fallback
@@ -678,7 +678,7 @@ class GeminiInvokeStrategy(InvokeStrategy):
                 except Exception as build_exc:
                     logger.warning(
                         "Agent '%s': failed to build %s fallback LLM: %s",
-                        node_name, tier, build_exc,
+                        node_name, tier, type(build_exc).__name__,
                     )
                     continue
 
@@ -698,7 +698,7 @@ class GeminiInvokeStrategy(InvokeStrategy):
                 except Exception as fb_exc:
                     logger.warning(
                         "Agent '%s': %s fallback LLM also failed: %s",
-                        node_name, tier, fb_exc,
+                        node_name, tier, type(fb_exc).__name__,
                     )
                     last_exc = fb_exc
                     continue

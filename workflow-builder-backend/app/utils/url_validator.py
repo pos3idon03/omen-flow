@@ -95,8 +95,8 @@ def is_safe_url(url: str, *, allow_localhost: bool = False) -> bool:
     for ip_str in resolved_ips:
         if _is_blocked_ip(ip_str):
             logger.warning(
-                "SSRF blocked: hostname '%s' resolves to private IP %s (url: %s)",
-                hostname, ip_str, url[:200],
+                "SSRF blocked: hostname '%s' resolves to private IP %s",
+                hostname, ip_str,
             )
             return False
 

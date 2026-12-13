@@ -162,7 +162,7 @@ async def generate_title(
         )
         return GenerateTitleResponse(title=title)
     except Exception as exc:
-        logger.warning("Title generation endpoint error: %s", exc)
+        logger.warning("Title generation endpoint error: %s", type(exc).__name__)
         raise HTTPException(status_code=500, detail="Title generation failed")
 
 

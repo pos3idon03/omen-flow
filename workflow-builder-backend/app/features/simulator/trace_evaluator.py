@@ -456,7 +456,7 @@ async def evaluate_trace(
                 )
             evaluation.add_result(result)
         except Exception as exc:
-            logger.error("Evaluator '%s' raised exception: %s", eval_type, exc)
+            logger.error("Evaluator '%s' raised exception: %s", eval_type, type(exc).__name__)
             evaluation.add_result(EvalResult(
                 evaluator_type=eval_type,
                 name=f"Error: {eval_type}",

@@ -126,8 +126,8 @@ async def create_document_ingestion_node(config: dict[str, Any]) -> Callable:
             pre_extracted = att.get("pre_extracted_text")
             if pre_extracted and pre_extracted.strip():
                 logger.info(
-                    "DocumentIngestion '%s': using pre-extracted text for '%s' (%d chars)",
-                    node_name, filename, len(pre_extracted),
+                    "DocumentIngestion '%s': using pre-extracted text (%d chars)",
+                    node_name, len(pre_extracted),
                 )
                 processed_text = preprocess_text(pre_extracted, clean_whitespace=True)
                 content_type = _resolve_content_type(att, filename)
@@ -141,8 +141,8 @@ async def create_document_ingestion_node(config: dict[str, Any]) -> Callable:
                 file_bytes_raw = await _get_attachment_bytes(att)
                 if file_bytes_raw is None:
                     logger.warning(
-                        "DocumentIngestion '%s': could not retrieve bytes for '%s'",
-                        node_name, filename,
+                        "DocumentIngestion '%s': could not retrieve the bytes of a file",
+                        node_name,
                     )
                     continue
 
@@ -150,8 +150,8 @@ async def create_document_ingestion_node(config: dict[str, Any]) -> Callable:
                 raw_text = extract_text(file_bytes_raw, filename, content_type)
                 if not raw_text.strip():
                     logger.warning(
-                        "DocumentIngestion '%s': no text extracted from '%s'",
-                        node_name, filename,
+                        "DocumentIngestion '%s': no text extracted from a file",
+                        node_name,
                     )
                     continue
 
@@ -197,8 +197,8 @@ async def create_document_ingestion_node(config: dict[str, Any]) -> Callable:
             processed_docs += 1
 
             logger.info(
-                "DocumentIngestion '%s': indexed '%s' -> %d chunks (%d embeddings)",
-                node_name, filename, len(chunks), embedded,
+                "DocumentIngestion '%s': indexed a file -> %d chunks (%d embeddings)",
+                node_name, len(chunks), embedded,
             )
 
         await rag_dal.update_store(store_id, {

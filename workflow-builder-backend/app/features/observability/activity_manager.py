@@ -222,7 +222,7 @@ async def log_event(
     try:
         return await logger_activity_dal.create_activity(payload)
     except Exception as exc:
-        logger.warning("Failed to persist activity '%s' for thread '%s': %s", event_type, thread_id, exc)
+        logger.warning("Failed to persist activity '%s' for thread '%s': %s", event_type, thread_id, type(exc).__name__)
         return None
 
 

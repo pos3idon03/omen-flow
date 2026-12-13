@@ -253,8 +253,7 @@ def restore_signed_urls(
             original = originals_by_filename[fname]
             if url != original:
                 logger.info(
-                    "Restored corrupted signed URL (filename match '%s')",
-                    fname,
+                    "Restored a corrupted signed URL (filename match)",
                 )
                 return f"[{label}]({original})"
 
@@ -274,7 +273,7 @@ def restore_signed_urls(
                 has_link_with_name = any(fname in m.group(2) for m in _ANY_MD_LINK_RE.finditer(result))
                 if not has_link_with_name:
                     logger.info(
-                        "Appending missing signed URL for '%s'", fname,
+                        "Appending a missing signed URL",
                     )
                     result = f"{result.rstrip()}\n\n**Download:** [{fname}]({original_url})"
 

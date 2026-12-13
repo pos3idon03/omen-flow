@@ -273,6 +273,6 @@ async def summarize_agent_output(text: str, max_len: int = 2000) -> str:
         if summary:
             return truncate_preserving_links(summary, limit=max_len)
     except (Exception, asyncio.CancelledError) as exc:
-        logger.warning("Agent output summarisation failed, falling back to truncation: %s", exc)
+        logger.warning("Agent output summarisation failed, falling back to truncation: %s", type(exc).__name__)
 
     return truncate_preserving_links(sanitize_internal_urls(text), limit=max_len)

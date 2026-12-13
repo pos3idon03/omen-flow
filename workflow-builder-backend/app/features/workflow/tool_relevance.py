@@ -191,7 +191,7 @@ async def score_tool_relevance_llm(
         return valid
 
     except (json.JSONDecodeError, Exception) as exc:
-        logger.warning("LLM tool relevance scorer failed: %s", exc)
+        logger.warning("LLM tool relevance scorer failed: %s", type(exc).__name__)
         return set()
 
 

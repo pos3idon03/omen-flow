@@ -271,7 +271,7 @@ async def run_suite_stream(
                     "warning_count": static_result.warning_count,
                 })
         except Exception as exc:
-            logger.warning("Static analysis failed (non-fatal): %s", exc)
+            logger.warning("Static analysis failed (non-fatal): %s", type(exc).__name__)
 
     scenario_results: list[dict[str, Any]] = []
 

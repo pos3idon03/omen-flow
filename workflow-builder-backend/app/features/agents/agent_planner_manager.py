@@ -228,7 +228,7 @@ async def stream_agent_planner(
                 except (json.JSONDecodeError, ValueError) as exc:
                     logger.warning(
                         "Analysis phase returned non-JSON, attempting recovery: %s",
-                        exc,
+                        type(exc).__name__,
                     )
                     analysis = _default_analysis()
 

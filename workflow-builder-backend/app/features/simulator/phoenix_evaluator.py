@@ -61,7 +61,7 @@ async def export_run_to_phoenix(
         return project_name
 
     except Exception as exc:
-        logger.warning("Failed to export simulator run to Phoenix: %s", exc)
+        logger.warning("Failed to export simulator run to Phoenix: %s", type(exc).__name__)
         return None
 
 
@@ -154,13 +154,13 @@ async def _push_annotations_to_phoenix(
             )
             if resp.status_code != 200:
                 logger.warning(
-                    "Phoenix annotation push returned %d: %s",
-                    resp.status_code, resp.text[:200],
+                    "Phoenix annotation push returned %d",
+                    resp.status_code,
                 )
     except ImportError:
         logger.debug("httpx not available — skipping Phoenix annotation push")
     except Exception as exc:
-        logger.warning("Phoenix annotation push failed: %s", exc)
+        logger.warning("Phoenix annotation push failed: %s", type(exc).__name__)
 
 
 async def get_health_score_from_phoenix(
@@ -230,5 +230,5 @@ async def get_health_score_from_phoenix(
             }
 
     except Exception as exc:
-        logger.debug("Phoenix health score fetch failed: %s", exc)
+        logger.debug("Phoenix health score fetch failed: %s", type(exc).__name__)
         return None

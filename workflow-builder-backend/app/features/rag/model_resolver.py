@@ -81,7 +81,7 @@ async def resolve_rag_llm_model(store_model: str | None) -> str:
                 logger.info("RAG LLM resolved via system %s: %s", priority, resolved)
                 return await ensure_vendor_prefix(resolved)
         except Exception as exc:
-            logger.warning("System LLM resolution (%s) failed: %s", priority, exc)
+            logger.warning("System LLM resolution (%s) failed: %s", priority, type(exc).__name__)
 
     raise ConfigurationError(
         "No LLM model configured. Set a model on the RAG store or "
@@ -105,7 +105,7 @@ async def resolve_rag_embedding_model(store_model: str | None) -> str:
                 logger.info("RAG embedding resolved via system %s: %s", priority, resolved)
                 return await ensure_vendor_prefix(resolved)
         except Exception as exc:
-            logger.warning("System embedding resolution (%s) failed: %s", priority, exc)
+            logger.warning("System embedding resolution (%s) failed: %s", priority, type(exc).__name__)
 
     raise ConfigurationError(
         "No embedding model configured. Set an embedding model on the "

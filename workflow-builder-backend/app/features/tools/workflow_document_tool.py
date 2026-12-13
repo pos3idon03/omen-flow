@@ -70,7 +70,7 @@ def create_workflow_document_query_tool(
         except Exception as exc:
             logger.error(
                 "query_workflow_documents failed for store %s (thread %s): %s",
-                store_id, thread_id, exc,
+                store_id, thread_id, type(exc).__name__,
             )
             return f"Error searching documents: {exc}"
 

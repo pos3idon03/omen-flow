@@ -116,7 +116,7 @@ async def fetch_recovery_memories(
                 similarity = _filter_by_similarity(results)
             except Exception as exc:
                 logger.warning(
-                    "Recovery memory similarity search failed (non-fatal): %s", exc,
+                    "Recovery memory similarity search failed (non-fatal): %s", type(exc).__name__,
                 )
 
         pinned_ids = {str(m["id"]) for m in pinned}
@@ -139,7 +139,7 @@ async def fetch_recovery_memories(
         return "\n".join(lines)
 
     except Exception as exc:
-        logger.warning("fetch_recovery_memories failed (non-fatal): %s", exc)
+        logger.warning("fetch_recovery_memories failed (non-fatal): %s", type(exc).__name__)
         return ""
 
 
@@ -150,7 +150,7 @@ async def _fetch_pinned_memories(
     try:
         return await memory_dal.get_pinned_memories(workflow_id, org_id)
     except Exception as exc:
-        logger.warning("Pinned memory fetch failed (non-fatal): %s", exc)
+        logger.warning("Pinned memory fetch failed (non-fatal): %s", type(exc).__name__)
         return []
 
 
@@ -163,7 +163,7 @@ async def _fetch_pinned_tool_memories(
     try:
         return await memory_dal.get_pinned_tool_memories(tool_ids, org_id)
     except Exception as exc:
-        logger.warning("Pinned tool memory fetch failed (non-fatal): %s", exc)
+        logger.warning("Pinned tool memory fetch failed (non-fatal): %s", type(exc).__name__)
         return []
 
 
@@ -184,7 +184,7 @@ async def _fetch_similarity_memories(
             workflow_id, org_id, query_embedding, top_k=top_k,
         )
     except Exception as exc:
-        logger.warning("Memory retrieval search failed (non-fatal): %s", exc)
+        logger.warning("Memory retrieval search failed (non-fatal): %s", type(exc).__name__)
         return []
 
     if results:
@@ -225,7 +225,7 @@ async def _fetch_tool_similarity_memories(
             tool_ids, org_id, query_embedding, top_k=top_k,
         )
     except Exception as exc:
-        logger.warning("Tool memory retrieval search failed (non-fatal): %s", exc)
+        logger.warning("Tool memory retrieval search failed (non-fatal): %s", type(exc).__name__)
         return []
 
     if results:
@@ -317,7 +317,7 @@ def _track_access(memories: list[dict[str, Any]]) -> None:
             try:
                 await memory_dal.increment_access_count(ids)
             except Exception as exc:
-                logger.debug("Access count increment failed: %s", exc)
+                logger.debug("Access count increment failed: %s", type(exc).__name__)
 
         try:
             loop = asyncio.get_running_loop()
@@ -335,7 +335,7 @@ async def _get_query_embedding_safe(user_message: str) -> list[float] | None:
             embedding_model=embedding_model,
         )
     except Exception as exc:
-        logger.warning("Memory retrieval embedding failed (non-fatal): %s", exc)
+        logger.warning("Memory retrieval embedding failed (non-fatal): %s", type(exc).__name__)
         return None
 
 

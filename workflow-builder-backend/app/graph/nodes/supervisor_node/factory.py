@@ -326,7 +326,7 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
                                 except Exception as fb_exc:
                                     logger.warning(
                                         "Supervisor '%s': failed to build %s fallback LLM: %s",
-                                        node_name, _tier, fb_exc,
+                                        node_name, _tier, type(fb_exc).__name__,
                                     )
 
                         logger.error(
@@ -391,7 +391,7 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
                         except Exception as fb_exc:
                             logger.warning(
                                 "Supervisor '%s': failed to build %s fallback LLM: %s",
-                                node_name, _tier, fb_exc,
+                                node_name, _tier, type(fb_exc).__name__,
                             )
 
                 logger.error(
@@ -513,8 +513,8 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
             )
             if has_clarification:
                 logger.info(
-                    "Supervisor '%s': needs clarification — '%s'",
-                    node_name, decision.clarification_question[:120],
+                    "Supervisor '%s': needs clarification",
+                    node_name,
                 )
                 clarifier_target = (
                     next(iter(clarifier_names), None)

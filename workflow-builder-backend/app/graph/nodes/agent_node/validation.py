@@ -368,9 +368,9 @@ async def validate_and_retry(
 
         if not result.checked and agent_output and tools_available and not tools_used:
             logger.warning(
-                "Agent '%s' was not checked (%s) but tools were "
+                "Agent '%s' was not checked but tools were "
                 "available and unused — treating as unsatisfied",
-                node_name, result.reason[:120],
+                node_name,
             )
             result = _override_failopen_result(
                 result, scoped_instruction, tools_available,
@@ -385,8 +385,8 @@ async def validate_and_retry(
         if attempt >= max_retries:
             await log_event(state, "task_validation_exhausted")
             logger.warning(
-                "Agent '%s' task validation exhausted after %d retries: %s",
-                node_name, max_retries, result.reason[:200],
+                "Agent '%s' task validation exhausted after %d retries",
+                node_name, max_retries,
             )
             return False, result.reason, current_messages, "failure:task_unsatisfied", "evaluated", []
 
@@ -405,8 +405,8 @@ async def validate_and_retry(
 
         await log_event(state, "task_validation_failed")
         logger.info(
-            "Agent '%s' task validation failed (attempt %d/%d): %s — retrying",
-            node_name, attempt + 1, max_retries, result.reason[:200],
+            "Agent '%s' task validation failed (attempt %d/%d) — retrying",
+            node_name, attempt + 1, max_retries,
         )
 
         retry_instruction = result.retry_instruction or scoped_instruction

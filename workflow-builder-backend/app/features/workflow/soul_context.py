@@ -106,7 +106,7 @@ async def build_soul_context_payload(
             event_payload=event_payload,
         )
     except Exception as exc:
-        logger.warning("SOUL summarization failed; continuing without summary: %s", exc)
+        logger.warning("SOUL summarization failed; continuing without summary: %s", type(exc).__name__)
         soul_summary = ""
 
     if soul_summary:

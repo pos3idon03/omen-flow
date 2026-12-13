@@ -212,8 +212,8 @@ async def create_evaluator_node(config: dict[str, Any]) -> Callable:
 
             if validation.satisfied:
                 logger.info(
-                    "Evaluator: step %d %s — %s",
-                    step_idx, "PASSED" if validation.checked else "goes on", validation.reason[:120],
+                    "Evaluator: step %d %s",
+                    step_idx, "PASSED" if validation.checked else "goes on",
                 )
                 if not validation.checked:
                     unchecked.add(step_idx)
@@ -229,9 +229,8 @@ async def create_evaluator_node(config: dict[str, Any]) -> Callable:
                     logger.warning(
                         "Evaluator: step %d judge said FAIL but agent used "
                         "write/communication tools with status=success — "
-                        "demoting to PASS to prevent duplicate side-effects. "
-                        "Judge reason: %s",
-                        step_idx, validation.reason[:200],
+                        "demoting to PASS to prevent duplicate side-effects",
+                        step_idx,
                     )
                     passed_indices.append(step_idx)
                     passed_reasons.append(
@@ -240,7 +239,7 @@ async def create_evaluator_node(config: dict[str, Any]) -> Callable:
                     )
                     continue
 
-                logger.info("Evaluator: step %d FAILED — %s", step_idx, validation.reason[:120])
+                logger.info("Evaluator: step %d FAILED", step_idx)
                 replan_ctx = (
                     f"Step {step_idx + 1} (agent: {expected_agent}) failed.\n"
                     f"Reason: {validation.reason}\n"

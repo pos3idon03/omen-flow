@@ -324,7 +324,7 @@ async def execute_single_tool(
     except Exception as e:
         err_info = classify_tool_error(e)
         err_content = f"Error executing '{tool_name}': {e}\n[{err_info['category']}] {err_info['retry_hint']}"
-        logger.error("Agent '%s' tool '%s' failed: %s", node_name, tool_name, e)
+        logger.error("Agent '%s' tool '%s' failed: %s", node_name, tool_name, type(e).__name__)
         if activity_context:
             await activity_manager.log_event(
                 workflow_id=activity_context.get("workflow_id"),

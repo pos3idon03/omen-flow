@@ -164,7 +164,7 @@ async def maybe_plan(
         return None
 
     except Exception as exc:
-        logger.warning("Adaptive planner LLM call failed: %s", exc)
+        logger.warning("Adaptive planner LLM call failed: %s", type(exc).__name__)
         return None
 
 

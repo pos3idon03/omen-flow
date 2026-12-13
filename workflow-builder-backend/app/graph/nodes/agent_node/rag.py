@@ -29,7 +29,7 @@ async def load_rag_config(
     try:
         store = await rag_dal.get_store(store_id)
     except Exception as exc:
-        logger.warning("Failed to load RAG store '%s': %s", store_id, exc)
+        logger.warning("Failed to load RAG store '%s': %s", store_id, type(exc).__name__)
         return None
 
     if not store:
@@ -93,8 +93,8 @@ async def prepend_rag_context(
 
     store_name = rag_rt["store_name"]
     logger.info(
-        "Agent '%s' querying RAG store '%s' for: %s",
-        node_name, store_name, query[:100],
+        "Agent '%s' querying RAG store '%s', query of %d chars",
+        node_name, store_name, len(query),
     )
 
     try:
@@ -117,7 +117,7 @@ async def prepend_rag_context(
         )
         context_text = result.get("context_text", "")
     except Exception as exc:
-        logger.error("Agent '%s' RAG search failed: %s", node_name, exc)
+        logger.error("Agent '%s' RAG search failed: %s", node_name, type(exc).__name__)
         return messages
 
     if not context_text:

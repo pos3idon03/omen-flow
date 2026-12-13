@@ -149,8 +149,8 @@ async def keyword_search(
     by migration 021.  Returns results ordered by ts_rank descending.
     """
     logger.info(
-        "keyword_search: store=%s query='%s' top_k=%d",
-        store_id, query[:100], top_k,
+        "keyword_search: store=%s query_len=%d top_k=%d",
+        store_id, len(query), top_k,
     )
     t_start = time.monotonic()
     try:
@@ -170,7 +170,7 @@ async def keyword_search(
         )
         return data
     except Exception as e:
-        logger.warning("keyword_search RPC failed: %s", e)
+        logger.warning("keyword_search RPC failed: %s", type(e).__name__)
         return []
 
 

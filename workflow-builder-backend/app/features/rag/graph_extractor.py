@@ -235,7 +235,7 @@ async def extract_graph_from_chunks(
                     raise asyncio.CancelledError()
                 logger.warning(
                     "Batch %d/%d attempt %d/%d failed: %s",
-                    batch_idx, total_batches, attempt, _BATCH_MAX_RETRIES, e,
+                    batch_idx, total_batches, attempt, _BATCH_MAX_RETRIES, type(e).__name__,
                 )
 
         if not batch_succeeded:
@@ -454,7 +454,7 @@ async def extract_graph_manual(
         except Exception as e:
             failed += 1
             logger.warning(
-                "Failed to extract triples from chunk %d/%d: %s", idx, len(chunks), e,
+                "Failed to extract triples from chunk %d/%d: %s", idx, len(chunks), type(e).__name__,
             )
             continue
 
@@ -498,7 +498,7 @@ async def _preflight_llm_check(
         logger.error(
             "Preflight LLM health check FAILED: %s — %s. "
             "The LLM provider may be unreachable. Aborting extraction.",
-            probe_url, exc,
+            probe_url, type(exc).__name__,
         )
         raise ConnectionError(
             f"LLM provider unreachable at {probe_url}: {exc}"

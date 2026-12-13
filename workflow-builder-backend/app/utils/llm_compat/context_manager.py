@@ -171,7 +171,7 @@ async def _summarize_with_timeout(messages: list, llm: Any) -> str:
         )
         return ""
     except Exception as e:
-        logger.warning("Context summarization failed: %s", e)
+        logger.warning("Context summarization failed: %s", type(e).__name__)
         return ""
 
 
@@ -205,5 +205,5 @@ async def _summarize_messages(messages: list, llm: Any) -> str:
         content = extract_text_content(result.content)
         return content.strip()
     except Exception as e:
-        logger.warning("Context summarization failed: %s", e)
+        logger.warning("Context summarization failed: %s", type(e).__name__)
         return ""

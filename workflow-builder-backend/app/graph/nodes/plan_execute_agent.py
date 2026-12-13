@@ -132,8 +132,8 @@ async def run_plan_execute(
 
     for idx, step in enumerate(plan_steps, 1):
         logger.info(
-            "Agent '%s': executing plan step %d/%d: %s",
-            node_name, idx, len(plan_steps), step,
+            "Agent '%s': executing plan step %d/%d",
+            node_name, idx, len(plan_steps),
         )
 
         step_msgs, step_status, step_guard = await _execute_step(

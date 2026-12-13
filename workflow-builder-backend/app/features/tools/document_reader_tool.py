@@ -43,7 +43,7 @@ def create_read_document_pages_tool():
                 return f"Error: document '{document_id}' not found. It may have expired."
             return f"Error reading pages: {exc}"
         except Exception as exc:
-            logger.error("read_document_pages failed: %s", exc)
+            logger.error("read_document_pages failed: %s", type(exc).__name__)
             return f"Error reading pages: {exc}"
 
         parts: list[str] = []
@@ -87,7 +87,7 @@ def create_get_document_info_tool():
                 return f"Error: document '{document_id}' not found. It may have expired."
             return f"Error fetching document info: {exc}"
         except Exception as exc:
-            logger.error("get_document_info failed: %s", exc)
+            logger.error("get_document_info failed: %s", type(exc).__name__)
             return f"Error fetching document info: {exc}"
 
         return (
@@ -107,5 +107,5 @@ async def delete_document(document_id: str) -> bool:
             resp = await client.delete(url)
             return resp.status_code == 204
     except Exception as exc:
-        logger.warning("Failed to delete document %s: %s", document_id, exc)
+        logger.warning("Failed to delete document %s: %s", document_id, type(exc).__name__)
         return False

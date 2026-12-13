@@ -191,8 +191,8 @@ async def _upload_from_http(url: str, label: Any) -> str | None:
     """Download an image from an HTTP(S) URL and upload to storage."""
     if not is_safe_url(url):
         logger.warning(
-            "Image block %s: SSRF-blocked URL %s; skipping download",
-            label, url[:200],
+            "Image block %s: SSRF-blocked URL; skipping download",
+            label,
         )
         return None
 
@@ -206,8 +206,8 @@ async def _upload_from_http(url: str, label: Any) -> str | None:
             resp.raise_for_status()
     except Exception as exc:
         logger.warning(
-            "Image block %s: failed to download from %s: %s",
-            label, url[:120], exc,
+            "Image block %s: failed to download: %s",
+            label, type(exc).__name__,
         )
         return None
 
@@ -229,14 +229,14 @@ async def _do_upload(file_bytes: bytes, mime: str, label: Any) -> str | None:
             file_bytes, filename, mime, folder=_UPLOAD_FOLDER,
         )
         signed_url = result.get("signed_url", "")
-    except Exception:
-        logger.exception("Image block %s: upload to storage failed; skipping", label)
+    except Exception as exc:
+        logger.error("Image block %s: upload to storage failed; skipping: %s", label, type(exc).__name__)
         return None
 
     if signed_url:
         logger.info(
-            "Uploaded generated image %s (%s, %d bytes) → %s",
-            label, mime, len(file_bytes), result.get("path", ""),
+            "Uploaded generated image %s (%s, %d bytes)",
+            label, mime, len(file_bytes),
         )
     return signed_url or None
 
@@ -346,12 +346,12 @@ async def _upload_shared_file_to_storage(
     try:
         with open(filepath, "rb") as fh:
             file_bytes = fh.read()
-    except Exception:
-        logger.exception("Failed to read shared-volume file '%s'", filepath)
+    except Exception as exc:
+        logger.error("Failed to read a file of the shared folder: %s", type(exc).__name__)
         return None
 
     if not file_bytes:
-        logger.warning("Shared-volume file '%s' is empty", filepath)
+        logger.warning("A file of the shared folder is empty")
         return None
 
     content_type = _mime_for_filename(filename)
@@ -362,14 +362,14 @@ async def _upload_shared_file_to_storage(
             file_bytes, filename, content_type, folder=folder,
         )
         signed_url = result.get("signed_url", "")
-    except Exception:
-        logger.exception("Upload to storage failed for shared file '%s'", filename)
+    except Exception as exc:
+        logger.error("Upload to storage failed for a file of the shared folder: %s", type(exc).__name__)
         return None
 
     if signed_url:
         logger.info(
-            "Rehosted shared-volume file '%s' (%s, %d bytes) → %s",
-            filename, content_type, len(file_bytes), result.get("path", ""),
+            "Rehosted a file of the shared folder (%s, %d bytes)",
+            content_type, len(file_bytes),
         )
 
     return signed_url or None
@@ -441,9 +441,7 @@ async def _resolve_shared_file(url: str, filename: str) -> str | None:
     filepath = _find_on_shared_volume(filename)
     if filepath is None:
         logger.warning(
-            "Hallucinated URL '%s' references '%s' but the file was not "
-            "found on the shared volume; leaving URL as-is",
-            url[:120], filename,
+            "A made-up URL names a file that is not in the shared folder; leaving the URL as it is",
         )
         return None
 

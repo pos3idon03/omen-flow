@@ -169,7 +169,7 @@ def _ensure_compatible_model(
     except Exception as exc:
         logger.warning(
             "init_chat_model(%s) failed (%s); passing original LLM through",
-            init_model_str, exc,
+            init_model_str, type(exc).__name__,
         )
         return llm
 
@@ -241,7 +241,7 @@ async def _build_memory_files(
 
         return ["/AGENTS.md"], {"/AGENTS.md": create_file_data(memory_text)}
     except Exception as exc:
-        logger.warning("Failed to build memory files for deep agent: %s", exc)
+        logger.warning("Failed to build memory files for deep agent: %s", type(exc).__name__)
         return [], {}
 
 
@@ -280,7 +280,7 @@ def _build_skill_files(
 
         return ["/skills/"], skill_files
     except Exception as exc:
-        logger.warning("Failed to build skill files for deep agent: %s", exc)
+        logger.warning("Failed to build skill files for deep agent: %s", type(exc).__name__)
         return [], {}
 
 
@@ -751,7 +751,7 @@ def _build_compressed_tool(inner: Any) -> Any:
         logger.warning(
             "Could not create compressed wrapper for tool '%s' (%s); "
             "using original tool without compression",
-            tool_name, exc,
+            tool_name, type(exc).__name__,
         )
         return inner
 

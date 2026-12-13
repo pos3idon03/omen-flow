@@ -52,7 +52,7 @@ async def score_batch(
             connection_kwargs=connection_kwargs,
         )
     except Exception as e:
-        logger.warning("RAGAS scoring failed, returning empty scores: %s", e)
+        logger.warning("RAGAS scoring failed, returning empty scores: %s", type(e).__name__)
         return [{} for _ in questions]
     finally:
         elapsed = time.monotonic() - t_start

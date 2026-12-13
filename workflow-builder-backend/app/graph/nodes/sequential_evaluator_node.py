@@ -101,16 +101,16 @@ async def create_sequential_evaluator_node(config: dict[str, Any]) -> Callable:
 
         if validation.satisfied:
             logger.info(
-                "Sequential evaluator [%s]: %s — %s",
-                agent_graph_name, "PASSED" if validation.checked else "goes on", validation.reason[:120],
+                "Sequential evaluator [%s]: %s",
+                agent_graph_name, "PASSED" if validation.checked else "goes on",
             )
             return _build_pass_result(
                 graph_name, node_name, agent_graph_name, not_checked="" if validation.checked else validation.reason,
             )
 
         logger.info(
-            "Sequential evaluator [%s]: FAILED (retry %d/%d) — %s",
-            agent_graph_name, retries + 1, max_retries, validation.reason[:120],
+            "Sequential evaluator [%s]: FAILED (retry %d/%d)",
+            agent_graph_name, retries + 1, max_retries,
         )
         return _build_fail_result(
             graph_name, node_name, agent_graph_name,

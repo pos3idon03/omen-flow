@@ -174,7 +174,7 @@ async def cleanup_document_resources(
         try:
             await delete_document(doc_id)
         except Exception as exc:
-            logger.warning("Document cleanup failed for %s: %s", doc_id, exc)
+            logger.warning("Document cleanup failed for %s: %s", doc_id, type(exc).__name__)
     if thread_id:
         clear_scratchpad(thread_id)
 

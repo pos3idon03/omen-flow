@@ -414,7 +414,7 @@ async def _check_output_semantic(content: str, config: dict[str, Any]) -> dict[s
         if chosen in routes:
             return {"route": chosen, "reason": "Semantic classification"}
     except Exception as e:
-        logger.warning("Semantic routing failed: %s", e)
+        logger.warning("Semantic routing failed: %s", type(e).__name__)
     return {"route": "default", "reason": "Semantic fallback"}
 
 

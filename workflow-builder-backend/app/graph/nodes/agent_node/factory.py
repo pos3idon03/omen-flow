@@ -759,7 +759,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                     except Exception as exc:
                         logger.error(
                             "Agent '%s': failed to load markitdown toolkit: %s",
-                            node_name, exc,
+                            node_name, type(exc).__name__,
                         )
                 if has_markitdown:
                     effective_prompt = append_markitdown_instructions(effective_prompt)
@@ -935,7 +935,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                     except Exception as _plan_exc:
                         logger.warning(
                             "Agent '%s' adaptive planner failed: %s",
-                            node_name, _plan_exc,
+                            node_name, type(_plan_exc).__name__,
                         )
 
                 _solo_prompt = effective_prompt or ""
@@ -994,10 +994,9 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                             break
 
                         logger.info(
-                            "Agent '%s' output validation failed (attempt %d/%d): %s",
+                            "Agent '%s' output validation failed (attempt %d/%d)",
                             node_name, _val_attempt + 1,
                             MAX_VALIDATION_RETRIES,
-                            validation.missing_actions,
                         )
                         retry_msg = second_attempt("output", validation.retry_prompt)
                         full_retry = messages + new_messages + [retry_msg]
@@ -1040,7 +1039,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                         except Exception as _val_exc:
                             logger.warning(
                                 "Agent '%s' validation retry failed: %s",
-                                node_name, _val_exc,
+                                node_name, type(_val_exc).__name__,
                             )
                             break
 

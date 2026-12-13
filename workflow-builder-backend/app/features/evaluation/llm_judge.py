@@ -208,7 +208,7 @@ async def _fetch_trace_spans(
             edges = (trace_data.get("spans") or {}).get("edges", [])
             return _normalise_graphql_spans(edges)
     except Exception as exc:
-        logger.warning("Failed to fetch Phoenix spans for trace %s: %s", trace_id, exc)
+        logger.warning("Failed to fetch Phoenix spans for trace %s: %s", trace_id, type(exc).__name__)
     return []
 
 

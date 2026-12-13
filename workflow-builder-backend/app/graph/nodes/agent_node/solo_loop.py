@@ -690,7 +690,7 @@ async def run_solo(
                     "Agent '%s' MalformedFunctionCallError recovery "
                     "(attempt %d/%d, round %d): %s",
                     node_name, consecutive_llm_failures,
-                    max_llm_retries, rounds, mfc_exc,
+                    max_llm_retries, rounds, type(mfc_exc).__name__,
                 )
                 if consecutive_llm_failures >= max_llm_retries:
                     raise
@@ -846,7 +846,7 @@ async def run_solo(
             except Exception as intent_exc:
                 logger.warning(
                     "Agent '%s' tool-intent nudge failed: %s",
-                    node_name, intent_exc,
+                    node_name, type(intent_exc).__name__,
                 )
                 break
 
@@ -936,7 +936,7 @@ async def run_solo(
             except Exception as dl_exc:
                 logger.warning(
                     "Agent '%s' download-link nudge failed: %s",
-                    node_name, dl_exc,
+                    node_name, type(dl_exc).__name__,
                 )
 
         if (
@@ -952,9 +952,9 @@ async def run_solo(
                 )
             elif download_tool_name and filename and download_tool_name in tool_map:
                 logger.info(
-                    "Agent '%s' auto-injecting '%s' for file '%s' "
+                    "Agent '%s' auto-injecting '%s' "
                     "(LLM failed to call it)",
-                    node_name, download_tool_name, filename,
+                    node_name, download_tool_name,
                 )
                 try:
                     dl_tool = tool_map[download_tool_name]
@@ -970,13 +970,13 @@ async def run_solo(
                         content=str(result_text),
                     ))
                     logger.info(
-                        "Agent '%s' auto-injected download link for '%s'",
-                        node_name, filename,
+                        "Agent '%s' auto-injected a download link",
+                        node_name,
                     )
                 except Exception as auto_exc:
                     logger.warning(
                         "Agent '%s' auto-inject download link failed: %s",
-                        node_name, auto_exc,
+                        node_name, type(auto_exc).__name__,
                     )
 
         if status == "success" and new_messages:

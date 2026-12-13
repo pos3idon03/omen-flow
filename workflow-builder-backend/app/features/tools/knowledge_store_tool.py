@@ -81,7 +81,7 @@ def create_knowledge_store_query_tool(rag_runtime: dict[str, Any]) -> Any:
         except Exception as exc:
             logger.error(
                 "query_knowledge_store failed for store '%s': %s",
-                rag_runtime.get("rag_store_id"), exc,
+                rag_runtime.get("rag_store_id"), type(exc).__name__,
             )
             return f"Error searching knowledge store: {exc}"
 

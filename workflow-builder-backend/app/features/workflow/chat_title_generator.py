@@ -71,7 +71,7 @@ async def _resolve_names(
             if row:
                 job_position_name = row.get("name")
         except Exception as exc:
-            logger.warning("Failed to resolve job position name: %s", exc)
+            logger.warning("Failed to resolve job position name: %s", type(exc).__name__)
 
     if workflow_id:
         try:
@@ -79,7 +79,7 @@ async def _resolve_names(
             if row:
                 workflow_name = row.get("name")
         except Exception as exc:
-            logger.warning("Failed to resolve workflow name: %s", exc)
+            logger.warning("Failed to resolve workflow name: %s", type(exc).__name__)
 
     return job_position_name, workflow_name
 
@@ -122,6 +122,6 @@ async def generate_chat_title(
         if title:
             return _enforce_word_limit(title)
     except Exception as exc:
-        logger.warning("Chat title generation failed, using fallback: %s", exc)
+        logger.warning("Chat title generation failed, using fallback: %s", type(exc).__name__)
 
     return _fallback_title(query)

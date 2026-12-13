@@ -33,7 +33,7 @@ async def export_message(body: ExportMessageRequest, ctx: AuthContext = Depends(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except RuntimeError as exc:
-        logger.error("Export message failed: %s", exc)
+        logger.error("Export message failed: %s", type(exc).__name__)
         raise HTTPException(status_code=502, detail=str(exc))
 
 
@@ -57,5 +57,5 @@ async def export_conversation(body: ExportConversationRequest, ctx: AuthContext 
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except RuntimeError as exc:
-        logger.error("Export conversation failed: %s", exc)
+        logger.error("Export conversation failed: %s", type(exc).__name__)
         raise HTTPException(status_code=502, detail=str(exc))

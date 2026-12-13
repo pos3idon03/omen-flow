@@ -71,8 +71,8 @@ async def create_rag_node(config: dict[str, Any]) -> Callable:
             ]}
 
         logger.info(
-            "RAG node '%s' querying store '%s' (db=%s) for: %s",
-            node_name, store_name, neo4j_db, query[:100],
+            "RAG node '%s' querying store '%s' (db=%s), query of %d chars",
+            node_name, store_name, neo4j_db, len(query),
         )
 
         try:
@@ -95,7 +95,7 @@ async def create_rag_node(config: dict[str, Any]) -> Callable:
             )
             context_text = result.get("context_text", "")
         except Exception as e:
-            logger.error("RAG node '%s' search failed: %s", node_name, e)
+            logger.error("RAG node '%s' search failed: %s", node_name, type(e).__name__)
             context_text = ""
             result = {}
 

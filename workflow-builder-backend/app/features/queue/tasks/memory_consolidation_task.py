@@ -172,7 +172,7 @@ async def _consolidate_and_replace(
     except Exception as exc:
         logger.warning(
             "Consolidation failed for type=%s %s: %s",
-            memory_type, label, exc,
+            memory_type, label, type(exc).__name__,
         )
         return 0, 0
 
@@ -183,7 +183,7 @@ async def _consolidate_and_replace(
     try:
         embeddings = await generate_embeddings(texts, embedding_model=embedding_model)
     except Exception as exc:
-        logger.warning("Consolidation embedding failed: %s", exc)
+        logger.warning("Consolidation embedding failed: %s", type(exc).__name__)
         return 0, 0
 
     old_ids = [str(m["id"]) for m in memories]
