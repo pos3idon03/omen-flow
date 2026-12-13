@@ -90,6 +90,7 @@ vi.mock('../stores/chatStore', () => ({
       running: false,
       activeNodeName: null,
       loadingHistory: false,
+      historyErrors: {},
       hasMore: {},
       pendingRouteMatch: null,
       getActiveMessages: () => [],

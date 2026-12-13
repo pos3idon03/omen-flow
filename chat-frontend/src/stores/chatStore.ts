@@ -103,6 +103,8 @@ export interface ChatStore {
   activeThinking: string[];
   activeToolCalls: string[];
   loadingHistory: boolean;
+  /** Why the messages of a conversation could not be loaded. */
+  historyErrors: Record<string, string>;
   hasMore: Record<string, boolean>;
   /** A sentence about a conversation that is not part of it, for example why an answer was refused. */
   notice: { conversationId: string; text: string; failed: boolean; planId?: string } | null;
@@ -126,6 +128,8 @@ export interface ChatStore {
   switchConversation: (id: string) => Promise<void>;
   deleteConversation: (id: string) => Promise<void>;
   loadMoreMessages: () => Promise<void>;
+  /** Loads the messages of the conversation on the screen again, after that has failed. */
+  reloadHistory: () => Promise<void>;
   setMode: (mode: 'manual' | 'auto') => void;
   setPositionMode: (mode: 'agents' | 'workflows' | 'free_planning') => void;
   setSelectedWorkflowId: (id: string | null) => void;
@@ -382,15 +386,24 @@ export const useChatStore = create<ChatStore>((set, get) => {
 
   /** Gets the latest messages of a conversation that has none here. What was added meanwhile stays. */
   const loadHistory = async (convId: string) => {
-    if (find(convId)?.messages.length !== 0) return;
-    set({ loadingHistory: true });
+    const hasFailed = convId in get().historyErrors;
+    if (!hasFailed && find(convId)?.messages.length !== 0) return;
+    const isMine = sameSession();
+    const { [convId]: _error, ...historyErrors } = get().historyErrors;
+    set({ loadingHistory: true, historyErrors });
     try {
       const result = await apiFetchMessages(convId, 5, 0);
+      if (!isMine()) return;
       const loaded = toMessages(result.messages);
-      patch(convId, (c) => ({ messages: [...loaded, ...c.messages.filter((m) => !loaded.some((known) => known.id === m.id))] }));
+      // What came after the failure has an id of its own here, and may be saved by now.
+      const isLoaded = (m: ChatMessage) =>
+        loaded.some((known) => known.id === m.id || (hasFailed && known.role === m.role && known.content === m.content));
+      patch(convId, (c) => ({ messages: [...loaded, ...c.messages.filter((m) => !isLoaded(m))] }));
       set({ hasMore: { ...get().hasMore, [convId]: result.has_more } });
-    } catch { /* the page shows what it has */ }
-    set({ loadingHistory: false });
+    } catch (err) {
+      if (isMine()) set({ historyErrors: { ...get().historyErrors, [convId]: asError(err).message } });
+    }
+    if (isMine()) set({ loadingHistory: false });
   };
 
   /** Shows a run again that was at work before a reload, or what came of it. */
@@ -486,6 +499,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
   activeThinking: [],
   activeToolCalls: [],
   loadingHistory: false,
+  historyErrors: {},
   hasMore: {},
   notice: null,
   returned: null,
@@ -557,7 +571,12 @@ export const useChatStore = create<ChatStore>((set, get) => {
     const open = (local: Conversation) => {
       if (!isMine()) return local.id;
       const stays = get().activeConversationId !== activeConversationId;
-      set({ conversations: [local, ...get().conversations], ...(stays ? {} : { activeConversationId: local.id }) });
+      set({
+        conversations: [local, ...get().conversations],
+        // It is new, so there is nothing to load.
+        hasMore: { ...get().hasMore, [local.id]: false },
+        ...(stays ? {} : { activeConversationId: local.id }),
+      });
       if (!stays) navigateToConversation(local.id);
       return local.id;
     };
@@ -659,6 +678,11 @@ export const useChatStore = create<ChatStore>((set, get) => {
     } catch {
       set({ loadingHistory: false });
     }
+  },
+
+  reloadHistory: async () => {
+    const { activeConversationId } = get();
+    if (activeConversationId) await get().switchConversation(activeConversationId);
   },
 
   setMode: (mode) => set({ mode, ...(mode === 'auto' ? { selectedLlmConfigId: null } : {}) }),
@@ -992,6 +1016,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
       expectedDuration: null,
       completionData: null,
       loadingHistory: false,
+      historyErrors: {},
       hasMore: {},
       notice: null,
       returned: null,

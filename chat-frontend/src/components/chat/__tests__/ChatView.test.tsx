@@ -34,6 +34,8 @@ vi.mock('../../../stores/chatStore', () => ({
       running: mockRunning,
       runningConversationId: mockRunning ? mockActiveConversationId : null,
       loadingHistory: mockLoadingHistory,
+      historyErrors: {},
+      hasMore: {},
       pendingRouteMatch: mockPendingRouteMatch,
       getActiveMessages: () => mockMessages,
       uploading: false,

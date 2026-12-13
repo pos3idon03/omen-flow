@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { Loader2, MessageSquare } from 'lucide-react';
 import MessageList from './MessageList';
 import ChatInput from './ChatInput';
+import Button from '../shared/Button';
 import InterruptPrompt from './InterruptPrompt';
 import WorkflowConfirmation from './WorkflowConfirmation';
 import { useChatStore } from '../../stores/chatStore';
@@ -17,6 +18,9 @@ export default function ChatView() {
   const running = useChatStore(isRunningHere);
   const loadingHistory = useChatStore((s) => s.loadingHistory);
   const proposal = useChatStore((s) => (s.pendingRouteMatch?.conversationId === s.activeConversationId ? s.pendingRouteMatch : null));
+  const loadError = useChatStore((s) => (activeId ? s.historyErrors[activeId] : undefined));
+  const isLoaded = useChatStore((s) => !!activeId && activeId in s.hasMore);
+  const reloadHistory = useChatStore((s) => s.reloadHistory);
   const notice = useChatStore((s) => s.notice);
   const user = useAuthStore((s) => s.user);
   const boxRef = useRef<HTMLDivElement>(null);
@@ -26,18 +30,28 @@ export default function ChatView() {
   const hasJobPosition = !!selectedJobPositionId;
   const canSend = hasJobPosition || !!activeId;
   const isEmpty = messages.length === 0 && !running && !proposal;
-  const isLoading = isEmpty && (loadingHistory || !!activeId);
-  const isWelcome = isEmpty && !isLoading;
+  const isLoading = isEmpty && !loadError && (activeId ? !isLoaded : loadingHistory);
+  const isWelcome = isEmpty && !activeId && !isLoading;
 
   const displayName = user?.username?.split('@')[0] ?? '';
 
   if (isLoading) {
     return (
-      <div className="flex-1 flex items-center justify-center bg-white">
-        <Loader2 size={28} className="text-spotify-green animate-spin" />
+      <div role="status" className="flex-1 flex items-center justify-center bg-white">
+        <Loader2 size={28} className="text-spotify-green animate-spin" aria-hidden />
+        <span className="sr-only">Loading the conversation...</span>
       </div>
     );
   }
+
+  const failedLoad = loadError && (
+    <div role="alert" className="flex flex-wrap items-center justify-center gap-3 px-5 py-3 text-sm">
+      <p className="text-spotify-red break-words">This conversation could not be loaded. {loadError}</p>
+      <Button size="sm" variant="secondary" onClick={() => void reloadHistory()}>Try again</Button>
+    </div>
+  );
+  // Nobody knows here what was asked last, so nothing can be sent.
+  if (isEmpty && failedLoad) return <div className="flex-1 flex items-center justify-center bg-white">{failedLoad}</div>;
 
   if (isWelcome && hasJobPosition) {
     return (
@@ -79,6 +93,7 @@ export default function ChatView() {
 
   return (
     <div className="flex-1 flex flex-col overflow-hidden bg-white">
+      {failedLoad}
       <MessageList>{question && !running && <InterruptPrompt key={question.id} message={question} />}</MessageList>
 
       {proposal && !running && (
