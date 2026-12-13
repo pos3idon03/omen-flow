@@ -6,12 +6,15 @@ import AttachmentBar from '../shared/AttachmentBar';
 import VoiceRecorder from '../shared/VoiceRecorder';
 import { uploadAttachment } from '../../api/execution';
 import ActionArguments, { VisibleText } from '../shared/ActionArguments';
+import ActionReview, { ActionReviewCard } from '../shared/ActionReview';
 import WaitingForReviewer from '../shared/WaitingForReviewer';
 import { waitForReviewer, type ReviewState } from '../../api/waitForReviewer';
 import { useFocusAfterQuestion } from '../../hooks/useFocusAfterQuestion';
 import { useStop } from '../../hooks/useStop';
-import { followRun, resumeRun, startRun, terminateRun, type RunEvent } from '../../api/runs';
+import { followRun, resumeRun, startRun, terminateRun, type RunEvent, type StartRunResponse } from '../../api/runs';
 import { isForReviewer, isLastEvent, isNoQuestionLeft, LEFT_QUESTION } from '../../utils/runQuestions';
+import { toolQuestionOf, type ToolQuestion } from '../../utils/actionReview';
+import type { ApprovalDecision, ApprovalMetadata } from '../../types/approval';
 import type { Attachment } from '../../types/execution';
 import { Play, Square, Loader2, Check, AlertCircle } from 'lucide-react';
 
@@ -21,7 +24,7 @@ interface ExecuteModalProps {
   workflowId: string;
 }
 
-interface StreamChunk {
+interface StreamChunk extends ToolQuestion {
   type: string;
   node?: string;
   name?: string;
@@ -29,13 +32,9 @@ interface StreamChunk {
   response?: string;
   thread_id?: string;
   message?: string;
-  interrupt_prompt?: string;
   interrupt_content?: string;
   notification_channel?: string;
   resume_run_id?: string;
-  tool_name?: string;
-  tool_display_name?: string;
-  tool_args?: Record<string, string>;
   /** Set here: the run only waited, so it was its question that ended. */
   closed?: boolean;
 }
@@ -45,29 +44,19 @@ interface Question {
   text: string;
   forReviewer: boolean;
   goesOnHere: boolean;
-  /** The tool that runs after a yes, with its arguments. */
-  tool?: { name: string; args: Record<string, string> };
+  /** Set when it is about a tool. */
+  tool: ApprovalMetadata | null;
+  /** The arguments as the event lists them: the server cuts them, so they are shown only without the whole ones. */
+  listed?: Record<string, string>;
   state?: ReviewState;
 }
 
-function QuestionText({ question }: { question: Question }) {
+function QuestionText({ text }: { text: string }) {
+  if (!text) return null;
   return (
-    <div className="space-y-2">
-      {question.text && (
-        <p className="text-sm text-spotify-white whitespace-pre-wrap break-words max-h-40 overflow-y-auto">
-          <VisibleText text={question.text} />
-        </p>
-      )}
-      {question.tool && (
-        <>
-          <p className="text-xs text-spotify-silver">
-            This tool runs after a yes:{' '}
-            <span className="font-semibold text-spotify-white"><VisibleText text={question.tool.name} /></span>
-          </p>
-          <ActionArguments args={question.tool.args} preview />
-        </>
-      )}
-    </div>
+    <p className="text-sm text-spotify-white whitespace-pre-wrap break-words max-h-40 overflow-y-auto">
+      <VisibleText text={text} />
+    </p>
   );
 }
 
@@ -112,7 +101,9 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
     },
     onMessage: (text, failed) => (failed ? setError(text) : setNotice(text)),
   });
-  useFocusAfterQuestion(waiting, running, boxRef);
+  /** A tool is approved with buttons: a typed "yes" could approve what was not shown in full. */
+  const deciding = !waiting && !!question?.tool;
+  useFocusAfterQuestion(waiting || deciding, running, boxRef);
 
   const clearQuestion = () => {
     controllerRef.current?.abort();
@@ -215,9 +206,8 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
             text: e.interrupt_content || e.interrupt_prompt || '',
             forReviewer,
             goesOnHere: !!e.resume_run_id,
-            tool: e.tool_name && e.tool_args
-              ? { name: e.tool_display_name || e.tool_name, args: e.tool_args }
-              : undefined,
+            tool: toolQuestionOf(e),
+            listed: e.tool_args,
           });
           if (forReviewer) {
             if (e.resume_run_id) follow(e.resume_run_id, true);
@@ -245,10 +235,8 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
       : followRun(runId, watch.onEvent, watch.onError);
   };
 
-  const handleRun = async () => {
-    if (!message.trim() && pendingFiles.length === 0) return;
-    if (anyUploading) return;
-    const answering = question;
+  /** Starts a run, or answers the question of one, and shows what follows. */
+  const begins = async (request: () => Promise<StartRunResponse>) => {
     const starting = { stop: false };
     startRef.current = starting;
     runIdRef.current = null;
@@ -256,20 +244,8 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
     setRunning(true);
     setError('');
     setNotice('');
-    if (!answering) {
-      setChunks([]);
-      setFinalResponse('');
-    }
-
-    const attachments = pendingFiles
-      .filter((p) => p.status === 'uploaded' && p.attachment)
-      .map((p) => p.attachment!);
-    const files = attachments.length > 0 ? attachments : undefined;
-
     try {
-      const run = answering
-        ? await resumeRun(workflowId, threadId, message.trim(), files)
-        : await startRun(workflowId, message.trim(), threadId || undefined, files);
+      const run = await request();
       if (startRef.current !== starting) {
         // Closed in the meantime.
         if (starting.stop) terminateRun(run.run_id).catch(() => {});
@@ -285,6 +261,29 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
       if (isNoQuestionLeft(err)) setQuestion(null);
       setRunning(false);
     }
+  };
+
+  const handleRun = async () => {
+    if (!message.trim() && pendingFiles.length === 0) return;
+    if (anyUploading) return;
+    const attachments = pendingFiles
+      .filter((p) => p.status === 'uploaded' && p.attachment)
+      .map((p) => p.attachment!);
+    const files = attachments.length > 0 ? attachments : undefined;
+
+    if (question) {
+      await begins(() => resumeRun(workflowId, threadId, message.trim(), files));
+      return;
+    }
+    setChunks([]);
+    setFinalResponse('');
+    await begins(() => startRun(workflowId, message.trim(), threadId || undefined, files));
+  };
+
+  /** The server reads the comment of a rejection after the colon. */
+  const handleDecision = async (decision: ApprovalDecision, comment?: string) => {
+    const answer = decision === 'rejected' && comment ? `rejected: ${comment}` : decision;
+    await begins(() => resumeRun(workflowId, threadId, answer, undefined));
   };
 
   const handleStop = () => {
@@ -308,6 +307,10 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
   };
 
   const busy = running;
+  const listed = question?.listed && <ActionArguments args={question.listed} />;
+  const review = question?.tool
+    ? <ActionReview metadata={question.tool} fallback={listed} />
+    : <QuestionText text={question?.text ?? ''} />;
   const canRun = (message.trim() || pendingFiles.length > 0) && !anyUploading;
 
   const StatusIcon = ({ status }: { status: UploadStatus }) => {
@@ -327,16 +330,20 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
             onStop={handleStop}
             onLeave={leaveQuestion}
           >
-            <QuestionText question={question} />
+            {review}
           </WaitingForReviewer>
         )}
 
-        {!waiting && (
+        {deciding && (
+          <ActionReviewCard metadata={question!.tool!} fallback={listed} onAnswer={handleDecision} />
+        )}
+
+        {!waiting && !deciding && (
           <div ref={boxRef} className="space-y-4">
             {question && (
               <div role="status" className="rounded-lg border border-spotify-gray bg-spotify-gray/40 p-3">
                 <p className="text-xs text-spotify-silver mb-1">The workflow asks</p>
-                <QuestionText question={question} />
+                <QuestionText text={question.text} />
               </div>
             )}
 
@@ -385,7 +392,7 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
 
         {!waiting && (
           <div className="flex items-center gap-2">
-            {!running ? (
+            {!running ? !deciding && (
               <Button onClick={handleRun} disabled={!canRun}>
                 <Play size={14} /> {anyUploading ? 'Uploading...' : question ? 'Send answer' : 'Run'}
               </Button>
@@ -394,7 +401,7 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
                 <Square size={14} /> {stopping ? 'Stopping...' : 'Stop'}
               </Button>
             )}
-            <VoiceRecorder onRecorded={handleVoiceRecorded} disabled={busy || anyUploading} />
+            {!deciding && <VoiceRecorder onRecorded={handleVoiceRecorded} disabled={busy || anyUploading} />}
           </div>
         )}
 

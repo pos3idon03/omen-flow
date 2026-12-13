@@ -11,6 +11,9 @@ export interface ApprovalMetadata {
   content_preview?: { type: string; args?: Record<string, string>; too_long?: boolean };
   /** A warning for whoever answers, in plain text: the action may have been done in part already. */
   note?: string;
+  /** 'tool_failure' when the agent asks what to do about a tool that keeps failing; `failure` then says it all. */
+  question?: string;
+  failure?: string;
   /** Why it was closed without an answer. `closed_reason` is a sentence, when there is one. */
   closed_by?: string;
   closed_reason?: string;

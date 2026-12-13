@@ -1,7 +1,8 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
-import { Send, Paperclip, X, Loader2, AlertCircle, MessageSquarePlus, Bot, User, Brain, ChevronDown, ChevronRight, ShieldAlert, Check, XCircle } from 'lucide-react';
+import { Send, Paperclip, X, Loader2, AlertCircle, MessageSquarePlus, Bot, User, Brain, ChevronDown, ChevronRight } from 'lucide-react';
 import Button from '../shared/Button';
-import ActionArguments, { VisibleText } from '../shared/ActionArguments';
+import ActionArguments from '../shared/ActionArguments';
+import ActionReview, { ActionReviewCard } from '../shared/ActionReview';
 import ChatMarkdown from '../shared/ChatMarkdown';
 import MessageAttachments from '../shared/MessageAttachments';
 import MessageExportMenu from '../shared/MessageExportMenu';
@@ -13,16 +14,14 @@ import { waitForReviewer, type ReviewState } from '../../api/waitForReviewer';
 import { useFocusAfterQuestion } from '../../hooks/useFocusAfterQuestion';
 import { useStop } from '../../hooks/useStop';
 import { isForReviewer, isLastEvent, isNoQuestionLeft, LEFT_QUESTION } from '../../utils/runQuestions';
+import { toolQuestionOf } from '../../utils/actionReview';
+import type { ApprovalDecision, ApprovalMetadata } from '../../types/approval';
 import type { AgentChatEvent, AgentChatMessage } from '../../types/agent';
 import type { Attachment } from '../../types/execution';
 
 interface GuardPendingInfo {
-  toolName: string;
-  toolDisplayName: string;
-  toolArgs: Record<string, string>;
-  agentName: string;
-  /** Set when the agent asks about a tool that keeps failing, not to use it: its whole question. */
-  failure?: string;
+  metadata: ApprovalMetadata;
+  listed?: Record<string, string>;
 }
 
 interface ReviewerWait extends GuardPendingInfo {
@@ -101,30 +100,9 @@ function ThinkingBlock({ entries, streaming = false }: { entries: ThinkingEntry[
   );
 }
 
-function QuestionDetails({ question }: { question: GuardPendingInfo }) {
-  const tool = <span className="font-semibold text-spotify-white"><VisibleText text={question.toolDisplayName} /></span>;
-  if (question.failure !== undefined) {
-    return (
-      <>
-        <p className="text-sm text-spotify-white">
-          The tool {tool} keeps failing. Should the agent try it again, or go on without it?
-        </p>
-        {question.failure && (
-          <p className="max-h-40 overflow-y-auto whitespace-pre-wrap break-words text-xs text-spotify-silver">
-            <VisibleText text={question.failure} />
-          </p>
-        )}
-      </>
-    );
-  }
-  return (
-    <>
-      <p className="text-xs text-spotify-silver">
-        The agent wants to execute {tool}.
-      </p>
-      {Object.keys(question.toolArgs).length > 0 && <ActionArguments args={question.toolArgs} preview />}
-    </>
-  );
+/** The arguments as the event lists them: the server cuts them, so they are shown only without the whole ones. */
+function ListedArguments({ args }: { args?: Record<string, string> }) {
+  return args ? <ActionArguments args={args} /> : null;
 }
 
 export default function AgentChatPanel({
@@ -145,7 +123,6 @@ export default function AgentChatPanel({
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [error, setError] = useState('');
   const [guardPending, setGuardPending] = useState<GuardPendingInfo | null>(null);
-  const [rejectFeedback, setRejectFeedback] = useState('');
   const [waiting, setWaiting] = useState<ReviewerWait | null>(null);
   const [notice, setNotice] = useState('');
   const abortRef = useRef<AbortController | null>(null);
@@ -198,7 +175,6 @@ export default function AgentChatPanel({
     reset();
     setWaiting(null);
     setGuardPending(null);
-    setRejectFeedback('');
     setNotice('');
   }, [stopFollowing, reset]);
 
@@ -292,11 +268,8 @@ export default function AgentChatPanel({
         // One question comes as both events, one after the other.
         clearStreaming();
         const asked: GuardPendingInfo = {
-          toolName: event.tool_name || 'unknown',
-          toolDisplayName: event.tool_display_name || event.tool_name || 'unknown',
-          toolArgs: event.tool_args || {},
-          agentName: event.agent_name || '',
-          failure: event.interrupt_type === 'tool_failure' ? event.interrupt_prompt ?? '' : undefined,
+          metadata: toolQuestionOf(event) ?? { action_type: 'guard' },
+          listed: event.tool_args,
         };
         if (!isForReviewer(event.notification_channel)) {
           setGuardPending(asked);
@@ -421,10 +394,10 @@ export default function AgentChatPanel({
   };
 
   const handleGuardDecision = useCallback(
-    (decision: 'approved' | 'rejected') => {
+    (decision: ApprovalDecision, comment?: string) => {
       if (!threadId || running) return;
 
-      const feedback = decision === 'rejected' && rejectFeedback.trim() ? rejectFeedback.trim() : undefined;
+      const feedback = decision === 'rejected' ? comment : undefined;
       const asked = guardPending;
       let accepted = false;
       // The question stays open when the answer was refused, unless it is gone.
@@ -432,7 +405,6 @@ export default function AgentChatPanel({
         if (!accepted && !isNoQuestionLeft(reason)) setGuardPending(asked);
       };
       setGuardPending(null);
-      setRejectFeedback('');
       reset();
       runThreadRef.current = threadId;
       setRunning(true);
@@ -460,7 +432,7 @@ export default function AgentChatPanel({
         },
       );
     },
-    [agentId, threadId, running, rejectFeedback, guardPending, handleEvent, clearStreaming, reset],
+    [agentId, threadId, running, guardPending, handleEvent, clearStreaming, reset],
   );
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -598,33 +570,11 @@ export default function AgentChatPanel({
 
         {/* Guard approval card */}
         {guardPending && !running && (
-          <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 space-y-2">
-            <div className="flex items-center gap-2">
-              <ShieldAlert size={14} className="text-amber-400 shrink-0" />
-              <span className="text-xs font-medium text-amber-300">Tool Approval Required</span>
-            </div>
-            <QuestionDetails question={guardPending} />
-            <div className="space-y-2 pt-1">
-              <textarea
-                value={rejectFeedback}
-                onChange={(e) => setRejectFeedback(e.target.value)}
-                placeholder="Optional feedback if rejecting..."
-                aria-label="Feedback"
-                rows={1}
-                className="spotify-input w-full resize-none text-xs"
-              />
-              <div className="flex gap-2">
-                <Button size="sm" onClick={() => handleGuardDecision('approved')}>
-                  <Check size={12} />
-                  Approve
-                </Button>
-                <Button size="sm" variant="danger" onClick={() => handleGuardDecision('rejected')}>
-                  <XCircle size={12} />
-                  Reject
-                </Button>
-              </div>
-            </div>
-          </div>
+          <ActionReviewCard
+            metadata={guardPending.metadata}
+            fallback={<ListedArguments args={guardPending.listed} />}
+            onAnswer={handleGuardDecision}
+          />
         )}
 
         {waiting && (
@@ -638,7 +588,7 @@ export default function AgentChatPanel({
               setNotice(LEFT_QUESTION);
             }}
           >
-            <QuestionDetails question={waiting} />
+            <ActionReview metadata={waiting.metadata} fallback={<ListedArguments args={waiting.listed} />} />
           </WaitingForReviewer>
         )}
 

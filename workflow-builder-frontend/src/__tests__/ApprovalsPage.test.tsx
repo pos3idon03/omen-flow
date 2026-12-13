@@ -4,7 +4,8 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import ApprovalsPage from '../pages/ApprovalsPage';
 import { listApprovals, resolveApproval } from '../api/approvals';
-import { approvalRow, guard, REVIEW } from './approvalRow';
+import { useUIStore } from '../stores/uiStore';
+import { approvalRow, FAILURE, guard, NOT_IN_FULL, PARTLY_DONE, REVIEW, TOO_LONG } from './approvalRow';
 
 vi.mock('../api/approvals', () => ({ listApprovals: vi.fn(), resolveApproval: vi.fn() }));
 
@@ -30,9 +31,9 @@ describe('ApprovalsPage', () => {
   it('shows what waits for this person', async () => {
     show();
     const mine = await screen.findByRole('region', { name: 'Waiting for you' });
-    expect(within(mine).getByText('Writer wants to send memo')).toBeInTheDocument();
+    expect(within(mine).getByText('Board memo requires approval')).toBeInTheDocument();
     expect(within(mine).getByText('board')).toBeInTheDocument();
-    expect(within(mine).getByText(/Board memo/)).toBeInTheDocument();
+    expect(within(mine).getByText(/Board memo ·/)).toBeInTheDocument();
     expect(within(mine).getByText(/ana/)).toBeInTheDocument();
   });
 
@@ -48,7 +49,7 @@ describe('ApprovalsPage', () => {
     show();
     expect(await screen.findByRole('alert')).toHaveTextContent('Service Unavailable');
     await user.click(screen.getByRole('button', { name: /try again/i }));
-    expect(await screen.findByText('Writer wants to send memo')).toBeInTheDocument();
+    expect(await screen.findByText('Board memo requires approval')).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
@@ -70,12 +71,12 @@ describe('ApprovalsPage', () => {
   ])('shows why an answer was refused: %s', async (reason) => {
     const user = userEvent.setup();
     show();
-    await screen.findByText('Writer wants to send memo');
+    await screen.findByText('Board memo requires approval');
     vi.mocked(resolveApproval).mockRejectedValue(new Error(reason));
     vi.mocked(listApprovals).mockResolvedValue(lists({ to_give: [] }));
     await user.click(screen.getByRole('button', { name: /^approve/i }));
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent('Writer wants to send memo');
+    expect(alert).toHaveTextContent('Board memo requires approval');
     expect(alert).toHaveTextContent(reason);
   });
 
@@ -108,6 +109,7 @@ describe('ApprovalsPage', () => {
     vi.mocked(listApprovals).mockResolvedValue(lists({ to_give: [approval({ metadata })] }));
     show();
     expect(await screen.findByText('**to**: board')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^approve/i })).toHaveAccessibleDescription(NOT_IN_FULL);
   });
 
   it('loads no image from the text of another step', async () => {
@@ -124,13 +126,14 @@ describe('ApprovalsPage', () => {
     ['a guarded tool', approval().metadata],
     ['another step', REVIEW],
   ])('shows the warning of a repeated action above the request: %s', async (_kind, metadata) => {
-    const note = 'This action was interrupted and may already be partly done. Please check before approving.';
+    const note = PARTLY_DONE;
     vi.mocked(listApprovals).mockResolvedValue(lists({
-      to_give: [approval({ metadata: { ...metadata, note }, description: 'The board' })],
+      to_give: [approval({ metadata: { ...metadata, note }, description: `${note}\n\nThe board` })],
     }));
     show();
     const warning = await screen.findByRole('note', { name: 'Warning' });
     expect(warning).toHaveTextContent(note);
+    expect(screen.getAllByText(note)).toHaveLength(1);
     const request = screen.getByText(metadata === REVIEW ? 'The board' : 'board');
     expect(warning.compareDocumentPosition(request) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
@@ -147,15 +150,13 @@ describe('ApprovalsPage', () => {
   it('does not let a too long action be approved, only rejected', async () => {
     const user = userEvent.setup();
     const metadata = {
-      ...approval().metadata, content_preview: { type: 'generic', args: { body: 'start' }, too_long: true },
+      ...approval().metadata, content_preview: { type: 'generic', args: { body: 'start\n… (shortened)' }, too_long: true },
     };
     vi.mocked(listApprovals).mockResolvedValue(lists({ to_give: [approval({ metadata })] }));
     show();
     const approve = await screen.findByRole('button', { name: /^approve/i });
     expect(approve).toBeDisabled();
-    expect(approve).toHaveAccessibleDescription(
-      'This action is too long to be shown in full, so it cannot be approved. Reject it and ask for a shorter one.',
-    );
+    expect(approve).toHaveAccessibleDescription(TOO_LONG);
     await user.click(screen.getByRole('button', { name: /^reject/i }));
     expect(resolveApproval).toHaveBeenCalledWith(approval().id, 'rejected', undefined);
   });
@@ -172,6 +173,54 @@ describe('ApprovalsPage', () => {
     const done = screen.getByRole('region', { name: 'Done' });
     expect(within(done).queryByText(value)).not.toBeInTheDocument();
     expect(within(done).getByRole('button', { name: 'Show all of body' })).toBeInTheDocument();
+  });
+
+  it('does not let an action be approved that was cut without saying so', async () => {
+    vi.mocked(listApprovals).mockResolvedValue(
+      lists({ to_give: [approval({ metadata: guard({ to: 'board', body: 'start\n… (shortened)' }) })] }),
+    );
+    show();
+    const approve = await screen.findByRole('button', { name: /^approve/i });
+    expect(approve).toBeDisabled();
+    expect(approve).toHaveAccessibleDescription(NOT_IN_FULL);
+    expect(screen.getByRole('button', { name: /^reject/i })).toBeEnabled();
+  });
+
+  describe('a question about a failing tool', () => {
+    const failing = (over: object = {}) =>
+      approval({ metadata: FAILURE, description: FAILURE!.failure as string, ...over });
+
+    it.each([
+      ['Try again', 'approved', /may try the tool again.*reviewer is asked again/],
+      ['Go on without it', 'rejected', /told to find another way/],
+    ])('names the buttons for what they do: %s', async (name, decision, means) => {
+      const user = userEvent.setup();
+      vi.mocked(listApprovals).mockResolvedValue(lists({ to_give: [failing()] }));
+      const { container } = show();
+      const button = await screen.findByRole('button', { name });
+      expect(button).toHaveAccessibleDescription(means);
+      expect(screen.queryByRole('button', { name: /^(approve|reject)/i })).not.toBeInTheDocument();
+      expect(container).toHaveTextContent('401 [unauthorized](https://evil.example/)');
+      expect(container.querySelector('li a')).toBeNull();
+      await user.click(button);
+      expect(resolveApproval).toHaveBeenCalledWith(approval().id, decision, undefined);
+      expect(useUIStore.getState().toasts.at(-1)!.message).toBe('Answered');
+    });
+
+    it('says next to the comment what it replaces', async () => {
+      vi.mocked(listApprovals).mockResolvedValue(lists({ to_give: [failing()] }));
+      show();
+      expect(await screen.findByLabelText(/comment/i)).toHaveAccessibleDescription(
+        'Used only with "Go on without it". The agent then gets only your comment, and is not told to find another way.',
+      );
+    });
+
+    it('does not call it approved or rejected afterwards', async () => {
+      vi.mocked(listApprovals).mockResolvedValue(lists({ to_give: [], done: [failing({ status: 'rejected' })] }));
+      show();
+      expect(await screen.findByText('Answered')).toBeInTheDocument();
+      expect(screen.queryByText('Rejected')).not.toBeInTheDocument();
+    });
   });
 
   it('gives each request a comment box of its own', async () => {
@@ -218,11 +267,11 @@ describe('ApprovalsPage', () => {
     vi.useFakeTimers();
     show();
     await act(async () => vi.advanceTimersByTimeAsync(0));
-    expect(screen.getByText('Writer wants to send memo')).toBeInTheDocument();
+    expect(screen.getByText('Board memo requires approval')).toBeInTheDocument();
     vi.mocked(listApprovals).mockRejectedValue(new Error('offline'));
     await act(async () => vi.advanceTimersByTimeAsync(15_000));
     expect(listApprovals).toHaveBeenCalledTimes(2);
-    expect(screen.getByText('Writer wants to send memo')).toBeInTheDocument();
+    expect(screen.getByText('Board memo requires approval')).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
@@ -233,7 +282,7 @@ describe('ApprovalsPage', () => {
     vi.mocked(listApprovals).mockRejectedValue(new Error('offline'));
     await act(async () => vi.advanceTimersByTimeAsync(30_000));
     expect(screen.getByRole('alert')).toHaveTextContent('offline');
-    expect(screen.getByText('Writer wants to send memo')).toBeInTheDocument();
+    expect(screen.getByText('Board memo requires approval')).toBeInTheDocument();
     vi.mocked(listApprovals).mockResolvedValue(lists());
     await act(async () => vi.advanceTimersByTimeAsync(15_000));
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();

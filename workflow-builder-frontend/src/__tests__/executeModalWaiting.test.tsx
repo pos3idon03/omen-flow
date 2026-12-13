@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import ExecuteModal from '../components/modals/ExecuteModal';
 import { listApprovals } from '../api/approvals';
-import { approvalRow, RUN_OF_ROW } from './approvalRow';
+import { approvalRow, failureEvent, guardEvent, NOT_IN_FULL, RUN_OF_ROW, TOO_LONG } from './approvalRow';
 import { followRun, resumeRun, startRun, terminateRun } from '../api/runs';
 
 vi.mock('../api/execution', () => ({ uploadAttachment: vi.fn() }));
@@ -133,10 +133,9 @@ describe('ExecuteModal', () => {
   it('shows the arguments of a guarded tool exactly', async () => {
     await start();
     await tell({
-      type: 'interrupt', interrupt_type: 'guard', notification_channel: 'slack', resume_run_id: 'r9',
-      tool_name: 'run_shell', tool_display_name: 'Run Shell', tool_args: { command: 'rm ~~-rf~~ /' },
+      ...guardEvent({ command: 'rm ~~-rf~~ /' }), type: 'interrupt', notification_channel: 'slack', resume_run_id: 'r9',
     });
-    expect(screen.getByText('Run Shell')).toBeInTheDocument();
+    expect(screen.getByText('Send Memo')).toBeInTheDocument();
     expect(screen.getByText('rm ~~-rf~~ /')).toBeInTheDocument();
   });
 
@@ -152,6 +151,57 @@ describe('ExecuteModal', () => {
     if (how === 'closed') await user.click(screen.getByRole('button', { name: 'Close' }));
     else unmount();
     expect(followed.signal.aborted).toBe(true);
+  });
+
+  describe('a tool that this person decides about', () => {
+    const ask = (event: object) => tell({ ...event, type: 'interrupt' });
+
+    it.each([
+      ['Approve', '', 'approved'],
+      ['Reject', '', 'rejected'],
+      ['Reject', 'Too early', 'rejected: Too early'],
+    ])('answers with a button, and cannot be answered in free text: %s %s', async (name, comment, answer) => {
+      const user = await start();
+      const body = `${'x'.repeat(3000)} the end`;
+      await ask(guardEvent({ body }));
+      expect(screen.getByRole('group', { name: 'Tool Approval Required' })).toHaveFocus();
+      expect(screen.getByText(body)).toBeInTheDocument();
+      expect(screen.queryByLabelText('Your answer')).not.toBeInTheDocument();
+      if (comment) await user.type(screen.getByLabelText('Comment (optional)'), comment);
+      await user.click(screen.getByRole('button', { name }));
+      expect(resumeRun).toHaveBeenCalledWith('wf', 't1', answer, undefined);
+      expect(vi.mocked(followRun).mock.calls.at(-1)![0]).toBe('r2');
+    });
+
+    it.each([
+      ['it is too long', guardEvent({ to: 'board' }, { too_long: true }), TOO_LONG],
+      ['it is cut without saying so', guardEvent({ to: 'board', body: 'a\n… (shortened)' }), NOT_IN_FULL],
+      ['the arguments are missing', { ...guardEvent({ to: 'board' }), approval_metadata: undefined }, NOT_IN_FULL],
+    ])('can only be rejected when %s', async (_why, event, reason) => {
+      await start();
+      await ask(event);
+      expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Approve' })).toHaveAccessibleDescription(reason);
+      expect(screen.getByRole('button', { name: 'Reject' })).toBeEnabled();
+    });
+
+    it('stays when the answer was not passed on', async () => {
+      const user = await start();
+      await ask(guardEvent({ to: 'board' }));
+      vi.mocked(resumeRun).mockRejectedValue(new Error('This conversation is busy.'));
+      await user.click(screen.getByRole('button', { name: 'Approve' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('This conversation is busy.');
+      expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled();
+    });
+
+    it('uses the same words for a failing tool', async () => {
+      const user = await start();
+      await ask({ ...failureEvent, notification_channel: 'chat' });
+      expect(screen.getByText(/keeps failing. Should the agent try it again/)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Go on without it' })).toBeEnabled();
+      await user.click(screen.getByRole('button', { name: 'Try again' }));
+      expect(resumeRun).toHaveBeenCalledWith('wf', 't1', 'approved', undefined);
+    });
   });
 
   describe('Stop', () => {

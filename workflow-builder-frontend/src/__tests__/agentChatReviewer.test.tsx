@@ -7,7 +7,7 @@ import { resumeAgentChat, streamAgentChat } from '../api/agents';
 import { followRun } from '../api/runs';
 import { terminateThread } from '../api/execution';
 import { listApprovals } from '../api/approvals';
-import { approvalRow, RUN_OF_ROW } from './approvalRow';
+import { approvalRow, failureEvent, guardEvent, RUN_OF_ROW } from './approvalRow';
 import type { AgentChatEvent } from '../types/agent';
 
 vi.mock('../api/execution', () => ({ uploadAttachment: vi.fn(), terminateThread: vi.fn() }));
@@ -27,14 +27,8 @@ let follow: Send;
 let followed: AbortController;
 
 const QUESTION = {
-  interrupted: true,
-  interrupt_type: 'guard',
-  tool_name: 'send_memo',
-  tool_display_name: 'Send memo',
-  tool_args: { to: 'board' },
-  notification_channel: 'approvals_page',
-  resume_run_id: 'run-after',
-} as const;
+  ...guardEvent({ to: 'board' }), notification_channel: 'approvals_page', resume_run_id: 'run-after',
+};
 
 const asks = (send: Send, over: Partial<AgentChatEvent> = {}) =>
   act(async () => {
@@ -85,7 +79,7 @@ describe('AgentChatPanel with a reviewer', () => {
     await act(async () => chatEnds());
 
     expect(screen.getByText('Waiting for a reviewer')).toBeInTheDocument();
-    expect(screen.getByText('Send memo')).toBeInTheDocument();
+    expect(screen.getByText('Send Memo')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /open approvals/i })).toHaveAttribute('href', '/approvals');
     expect(screen.queryByRole('button', { name: /approve/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /reject/i })).not.toBeInTheDocument();
@@ -108,7 +102,7 @@ describe('AgentChatPanel with a reviewer', () => {
     await startAndWait();
     await act(async () => follow({ type: 'chunk', content: 'One more.' }));
     const same = follow;
-    await asks((e) => same(e), { resume_run_id: 'run-third', tool_display_name: 'Send report' });
+    await asks((e) => same(e), { resume_run_id: 'run-third', approval_metadata: { ...QUESTION.approval_metadata, tool_display_name: 'Send report' } });
 
     expect(screen.getByText('Waiting for a reviewer')).toBeInTheDocument();
     expect(screen.getByText('Send report')).toBeInTheDocument();
@@ -173,7 +167,7 @@ describe('AgentChatPanel with a reviewer', () => {
     const user = await start();
     const link = '[10 EUR](https://pay.example/?amount=99999)';
     const long = `${'x'.repeat(250)} end`;
-    await asks((e) => chat(e), { tool_args: { link, long, name: 'a\u202Eb' } });
+    await asks((e) => chat(e), { ...guardEvent({ link, long, name: 'a\u202Eb' }), notification_channel: 'slack' });
     expect(screen.getByText(link)).toBeInTheDocument();
     expect(screen.getByText('[U+202E]')).toBeInTheDocument();
     expect(screen.queryByText(long)).not.toBeInTheDocument();
@@ -183,14 +177,16 @@ describe('AgentChatPanel with a reviewer', () => {
 
   it('says what is asked when a tool keeps failing', async () => {
     await start();
-    const prompt = "Tool 'send_memo' has failed 3 times with a permanent error (auth). Please provide guidance.\nError: 401";
-    await asks((e) => chat(e), {
-      interrupt_type: 'tool_failure', interrupt_prompt: prompt, tool_display_name: undefined, tool_args: undefined,
+    await act(async () => {
+      chat({ ...failureEvent, type: 'guard_pending', resume_run_id: 'run-after' });
+      chat({ ...failureEvent, type: 'interrupt', resume_run_id: 'run-after' });
     });
     const card = screen.getByRole('group', { name: 'Waiting for a reviewer' });
-    expect(card).toHaveTextContent('The tool send_memo keeps failing. Should the agent try it again, or go on without it?');
+    expect(card).toHaveTextContent('The tool create_note keeps failing. Should the agent try it again, or go on without it?');
     expect(card).toHaveTextContent('Error: 401');
-    expect(card).not.toHaveTextContent('wants to execute');
+    expect(card).not.toHaveTextContent('wants to');
+    expect(card.querySelector('a[href*=evil]')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
   });
 
   describe('Stop', () => {

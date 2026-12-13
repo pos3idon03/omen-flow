@@ -1,3 +1,4 @@
+import type { ApprovalMetadata } from './approval';
 import type { AgentConfig, RAGConfig } from './node';
 import type { Attachment } from './execution';
 
@@ -74,7 +75,7 @@ export interface AgentChatEvent {
   tool_args?: Record<string, string>;
   tool_display_name?: string;
   agent_name?: string;
-  approval_metadata?: Record<string, unknown>;
+  approval_metadata?: ApprovalMetadata;
 }
 
 export interface AgentPlannerRequest {

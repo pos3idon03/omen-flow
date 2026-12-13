@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { AlertTriangle, Check, Loader2, RefreshCw, X } from 'lucide-react';
+import { useCallback, useEffect, useId, useRef, useState, type RefObject } from 'react';
+import { Loader2, RefreshCw } from 'lucide-react';
 import { listApprovals, resolveApproval } from '../api/approvals';
-import ActionArguments, { VisibleText } from '../components/shared/ActionArguments';
+import { VisibleText } from '../components/shared/ActionArguments';
+import ActionReview from '../components/shared/ActionReview';
 import ChatMarkdown from '../components/shared/ChatMarkdown';
 import TopBar from '../components/layout/TopBar';
 import Button from '../components/shared/Button';
-import Input from '../components/shared/Input';
 import { useUIStore } from '../stores/uiStore';
+import { isToolFailure } from '../utils/actionReview';
 import { closedReason } from '../utils/closedQuestion';
 import type { Approval, ApprovalDecision, ApprovalLists, ApprovalStatus } from '../types/approval';
 
@@ -21,6 +22,9 @@ const STATUS: Record<ApprovalStatus, { label: string; className: string }> = {
   superseded: { label: 'Closed', className: 'bg-spotify-silver/20 text-spotify-silver' },
 };
 
+/** Advice about a failing tool approves and rejects nothing. */
+const ANSWERED = { label: 'Answered', className: 'bg-spotify-silver/20 text-spotify-silver' };
+
 function when(iso: string | null): string {
   return iso ? new Date(iso).toLocaleString() : '';
 }
@@ -32,29 +36,21 @@ function whoAnswers(approval: Approval): string {
     : 'Anyone with the Builder role can answer this.';
 }
 
-/** What the reviewer decides about. For a guarded tool that is what will run, not a text about it. */
-function Request({ approval, deciding }: { approval: Approval; deciding: boolean }) {
-  const { metadata, description } = approval;
-  if (metadata?.action_type !== 'guard') {
-    return description ? (
-      <div className="max-h-72 overflow-y-auto text-sm text-spotify-silver">
-        <ChatMarkdown untrusted content={description} />
-      </div>
-    ) : null;
+/** The text about a request, for what `ActionReview` does not show in its own way. */
+function Description({ approval }: { approval: Approval }) {
+  const { metadata } = approval;
+  // The server puts the warning before the description too, and it has a place of its own here.
+  const before = metadata?.note ? `${metadata.note}\n\n` : '';
+  const text = before && approval.description.startsWith(before)
+    ? approval.description.slice(before.length)
+    : approval.description;
+  if (!text) return null;
+  if (metadata?.action_type === 'guard') {
+    return <p className="whitespace-pre-wrap break-words text-sm text-spotify-white"><VisibleText text={text} /></p>;
   }
-  const args = metadata.content_preview?.args;
   return (
-    <div className="space-y-2">
-      {metadata.tool_name && (
-        <p className="text-xs text-spotify-silver">
-          Tool: <code className="font-mono text-spotify-white"><VisibleText text={metadata.tool_name} /></code>
-        </p>
-      )}
-      {args ? (
-        <ActionArguments args={args} preview={!deciding} />
-      ) : (
-        <p className="whitespace-pre-wrap break-words text-sm text-spotify-white"><VisibleText text={description} /></p>
-      )}
+    <div className="max-h-72 overflow-y-auto text-sm text-spotify-silver">
+      <ChatMarkdown untrusted content={text} />
     </div>
   );
 }
@@ -63,11 +59,13 @@ interface ApprovalCardProps {
   approval: Approval;
   /** This person asked for it, so somebody else answers. */
   asked?: boolean;
-  children?: ReactNode;
+  /** Set when the person here decides. */
+  onAnswer?: (decision: ApprovalDecision, feedback?: string) => Promise<void>;
 }
 
-function ApprovalCard({ approval, asked, children }: ApprovalCardProps) {
-  const status = STATUS[approval.status];
+function ApprovalCard({ approval, asked, onAnswer }: ApprovalCardProps) {
+  const answered = approval.status === 'approved' || approval.status === 'rejected';
+  const status = answered && isToolFailure(approval.metadata) ? ANSWERED : STATUS[approval.status];
   const facts = [
     approval.workflow_name,
     approval.requested_by_name && `Asked by ${approval.requested_by_name}`,
@@ -89,72 +87,13 @@ function ApprovalCard({ approval, asked, children }: ApprovalCardProps) {
       {approval.status === 'superseded' && (
         <p className="text-sm text-spotify-white">{closedReason(approval)}</p>
       )}
-      {approval.metadata?.note && (
-        <div
-          role="note"
-          aria-label="Warning"
-          className="flex items-start gap-2 rounded-lg border border-amber-500/50 bg-amber-500/10 p-3 text-sm text-spotify-white"
-        >
-          <AlertTriangle size={16} className="mt-0.5 shrink-0 text-amber-600" aria-hidden />
-          <p className="min-w-0 whitespace-pre-wrap break-words">
-            <span className="font-semibold">Warning: </span>
-            <VisibleText text={approval.metadata.note} />
-          </p>
-        </div>
-      )}
-      <Request approval={approval} deciding={!!children} />
-      {asked && <p className="text-sm text-spotify-white">{whoAnswers(approval)}</p>}
-      {children}
-    </li>
-  );
-}
-
-interface AnswerFormProps {
-  /** The server does not let it be approved, because nobody could read all of it. */
-  tooLong: boolean;
-  onAnswer: (decision: ApprovalDecision, feedback?: string) => Promise<void>;
-}
-
-function AnswerForm({ tooLong, onAnswer }: AnswerFormProps) {
-  const commentId = useId();
-  const tooLongId = useId();
-  const [feedback, setFeedback] = useState('');
-  const [sending, setSending] = useState(false);
-
-  const answer = async (decision: ApprovalDecision) => {
-    setSending(true);
-    await onAnswer(decision, feedback.trim() || undefined);
-    setSending(false);
-  };
-
-  return (
-    <div className="space-y-3">
-      {tooLong && (
-        <p id={tooLongId} className="text-sm font-medium text-spotify-white">
-          This action is too long to be shown in full, so it cannot be approved. Reject it and ask for a shorter one.
-        </p>
-      )}
-      <Input
-        id={commentId}
-        label="Comment (optional)"
-        value={feedback}
-        onChange={(e) => setFeedback(e.target.value)}
-        disabled={sending}
+      <ActionReview
+        metadata={approval.metadata}
+        fallback={<Description approval={approval} />}
+        onAnswer={onAnswer}
       />
-      <div className="flex gap-2">
-        <Button
-          size="sm"
-          onClick={() => answer('approved')}
-          disabled={sending || tooLong}
-          aria-describedby={tooLong ? tooLongId : undefined}
-        >
-          <Check size={14} /> Approve
-        </Button>
-        <Button size="sm" variant="danger" onClick={() => answer('rejected')} disabled={sending}>
-          <X size={14} /> Reject
-        </Button>
-      </div>
-    </div>
+      {asked && <p className="text-sm text-spotify-white">{whoAnswers(approval)}</p>}
+    </li>
   );
 }
 
@@ -163,11 +102,11 @@ interface SectionProps {
   items: Approval[];
   empty: string;
   asked?: boolean;
-  form?: (approval: Approval) => ReactNode;
+  onAnswer?: (approval: Approval, decision: ApprovalDecision, feedback?: string) => Promise<void>;
   headingRef?: RefObject<HTMLHeadingElement>;
 }
 
-function Section({ title, items, empty, asked, form, headingRef }: SectionProps) {
+function Section({ title, items, empty, asked, onAnswer, headingRef }: SectionProps) {
   const id = useId();
   return (
     <section aria-labelledby={id}>
@@ -183,7 +122,14 @@ function Section({ title, items, empty, asked, form, headingRef }: SectionProps)
         <p className="text-sm text-spotify-silver">{empty}</p>
       ) : (
         <ul className="space-y-3">
-          {items.map((a) => <ApprovalCard key={a.id} approval={a} asked={asked}>{form?.(a)}</ApprovalCard>)}
+          {items.map((a) => (
+            <ApprovalCard
+              key={a.id}
+              approval={a}
+              asked={asked}
+              onAnswer={onAnswer && ((decision, feedback) => onAnswer(a, decision, feedback))}
+            />
+          ))}
         </ul>
       )}
     </section>
@@ -233,7 +179,8 @@ export default function ApprovalsPage() {
     setRefusal('');
     try {
       await resolveApproval(approval.id, decision, feedback);
-      addToast(decision === 'approved' ? 'Approved' : 'Rejected', 'success');
+      const done = decision === 'approved' ? 'Approved' : 'Rejected';
+      addToast(isToolFailure(approval.metadata) ? 'Answered' : done, 'success');
     } catch (err) {
       setRefusal(`${approval.title}: ${(err as Error).message}`);
       await load();
@@ -280,12 +227,7 @@ export default function ApprovalsPage() {
                 items={lists.to_give}
                 empty="Nothing waits for you."
                 headingRef={waitingRef}
-                form={(a) => (
-                  <AnswerForm
-                    tooLong={a.metadata?.content_preview?.too_long === true}
-                    onAnswer={(decision, feedback) => answer(a, decision, feedback)}
-                  />
-                )}
+                onAnswer={answer}
               />
               <Section
                 title="You asked for"

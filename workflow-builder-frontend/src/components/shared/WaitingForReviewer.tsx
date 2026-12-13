@@ -1,7 +1,8 @@
-import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { Clock, ExternalLink, Square } from 'lucide-react';
 import Button from './Button';
+import { useFocusIfLost } from '../../hooks/useFocusIfLost';
 import type { ReviewState } from '../../api/waitForReviewer';
 
 interface WaitingForReviewerProps {
@@ -29,14 +30,8 @@ function whatNow(goesOnHere: boolean, state?: ReviewState): string {
 export default function WaitingForReviewer({
   children, goesOnHere, state, stopping, onStop, onLeave,
 }: WaitingForReviewerProps) {
-  const cardRef = useRef<HTMLDivElement>(null);
+  const cardRef = useFocusIfLost<HTMLDivElement>();
   const titleId = useId();
-
-  // The message box is gone, and the focus with it. Somebody who works elsewhere stays there.
-  useEffect(() => {
-    const at = document.activeElement;
-    if (!at || at === document.body) cardRef.current?.focus();
-  }, []);
 
   return (
     <div

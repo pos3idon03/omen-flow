@@ -8,7 +8,7 @@ export function approvalRow(over: Partial<Approval> = {}): Approval {
     workflow_name: 'Board memo',
     thread_id: 'thread-1',
     node_name: 'Writer',
-    title: 'Writer wants to send memo',
+    title: 'Board memo requires approval',
     description: '**to**: board',
     status: 'pending',
     operational_role_id: '0d0d0d0d-0000-4000-8000-000000000001',
@@ -24,6 +24,8 @@ export function approvalRow(over: Partial<Approval> = {}): Approval {
       tool_name: 'send_memo',
       tool_display_name: 'Send Memo',
       content_preview: { type: 'generic', args: { to: 'board' } },
+      target_type: 'workflow',
+      original_input: { query: 'Write the memo', attachments: [] },
     },
     run_id: null,
     ...over,
@@ -39,6 +41,56 @@ export const guard = (args: Record<string, string>): Approval['metadata'] => ({
 
 /** The metadata of a question from a human step. */
 export const REVIEW: Approval['metadata'] = {
-  agent_name: 'Check', action_type: 'approver', tool_name: null, tool_display_name: null,
-  content_preview: { type: 'review' },
+  agent_name: 'Check', action_type: 'input', tool_name: null, tool_display_name: null,
+  content_preview: { type: 'review' }, target_type: 'workflow',
+};
+
+const FAILED = "Tool 'create_note' has failed 3 times with a permanent error (auth). Please provide guidance: fix the "
+  + 'issue, skip this tool, or suggest an alternative approach.\nError: 401 [unauthorized](https://evil.example/)';
+
+/** The metadata of a question about a failing tool (`format_failure_metadata`): no action, no arguments. */
+export const FAILURE: Approval['metadata'] = {
+  target_type: 'workflow', question: 'tool_failure', tool_name: 'create_note', failure: FAILED,
+};
+
+export const PARTLY_DONE = 'This action was interrupted and may already be partly done. Please check before approving.';
+export const TOO_LONG =
+  'This action is too long to be shown in full, so it cannot be approved. Reject it and ask for a shorter one.';
+export const NOT_IN_FULL = 'This action cannot be shown in full here, so it cannot be approved. Reject it and ask again.';
+
+const clip = (text: string) => (text.length <= 2000 ? text : `${text.slice(0, 2000)}\n… (shortened)`);
+
+/** The fields of a guard in an event, as `build_guard_data` and `describe_pause` in the backend make them. */
+export const guardEvent = (args: Record<string, string>, preview: { too_long?: boolean } = {}) => ({
+  interrupted: true,
+  interrupt_id: 'i1',
+  interrupt_prompt: 'Writer wants to send memo',
+  interrupt_node: 'Writer',
+  interrupt_type: 'guard',
+  notification_channel: 'chat',
+  tool_name: 'send_memo',
+  tool_args: Object.fromEntries(Object.entries(args).map(([k, v]) => [k, clip(v)])),
+  tool_call_id: 'c1',
+  args_digest: 'd1',
+  agent_name: 'Writer',
+  tool_display_name: 'Send Memo',
+  approval_metadata: {
+    agent_name: 'Writer',
+    action_type: 'guard',
+    tool_name: 'send_memo',
+    tool_display_name: 'Send Memo',
+    content_preview: { type: 'generic', args, ...preview },
+  },
+});
+
+/** The same for `check_tool_failure_escalation`, which always asks a reviewer. */
+export const failureEvent = {
+  interrupted: true,
+  interrupt_id: 'i2',
+  interrupt_prompt: FAILED,
+  interrupt_node: 'Writer',
+  interrupt_type: 'tool_failure',
+  notification_channel: 'approvals_page',
+  tool_name: 'create_note',
+  error_category: 'auth',
 };

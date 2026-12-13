@@ -1,4 +1,5 @@
 import { Fragment, memo, useState } from 'react';
+import { isCut } from '../../utils/actionReview';
 import { visibleParts } from '../../utils/visibleText';
 
 const PREVIEW_LENGTH = 200;
@@ -7,8 +8,6 @@ const LONG_LENGTH = 2000;
 const LONG_LINES = 30;
 /** With more pieces than this the marks have no colour: each one is an element, and the page would get slow. */
 const MAX_PIECES = 1000;
-/** What the server puts after a value that it cut. */
-const CUT_BY_SERVER = /\n… \(shortened\)$/;
 
 /** Text from outside as it is: no Markdown, and nothing in it is invisible. */
 export function VisibleText({ text }: { text: string }) {
@@ -87,7 +86,7 @@ const Argument = memo(function Argument({ name, value, preview }: ArgumentProps)
           </button>
         </dd>
       )}
-      {CUT_BY_SERVER.test(value) && (!cut || open) && (
+      {isCut(value) && (!cut || open) && (
         <dd className="mt-1 text-xs text-spotify-red">This value is longer. The rest cannot be shown here.</dd>
       )}
     </div>
