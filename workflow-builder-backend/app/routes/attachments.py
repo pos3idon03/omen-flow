@@ -105,7 +105,7 @@ async def upload_attachment(
             return UploadResponse(attachment=attachment)
         except Exception as e:
             logger.error("Attachment upload failed: %s", e)
-            raise HTTPException(status_code=500, detail=f"Upload failed: {e}")
+            raise HTTPException(status_code=500, detail="The file could not be stored.")
 
     effective_mode, llm_model, llm_api_key, llm_model_type, llm_api_base = (
         await _resolve_ocr_params(pdf_ocr_mode, workflow_id, agent_id)
@@ -123,7 +123,7 @@ async def upload_attachment(
         return UploadResponse(attachment=attachment)
     except Exception as e:
         logger.error("Attachment processing failed: %s", e)
-        raise HTTPException(status_code=500, detail=f"Processing failed: {e}")
+        raise HTTPException(status_code=500, detail="The file could not be read.")
 
 
 @router.post("/process", response_model=UploadResponse)
@@ -158,7 +158,7 @@ async def process_attachment(
         return UploadResponse(attachment=AttachmentPayload(**enriched))
     except Exception as e:
         logger.error("Attachment processing failed: %s", e)
-        raise HTTPException(status_code=500, detail=f"Processing failed: {e}")
+        raise HTTPException(status_code=500, detail="The file could not be read.")
 
 
 @router.post("/refresh-url", response_model=RefreshUrlResponse)

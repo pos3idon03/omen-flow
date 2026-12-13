@@ -106,7 +106,8 @@ def _parse_keyword_condition(condition: str) -> dict[str, str]:
         for pair in pairs:
             if "->" in pair:
                 pattern, target = pair.split("->", 1)
-                result[pattern.strip().lower()] = target.strip()
+                if pattern.strip():  # no word is in every text
+                    result[pattern.strip().lower()] = target.strip()
     except (ValueError, AttributeError):
         logger.warning("Could not parse condition: %s", condition)
     return result

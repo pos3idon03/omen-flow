@@ -67,7 +67,7 @@ async def upload_template(
         raise HTTPException(status_code=e.status_code, detail=e.message)
     except Exception as e:
         logger.error("Template upload failed: %s", e)
-        raise HTTPException(status_code=500, detail=f"Upload failed: {e}")
+        raise HTTPException(status_code=500, detail="The file could not be stored.")
 
 
 @router.patch("/{template_id}", response_model=TemplateResponse, dependencies=_BUILDER)

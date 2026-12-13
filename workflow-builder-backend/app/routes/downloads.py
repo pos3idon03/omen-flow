@@ -81,4 +81,4 @@ async def get_download_url(file_type: FileCategory, filename: str):
         raise
     except Exception as e:
         logger.error("Download URL generation failed for '%s': %s", safe_name, e)
-        raise HTTPException(status_code=500, detail=f"Failed to generate download URL: {e}")
+        raise HTTPException(status_code=500, detail="The file could not be stored.")
