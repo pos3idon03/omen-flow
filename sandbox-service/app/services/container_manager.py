@@ -2,16 +2,22 @@
 
 import asyncio
 import json
+import logging
 import os
 import posixpath
+import shlex
 import time
 import uuid
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import docker
 from docker.errors import NotFound, APIError
+
+logger = logging.getLogger(__name__)
 
 SANDBOX_IMAGE = os.environ.get("SANDBOX_IMAGE", "sandbox-base:latest")
 SANDBOX_MEMORY_LIMIT = os.environ.get("SANDBOX_MEMORY_LIMIT", "256m")
@@ -25,6 +31,67 @@ SECCOMP_PROFILE_PATH = os.environ.get(
     "SECCOMP_PROFILE_PATH",
     str(Path(__file__).resolve().parents[2] / "seccomp-sandbox.json"),
 )
+# Tells the sandboxes of this installation from those of others that use the same Docker.
+SANDBOX_INSTALLATION = os.environ.get("SANDBOX_INSTALLATION", "")
+SESSION_LABEL, INSTALLATION_LABEL = "sandbox.session", "sandbox.installation"
+
+MAX_OUTPUT_CHARS = 100_000  # of each of the two outputs, with the note that it was cut
+MAX_FILE_BYTES = 50 * 1024 * 1024  # as much as the backend exports
+FILE_SECONDS = 50  # to read or write one. The backend waits for a minute
+
+RUN_VARIABLE = "SANDBOX_RUN"  # in the environment of a command and of all that it starts
+END_TRIES = 3  # of a second each. The backend waits for ten seconds longer than it gives the command
+# Kills whatever has the variable $run. With builtins only: a command may have used up the processes of its sandbox.
+_END_RUN = """{
+for try in {1..500}; do
+  found=
+  for process in /proc/[0-9]*; do
+    mapfile -d '' -t variables < "$process/environ" || continue
+    for variable in "${variables[@]}"; do
+      [[ $variable == "$run" ]] && found=1 && kill -9 "${process#/proc/}"
+    done
+  done
+  [[ $found ]] || exit 0
+done
+} 2> /dev/null"""
+
+
+class FileTooLargeError(Exception):
+    """More than ``MAX_FILE_BYTES``."""
+
+
+class OutOfTimeError(Exception):
+    """What ran in the sandbox took too long and was ended."""
+
+
+class _Output:
+    """The beginning of an output. The rest is counted and thrown away, so that no command fills the memory here."""
+
+    def __init__(self, limit: int) -> None:
+        self._limit = limit
+        self._kept = bytearray()
+        self._size = 0
+
+    def add(self, chunk: bytes | None) -> None:
+        if chunk:
+            self._size += len(chunk)
+            self._kept += chunk[:self._limit - len(self._kept)]
+
+    @property
+    def is_cut(self) -> bool:
+        return self._size > self._limit
+
+    @property
+    def content(self) -> bytes:
+        return bytes(self._kept)
+
+    def text(self) -> tuple[str, bool]:
+        """Not more than ``MAX_OUTPUT_CHARS``, and whether something is missing. Then the text says so itself."""
+        text = self.content.decode("utf-8", errors="replace")
+        if not self.is_cut and len(text) <= MAX_OUTPUT_CHARS:
+            return text, False
+        note = f"\n[Cut here: this is only the beginning of {self._size} bytes]"
+        return text[:MAX_OUTPUT_CHARS - len(note)] + note, True
 
 
 @dataclass
@@ -42,6 +109,8 @@ class ContainerManager:
         self._client: docker.DockerClient | None = None
         self._sessions: dict[str, SandboxSession] = {}
         self._lock = asyncio.Lock()
+        # Threads of their own: each running command holds one of the others until it is ended.
+        self._enders = ThreadPoolExecutor(4, "end")
 
     @property
     def client(self) -> docker.DockerClient:
@@ -54,19 +123,43 @@ class ContainerManager:
         return len(self._sessions)
 
     async def create_session(self) -> str:
-        async with self._lock:
-            if len(self._sessions) >= SANDBOX_MAX_SESSIONS:
-                await self._evict_oldest()
-
+        """Start a sandbox. Above the limit it replaces the one that was used longest ago."""
         session_id = uuid.uuid4().hex[:16]
         container = await asyncio.to_thread(self._start_container, session_id)
-        session = SandboxSession(
-            session_id=session_id,
-            container_id=container.id,
-        )
         async with self._lock:
-            self._sessions[session_id] = session
+            self._sessions[session_id] = SandboxSession(session_id, container.id)
+            by_age = sorted(self._sessions.values(), key=lambda s: s.last_used)
+            surplus = by_age[:-SANDBOX_MAX_SESSIONS]
+            for session in surplus:
+                del self._sessions[session.session_id]
+        for session in surplus:  # without the lock: to stop a container takes seconds
+            await self._end(self._stop_container, session.container_id)
         return session_id
+
+    async def _end(self, function: Callable[..., Any], *args: Any) -> Any:
+        return await asyncio.get_running_loop().run_in_executor(self._enders, function, *args)
+
+    async def remove_leftovers(self) -> int:
+        """Remove the sandboxes that an earlier process of this installation left. Returns their number.
+
+        Only for the start, before there are any of its own. Without a name of the installation nothing is removed:
+        they could be of another one.
+        """
+        if not SANDBOX_INSTALLATION:
+            logger.warning("SANDBOX_INSTALLATION is not set: sandboxes that an earlier process left are not removed")
+            return 0
+        return await self._end(self._remove_leftovers)
+
+    def _remove_leftovers(self) -> int:
+        removed = 0
+        labels = [SESSION_LABEL, f"{INSTALLATION_LABEL}={SANDBOX_INSTALLATION}"]
+        for container in self.client.containers.list(all=True, filters={"label": labels}, ignore_removed=True):
+            try:
+                container.remove(force=True)
+                removed += 1
+            except APIError as exc:
+                logger.warning("A sandbox that was left could not be removed: %s", type(exc).__name__)
+        return removed
 
     def _load_seccomp_profile(self) -> str | None:
         """Load the seccomp JSON profile and return it as a string for Docker."""
@@ -84,6 +177,10 @@ class ContainerManager:
         if seccomp_json:
             security_opts.append(f"seccomp={seccomp_json}")
 
+        labels = {SESSION_LABEL: session_id}
+        if SANDBOX_INSTALLATION:
+            labels[INSTALLATION_LABEL] = SANDBOX_INSTALLATION
+
         kwargs: dict[str, Any] = {
             "image": SANDBOX_IMAGE,
             "name": f"sandbox-{session_id}",
@@ -100,8 +197,9 @@ class ContainerManager:
             },
             "working_dir": "/workspace",
             "user": "sandbox",
-            "command": ["sleep", "infinity"],
-            "labels": {"sandbox.session": session_id},
+            # The first process gets the orphans of all commands. Unlike "sleep" alone, bash clears them away.
+            "command": ["bash", "-c", "while :; do sleep infinity; done"],
+            "labels": labels,
             "security_opt": security_opts,
             "cap_drop": ["ALL"],
             "pids_limit": SANDBOX_PIDS_LIMIT,
@@ -113,7 +211,7 @@ class ContainerManager:
         container = self.client.containers.run(**kwargs)
         return container
 
-    _MAX_COMMAND_LENGTH = 100_000
+    _MAX_COMMAND_LENGTH = 4096
 
     async def exec_command(
         self,
@@ -126,36 +224,68 @@ class ContainerManager:
         session.last_used = time.time()
 
         try:
-            result = await asyncio.wait_for(
-                asyncio.to_thread(
-                    self._docker_exec, session.container_id, command,
-                ),
-                timeout=timeout,
-            )
-            return result
-        except asyncio.TimeoutError:
-            return {
-                "stdout": "",
-                "stderr": f"Command timed out after {timeout}s",
-                "exit_code": -1,
-                "timed_out": True,
-            }
+            return await self._within(timeout, session, self._docker_exec, command)
+        except OutOfTimeError as exc:
+            return {"stdout": "", "stderr": str(exc), "exit_code": -1, "timed_out": True, "truncated": False}
 
-    def _docker_exec(self, container_id: str, command: str) -> dict[str, Any]:
-        container = self.client.containers.get(container_id)
-        exec_result = container.exec_run(
-            cmd=["bash", "-c", command],
-            workdir="/workspace",
-            user="sandbox",
-            demux=True,
+    async def _within(self, timeout: float, session: SandboxSession, function: Callable[..., Any], *args: Any) -> Any:
+        """Call ``function(container, *args, environment)`` in a thread. After ``timeout`` end what it runs there.
+
+        Code in the sandbox can hold up every command, also ours: with a pipe in place of a file, or by stopping it.
+        """
+        run = uuid.uuid4().hex
+        running = asyncio.create_task(
+            asyncio.to_thread(function, session.container_id, *args, {RUN_VARIABLE: run}),
         )
-        stdout_bytes, stderr_bytes = exec_result.output or (b"", b"")
+        await asyncio.wait({running}, timeout=timeout)
+        if running.done():
+            return running.result()
+
+        message = f"Command timed out after {timeout}s"
+        for _ in range(END_TRIES):  # more than one: Docker may start it only now
+            ending = asyncio.ensure_future(self._end(self._end_run, session.container_id, run))
+            await asyncio.wait({running, ending}, timeout=1)
+            if running.done():
+                break
+        else:
+            message += ". It could not be ended, so the sandbox was removed with its files"
+            await self.destroy_session(session.session_id)
+        running.add_done_callback(lambda done: done.cancelled() or done.exception())  # nobody asks for it any more
+        raise OutOfTimeError(message)
+
+    def _end_run(self, container_id: str, run: str) -> None:
+        """Kill a command and all that it started. Whether it worked shows when the command returns."""
+        try:
+            self._docker_exec(container_id, f"run={RUN_VARIABLE}={run}\n{_END_RUN}")
+        except (APIError, OSError) as exc:  # OSError: Docker does not answer
+            logger.warning("A command could not be ended: %s", type(exc).__name__)
+
+    def _docker_exec(
+        self, container_id: str, command: str, environment: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
+        out, err, exit_code = self._run(container_id, command, 4 * MAX_OUTPUT_CHARS, environment)  # UTF-8: 4 at most
+        (stdout, out_cut), (stderr, err_cut) = out.text(), err.text()
         return {
-            "stdout": (stdout_bytes or b"").decode("utf-8", errors="replace")[:100_000],
-            "stderr": (stderr_bytes or b"").decode("utf-8", errors="replace")[:100_000],
-            "exit_code": exec_result.exit_code,
+            "stdout": stdout,
+            "stderr": stderr,
+            "exit_code": exit_code,
             "timed_out": False,
+            "truncated": out_cut or err_cut,
         }
+
+    def _run(
+        self, container_id: str, command: str, limit: int, environment: dict[str, str] | None = None,
+    ) -> tuple[_Output, _Output, int]:
+        """Run a command and read what it prints as it comes. Keeps ``limit`` bytes of each output."""
+        docker_api = self.client.api
+        run = docker_api.exec_create(
+            container_id, ["bash", "-c", command], workdir="/workspace", user="sandbox", environment=environment,
+        )["Id"]
+        out, err = _Output(limit), _Output(limit)
+        for stdout, stderr in docker_api.exec_start(run, stream=True, demux=True):
+            out.add(stdout)
+            err.add(stderr)
+        return out, err, docker_api.exec_inspect(run)["ExitCode"]
 
     async def write_file(
         self, session_id: str, path: str, content: str,
@@ -164,9 +294,7 @@ class ContainerManager:
         session.last_used = time.time()
         safe_path = self._sanitize_path(path)
         data = content.encode("utf-8")
-        await asyncio.to_thread(
-            self._put_file, session.container_id, safe_path, data,
-        )
+        await self._within(FILE_SECONDS, session, self._put_file, safe_path, data)
         return len(data)
 
     async def write_file_binary(
@@ -176,15 +304,13 @@ class ContainerManager:
         session = self._get_session(session_id)
         session.last_used = time.time()
         safe_path = self._sanitize_path(path)
-        await asyncio.to_thread(
-            self._put_file, session.container_id, safe_path, data,
-        )
+        await self._within(FILE_SECONDS, session, self._put_file, safe_path, data)
         return len(data)
 
     _B64_CHUNK = 65536
 
     def _put_file(
-        self, container_id: str, relative_path: str, data: bytes,
+        self, container_id: str, relative_path: str, data: bytes, environment: dict[str, str],
     ) -> None:
         """Write arbitrary bytes into the container via exec + base64 chunking.
 
@@ -195,17 +321,18 @@ class ContainerManager:
         import base64
 
         full_path = posixpath.join("/workspace", relative_path)
+        quoted_path = shlex.quote(full_path)
         dir_path = posixpath.dirname(full_path)
 
         if dir_path not in ("/workspace", "/workspace/", ""):
             mkdir_result = self._docker_exec(
-                container_id, f"mkdir -p '{dir_path}'",
+                container_id, f"mkdir -p {shlex.quote(dir_path)}", environment,
             )
             if mkdir_result["exit_code"] != 0:
                 raise RuntimeError(f"mkdir -p failed: {mkdir_result['stderr']}")
 
         if not data:
-            result = self._docker_exec(container_id, f"touch '{full_path}'")
+            result = self._docker_exec(container_id, f"touch {quoted_path}", environment)
             if result["exit_code"] != 0:
                 raise RuntimeError(f"touch failed: {result['stderr']}")
             return
@@ -217,7 +344,8 @@ class ContainerManager:
             redirect = ">" if i == 0 else ">>"
             result = self._docker_exec(
                 container_id,
-                f"printf '%s' '{chunk}' | base64 -d {redirect} '{full_path}'",
+                f"printf '%s' '{chunk}' | base64 -d {redirect} {quoted_path}",
+                environment,
             )
             if result["exit_code"] != 0:
                 raise RuntimeError(
@@ -228,7 +356,7 @@ class ContainerManager:
     async def read_file(self, session_id: str, path: str) -> str:
         safe_path = self._sanitize_path(path)
         result = await self.exec_command(
-            session_id, f"cat '/workspace/{safe_path}'", timeout=10,
+            session_id, self._if_file(f"/workspace/{safe_path}", 'cat "$file"'), timeout=10,
         )
         if result["exit_code"] != 0:
             raise FileNotFoundError(
@@ -236,15 +364,18 @@ class ContainerManager:
             )
         return result["stdout"]
 
+    @staticmethod
+    def _if_file(path: str, command: str) -> str:
+        """``command`` for the regular file ``$file``. A pipe would hold it up."""
+        return f"file={shlex.quote(path)}; [[ -f $file ]] || {{ echo 'There is no such file' >&2; exit 1; }}; {command}"
+
     async def read_file_binary(self, session_id: str, path: str) -> bytes:
         session = self._get_session(session_id)
         session.last_used = time.time()
         safe_path = self._sanitize_path(path)
-        return await asyncio.to_thread(
-            self._get_file_bytes, session.container_id, safe_path,
-        )
+        return await self._within(FILE_SECONDS, session, self._get_file_bytes, safe_path)
 
-    def _get_file_bytes(self, container_id: str, relative_path: str) -> bytes:
+    def _get_file_bytes(self, container_id: str, relative_path: str, environment: dict[str, str]) -> bytes:
         """Read arbitrary bytes from the container via exec + base64.
 
         Uses ``base64`` inside the container instead of ``get_archive``
@@ -255,35 +386,35 @@ class ContainerManager:
 
         full_path = f"/workspace/{relative_path}"
 
-        container = self.client.containers.get(container_id)
-        exec_result = container.exec_run(
-            cmd=["bash", "-c", f"base64 '{full_path}'"],
-            workdir="/workspace",
-            user="sandbox",
-            demux=True,
+        # One more than allowed is read, which shows that there is more
+        command = self._if_file(
+            full_path, f'head -c {MAX_FILE_BYTES + 1} "$file" | base64 -w 0; exit ${{PIPESTATUS[0]}}',
         )
-        stdout_bytes, stderr_bytes = exec_result.output or (b"", b"")
+        out, err, exit_code = self._run(container_id, command, 2 * MAX_FILE_BYTES, environment)
 
-        if exec_result.exit_code != 0:
-            stderr = (stderr_bytes or b"").decode("utf-8", errors="replace")
-            raise FileNotFoundError(f"Cannot read {full_path}: {stderr}")
+        if exit_code != 0:
+            raise FileNotFoundError(f"Cannot read {full_path}: {err.text()[0]}")
 
-        encoded = (stdout_bytes or b"").decode("ascii").strip()
-        return base64.b64decode(encoded)
+        data = base64.b64decode(out.content)
+        if len(data) > MAX_FILE_BYTES:
+            raise FileTooLargeError(f"{full_path} has more than {MAX_FILE_BYTES // 1024 ** 2} MB")
+        return data
 
     async def destroy_session(self, session_id: str) -> None:
         async with self._lock:
             session = self._sessions.pop(session_id, None)
         if session:
-            await asyncio.to_thread(self._stop_container, session.container_id)
+            await self._end(self._stop_container, session.container_id)
 
     def _stop_container(self, container_id: str) -> None:
         try:
             container = self.client.containers.get(container_id)
             container.stop(timeout=5)
             container.remove(force=True)
-        except (NotFound, APIError):
-            pass
+        except NotFound:
+            pass  # it is gone already
+        except APIError as exc:
+            logger.warning("Sandbox container %s could not be removed: %s", container_id[:12], exc)
 
     async def cleanup_expired(self) -> int:
         """Remove sessions that have exceeded their TTL. Returns count removed."""
@@ -311,14 +442,6 @@ class ContainerManager:
             raise KeyError(f"Session '{session_id}' not found")
         return session
 
-    async def _evict_oldest(self) -> None:
-        if not self._sessions:
-            return
-        oldest_sid = min(
-            self._sessions, key=lambda s: self._sessions[s].last_used,
-        )
-        await self.destroy_session(oldest_sid)
-
     @classmethod
     def _validate_command(cls, command: str) -> str:
         """Sanitise a user-supplied command before execution inside the container.
@@ -337,8 +460,13 @@ class ContainerManager:
 
     @staticmethod
     def _sanitize_path(path: str) -> str:
-        cleaned = path.lstrip("/").replace("..", "").replace("\x00", "")
-        if not cleaned:
+        """Return *path* relative to /workspace, or refuse it.
+
+        A path that leaves the workspace is refused, never edited: removing
+        characters can turn a harmless name into a dangerous one.
+        """
+        cleaned = posixpath.normpath(path.lstrip("/"))
+        if "\x00" in path or cleaned in (".", "..") or cleaned.startswith("../"):
             raise ValueError("Invalid file path")
         return cleaned
 

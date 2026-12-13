@@ -11,8 +11,8 @@ class CreateChannelRequest(BaseModel):
 
     channel_type: str = Field(
         ...,
-        description="Channel protocol/service type: 'email', 'telegram', 'slack', 'webhook', etc.",
-        examples=["email", "telegram"],
+        description="Channel protocol/service type: 'telegram' or 'slack'",
+        examples=["telegram"],
     )
     name: str = Field(
         ...,
@@ -21,7 +21,7 @@ class CreateChannelRequest(BaseModel):
     )
     config: dict[str, Any] = Field(
         default_factory=dict,
-        description="Channel-specific configuration (e.g. email address, bot token, webhook secret)",
+        description="Channel-specific configuration (e.g. bot token). Secrets are encrypted before storage",
     )
     llm_config_id: Optional[str] = Field(
         None,
@@ -40,12 +40,22 @@ class UpdateChannelRequest(BaseModel):
     )
     config: Optional[dict[str, Any]] = Field(
         None,
-        description="Replacement channel-specific configuration object",
+        description=(
+            "Configuration changes. A blank or missing secret keeps the stored one; "
+            "'<field>_set' keys are ignored"
+        ),
     )
     llm_config_id: Optional[str] = Field(
         None,
         description="Updated LLM configuration UUID for intent routing",
     )
+
+
+class SetupUrls(BaseModel):
+    """The two URLs the owner pastes into the Slack app settings."""
+
+    events: str = Field(..., description="Request URL for Event Subscriptions")
+    interactivity: str = Field(..., description="Request URL for Interactivity")
 
 
 class ChannelResponse(BaseModel):
@@ -59,12 +69,19 @@ class ChannelResponse(BaseModel):
     channel_type: str = Field(
         ...,
         description="Channel protocol/service type",
-        examples=["email"],
+        examples=["telegram"],
     )
     name: str = Field(..., description="Channel display name")
     config: dict[str, Any] = Field(
         default_factory=dict,
-        description="Channel-specific configuration (sensitive values may be redacted)",
+        description=(
+            "Channel-specific configuration. Secrets are never returned; "
+            "each is replaced by a '<field>_set' boolean."
+        ),
+    )
+    is_shared: bool = Field(
+        ...,
+        description="True when the channel has no owner (user_id is null)",
     )
     llm_config_id: Optional[uuid.UUID] = Field(
         None,
@@ -74,14 +91,9 @@ class ChannelResponse(BaseModel):
         False,
         description="Whether the channel is currently listening for inbound messages",
     )
-    event_key: Optional[str] = Field(
+    setup_urls: Optional[SetupUrls] = Field(
         None,
-        description="Service-specific event key for matching inbound webhooks",
-        examples=["evt_abc123"],
-    )
-    watch_expiration: Optional[str] = Field(
-        None,
-        description="Expiration timestamp for the external watch/subscription (ISO 8601)",
+        description="Slack channels only: the URLs to paste into the Slack app",
     )
     created_at: str = Field(..., description="Creation timestamp (ISO 8601)")
     updated_at: Optional[str] = Field(None, description="Last-update timestamp (ISO 8601)")
@@ -96,6 +108,10 @@ class ChannelActivateResponse(BaseModel):
         "",
         description="Human-readable result summary",
         examples=["Channel activated — listening for inbound emails"],
+    )
+    setup_urls: Optional[SetupUrls] = Field(
+        None,
+        description="Slack channels, on activation: the URLs to paste into the Slack app",
     )
 
 

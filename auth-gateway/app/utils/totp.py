@@ -12,6 +12,7 @@ import pyotp
 import qrcode
 import qrcode.constants
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from pyotp.exceptions import OTPVerificationError
 
 _NONCE_BYTES = 12
 _RECOVERY_CODE_LENGTH = 10
@@ -43,10 +44,12 @@ def generate_qr_data_uri(provisioning_uri: str) -> str:
     return f"data:image/png;base64,{b64}"
 
 
-def verify_code(secret: str, code: str, valid_window: int = 1) -> bool:
-    """Verify a 6-digit TOTP code with +/- valid_window tolerance (default 1 = 90s)."""
-    totp = pyotp.TOTP(secret)
-    return totp.verify(code, valid_window=valid_window)
+def matching_step(secret: str, code: str, valid_window: int = 1) -> int | None:
+    """The time step of a 6-digit TOTP code within +/- valid_window (default 1 = 90s), or None for a wrong code."""
+    try:
+        return pyotp.TOTP(secret).verify_and_get_timecode(code, valid_window=valid_window)
+    except OTPVerificationError:
+        return None
 
 
 def encrypt_secret(plaintext: str, encryption_key: str) -> str:

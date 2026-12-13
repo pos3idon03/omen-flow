@@ -34,10 +34,10 @@ describe('ProfileSection', () => {
     mockRefreshMe.mockResolvedValue(undefined);
   });
 
-  it('renders username and email', () => {
+  it('shows the username in place of a name, and the email, at the top and in the table', () => {
     render(<ProfileSection />);
     expect(screen.getByText('testuser')).toBeInTheDocument();
-    expect(screen.getByText('test@example.com')).toBeInTheDocument();
+    expect(screen.getAllByText('test@example.com')).toHaveLength(2);
   });
 
   it('shows profile info table with username, email, and role', () => {
@@ -185,8 +185,8 @@ describe('ProfileSection', () => {
   it('displays existing display name when set', () => {
     mockUser.display_name = 'Alice Smith';
     render(<ProfileSection />);
-    expect(screen.getByText('Alice Smith')).toBeInTheDocument();
-    expect(screen.getByText('@testuser')).toBeInTheDocument();
+    expect(screen.getAllByText('Alice Smith')).toHaveLength(2);
+    expect(screen.getAllByText('@testuser')).toHaveLength(2);
   });
 
   it('shows remove avatar option when avatar is set', () => {
@@ -202,5 +202,21 @@ describe('ProfileSection', () => {
       fireEvent.click(cameraButton);
       expect(screen.getByText('Remove current avatar')).toBeInTheDocument();
     }
+  });
+
+  it('shows a photo from the storage of the gateway, and the first letters when it cannot be loaded', async () => {
+    mockUser.avatar_url = 'https://files.example/storage/v1/object/public/avatars/u1.png';
+    mockUser.display_name = 'Alice Smith';
+    URL.createObjectURL = () => 'blob:photo';
+    URL.revokeObjectURL = () => {};
+    const load = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(new Blob(['x'])));
+    const { unmount } = render(<ProfileSection />);
+    expect(await screen.findByRole('img', { name: 'Alice Smith' })).toHaveAttribute('src', 'blob:photo');
+    expect(load.mock.calls[0][0]).toBe(mockUser.avatar_url);
+    unmount();
+    load.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    render(<ProfileSection />);
+    expect(await screen.findByText('AS')).toBeInTheDocument();
+    load.mockRestore();
   });
 });

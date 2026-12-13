@@ -1,15 +1,19 @@
 import { useState, useEffect } from 'react';
 import type { RAGStoreDetail, RAGStoreConfig, RAGStoreMode } from '../../types/rag';
 import { useLLMStore } from '../../stores/llmStore';
+import { useCanBuild } from '../../hooks/useRole';
 import Button from '../shared/Button';
 import Input from '../shared/Input';
 import Select from '../shared/Select';
+import NeedsBuilderRole from '../shared/NeedsBuilderRole';
+import SaveError from '../shared/SaveError';
 import { Save, Play, X, Plus, Square } from 'lucide-react';
 import InfoTooltip from '../shared/InfoTooltip';
 
 interface Props {
   store: RAGStoreDetail;
   mode?: RAGStoreMode;
+  /** Rejects with the sentence of the server when the configuration is refused. */
   onSave: (config: Record<string, unknown>) => Promise<void>;
   onExtract: () => Promise<void>;
   onCancel: () => Promise<void>;
@@ -17,6 +21,10 @@ interface Props {
 }
 
 const NONE_VALUE = '__none__';
+
+/** A sentence for a size that the server would refuse. */
+const wrongSize = (name: string, value: number, min: number) =>
+  Number.isInteger(value) && value >= min ? '' : `The ${name} must be a whole number of at least ${min}.`;
 
 const DEFAULT_CONFIG: RAGStoreConfig = {
   chunking: { strategy: 'fixed', chunk_size: 1000, chunk_overlap: 100, semantic_threshold: 0.85 },
@@ -43,11 +51,15 @@ const DEFAULT_CONFIG: RAGStoreConfig = {
 
 export default function ExtractionConfigTab({ store, mode = 'graph', onSave, onExtract, onCancel, saving }: Props) {
   const isGraph = mode === 'graph';
+  const canBuild = useCanBuild();
   const [config, setConfig] = useState<RAGStoreConfig>(DEFAULT_CONFIG);
   const [newEntity, setNewEntity] = useState('');
   const [newRelation, setNewRelation] = useState('');
   const [extracting, setExtracting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const [saveError, setSaveError] = useState('');
+  /** Whether a size was left or a save was tried: not before that is a wrong size called wrong. */
+  const [checked, setChecked] = useState(false);
 
   const llmConfigs = useLLMStore((s) => s.configs);
   const fetchLLMConfigs = useLLMStore((s) => s.fetchConfigs);
@@ -162,13 +174,31 @@ export default function ExtractionConfigTab({ store, mode = 'graph', onSave, onE
     }));
   };
 
-  const handleSave = () => onSave(config as unknown as Record<string, unknown>);
+  const sizeError = wrongSize('chunk size', config.chunking.chunk_size, 1);
+  const overlapError = wrongSize('overlap', config.chunking.chunk_overlap, 0);
+
+  /** Resolves to whether the configuration is saved. */
+  const handleSave = async (): Promise<boolean> => {
+    setChecked(true);
+    setSaveError('');
+    if (sizeError || overlapError) {
+      // The fields are far above the buttons.
+      document.getElementById(sizeError ? 'chunk-size' : 'chunk-overlap')?.focus();
+      return false;
+    }
+    try {
+      await onSave(config as unknown as Record<string, unknown>);
+      return true;
+    } catch (err) {
+      setSaveError((err as Error).message);
+      return false;
+    }
+  };
 
   const handleExtract = async () => {
     setExtracting(true);
     try {
-      await onSave(config as unknown as Record<string, unknown>);
-      await onExtract();
+      if (await handleSave()) await onExtract();
     } finally {
       setExtracting(false);
     }
@@ -184,7 +214,9 @@ export default function ExtractionConfigTab({ store, mode = 'graph', onSave, onE
   };
 
   return (
-    <div className="space-y-8 max-w-3xl">
+    <fieldset disabled={!canBuild} className="min-w-0 space-y-8 max-w-3xl">
+      {!canBuild && <NeedsBuilderRole />}
+
       {/* Chunking */}
       <section>
         <h3 className="text-lg font-semibold text-spotify-white mb-4">Chunking Strategy</h3>
@@ -200,21 +232,35 @@ export default function ExtractionConfigTab({ store, mode = 'graph', onSave, onE
               { value: 'fixed', label: 'Fixed-size (token count + overlap)' },
             ]}
           />
-          <Input
-            label="Chunk Size (characters)"
-            tooltip={"Maximum number of characters per chunk.\nSmaller chunks (200-500) give precise retrieval but lose context.\nLarger chunks (1000-2000) preserve context but may dilute relevance.\nRecommended: 500-1000 for most use cases."}
-            type="number"
-            value={config.chunking.chunk_size}
-            onChange={(e) => updateChunking('chunk_size', Number(e.target.value))}
-          />
-          {config.chunking.strategy === 'fixed' && (
+          <div className="space-y-1.5">
             <Input
-              label="Overlap (characters)"
-              tooltip={"Number of characters shared between consecutive chunks.\nOverlap prevents information loss at chunk boundaries.\nTypically 10-20% of chunk size works well.\nHigher overlap improves continuity but increases storage."}
+              id="chunk-size"
+              label="Chunk Size (characters)"
+              tooltip={"Maximum number of characters per chunk.\nSmaller chunks (200-500) give precise retrieval but lose context.\nLarger chunks (1000-2000) preserve context but may dilute relevance.\nRecommended: 500-1000 for most use cases."}
               type="number"
-              value={config.chunking.chunk_overlap}
-              onChange={(e) => updateChunking('chunk_overlap', Number(e.target.value))}
+              value={config.chunking.chunk_size}
+              onChange={(e) => updateChunking('chunk_size', Number(e.target.value))}
+              onBlur={() => setChecked(true)}
+              aria-invalid={checked && !!sizeError}
+              aria-describedby="chunk-size-error"
             />
+            <div id="chunk-size-error"><SaveError text={checked ? sizeError : ''} /></div>
+          </div>
+          {(config.chunking.strategy === 'fixed' || overlapError) && (
+            <div className="space-y-1.5">
+              <Input
+                id="chunk-overlap"
+                label="Overlap (characters)"
+                tooltip={"Number of characters shared between consecutive chunks.\nOverlap prevents information loss at chunk boundaries.\nTypically 10-20% of chunk size works well.\nHigher overlap improves continuity but increases storage."}
+                type="number"
+                value={config.chunking.chunk_overlap}
+                onChange={(e) => updateChunking('chunk_overlap', Number(e.target.value))}
+                onBlur={() => setChecked(true)}
+                aria-invalid={checked && !!overlapError}
+                aria-describedby="chunk-overlap-error"
+              />
+              <div id="chunk-overlap-error"><SaveError text={checked ? overlapError : ''} /></div>
+            </div>
           )}
           {config.chunking.strategy === 'semantic' && (
             <Input
@@ -270,24 +316,28 @@ export default function ExtractionConfigTab({ store, mode = 'graph', onSave, onE
                 className="flex items-center gap-1 bg-spotify-gray px-3 py-1 rounded-full text-xs text-spotify-white"
               >
                 {entity}
-                <button onClick={() => removeEntity(idx)} className="text-spotify-lightgray hover:text-spotify-red">
-                  <X size={12} />
-                </button>
+                {canBuild && (
+                  <button aria-label={`Remove ${entity}`} onClick={() => removeEntity(idx)} className="text-spotify-lightgray hover:text-spotify-red">
+                    <X size={12} />
+                  </button>
+                )}
               </span>
             ))}
           </div>
-          <div className="flex gap-2">
-            <input
-              className="spotify-input flex-1 text-sm"
-              placeholder="Add entity type (e.g. Protein, Disease)"
-              value={newEntity}
-              onChange={(e) => setNewEntity(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && addEntity()}
-            />
-            <Button size="sm" variant="secondary" onClick={addEntity}>
-              <Plus size={14} />
-            </Button>
-          </div>
+          {canBuild && (
+            <div className="flex gap-2">
+              <input
+                className="spotify-input flex-1 text-sm"
+                placeholder="Add entity type (e.g. Protein, Disease)"
+                value={newEntity}
+                onChange={(e) => setNewEntity(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && addEntity()}
+              />
+              <Button size="sm" variant="secondary" onClick={addEntity} aria-label="Add entity type">
+                <Plus size={14} />
+              </Button>
+            </div>
+          )}
         </div>
 
         <div>
@@ -302,24 +352,28 @@ export default function ExtractionConfigTab({ store, mode = 'graph', onSave, onE
                 className="flex items-center gap-1 bg-spotify-gray px-3 py-1 rounded-full text-xs text-spotify-white"
               >
                 {rel}
-                <button onClick={() => removeRelation(idx)} className="text-spotify-lightgray hover:text-spotify-red">
-                  <X size={12} />
-                </button>
+                {canBuild && (
+                  <button aria-label={`Remove ${rel}`} onClick={() => removeRelation(idx)} className="text-spotify-lightgray hover:text-spotify-red">
+                    <X size={12} />
+                  </button>
+                )}
               </span>
             ))}
           </div>
-          <div className="flex gap-2">
-            <input
-              className="spotify-input flex-1 text-sm"
-              placeholder="Add relationship type (e.g. INVESTED_IN, CAUSES)"
-              value={newRelation}
-              onChange={(e) => setNewRelation(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && addRelation()}
-            />
-            <Button size="sm" variant="secondary" onClick={addRelation}>
-              <Plus size={14} />
-            </Button>
-          </div>
+          {canBuild && (
+            <div className="flex gap-2">
+              <input
+                className="spotify-input flex-1 text-sm"
+                placeholder="Add relationship type (e.g. INVESTED_IN, CAUSES)"
+                value={newRelation}
+                onChange={(e) => setNewRelation(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && addRelation()}
+              />
+              <Button size="sm" variant="secondary" onClick={addRelation} aria-label="Add relationship type">
+                <Plus size={14} />
+              </Button>
+            </div>
+          )}
         </div>
       </section>}
 
@@ -507,33 +561,36 @@ export default function ExtractionConfigTab({ store, mode = 'graph', onSave, onE
       </section>
 
       {/* Actions */}
-      <div className="flex gap-3 pt-4 border-t border-spotify-gray">
-        <Button onClick={handleSave} disabled={saving}>
-          <Save size={16} /> {saving ? 'Saving...' : 'Save Configuration'}
-        </Button>
-        {store.status === 'processing' ? (
-          <Button
-            variant="danger"
-            onClick={handleCancel}
-            disabled={cancelling}
-          >
-            <Square size={16} /> {cancelling ? 'Stopping...' : 'Stop Extraction'}
+      <SaveError text={saveError} />
+      {canBuild && (
+        <div className="flex gap-3 pt-4 border-t border-spotify-gray">
+          <Button onClick={handleSave} disabled={saving}>
+            <Save size={16} /> {saving ? 'Saving...' : 'Save Configuration'}
           </Button>
-        ) : (
-          <Button
-            variant="secondary"
-            onClick={handleExtract}
-            disabled={extracting || store.documents.length === 0}
-          >
-            <Play size={16} /> {extracting ? 'Starting...' : 'Run Extraction'}
-          </Button>
-        )}
-        {store.documents.length === 0 && store.status !== 'processing' && (
-          <p className="text-xs text-spotify-lightgray self-center">
-            Upload documents first before running extraction.
-          </p>
-        )}
-      </div>
-    </div>
+          {store.status === 'processing' ? (
+            <Button
+              variant="danger"
+              onClick={handleCancel}
+              disabled={cancelling}
+            >
+              <Square size={16} /> {cancelling ? 'Stopping...' : 'Stop Extraction'}
+            </Button>
+          ) : (
+            <Button
+              variant="secondary"
+              onClick={handleExtract}
+              disabled={extracting || store.documents.length === 0}
+            >
+              <Play size={16} /> {extracting ? 'Starting...' : 'Run Extraction'}
+            </Button>
+          )}
+          {store.documents.length === 0 && store.status !== 'processing' && (
+            <p className="text-xs text-spotify-lightgray self-center">
+              Upload documents first before running extraction.
+            </p>
+          )}
+        </div>
+      )}
+    </fieldset>
   );
 }

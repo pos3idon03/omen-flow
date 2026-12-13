@@ -3,7 +3,13 @@ import Input from '../shared/Input';
 import TextArea from '../shared/TextArea';
 import Select from '../shared/Select';
 import Button from '../shared/Button';
+import ModelSummary from '../shared/ModelSummary';
+import SaveError from '../shared/SaveError';
 import LLMConfigModal from '../modals/LLMConfigModal';
+import GuardButton from '../shared/GuardButton';
+import NeedsBuilderRole from '../shared/NeedsBuilderRole';
+import ToolsRequiringApproval from '../shared/ToolsRequiringApproval';
+import { useCanBuild } from '../../hooks/useRole';
 import SkillApprovalModal from '../modals/SkillApprovalModal';
 import type {
   PromptConfig,
@@ -25,18 +31,14 @@ import { usePromptStore } from '../../stores/promptStore';
 import { useTemplateStore } from '../../stores/templateStore';
 import { useRAGStore } from '../../stores/ragStore';
 import { useUIStore } from '../../stores/uiStore';
-import { useToolAuthStatus } from '../../hooks/useToolAuthStatus';
 import type { PIIGuardConfig, PIIStrategy, PIITypeKey } from '../../types/workflow';
 import {
-  Cpu, Wrench, Settings2, BookOpen, Shield, AlertTriangle,
+  Cpu, Wrench, BookOpen, Shield, AlertTriangle,
   Plus, Trash2, Users, FileSpreadsheet, ChevronDown, Save, Database, X,
 } from 'lucide-react';
-import { TOOL_CATEGORIES, ALL_CATEGORIZED_TOOLS } from '../../types/tool';
+import { TOOL_CATEGORIES, ALL_CATEGORIZED_TOOLS, LIBRARY_SOURCES, isToolAuthorized } from '../../types/tool';
 import type { ToolResponse } from '../../types/tool';
 import BrandIcon from '../shared/BrandIcon';
-
-const TOOLS_WITH_CONFIG = new Set(['nango_telegram_toolkit', 'nango_outlook_toolkit']);
-const LIBRARY_SOURCES = new Set(['google_search', 'google_maps', 'url_context', 'code_execution']);
 
 interface AgentConfigTabsProps {
   name: string;
@@ -49,6 +51,8 @@ interface AgentConfigTabsProps {
   onDepartmentChange?: (id: string) => void;
   onSave: () => void;
   saving: boolean;
+  /** Why the last save was refused. */
+  saveError?: string;
 }
 
 type TabKey = 'general' | 'llm' | 'prompt' | 'skills' | 'knowledge' | 'guardrails' | 'templates' | 'config';
@@ -140,7 +144,9 @@ export default function AgentConfigTabs({
   onConfigChange,
   onSave,
   saving,
+  saveError,
 }: AgentConfigTabsProps) {
+  const canBuild = useCanBuild();
   const tools = useToolStore((s) => s.tools);
   const fetchTools = useToolStore((s) => s.fetchTools);
   const libraryPrompts = usePromptStore((s) => s.prompts);
@@ -152,7 +158,6 @@ export default function AgentConfigTabs({
   const createPromptInLibrary = usePromptStore((s) => s.createPrompt);
   const updatePromptInLibrary = usePromptStore((s) => s.updatePrompt);
   const addToast = useUIStore((s) => s.addToast);
-  const { isToolAuthorized } = useToolAuthStatus();
 
   const [tab, setTab] = useState<TabKey>('general');
   const [llmModalOpen, setLlmModalOpen] = useState(false);
@@ -246,14 +251,6 @@ export default function AgentConfigTabs({
     onSave();
   };
 
-  const updateToolConfig = (toolId: string, field: keyof ToolInstanceConfig, value: unknown) => {
-    const prev = (config.tool_configs as Record<string, ToolInstanceConfig>) || {};
-    onConfigChange({
-      ...config,
-      tool_configs: { ...prev, [toolId]: { ...prev[toolId], [field]: value } },
-    });
-  };
-
   const toggleSkillSection = (key: string) => {
     setCollapsedSkillSections((prev) => {
       const next = new Set(prev);
@@ -284,7 +281,7 @@ export default function AgentConfigTabs({
     <>
       <div className="flex flex-col h-full">
         {/* Tab bar */}
-        <div className="flex gap-2 border-b border-spotify-gray pb-3 mb-4 shrink-0">
+        <div className="flex flex-wrap gap-2 border-b border-spotify-gray pb-3 mb-4 shrink-0">
           {TABS.map((t) => (
             <button
               key={t.key}
@@ -318,13 +315,7 @@ export default function AgentConfigTabs({
               </div>
               {config.llm_config != null && (
                 <div className="bg-spotify-gray rounded-lg p-3 text-sm text-spotify-silver">
-                  <p className="flex items-center gap-2">
-                    <BrandIcon vendor={String((config.llm_config as InlineLLMConfig).llm?.vendor_name)} size={14} className="shrink-0 opacity-80" />
-                    Vendor: {String((config.llm_config as InlineLLMConfig).llm?.vendor_name)}
-                  </p>
-                  <p>Model: {String((config.llm_config as InlineLLMConfig).llm?.name)}</p>
-                  <p>Temperature: {String((config.llm_config as InlineLLMConfig).temperature)}</p>
-                  <p>Max Tokens: {String((config.llm_config as InlineLLMConfig).max_tokens)}</p>
+                  <ModelSummary config={config.llm_config as InlineLLMConfig} />
                 </div>
               )}
             </div>
@@ -509,8 +500,6 @@ export default function AgentConfigTabs({
                               const skills = (config.skills as string[]) || [];
                               const checked = skills.includes(tool.id);
                               const toolConfigs = (config.tool_configs as Record<string, ToolInstanceConfig>) || {};
-                              const toolCfg = toolConfigs[tool.id] || {};
-                              const hasPerToolConfig = TOOLS_WITH_CONFIG.has(tool.source_tool);
                               const isLibrary = LIBRARY_SOURCES.has(tool.source_tool);
                               const approvalConfigs = (config.skill_approval_configs as Record<string, SkillApprovalConfig>) || {};
                               const hasGuard = approvalConfigs[tool.id]?.enabled;
@@ -556,43 +545,18 @@ export default function AgentConfigTabs({
                                       <p className="text-[10px] text-spotify-lightgray truncate">{tool.description}</p>
                                     </div>
                                     {checked && (
-                                      <button
-                                        type="button"
-                                        onClick={(e) => { e.preventDefault(); e.stopPropagation(); setSkillApprovalToolId(tool.id); }}
-                                        className={`p-1 rounded transition-colors shrink-0 ${hasGuard ? 'text-amber-400 hover:text-amber-300' : 'text-spotify-silver hover:text-spotify-white'}`}
-                                        title="Configure guard approval"
-                                      >
-                                        <Shield size={13} />
-                                      </button>
-                                    )}
-                                    {checked && hasPerToolConfig && (
-                                      <Settings2 size={13} className="text-spotify-silver shrink-0" />
+                                      <GuardButton
+                                        tool={tool}
+                                        guarded={!!hasGuard}
+                                        onConfigure={() => setSkillApprovalToolId(tool.id)}
+                                        onTurnOff={() => {
+                                          const next = { ...approvalConfigs };
+                                          delete next[tool.id];
+                                          updateConfig('skill_approval_configs', next);
+                                        }}
+                                      />
                                     )}
                                   </label>
-                                  {checked && hasPerToolConfig && (
-                                    <div className="mx-4 mb-2 p-3 rounded-lg bg-spotify-gray/40 space-y-3">
-                                      {tool.source_tool === 'nango_telegram_toolkit' && (
-                                        <Input
-                                          label="Telegram Recipients (chat ID or @username)"
-                                          placeholder="@my_bot, +1234567890, chat_id"
-                                          value={(toolCfg.recipients || []).join(', ')}
-                                          onChange={(e) =>
-                                            updateToolConfig(tool.id, 'recipients', e.target.value.split(',').map((s) => s.trim()).filter(Boolean))
-                                          }
-                                        />
-                                      )}
-                                      {tool.source_tool === 'nango_outlook_toolkit' && (
-                                        <Input
-                                          label="Recipients (comma-separated emails)"
-                                          placeholder="user@example.com, other@example.com"
-                                          value={(toolCfg.recipients || []).join(', ')}
-                                          onChange={(e) =>
-                                            updateToolConfig(tool.id, 'recipients', e.target.value.split(',').map((s) => s.trim()).filter(Boolean))
-                                          }
-                                        />
-                                      )}
-                                    </div>
-                                  )}
                                 </div>
                               );
                             })}
@@ -770,7 +734,7 @@ export default function AgentConfigTabs({
                       newsletter: 'bg-purple-500/15 text-purple-400 border-purple-500/30',
                       spreadsheet: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
                       report: 'bg-amber-500/15 text-amber-400 border-amber-500/30',
-                      other: 'bg-gray-500/15 text-gray-400 border-gray-500/30',
+                      other: 'bg-gray-500/15 text-spotify-lightgray border-gray-500/30',
                     };
                     return (
                       <div key={tmpl.id} className="rounded-lg border border-transparent hover:border-spotify-gray/40">
@@ -1069,7 +1033,6 @@ export default function AgentConfigTabs({
                 const updateDeepConfig = (updates: Partial<DeepAgentConfig>) => {
                   updateConfig('deep_agent_config', { ...deepCfg, ...updates });
                 };
-                const toolNames = Object.keys(config.tool_configs || {});
                 return (
                   <div className="space-y-3">
                     <label className="flex items-center gap-3 p-2 rounded-lg hover:bg-spotify-gray/30 cursor-pointer">
@@ -1111,38 +1074,12 @@ export default function AgentConfigTabs({
                         { value: 'sandbox', label: 'Sandbox' },
                       ]}
                     />
-                    {toolNames.length > 0 && (
-                      <div>
-                        <label className="text-sm font-medium text-black block mb-1">Tools Requiring Approval</label>
-                        <p className="text-[10px] text-gray-600 mb-2">Select tools that need human approval before execution (requires checkpoint DB).</p>
-                        <div className="flex flex-wrap gap-1.5">
-                          {toolNames.map((name) => {
-                            const selected = (deepCfg.interrupt_tools || []).includes(name);
-                            return (
-                              <button
-                                key={name}
-                                type="button"
-                                onClick={() => {
-                                  const current = deepCfg.interrupt_tools || [];
-                                  updateDeepConfig({
-                                    interrupt_tools: selected
-                                      ? current.filter((t) => t !== name)
-                                      : [...current, name],
-                                  });
-                                }}
-                                className={`px-2 py-0.5 rounded-full text-[11px] border transition-colors ${
-                                  selected
-                                    ? 'bg-spotify-green/20 border-spotify-green text-spotify-green'
-                                    : 'bg-spotify-gray/10 border-spotify-gray/30 text-gray-600 hover:border-spotify-green/50'
-                                }`}
-                              >
-                                {name}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
+                    <ToolsRequiringApproval
+                      tools={tools}
+                      skills={(config.skills as string[]) || []}
+                      selected={deepCfg.interrupt_tools || []}
+                      onChange={(interrupt_tools) => updateDeepConfig({ interrupt_tools })}
+                    />
                   </div>
                 );
               })()}
@@ -1154,7 +1091,10 @@ export default function AgentConfigTabs({
                 <Select label="Capability" value={String(config.capability || 'read_only')} onChange={(e) => updateConfig('capability', e.target.value)} options={[{ value: 'read_only', label: 'Read Only' }, { value: 'actionable', label: 'Actionable' }]} />
               )}
               {isFieldVisible(currentMode, 'max_iterations') && (
-                <Input label="Max Iterations" type="number" placeholder="10" value={String(config.max_iterations ?? 10)} onChange={(e) => updateConfig('max_iterations', Math.max(1, parseInt(e.target.value) || 10))} />
+                <div>
+                  <Input label="Max Iterations" type="number" placeholder="10" value={String(config.max_iterations ?? 10)} onChange={(e) => updateConfig('max_iterations', Math.max(1, parseInt(e.target.value) || 10))} />
+                  <p className="text-xs text-spotify-silver mt-1">Not used when a supervisor plans the steps.</p>
+                </div>
               )}
               {isFieldVisible(currentMode, 'max_tool_rounds') && (
                 <Input label="Max Tool Rounds" type="number" placeholder="30" value={String(config.max_tool_rounds ?? 30)} onChange={(e) => updateConfig('max_tool_rounds', Math.max(1, parseInt(e.target.value) || 30))} />
@@ -1226,12 +1166,18 @@ export default function AgentConfigTabs({
           )}
         </div>
 
+        <div className="shrink-0 max-h-24 overflow-y-auto pt-2 empty:hidden"><SaveError text={saveError} /></div>
+
         {/* Save button */}
         <div className="flex justify-end pt-4 border-t border-spotify-gray mt-4 shrink-0">
-          <Button onClick={handleSaveWithLibrary} disabled={!name.trim() || saving}>
-            <Save size={14} />
-            {saving ? 'Saving...' : 'Save Changes'}
-          </Button>
+          {canBuild ? (
+            <Button onClick={handleSaveWithLibrary} disabled={!name.trim() || saving}>
+              <Save size={14} />
+              {saving ? 'Saving...' : 'Save Changes'}
+            </Button>
+          ) : (
+            <NeedsBuilderRole />
+          )}
         </div>
       </div>
 

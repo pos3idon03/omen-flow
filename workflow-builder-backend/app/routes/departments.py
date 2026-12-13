@@ -1,7 +1,8 @@
 """Department management endpoints."""
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
+from app.features.auth.dependencies import require_builder_dep
 from app.features.departments import department_manager
 from app.dtos.department_dto import (
     CreateDepartmentRequest,
@@ -15,8 +16,11 @@ from app.utils.logger import get_logger
 logger = get_logger(__name__)
 router = APIRouter()
 
+# Departments are the same for everybody, so only a Builder changes them.
+_BUILDER = [Depends(require_builder_dep)]
 
-@router.post("", response_model=DepartmentResponse, status_code=201)
+
+@router.post("", response_model=DepartmentResponse, status_code=201, dependencies=_BUILDER)
 async def create_department(request: CreateDepartmentRequest):
     """Create a new department."""
     try:
@@ -51,7 +55,7 @@ async def get_department(department_id: str):
         raise HTTPException(status_code=e.status_code, detail=e.message)
 
 
-@router.put("/{department_id}", response_model=DepartmentResponse)
+@router.put("/{department_id}", response_model=DepartmentResponse, dependencies=_BUILDER)
 async def update_department(department_id: str, request: UpdateDepartmentRequest):
     """Update a department's name, description, color, or icon."""
     try:
@@ -62,7 +66,7 @@ async def update_department(department_id: str, request: UpdateDepartmentRequest
         raise HTTPException(status_code=e.status_code, detail=e.message)
 
 
-@router.delete("/{department_id}", status_code=204)
+@router.delete("/{department_id}", status_code=204, dependencies=_BUILDER)
 async def delete_department(department_id: str):
     """Delete a department."""
     try:

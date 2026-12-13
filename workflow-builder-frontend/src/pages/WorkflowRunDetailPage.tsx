@@ -13,9 +13,11 @@ import {
 import TopBar from '../components/layout/TopBar';
 import EvaluationDetailModal from '../components/observability/EvaluationDetailModal';
 import EvaluationTrendChart from '../components/observability/EvaluationTrendChart';
+import { useCanBuild } from '../hooks/useRole';
 import WorkflowMemoriesTab from '../components/observability/WorkflowMemoriesTab';
 import * as observabilityApi from '../api/observability';
 import type { WorkflowDetail, TraceSummary } from '../types/observability';
+import { chartDay } from '../utils/chartDay';
 
 type TabId = 'runs' | 'memories';
 
@@ -49,16 +51,11 @@ function formatDuration(ms: number | null): string {
   return `${minutes}m ${remaining}s`;
 }
 
-function formatDate(dateStr: string): string {
-  const d = new Date(dateStr);
-  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-}
-
 function DailyRunsTooltip({ active, payload, label }: any) {
   if (!active || !payload?.length) return null;
   return (
     <div className="bg-[#282828] border border-[#404040] rounded-lg p-3 text-xs">
-      <p className="text-white font-medium mb-1">{formatDate(String(label))}</p>
+      <p className="text-white font-medium mb-1">{chartDay(String(label))}</p>
       <p className="text-[#b3b3b3]">Runs: {payload[0]?.value ?? 0}</p>
     </div>
   );
@@ -76,6 +73,7 @@ function scoreColorClass(score: number): string {
 
 export default function WorkflowDetailPage() {
   const { workflowId = '' } = useParams();
+  const canBuild = useCanBuild();
   const [activeTab, setActiveTab] = useState<TabId>('runs');
   const [detail, setDetail] = useState<WorkflowDetail | null>(null);
   const [traces, setTraces] = useState<TraceSummary[]>([]);
@@ -133,7 +131,7 @@ export default function WorkflowDetailPage() {
 
       <div className="border-b border-spotify-gray">
         <div className="flex gap-0 px-6">
-          {TABS.map((tab) => (
+          {TABS.filter((tab) => canBuild || tab.id !== 'memories').map((tab) => (
             <button
               key={tab.id}
               onClick={() => setActiveTab(tab.id)}
@@ -241,7 +239,7 @@ export default function WorkflowDetailPage() {
                     <CartesianGrid strokeDasharray="3 3" stroke="#333" vertical={false} />
                     <XAxis
                       dataKey="date"
-                      tickFormatter={formatDate}
+                      tickFormatter={chartDay}
                       tick={{ fill: '#a7a7a7', fontSize: 11 }}
                       stroke="#333"
                     />
@@ -360,6 +358,7 @@ export default function WorkflowDetailPage() {
                     <div className="flex items-center justify-center gap-4 mt-4">
                       <button
                         type="button"
+                        aria-label="Previous page"
                         onClick={() => loadTracesPage(tracesPage - 1)}
                         disabled={tracesPage === 0}
                         className="p-1 text-spotify-silver hover:text-spotify-white disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
@@ -371,6 +370,7 @@ export default function WorkflowDetailPage() {
                       </span>
                       <button
                         type="button"
+                        aria-label="Next page"
                         onClick={() => loadTracesPage(tracesPage + 1)}
                         disabled={tracesPage >= totalPages - 1}
                         className="p-1 text-spotify-silver hover:text-spotify-white disabled:opacity-30 disabled:cursor-not-allowed transition-colors"

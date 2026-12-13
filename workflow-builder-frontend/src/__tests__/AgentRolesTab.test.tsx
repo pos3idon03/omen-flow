@@ -21,6 +21,7 @@ import * as agentAccessApi from '../api/agentAccess';
 import { listAgents } from '../api/agents';
 import type { UserWithRole } from '../types/roles';
 import type { AgentAccessRow } from '../api/agentAccess';
+import { asRole } from './asRole';
 
 const USERS: UserWithRole[] = [
   {
@@ -92,6 +93,7 @@ const AGENTS_RESPONSE = {
 
 describe('AgentRolesTab', () => {
   beforeEach(() => {
+    asRole('Builder');
     vi.mocked(authAdmin.listUsersWithRoles).mockResolvedValue(USERS);
     vi.mocked(agentAccessApi.listAgentAccess).mockResolvedValue(AGENT_GRANTS);
     vi.mocked(listAgents).mockResolvedValue(AGENTS_RESPONSE as never);

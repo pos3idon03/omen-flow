@@ -44,7 +44,6 @@ function resetStore() {
     activeConversationId: null,
     running: false,
     runStartedAt: null,
-    controller: null,
     streamingContent: '',
     activeNodeName: null,
     activeThinking: [],
@@ -54,7 +53,6 @@ function resetStore() {
     activeDocumentProgress: null,
     expectedDuration: null,
     completionData: null,
-    interruptPending: false,
     pendingRouteMatch: null,
     evaluations: {},
   });
@@ -92,7 +90,7 @@ describe('workflow error/terminated event handling', () => {
         selectedJobPositionId: null,
       });
 
-      useChatStore.getState()._executeWorkflow('wf-1', 'start', 'Test Workflow');
+      useChatStore.getState()._executeWorkflow('wf-1', 'start', { name: 'Test Workflow' });
 
       await vi.waitFor(() => expect(capturedOnEvent).not.toBeNull());
 
@@ -101,7 +99,7 @@ describe('workflow error/terminated event handling', () => {
       const conv = useChatStore.getState().conversations.find((c) => c.id === 'c1');
       const systemMsgs = conv!.messages.filter((m) => m.role === 'system');
       expect(systemMsgs).toHaveLength(1);
-      expect(systemMsgs[0].content).toContain('terminated due to an error');
+      expect(systemMsgs[0].content).toMatch(/^Error: /);
       expect(systemMsgs[0].content).toContain('CancelledError()');
     });
 
@@ -127,7 +125,7 @@ describe('workflow error/terminated event handling', () => {
         activeConversationId: 'c1',
       });
 
-      useChatStore.getState()._executeWorkflow('wf-1', 'start', 'Test Workflow');
+      useChatStore.getState()._executeWorkflow('wf-1', 'start', { name: 'Test Workflow' });
 
       await vi.waitFor(() => expect(capturedOnEvent).not.toBeNull());
 
@@ -136,7 +134,7 @@ describe('workflow error/terminated event handling', () => {
       const conv = useChatStore.getState().conversations.find((c) => c.id === 'c1');
       const systemMsgs = conv!.messages.filter((m) => m.role === 'system');
       expect(systemMsgs).toHaveLength(1);
-      expect(systemMsgs[0].content).toContain('terminated before it could complete');
+      expect(systemMsgs[0].content).toContain('may already be partly done');
     });
 
     it('shows fallback message when stream ends without terminal event', async () => {
@@ -163,7 +161,7 @@ describe('workflow error/terminated event handling', () => {
         activeConversationId: 'c1',
       });
 
-      useChatStore.getState()._executeWorkflow('wf-1', 'start', 'Test Workflow');
+      useChatStore.getState()._executeWorkflow('wf-1', 'start', { name: 'Test Workflow' });
 
       await vi.waitFor(() => expect(capturedOnDone).not.toBeNull());
 
@@ -173,7 +171,7 @@ describe('workflow error/terminated event handling', () => {
       const conv = useChatStore.getState().conversations.find((c) => c.id === 'c1');
       const systemMsgs = conv!.messages.filter((m) => m.role === 'system');
       expect(systemMsgs).toHaveLength(1);
-      expect(systemMsgs[0].content).toContain('completed without producing a response');
+      expect(systemMsgs[0].content).toContain('before the server said how this ended');
     });
 
     it('does not show fallback when done event was received', async () => {
@@ -200,7 +198,7 @@ describe('workflow error/terminated event handling', () => {
         activeConversationId: 'c1',
       });
 
-      useChatStore.getState()._executeWorkflow('wf-1', 'start', 'Test Workflow');
+      useChatStore.getState()._executeWorkflow('wf-1', 'start', { name: 'Test Workflow' });
 
       await vi.waitFor(() => expect(capturedOnDone).not.toBeNull());
 
@@ -239,7 +237,7 @@ describe('workflow error/terminated event handling', () => {
         activeConversationId: 'c1',
       });
 
-      useChatStore.getState()._executeWorkflow('wf-1', 'start', 'Test Workflow');
+      useChatStore.getState()._executeWorkflow('wf-1', 'start', { name: 'Test Workflow' });
 
       await vi.waitFor(() => expect(capturedOnEvent).not.toBeNull());
 
@@ -309,7 +307,7 @@ describe('workflow error/terminated event handling', () => {
       const conv = useChatStore.getState().conversations.find((c) => c.id === 'c1');
       const systemMsgs = conv!.messages.filter((m) => m.role === 'system');
       expect(systemMsgs).toHaveLength(1);
-      expect(systemMsgs[0].content).toContain('terminated due to an error');
+      expect(systemMsgs[0].content).toMatch(/^Error: /);
     });
 
     it('shows fallback when hydrated run stream ends silently', async () => {
@@ -354,7 +352,7 @@ describe('workflow error/terminated event handling', () => {
       const conv = useChatStore.getState().conversations.find((c) => c.id === 'c1');
       const systemMsgs = conv!.messages.filter((m) => m.role === 'system');
       expect(systemMsgs).toHaveLength(1);
-      expect(systemMsgs[0].content).toContain('completed without producing a response');
+      expect(systemMsgs[0].content).toContain('before the server said how this ended');
     });
   });
 
@@ -380,11 +378,10 @@ describe('workflow error/terminated event handling', () => {
             ],
             createdAt: '2026-01-01T00:00:00Z',
             threadId: 'thread-1',
-            interruptWorkflowId: 'wf-1',
+            workflowId: 'wf-1',
           },
         ],
         activeConversationId: 'c1',
-        interruptPending: true,
       });
 
       await useChatStore.getState().resumeInterrupt('yes, proceed');
@@ -396,7 +393,7 @@ describe('workflow error/terminated event handling', () => {
       const conv = useChatStore.getState().conversations.find((c) => c.id === 'c1');
       const systemMsgs = conv!.messages.filter((m) => m.role === 'system');
       expect(systemMsgs).toHaveLength(1);
-      expect(systemMsgs[0].content).toContain('terminated due to an error');
+      expect(systemMsgs[0].content).toMatch(/^Error: /);
       expect(systemMsgs[0].content).toContain('Graph execution failed');
     });
   });

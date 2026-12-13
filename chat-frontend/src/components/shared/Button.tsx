@@ -10,7 +10,7 @@ const variants: Record<string, string> = {
   primary:
     'bg-spotify-green text-white font-semibold hover:bg-spotify-green-light',
   secondary:
-    'bg-transparent border border-spotify-lightgray text-spotify-white hover:border-spotify-white',
+    'bg-transparent border border-spotify-line text-spotify-white hover:border-spotify-white',
   danger:
     'bg-spotify-red text-white font-semibold hover:brightness-110',
   ghost:
@@ -33,7 +33,7 @@ export default function Button({
 }: ButtonProps) {
   return (
     <button
-      className={`inline-flex items-center justify-center gap-2 transition-all duration-150
+      className={`inline-flex min-h-[44px] md:min-h-0 items-center justify-center gap-2 transition-all duration-150
         active:scale-95 disabled:opacity-50 disabled:pointer-events-none
         ${variants[variant]} ${sizes[size]} ${className}`}
       disabled={disabled}

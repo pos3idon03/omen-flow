@@ -39,13 +39,16 @@ async def _start_backend():
 
     for _ in range(60):
         try:
-            async with httpx.AsyncClient() as client:
-                resp = await client.get(f"http://127.0.0.1:{BACKEND_PORT}/mcp", timeout=1.0)
-                if resp.status_code < 500:
-                    break
-        except (httpx.ConnectError, httpx.ReadTimeout):
-            pass
-        await asyncio.sleep(0.5)
+            # Only the port: GET /mcp opens a stream that never ends.
+            _, writer = await asyncio.open_connection("127.0.0.1", BACKEND_PORT)
+            writer.close()
+            break
+        except OSError:
+            await asyncio.sleep(0.5)
+    else:
+        await _stop_backend()
+        # Ends this process with an error, so that Docker starts the container again.
+        raise RuntimeError(f"markitdown-mcp did not start on port {BACKEND_PORT}")
 
 
 async def _stop_backend():

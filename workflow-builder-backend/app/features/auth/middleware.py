@@ -24,13 +24,6 @@ _PUBLIC_PREFIXES = (
     "/openapi.json",
     "/redoc",
     "/webhooks/",
-    "/slack/",
-    "/tools/gmail/oauth",
-    "/tools/o365/oauth",
-    "/tools/github/oauth",
-    "/user-oauth/google/callback",
-    "/user-oauth/o365/callback",
-    "/user-oauth/github/callback",
 )
 
 

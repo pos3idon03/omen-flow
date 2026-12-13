@@ -189,5 +189,5 @@ async def _llm_validate(
         ).strip().upper()
         return "INCOMPLETE" in content
     except Exception as exc:
-        logger.warning("LLM validation failed: %s", exc)
+        logger.warning("LLM validation failed: %s", type(exc).__name__)
         return False

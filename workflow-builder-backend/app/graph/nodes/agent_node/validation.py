@@ -8,13 +8,16 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, Tool
 
 from app.features.evaluation.task_judge import validate_agent_task
 from app.features.observability import activity_manager
+from app.features.workflow.agent_text import is_note, plain
 from app.graph.nodes.code_exec_agent import run_code_exec
 from app.graph.nodes.crew_agent import run_crew
 from app.graph.nodes.debate_agent import run_debate
+from app.graph.nodes.node_utils import normalize_node_name, steps_at_work
 from app.graph.nodes.plan_execute_agent import run_plan_execute
 from app.features.workflow.deep_agent_runner import run_deep_agent
 from app.models.agent_feedback import AgentFeedback, _HANDOFF_MAX_LEN, _SUMMARY_MAX_LEN
 from app.utils.agent_summary import sanitize_internal_urls, truncate_preserving_links
+from app.utils.image_upload import MARKDOWN_IMAGE_RE
 from app.utils.llm_compat.shared import has_tool_calls as _has_tool_calls
 from app.utils.logger import get_logger
 from app.utils.tool_classifier import is_write_tool
@@ -27,23 +30,6 @@ logger = get_logger(__name__)
 from app.features.evaluation.task_judge import TaskValidationResult
 
 _GROUNDING_METADATA_KEYS = ("grounding_metadata", "groundingMetadata")
-
-_FAILOPEN_JUDGE_MARKERS = (
-    "judge returned invalid json",
-    "judge_error:",
-)
-
-
-def _is_failopen_with_unused_tools(
-    reason: str,
-    tools_available: list[str],
-    tools_used: list[str],
-) -> bool:
-    """Detect a fail-open verdict where tools existed but none were called."""
-    if not reason or not tools_available or tools_used:
-        return False
-    lower = reason.lower()
-    return any(m in lower for m in _FAILOPEN_JUDGE_MARKERS)
 
 
 def _override_failopen_result(
@@ -68,6 +54,16 @@ def _override_failopen_result(
     )
 
 
+def second_attempt(kind: str, text: str) -> HumanMessage:
+    """What sends an agent back to its task. ``kind`` is which check did it, see ``retries_in``."""
+    return HumanMessage(content=text, additional_kwargs={"retry": kind})
+
+
+def retries_in(transcript: list[Any], kind: str) -> int:
+    """How often this check has already sent the agent back, so that a pause gives no further attempts."""
+    return sum(isinstance(m, HumanMessage) and m.additional_kwargs.get("retry") == kind for m in transcript)
+
+
 def extract_native_tools_used(messages: list[Any]) -> list[str]:
     """Detect Gemini native tool usage from ``response_metadata`` grounding info.
 
@@ -88,10 +84,6 @@ def extract_native_tools_used(messages: list[Any]) -> list[str]:
                 break
     return native_tools
 
-
-_GENERATED_IMAGE_MD_RE = re.compile(
-    r"!\[(?:Generated Image|[^\]]*)\]\(https?://[^\s\)]+\)",
-)
 
 _GENERATED_IMAGE_URL_LINE_RE = re.compile(
     r"Generated Image URL:\s*https?://[^\s]+",
@@ -156,9 +148,9 @@ def _is_image_generation_output(text: str) -> bool:
     """
     if not text:
         return False
-    if not _GENERATED_IMAGE_MD_RE.search(text):
+    if not MARKDOWN_IMAGE_RE.search(text):
         return False
-    stripped = _GENERATED_IMAGE_MD_RE.sub("", text)
+    stripped = MARKDOWN_IMAGE_RE.sub("", text)
     stripped = _GENERATED_IMAGE_URL_LINE_RE.sub("", stripped)
     stripped = _GEMINI_ARTIFACT_RE.sub("", stripped).strip()
     return len(stripped) < 20
@@ -167,7 +159,6 @@ def _is_image_generation_output(text: str) -> bool:
 async def build_agent_feedback(
     new_messages: list[Any],
     status: str,
-    pending_guard: list[dict[str, Any]],
     *,
     summary_max_len: int = _SUMMARY_MAX_LEN,
     task_satisfied: bool = True,
@@ -189,7 +180,7 @@ async def build_agent_feedback(
 
     final_content = ""
     for msg in reversed(new_messages):
-        if isinstance(msg, AIMessage) and getattr(msg, "content", None):
+        if isinstance(msg, AIMessage) and getattr(msg, "content", None) and not is_note(msg):
             raw = msg.content
             text = raw if isinstance(raw, str) else str(raw)
             text = text.strip().strip("\u200b").strip()
@@ -199,9 +190,7 @@ async def build_agent_feedback(
 
     summary = truncate_preserving_links(sanitize_internal_urls(final_content), limit=summary_max_len) if final_content else ""
 
-    if status.startswith("guard_pending"):
-        fb_status = "guard_pending"
-    elif status.startswith("failure"):
+    if status.startswith("failure"):
         fb_status = "failure"
     elif status == "success:partial":
         fb_status = "partial"
@@ -217,10 +206,11 @@ async def build_agent_feedback(
 
     continuation_needed = fb_status == "partial"
     next_step_hint = ""
-    if continuation_needed and final_content:
-        m = re.search(r"\[NEXT:\s*(.+?)\]\s*$", final_content)
-        if m:
-            next_step_hint = m.group(1).strip()[:200]
+    if continuation_needed:
+        notes = [plain(m.content) for m in new_messages if isinstance(m, AIMessage) and is_note(m)]
+        hints = [n[len("[NEXT:"):-1].strip() for n in notes if n.startswith("[NEXT:") and n.endswith("]")]
+        if hints:
+            next_step_hint = hints[-1][:200]
         elif summary:
             next_step_hint = summary[-100:]
 
@@ -261,7 +251,6 @@ async def validate_and_retry(
     llm_with_tools: Any,
     llm_followup: Any,
     guard_configs: dict[str, dict[str, Any]],
-    approved_tools: set[str],
     max_retries: int,
     max_tool_rounds: int,
     max_llm_retries: int,
@@ -274,11 +263,13 @@ async def validate_and_retry(
     fallback_llm_factories: list[Any] | None = None,
     plan_config: dict[str, Any],
     library_tool_names: list[str] | None = None,
-) -> tuple[bool, str, list[Any], str, str]:
+) -> tuple[bool, str, list[Any], str, str, list[dict[str, Any]]]:
     """Run the task-validation judge and optionally re-execute the agent.
 
-    Returns ``(task_satisfied, judge_reason, messages, status, judge_status)``
-    where *judge_status* is ``"evaluated"``, ``"skipped"``, or ``"error"``.
+    Returns ``(task_satisfied, judge_reason, messages, status, judge_status, waiting)``
+    where *judge_status* is ``"evaluated"``, ``"skipped"``, or ``"error"``. With
+    ``waiting`` the retry stopped at calls that a reviewer must see first, and
+    *messages* is the conversation to go on from.
     """
     ctx = activity_manager.build_state_context(state)
     thread_id = ctx.get("thread_id", "")
@@ -296,7 +287,7 @@ async def validate_and_retry(
             first_human_text = raw if isinstance(raw, str) else str(raw)
             break
 
-    current_messages = new_messages
+    current_messages = all_messages = new_messages
     current_status = status
 
     for attempt in range(max_retries + 1):
@@ -313,7 +304,7 @@ async def validate_and_retry(
                 node_name,
             )
             await log_event(state, "task_validation_skipped_image")
-            return True, "image_generation_output", current_messages, current_status, "skipped"
+            return True, "image_generation_output", current_messages, current_status, "skipped", []
 
         from app.features.evaluation.eval_utils import detect_successful_task_completion
         tool_completion = detect_successful_task_completion(current_messages)
@@ -324,7 +315,7 @@ async def validate_and_retry(
                 node_name, tool_completion,
             )
             await log_event(state, "task_validation_skipped_tool_confirmed")
-            return True, tool_completion, current_messages, current_status, "evaluated"
+            return True, tool_completion, current_messages, current_status, "evaluated", []
 
         if not tools_available and len(agent_output) > 500:
             logger.info(
@@ -333,7 +324,7 @@ async def validate_and_retry(
                 node_name, len(agent_output),
             )
             await log_event(state, "task_validation_skipped_no_tools")
-            return True, "no_tools_substantive_output", current_messages, current_status, "skipped"
+            return True, "no_tools_substantive_output", current_messages, current_status, "skipped", []
 
         tools_used: list[str] = []
         for msg in current_messages:
@@ -359,7 +350,7 @@ async def validate_and_retry(
             )
 
         plan = state.get("plan") or []
-        step_index = state.get("step_index", 0)
+        step_index = steps_at_work(state).get(normalize_node_name(node_name), state.get("step_index", 0))
         plan_ctx = build_plan_context(plan, step_index) if plan else ""
 
         result = await validate_agent_task(
@@ -375,31 +366,29 @@ async def validate_and_retry(
             plan_context=plan_ctx,
         )
 
-        if result.satisfied and _is_failopen_with_unused_tools(
-            result.reason, tools_available, tools_used,
-        ):
+        if not result.checked and agent_output and tools_available and not tools_used:
             logger.warning(
-                "Agent '%s' task judge fail-opened (%s) but tools were "
+                "Agent '%s' was not checked but tools were "
                 "available and unused — treating as unsatisfied",
-                node_name, result.reason[:120],
+                node_name,
             )
             result = _override_failopen_result(
                 result, scoped_instruction, tools_available,
             )
 
-        _judge_status = "error" if result.confidence == 0.0 else "evaluated"
+        _judge_status = "evaluated" if result.checked else "error"
 
         if result.satisfied:
-            await log_event(state, "task_validation_passed")
-            return True, result.reason, current_messages, current_status, _judge_status
+            await log_event(state, "task_validation_passed" if result.checked else "task_validation_not_checked")
+            return True, result.reason, current_messages, current_status, _judge_status, []
 
         if attempt >= max_retries:
             await log_event(state, "task_validation_exhausted")
             logger.warning(
-                "Agent '%s' task validation exhausted after %d retries: %s",
-                node_name, max_retries, result.reason[:200],
+                "Agent '%s' task validation exhausted after %d retries",
+                node_name, max_retries,
             )
-            return False, result.reason, current_messages, "failure:task_unsatisfied", "evaluated"
+            return False, result.reason, current_messages, "failure:task_unsatisfied", "evaluated", []
 
         succeeded_writes = _has_successful_write_tool_calls(current_messages)
         if succeeded_writes:
@@ -412,12 +401,12 @@ async def validate_and_retry(
             await log_event(state, "task_validation_skipped_write_tools")
             return True, (
                 f"write_tools_already_executed:{','.join(succeeded_writes)}"
-            ), current_messages, current_status, "skipped"
+            ), current_messages, current_status, "skipped", []
 
         await log_event(state, "task_validation_failed")
         logger.info(
-            "Agent '%s' task validation failed (attempt %d/%d): %s — retrying",
-            node_name, attempt + 1, max_retries, result.reason[:200],
+            "Agent '%s' task validation failed (attempt %d/%d) — retrying",
+            node_name, attempt + 1, max_retries,
         )
 
         retry_instruction = result.retry_instruction or scoped_instruction
@@ -450,7 +439,7 @@ async def validate_and_retry(
             )
 
         retry_messages = list(original_messages) + [
-            HumanMessage(content=f"[Supervisor Task — Retry] {retry_instruction}"),
+            second_attempt("task", f"[Supervisor Task — Retry] {retry_instruction}"),
         ]
 
         if publish_status:
@@ -463,7 +452,7 @@ async def validate_and_retry(
 
         try:
             if execution_mode == "plan_execute":
-                current_messages, current_status, _ = await run_plan_execute(
+                current_messages, current_status, waiting = await run_plan_execute(
                     messages=retry_messages,
                     system_prompt=effective_prompt,
                     llm=llm,
@@ -473,7 +462,6 @@ async def validate_and_retry(
                     node_name=node_name,
                     max_plan_steps=plan_config.get("max_plan_steps", 10),
                     guard_configs=guard_configs,
-                    approved_tools=approved_tools,
                     execute_tool_calls_fn=execute_tool_calls_fn,
                     normalize_content_fn=normalizer.normalize_ai_message,
                     has_tool_calls_fn=_has_tool_calls,
@@ -482,7 +470,7 @@ async def validate_and_retry(
                     tool_name_to_skill_id=plan_config.get("tool_name_to_skill_id"),
                 )
             elif execution_mode == "crew":
-                current_messages, current_status, _ = await run_crew(
+                current_messages, current_status, waiting = await run_crew(
                     messages=retry_messages,
                     system_prompt=effective_prompt,
                     llm=llm,
@@ -493,7 +481,6 @@ async def validate_and_retry(
                     node_name=node_name,
                     crew_config=plan_config.get("crew_config", {}),
                     guard_configs=guard_configs,
-                    approved_tools=approved_tools,
                     execute_tool_calls_fn=execute_tool_calls_fn,
                     normalize_content_fn=normalizer.normalize_ai_message,
                     has_tool_calls_fn=_has_tool_calls,
@@ -501,7 +488,7 @@ async def validate_and_retry(
                     GuardApprovalRequired=GuardApprovalRequired,
                 )
             elif execution_mode == "debate":
-                current_messages, current_status, _ = await run_debate(
+                current_messages, current_status, waiting = await run_debate(
                     messages=retry_messages,
                     system_prompt=effective_prompt,
                     llm=llm,
@@ -509,7 +496,7 @@ async def validate_and_retry(
                     debate_config=plan_config.get("debate_config", {}),
                 )
             elif execution_mode == "code_exec":
-                current_messages, current_status, _ = await run_code_exec(
+                current_messages, current_status, waiting = await run_code_exec(
                     messages=retry_messages,
                     system_prompt=effective_prompt,
                     llm=llm,
@@ -517,7 +504,7 @@ async def validate_and_retry(
                     code_exec_config=plan_config.get("code_exec_config", {}),
                 )
             elif execution_mode == "deep_agent":
-                current_messages, current_status, _ = await run_deep_agent(
+                current_messages, current_status, waiting = await run_deep_agent(
                     messages=retry_messages,
                     system_prompt=effective_prompt,
                     llm=llm,
@@ -525,17 +512,18 @@ async def validate_and_retry(
                     node_name=node_name,
                     deep_config=plan_config.get("deep_agent_config", {}),
                     llm_config=plan_config.get("llm_config", {}),
+                    # No pause after the judge: it is asked again when the node continues, and may decide otherwise.
+                    review_tool=plan_config["review_tool"],
                 )
             else:
                 solo_msgs = [SystemMessage(content=effective_prompt)] + retry_messages if effective_prompt else retry_messages
-                current_messages, current_status, _ = await run_solo(
+                current_messages, current_status, waiting = await run_solo(
                     messages=solo_msgs,
                     llm_with_tools=llm_with_tools,
                     llm_followup=llm_followup,
                     tool_map=tool_map,
                     node_name=node_name,
                     guard_configs=guard_configs,
-                    approved_tools=approved_tools,
                     publish_status=publish_status,
                     execute_tool_calls_fn=execute_tool_calls_fn,
                     invoker=invoker,
@@ -545,14 +533,21 @@ async def validate_and_retry(
                     fallback_llm_factories=fallback_llm_factories,
                 )
 
+            # All of it, so that tool rounds, rejections and attempts are counted on after a pause.
+            all_messages = [*all_messages, retry_messages[-1], *current_messages]
+            if waiting:
+                await log_event(state, "task_validation_waits")
+                return False, "", all_messages, current_status, "skipped", waiting
+
             if current_status.startswith("failure"):
                 await log_event(state, "task_validation_exhausted")
-                return False, f"retry failed: {current_status}", current_messages, current_status, "evaluated"
+                return False, f"retry failed: {current_status}", current_messages, current_status, "evaluated", []
 
         except Exception as exc:
             logger.error(
-                "Agent '%s' retry execution failed: %s", node_name, exc, exc_info=True,
+                "Agent '%s' retry execution failed: %s", node_name, type(exc).__name__,
             )
-            return False, f"retry error: {exc}", current_messages, f"failure:retry_error:{str(exc)[:100]}", "error"
+            reason = type(exc).__name__
+            return False, f"retry error: {reason}", current_messages, f"failure:retry_error:{reason}", "error", []
 
-    return True, "", current_messages, current_status, "evaluated"
+    return True, "", current_messages, current_status, "evaluated", []

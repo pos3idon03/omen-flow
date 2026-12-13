@@ -16,6 +16,9 @@ interface WorkflowStore {
   clearCurrent: () => void;
 }
 
+/** The workflow that was asked for last. A slower answer for an earlier one is dropped. */
+let asked: symbol;
+
 export const useWorkflowStore = create<WorkflowStore>((set, get) => ({
   workflows: [],
   currentWorkflow: null,
@@ -33,12 +36,15 @@ export const useWorkflowStore = create<WorkflowStore>((set, get) => ({
   },
 
   fetchWorkflow: async (id: string) => {
-    set({ loading: true, error: null });
+    const mine = Symbol(id);
+    asked = mine;
+    const { currentWorkflow } = get();
+    set({ loading: true, error: null, currentWorkflow: currentWorkflow?.id === id ? currentWorkflow : null });
     try {
       const workflow = await workflowApi.getWorkflow(id);
-      set({ currentWorkflow: workflow, loading: false });
+      if (asked === mine) set({ currentWorkflow: workflow, loading: false });
     } catch (err) {
-      set({ error: (err as Error).message, loading: false });
+      if (asked === mine) set({ error: (err as Error).message, loading: false });
     }
   },
 

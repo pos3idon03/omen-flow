@@ -1,19 +1,17 @@
 import { useEffect, useState } from 'react';
 import { useChannelStore } from '../../stores/channelStore';
-import { Mail, Inbox, Send, Loader2 } from 'lucide-react';
+import { Hash, Send, Loader2 } from 'lucide-react';
 import type { RoutingLog } from '../../types/channel';
 import Modal from '../shared/Modal';
 
 const CHANNEL_ICONS: Record<string, React.ReactNode> = {
-  gmail: <Mail size={12} />,
-  outlook: <Inbox size={12} />,
   telegram: <Send size={12} />,
+  slack: <Hash size={12} />,
 };
 
 const CHANNEL_ICONS_LG: Record<string, React.ReactNode> = {
-  gmail: <Mail size={16} />,
-  outlook: <Inbox size={16} />,
   telegram: <Send size={16} />,
+  slack: <Hash size={16} />,
 };
 
 function StatusBadge({ status }: { status: string }) {
@@ -183,12 +181,20 @@ export default function RoutingLogsTable() {
   const total = useChannelStore((s) => s.routingLogsTotal);
   const fetchLogs = useChannelStore((s) => s.fetchRoutingLogs);
   const loading = useChannelStore((s) => s.loading);
+  const error = useChannelStore((s) => s.routingLogsError);
   const [selectedLog, setSelectedLog] = useState<RoutingLog | null>(null);
 
   useEffect(() => {
     fetchLogs(20);
   }, [fetchLogs]);
 
+  if (logs.length === 0 && error) {
+    return (
+      <p role="alert" className="mt-8 text-sm text-spotify-red">
+        The routing logs could not be loaded: {error}
+      </p>
+    );
+  }
   if (logs.length === 0 && !loading) return null;
 
   return (

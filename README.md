@@ -1,4 +1,4 @@
-A **workflow builder** platform for designing and running **agentic AI workflows** via a visual drag-and-drop editor. Workflows are executed as LangGraph-based graphs, can be triggered by channels (email, Slack, Telegram, webhooks), scheduled, or run on demand. The system includes RAG (Retrieval-Augmented Generation), tool integrations (including MCP servers), and a separate chat frontend for conversing with workflows.
+A **workflow builder** platform for designing and running **agentic AI workflows** via a visual drag-and-drop editor. Workflows are executed as LangGraph-based graphs, can be triggered by Telegram and Slack bots, scheduled, or run on demand. The system includes RAG (Retrieval-Augmented Generation), tool integrations (including MCP servers), and a separate chat frontend for conversing with workflows.
 
 The application is **dockerized** and runs as a set of microservices.
 
@@ -13,7 +13,7 @@ The application is **dockerized** and runs as a set of microservices.
 | **workflow-builder-frontend** | React (Vite) UI for editing workflows, managing tools, RAG, prompts, LLM configs, usage, settings |
 | **chat-frontend** | React UI for chatting with workflows (route messages, resume threads, manage conversations) |
 | **sandbox-service** | Isolated code execution for workflow nodes (Docker-based sandbox) |
-| **MCP servers** | Excel, Draw.io, Firecrawl, Meta Ads — used as tools by workflows |
+| **MCP servers** | Excel, Word, PowerPoint, PDF, MarkItDown, Draw.io, web search (SearXNG) — used as tools by workflows |
 | **Infrastructure** | Neo4j (graph DB), Redis (queue + cache), Ollama (local LLM), ARQ UI (queue dashboard) |
 
 ---
@@ -35,10 +35,8 @@ The application is **dockerized** and runs as a set of microservices.
 
 ### 2. Channels & Triggers
 
-- **Channels**: CRUD for trigger channels (e.g. Gmail, Outlook, Telegram, Slack). Channels route incoming events to workflows.
-- **Webhooks**: Incoming webhooks for Gmail, Outlook, Telegram; activate/deactivate triggers per workflow; queue status.
-- **Slack**: OAuth, interactivity (e.g. approval buttons), and approval link handling.
-- **Email approvals**: Token-based approval links for human-in-the-loop steps.
+- **Channels**: Telegram and Slack bots, each with its own bot token. A message to a bot is routed to a workflow, and the result returns to the same conversation. See [Telegram and Slack bots](#telegram-and-slack-bots).
+- **Approvals**: Guarded actions wait for a reviewer, who answers on the **Approvals** page or, for shared Slack bots, with the buttons in Slack. An action that cannot be shown in full cannot be approved.
 - **Routing logs**: List recent routing activity for observability.
 
 ### 3. Execution & Chat
@@ -56,9 +54,8 @@ The application is **dockerized** and runs as a set of microservices.
 
 ### 5. Tools & Integrations
 
-- **Tools**: CRUD for tools; test tool connection. Tools can be MCP-based (Excel, Draw.io, Firecrawl, Meta Ads, etc.) or Nango-backed (Gmail, GitHub, Telegram, Outlook, etc.).
+- **Tools**: CRUD for tools; test tool connection. They come from the MCP servers above, the code sandbox, and other MCP servers that you add.
 - **Tool instructions**: Per-tool instructions (CRUD) to guide the agent on how to use each tool.
-- **OAuth**: Gmail, O365, Slack, GitHub OAuth flows for authenticated tool use. Nango handles Telegram, LinkedIn, Asana, and other integrations.
 
 ### 6. LLM & Prompts
 
@@ -96,6 +93,7 @@ The application is **dockerized** and runs as a set of microservices.
 | `/llm-configs` | LLM provider configs |
 | `/tools` | Tools list and management |
 | `/tools/:id/instructions` | Tool instructions for a tool |
+| `/approvals` | What waits for a reviewer |
 | `/prompts` | Prompt library |
 | `/usage` | Usage dashboard |
 | `/rag` | RAG stores list |
@@ -110,28 +108,28 @@ The **chat-frontend** provides the chat UI: select workflow, send messages, view
 
 ## Use Cases
 
-1. **Inbound email triage** — Trigger a workflow from Gmail/Outlook; classify and route support or sales emails, draft replies using RAG over internal docs, and optionally pause for human approval before sending.
-2. **Slack approval flows** — Run a workflow that proposes an action (e.g. spend, content publish); send an interactive Slack message; on Approve/Reject, resume the workflow and update systems (e.g. via tools or webhooks).
-3. **Scheduled reporting** — Attach a schedule to a workflow that pulls data (e.g. via tools or APIs), runs analysis or summarization with an LLM, and posts the report to a channel (Slack, Telegram, email).
+1. **Support triage** — People write to a Telegram or Slack bot; the workflow classifies the request, drafts a reply using RAG over internal docs, and optionally pauses for human approval.
+2. **Slack approval flows** — Run a workflow that proposes an action (e.g. spend, content publish); send an interactive Slack message; on Approve/Reject, the workflow continues and uses its tools.
+3. **Scheduled reporting** — Attach a schedule to a workflow that pulls data (e.g. via tools or APIs), runs analysis or summarization with an LLM, and returns the report.
 4. **Internal knowledge Q&A** — Build a RAG store from company docs; expose a chat workflow that queries the store and answers in natural language, with citations and optional human review for sensitive topics.
-5. **Lead qualification from webhooks** — Incoming webhook (e.g. form submit, CRM event) triggers a workflow: enrich lead data, score or classify with an agent, and create/update records in external systems via tools.
-6. **Content moderation pipeline** — Messages arrive via Telegram or email; workflow runs PII guardrails, uses an agent to assess policy compliance, and routes to human node for borderline cases before archiving or escalating.
-7. **Multi-step research agents** — Chat or trigger a workflow that plans tasks, calls tools (e.g. Firecrawl, Excel), uses RAG for internal knowledge, and iterates with supervisor/router nodes until a final answer or deliverable is produced.
+5. **Document creation** — Ask in the chat for a report, a spreadsheet or slides; agents write the Word, Excel, PowerPoint or PDF file.
+6. **Content moderation pipeline** — Messages arrive via Telegram or Slack; workflow runs PII guardrails, uses an agent to assess policy compliance, and routes to human node for borderline cases before archiving or escalating.
+7. **Multi-step research agents** — Chat or trigger a workflow that plans tasks, calls tools (e.g. web search, Excel), uses RAG for internal knowledge, and iterates with supervisor/router nodes until a final answer or deliverable is produced.
 8. **Planner-driven workflow design** — Describe a process in natural language; use the planner to generate or refine a workflow graph; drop it into the editor, wire triggers and tools, then run and iterate.
-9. **Department-specific bots** — Per department (or team), deploy workflows that combine shared RAG stores and prompts with department-specific tools (e.g. Meta Ads for marketing, Excel for ops) and channels (Slack workspace, Telegram group).
-10. **Auditable assistive workflows** — Run workflows that always pass sensitive steps through a human node; use approval links or Slack buttons for traceability; track token usage and routing logs for cost and compliance.
+9. **Department-specific bots** — Per department (or team), deploy workflows that combine shared RAG stores and prompts with department-specific tools (e.g. Excel for ops) and channels (Slack workspace, Telegram group).
+10. **Auditable assistive workflows** — Run workflows that always pass sensitive steps through a human node; use the Approvals page or Slack buttons for traceability; track token usage and routing logs for cost and compliance.
 
 ---
 
 ## Value for Organizations
 
-1. **Unified automation** — One platform to design, trigger, and run agentic workflows from email, chat, webhooks, and schedules instead of stitching separate scripts and services.
-2. **Governance and control** — Human-in-the-loop nodes, guardrails, and approval links keep critical decisions and sensitive data under human oversight while automating the rest.
+1. **Unified automation** — One platform to design, trigger, and run agentic workflows from chat, Telegram, Slack, and schedules instead of stitching separate scripts and services.
+2. **Governance and control** — Human-in-the-loop nodes, guardrails, and approvals keep critical decisions and sensitive data under human oversight while automating the rest.
 3. **Knowledge reuse** — RAG stores and shared prompts let workflows consistently use up-to-date internal knowledge without hardcoding it into each flow.
 4. **Faster iteration** — Visual editor and natural-language planner reduce the time from idea to runnable workflow; streaming and thread resume improve feedback loops.
 5. **Observability** — Routing logs, analytics, usage by workflow/model, and self-hosted Phoenix tracing support debugging, cost control, and compliance reporting.
-6. **Channel flexibility** — Same workflow logic can be triggered or continued via the channel that fits the context (email, Slack, Telegram, API), improving adoption and reach.
-7. **Tool ecosystem** — MCP and OAuth integrations let workflows call existing tools (spreadsheets, ads, messaging, web scrape) without building one-off connectors.
+6. **Channel flexibility** — Same workflow logic can be triggered or continued via the channel that fits the context (chat, Slack, Telegram, API), improving adoption and reach.
+7. **Tool ecosystem** — MCP servers let workflows use existing tools (documents, spreadsheets, diagrams, web search) without one-off connectors.
 8. **Scalable execution** — Async workers, Redis-backed queue, and scheduler allow many workflows and runs without blocking the API; rate limiting and backpressure protect downstream services.
 9. **Separation of concerns** — Clear split between design (editor), conversation (chat frontend), and execution (backend/worker) supports different roles (builders, end-users, ops) and safe rollouts.
 10. **Cost and efficiency** — Usage dashboards and per-workflow analytics help organizations optimize model choice, prompt design, and RAG usage to balance quality and cost.
@@ -140,10 +138,65 @@ The **chat-frontend** provides the chat UI: select workflow, send messages, view
 
 ## Running the Project
 
-- **Docker**: From the repo root, run `docker compose up --build -d`. It needs no `.env` files and no API keys; optional services (Ollama, MCP servers, Neo4j, monitoring, ...) are opt-in profiles. See [`deploy/README.md`](deploy/README.md). Backend: port **8000**; workflow-builder-frontend: **3000**; chat-frontend: **3001**; Redis: **6379**; Neo4j: **7474** (HTTP), **7687** (Bolt); Ollama: **11434**; ARQ UI: **8070**; Phoenix UI: **6006**; MCP and sandbox ports as in `docker-compose.yml`.
+- **Docker**: Docker Compose 2.24 or newer. From the repo root, run `docker compose up --build -d`. It needs no `.env` files and no API keys; optional services (Ollama, MCP servers, Neo4j, monitoring, ...) are opt-in profiles. See [`deploy/README.md`](deploy/README.md). Backend: port **8000**; workflow-builder-frontend: **3000**; chat-frontend: **3001**; Redis publishes no port; Neo4j: **7474** (HTTP), **7687** (Bolt); Ollama: **11434**; ARQ UI: **8070** (this computer only); Phoenix UI: **6006**; MCP ports as in `docker-compose.yml`. Everything answers on this computer only, because the accounts of a fresh installation are public. To use the app from a phone at home, [set your own password first](deploy/README.md#from-a-phone-or-another-computer-at-home).
 - **Windows + Docker Desktop (frontends “don’t load” in Chrome)**: Browsers often resolve `localhost` to IPv6 (`::1`). Published container ports are usually reachable on **IPv4 loopback only** (`127.0.0.1`), so `http://localhost:3000` may hang or show `ERR_CONNECTION_RESET` while **`http://127.0.0.1:3000`** (workflow builder) and **`http://127.0.0.1:3001`** (chat) work. If unsure, run `curl -v http://localhost:3000/` vs `curl -v http://127.0.0.1:3000/` from the same machine.
-- **Environment**: Local defaults ship in `deploy/env/`; an optional `.env` per service (e.g. `workflow-builder-backend/.env`) overrides them (DB, Redis, LLM keys, OAuth credentials). Passwords and secrets belong in env only, not hardcoded.
+- **Environment**: Local defaults ship in `deploy/env/`; an optional `.env` per service (e.g. `workflow-builder-backend/.env`) overrides them (DB, Redis, LLM keys). Passwords and secrets belong in env only, not hardcoded.
 - **Worker**: The workflow-worker runs the ARQ worker for queued jobs; ensure Redis is available.
+
+---
+
+## Telegram and Slack bots
+
+Both services call the backend, so it needs a public HTTPS address. Set it as
+`WEBHOOK_BASE_URL` in `.env` in the repo root, then run `docker compose up -d`:
+
+- On a server: `https://builder.example.com/api` ([server setup](deploy/README.md#running-on-a-server)).
+- On your own computer: the address of a tunnel to port 8000, for example from `ngrok http 8000`.
+  A tunnel opens the backend to the internet, so first set your own `JWT_SECRET` in the same
+  file: the default is public, and anyone could sign in with it.
+
+There are two kinds of bots. A **personal** bot belongs to one person, who connects it in the
+chat app under Settings, Connected Accounts. A **shared** bot belongs to everyone and is added
+in the builder. Only shared Slack bots can send approvals.
+
+**Telegram:** create a bot with [@BotFather](https://t.me/BotFather) and paste its token. Nothing
+else is needed. In a group, only the person who asked can answer the bot's questions, and people
+who write as a channel or as an anonymous admin cannot use it.
+
+**Slack:** [create an app](https://api.slack.com/apps) in your workspace.
+
+1. Under **OAuth & Permissions**, add these bot token scopes and install the app:
+   `app_mentions:read`, `chat:write`, `im:history`, `channels:history`, `groups:history`.
+2. Paste the bot token (`xoxb-...`) and the signing secret (under **Basic Information**) into
+   omen-flow. It then shows two URLs.
+3. Paste the first under **Event Subscriptions**, and subscribe to the bot events `app_mention`,
+   `message.im`, `message.channels` and `message.groups`.
+4. Paste the second under **Interactivity & Shortcuts**. The Approve and Reject buttons need it.
+5. Under **App Home**, allow messages from the Messages tab, so that people can write to the bot directly.
+6. Invite the bot to each channel where it should read or post: `/invite @your-bot`.
+
+---
+
+## Tests
+
+GitHub runs all of them on every push (`.github/workflows/tests.yml`). These are the same commands,
+from the repo root.
+
+| Part | Needed | Command |
+| --- | --- | --- |
+| Both frontends | Node 20 | `cd chat-frontend && npm ci && npx tsc -b && npm test`, the same in `workflow-builder-frontend` |
+| Files that both frontends share | | `scripts/check-shared-frontend.sh` |
+| Backend | Python 3.12, Pango and Cairo (below) | `cd workflow-builder-backend && pip install -r requirements-dev.txt && python -m pytest` |
+| `auth-gateway`, `documents-reader`, `sandbox-service` | Python 3.12 | `cd auth-gateway && pip install -r requirements.txt && python -m pytest`, the same in the others |
+| `mcp-markitdown` | Python 3.12 | `pip install pytest fastapi httpx "uvicorn[standard]" && python -m pytest mcp-markitdown/tests` |
+| Migrations | Docker | `cd workflow-builder-backend && sh tests/migrations/run_078.sh`, the same for each other `run_*.sh` there |
+| Queries in a real Postgres | Docker, the packages of the backend | `cd workflow-builder-backend && PYTHON=python sh tests/postgres/run_old_plan_records.sh` |
+| The whole app in a browser | Docker, Python 3.12 | `e2e/run.sh`, see [e2e/README.md](e2e/README.md) |
+
+Give each Python service a virtual environment of its own. On Debian or Ubuntu the backend needs
+`apt-get install libpango-1.0-0 libpangoft2-1.0-0 libpangocairo-1.0-0 libcairo2`.
+
+Which test proves which rule: [docs/testing](docs/testing).
 
 ---
 
@@ -157,4 +210,4 @@ The **chat-frontend** provides the chat UI: select workflow, send messages, view
 
 ## Summary
 
-Omen Flow is an **AI workflow orchestration platform**: design agentic workflows in a visual editor, run them on demand or via triggers (email, Slack, Telegram, webhooks) or schedules, use RAG and tools (including MCP), and chat with workflows through a dedicated chat app. The backend is FastAPI with LangGraph execution; the frontends are React; and the stack is containerized with Docker.
+Omen Flow is an **AI workflow orchestration platform**: design agentic workflows in a visual editor, run them on demand or via Telegram and Slack bots or schedules, use RAG and tools (including MCP), and chat with workflows through a dedicated chat app. The backend is FastAPI with LangGraph execution; the frontends are React; and the stack is containerized with Docker.

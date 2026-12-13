@@ -1,10 +1,10 @@
 """Request/Response DTOs for workflow schedule endpoints."""
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 VALID_PRESETS = {
@@ -12,6 +12,11 @@ VALID_PRESETS = {
     "1d", "3d", "1w", "2w", "1M", "1y",
     "custom",
 }
+
+
+def as_utc(moment: datetime) -> datetime:
+    """One without a time zone is UTC already."""
+    return moment.replace(tzinfo=timezone.utc) if moment.tzinfo is None else moment.astimezone(timezone.utc)
 
 
 class UpsertScheduleRequest(BaseModel):
@@ -46,6 +51,11 @@ class UpsertScheduleRequest(BaseModel):
         description="Optional end time after which the schedule is disabled (UTC, ISO 8601)",
         examples=["2025-12-31T23:59:59Z"],
     )
+
+    @field_validator("start_at", "end_at")
+    @classmethod
+    def _in_utc(cls, moment: Optional[datetime]) -> Optional[datetime]:
+        return as_utc(moment) if moment else None
 
     @model_validator(mode="after")
     def _validate(self):

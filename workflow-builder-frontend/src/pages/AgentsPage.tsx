@@ -1,6 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCanBuild } from '../hooks/useRole';
+import { useOnce } from '../hooks/useOnce';
 import { useNavigate } from 'react-router-dom';
 import { useAgentStore } from '../stores/agentStore';
+import { useLLMStore } from '../stores/llmStore';
+import { modelOf } from '../utils/savedModel';
+import type { InlineLLMConfig } from '../types/node';
 import { useUIStore } from '../stores/uiStore';
 import TopBar from '../components/layout/TopBar';
 import Button from '../components/shared/Button';
@@ -24,9 +29,14 @@ export default function AgentsPage() {
   const error = useAgentStore((s) => s.error);
   const fetchAgents = useAgentStore((s) => s.fetchAgents);
   const createAgent = useAgentStore((s) => s.createAgent);
+  const { once, busy } = useOnce();
   const deleteAgent = useAgentStore((s) => s.deleteAgent);
   const addToast = useUIStore((s) => s.addToast);
 
+  const configs = useLLMStore((s) => s.configs);
+  const loaded = useLLMStore((s) => s.loaded);
+  const fetchConfigs = useLLMStore((s) => s.fetchConfigs);
+  const canBuild = useCanBuild();
   const [search, setSearch] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
   const [newName, setNewName] = useState('');
@@ -40,6 +50,7 @@ export default function AgentsPage() {
     importing,
     previewBundle,
     importReport,
+    importError,
     handleExport,
     openFilePicker,
     confirmImport,
@@ -84,12 +95,20 @@ export default function AgentsPage() {
     );
   }, [agents, search]);
 
+  const modelLabel = useCallback((config: Record<string, unknown>): string => {
+    const llm = config?.llm_config as InlineLLMConfig | undefined;
+    const model = llm && modelOf(llm, { configs, loaded });
+    if (model === 'missing') return 'Deleted model';
+    if (model === null) return '...';
+    return model?.name || 'Not set';
+  }, [configs, loaded]);
+
   const sortAccessors = useMemo<Record<string, (a: StandaloneAgent) => string | number | null>>(
     () => ({
-      model: (a) => getModelLabel(a.config),
+      model: (a) => modelLabel(a.config),
       mode: (a) => getModeLabel(a.config),
     }),
-    [],
+    [modelLabel],
   );
 
   const { sortedItems, sortKey, sortDirection, onSort } = useTableSort({
@@ -101,7 +120,8 @@ export default function AgentsPage() {
 
   useEffect(() => {
     fetchAgents();
-  }, [fetchAgents]);
+    void fetchConfigs();
+  }, [fetchAgents, fetchConfigs]);
 
   const handleCreate = async () => {
     if (!newName.trim()) return;
@@ -134,19 +154,20 @@ export default function AgentsPage() {
     }
   };
 
-  const handleDuplicate = async (agent: (typeof agents)[number]) => {
-    try {
-      await createAgent({
-        name: `${agent.name}-copy`,
-        description: agent.description,
-        config: structuredClone(agent.config),
-        department_id: agent.department_id,
-      });
-      addToast('Agent duplicated', 'success');
-    } catch (err) {
-      addToast((err as Error).message, 'error');
-    }
-  };
+  const handleDuplicate = (agent: (typeof agents)[number]) =>
+    once(`copy-${agent.id}`, async () => {
+      try {
+        await createAgent({
+          name: `${agent.name}-copy`,
+          description: agent.description,
+          config: structuredClone(agent.config),
+          department_id: agent.department_id,
+        });
+        addToast('Agent duplicated', 'success');
+      } catch (err) {
+        addToast((err as Error).message, 'error');
+      }
+    });
 
   const handleGenerate = () => {
     const fallbackIntent = [
@@ -164,13 +185,6 @@ export default function AgentsPage() {
     setCreateOpen(false);
   };
 
-  const getModelLabel = (config: Record<string, unknown>): string => {
-    const llm = config?.llm_config as Record<string, unknown> | undefined;
-    const ref = llm?.llm as Record<string, string> | undefined;
-    if (ref?.name) return ref.name;
-    return 'Not set';
-  };
-
   const getModeLabel = (config: Record<string, unknown>): string => {
     const mode = config?.execution_mode as string | undefined;
     return mode ?? 'solo';
@@ -186,12 +200,16 @@ export default function AgentsPage() {
               Export ({selectedIds.size})
             </Button>
           )}
-          <Button variant="secondary" onClick={openFilePicker}>
-            <Upload size={14} /> Import
-          </Button>
-          <Button onClick={() => setCreateOpen(true)}>
-            <Plus size={16} /> Create Agent
-          </Button>
+          {canBuild && (
+            <>
+              <Button variant="secondary" onClick={openFilePicker}>
+                <Upload size={14} /> Import
+              </Button>
+              <Button onClick={() => setCreateOpen(true)}>
+                <Plus size={16} /> Create Agent
+              </Button>
+            </>
+          )}
         </div>
       </TopBar>
 
@@ -264,7 +282,7 @@ export default function AgentsPage() {
                       {agent.description || 'No description'}
                     </td>
                     <td className="py-3 px-4 text-spotify-silver text-xs">
-                      {getModelLabel(agent.config)}
+                      {modelLabel(agent.config)}
                     </td>
                     <td className="py-3 px-4">
                       <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-spotify-green/15 text-spotify-green border border-spotify-green/30">
@@ -286,22 +304,27 @@ export default function AgentsPage() {
                         >
                           <ExternalLink size={12} />
                         </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => handleDuplicate(agent)}
-                          title="Duplicate agent"
-                        >
-                          <Copy size={12} />
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => handleDelete(agent.id)}
-                          title="Delete agent"
-                        >
-                          <Trash2 size={12} />
-                        </Button>
+                        {canBuild && (
+                          <>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => handleDuplicate(agent)}
+                              disabled={busy.has(`copy-${agent.id}`)}
+                              title="Duplicate agent"
+                            >
+                              <Copy size={12} />
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => handleDelete(agent.id)}
+                              title="Delete agent"
+                            >
+                              <Trash2 size={12} />
+                            </Button>
+                          </>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -317,9 +340,11 @@ export default function AgentsPage() {
             <p className="text-spotify-silver mb-4">
               No agents yet. Create your first standalone agent.
             </p>
-            <Button onClick={() => setCreateOpen(true)}>
-              <Plus size={16} /> Create Agent
-            </Button>
+            {canBuild && (
+              <Button onClick={() => setCreateOpen(true)}>
+                <Plus size={16} /> Create Agent
+              </Button>
+            )}
           </div>
         )}
       </div>
@@ -328,6 +353,7 @@ export default function AgentsPage() {
         open={createOpen}
         onClose={() => setCreateOpen(false)}
         title="Create Agent"
+        hasUnsavedInput={!!(newName.trim() || newDesc.trim() || plannerIntent.trim())}
       >
         <div className="flex flex-col gap-4">
           <Input
@@ -383,6 +409,7 @@ export default function AgentsPage() {
         bundle={previewBundle}
         onConfirm={confirmImport}
         importing={importing}
+        error={importError}
       />
 
       <ImportReportModal

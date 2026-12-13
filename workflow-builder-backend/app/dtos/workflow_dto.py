@@ -85,8 +85,8 @@ class TriggerSummary(BaseModel):
 
     trigger_service: str = Field(
         ...,
-        description="Service that fires the trigger. Allowed values: 'chat', 'webhook', 'schedule', 'email'",
-        examples=["chat", "webhook", "schedule"],
+        description="Service that fires the trigger, e.g. 'chat', 'telegram', 'slack'",
+        examples=["chat", "telegram"],
     )
 
 

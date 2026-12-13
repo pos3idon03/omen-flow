@@ -8,10 +8,9 @@ control returns to the supervisor.
 
 Design contract:
 - **Fail-open**: any LLM / parsing error returns ``satisfied=True`` so
-  the workflow is never blocked by the validation layer itself.
-- **Lightweight**: uses the system primary LLM with a compact prompt and
-  ``response_format=json_object`` for deterministic parsing.
-- **Fallback**: tries secondary/tertiary system LLMs when the primary fails.
+  the workflow is never blocked by the validation layer itself. It also
+  returns ``checked=False``: nobody may show that as a pass.
+- **Lightweight**: a compact prompt, see ``judge_model`` for the model.
 """
 
 import json
@@ -19,8 +18,9 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from litellm import acompletion
+from langchain_core.messages import AIMessage
 
+from app.features.evaluation.judge_model import NOT_CHECKED, answer_text, ask_judge, usage_of
 from app.features.llm_vendor import pricing_manager
 from app.features.observability import activity_manager
 from app.utils.logger import get_logger
@@ -118,6 +118,14 @@ class TaskValidationResult:
     reason: str
     retry_instruction: str
     confidence: float = 1.0
+    checked: bool = True  # False when no judge gave a verdict
+
+
+def _not_checked(why: str) -> TaskValidationResult:
+    return TaskValidationResult(
+        satisfied=True, reason=f"{NOT_CHECKED}: {why}" if why else "", retry_instruction="",
+        confidence=0.0, checked=False,
+    )
 
 
 def _parse_judge_response(raw: str) -> dict[str, Any]:
@@ -168,28 +176,21 @@ def _build_user_prompt(
 
 
 async def _log_task_judge_usage(
-    response: Any,
+    answer: AIMessage,
     *,
-    model: str,
     thread_id: str,
     workflow_id: str,
     workflow_name: str,
     node_name: str,
 ) -> None:
-    usage = getattr(response, "usage", None)
-    prompt_tokens = int(getattr(usage, "prompt_tokens", 0) or 0)
-    completion_tokens = int(getattr(usage, "completion_tokens", 0) or 0)
-    total_tokens = (
-        int(getattr(usage, "total_tokens", 0) or 0)
-        or (prompt_tokens + completion_tokens)
-    )
-    runtime_model = str(getattr(response, "model", "") or model)
+    usage = usage_of(answer)
+    model = usage["model"]
 
     cost = await pricing_manager.calculate_usage_cost(
         model_name=model,
-        runtime_model_name=runtime_model,
-        prompt_tokens=prompt_tokens,
-        completion_tokens=completion_tokens,
+        runtime_model_name=model,
+        prompt_tokens=usage["prompt_tokens"],
+        completion_tokens=usage["completion_tokens"],
     )
 
     await activity_manager.log_event(
@@ -201,74 +202,14 @@ async def _log_task_judge_usage(
         actor_name="task_judge",
         node_name=node_name,
         node_type="task_validation",
-        model_name=str(cost.get("model_name") or runtime_model or model),
-        prompt_tokens=prompt_tokens,
-        completion_tokens=completion_tokens,
-        total_tokens=total_tokens,
+        model_name=str(cost.get("model_name") or model),
+        prompt_tokens=usage["prompt_tokens"],
+        completion_tokens=usage["completion_tokens"],
+        total_tokens=usage["total_tokens"],
         prompt_tokens_cost=float(cost.get("prompt_tokens_cost") or 0.0),
         completion_tokens_cost=float(cost.get("completion_tokens_cost") or 0.0),
         total_cost=float(cost.get("total_cost") or 0.0),
     )
-
-
-async def _get_ordered_models() -> list[dict[str, Any]]:
-    """Load the full primary -> secondary -> tertiary chain from DB settings."""
-    try:
-        from app.features.settings.settings_manager import (
-            get_ordered_system_llm_model_strings,
-        )
-        return await get_ordered_system_llm_model_strings()
-    except Exception as exc:
-        logger.warning("Failed to load system LLM model list for task judge: %s", exc)
-        from app.utils.config import get_llm_config
-        return [{"model": get_llm_config()["model"]}]
-
-
-async def _acompletion_with_fallback(
-    *,
-    messages: list[dict[str, str]],
-    temperature: float = 0.0,
-    max_tokens: int = 512,
-    response_format: dict[str, str] | None = None,
-    caller_label: str = "task_judge",
-) -> tuple[Any, str]:
-    """Try system LLMs in priority order (primary -> secondary -> tertiary).
-
-    Resolves the full model chain from DB system settings.
-    Returns ``(response, model_used)`` on success.
-    Raises the last exception when all tiers are exhausted.
-    """
-    kwargs: dict[str, Any] = dict(
-        messages=messages,
-        temperature=temperature,
-        max_tokens=max_tokens,
-    )
-    if response_format:
-        kwargs["response_format"] = response_format
-
-    tier_labels = ("primary", "secondary", "tertiary", "fallback-3")
-    model_entries = await _get_ordered_models()
-    last_exc: Exception = RuntimeError("no LLM call attempted")
-
-    for idx, entry in enumerate(model_entries):
-        tier = tier_labels[idx] if idx < len(tier_labels) else f"fallback-{idx}"
-        model = entry["model"]
-        call_kwargs = dict(kwargs)
-        if entry.get("api_key"):
-            call_kwargs["api_key"] = entry["api_key"]
-        try:
-            if idx > 0:
-                logger.info("%s: falling back to %s model (%s)", caller_label, tier, model)
-            resp = await acompletion(model=model, **call_kwargs)
-            return resp, model
-        except Exception as exc:
-            logger.warning(
-                "%s %s model failed (%s: %s), trying next",
-                caller_label, tier, type(exc).__name__, exc,
-            )
-            last_exc = exc
-
-    raise last_exc
 
 
 async def validate_agent_task(
@@ -286,12 +227,11 @@ async def validate_agent_task(
 ) -> TaskValidationResult:
     """Evaluate whether *agent_output* satisfies *task_instruction*.
 
-    Tries secondary/tertiary system LLMs on primary failure.
-    Returns ``TaskValidationResult(satisfied=True, ...)`` on any internal
-    error so workflows are never blocked by the validation layer.
+    Returns ``satisfied=True, checked=False`` on any internal error so
+    workflows are never blocked by the validation layer.
     """
     if not task_instruction or not agent_output:
-        return TaskValidationResult(satisfied=True, reason="", retry_instruction="", confidence=0.0)
+        return _not_checked("")
 
     user_prompt = _build_user_prompt(
         task_instruction, agent_output,
@@ -301,55 +241,36 @@ async def validate_agent_task(
     )
 
     try:
-        response, model = await _acompletion_with_fallback(
-            messages=[
-                {"role": "system", "content": TASK_JUDGE_SYSTEM_PROMPT},
-                {"role": "user", "content": user_prompt},
-            ],
-            temperature=0.0,
-            max_tokens=512,
-            response_format={"type": "json_object"},
-            caller_label=f"task_judge[{node_name}]",
+        answer = await ask_judge(
+            TASK_JUDGE_SYSTEM_PROMPT, user_prompt, max_tokens=512, caller=f"task_judge[{node_name}]",
         )
     except Exception as exc:
-        logger.warning(
-            "Task judge LLM call failed for agent '%s' (all tiers exhausted) — accepting output: %s",
-            node_name, exc,
-        )
-        return TaskValidationResult(
-            satisfied=True, reason=f"judge_error: {exc}", retry_instruction="",
-            confidence=0.0,
-        )
+        logger.warning("No task judge for agent '%s' (%s); its output was not checked", node_name, type(exc).__name__)
+        return _not_checked("the judge could not be reached.")
 
     try:
         await _log_task_judge_usage(
-            response, model=model,
-            thread_id=thread_id, workflow_id=workflow_id,
+            answer, thread_id=thread_id, workflow_id=workflow_id,
             workflow_name=workflow_name, node_name=node_name,
         )
     except Exception as exc:
-        logger.warning("Failed to log task judge usage: %s", exc)
+        logger.warning("Failed to log task judge usage: %s", type(exc).__name__)
 
-    raw = (response.choices[0].message.content or "").strip()
     try:
-        data = _parse_judge_response(raw)
+        data = _parse_judge_response(answer_text(answer))
     except json.JSONDecodeError:
-        logger.warning(
-            "Task judge returned unparseable JSON for agent '%s' — accepting output. Raw: %s",
-            node_name, raw[:300],
-        )
-        return TaskValidationResult(
-            satisfied=True, reason="judge returned invalid JSON", retry_instruction="",
-            confidence=0.0,
-        )
+        data = None
+    if not isinstance(data, dict) or not isinstance(data.get("satisfied"), bool):
+        logger.warning("The task judge gave no verdict for agent '%s'; its output was not checked", node_name)
+        return _not_checked("the judge gave no usable answer.")
 
-    satisfied = bool(data.get("satisfied", True))
+    satisfied = data["satisfied"]
     reason = str(data.get("reason", ""))[:500]
     retry_instruction = str(data.get("retry_instruction", ""))[:2000]
 
     logger.info(
-        "Task judge verdict for agent '%s': satisfied=%s reason=%s",
-        node_name, satisfied, reason[:120],
+        "Task judge verdict for agent '%s': satisfied=%s",
+        node_name, satisfied,
     )
 
     return TaskValidationResult(

@@ -11,6 +11,7 @@ import { useTemplateStore } from '../stores/templateStore';
 import { useLLMStore } from '../stores/llmStore';
 import { useUIStore } from '../stores/uiStore';
 import type { NodeType } from '../types/node';
+import { asRole } from './asRole';
 
 const mockOnSave = vi.fn();
 const mockOnCancel = vi.fn();
@@ -125,6 +126,7 @@ function renderTabs(
 
 describe('WorkflowNodeConfigTabs', () => {
   beforeEach(() => {
+    asRole('Builder');
     vi.clearAllMocks();
     seedStores();
   });

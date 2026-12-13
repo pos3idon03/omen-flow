@@ -12,11 +12,12 @@ to the user.
 import re
 from typing import Any, Callable
 
-from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from app.features.evaluation.eval_utils import detect_successful_task_completion
 from app.features.evaluation.task_judge import validate_agent_task
-from app.graph.nodes.node_utils import normalize_node_name
+from app.features.workflow.agent_text import WRITTEN, since_request
+from app.graph.nodes.node_utils import handoff_of, normalize_node_name, steps_at_work
 from app.utils.tool_classifier import is_write_tool
 from app.graph.state import (
     WorkflowState,
@@ -26,6 +27,7 @@ from app.graph.state import (
     make_active_steps,
     make_completed_steps,
 )
+from app.utils.image_upload import MARKDOWN_IMAGE_RE
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
 
@@ -33,9 +35,6 @@ logger = get_logger(__name__)
 
 _EVALUATOR_AGENT_TAG = "_evaluator"
 
-_GENERATED_IMAGE_MD_RE = re.compile(
-    r"!\[(?:Generated Image|[^\]]*)\]\(https?://[^\s\)]+\)",
-)
 _GENERATED_IMAGE_URL_LINE_RE = re.compile(
     r"Generated Image URL:\s*https?://[^\s]+",
 )
@@ -44,23 +43,9 @@ _GEMINI_ARTIFACT_RE = re.compile(
 )
 
 
-_FAILOPEN_JUDGE_PATTERNS = (
-    "judge returned invalid json",
-    "judge_error:",
-    "no task description or agent output",
-)
-
 _SKIPPED_JUDGE_REASONS = (
     "image_generation_output",
 )
-
-
-def _is_failopen_judge_reason(reason: str) -> bool:
-    """Return True when the task-judge reason indicates a fail-open shortcut."""
-    if not reason:
-        return False
-    lower = reason.lower()
-    return any(pat in lower for pat in _FAILOPEN_JUDGE_PATTERNS)
 
 
 def _is_skipped_judge_reason(reason: str) -> bool:
@@ -82,9 +67,9 @@ def _is_image_generation_output(text: str) -> bool:
     """
     if not text:
         return False
-    if not _GENERATED_IMAGE_MD_RE.search(text):
+    if not MARKDOWN_IMAGE_RE.search(text):
         return False
-    stripped = _GENERATED_IMAGE_MD_RE.sub("", text)
+    stripped = MARKDOWN_IMAGE_RE.sub("", text)
     stripped = _GENERATED_IMAGE_URL_LINE_RE.sub("", stripped)
     stripped = _GEMINI_ARTIFACT_RE.sub("", stripped).strip()
     return len(stripped) < 20
@@ -104,12 +89,12 @@ async def create_evaluator_node(config: dict[str, Any]) -> Callable:
         plan = state.get("plan") or []
         messages = state.get("messages", [])
         feedback = state.get("agent_feedback") or {}
-        active = get_active_steps(state)
+        active = sorted(steps_at_work(state).values())
         already_completed = get_completed_steps(state)
         plan_version = get_plan_version(state)
 
         # Backward compat: fall back to step_index when active_steps is empty
-        if not active:
+        if not get_active_steps(state):
             step_index = state.get("step_index", 0)
             if step_index < len(plan):
                 active = [step_index]
@@ -124,15 +109,12 @@ async def create_evaluator_node(config: dict[str, Any]) -> Callable:
 
         passed_indices: list[int] = []
         passed_reasons: list[str] = []
+        unchecked: set[int] = set()
         failed_indices: list[int] = []
         failed_contexts: list[str] = []
+        rejections: dict[int, str] = {}
 
         for step_idx in active:
-            if step_idx >= len(plan):
-                passed_indices.append(step_idx)
-                passed_reasons.append("Step index out of range — auto-pass")
-                continue
-
             step = plan[step_idx]
             task_description = step.get("task", "")
             expected_agent = step.get("agent_name", "")
@@ -161,7 +143,6 @@ async def create_evaluator_node(config: dict[str, Any]) -> Callable:
                 agent_fb.get("task_satisfied") is True
                 and agent_fb.get("status") == "success"
                 and agent_judge_status == "evaluated"
-                and not _is_failopen_judge_reason(judge_reason)
                 and not _is_skipped_judge_reason(judge_reason)
             )
 
@@ -191,9 +172,12 @@ async def create_evaluator_node(config: dict[str, Any]) -> Callable:
                 passed_reasons.append("Image-generation output; text evaluation bypassed.")
                 continue
 
-            tool_completion = detect_successful_task_completion(
-                messages, evaluator_tags=frozenset({_EVALUATOR_AGENT_TAG}),
-            )
+            own_results = _own_tool_results(messages, expected_agent)
+            tool_completion = None
+            if agent_fb.get("status") != "failure":
+                tool_completion = detect_successful_task_completion(
+                    own_results, evaluator_tags=frozenset({_EVALUATOR_AGENT_TAG}),
+                )
             if tool_completion:
                 logger.info(
                     "Evaluator: step %d auto-passing — %s",
@@ -205,7 +189,7 @@ async def create_evaluator_node(config: dict[str, Any]) -> Callable:
                 )
                 continue
 
-            tool_results = _extract_recent_tool_results(messages)
+            tool_results = _extract_recent_tool_results(own_results)
             if tool_results:
                 agent_output = (
                     f"{agent_output}\n\n"
@@ -227,7 +211,12 @@ async def create_evaluator_node(config: dict[str, Any]) -> Callable:
             )
 
             if validation.satisfied:
-                logger.info("Evaluator: step %d PASSED — %s", step_idx, validation.reason[:120])
+                logger.info(
+                    "Evaluator: step %d %s",
+                    step_idx, "PASSED" if validation.checked else "goes on",
+                )
+                if not validation.checked:
+                    unchecked.add(step_idx)
                 passed_indices.append(step_idx)
                 passed_reasons.append(validation.reason)
             else:
@@ -240,9 +229,8 @@ async def create_evaluator_node(config: dict[str, Any]) -> Callable:
                     logger.warning(
                         "Evaluator: step %d judge said FAIL but agent used "
                         "write/communication tools with status=success — "
-                        "demoting to PASS to prevent duplicate side-effects. "
-                        "Judge reason: %s",
-                        step_idx, validation.reason[:200],
+                        "demoting to PASS to prevent duplicate side-effects",
+                        step_idx,
                     )
                     passed_indices.append(step_idx)
                     passed_reasons.append(
@@ -251,7 +239,7 @@ async def create_evaluator_node(config: dict[str, Any]) -> Callable:
                     )
                     continue
 
-                logger.info("Evaluator: step %d FAILED — %s", step_idx, validation.reason[:120])
+                logger.info("Evaluator: step %d FAILED", step_idx)
                 replan_ctx = (
                     f"Step {step_idx + 1} (agent: {expected_agent}) failed.\n"
                     f"Reason: {validation.reason}\n"
@@ -260,21 +248,35 @@ async def create_evaluator_node(config: dict[str, Any]) -> Callable:
                     replan_ctx += f"Suggested retry: {validation.retry_instruction}\n"
                 failed_indices.append(step_idx)
                 failed_contexts.append(replan_ctx)
+                rejections[step_idx] = " ".join(filter(None, (validation.reason, validation.retry_instruction)))
+
+        # Each step keeps its own result: the feedback of an agent is that of its last step.
+        # One that was rejected keeps why: its agent is told when the step stays in the plan.
+        plan = [
+            {**step, "output": handoff_of(_feedback_by_normalized_name(feedback, step.get("agent_name", "")))}
+            if i in passed_indices else {**step, "rejection": rejections[i]} if i in rejections else step
+            for i, step in enumerate(plan)
+        ]
 
         if failed_indices:
             return _build_batch_fail_result(
                 passed_indices, failed_indices, failed_contexts,
                 graph_name, node_name, already_completed,
-                plan_version=plan_version,
-            )
+                plan_version=plan_version, unchecked=unchecked,
+            ) | {"plan": plan}
 
         return _build_batch_pass_result(
             passed_indices, plan, graph_name, node_name,
             already_completed, plan_version=plan_version,
-            reasons=passed_reasons,
-        )
+            reasons=passed_reasons, unchecked=unchecked,
+        ) | {"plan": plan}
 
     return evaluator_node
+
+
+def _goes_on(node_name: str, indices: list[int], unchecked: set[int]) -> list[str]:
+    """The actions for the steps after which the run goes on."""
+    return [f"{node_name}:{'not_checked' if idx in unchecked else 'pass'}:step_{idx}" for idx in indices]
 
 
 def _build_batch_pass_result(
@@ -286,13 +288,14 @@ def _build_batch_pass_result(
     *,
     plan_version: int = 0,
     reasons: list[str],
+    unchecked: set[int] = frozenset(),
 ) -> dict[str, Any]:
     new_completed = sorted(already_completed | set(passed_indices))
     max_index = max(passed_indices) + 1 if passed_indices else len(plan)
 
     eval_msgs = [
         AIMessage(
-            content=f"[Evaluation] Step {idx + 1} passed. {reason}",
+            content=f"[Evaluation] Step {idx + 1}{'' if idx in unchecked else ' passed.'} {reason}",
             additional_kwargs={"agent": _EVALUATOR_AGENT_TAG},
         )
         for idx, reason in zip(passed_indices, reasons)
@@ -304,7 +307,7 @@ def _build_batch_pass_result(
         "completed_steps": make_completed_steps(plan_version, new_completed),
         "active_steps": make_active_steps(plan_version, []),
         "replan_context": "",
-        "actions": [f"{node_name}:pass:step_{idx}" for idx in passed_indices],
+        "actions": _goes_on(node_name, passed_indices, unchecked),
         "invocations": {graph_name: 1},
         "messages": eval_msgs,
     }
@@ -319,6 +322,7 @@ def _build_batch_fail_result(
     already_completed: set[int],
     *,
     plan_version: int = 0,
+    unchecked: set[int] = frozenset(),
 ) -> dict[str, Any]:
     new_completed = sorted(already_completed | set(passed_indices))
     combined_replan = "\n".join(failed_contexts)
@@ -326,7 +330,7 @@ def _build_batch_fail_result(
     eval_msgs: list[AIMessage] = []
     for idx in passed_indices:
         eval_msgs.append(AIMessage(
-            content=f"[Evaluation] Step {idx + 1} passed.",
+            content=f"[Evaluation] Step {idx + 1} {'was not checked' if idx in unchecked else 'passed'}.",
             additional_kwargs={"agent": _EVALUATOR_AGENT_TAG},
         ))
     for idx, ctx in zip(failed_indices, failed_contexts):
@@ -344,7 +348,7 @@ def _build_batch_fail_result(
         "active_steps": make_active_steps(plan_version, []),
         "replan_context": combined_replan,
         "actions": (
-            [f"{node_name}:pass:step_{idx}" for idx in passed_indices]
+            _goes_on(node_name, passed_indices, unchecked)
             + [f"{node_name}:fail:step_{idx}" for idx in failed_indices]
         ),
         "invocations": {graph_name: 1},
@@ -409,6 +413,25 @@ def _extract_last_agent_output(messages: list, agent_name: str) -> str:
                 return extract_text_content(msg.content)
 
     return ""
+
+
+def _own_tool_results(messages: list, agent_name: str) -> list:
+    """The tool results of this agent, and the evaluator's messages between them.
+
+    A result belongs to the agent that spoke last before it. The id of a call does
+    not tell: agents that work at the same time can use the same one. A run that was
+    cut off has no message of the evaluator, so what came before this run is left out:
+    an earlier request, and earlier files of the same one.
+    """
+    target, author, own = normalize_node_name(agent_name), "", []
+    for msg in since_request(messages):
+        if isinstance(msg, HumanMessage) and WRITTEN in msg.additional_kwargs:
+            author, own = "", []
+        if isinstance(msg, AIMessage):
+            author = (msg.additional_kwargs or {}).get("agent", "")
+        if author == _EVALUATOR_AGENT_TAG or (isinstance(msg, ToolMessage) and normalize_node_name(author) == target):
+            own.append(msg)
+    return own
 
 
 def _feedback_by_normalized_name(

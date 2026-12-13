@@ -5,16 +5,16 @@ from uuid import UUID
 import asyncpg
 
 
-async def count_role_managers(conn: asyncpg.Connection) -> int:
-    """Users who can manage platform roles (Admin or SuperAdmin)."""
+async def lock_platform_roles(conn: asyncpg.Connection) -> None:
+    """Until the end of the transaction nobody else changes a platform role. Reading goes on."""
+    await conn.execute("LOCK TABLE auth_gateway.platform_role_assignments IN SHARE ROW EXCLUSIVE MODE")
+
+
+async def count_super_admins(conn: asyncpg.Connection) -> int:
     row = await conn.fetchrow(
-        """
-        SELECT COUNT(*)::int AS n
-        FROM auth_gateway.platform_role_assignments
-        WHERE role::text IN ('SuperAdmin', 'Admin')
-        """
+        "SELECT COUNT(*)::int AS n FROM auth_gateway.platform_role_assignments WHERE role::text = 'SuperAdmin'"
     )
-    return int(row["n"]) if row else 0
+    return row["n"]
 
 
 async def get_platform_role_for_user(conn: asyncpg.Connection, user_id: UUID) -> str | None:
@@ -69,42 +69,15 @@ async def upsert_platform_role(
     }
 
 
-async def update_platform_role(
-    conn: asyncpg.Connection, assignment_id: UUID, role: str
-) -> dict | None:
+async def get_user_of_platform_assignment(conn: asyncpg.Connection, assignment_id: UUID) -> UUID | None:
     row = await conn.fetchrow(
-        """
-        UPDATE auth_gateway.platform_role_assignments
-        SET role = $2::auth_gateway.platform_role_type
-        WHERE id = $1
-        RETURNING id, user_id, role::text AS role
-        """,
-        assignment_id,
-        role,
+        "SELECT user_id FROM auth_gateway.platform_role_assignments WHERE id = $1", assignment_id,
     )
-    if not row:
-        return None
-    u = await conn.fetchrow(
-        """
-        SELECT COALESCE(raw_user_meta_data->>'username', split_part(email, '@', 1)) AS username, email
-        FROM auth.users WHERE id = $1
-        """,
-        row["user_id"],
-    )
-    return {
-        "id": row["id"],
-        "user_id": row["user_id"],
-        "username": u["username"],
-        "email": u["email"],
-        "role": row["role"],
-    }
+    return row["user_id"] if row else None
 
 
-async def delete_platform_assignment(conn: asyncpg.Connection, assignment_id: UUID) -> bool:
-    result = await conn.execute(
-        "DELETE FROM auth_gateway.platform_role_assignments WHERE id = $1", assignment_id
-    )
-    return result.split()[-1] != "0"
+async def delete_platform_role(conn: asyncpg.Connection, user_id: UUID) -> None:
+    await conn.execute("DELETE FROM auth_gateway.platform_role_assignments WHERE user_id = $1", user_id)
 
 
 async def list_workflow_assignments(conn: asyncpg.Connection) -> list[dict]:

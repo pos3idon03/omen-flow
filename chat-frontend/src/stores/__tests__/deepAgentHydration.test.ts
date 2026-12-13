@@ -6,7 +6,6 @@ const mockGetRunStatus = vi.fn();
 
 vi.mock('../../api/deepAgent', () => ({
   streamDeepAgentPlan: vi.fn(),
-  streamDeepAgentExecute: vi.fn(),
   startDeepAgentRun: vi.fn(),
   resumeDeepAgentRun: vi.fn(),
   subscribeDeepAgentRunEvents: vi.fn(),

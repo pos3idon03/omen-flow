@@ -1,7 +1,11 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useId, useRef } from 'react';
 import { X } from 'lucide-react';
+import { useDialog } from '../../hooks/useDialog';
 
 type ModalSize = 'default' | 'wide' | 'large';
+
+/** What is asked when a person leaves a form with Escape or a click outside, with something typed in it. */
+const DISCARD = 'Close without saving? What you typed will be lost.';
 
 interface ModalProps {
   open: boolean;
@@ -10,6 +14,11 @@ interface ModalProps {
   children: React.ReactNode;
   wide?: boolean;
   size?: ModalSize;
+  /**
+   * Something was typed that Escape or a click outside would throw away: both then ask first. Close and Cancel,
+   * which say plainly what they do, close at once.
+   */
+  hasUnsavedInput?: boolean;
 }
 
 function widthClasses(size: ModalSize): string {
@@ -27,18 +36,16 @@ function contentMinHeight(size: ModalSize): string {
   return size === 'large' ? 'min-h-[75vh]' : '';
 }
 
-export default function Modal({ open, onClose, title, children, wide, size: sizeProp }: ModalProps) {
+export default function Modal({ open, onClose, title, children, wide, size: sizeProp, hasUnsavedInput }: ModalProps) {
   const overlayRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
   const effectiveSize: ModalSize = sizeProp ?? (wide ? 'wide' : 'default');
 
-  useEffect(() => {
-    if (!open) return;
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    document.addEventListener('keydown', handler);
-    return () => document.removeEventListener('keydown', handler);
-  }, [open, onClose]);
+  const closeUnlessTyped = () => {
+    if (!hasUnsavedInput || window.confirm(DISCARD)) onClose();
+  };
+  useDialog(panelRef, open, closeUnlessTyped);
 
   if (!open) return null;
 
@@ -47,17 +54,23 @@ export default function Modal({ open, onClose, title, children, wide, size: size
       ref={overlayRef}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
       onClick={(e) => {
-        if (e.target === overlayRef.current) onClose();
+        if (e.target === overlayRef.current) closeUnlessTyped();
       }}
     >
       <div
-        className={`bg-spotify-darkgray rounded-xl shadow-2xl border border-spotify-gray
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        className={`outline-none bg-spotify-darkgray rounded-xl shadow-2xl border border-spotify-gray
           flex flex-col max-h-[90vh] ${widthClasses(effectiveSize)}`}
       >
         <div className="flex items-center justify-between px-6 py-4 border-b border-spotify-gray">
-          <h2 className="text-lg font-bold text-spotify-white">{title}</h2>
+          <h2 id={titleId} className="text-lg font-bold text-spotify-white">{title}</h2>
           <button
             onClick={onClose}
+            aria-label="Close"
             className="text-spotify-silver hover:text-spotify-white transition-colors"
           >
             <X size={20} />

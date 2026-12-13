@@ -57,7 +57,6 @@ function seedAutoConversation() {
     selectedWorkflowId: null,
     running: false,
     runStartedAt: null,
-    controller: null,
     streamingContent: '',
     activeThinking: [],
     activeToolCalls: [],
@@ -65,7 +64,6 @@ function seedAutoConversation() {
     activeRoutingSteps: [],
     activeDocumentProgress: null,
     completionData: null,
-    interruptPending: false,
     pendingRouteMatch: null,
     evaluations: {},
     expectedDuration: null,
@@ -207,6 +205,7 @@ describe('pendingRouteMatch hydration', () => {
 
   it('restores pendingRouteMatch from localStorage during hydrate', async () => {
     const savedMatch = {
+      conversationId: 'conv-1',
       userMessage: 'Is google live?',
       matchedWorkflow: { id: 'wf-1', name: 'Test Workflow', description: 'A test workflow' },
       alternatives: [{ id: 'wf-2', name: 'Alt Workflow', description: 'Alternative' }],
@@ -232,6 +231,7 @@ describe('pendingRouteMatch hydration', () => {
 
   it('restores routing steps alongside pendingRouteMatch during hydrate', async () => {
     const savedMatch = {
+      conversationId: 'conv-1',
       userMessage: 'Is google live?',
       matchedWorkflow: { id: 'wf-1', name: 'Test Workflow', description: 'A test workflow' },
       alternatives: [],
@@ -257,6 +257,7 @@ describe('pendingRouteMatch hydration', () => {
 
   it('restores rejected state from localStorage during hydrate', async () => {
     const savedMatch = {
+      conversationId: 'conv-1',
       userMessage: 'Is google live?',
       matchedWorkflow: { id: 'wf-1', name: 'Test Workflow', description: 'A test workflow' },
       alternatives: [],

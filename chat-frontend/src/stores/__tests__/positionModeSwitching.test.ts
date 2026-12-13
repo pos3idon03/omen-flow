@@ -59,19 +59,20 @@ vi.mock('../../api/jobPositions', () => ({
   }),
 }));
 
-const mockDeepAgentSendMessage = vi.fn().mockResolvedValue(undefined);
+const mockDeepAgentSendMessage = vi.fn().mockResolvedValue('deep-conv-1');
+const mockPlans = { conversationId: null as string | null, clear: vi.fn(), loadConversation: vi.fn() };
 
 vi.mock('../deepAgentStore', () => ({
   useDeepAgentStore: {
     getState: () => ({
       sendMessage: mockDeepAgentSendMessage,
-      conversationId: 'deep-conv-1',
+      ...mockPlans,
     }),
     setState: vi.fn(),
   },
 }));
 
-import { useChatStore } from '../chatStore';
+import { clearChatNavigate, setChatNavigate, useChatStore } from '../chatStore';
 import { streamAgentChat } from '../../api/agents';
 
 describe('positionMode state management', () => {
@@ -166,7 +167,6 @@ describe('sendMessage agent mode branching', () => {
       selectedJobPositionId: 'jp-1',
       running: false,
       runStartedAt: null,
-      controller: null,
       streamingContent: '',
       activeThinking: [],
       activeToolCalls: [],
@@ -174,7 +174,6 @@ describe('sendMessage agent mode branching', () => {
       activeRoutingSteps: [],
       activeDocumentProgress: null,
       completionData: null,
-      interruptPending: false,
       pendingRouteMatch: null,
       evaluations: {},
       expectedDuration: null,
@@ -222,7 +221,6 @@ describe('sendMessage agent mode branching', () => {
       selectedJobPositionId: 'jp-1',
       running: false,
       runStartedAt: null,
-      controller: null,
       streamingContent: '',
       activeThinking: [],
       activeToolCalls: [],
@@ -230,7 +228,6 @@ describe('sendMessage agent mode branching', () => {
       activeRoutingSteps: [],
       activeDocumentProgress: null,
       completionData: null,
-      interruptPending: false,
       pendingRouteMatch: null,
       evaluations: {},
       expectedDuration: null,
@@ -278,7 +275,6 @@ describe('sendMessage free_planning mode', () => {
       selectedJobPositionId: 'jp-1',
       running: false,
       runStartedAt: null,
-      controller: null,
       streamingContent: '',
       activeThinking: [],
       activeToolCalls: [],
@@ -286,7 +282,6 @@ describe('sendMessage free_planning mode', () => {
       activeRoutingSteps: [],
       activeDocumentProgress: null,
       completionData: null,
-      interruptPending: false,
       pendingRouteMatch: null,
       evaluations: {},
       expectedDuration: null,
@@ -307,5 +302,31 @@ describe('sendMessage free_planning mode', () => {
       .flatMap((c) => c.messages)
       .filter((m) => m.content === 'Please select a workflow first.');
     expect(msgs).toHaveLength(0);
+  });
+
+  it('makes the plan of its own conversation, whichever is on the screen, and opens it only from there', async () => {
+    const navigate = vi.fn();
+    setChatNavigate(navigate);
+    const conversation = (id: string) => ({ id, title: 'Chat', mode: 'manual' as const, messages: [], createdAt: 'x' });
+    const select = (id: string) => useChatStore.setState({
+      activeConversationId: id, positionMode: 'free_planning', selectedJobPositionId: 'jp-1', runningConversationIds: new Set(),
+    });
+    useChatStore.setState({ conversations: [conversation('c1'), conversation('c2')] });
+    mockPlans.conversationId = 'plan-of-another';
+
+    select('c1');
+    await useChatStore.getState().sendMessage('Plan it');
+    expect(mockPlans.clear).toHaveBeenCalledTimes(1);
+    expect(navigate).toHaveBeenCalledWith('/deep-agent/deep-conv-1');
+
+    await useChatStore.getState().sendMessage('And this');
+    expect(mockPlans.clear).toHaveBeenCalledTimes(1);
+    expect(mockPlans.loadConversation).toHaveBeenCalledWith('deep-conv-1');
+
+    navigate.mockClear();
+    mockDeepAgentSendMessage.mockImplementationOnce(async () => { select('c2'); return 'deep-conv-1'; });
+    await useChatStore.getState().sendMessage('Once more');
+    expect(navigate).not.toHaveBeenCalled();
+    clearChatNavigate();
   });
 });

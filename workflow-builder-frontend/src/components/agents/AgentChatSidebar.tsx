@@ -1,7 +1,10 @@
 import { useEffect, useState, useCallback } from 'react';
-import { MessageSquare, Plus, Trash2, Loader2 } from 'lucide-react';
+import { Plus, Loader2 } from 'lucide-react';
 import { listChatThreads, deleteChatThread } from '../../api/agents';
+import { useUIStore } from '../../stores/uiStore';
 import type { AgentThreadSummary } from '../../types/agent';
+import ConversationRow from './ConversationRow';
+import ListFailed from './ListFailed';
 
 interface AgentChatSidebarProps {
   agentId: string;
@@ -20,13 +23,16 @@ export default function AgentChatSidebar({
 }: AgentChatSidebarProps) {
   const [threads, setThreads] = useState<AgentThreadSummary[]>([]);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const addToast = useUIStore((s) => s.addToast);
 
   const load = useCallback(async () => {
+    setFailed(false);
     try {
       const result = await listChatThreads(agentId);
       setThreads(result);
     } catch {
-      /* best effort */
+      setFailed(true);
     } finally {
       setLoading(false);
     }
@@ -36,16 +42,15 @@ export default function AgentChatSidebar({
     load();
   }, [load, refreshKey]);
 
-  const handleDelete = async (threadId: string, e: React.MouseEvent) => {
-    e.stopPropagation();
+  const handleDelete = async (threadId: string) => {
     try {
       await deleteChatThread(agentId, threadId);
       setThreads((prev) => prev.filter((t) => t.thread_id !== threadId));
       if (activeThreadId === threadId) {
         onNewChat();
       }
-    } catch {
-      /* best effort */
+    } catch (err) {
+      addToast((err as Error).message, 'error');
     }
   };
 
@@ -69,28 +74,16 @@ export default function AgentChatSidebar({
           </div>
         )}
         {threads.map((t) => (
-          <div
+          <ConversationRow
             key={t.thread_id}
-            onClick={() => onSelect(t.thread_id)}
-            className={`group flex items-center gap-2 px-3 py-2.5 mx-2 rounded-md cursor-pointer
-              transition-colors text-sm
-              ${t.thread_id === activeThreadId
-                ? 'bg-spotify-gray text-spotify-white'
-                : 'text-spotify-silver hover:text-spotify-white hover:bg-spotify-gray/50'
-              }`}
-          >
-            <MessageSquare size={14} className="shrink-0" />
-            <span className="flex-1 truncate">{t.last_message}</span>
-            <button
-              onClick={(e) => handleDelete(t.thread_id, e)}
-              className="opacity-0 group-hover:opacity-100 text-spotify-lightgray
-                hover:text-spotify-red transition-opacity"
-            >
-              <Trash2 size={12} />
-            </button>
-          </div>
+            title={t.last_message}
+            active={t.thread_id === activeThreadId}
+            onSelect={() => onSelect(t.thread_id)}
+            onDelete={() => handleDelete(t.thread_id)}
+          />
         ))}
-        {!loading && threads.length === 0 && (
+        {failed && <ListFailed what="threads" onRetry={() => { setLoading(true); void load(); }} />}
+        {!loading && !failed && threads.length === 0 && (
           <p className="px-3 py-4 text-xs text-spotify-lightgray text-center">
             No threads yet
           </p>

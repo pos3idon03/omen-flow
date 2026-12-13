@@ -1,5 +1,7 @@
-import { Clock, CheckCircle, XCircle, Inbox, Eye, Bot, Wrench } from 'lucide-react';
+import { Ban, Clock, CheckCircle, XCircle, Inbox, Eye, Bot, Wrench } from 'lucide-react';
 import type { Approval } from '../../types/approval';
+import { isToolFailure } from '../../utils/actionReview';
+import { closedReason } from '../../utils/closedQuestion';
 
 const statusConfig = {
   pending: {
@@ -20,7 +22,16 @@ const statusConfig = {
     badgeClass: 'bg-spotify-red/20 text-spotify-red',
     borderClass: 'border-l-spotify-red',
   },
+  superseded: {
+    icon: Ban,
+    badge: 'Closed',
+    badgeClass: 'bg-spotify-gray text-spotify-silver',
+    borderClass: 'border-l-spotify-line',
+  },
 } as const;
+
+/** Advice about a failing tool approves and rejects nothing. */
+const ANSWERED = { badge: 'Answered', badgeClass: 'bg-spotify-gray text-spotify-silver' };
 
 interface ApprovalCardProps {
   approval: Approval;
@@ -31,13 +42,16 @@ interface ApprovalCardProps {
 }
 
 export default function ApprovalCard({ approval, compact = false, showActions = false, onOpen, onView }: ApprovalCardProps) {
-  const config = statusConfig[approval.status] ?? statusConfig.pending;
-  const Icon = config.icon;
   const meta = approval.metadata;
+  const isAdvice = isToolFailure(meta ?? null);
+  const answered = approval.status === 'approved' || approval.status === 'rejected';
+  const config = { ...statusConfig[approval.status], ...(isAdvice && answered ? ANSWERED : {}) };
+  const Icon = config.icon;
+  const isAgent = meta?.target_type === 'agent';
 
-  const agentName = meta?.agent_name || approval.node_name || 'Agent';
-  const actionLabel = meta?.tool_display_name || null;
-  const actionType = meta?.action_type || null;
+  const agentName = (isAgent ? approval.workflow_name : meta?.agent_name || approval.node_name) || 'Agent';
+  const tool = meta?.tool_display_name || meta?.tool_name;
+  const actionLabel = isAdvice && tool ? `${tool} keeps failing` : tool;
 
   const date = approval.created_at
     ? new Date(approval.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
@@ -85,7 +99,7 @@ export default function ApprovalCard({ approval, compact = false, showActions = 
 
           {/* Footer: workflow name + date + triggered by */}
           <div className="flex items-center gap-3 text-[11px] text-spotify-lightgray">
-            <span className="break-words">{approval.workflow_name}</span>
+            {!isAgent && <span className="break-words">{approval.workflow_name}</span>}
             {date && (
               <span className="flex items-center gap-1 shrink-0">
                 <Clock size={10} />
@@ -97,6 +111,9 @@ export default function ApprovalCard({ approval, compact = false, showActions = 
             <p className="mt-1 text-[11px] text-spotify-lightgray break-words">
               Triggered by: {requestedByName}
             </p>
+          )}
+          {approval.status === 'superseded' && (
+            <p className="mt-1 text-xs text-spotify-silver break-words">{closedReason(approval)}</p>
           )}
 
           {/* Action buttons */}

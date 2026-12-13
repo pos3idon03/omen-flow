@@ -3,6 +3,7 @@ import Modal from '../shared/Modal';
 import Input from '../shared/Input';
 import Select from '../shared/Select';
 import Button from '../shared/Button';
+import SaveError from '../shared/SaveError';
 import type {
   CreateLLMVendorRequest,
   LLMVendorResponse,
@@ -13,6 +14,7 @@ interface LLMVendorModalProps {
   open: boolean;
   vendor: LLMVendorResponse | null;
   saving: boolean;
+  saveError: string;
   onClose: () => void;
   onSave: (request: CreateLLMVendorRequest) => Promise<void>;
 }
@@ -28,6 +30,7 @@ export default function LLMVendorModal({
   open,
   vendor,
   saving,
+  saveError,
   onClose,
   onSave,
 }: LLMVendorModalProps) {
@@ -61,7 +64,16 @@ export default function LLMVendorModal({
   };
 
   return (
-    <Modal open={open} onClose={onClose} title={vendor ? 'Edit LLM Vendor' : 'Create LLM Vendor'}>
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={vendor ? 'Edit LLM Vendor' : 'Create LLM Vendor'}
+      hasUnsavedInput={
+        form.vendor_name !== (vendor?.vendor_name ?? '') || form.model_name !== (vendor?.model_name ?? '')
+        || form.input_cost_per_million_tokens !== (vendor?.input_cost_per_million_tokens ?? 0)
+        || form.output_cost_per_million_tokens !== (vendor?.output_cost_per_million_tokens ?? 0)
+      }
+    >
       <div className="space-y-4">
         <Select
           label="Vendor"
@@ -103,6 +115,7 @@ export default function LLMVendorModal({
             }))}
           />
         </div>
+        <SaveError text={saveError} />
         <div className="flex justify-end gap-3 pt-2">
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
           <Button

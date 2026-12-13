@@ -28,7 +28,7 @@ describe('getNodeLabel', () => {
 describe('getToolLabel', () => {
   it('capitalizes tool names', () => {
     expect(getToolLabel('web_search')).toBe('Web Search');
-    expect(getToolLabel('gmail-send')).toBe('Gmail Send');
+    expect(getToolLabel('send-mail')).toBe('Send Mail');
   });
 });
 

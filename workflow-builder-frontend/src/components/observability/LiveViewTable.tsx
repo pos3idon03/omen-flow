@@ -6,6 +6,7 @@ interface Props {
   runs: LiveRunItem[];
   loading: boolean;
   stoppingIds?: Set<string>;
+  /** Without it the runs are only shown. */
   onForceStop?: (threadId: string) => void;
 }
 
@@ -111,7 +112,8 @@ export default function LiveViewTable({ runs, loading, stoppingIds, onForceStop 
                 <th className="py-2 px-4">Running For</th>
                 <th className="py-2 px-4">Current Step</th>
                 <th className="py-2 px-4">Status</th>
-                <th className="py-2 px-4">Actions</th>
+                {/* Stays in sight when the table scrolls sideways. */}
+                {onForceStop && <th className="sticky right-0 bg-spotify-darkgray py-2 px-4">Actions</th>}
               </tr>
             </thead>
             <tbody>
@@ -122,8 +124,8 @@ export default function LiveViewTable({ runs, loading, stoppingIds, onForceStop 
                     key={run.thread_id}
                     className="border-b border-spotify-gray/50 hover:bg-spotify-gray/30 transition-colors"
                   >
-                    <td className="py-3 px-4">
-                      <span className="text-spotify-white font-medium">
+                    <td className="py-3 px-4 max-w-[18rem]">
+                      <span className="text-spotify-white font-medium [overflow-wrap:anywhere]">
                         {run.workflow_name || 'Unknown workflow'}
                       </span>
                     </td>
@@ -138,24 +140,30 @@ export default function LiveViewTable({ runs, loading, stoppingIds, onForceStop 
                     </td>
                     <td className="py-3 px-4">
                       <StatusBadge status={run.status} />
+                      {run.reason === 'step_limit' && (
+                        <p className="mt-1 text-xs text-spotify-silver">Stopped at its step limit</p>
+                      )}
                     </td>
-                    <td className="py-3 px-4">
-                      <button
-                        onClick={() => onForceStop?.(run.thread_id)}
-                        disabled={isStopping}
-                        title="Force stop this workflow run"
-                        className="inline-flex items-center gap-1 text-xs font-medium px-2.5 py-1 rounded
-                          bg-spotify-red/15 text-spotify-red hover:bg-spotify-red/30
-                          disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-                      >
-                        {isStopping ? (
-                          <Loader2 className="animate-spin" size={12} />
-                        ) : (
-                          <Square size={12} />
-                        )}
-                        {isStopping ? 'Stopping…' : 'Stop'}
-                      </button>
-                    </td>
+                    {onForceStop && (
+                      <td className="sticky right-0 bg-spotify-darkgray py-3 px-4">
+                        <button
+                          onClick={() => onForceStop(run.thread_id)}
+                          disabled={isStopping}
+                          title="Force stop this workflow run"
+                          aria-label={`${isStopping ? 'Stopping' : 'Stop'} ${run.workflow_name || 'this run'}`}
+                          className="inline-flex items-center gap-1 text-xs font-medium px-2.5 py-1 rounded
+                            bg-spotify-red/15 text-spotify-red hover:bg-spotify-red/30
+                            disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                        >
+                          {isStopping ? (
+                            <Loader2 className="animate-spin" size={12} />
+                          ) : (
+                            <Square size={12} />
+                          )}
+                          {isStopping ? 'Stopping…' : 'Stop'}
+                        </button>
+                      </td>
+                    )}
                   </tr>
                 );
               })}

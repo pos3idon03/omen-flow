@@ -3,7 +3,7 @@ import { vi } from 'vitest';
 import ApprovalsPage from '../ApprovalsPage';
 
 vi.mock('../../api/approvals', () => ({
-  fetchApprovalsCategorised: vi.fn().mockResolvedValue({
+  listApprovals: vi.fn().mockResolvedValue({
     to_give: [],
     to_receive: [],
     done: [],

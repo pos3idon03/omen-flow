@@ -159,33 +159,14 @@ CREATE TABLE IF NOT EXISTS public.trigger_channels (
     is_active        BOOLEAN NOT NULL DEFAULT FALSE,
     event_key        TEXT,
     watch_resource   TEXT,
-    watch_expiration TIMESTAMPTZ,
     created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at       TIMESTAMPTZ
+    updated_at       TIMESTAMPTZ,
+    user_id          UUID REFERENCES auth.users(id)  -- owner of a personal bot; NULL = shared
 );
 
 CREATE INDEX IF NOT EXISTS idx_trigger_channels_type      ON public.trigger_channels(channel_type);
 CREATE INDEX IF NOT EXISTS idx_trigger_channels_event_key ON public.trigger_channels(channel_type, event_key);
 CREATE INDEX IF NOT EXISTS idx_trigger_channels_active    ON public.trigger_channels(is_active) WHERE is_active = TRUE;
-
--- 3b. triggers
-CREATE TABLE IF NOT EXISTS public.triggers (
-    id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    workflow_id      UUID NOT NULL REFERENCES public.workflows(id) ON DELETE CASCADE,
-    trigger_node_id  UUID NOT NULL REFERENCES public.nodes(id) ON DELETE CASCADE,
-    trigger_service  TEXT NOT NULL,
-    tool_id          UUID REFERENCES public.tools(id),
-    event_key        TEXT,
-    watch_resource   TEXT,
-    watch_expiration TIMESTAMPTZ,
-    is_active        BOOLEAN DEFAULT FALSE,
-    config           JSONB DEFAULT '{}',
-    created_at       TIMESTAMPTZ DEFAULT now()
-);
-
-CREATE INDEX IF NOT EXISTS idx_triggers_workflow  ON public.triggers(workflow_id);
-CREATE INDEX IF NOT EXISTS idx_triggers_event_key ON public.triggers(trigger_service, event_key);
-CREATE INDEX IF NOT EXISTS idx_triggers_active    ON public.triggers(is_active) WHERE is_active = TRUE;
 
 -- 3c. routing_logs
 CREATE TABLE IF NOT EXISTS public.routing_logs (
@@ -481,6 +462,12 @@ CREATE INDEX IF NOT EXISTS idx_approvals_status       ON public.approvals(status
 CREATE INDEX IF NOT EXISTS idx_approvals_role         ON public.approvals(operational_role_id);
 CREATE INDEX IF NOT EXISTS idx_approvals_requested_by ON public.approvals(requested_by);
 CREATE INDEX IF NOT EXISTS idx_approvals_created      ON public.approvals(created_at DESC);
+-- Which search each of these serves: migrations/081_approval_indexes.sql
+CREATE INDEX IF NOT EXISTS idx_approvals_thread       ON public.approvals(thread_id);
+CREATE INDEX IF NOT EXISTS idx_approvals_plan_run     ON public.approvals((metadata->>'plan_run_id')) WHERE metadata->>'plan_run_id' IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_approvals_resolved     ON public.approvals(resolved_at);
+CREATE INDEX IF NOT EXISTS idx_approvals_not_resumed  ON public.approvals(resolved_at)
+    WHERE status IN ('approved', 'rejected') AND metadata->>'resume_started_at' IS NULL AND metadata->>'resume_given_up_at' IS NULL;
 
 -- ============================================================
 -- 11. Logger activity
@@ -614,6 +601,20 @@ CREATE INDEX IF NOT EXISTS idx_pending_route_selections_active
     ON public.pending_route_selections (channel_id, sender_key)
     WHERE resolved = false;
 
+-- Run origins: which channel/sender started a thread
+CREATE TABLE IF NOT EXISTS public.run_origins (
+    thread_id     text PRIMARY KEY,
+    workflow_id   uuid NOT NULL REFERENCES public.workflows(id) ON DELETE CASCADE,
+    channel_id    uuid NOT NULL REFERENCES public.trigger_channels(id) ON DELETE CASCADE,
+    channel_type  text NOT NULL,
+    sender_key    text NOT NULL,
+    event_payload jsonb NOT NULL DEFAULT '{}',
+    created_at    timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_run_origins_workflow ON public.run_origins(workflow_id);
+CREATE INDEX IF NOT EXISTS idx_run_origins_channel  ON public.run_origins(channel_id);
+
 -- ============================================================
 -- 16. Evaluations
 -- ============================================================
@@ -673,36 +674,6 @@ CREATE TABLE IF NOT EXISTS public.workflow_accuracy_runs (
 );
 
 CREATE INDEX IF NOT EXISTS idx_accuracy_runs_workflow ON public.workflow_accuracy_runs(workflow_id);
-
--- ============================================================
--- 18. User OAuth / Nango
--- ============================================================
-
-CREATE TABLE IF NOT EXISTS public.user_oauth_tokens (
-    id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id     uuid NOT NULL,
-    source_tool text NOT NULL,
-    token_data  text NOT NULL,
-    created_at  timestamptz NOT NULL DEFAULT now(),
-    updated_at  timestamptz DEFAULT now(),
-    UNIQUE(user_id, source_tool)
-);
-
-CREATE INDEX IF NOT EXISTS idx_user_oauth_user_id ON public.user_oauth_tokens(user_id);
-
-CREATE TABLE IF NOT EXISTS public.user_nango_connections (
-    id                  uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id             uuid NOT NULL,
-    source_tool         text NOT NULL,
-    integration_id      text NOT NULL,
-    provider_config_key text NOT NULL,
-    connection_id       text NOT NULL,
-    created_at          timestamptz NOT NULL DEFAULT now(),
-    updated_at          timestamptz DEFAULT now(),
-    UNIQUE(user_id, source_tool)
-);
-
-CREATE INDEX IF NOT EXISTS idx_user_nango_conn_user_id ON public.user_nango_connections(user_id);
 
 -- ============================================================
 -- 19. Job positions
@@ -824,7 +795,6 @@ GRANT ALL ON TABLE public.prompts                TO anon, authenticated, service
 GRANT ALL ON TABLE public.chat_conversations     TO anon, authenticated, service_role;
 GRANT ALL ON TABLE public.chat_messages          TO anon, authenticated, service_role;
 GRANT ALL ON TABLE public.trigger_channels       TO anon, authenticated, service_role;
-GRANT ALL ON TABLE public.triggers               TO anon, authenticated, service_role;
 GRANT ALL ON TABLE public.routing_logs           TO anon, authenticated, service_role;
 GRANT ALL ON TABLE public.rag_stores             TO anon, authenticated, service_role;
 GRANT ALL ON TABLE public.rag_documents          TO anon, authenticated, service_role;
@@ -842,11 +812,10 @@ GRANT ALL ON TABLE public.llm_vendors            TO anon, authenticated, service
 GRANT ALL ON TABLE public.document_templates     TO anon, authenticated, service_role;
 GRANT ALL ON TABLE public.pending_interrupts     TO anon, authenticated, service_role;
 GRANT ALL ON TABLE public.pending_route_selections TO anon, authenticated, service_role;
+GRANT ALL ON TABLE public.run_origins            TO anon, authenticated, service_role;
 GRANT ALL ON TABLE public.evaluations            TO anon, authenticated, service_role;
 GRANT ALL ON TABLE public.workflow_golden_scenarios TO anon, authenticated, service_role;
 GRANT ALL ON TABLE public.workflow_accuracy_runs TO anon, authenticated, service_role;
-GRANT ALL ON TABLE public.user_oauth_tokens      TO anon, authenticated, service_role;
-GRANT ALL ON TABLE public.user_nango_connections TO anon, authenticated, service_role;
 GRANT ALL ON TABLE public.job_positions          TO anon, authenticated, service_role;
 GRANT ALL ON TABLE public.job_position_workflows TO anon, authenticated, service_role;
 GRANT ALL ON TABLE public.job_position_agents    TO anon, authenticated, service_role;
@@ -873,7 +842,6 @@ ALTER TABLE public.prompts                  ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.chat_conversations       ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.chat_messages            ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.trigger_channels         ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.triggers                 ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.routing_logs             ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.rag_stores               ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.rag_documents            ENABLE ROW LEVEL SECURITY;
@@ -894,11 +862,10 @@ ALTER TABLE public.llm_vendors              ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.document_templates       ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.pending_interrupts       ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.pending_route_selections ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.run_origins              ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.evaluations              ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.workflow_golden_scenarios ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.workflow_accuracy_runs   ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.user_oauth_tokens        ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.user_nango_connections   ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.job_positions            ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.job_position_workflows   ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.job_position_agents      ENABLE ROW LEVEL SECURITY;
@@ -929,7 +896,7 @@ DECLARE
     tables TEXT[] := ARRAY[
         'workflows', 'departments', 'nodes', 'edges', 'llm_configs', 'tools', 'prompts',
         'chat_conversations', 'chat_messages',
-        'trigger_channels', 'triggers', 'routing_logs',
+        'trigger_channels', 'routing_logs',
         'rag_stores', 'rag_documents', 'rag_embeddings',
         'rag_ground_truth_questions', 'rag_evaluation_results',
         'workflow_schedules', 'system_settings',
@@ -937,9 +904,8 @@ DECLARE
         'agent_planner_conversations', 'agent_planner_messages',
         'operational_roles', 'operational_role_members', 'approvals',
         'logger_activity', 'llm_vendors', 'document_templates',
-        'pending_interrupts', 'pending_route_selections',
+        'pending_interrupts', 'pending_route_selections', 'run_origins',
         'evaluations', 'workflow_golden_scenarios', 'workflow_accuracy_runs',
-        'user_oauth_tokens', 'user_nango_connections',
         'job_positions', 'workflow_memories'
     ];
 BEGIN

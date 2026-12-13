@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useCanBuild } from '../hooks/useRole';
 import { useLLMStore } from '../stores/llmStore';
 import { useLLMVendorsStore } from '../stores/llmVendorsStore';
 import { useUIStore } from '../stores/uiStore';
@@ -20,8 +21,11 @@ import {
   type LLMConfigResponse,
 } from '../types/llm';
 import type { LLMVendorResponse } from '../types/llmVendors';
+import { isLost, LOST_REQUEST } from '../utils/failedRequest';
+import { keyFits, keyOptions } from '../utils/savedKey';
 
 export default function LLMConfigsPage() {
+  const canBuild = useCanBuild();
   const configs = useLLMStore((s) => s.configs);
   const loading = useLLMStore((s) => s.loading);
   const fetchConfigs = useLLMStore((s) => s.fetchConfigs);
@@ -69,12 +73,27 @@ export default function LLMConfigsPage() {
   const [baseUrl, setBaseUrl] = useState('');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
-  const [copyFromConfigId, setCopyFromConfigId] = useState('');
+  const [chosenSourceId, setChosenSourceId] = useState('');
+  const [removeKey, setRemoveKey] = useState(false);
+  const [saveError, setSaveError] = useState('');
+
+  const keySources = keyOptions(configs.filter((c) => c.id !== editingConfig?.id), vendorName, baseUrl);
+  // A source that was chosen for another vendor or address does not count any more.
+  const copyFromConfigId = keySources.some((s) => s.value === chosenSourceId) ? chosenSourceId : '';
+  const hasSavedKey = !!editingConfig?.has_api_key;
+  const needsKey = hasSavedKey && !keyFits(editingConfig, vendorName, baseUrl)
+    && !copyFromConfigId && !removeKey && !apiKey.trim();
 
   useEffect(() => {
     fetchConfigs();
     fetchVendors();
   }, [fetchConfigs, fetchVendors]);
+
+  const resetKeyChoice = () => {
+    setChosenSourceId('');
+    setRemoveKey(false);
+    setSaveError('');
+  };
 
   const openCreate = () => {
     setEditingConfig(null);
@@ -87,7 +106,7 @@ export default function LLMConfigsPage() {
     setApiKey('');
     setBaseUrl('');
     setNotes('');
-    setCopyFromConfigId('');
+    resetKeyChoice();
     setModalOpen(true);
   };
 
@@ -102,16 +121,18 @@ export default function LLMConfigsPage() {
     setApiKey('');
     setBaseUrl(c.base_url || '');
     setNotes(c.notes || '');
-    setCopyFromConfigId('');
+    resetKeyChoice();
     setModalOpen(true);
   };
 
   const handleSave = async () => {
     setSaving(true);
+    setSaveError('');
     try {
+      // Without a word about the key, the server keeps the saved one. An empty one removes it.
       const credentialPayload = copyFromConfigId
         ? { copy_credentials_from_config_id: copyFromConfigId }
-        : { api_key: apiKey || null };
+        : removeKey ? { api_key: '' } : apiKey.trim() ? { api_key: apiKey.trim() } : {};
 
       if (editingConfig) {
         await updateConfig(editingConfig.id, {
@@ -138,7 +159,7 @@ export default function LLMConfigsPage() {
       }
       setModalOpen(false);
     } catch (err) {
-      addToast((err as Error).message, 'error');
+      setSaveError(isLost(err) ? LOST_REQUEST : (err as Error).message);
     } finally {
       setSaving(false);
     }
@@ -217,7 +238,7 @@ export default function LLMConfigsPage() {
   return (
     <>
       <TopBar title="LLM Configurations">
-        <Button onClick={openCreate}><Plus size={16} /> New Config</Button>
+        {canBuild && <Button onClick={openCreate}><Plus size={16} /> New Config</Button>}
       </TopBar>
 
       <div className="flex-1 overflow-y-auto p-6">
@@ -244,7 +265,7 @@ export default function LLMConfigsPage() {
                 <th className="py-3 px-4">API Key</th>
                 <th className="py-3 px-4">Base URL</th>
                 <th className="py-3 px-4">Notes</th>
-                <th className="py-3 px-4">Actions</th>
+                {canBuild && <th className="py-3 px-4">Actions</th>}
               </tr>
             </thead>
             <tbody>
@@ -278,32 +299,35 @@ export default function LLMConfigsPage() {
                   <td className="py-3 px-4 text-spotify-silver text-xs truncate max-w-[220px]" title={c.notes || ''}>
                     {c.notes?.trim() ? c.notes : '—'}
                   </td>
-                  <td className="py-3 px-4">
-                    <div className="flex gap-2">
-                      <Button size="sm" variant="ghost" onClick={() => openEdit(c)}>
-                        <Edit2 size={12} />
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => handleTest(c.id)}
-                        disabled={testing === c.id}
-                      >
-                        {testing === c.id ? <Loader2 size={12} className="animate-spin" /> : <Zap size={12} />}
-                        Test
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => setConfirmDeleteConfig(c)}
-                        disabled={deletingId === c.id}
-                      >
-                        {deletingId === c.id
-                          ? <Loader2 size={12} className="animate-spin" />
-                          : <Trash2 size={12} className="text-red-400" />}
-                      </Button>
-                    </div>
-                  </td>
+                  {canBuild && (
+                    <td className="py-3 px-4">
+                      <div className="flex gap-2">
+                        <Button size="sm" variant="ghost" aria-label={`Edit ${c.vendor_name} / ${c.name}`} onClick={() => openEdit(c)}>
+                          <Edit2 size={12} />
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => handleTest(c.id)}
+                          disabled={testing === c.id}
+                        >
+                          {testing === c.id ? <Loader2 size={12} className="animate-spin" /> : <Zap size={12} />}
+                          Test
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-label={`Delete ${c.vendor_name} / ${c.name}`}
+                          onClick={() => setConfirmDeleteConfig(c)}
+                          disabled={deletingId === c.id}
+                        >
+                          {deletingId === c.id
+                            ? <Loader2 size={12} className="animate-spin" />
+                            : <Trash2 size={12} className="text-red-400" />}
+                        </Button>
+                      </div>
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
@@ -313,12 +337,20 @@ export default function LLMConfigsPage() {
         {!loading && configs.length === 0 && (
           <div className="flex flex-col items-center justify-center h-64">
             <p className="text-spotify-silver mb-4">No LLM configurations yet.</p>
-            <Button onClick={openCreate}><Plus size={16} /> Create Config</Button>
+            {canBuild && <Button onClick={openCreate}><Plus size={16} /> Create Config</Button>}
           </div>
         )}
       </div>
 
-      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title={editingConfig ? 'Edit LLM Config' : 'Create LLM Config'}>
+      <Modal
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        title={editingConfig ? 'Edit LLM Config' : 'Create LLM Config'}
+        hasUnsavedInput={
+          !!apiKey || modelName !== (editingConfig?.name ?? '') || baseUrl !== (editingConfig?.base_url ?? '')
+          || notes !== (editingConfig?.notes ?? '')
+        }
+      >
         <div className="space-y-4">
           {!hasVendorCatalog && (
             <div className="rounded-lg border border-spotify-gray bg-spotify-gray/30 p-4">
@@ -372,39 +404,67 @@ export default function LLMConfigsPage() {
             <Input label="Max Tokens" type="number" value={maxTokens} onChange={(e) => setMaxTokens(Number(e.target.value))} />
             <Input label="Temperature" type="number" step="0.1" min="0" max="2" value={temperature} onChange={(e) => setTemperature(Number(e.target.value))} />
           </div>
-          {vendorName.toLowerCase() === 'ollama' && (
+          {(vendorName.toLowerCase() === 'ollama' || baseUrl || editingConfig?.base_url) && (
             <Input label="Base URL" placeholder="http://ollama:11434" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} />
           )}
-          {configs.filter((c) => c.has_api_key).length > 0 && (
+          {keySources.length > 0 && (
             <Select
               label="Copy credentials from existing config"
               value={copyFromConfigId}
               onChange={(e) => {
-                setCopyFromConfigId(e.target.value);
-                if (e.target.value) setApiKey('');
+                setChosenSourceId(e.target.value);
+                if (e.target.value) {
+                  setApiKey('');
+                  setRemoveKey(false);
+                }
               }}
-              options={[
-                { value: '', label: '-- Enter manually --' },
-                ...configs
-                  .filter((c) => c.has_api_key)
-                  .map((c) => ({
-                    value: c.id,
-                    label: `${c.vendor_name} / ${c.name}${c.notes ? ` — ${c.notes.slice(0, 40)}` : ''}`,
-                  })),
-              ]}
+              options={[{ value: '', label: '-- Enter manually --' }, ...keySources]}
             />
           )}
-          <Input
-            label="API Key (optional)"
-            type="password"
-            placeholder={copyFromConfigId ? 'Using credentials from selected config' : 'Leave empty to use default'}
-            value={apiKey}
-            onChange={(e) => setApiKey(e.target.value)}
-            disabled={!!copyFromConfigId}
-          />
+          <div className="space-y-2">
+            <Input
+              id="llm-api-key"
+              label={needsKey ? 'API Key' : 'API Key (optional)'}
+              type="password"
+              autoComplete="off"
+              placeholder={
+                copyFromConfigId ? 'Using credentials from selected config'
+                  : needsKey ? 'Enter the API key again'
+                    : hasSavedKey ? 'Leave empty to keep the saved key' : 'Leave empty to use default'
+              }
+              value={apiKey}
+              onChange={(e) => setApiKey(e.target.value)}
+              disabled={!!copyFromConfigId || removeKey}
+              aria-describedby="llm-key-reason llm-save-error"
+            />
+            {needsKey && (
+              <p id="llm-key-reason" className="text-sm text-spotify-silver break-words">
+                The saved key belongs to {editingConfig.vendor_name}
+                {editingConfig.base_url ? ` at ${editingConfig.base_url}` : ''}, so it is not sent to another vendor or
+                address. Enter the key for the new one, or remove the saved key.
+              </p>
+            )}
+            {hasSavedKey && !copyFromConfigId && (
+              <label className="flex items-center gap-2 text-sm text-spotify-silver cursor-pointer">
+                <input
+                  type="checkbox"
+                  className="accent-spotify-green"
+                  checked={removeKey}
+                  onChange={(e) => {
+                    setRemoveKey(e.target.checked);
+                    if (e.target.checked) setApiKey('');
+                  }}
+                />
+                Remove the saved key
+              </label>
+            )}
+            {saveError && (
+              <p id="llm-save-error" role="alert" className="text-sm text-spotify-red break-words">{saveError}</p>
+            )}
+          </div>
           <div className="flex justify-end gap-3 pt-2">
             <Button variant="secondary" onClick={() => setModalOpen(false)}>Cancel</Button>
-            <Button onClick={handleSave} disabled={!vendorName || !modelName || !hasVendorCatalog || saving}>
+            <Button onClick={handleSave} disabled={!vendorName || !modelName || !hasVendorCatalog || saving || needsKey}>
               {saving ? 'Saving...' : editingConfig ? 'Update' : 'Create'}
             </Button>
           </div>

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, within } from '@testing-library/react';
 import EvaluationDetailModal from '../components/observability/EvaluationDetailModal';
 import type { TraceEvaluationSummary } from '../types/observability';
 
@@ -24,8 +24,8 @@ describe('EvaluationDetailModal', () => {
       />,
     );
 
-    expect(screen.getByText('85%')).toBeInTheDocument();
-    expect(screen.getByText('Overall Score')).toBeInTheDocument();
+    const overall = screen.getByText('Overall Score').parentElement!;
+    expect(within(overall).getByText('85%')).toBeInTheDocument();
   });
 
   it('renders all dimension scores and explanations', () => {

@@ -22,6 +22,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
+from app.features.workflow.agent_text import FAILED, note
 from app.graph.nodes.agent_node.tool_recovery_middleware import ToolRecoveryMiddleware
 from app.utils.image_upload import extract_and_upload_images
 from app.utils.llm_compat.shared import extract_last_ai_text
@@ -92,7 +93,6 @@ async def run_plan_execute(
     node_name: str,
     max_plan_steps: int = DEFAULT_MAX_PLAN_STEPS,
     guard_configs: dict[str, dict[str, Any]] | None = None,
-    approved_tools: set[str] | None = None,
     execute_tool_calls_fn: Any = None,
     normalize_content_fn: Any = None,
     has_tool_calls_fn: Any = None,
@@ -107,7 +107,6 @@ async def run_plan_execute(
     build the final state update dict.
     """
     guard_configs = guard_configs or {}
-    approved_tools = approved_tools or set()
 
     plan_messages, plan_steps = await _generate_plan(
         messages=messages,
@@ -133,8 +132,8 @@ async def run_plan_execute(
 
     for idx, step in enumerate(plan_steps, 1):
         logger.info(
-            "Agent '%s': executing plan step %d/%d: %s",
-            node_name, idx, len(plan_steps), step,
+            "Agent '%s': executing plan step %d/%d",
+            node_name, idx, len(plan_steps),
         )
 
         step_msgs, step_status, step_guard = await _execute_step(
@@ -147,7 +146,6 @@ async def run_plan_execute(
             tool_map=tool_map,
             node_name=node_name,
             guard_configs=guard_configs,
-            approved_tools=approved_tools,
             execute_tool_calls_fn=execute_tool_calls_fn,
             normalize_content_fn=normalize_content_fn,
             has_tool_calls_fn=has_tool_calls_fn,
@@ -196,7 +194,7 @@ async def run_plan_execute(
             break
 
     if pending_guard:
-        status = f"guard_pending:{pending_guard[0].get('tool_name', 'unknown')}"
+        status = "guard_pending"
     elif failed_count and not succeeded_count:
         status = f"failure:all {failed_count} steps failed"
     elif failed_count:
@@ -244,14 +242,12 @@ async def _generate_plan(
             f"  {i}. {s}" for i, s in enumerate(steps, 1)
         )
         logger.info("Agent generated plan with %d steps", len(steps))
-        new_messages.append(AIMessage(content=plan_text))
+        new_messages.append(note(plan_text))
         return new_messages, steps
 
     except Exception as e:
-        logger.error("Planning phase failed: %s", e, exc_info=True)
-        new_messages.append(
-            AIMessage(content=f"Planning failed: {str(e)[:200]}")
-        )
+        logger.error("Planning phase failed: %s", type(e).__name__)
+        new_messages.append(AIMessage(content=FAILED))
         return new_messages, []
 
 
@@ -266,7 +262,6 @@ async def _execute_step(
     tool_map: dict[str, Any],
     node_name: str,
     guard_configs: dict[str, dict[str, Any]],
-    approved_tools: set[str],
     execute_tool_calls_fn: Any,
     normalize_content_fn: Any,
     has_tool_calls_fn: Any,
@@ -379,14 +374,13 @@ async def _execute_step(
             tool_results = await execute_tool_calls_fn(
                 response.tool_calls, tool_map, node_name,
                 guard_configs=guard_configs,
-                approved_tools=approved_tools,
             )
 
             recovery_action = await recovery.process_tool_results(tool_results)
             new_messages.extend(tool_results)
 
             if recovery_action.type == "escalate":
-                pending_guard = [recovery_action.escalation_data]
+                pending_guard = [{"ask": recovery_action.escalation_data}]
                 new_messages.extend(recovery_action.extra_messages)
                 status = f"tool_failure_escalation:{recovery_action.failed_tool}"
                 return new_messages, status, pending_guard
@@ -410,7 +404,7 @@ async def _execute_step(
                     "Agent '%s' step %d LLM follow-up failed (%d/%d): %s",
                     node_name, step_index,
                     consecutive_llm_failures, _MAX_CONSECUTIVE_LLM_FAILURES,
-                    llm_exc,
+                    type(llm_exc).__name__,
                 )
                 if consecutive_llm_failures >= _MAX_CONSECUTIVE_LLM_FAILURES:
                     raise
@@ -428,23 +422,14 @@ async def _execute_step(
 
     except Exception as e:
         if GuardApprovalRequired and isinstance(e, GuardApprovalRequired):
-            pending_guard = [e.guard_data]
-            blocked_tool = e.guard_data.get("tool_name", "unknown")
-            response = AIMessage(
-                content=f"Action '{blocked_tool}' requires human approval. Waiting for approval.",
-            )
-            new_messages.append(response)
-            return new_messages, f"guard_pending:{blocked_tool}", pending_guard
+            new_messages.extend(e.results)
+            return new_messages, f"guard_pending:{e.tool_name}", e.waiting
 
         logger.error(
-            "Agent '%s' step %d failed: %s", node_name, step_index, e,
-            exc_info=True,
+            "Agent '%s' step %d failed: %s", node_name, step_index, type(e).__name__,
         )
-        reason = str(e)[:200]
-        new_messages.append(
-            AIMessage(content=f"Step {step_index} failed: {reason}")
-        )
-        return new_messages, f"failure:{reason}", []
+        new_messages.append(AIMessage(content=FAILED))
+        return new_messages, f"failure:{type(e).__name__}", []
 
     return new_messages, status, []
 
@@ -479,10 +464,7 @@ async def _synthesize(
         response = await llm.ainvoke(synth_context)
         return [synthesis_instruction, response]
     except Exception as e:
-        logger.error("Synthesis phase failed: %s", e, exc_info=True)
-        return [
-            synthesis_instruction,
-            AIMessage(content=f"Synthesis failed: {str(e)[:200]}"),
-        ]
+        logger.error("Synthesis phase failed: %s", type(e).__name__)
+        return [synthesis_instruction, AIMessage(content=FAILED)]
 
 

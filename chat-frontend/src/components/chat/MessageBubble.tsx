@@ -24,14 +24,14 @@ export default function MessageBubble({ message }: MessageBubbleProps) {
       ? 'bg-amber-500'
       : isSystem
         ? 'bg-spotify-yellow'
-        : 'bg-spotify-gray border border-spotify-lightgray';
+        : 'bg-spotify-gray border border-spotify-line';
 
   const bubbleBg = isUser
     ? 'bg-spotify-green text-white rounded-br-md'
     : isInterrupt
       ? 'bg-amber-50 border border-amber-300 text-amber-900 rounded-bl-md'
       : isSystem
-        ? 'bg-spotify-yellow/10 border border-spotify-yellow/30 text-spotify-yellow rounded-bl-md'
+        ? 'bg-spotify-yellow/10 border border-spotify-yellow/30 text-spotify-white rounded-bl-md'
         : 'bg-spotify-darkgray text-spotify-white border border-spotify-gray rounded-bl-md';
 
   return (
@@ -50,7 +50,7 @@ export default function MessageBubble({ message }: MessageBubbleProps) {
         )}
       </div>
 
-      <div className={`max-w-[70%] rounded-2xl px-4 py-3 ${bubbleBg}`}>
+      <div className={`min-w-0 max-w-[85%] md:max-w-[70%] rounded-2xl px-4 py-3 ${bubbleBg}`}>
         {message.attachments && message.attachments.length > 0 && (
           <MessageAttachments attachments={message.attachments} />
         )}
@@ -62,7 +62,7 @@ export default function MessageBubble({ message }: MessageBubbleProps) {
         )}
 
         {useMarkdown ? (
-          <MarkdownContent text={message.content} />
+          <MarkdownContent text={message.content} untrusted={isInterrupt} />
         ) : isUser && !message.content.trim() ? null : (
           <p className="text-sm whitespace-pre-wrap break-words">{message.content}</p>
         )}
@@ -72,8 +72,12 @@ export default function MessageBubble({ message }: MessageBubbleProps) {
             <p className="mb-1 text-[10px] font-medium uppercase tracking-wider text-amber-700/60">
               Content for review
             </p>
-            <MarkdownContent text={message.interruptContent} className="text-spotify-white" />
+            <MarkdownContent untrusted text={message.interruptContent} className="text-spotify-white" />
           </div>
+        )}
+
+        {message.closedReason && (
+          <p className="mt-2 text-xs font-medium break-words">{message.closedReason}</p>
         )}
 
         {message.workflowName && !isUser && (

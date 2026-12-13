@@ -4,110 +4,169 @@ Converts tool names into readable labels and extracts typed content previews
 so the frontend can render clean approval cards instead of raw prompt dumps.
 """
 
+import json
+import re
+import unicodedata
+from dataclasses import dataclass, field
 from typing import Any
-
-# ---------------------------------------------------------------------------
-# Tool display-name registry
-# ---------------------------------------------------------------------------
-# Maps internal tool names to human-readable labels.  Tools not listed here
-# fall back to an auto-generated label derived from the tool name itself.
-
-_TOOL_DISPLAY_NAMES: dict[str, str] = {
-    # LinkedIn
-    "nango_linkedin_get_profile": "Get LinkedIn Profile",
-    "nango_linkedin_create_text_post": "Create LinkedIn Text Post",
-    "nango_linkedin_create_article_post": "Share Article on LinkedIn",
-    "nango_linkedin_create_image_post": "Create LinkedIn Image Post",
-    "nango_linkedin_delete_post": "Delete LinkedIn Post",
-    # LinkedIn Org
-    "nango_linkedin_org_list_organizations": "List LinkedIn Organizations",
-    "nango_linkedin_org_create_text_post": "Create LinkedIn Org Text Post",
-    "nango_linkedin_org_create_image_post": "Create LinkedIn Org Image Post",
-    "nango_linkedin_org_read_posts": "Read LinkedIn Org Posts",
-    "nango_linkedin_org_edit_post": "Edit LinkedIn Org Post",
-    "nango_linkedin_org_delete_post": "Delete LinkedIn Org Post",
-    "nango_linkedin_org_read_comments": "Read LinkedIn Org Comments",
-    "nango_linkedin_org_reply_to_comment": "Reply to LinkedIn Org Comment",
-    # Twitter / X
-    "nango_twitter_get_me": "Get Twitter Profile",
-    "nango_twitter_create_tweet": "Create Tweet",
-    "nango_twitter_reply_to_tweet": "Reply to Tweet",
-    "nango_twitter_delete_tweet": "Delete Tweet",
-    "nango_twitter_retweet": "Retweet",
-    "nango_twitter_like_tweet": "Like Tweet",
-    "nango_twitter_search_tweets": "Search Tweets",
-    # Telegram
-    "nango_telegram_send_message": "Send Telegram Message",
-    "nango_telegram_send_photo": "Send Telegram Photo",
-    "nango_telegram_edit_message": "Edit Telegram Message",
-    "nango_telegram_delete_message": "Delete Telegram Message",
-    "nango_telegram_forward_message": "Forward Telegram Message",
-    # Jira
-    "nango_jira_create_issue": "Create Jira Issue",
-    "nango_jira_update_issue": "Update Jira Issue",
-    "nango_jira_add_comment": "Add Jira Comment",
-    "nango_jira_transition_issue": "Transition Jira Issue",
-    # GitLab
-    "nango_gitlab_create_issue": "Create GitLab Issue",
-    "nango_gitlab_create_mr_note": "Add GitLab MR Comment",
-    # Confluence
-    "nango_confluence_create_page": "Create Confluence Page",
-    "nango_confluence_update_page": "Update Confluence Page",
-    "nango_confluence_delete_page": "Delete Confluence Page",
-    "nango_confluence_add_comment": "Add Confluence Comment",
-    # Email
-    "send_email": "Send Email",
-    "gmail_send_email": "Send Gmail",
-    # Playwright
-    "playwright_browser_click": "Browser Click",
-    "playwright_browser_type": "Browser Type Text",
-    "playwright_browser_fill_form": "Browser Fill Form",
-    "playwright_browser_file_upload": "Browser File Upload",
-}
-
-# ---------------------------------------------------------------------------
-# Content-type extractors
-# ---------------------------------------------------------------------------
-# Each extractor receives (tool_name, tool_args) and returns a content_preview
-# dict with a "type" key and type-specific fields.
-
-_LINKEDIN_POST_TOOLS = frozenset({
-    "nango_linkedin_create_text_post",
-    "nango_linkedin_create_article_post",
-    "nango_linkedin_create_image_post",
-    "nango_linkedin_org_create_text_post",
-    "nango_linkedin_org_create_image_post",
-})
-
-_EMAIL_TOOLS = frozenset({
-    "send_email",
-    "gmail_send_email",
-})
-
-_TELEGRAM_MESSAGE_TOOLS = frozenset({
-    "nango_telegram_send_message",
-    "nango_telegram_send_photo",
-    "nango_telegram_edit_message",
-})
 
 
 def get_tool_display_name(tool_name: str) -> str:
-    """Return a human-readable label for a tool, with auto-generation fallback."""
-    if tool_name in _TOOL_DISPLAY_NAMES:
-        return _TOOL_DISPLAY_NAMES[tool_name]
-    label = tool_name.replace("nango_", "").replace("_", " ").strip()
+    """Return a human-readable label generated from the tool name."""
+    label = tool_name.replace("_", " ").strip()
     return label.title() if label else tool_name
 
 
+TOOL_FAILURE = "tool_failure"  # the type of that question, and ``question`` in the metadata of its approval
+SHORTENED = "… (shortened)"
+# Of one argument in a question that Slack or Telegram shows: no message has room for more.
+MAX_ARGUMENT_IN_MESSAGE = 4000
+# Of all arguments of an approval together, with their names. Nobody can approve an action with more.
+MAX_ARGUMENTS_SHOWN = 50_000
+
+
+def clip_for_review(text: str, limit: int = 2000) -> str:
+    """At most ``limit`` characters of ``text``; a reviewer is told when some were cut."""
+    return text if len(text) <= limit else f"{text[:limit]}\n{SHORTENED}"
+
+
+def _is_clipped(text: Any) -> bool:
+    return isinstance(text, str) and text.endswith(f"\n{SHORTENED}")
+
+
+# The words of a name, or two that follow each other, that mean a secret. Also in the plural.
+_SECRET_WORDS = frozenset({"passphrase", "accesskey", "privatekey", "secretkey", "authorization", "credential"})
+# Here the end of the word is enough: "dbpassword", "bearertoken".
+_SECRET_ENDINGS = ("password", "passwd", "pwd", "secret", "token", "cookie", "apikey")
+# The words of snake_case, kebab-case and camelCase, where "APIKey" is two.
+_WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")
+MASKED = "••••"
+
+
+@dataclass
+class Hidden:
+    """What ``mask_secrets`` has hidden."""
+
+    names: list[str] = field(default_factory=list)
+    has_group: bool = False  # an object or a list, or text was written anew: nobody can tell how much is not shown
+
+
+def mask_secrets(value: Any, hidden: Hidden | None = None) -> Any:
+    """``value`` without anything stored under a name that looks like a secret, at any depth.
+
+    Text that holds a JSON object or list is searched as well. ``hidden`` collects what was masked.
+    """
+    hidden = Hidden() if hidden is None else hidden
+    if isinstance(value, dict):
+        return {k: _mask(str(k), v, hidden) if _names_a_secret(str(k), v) else mask_secrets(v, hidden) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [mask_secrets(v, hidden) for v in value]
+    if _looks_like_json(value):
+        try:
+            parsed = json.loads(value)
+        except (ValueError, RecursionError):
+            return value
+        masked = mask_secrets(parsed, hidden)
+        if masked == parsed:
+            return value
+        hidden.has_group = True  # written anew, it can say something else than the text that runs
+        return json.dumps(masked, ensure_ascii=False)
+    return value
+
+
+def _looks_like_json(value: Any) -> bool:
+    """Whether it is the text of an object or a list, as it begins."""
+    return isinstance(value, str) and value.lstrip()[:1] in ("{", "[")
+
+
+def _mask(name: str, value: Any, hidden: Hidden) -> str:
+    if name not in hidden.names:
+        hidden.names.append(name)
+    if isinstance(value, (dict, list, tuple)) or _looks_like_json(value):
+        hidden.has_group = True
+    return MASKED
+
+
+def _names_a_secret(name: str, value: Any) -> bool:
+    words = [word.lower() for word in _WORD.findall(name)]
+    words += [first + second for first, second in zip(words, words[1:])]
+    if isinstance(value, (int, float)):  # "max_tokens" is an amount
+        words = [word for word in words if not word.endswith("tokens")]
+    singular = [word.removesuffix("s") for word in words]
+    return any(word in _SECRET_WORDS or word.endswith(_SECRET_ENDINGS) for word in singular)
+
+
+# Drawn as nothing or as a space although they are letters or marks: what Unicode lets a program leave out.
+_BLANK = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0f\uffa0\U000e0000-\U000e0fff]")
+
+
+def _is_hidden(char: str) -> bool:
+    """Whether nobody could see this character, or it changes the order or the lines of the text."""
+    return char != " " and (unicodedata.category(char)[0] in "CZ" or bool(_BLANK.match(char)))
+
+
+def _quote(value: Any) -> str:
+    """``value`` as JSON on one line, so that it cannot look like another argument. Nothing in it is hidden."""
+    text = json.dumps(value, ensure_ascii=False, default=str)
+    return "".join(json.dumps(char)[1:-1] if _is_hidden(char) else char for char in text)
+
+
+def format_arguments(args: dict[str, Any]) -> str:
+    """One ``"name": "value"`` line for each argument."""
+    return "\n".join(f"{_quote(str(k))}: {_quote(v)}" for k, v in args.items())
+
+
+@dataclass(frozen=True)
+class ChannelContent:
+    """What Slack or Telegram shows of a question besides its prompt."""
+
+    text: str | None
+    is_cut: bool = False  # arguments in it are cut already
+    hides: bool = False  # a value in it is masked
+    hides_group: bool = False  # or an object or a list is, or nobody knows what
+    hidden_names: tuple[str, ...] = ()
+
+    @property
+    def hidden_line(self) -> str:
+        """Names each hidden argument. Empty when nothing is hidden."""
+        return f"Hidden here: {', '.join(map(_quote, self.hidden_names))}." if self.hidden_names else ""
+
+
+def slack_content(asked: dict[str, Any]) -> ChannelContent:
+    """See ``ChannelContent``. The message and the decision about an answer both ask here."""
+    if asked.get("interrupt_type") != "guard" or not asked.get("tool_name"):
+        return ChannelContent(asked.get("interrupt_content"))
+    args = asked.get("slack_tool_args") or mask_secrets(asked.get("tool_args") or {})
+    text, hidden = format_arguments(args), asked.get("hidden_args")
+    return ChannelContent(
+        text,
+        is_cut=any(_is_clipped(value) for value in args.values()),
+        hides=bool(hidden) or MASKED in text,
+        # A question from before this was recorded does not say what its mask hides.
+        hides_group=bool(hidden["has_group"]) if hidden else MASKED in text,
+        hidden_names=tuple(hidden["names"]) if hidden else (),
+    )
+
+
 def extract_content_preview(tool_name: str, tool_args: dict[str, Any]) -> dict[str, Any]:
-    """Build a typed content preview dict from tool arguments."""
-    if tool_name in _LINKEDIN_POST_TOOLS:
-        return _linkedin_preview(tool_name, tool_args)
-    if tool_name in _EMAIL_TOOLS:
-        return _email_preview(tool_args)
-    if tool_name in _TELEGRAM_MESSAGE_TOOLS:
-        return _telegram_preview(tool_name, tool_args)
-    return _generic_preview(tool_args)
+    """The arguments as the app shows them, with ``too_long`` when they had to be cut (see ``is_too_long``)."""
+    texts = {k: str(v) for k, v in tool_args.items()}
+    names = "".join(texts)
+    left = MAX_ARGUMENTS_SHOWN - len(names)
+    if sum(map(len, texts.values())) <= left:
+        return {"type": "generic", "args": texts}
+    if left < 0:
+        return {"type": "generic", "args": {clip_for_review(names, MAX_ARGUMENTS_SHOWN): ""}, "too_long": True}
+    shown: dict[str, str] = {}
+    for name, text in texts.items():
+        shown[name] = clip_for_review(text, left)
+        left = max(0, left - len(text))
+    return {"type": "generic", "args": shown, "too_long": True}
+
+
+def is_too_long(metadata: dict[str, Any] | None) -> bool:
+    """Whether the approval with this metadata does not show its whole action, so nobody can approve it."""
+    return bool(((metadata or {}).get("content_preview") or {}).get("too_long"))
 
 
 def format_guard_title(agent_name: str, tool_name: str) -> str:
@@ -118,28 +177,8 @@ def format_guard_title(agent_name: str, tool_name: str) -> str:
 
 def format_guard_description(tool_name: str, tool_args: dict[str, Any]) -> str:
     """Build a short description summarising the action for the approval card."""
-    preview = extract_content_preview(tool_name, tool_args)
-    preview_type = preview.get("type", "generic")
-
-    if preview_type == "linkedin_post":
-        text = preview.get("text", "")
-        suffix = ""
-        if preview.get("image_url"):
-            suffix = " [with image]"
-        elif preview.get("article_url"):
-            suffix = f" [article: {preview['article_url'][:80]}]"
-        return (text[:2000] + "..." if len(text) > 2000 else text) + suffix
-
-    if preview_type == "email":
-        to = preview.get("to", "")
-        subject = preview.get("subject", "")
-        return f"To: {to}\nSubject: {subject}"
-
-    if preview_type == "telegram_message":
-        return preview.get("text", "")[:2000]
-
-    pairs = [f"**{k}**: {v}" for k, v in preview.get("args", {}).items()]
-    return "\n".join(pairs)[:2000] if pairs else ""
+    texts = {k: clip_for_review(str(v)) for k, v in tool_args.items()}
+    return "\n".join(f"**{k}**: {v if len(v.splitlines()) <= 1 else _quote(v)}" for k, v in texts.items())
 
 
 def format_guard_metadata(
@@ -171,80 +210,8 @@ def format_human_metadata(
     }
 
 
-def format_gate_metadata(node_name: str) -> dict[str, Any]:
-    """Build structured metadata for a supervisor gate approval."""
+def format_failure_metadata(asked: dict[str, Any]) -> dict[str, Any]:
+    """Marks a question about a tool that keeps failing: its answer is guidance and lets no action through."""
     return {
-        "agent_name": node_name,
-        "action_type": "gate",
-        "tool_name": None,
-        "tool_display_name": None,
-        "content_preview": {"type": "review"},
+        "question": TOOL_FAILURE, "tool_name": asked.get("tool_name"), "failure": asked.get("interrupt_prompt") or "",
     }
-
-
-# ---------------------------------------------------------------------------
-# Private helpers
-# ---------------------------------------------------------------------------
-
-def _linkedin_preview(tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
-    preview: dict[str, Any] = {"type": "linkedin_post"}
-    preview["text"] = str(args.get("text", ""))
-    preview["visibility"] = str(args.get("visibility", "PUBLIC"))
-    if "image_url" in args:
-        preview["image_url"] = str(args["image_url"])
-    if "alt_text" in args:
-        preview["alt_text"] = str(args["alt_text"])
-    if "url" in args:
-        preview["article_url"] = str(args["url"])
-    if "title" in args:
-        preview["article_title"] = str(args["title"])
-    return preview
-
-
-def _email_preview(args: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "type": "email",
-        "to": str(args.get("to", args.get("recipient", ""))),
-        "subject": str(args.get("subject", "")),
-        "body": str(args.get("body", args.get("content", "")))[:2000],
-    }
-
-
-def _telegram_preview(tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
-    preview: dict[str, Any] = {"type": "telegram_message"}
-    preview["text"] = str(args.get("text", args.get("caption", "")))
-    if "photo_url" in args or "photo" in args:
-        preview["image_url"] = str(args.get("photo_url", args.get("photo", "")))
-    chat_id = args.get("chat_id", "")
-    if chat_id:
-        preview["chat_id"] = str(chat_id)
-    return preview
-
-
-_MEDIA_URL_KEYWORDS = frozenset({"url", "image", "video", "photo", "media", "thumbnail", "src"})
-_MEDIA_EXTENSIONS = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg",
-                     ".mp4", ".webm", ".mov", ".avi", ".mkv")
-
-
-def _looks_like_media_url(key: str, value: str) -> bool:
-    """Heuristic: keep full value if it looks like a media URL."""
-    key_lower = key.lower()
-    if not value.startswith(("http://", "https://")):
-        return False
-    if any(kw in key_lower for kw in _MEDIA_URL_KEYWORDS):
-        return True
-    try:
-        path = value.split("?")[0].lower()
-        if path.endswith(_MEDIA_EXTENSIONS):
-            return True
-    except Exception:
-        pass
-    return False
-
-
-def _generic_preview(args: dict[str, Any]) -> dict[str, Any]:
-    trimmed: dict[str, str] = {}
-    for k, v in list(args.items())[:8]:
-        val = str(v)
-        trimmed[k] = val if _looks_like_media_url(k, val) else val[:2000]
-    return {"type": "generic", "args": trimmed}

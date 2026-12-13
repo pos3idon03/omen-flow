@@ -2,7 +2,6 @@ import { describe, it, expect, beforeEach, afterEach, vi, type MockInstance } fr
 import { AUTH_TOKEN_KEY } from '../constants/auth';
 import { getAuthHeaders } from '../api/client';
 import { streamAgentChat, streamAgentPlanner } from '../api/agents';
-import { streamExecution } from '../api/execution';
 import { streamNodeTest } from '../api/nodes';
 
 describe('getAuthHeaders', () => {
@@ -56,13 +55,6 @@ describe('streaming functions send Authorization header', () => {
 
   it('streamAgentChat sends Bearer token', async () => {
     const ctrl = streamAgentChat('a1', 'hi', null, [], () => {}, () => {}, () => {});
-    await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalled());
-    expect(extractHeaders(fetchSpy)['Authorization']).toBe('Bearer test-token');
-    ctrl.abort();
-  });
-
-  it('streamExecution sends Bearer token', async () => {
-    const ctrl = streamExecution('w1', { message: 'go' }, () => {}, () => {}, () => {});
     await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalled());
     expect(extractHeaders(fetchSpy)['Authorization']).toBe('Bearer test-token');
     ctrl.abort();

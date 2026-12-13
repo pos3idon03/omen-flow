@@ -16,7 +16,7 @@ describe('AgentStepList', () => {
   it('renders completed steps with check indicators', () => {
     const steps: TrajectoryStep[] = [
       { node: 'orchestrator', status: 'completed', tools: [] },
-      { node: 'page_user', status: 'completed', tools: ['playwright_browser_navigate'] },
+      { node: 'page_user', status: 'completed', tools: ['searxng_search'] },
     ];
     render(<AgentStepList trajectory={steps} activeNode={null} />);
 
@@ -43,18 +43,18 @@ describe('AgentStepList', () => {
       {
         node: 'page_user',
         status: 'completed',
-        tools: ['playwright_browser_navigate', 'playwright_browser_click'],
+        tools: ['searxng_search', 'searxng_news_search'],
       },
       {
         node: 'crawler',
         status: 'active',
-        tools: ['firecrawl_scrape'],
+        tools: ['excel_read_sheet'],
       },
     ];
     render(<AgentStepList trajectory={steps} activeNode="crawler" />);
 
-    expect(screen.queryByText('playwright_browser_navigate')).not.toBeInTheDocument();
-    expect(screen.queryByText('playwright_browser_click')).not.toBeInTheDocument();
-    expect(screen.queryByText('firecrawl_scrape')).not.toBeInTheDocument();
+    expect(screen.queryByText('searxng_search')).not.toBeInTheDocument();
+    expect(screen.queryByText('searxng_news_search')).not.toBeInTheDocument();
+    expect(screen.queryByText('excel_read_sheet')).not.toBeInTheDocument();
   });
 });

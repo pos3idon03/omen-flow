@@ -75,10 +75,12 @@ CREATE TABLE IF NOT EXISTS auth_gateway.two_factor_settings (
     created_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     totp_secret_encrypted TEXT,
-    totp_verified         BOOLEAN NOT NULL DEFAULT FALSE
+    totp_verified         BOOLEAN NOT NULL DEFAULT FALSE,
+    last_totp_step        BIGINT
 );
 
 ALTER TABLE auth_gateway.two_factor_settings DROP COLUMN IF EXISTS phone_number;
+ALTER TABLE auth_gateway.two_factor_settings ADD COLUMN IF NOT EXISTS last_totp_step BIGINT;
 
 CREATE INDEX IF NOT EXISTS idx_two_factor_settings_user
     ON auth_gateway.two_factor_settings(user_id);
@@ -94,3 +96,20 @@ CREATE TABLE IF NOT EXISTS auth_gateway.recovery_codes (
 
 CREATE INDEX IF NOT EXISTS idx_recovery_codes_user
     ON auth_gateway.recovery_codes(user_id);
+
+-- 6. sign_ins: the moment from which the sign-ins of a person count
+CREATE TABLE IF NOT EXISTS auth_gateway.sign_ins (
+    user_id    UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+    valid_from TIMESTAMPTZ NOT NULL
+);
+
+-- 7. wrong_codes: wrong codes of the second factor
+CREATE TABLE IF NOT EXISTS auth_gateway.wrong_codes (
+    id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id      UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    challenge_id TEXT NOT NULL,
+    tried_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_wrong_codes_user
+    ON auth_gateway.wrong_codes(user_id, tried_at);

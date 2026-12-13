@@ -25,6 +25,20 @@ _pool: AsyncConnectionPool | None = None
 _saver: AsyncPostgresSaver | None = None
 
 
+def _checkpoint_uri() -> str:
+    return os.getenv("CHECKPOINT_DB_URI", "").strip()
+
+
+def are_checkpoints_kept() -> bool:
+    """Whether this installation has a store for them, which may be down."""
+    return bool(_checkpoint_uri())
+
+
+async def is_store_down() -> bool:
+    """Whether checkpoints are kept, but cannot be read now. ``get_async_postgres_saver`` does not tell that apart."""
+    return are_checkpoints_kept() and await get_async_postgres_saver() is None
+
+
 def _pool_max_size() -> int:
     return max(2, min(50, get_env_int("CHECKPOINT_POOL_MAX_SIZE", 10)))
 
@@ -37,7 +51,7 @@ async def get_async_postgres_saver() -> AsyncPostgresSaver | None:
     """
     global _pool, _saver
 
-    checkpoint_uri = os.getenv("CHECKPOINT_DB_URI", "").strip()
+    checkpoint_uri = _checkpoint_uri()
     if not checkpoint_uri:
         logger.warning(
             "CHECKPOINT_DB_URI is not set. Workflow interrupts (human-in-the-loop, "

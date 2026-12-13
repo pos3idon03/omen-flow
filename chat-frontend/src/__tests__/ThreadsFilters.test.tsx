@@ -1,8 +1,9 @@
 import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 import { describe, expect, it, vi } from 'vitest';
-import ThreadsFilters, { applyFilters, getEmptyFilters } from '../components/threads/ThreadsFilters';
+import ThreadsFilters, { getEmptyFilters } from '../components/threads/ThreadsFilters';
 import type { UnifiedThreadRecord } from '../api/history';
 
 const mockThreads: UnifiedThreadRecord[] = [
@@ -37,48 +38,6 @@ const mockThreads: UnifiedThreadRecord[] = [
     entity_name: 'Support Agent',
   },
 ];
-
-describe('applyFilters', () => {
-  it('returns all threads with empty filters', () => {
-    const result = applyFilters(mockThreads, getEmptyFilters());
-    expect(result).toHaveLength(3);
-  });
-
-  it('filters by job role', () => {
-    const filters = { ...getEmptyFilters(), jobRoles: ['Analyst'] };
-    const result = applyFilters(mockThreads, filters);
-    expect(result).toHaveLength(2);
-    expect(result.every((t) => t.job_role_name === 'Analyst')).toBe(true);
-  });
-
-  it('filters by type', () => {
-    const filters = { ...getEmptyFilters(), types: ['Deep Agent'] };
-    const result = applyFilters(mockThreads, filters);
-    expect(result).toHaveLength(1);
-    expect(result[0].conversation_type).toBe('deep_agent');
-  });
-
-  it('filters by title (entity_name)', () => {
-    const filters = { ...getEmptyFilters(), titles: ['Finance Workflow'] };
-    const result = applyFilters(mockThreads, filters);
-    expect(result).toHaveLength(1);
-    expect(result[0].id).toBe('t1');
-  });
-
-  it('filters by date range', () => {
-    const filters = { ...getEmptyFilters(), dateFrom: '2026-04-25', dateTo: '2026-04-26' };
-    const result = applyFilters(mockThreads, filters);
-    expect(result).toHaveLength(2);
-    expect(result.some((t) => t.id === 't3')).toBe(false);
-  });
-
-  it('combines multiple filters', () => {
-    const filters = { ...getEmptyFilters(), jobRoles: ['Analyst'], types: ['Workflow'] };
-    const result = applyFilters(mockThreads, filters);
-    expect(result).toHaveLength(1);
-    expect(result[0].id).toBe('t1');
-  });
-});
 
 describe('ThreadsFilters component', () => {
   it('renders all four filter controls', () => {
@@ -122,5 +81,14 @@ describe('ThreadsFilters component', () => {
       />,
     );
     expect(screen.getByText('Job Role (1)')).toBeInTheDocument();
+  });
+
+  it('takes one filter away with a button of its own', async () => {
+    const onChange = vi.fn();
+    const filters = { ...getEmptyFilters(), jobRoles: ['Analyst'], types: ['Agent'] };
+    render(<ThreadsFilters threads={mockThreads} filters={filters} onChange={onChange} />);
+    screen.getByRole('button', { name: 'Job Role (1)' }).focus();
+    await userEvent.keyboard('{Enter}{Tab}{Enter}');
+    expect(onChange.mock.calls).toEqual([[{ ...filters, jobRoles: [] }]]);
   });
 });

@@ -10,11 +10,11 @@ class McpToolInfo(BaseModel):
 
     name: str = Field(
         description="Unique name of the MCP tool.",
-        examples=["google_calendar_list_events"],
+        examples=["searxng_search"],
     )
     description: str = Field(
         description="Human-readable summary of what the tool does.",
-        examples=["List upcoming events from Google Calendar."],
+        examples=["Search the web through SearXNG."],
     )
 
 
@@ -31,15 +31,15 @@ class ToolSchemaResponse(BaseModel):
 
     tool_name: str = Field(
         description="Name of the MCP tool.",
-        examples=["google_calendar_list_events"],
+        examples=["searxng_search"],
     )
     input_schema: dict[str, Any] = Field(
         description="JSON Schema object describing the tool's input parameters. Contains 'type', 'properties', and optionally 'required'.",
-        examples=[{"type": "object", "properties": {"calendar_id": {"type": "string"}}, "required": ["calendar_id"]}],
+        examples=[{"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}],
     )
     description: str = Field(
         description="Human-readable summary of what the tool does.",
-        examples=["List upcoming events from Google Calendar."],
+        examples=["Search the web through SearXNG."],
     )
 
 
@@ -48,12 +48,12 @@ class InvokeMcpToolRequest(BaseModel):
 
     tool_name: str = Field(
         description="Name of the MCP tool to invoke.",
-        examples=["google_calendar_list_events"],
+        examples=["searxng_search"],
     )
     input_data: dict[str, Any] = Field(
         default_factory=dict,
         description="Input arguments matching the tool's input schema.",
-        examples=[{"calendar_id": "primary", "max_results": 10}],
+        examples=[{"query": "open source LLM benchmarks"}],
     )
 
 

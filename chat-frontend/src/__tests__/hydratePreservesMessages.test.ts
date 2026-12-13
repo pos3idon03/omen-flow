@@ -45,7 +45,6 @@ describe('hydrate preserves in-memory messages', () => {
       activeConversationId: null,
       running: false,
       runStartedAt: null,
-      controller: null,
       activeRoutingSteps: [],
       activeDocumentProgress: null,
       expectedDuration: null,

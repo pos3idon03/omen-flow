@@ -8,11 +8,11 @@ a new HumanMessage for downstream agent nodes to consume.
 
 from typing import Any, Callable
 
-from langchain_core.messages import AIMessage, HumanMessage
-
 from app.dal import rag_dal
+from app.features.rag.conversation_stores import may_be_read_here, thread_of
 from app.features.rag.model_resolver import resolve_rag_embedding_model, resolve_rag_llm_model
 from app.features.rag.rag_query import hybrid_search
+from app.features.workflow.agent_text import last_request, note, retrieved
 from app.graph.state import WorkflowState
 from app.utils.logger import get_logger
 
@@ -53,26 +53,26 @@ async def create_rag_node(config: dict[str, Any]) -> Callable:
     async def rag_node(state: WorkflowState) -> dict[str, Any]:
         messages = list(state.get("messages", []))
 
-        query = _extract_latest_query(messages)
+        query = last_request(messages)
         if not query:
             logger.warning("RAG node '%s': no query found in messages", node_name)
-            response = AIMessage(
-                content="No query found to search the knowledge graph.",
-            )
-            response.additional_kwargs["agent"] = node_name
-            return {"messages": [response]}
+            return {"messages": [note("No query found to search the knowledge graph.", agent=node_name)]}
 
         if not rag_store_id:
             logger.warning("RAG node '%s': no rag_store_id configured", node_name)
-            response = AIMessage(
-                content="RAG node is not configured with a knowledge graph store.",
-            )
-            response.additional_kwargs["agent"] = node_name
-            return {"messages": [response]}
+            return {"messages": [
+                note("RAG node is not configured with a knowledge graph store.", agent=node_name),
+            ]}
+
+        if store and not may_be_read_here(thread_of(store)):
+            logger.warning("RAG node '%s': its store belongs to another conversation", node_name)
+            return {"messages": [
+                note("The knowledge base of this step belongs to another conversation, so it was not read.", agent=node_name),
+            ]}
 
         logger.info(
-            "RAG node '%s' querying store '%s' (db=%s) for: %s",
-            node_name, store_name, neo4j_db, query[:100],
+            "RAG node '%s' querying store '%s' (db=%s), query of %d chars",
+            node_name, store_name, neo4j_db, len(query),
         )
 
         try:
@@ -95,45 +95,25 @@ async def create_rag_node(config: dict[str, Any]) -> Callable:
             )
             context_text = result.get("context_text", "")
         except Exception as e:
-            logger.error("RAG node '%s' search failed: %s", node_name, e)
+            logger.error("RAG node '%s' search failed: %s", node_name, type(e).__name__)
             context_text = ""
             result = {}
 
         if context_text:
-            context_message = HumanMessage(
-                content=(
-                    f"[Knowledge Graph Context from '{store_name}']\n\n"
-                    f"{context_text}\n\n"
-                    f"[Original Query: {query}]"
-                ),
-            )
+            context_message = retrieved(store_name, context_text, query)
             meta = result.get("metadata", {})
-            response = AIMessage(
-                content=f"Retrieved context from knowledge graph '{store_name}' "
+            response = note(
+                f"Retrieved context from knowledge graph '{store_name}' "
                 f"({len(result.get('graph_context', []))} graph triples, "
                 f"{len(result.get('vector_context', []))} vector chunks, "
                 f"{len(result.get('keyword_context', []))} keyword matches, "
                 f"reranked={meta.get('reranked', False)}).",
+                agent=node_name,
             )
-            response.additional_kwargs["agent"] = node_name
             return {"messages": [context_message, response]}
 
-        response = AIMessage(
-            content=f"No relevant context found in knowledge graph '{store_name}' "
-            f"for the query.",
-        )
-        response.additional_kwargs["agent"] = node_name
-        return {"messages": [response]}
+        return {"messages": [
+            note(f"No relevant context found in knowledge graph '{store_name}' for the query.", agent=node_name),
+        ]}
 
     return rag_node
-
-
-def _extract_latest_query(messages: list) -> str:
-    """Walk messages in reverse to find the most recent user query."""
-    for msg in reversed(messages):
-        if isinstance(msg, HumanMessage):
-            content = msg.content
-            if isinstance(content, str) and content.strip():
-                if not content.startswith("[Knowledge Graph Context"):
-                    return content.strip()
-    return ""

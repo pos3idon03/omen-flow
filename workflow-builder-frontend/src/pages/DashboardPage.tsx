@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useCanBuild } from '../hooks/useRole';
 import { useNavigate } from 'react-router-dom';
 import { useWorkflowStore } from '../stores/workflowStore';
 import { useUIStore } from '../stores/uiStore';
@@ -17,13 +18,12 @@ import Button from '../components/shared/Button';
 import SearchInput from '../components/shared/SearchInput';
 import RoutingLogsTable from '../components/dashboard/RoutingLogsTable';
 import { useExchange } from '../hooks/useExchange';
-import { Plus, Loader2, PenLine, ExternalLink, Trash2, Shield, Clock, Mail, Inbox, Send, MessageSquare, Download, Upload } from 'lucide-react';
+import { Plus, Loader2, PenLine, ExternalLink, Trash2, Shield, Clock, Hash, Send, MessageSquare, Download, Upload } from 'lucide-react';
 
 const TRIGGER_SERVICE_META: Record<string, { icon: React.ReactNode; label: string }> = {
   chat: { icon: <MessageSquare size={14} />, label: 'Chat' },
-  gmail: { icon: <Mail size={14} />, label: 'Gmail' },
-  outlook: { icon: <Inbox size={14} />, label: 'Outlook' },
   telegram: { icon: <Send size={14} />, label: 'Telegram' },
+  slack: { icon: <Hash size={14} />, label: 'Slack' },
 };
 
 export default function DashboardPage() {
@@ -38,6 +38,7 @@ export default function DashboardPage() {
   const addToast = useUIStore((s) => s.addToast);
 
   const [search, setSearch] = useState('');
+  const canBuild = useCanBuild();
   const [createOpen, setCreateOpen] = useState(false);
   const [renameTarget, setRenameTarget] = useState<WorkflowSummary | null>(null);
   const [guardrailTarget, setGuardrailTarget] = useState<WorkflowSummary | null>(null);
@@ -50,6 +51,7 @@ export default function DashboardPage() {
     importing,
     previewBundle,
     importReport,
+    importError,
     handleExport,
     openFilePicker,
     confirmImport,
@@ -179,12 +181,16 @@ export default function DashboardPage() {
               Export ({selectedIds.size})
             </Button>
           )}
-          <Button variant="secondary" onClick={openFilePicker}>
-            <Upload size={14} /> Import
-          </Button>
-          <Button onClick={() => setCreateOpen(true)}>
-            <Plus size={16} /> New Workflow
-          </Button>
+          {canBuild && (
+            <>
+              <Button variant="secondary" onClick={openFilePicker}>
+                <Upload size={14} /> Import
+              </Button>
+              <Button onClick={() => setCreateOpen(true)}>
+                <Plus size={16} /> New Workflow
+              </Button>
+            </>
+          )}
         </div>
       </TopBar>
 
@@ -272,33 +278,39 @@ export default function DashboardPage() {
                   </td>
                   <td className="py-3 px-4">
                     <div className="flex gap-2">
-                      <Button size="sm" variant="ghost" onClick={() => setRenameTarget(wf)}>
-                        <PenLine size={12} />
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => setGuardrailTarget(wf)}
-                        title="PII Guardrails"
-                        className={wf.pii_guard_config?.enabled ? 'text-spotify-green' : ''}
-                      >
-                        <Shield size={12} />
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => openScheduleModal(wf)}
-                        title="Schedule"
-                        className={wf.schedule_config?.enabled ? 'text-spotify-green' : ''}
-                      >
-                        <Clock size={12} />
-                      </Button>
-                      <Button size="sm" variant="ghost" onClick={() => navigate(`/workflows/${wf.id}`)}>
+                      {canBuild && (
+                        <>
+                          <Button size="sm" variant="ghost" onClick={() => setRenameTarget(wf)} title="Rename workflow">
+                            <PenLine size={12} />
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => setGuardrailTarget(wf)}
+                            title="PII Guardrails"
+                            className={wf.pii_guard_config?.enabled ? 'text-spotify-green' : ''}
+                          >
+                            <Shield size={12} />
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => openScheduleModal(wf)}
+                            title="Schedule"
+                            className={wf.schedule_config?.enabled ? 'text-spotify-green' : ''}
+                          >
+                            <Clock size={12} />
+                          </Button>
+                        </>
+                      )}
+                      <Button size="sm" variant="ghost" onClick={() => navigate(`/workflows/${wf.id}`)} title="Open workflow">
                         <ExternalLink size={12} />
                       </Button>
-                      <Button size="sm" variant="ghost" onClick={() => handleDelete(wf.id)}>
-                        <Trash2 size={12} />
-                      </Button>
+                      {canBuild && (
+                        <Button size="sm" variant="ghost" onClick={() => handleDelete(wf.id)} title="Delete workflow">
+                          <Trash2 size={12} />
+                        </Button>
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -310,13 +322,15 @@ export default function DashboardPage() {
         {!loading && workflows.length === 0 && !error && (
           <div className="flex flex-col items-center justify-center h-64 text-center">
             <p className="text-spotify-silver mb-4">No workflows yet. Create your first one.</p>
-            <Button onClick={() => setCreateOpen(true)}>
-              <Plus size={16} /> Create Workflow
-            </Button>
+            {canBuild && (
+              <Button onClick={() => setCreateOpen(true)}>
+                <Plus size={16} /> Create Workflow
+              </Button>
+            )}
           </div>
         )}
 
-        <RoutingLogsTable />
+        {canBuild && <RoutingLogsTable />}
       </div>
 
       <CreateWorkflowModal
@@ -357,6 +371,7 @@ export default function DashboardPage() {
         bundle={previewBundle}
         onConfirm={confirmImport}
         importing={importing}
+        error={importError}
       />
 
       <ImportReportModal

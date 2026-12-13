@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import * as api from '../api/simulator';
+import { NO_LAST_EVENT } from '../utils/failedRequest';
 import type {
   SimulatorSuite,
   SimulatorRun,
@@ -64,7 +65,8 @@ interface SimulatorV2Store {
   removeScenario: (index: number) => Promise<void>;
   addEvaluator: (evaluator: EvaluatorRule) => Promise<void>;
   removeEvaluator: (index: number) => Promise<void>;
-  startRun: (runLabel?: string) => Promise<void>;
+  /** Resolves to whether the run came to its end. If not, `error` says why. */
+  startRun: (runLabel?: string) => Promise<boolean>;
   fetchRuns: () => Promise<void>;
   fetchRun: (runId: string) => Promise<void>;
   setBaseline: (runId: string) => Promise<void>;
@@ -190,7 +192,8 @@ export const useSimulatorV2Store = create<SimulatorV2Store>((set, get) => ({
 
   startRun: async (runLabel) => {
     const suite = get().currentSuite;
-    if (!suite) return;
+    if (!suite) return false;
+    let isComplete = false;
     const now = () => new Date().toLocaleTimeString();
     const log = (type: LiveLogEntry['type'], message: string) => {
       set((state) => ({ liveLog: [...state.liveLog, { timestamp: now(), type, message }] }));
@@ -228,6 +231,7 @@ export const useSimulatorV2Store = create<SimulatorV2Store>((set, get) => ({
             log('result', `Scenario ${(event.index ?? 0) + 1}: ${event.passed ? 'PASSED' : 'FAILED'} (score: ${((event.score ?? 0) * 100).toFixed(0)}%, ${event.tool_count ?? 0} tool calls, ${event.latency_s?.toFixed(1)}s)`);
             break;
           case 'done':
+            isComplete = true;
             if (event.run_id) {
               get().fetchRun(event.run_id);
             }
@@ -240,10 +244,12 @@ export const useSimulatorV2Store = create<SimulatorV2Store>((set, get) => ({
             break;
         }
       }, { run_label: runLabel });
+      if (get().running) throw new Error(NO_LAST_EVENT);
     } catch (err) {
       log('error', (err as Error).message);
       set({ running: false, runProgress: null, error: (err as Error).message });
     }
+    return isComplete;
   },
 
   fetchRuns: async () => {

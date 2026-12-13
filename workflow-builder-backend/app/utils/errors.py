@@ -1,13 +1,312 @@
 """Custom exception classes for the workflow builder."""
 
+from typing import Any
+
+
+UNEXPECTED_MESSAGE = "Something went wrong. Please try again."
+
+# The question is gone: it was answered, stopped or replaced, or there was none. The screens compare this.
+NO_QUESTION_WAITING = "no_question_waiting"
+WAITING_FOR_REVIEWER = "waiting_for_reviewer"
+
 
 class WorkflowBuilderError(Exception):
     """Base exception for all workflow builder errors."""
+
+    for_people = True  # False when the text holds that of another exception
+    code = ""  # for the screens, which must not compare sentences
 
     def __init__(self, message: str, status_code: int = 500):
         self.message = message
         self.status_code = status_code
         super().__init__(self.message)
+
+
+def text_for_people(exc: BaseException) -> str:
+    """What the person who asked may read about ``exc``.
+
+    Only our own errors were written for that. The text of any other one can hold
+    a part of a prompt, an address or a key.
+    """
+    return exc.message if isinstance(exc, WorkflowBuilderError) and exc.for_people else UNEXPECTED_MESSAGE
+
+
+def code_of(exc: BaseException) -> dict[str, Any]:
+    """The ``code`` of ``exc`` as a field, to add to the response or the event that has its text. Empty without one.
+
+    ``QuestionNotShownError`` adds the question that is to be shown, when it has one.
+    """
+    code = exc.code if isinstance(exc, WorkflowBuilderError) else ""
+    if isinstance(exc, QuestionNotShownError) and exc.question:
+        return {"code": code, "question": exc.question}
+    return {"code": code} if code else {}
+
+
+OUT_OF_DATE_MESSAGE = "This request is out of date, so nothing was approved."
+
+
+class ApprovalOutOfDateError(WorkflowBuilderError):
+    """The answered pause is no longer the one the workflow waits at. ``reason`` is for the reviewer."""
+
+    code = NO_QUESTION_WAITING
+
+    def __init__(self, reason: str = OUT_OF_DATE_MESSAGE) -> None:
+        super().__init__(reason, status_code=409)
+
+
+class ApprovedToolGoneError(ApprovalOutOfDateError):
+    """The agent that asked no longer has the tool, or the mode, that the answer is for. Nothing ran.
+
+    Its question can never be answered, so whoever holds the thread ends it.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(
+            "This request is out of date: the agent can no longer carry out the action it asked about, "
+            "so nothing was done.",
+        )
+
+
+class AgentNotLoadedError(WorkflowBuilderError):
+    """The agent of an approval could not be read or built, so the answer reached nobody."""
+
+    def __init__(self) -> None:
+        super().__init__("The agent could not be loaded, so nothing has run yet.", status_code=503)
+
+
+class ActionCutOffError(WorkflowBuilderError):
+    """A step failed after it had begun an approved action, so it must not run again. The text is that of the failure."""
+
+
+class KeyForAnotherAddressError(WorkflowBuilderError):
+    """An agent names a saved model, but another vendor or address than the saved key is for."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "The saved API key of this model is only for the vendor and the base URL that were saved with it, "
+            "and here another one is set. Please choose the model again.",
+            status_code=422,
+        )
+
+
+class AddressNotAllowedError(WorkflowBuilderError):
+    """Somebody entered an address for a model or an MCP server that leads into the app's own network."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "This address cannot be used: it must begin with http:// or https:// and must not lead to a private "
+            "network. For a server in your own network, whoever runs the app can add its host name to "
+            "ALLOWED_PRIVATE_HOSTS.",
+            status_code=422,
+        )
+
+
+class QuestionUnknownError(WorkflowBuilderError):
+    """Nobody can tell whether a run waits for an answer, so it must not be taken for finished."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "I could not check whether this needs an approval, so I stopped here. Please try again.",
+            status_code=503,
+        )
+
+
+class ConversationRefusedError(WorkflowBuilderError):
+    """A message was refused before anything changed. The text is meant for its sender."""
+
+
+class ReviewerRequiredError(ConversationRefusedError):
+    """Someone tried to continue a run that only a reviewer may continue."""
+
+    code = WAITING_FOR_REVIEWER
+
+    def __init__(self) -> None:
+        super().__init__(
+            "This is waiting for a reviewer's approval. It will continue once they answer.",
+            status_code=409,
+        )
+
+
+class ActionTooLongError(ConversationRefusedError):
+    """Nobody can approve what they were not shown in full. The question stays open: it can be rejected."""
+
+    def __init__(
+        self, message: str = "This action is too long to be shown in full, so it cannot be approved. "
+        "Reject it and ask for a shorter one.",
+    ) -> None:
+        super().__init__(message, status_code=409)
+
+
+class TooLongForSlackError(ActionTooLongError):
+    """Slack did not show all of it. The app does, and there it can be approved."""
+
+    def __init__(self) -> None:
+        super().__init__("This action is too long for Slack. Open Approvals in the app to see all of it.")
+
+
+class HiddenInSlackError(ActionTooLongError):
+    """Slack masks a value whose name looks like a secret. The app shows it, and there it can be approved."""
+
+    def __init__(self) -> None:
+        super().__init__("A value is hidden here. Approvals in the app shows it, and only there can this be approved.")
+
+
+class HiddenInChannelError(ActionTooLongError):
+    """The message to the sender masks an object or a list, which could say anything. ``no`` is the reply that rejects."""
+
+    def __init__(self, no: str = "no") -> None:
+        super().__init__(
+            f'A part of this action is hidden here, so it cannot be approved here. Reply "{no}" to reject it.',
+        )
+
+
+class TooLongForChannelError(ActionTooLongError):
+    """The message in Slack or Telegram had no room for all of the action that its sender answers.
+
+    ``no`` is the reply that rejects.
+    """
+
+    def __init__(self, no: str = "no") -> None:
+        super().__init__(
+            "This action is too long to be shown here in full, so it cannot be approved here. "
+            f'Reply "{no}" to reject it.',
+        )
+
+
+class ActionNotShownError(ConversationRefusedError):
+    """The sender approved an action that their conversation never showed. ``question`` is to be shown now."""
+
+    def __init__(self, question: dict[str, Any]) -> None:
+        self.question = question
+        super().__init__("This action was not shown yet, so it was not approved.", status_code=409)
+
+
+class QuestionNotShownError(ConversationRefusedError):
+    """The answer did not name the question that is open now. ``question`` is that one, for who may read it."""
+
+    code = "question_not_shown"
+
+    def __init__(self, question: dict[str, Any] | None = None) -> None:
+        self.question = question
+        super().__init__("This action waits for your answer. Read it first, then answer again.", status_code=409)
+
+
+class QuestionClosedError(ConversationRefusedError):
+    """The thread waited for a reviewer whom nobody can ask any more. Its question has been ended."""
+
+    code = NO_QUESTION_WAITING
+
+    def __init__(self) -> None:
+        super().__init__(
+            "An action here was waiting for an approval that can no longer be given. It was not run. "
+            "Please send your message again.",
+            status_code=409,
+        )
+
+
+class NoQuestionError(ConversationRefusedError):
+    """Someone answered, but the run does not wait for an answer. ``note`` is what they must know about it."""
+
+    code = NO_QUESTION_WAITING
+
+    def __init__(self, note: str = "") -> None:
+        super().__init__(
+            f"{note} There is no question waiting for an answer. Send a new message to continue.".lstrip(),
+            status_code=409,
+        )
+
+
+class QuestionStoppedError(ConversationRefusedError):
+    """Someone answered a run that the user stopped meanwhile. The answer was not used."""
+
+    code = NO_QUESTION_WAITING
+
+    def __init__(self) -> None:
+        super().__init__(
+            "The question you answered was stopped, so your answer was not used. Send a new message to continue.",
+            status_code=409,
+        )
+
+
+class QuestionNotReadError(ConversationRefusedError):
+    """The store of the questions is down, so nobody knows whether the answered one was stopped."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "I could not check the question you answered, so your answer was not used. "
+            "Please try again in a moment.",
+            status_code=503,
+        )
+
+
+class RightsNotCheckedError(ConversationRefusedError):
+    """Nobody can tell what the owner of a personal bot may do, so it does nothing."""
+
+    code = "rights_not_checked"
+
+    def __init__(self) -> None:
+        super().__init__("I can't check what you may run right now, so please try again in a moment.", status_code=503)
+
+
+class ConversationNotFoundError(ConversationRefusedError):
+    """It does not exist, or the caller may not know that it does."""
+
+    code = "conversation_not_found"
+
+    def __init__(self) -> None:
+        super().__init__("Conversation not found", status_code=404)
+
+
+class RunNotFoundError(ConversationRefusedError):
+    """``ConversationNotFoundError`` for a run."""
+
+    code = "run_not_found"
+
+    def __init__(self) -> None:
+        super().__init__("Run not found", status_code=404)
+
+
+class AgentNotAllowedError(ConversationRefusedError):
+    """The caller has no grant for an agent that they want to run."""
+
+    code = "agent_not_allowed"
+
+    def __init__(self) -> None:
+        super().__init__("Not allowed to use this agent", status_code=403)
+
+
+class OwnerUnknownError(ConversationRefusedError):
+    """The store that could tell whose an older conversation is cannot be read."""
+
+    code = "conversation_owner_unknown"
+
+    def __init__(self) -> None:
+        super().__init__("This conversation cannot be opened right now. Please try again in a moment.", status_code=503)
+
+
+class ThreadBusyError(ConversationRefusedError):
+    """The thread already has a run."""
+
+    def __init__(self) -> None:
+        super().__init__("This conversation is still working on your last message.", status_code=409)
+
+
+class RunLockUnavailableError(ConversationRefusedError):
+    """Redis cannot say whether the thread is free."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "This cannot be started right now. Please try again in a moment.", status_code=503,
+        )
+
+
+class RunLockLostError(WorkflowBuilderError):
+    """A run was stopped because another one may have started on its thread."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "This was stopped because of a connection problem. Please try again.", status_code=503,
+        )
 
 
 class WorkflowNotFoundError(WorkflowBuilderError):
@@ -60,6 +359,15 @@ class WorkflowExecutionError(WorkflowBuilderError):
         super().__init__(f"Execution failed: {message}", status_code=500)
 
 
+class PromptShapeError(WorkflowBuilderError):
+    """The prompt of a node or an agent is a text or a list, where its parts are expected."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "The prompt must be an object with parts such as 'role' and 'task', not a text or a list.", status_code=422,
+        )
+
+
 class InvalidNodeConfigError(WorkflowBuilderError):
     def __init__(self, node_type: str, detail: str):
         super().__init__(f"Invalid config for node type '{node_type}': {detail}", status_code=400)
@@ -71,18 +379,17 @@ class InvalidEdgeError(WorkflowBuilderError):
 
 
 class LLMConnectionError(WorkflowBuilderError):
+    for_people = False
+
     def __init__(self, detail: str):
         super().__init__(f"LLM connection failed: {detail}", status_code=502)
 
 
 class DatabaseConnectionError(WorkflowBuilderError):
+    for_people = False
+
     def __init__(self, detail: str):
         super().__init__(f"Database connection failed: {detail}", status_code=503)
-
-
-class TriggerNotFoundError(WorkflowBuilderError):
-    def __init__(self, identifier: str):
-        super().__init__(f"Trigger '{identifier}' not found", status_code=404)
 
 
 class TriggerActivationError(WorkflowBuilderError):
@@ -120,3 +427,12 @@ class BackpressureError(WorkflowBuilderError):
             "Service overloaded — trigger queue is full, try again later",
             status_code=503,
         )
+
+
+class RunStoppedError(WorkflowBuilderError):
+    """The user stopped a run. Its graph has ended, or did not begin, when this is raised."""
+
+    sender_told = False  # in the conversation of a channel that started the run
+
+    def __init__(self) -> None:
+        super().__init__("This was stopped.", status_code=409)

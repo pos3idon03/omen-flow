@@ -29,8 +29,8 @@ class CreateToolRequest(BaseModel):
     )
     source_tool: Optional[str] = Field(
         None,
-        description="Identifier of the upstream tool this wraps (e.g. Nango connection ID)",
-        examples=["nango:github"],
+        description="Identifier of the upstream tool this wraps (e.g. a built-in toolkit key)",
+        examples=["word_toolkit"],
     )
     url: Optional[str] = Field(
         None,
@@ -47,7 +47,7 @@ class CreateToolRequest(BaseModel):
     )
     tool_type: ToolType = Field(
         ToolType.MCP,
-        description="Tool integration type. Allowed values: 'mcp', 'langchain', 'library', 'nango'",
+        description="Tool integration type. Allowed values: 'mcp', 'langchain', 'library'",
     )
     auth_method: AuthMethod = Field(
         AuthMethod.BEARER,
@@ -92,7 +92,7 @@ class UpdateToolRequest(BaseModel):
     )
     tool_type: Optional[ToolType] = Field(
         None,
-        description="Tool integration type. Allowed values: 'mcp', 'langchain', 'library', 'nango'",
+        description="Tool integration type. Allowed values: 'mcp', 'langchain', 'library'",
     )
     auth_method: Optional[AuthMethod] = Field(
         None,
@@ -134,7 +134,7 @@ class ToolResponse(BaseModel):
     )
     tool_type: ToolType = Field(
         ...,
-        description="Tool integration type. Allowed values: 'mcp', 'langchain', 'library', 'nango'",
+        description="Tool integration type. Allowed values: 'mcp', 'langchain', 'library'",
     )
     is_builtin: bool = Field(
         ...,

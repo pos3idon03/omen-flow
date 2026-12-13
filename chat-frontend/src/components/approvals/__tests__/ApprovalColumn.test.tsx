@@ -6,7 +6,7 @@ import ApprovalColumn from '../ApprovalColumn';
 import type { Approval } from '../../../types/approval';
 
 vi.mock('../../../api/approvals', () => ({
-  fetchApprovalsCategorised: vi.fn().mockResolvedValue({ to_give: [], to_receive: [], done: [] }),
+  listApprovals: vi.fn().mockResolvedValue({ to_give: [], to_receive: [], done: [] }),
   resolveApproval: vi.fn(),
 }));
 
@@ -246,5 +246,17 @@ describe('ApprovalColumn dynamic pagination', () => {
     const openButtons = screen.getAllByText('Open');
     expect(openButtons).toHaveLength(2);
     expect(screen.queryByText('View')).not.toBeInTheDocument();
+  });
+
+  it('stays on its page when the list is read again, and goes back only when that page is gone', async () => {
+    const { rerender } = render(<ApprovalColumn title="Done" approvals={makeApprovals(9)} maxPageSize={4} />);
+    await userEvent.click(screen.getByRole('button', { name: /next/i }));
+    expect(screen.getByText('Approval 5')).toBeInTheDocument();
+    rerender(<ApprovalColumn title="Done" approvals={makeApprovals(9)} maxPageSize={4} />);
+    expect(screen.getByText('Approval 5')).toBeInTheDocument();
+    rerender(<ApprovalColumn title="Done" approvals={makeApprovals(1)} maxPageSize={4} />);
+    expect(screen.getByText('Approval 1')).toBeInTheDocument();
+    rerender(<ApprovalColumn title="Done" approvals={[]} maxPageSize={4} emptyText="Nothing here" />);
+    expect(screen.getByText('Nothing here')).toBeInTheDocument();
   });
 });

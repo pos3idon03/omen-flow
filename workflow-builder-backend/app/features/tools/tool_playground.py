@@ -1,5 +1,6 @@
 """Tool Playground — interactive CoT testing of any tool type via LLM."""
 
+import asyncio
 import re
 import uuid
 from datetime import UTC, datetime
@@ -12,17 +13,17 @@ from langchain_core.messages import (
     ToolMessage,
 )
 
-from app.features.workflow.agent_tester import _build_human_message
+from app.features.workflow.human_message import build_human_message
 
+from app.features.approvals.without_reviewer import why_not_run
 from app.features.tracing.tracing_projects import get_playground_project_name, project_scope
 from app.features.observability import activity_manager
+from app.features.shared_files import names
 from app.features.settings.settings_manager import NON_CHAT_TYPES, get_fallback_llm_configs, get_system_llm_config
 from app.features.tools.tool_instructions import _get_tool_config
 from app.features.tools.tool_manager import (
-    OAUTH_SOURCE_TOOLS,
     _load_tool_from_config,
     flatten_tools,
-    load_user_oauth_tools,
     partition_tools,
 )
 from app.features.workflow.llm_provider import (
@@ -42,6 +43,7 @@ from app.utils.llm_compat.gemini import (
 )
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
+from app.utils.run_thread import as_run
 
 logger = get_logger(__name__)
 
@@ -346,7 +348,7 @@ async def _generate_plan(
         tool_instructions=tool_instructions,
         tools_summary=tools_summary,
     )
-    human_msg = _build_human_message(prompt, attachments)
+    human_msg = build_human_message(prompt, attachments)
     messages = [
         SystemMessage(content=system),
         human_msg,
@@ -376,14 +378,11 @@ async def run_playground(
     tool_id: str,
     prompt: str,
     *,
-    user_id: str | None = None,
     attachments: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Execute a playground session: CoT planning + tool execution.
 
-    Supports all tool types: MCP, Langchain, Library (Gemini-native), and
-    Nango OAuth tools.  For Nango tools the *user_id* is required so that
-    per-user OAuth credentials can be resolved.
+    Supports all tool types: MCP, Langchain and Library (Gemini-native).
 
     When *attachments* is provided the user message is built with the same
     multimodal logic used by agent testing (images inline, PDFs via
@@ -406,14 +405,10 @@ async def run_playground(
     llm_row = await get_system_llm_config()
 
     try:
-        raw = await _load_tool_from_config(cfg, llm_config=llm_row)
-        if raw is None and cfg.get("source_tool") in OAUTH_SOURCE_TOOLS and user_id:
-            oauth_result = await load_user_oauth_tools(user_id, [cfg])
-            if oauth_result.tools:
-                raw = list(oauth_result.tools.values())
+        raw = await _load_tool_from_config(cfg)
         all_tools = flatten_tools([raw] if raw is not None else [])
     except Exception as exc:
-        logger.error("Failed to load tools for %s: %s", tool_id, exc)
+        logger.error("Failed to load tools for %s: %s", tool_id, type(exc).__name__)
         return {
             "plan": "",
             "thinking": "",
@@ -426,6 +421,9 @@ async def run_playground(
     regular_tools, library_tools = partition_tools(all_tools)
 
     tool_map = {t.name: t for t in regular_tools}
+    refused = await why_not_run([{
+        "tool_id": str(cfg["id"]), "source_tool": cfg.get("source_tool") or "", "tool_names": list(tool_map),
+    }])
 
     tools_summary = _build_tools_summary(all_tools)
 
@@ -437,6 +435,8 @@ async def run_playground(
     thread_id = f"playground-{tool_id}-{uuid.uuid4().hex[:8]}"
     started_at = datetime.now(UTC)
     last_llm_response: AIMessage | None = None
+
+    await as_run({"configurable": {"thread_id": thread_id}}, asyncio.to_thread(names.give, attachments))
 
     plan_text = await _generate_plan(
         llm=llm,
@@ -477,7 +477,7 @@ async def run_playground(
     )
     node_label = f"playground-{tool_name}"
 
-    execution_human_msg = _build_human_message(prompt, attachments)
+    execution_human_msg = build_human_message(prompt, attachments)
     messages: list[Any] = [
         SystemMessage(content=execution_system),
         execution_human_msg,
@@ -516,7 +516,7 @@ async def run_playground(
                     "error": "LLM could not produce valid tool calls after retries.",
                 }
             except Exception as exc:
-                logger.error("LLM invocation failed: %s", exc)
+                logger.error("LLM invocation failed: %s", type(exc).__name__)
                 return {
                     "plan": plan_text,
                     "thinking": _extract_thinking(messages),
@@ -577,8 +577,8 @@ async def run_playground(
                 tc_id = call.get("id", "")
 
                 tool = tool_map.get(tc_name)
-                if not tool:
-                    error_msg = f"Tool '{tc_name}' not found on the tool server"
+                error_msg = refused(tc_name) if tool else f"Tool '{tc_name}' not found on the tool server"
+                if error_msg:
                     steps.append({
                         "tool_name": tc_name,
                         "tool_args": tc_args,
@@ -592,7 +592,7 @@ async def run_playground(
                     continue
 
                 try:
-                    result = await tool.ainvoke(tc_args)
+                    result = await tool.ainvoke(tc_args, {"configurable": {"thread_id": thread_id}})
                     result_str = result if isinstance(result, str) else str(result)
                     steps.append({
                         "tool_name": tc_name,
@@ -638,7 +638,8 @@ async def run_playground(
         started_at=started_at,
     )
 
-    if steps:
+    # What agents would learn from a refusal is that the tool does not work. With them it does: a reviewer is asked.
+    if steps and not any(refused(s["tool_name"]) for s in steps):
         await _dispatch_playground_memory_extraction(
             tool_id=tool_id,
             tool_name=tool_name,
@@ -690,7 +691,7 @@ async def _dispatch_playground_memory_extraction(
             tool_id, thread_id,
         )
     except Exception as exc:
-        logger.warning("Failed to enqueue playground memory extraction (non-fatal): %s", exc)
+        logger.warning("Failed to enqueue playground memory extraction (non-fatal): %s", type(exc).__name__)
 
 
 async def _log_playground_activity(
@@ -729,4 +730,4 @@ async def _log_playground_activity(
             finished_at=datetime.now(UTC),
         )
     except Exception as exc:
-        logger.warning("Failed to log playground activity: %s", exc)
+        logger.warning("Failed to log playground activity: %s", type(exc).__name__)

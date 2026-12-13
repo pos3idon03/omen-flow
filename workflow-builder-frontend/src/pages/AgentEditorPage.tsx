@@ -8,7 +8,6 @@ import Button from '../components/shared/Button';
 import AgentConfigTabs from '../components/agents/AgentConfigTabs';
 import AgentChatPanel from '../components/agents/AgentChatPanel';
 import AgentChatSidebar from '../components/agents/AgentChatSidebar';
-import type { PdfOcrMode } from '../api/execution';
 import { ArrowLeft, Loader2, GripHorizontal } from 'lucide-react';
 
 export default function AgentEditorPage() {
@@ -19,6 +18,7 @@ export default function AgentEditorPage() {
   const [agent, setAgent] = useState<StandaloneAgent | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
 
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
@@ -33,10 +33,12 @@ export default function AgentEditorPage() {
 
   useEffect(() => {
     if (!id) return;
+    let left = false;
     setLoading(true);
     agentApi
       .getAgent(id)
       .then((a) => {
+        if (left) return;
         setAgent(a);
         setName(a.name);
         setDescription(a.description);
@@ -44,15 +46,18 @@ export default function AgentEditorPage() {
         setDepartmentId(a.department_id || '');
       })
       .catch((err) => {
+        if (left) return;
         addToast((err as Error).message, 'error');
         navigate('/agents');
       })
-      .finally(() => setLoading(false));
+      .finally(() => { if (!left) setLoading(false); });
+    return () => { left = true; };
   }, [id, addToast, navigate]);
 
   const handleSave = useCallback(async () => {
     if (!id || !name.trim()) return;
     setSaving(true);
+    setSaveError('');
     try {
       const updated = await agentApi.updateAgent(id, {
         name: name.trim(),
@@ -62,7 +67,7 @@ export default function AgentEditorPage() {
       setAgent(updated);
       addToast('Agent saved', 'success');
     } catch (err) {
-      addToast((err as Error).message, 'error');
+      setSaveError((err as Error).message);
     } finally {
       setSaving(false);
     }
@@ -119,11 +124,6 @@ export default function AgentEditorPage() {
 
   if (!agent) return null;
 
-  const pdfOcrMode: PdfOcrMode =
-    config.pdf_ocr_mode === 'pymupdf' || config.pdf_ocr_mode === 'markitdown' || config.pdf_ocr_mode === 'llm_ocr'
-      ? config.pdf_ocr_mode
-      : 'paddleocr';
-
   return (
     <>
       <TopBar title={agent.name || 'Agent Editor'}>
@@ -159,6 +159,7 @@ export default function AgentEditorPage() {
               onConfigChange={setConfig}
               onSave={handleSave}
               saving={saving}
+              saveError={saveError}
             />
           </div>
 
@@ -176,7 +177,6 @@ export default function AgentEditorPage() {
           >
             <AgentChatPanel
               agentId={agent.id}
-              pdfOcrMode={pdfOcrMode}
               selectedThreadId={selectedThreadId}
               onThreadChange={handleThreadChange}
             />

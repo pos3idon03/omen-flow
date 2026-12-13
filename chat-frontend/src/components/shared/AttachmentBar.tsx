@@ -2,7 +2,7 @@ import { useRef, useState, useCallback } from 'react';
 import { Paperclip, X, Image, FileSpreadsheet, Presentation, Mic, FileText } from 'lucide-react';
 
 const ACCEPTED_TYPES =
-  '.jpg,.jpeg,.png,.gif,.webp,.xlsx,.xls,.pptx,.ppt,.mp3,.wav,.ogg,.webm,.pdf';
+  '.jpg,.jpeg,.png,.gif,.webp,.xlsx,.xls,.pptx,.ppt,.mp3,.wav,.ogg,.webm,.pdf,.docx,.doc';
 
 const TYPE_ICONS: Record<string, React.ElementType> = {
   image: Image,
@@ -74,7 +74,7 @@ export default function AttachmentBar({ files, onAdd, onRemove, disabled, hideFi
           ${
             dragOver
               ? 'bg-spotify-green/20 text-spotify-green'
-              : 'bg-spotify-gray text-spotify-silver hover:text-spotify-white hover:bg-spotify-lightgray/30'
+              : 'bg-spotify-gray text-spotify-silver hover:text-spotify-white hover:bg-spotify-line/30'
           }`}
       >
         <Paperclip size={12} />

@@ -28,7 +28,7 @@ describe('LiveViewTable', () => {
   });
 
   it('renders column headers including Actions', () => {
-    render(<LiveViewTable runs={[makeRun()]} loading={false} />);
+    render(<LiveViewTable runs={[makeRun()]} loading={false} onForceStop={vi.fn()} />);
 
     expect(screen.getByText('Workflow Name')).toBeInTheDocument();
     expect(screen.getByText('DateTime Started')).toBeInTheDocument();
@@ -60,6 +60,17 @@ describe('LiveViewTable', () => {
     expect(screen.getByText('Error')).toBeInTheDocument();
   });
 
+  it('says when a run stopped at its step limit', () => {
+    render(<LiveViewTable runs={[makeRun({ status: 'error', reason: 'step_limit' })]} loading={false} />);
+    expect(screen.getByText('Error')).toBeInTheDocument();
+    expect(screen.getByText('Stopped at its step limit')).toBeInTheDocument();
+  });
+
+  it('gives no reason that it does not know', () => {
+    render(<LiveViewTable runs={[makeRun({ status: 'error', reason: '' })]} loading={false} />);
+    expect(screen.queryByText('Stopped at its step limit')).not.toBeInTheDocument();
+  });
+
   it('shows empty state when no runs', () => {
     render(<LiveViewTable runs={[]} loading={false} />);
     expect(screen.getByText('No workflows currently running')).toBeInTheDocument();
@@ -80,8 +91,8 @@ describe('LiveViewTable', () => {
       makeRun({ thread_id: 't1' }),
       makeRun({ thread_id: 't2' }),
     ];
-    render(<LiveViewTable runs={runs} loading={false} />);
-    const stopButtons = screen.getAllByRole('button', { name: /force stop/i });
+    render(<LiveViewTable runs={runs} loading={false} onForceStop={vi.fn()} />);
+    const stopButtons = screen.getAllByRole('button', { name: /^stop/i });
     expect(stopButtons).toHaveLength(2);
   });
 
@@ -94,7 +105,7 @@ describe('LiveViewTable', () => {
         onForceStop={onForceStop}
       />,
     );
-    fireEvent.click(screen.getByRole('button', { name: /force stop/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^stop/i }));
     expect(onForceStop).toHaveBeenCalledWith('abc-123');
   });
 
@@ -105,9 +116,10 @@ describe('LiveViewTable', () => {
         runs={[makeRun()]}
         loading={false}
         stoppingIds={stoppingIds}
+        onForceStop={vi.fn()}
       />,
     );
-    const btn = screen.getByRole('button', { name: /force stop/i });
+    const btn = screen.getByRole('button', { name: /^stop/i });
     expect(btn).toBeDisabled();
     expect(screen.getByText('Stopping…')).toBeInTheDocument();
   });

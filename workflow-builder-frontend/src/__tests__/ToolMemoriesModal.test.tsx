@@ -17,6 +17,7 @@ vi.mock('../api/tools', () => ({
 
 import ToolMemoriesModal from '../components/tools/ToolMemoriesModal';
 import * as toolsApi from '../api/tools';
+import { asRole } from './asRole';
 
 const mockListMemories = toolsApi.listToolMemories as ReturnType<typeof vi.fn>;
 const mockDeleteMemory = toolsApi.deleteToolMemory as ReturnType<typeof vi.fn>;
@@ -53,6 +54,7 @@ const SAMPLE_MEMORIES = [
 ];
 
 beforeEach(() => {
+  asRole('Builder');
   vi.clearAllMocks();
 });
 

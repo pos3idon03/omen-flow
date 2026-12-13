@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { streamNodeTest, type NodeTestEvent } from '../api/nodes';
 import NodeTestPanel from '../components/modals/NodeTestPanel';
 
 vi.mock('../api/execution', () => ({
@@ -62,6 +63,25 @@ describe('NodeTestPanel', () => {
       expect.any(Function),
       expect.any(Function),
     );
+  });
+
+  it('does not show half an answer as the whole one', async () => {
+    Element.prototype.scrollTo ??= () => {};
+    const user = userEvent.setup();
+    render(<NodeTestPanel nodeId="n1" workflowId="w1" />);
+    const send = async (...events: NodeTestEvent[]) => {
+      vi.mocked(streamNodeTest).mockImplementationOnce((_w, _n, _m, _a, onEvent, _onError, onDone) => {
+        events.forEach(onEvent);
+        onDone();
+        return new AbortController();
+      });
+      await user.type(screen.getByPlaceholderText('Type a test message...'), 'Hi');
+      await user.click(screen.getByRole('button', { name: /send/i }));
+    };
+    await send({ type: 'chunk', content: 'Half an' });
+    expect(screen.getByText(/The connection ended before/)).toBeInTheDocument();
+    await send({ type: 'chunk', content: 'Whole' }, { type: 'done' });
+    expect(screen.queryByText(/The connection ended before/)).not.toBeInTheDocument();
   });
 
   it('shows placeholder text before any interaction', () => {

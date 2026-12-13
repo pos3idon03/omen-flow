@@ -27,6 +27,9 @@ interface RAGStoreState {
   clearError: () => void;
 }
 
+/** The knowledge base that was asked for last. A slower answer for an earlier one is dropped. */
+let asked: symbol;
+
 export const useRAGStore = create<RAGStoreState>((set, get) => ({
   stores: [],
   allStores: [],
@@ -54,12 +57,15 @@ export const useRAGStore = create<RAGStoreState>((set, get) => ({
   },
 
   fetchStore: async (id: string) => {
-    set({ loading: true, error: null });
+    const mine = Symbol(id);
+    asked = mine;
+    const { currentStore } = get();
+    set({ loading: true, error: null, currentStore: currentStore?.id === id ? currentStore : null });
     try {
       const store = await ragApi.getRAGStore(id);
-      set({ currentStore: store, loading: false });
+      if (asked === mine) set({ currentStore: store, loading: false });
     } catch (err) {
-      set({ error: (err as Error).message, loading: false });
+      if (asked === mine) set({ error: (err as Error).message, loading: false });
     }
   },
 

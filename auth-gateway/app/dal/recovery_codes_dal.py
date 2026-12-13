@@ -42,7 +42,7 @@ async def verify_and_consume(
     user_id: UUID,
     code: str,
 ) -> bool:
-    """Check a recovery code against stored hashes. Marks it used if valid."""
+    """Check a recovery code against stored hashes. Of two requests at once only one can use it."""
     rows = await conn.fetch(
         """
         SELECT id, code_hash
@@ -53,11 +53,11 @@ async def verify_and_consume(
     )
     for row in rows:
         if _check_code(code, row["code_hash"]):
-            await conn.execute(
-                "UPDATE auth_gateway.recovery_codes SET used_at = NOW() WHERE id = $1",
+            result = await conn.execute(
+                "UPDATE auth_gateway.recovery_codes SET used_at = NOW() WHERE id = $1 AND used_at IS NULL",
                 row["id"],
             )
-            return True
+            return result != "UPDATE 0"
     return False
 
 

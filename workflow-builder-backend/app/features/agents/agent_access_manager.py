@@ -1,9 +1,11 @@
 """Business logic for per-user agent access control."""
 
+from collections.abc import Iterable
 from typing import Any
 
 from app.dal import agent_access_dal
-from app.utils.errors import WorkflowBuilderError
+from app.features.auth.context import AuthContext
+from app.utils.errors import AgentNotAllowedError, WorkflowBuilderError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -19,10 +21,18 @@ async def list_access_for_user(user_id: str) -> list[dict[str, Any]]:
     return await agent_access_dal.list_access_for_user(user_id)
 
 
-async def list_user_accessible_agent_ids(user_id: str) -> list[str]:
-    """Return the set of agent IDs a user may invoke."""
-    rows = await agent_access_dal.list_access_for_user(user_id)
-    return [str(r["agent_id"]) for r in rows]
+async def list_user_accessible_agent_ids(user_id: str | None) -> set[str]:
+    """Return the IDs of the agents that a user without full access may invoke."""
+    rows = await agent_access_dal.list_access_for_user(user_id) if user_id else []
+    return {str(r["agent_id"]) for r in rows}
+
+
+async def ensure_may_use(agent_ids: Iterable[str], ctx: AuthContext) -> None:
+    """``AgentNotAllowedError`` unless the caller may run each of these agents now."""
+    if ctx.has_full_agent_access():
+        return
+    if not set(agent_ids) <= await list_user_accessible_agent_ids(ctx.user_id):
+        raise AgentNotAllowedError()
 
 
 async def sync_user_access(

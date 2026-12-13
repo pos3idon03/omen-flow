@@ -387,7 +387,7 @@ async def _retrieve_soul_context_inner(
         store = await _get_or_create_soul_store()
         store_id = str(store["id"])
     except Exception as exc:
-        logger.warning("retrieve_soul_context: failed to resolve SOUL store: %s", exc)
+        logger.warning("retrieve_soul_context: failed to resolve SOUL store: %s", type(exc).__name__)
         return {"soul_markdown": "", "soul_summary": ""}
 
     queries = generate_soul_queries(manifest)
@@ -396,8 +396,8 @@ async def _retrieve_soul_context_inner(
         span.set_attribute("soul_rag.query_count", len(queries))
         span.set_attribute("soul_rag.embedding_model", embedding_model)
     logger.info(
-        "retrieve_soul_context: %d queries derived from manifest '%s': %s",
-        len(queries), manifest.get("name", ""), queries,
+        "retrieve_soul_context: %d queries derived from manifest '%s'",
+        len(queries), manifest.get("name", ""),
     )
 
     try:
@@ -408,7 +408,7 @@ async def _retrieve_soul_context_inner(
         if span:
             span.set_attribute("soul_rag.embedding_ms", round((time.monotonic() - embed_start) * 1000))
     except Exception as exc:
-        logger.warning("retrieve_soul_context: embedding generation failed: %s", exc)
+        logger.warning("retrieve_soul_context: embedding generation failed: %s", type(exc).__name__)
         return {"soul_markdown": "", "soul_summary": ""}
 
     search_start = time.monotonic()
@@ -429,7 +429,7 @@ async def _retrieve_soul_context_inner(
     unique_chunks: list[dict[str, Any]] = []
     for result in results_per_query:
         if isinstance(result, Exception):
-            logger.warning("retrieve_soul_context: search error: %s", result)
+            logger.warning("retrieve_soul_context: search error: %s", type(result).__name__)
             continue
         for chunk in result:
             text = chunk.get("chunk_text", "")

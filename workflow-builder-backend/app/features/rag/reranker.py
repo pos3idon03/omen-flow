@@ -69,8 +69,8 @@ async def rerank(
 
     t_start = time.monotonic()
     logger.info(
-        "rerank: query='%s' candidates=%d top_k=%d model=%s",
-        query[:80], len(candidates), top_k, llm_model,
+        "rerank: query_len=%d candidates=%d top_k=%d model=%s",
+        len(query), len(candidates), top_k, llm_model,
     )
 
     scored: list[dict[str, Any]] = []
@@ -114,7 +114,7 @@ async def _score_batch(
         raw = extract_text_content(response.content)
         return _parse_scores(raw, len(batch))
     except Exception as e:
-        logger.error("Reranker batch scoring failed: %s", e)
+        logger.error("Reranker batch scoring failed: %s", type(e).__name__)
         return {}
 
 
@@ -140,7 +140,7 @@ def _parse_scores(raw: str, batch_size: int) -> dict[int, float]:
     try:
         items = json.loads(json_match.group())
     except json.JSONDecodeError as e:
-        logger.warning("Reranker: JSON parse error: %s", e)
+        logger.warning("Reranker: JSON parse error: %s", type(e).__name__)
         return {}
 
     scores: dict[int, float] = {}

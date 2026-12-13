@@ -171,6 +171,9 @@ describe('DeepAgentChat', () => {
 
   it('shows status badge for complete', () => {
     mockPlanStatus = 'done';
+    mockMessages = [{
+      id: 'm', role: 'assistant', content: 'All steps are done.', messageType: 'execution_done', timestamp: '2026-12-01T10:00:00Z',
+    }];
     render(<DeepAgentChat />);
     expect(screen.getByText('Complete')).toBeInTheDocument();
   });
@@ -266,5 +269,29 @@ describe('DeepAgentChat', () => {
 
     render(<DeepAgentChat />);
     expect(screen.getByText(/restaurants in Athens/)).toBeInTheDocument();
+  });
+
+  it('can approve only the newest plan', () => {
+    const planned = (id: string, reasoning: string): DeepAgentChatMessage => ({
+      id, role: 'assistant', content: 'Plan', messageType: 'plan', timestamp: '', plan: { reasoning, steps: [] },
+    });
+    mockMessages = [planned('1', 'The old one'), planned('2', 'The new one')];
+    mockPlanStatus = 'awaiting_approval';
+    render(<DeepAgentChat />);
+    expect(screen.getByText('The old one')).toBeInTheDocument();
+    expect(screen.getAllByText('Approve Plan')).toHaveLength(1);
+    const newest = screen.getByText('The new one');
+    expect(newest.compareDocumentPosition(screen.getByText('Approve Plan')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getAllByText('Request Changes')).toHaveLength(1);
+  });
+
+  it('names what a screen reader cannot see, and reads an error out', () => {
+    mockPlanStatus = 'error';
+    mockError = 'No model.';
+    render(<DeepAgentChat />);
+    expect(screen.getByRole('alert')).toHaveTextContent('No model.');
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), { target: { value: 'Again' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(mockSendMessage).toHaveBeenCalledWith('Again');
   });
 });

@@ -11,15 +11,14 @@ let mockLoadingHistory = false;
 let mockSelectedJobPositionId: string | null = 'jp-1';
 let mockRunning = false;
 let mockPendingRouteMatch: Record<string, unknown> | null = null;
-let mockInterruptPending = false;
 
 vi.mock('../MessageList', () => ({
-  default: () => <div data-testid="message-list">MessageList</div>,
+  default: ({ children }: { children?: React.ReactNode }) => <div data-testid="message-list">{children}</div>,
 }));
 
 vi.mock('../InterruptPrompt', () => ({
-  default: ({ prompt }: { prompt: string }) => (
-    <div data-testid="interrupt-prompt">{prompt}</div>
+  default: ({ message }: { message: { content: string } }) => (
+    <div data-testid="interrupt-prompt">{message.content}</div>
   ),
 }));
 
@@ -33,13 +32,16 @@ vi.mock('../../../stores/chatStore', () => ({
       activeConversationId: mockActiveConversationId,
       selectedJobPositionId: mockSelectedJobPositionId,
       running: mockRunning,
+      runningConversationId: mockRunning ? mockActiveConversationId : null,
       loadingHistory: mockLoadingHistory,
+      historyErrors: {},
+      hasMore: {},
       pendingRouteMatch: mockPendingRouteMatch,
-      interruptPending: mockInterruptPending,
       getActiveMessages: () => mockMessages,
       uploading: false,
       sendMessage: vi.fn(),
       stopExecution: vi.fn(),
+      stopping: new Set(),
     }),
 }));
 
@@ -59,7 +61,6 @@ describe('ChatView', () => {
     mockSelectedJobPositionId = 'jp-1';
     mockRunning = false;
     mockPendingRouteMatch = null;
-    mockInterruptPending = false;
   });
 
   it('shows welcome greeting when job position is selected and no messages', () => {
@@ -140,7 +141,7 @@ describe('ChatView', () => {
 
   it('renders WorkflowConfirmation at the bottom when pending', () => {
     mockActiveConversationId = 'c-1';
-    mockPendingRouteMatch = { workflowId: 'wf-1', workflowName: 'Test' };
+    mockPendingRouteMatch = { conversationId: 'c-1' };
     mockMessages = [{ id: 'm1', role: 'user', content: 'hello' }];
     render(
       <MemoryRouter>
@@ -152,7 +153,6 @@ describe('ChatView', () => {
 
   it('renders InterruptPrompt at the bottom when interrupt is pending', () => {
     mockActiveConversationId = 'c-1';
-    mockInterruptPending = true;
     mockMessages = [
       { id: 'm1', role: 'user', content: 'hello' },
       { id: 'i1', role: 'interrupt', content: 'Please review', interruptType: 'input' },
@@ -168,7 +168,6 @@ describe('ChatView', () => {
 
   it('does not render InterruptPrompt when running', () => {
     mockActiveConversationId = 'c-1';
-    mockInterruptPending = true;
     mockRunning = true;
     mockMessages = [
       { id: 'm1', role: 'user', content: 'hello' },

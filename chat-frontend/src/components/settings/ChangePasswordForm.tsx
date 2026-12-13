@@ -40,8 +40,9 @@ export default function ChangePasswordForm() {
   return (
     <form onSubmit={handleSubmit} className="space-y-3">
       <div className="relative">
-        <label className="block text-xs text-spotify-silver mb-1">Current Password</label>
+        <label htmlFor="current-password" className="block text-xs text-spotify-silver mb-1">Current Password</label>
         <input
+          id="current-password"
           type={showCurrent ? 'text' : 'password'}
           value={currentPassword}
           onChange={(e) => setCurrentPassword(e.target.value)}
@@ -50,15 +51,18 @@ export default function ChangePasswordForm() {
         />
         <button
           type="button"
-          className="absolute right-2 top-7 text-spotify-silver hover:text-spotify-white"
+          aria-label={showCurrent ? 'Hide the current password' : 'Show the current password'}
+          className="absolute right-0 bottom-0 flex h-[42px] w-10 items-center justify-center rounded-xl text-spotify-silver
+            hover:text-spotify-white focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green"
           onClick={() => setShowCurrent(!showCurrent)}
         >
           {showCurrent ? <EyeOff size={16} /> : <Eye size={16} />}
         </button>
       </div>
       <div className="relative">
-        <label className="block text-xs text-spotify-silver mb-1">New Password</label>
+        <label htmlFor="new-password" className="block text-xs text-spotify-silver mb-1">New Password</label>
         <input
+          id="new-password"
           type={showNew ? 'text' : 'password'}
           value={newPassword}
           onChange={(e) => setNewPassword(e.target.value)}
@@ -68,15 +72,18 @@ export default function ChangePasswordForm() {
         />
         <button
           type="button"
-          className="absolute right-2 top-7 text-spotify-silver hover:text-spotify-white"
+          aria-label={showNew ? 'Hide the new password' : 'Show the new password'}
+          className="absolute right-0 bottom-0 flex h-[42px] w-10 items-center justify-center rounded-xl text-spotify-silver
+            hover:text-spotify-white focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green"
           onClick={() => setShowNew(!showNew)}
         >
           {showNew ? <EyeOff size={16} /> : <Eye size={16} />}
         </button>
       </div>
       <div>
-        <label className="block text-xs text-spotify-silver mb-1">Confirm New Password</label>
+        <label htmlFor="confirm-new-password" className="block text-xs text-spotify-silver mb-1">Confirm New Password</label>
         <input
+          id="confirm-new-password"
           type="password"
           value={confirmPassword}
           onChange={(e) => setConfirmPassword(e.target.value)}
@@ -85,8 +92,8 @@ export default function ChangePasswordForm() {
           required
         />
       </div>
-      {error && <p className="text-xs text-spotify-red">{error}</p>}
-      {success && <p className="text-xs text-green-400">Password updated successfully!</p>}
+      {error && <p role="alert" className="text-xs text-spotify-red">{error}</p>}
+      {success && <p role="status" className="text-xs text-green-700">Password updated successfully!</p>}
       <button
         type="submit"
         disabled={loading}

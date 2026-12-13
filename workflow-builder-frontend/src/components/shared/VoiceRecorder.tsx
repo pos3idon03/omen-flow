@@ -1,5 +1,6 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { Mic, Square } from 'lucide-react';
+import { firstPress } from '../../utils/firstPress';
 
 interface VoiceRecorderProps {
   onRecorded: (file: File) => void;
@@ -13,8 +14,12 @@ export default function VoiceRecorder({ onRecorded, disabled }: VoiceRecorderPro
   const chunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<ReturnType<typeof setInterval>>();
 
+  const leftRef = useRef(false);
+
   useEffect(() => {
+    leftRef.current = false;
     return () => {
+      leftRef.current = true;
       if (timerRef.current) clearInterval(timerRef.current);
       recorderRef.current?.stream.getTracks().forEach((t) => t.stop());
     };
@@ -23,6 +28,10 @@ export default function VoiceRecorder({ onRecorded, disabled }: VoiceRecorderPro
   const start = useCallback(async () => {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (leftRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       const recorder = new MediaRecorder(stream, { mimeType: 'audio/webm' });
       chunksRef.current = [];
 
@@ -32,6 +41,8 @@ export default function VoiceRecorder({ onRecorded, disabled }: VoiceRecorderPro
 
       recorder.onstop = () => {
         stream.getTracks().forEach((t) => t.stop());
+        // To turn the microphone off also ends the recording.
+        if (leftRef.current) return;
         const blob = new Blob(chunksRef.current, { type: 'audio/webm' });
         const name = `voice_${Date.now()}.webm`;
         onRecorded(new File([blob], name, { type: 'audio/webm' }));
@@ -67,13 +78,13 @@ export default function VoiceRecorder({ onRecorded, disabled }: VoiceRecorderPro
     <button
       type="button"
       disabled={disabled}
-      onClick={recording ? stop : start}
+      onClick={firstPress(recording ? stop : start)}
       className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs
         transition-all duration-150 active:scale-95 disabled:opacity-50 disabled:pointer-events-none
         ${
           recording
             ? 'bg-spotify-red text-white animate-pulse'
-            : 'bg-spotify-gray text-spotify-silver hover:text-spotify-white hover:bg-spotify-lightgray/30'
+            : 'bg-spotify-gray text-spotify-silver hover:text-spotify-white hover:bg-spotify-line/30'
         }`}
     >
       {recording ? (

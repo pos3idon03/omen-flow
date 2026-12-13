@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Bot, Loader2, Send, User, Wrench } from 'lucide-react';
 import Button from '../shared/Button';
+import { useKeptText } from '../../hooks/useKeptText';
 import ChatMarkdown from '../shared/ChatMarkdown';
 import MessageExportMenu from '../shared/MessageExportMenu';
 import ConversationExportMenu from '../shared/ConversationExportMenu';
@@ -10,12 +11,15 @@ import {
   savePlannerMessage,
   createPlannerConversation,
 } from '../../api/agents';
+import { NO_LAST_EVENT } from '../../utils/failedRequest';
 import type {
+  AgentPlannerRequest,
   AgentPlannerStreamEvent,
   PlannerMessage,
   PlannerRecommendedTool,
   PlannerAnalysis,
 } from '../../types/agent';
+import { firstPress } from '../../utils/firstPress';
 
 interface AgentPlannerChatPanelProps {
   initialIntent?: string;
@@ -34,6 +38,9 @@ interface PendingToolSelection {
   recommendedTools: PlannerRecommendedTool[];
 }
 
+/** After one of these nothing more has to come. */
+const LAST_EVENTS = new Set<AgentPlannerStreamEvent['type']>(['awaiting_tool_selection', 'result', 'error', 'done']);
+
 export default function AgentPlannerChatPanel({
   initialIntent = '',
   conversationId,
@@ -41,6 +48,7 @@ export default function AgentPlannerChatPanel({
 }: AgentPlannerChatPanelProps) {
   const [messages, setMessages] = useState<ChatLine[]>([]);
   const [input, setInput] = useState(initialIntent);
+  useKeptText(input, setInput);
   const [running, setRunning] = useState(false);
   const [phase, setPhase] = useState<string>('');
   const [phaseLog, setPhaseLog] = useState<string[]>([]);
@@ -50,6 +58,8 @@ export default function AgentPlannerChatPanel({
   const [analysis, setAnalysis] = useState<PlannerAnalysis | null>(null);
   const [toolSelection, setToolSelection] = useState<PendingToolSelection | null>(null);
   const [selectedToolSet, setSelectedToolSet] = useState<Set<string>>(new Set());
+  /** Why the last request gave nothing. It is no answer, so it is not saved and not sent to the planner. */
+  const [problem, setProblem] = useState<{ text: string; conversationId: string | null } | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const controllerRef = useRef<AbortController | null>(null);
   const autoStartedRef = useRef(false);
@@ -79,7 +89,7 @@ export default function AgentPlannerChatPanel({
 
   useEffect(() => {
     scrollToBottom();
-  }, [messages, phaseLog, scrollToBottom, toolSelection]);
+  }, [messages, phaseLog, problem, scrollToBottom, toolSelection]);
 
   useEffect(() => {
     if (!conversationId) {
@@ -145,6 +155,10 @@ export default function AgentPlannerChatPanel({
     persistMessage('assistant', content);
   }, [persistMessage]);
 
+  const fail = useCallback((text: string) => {
+    setProblem({ text, conversationId: activeConvIdRef.current });
+  }, []);
+
   const handleEvent = useCallback((event: AgentPlannerStreamEvent) => {
     if (event.type === 'phase_start') {
       setPhase(event.phase || '');
@@ -190,9 +204,31 @@ export default function AgentPlannerChatPanel({
       return;
     }
     if (event.type === 'error') {
-      appendAssistant(`Error: ${event.content || 'Planner failed'}`);
+      fail(event.content || 'The planner failed.');
     }
-  }, [appendAssistant]);
+  }, [appendAssistant, fail]);
+
+  const ask = useCallback((request: AgentPlannerRequest) => {
+    let isOver = false;
+    setProblem(null);
+    controllerRef.current = streamAgentPlanner(
+      request,
+      (event) => {
+        isOver ||= LAST_EVENTS.has(event.type);
+        handleEvent(event);
+      },
+      (err) => {
+        if (!isOver) fail(err.message);
+        // The sign-in has ended: the text waits in the box for the next one.
+        if ((err as { status?: number }).status === 401) setInput((now) => now || lastIntentRef.current);
+        setRunning(false);
+      },
+      () => {
+        if (!isOver) fail(NO_LAST_EVENT);
+        setRunning(false);
+      },
+    );
+  }, [fail, handleEvent]);
 
   const runPlanner = useCallback((intent: string) => {
     const trimmed = intent.trim();
@@ -212,18 +248,8 @@ export default function AgentPlannerChatPanel({
     persistMessage('user', trimmed);
     setInput('');
 
-    controllerRef.current = streamAgentPlanner(
-      { intent: trimmed, conversation_history: nextHistory, include_tool_recommendations: true },
-      handleEvent,
-      (err) => {
-        appendAssistant(`Error: ${err.message}`);
-        setRunning(false);
-      },
-      () => {
-        setRunning(false);
-      },
-    );
-  }, [appendAssistant, handleEvent, persistMessage, running]);
+    ask({ intent: trimmed, conversation_history: nextHistory, include_tool_recommendations: true });
+  }, [ask, persistMessage, running]);
 
   const runPlannerSynthesis = useCallback(() => {
     if (!toolSelection || running) return;
@@ -234,24 +260,14 @@ export default function AgentPlannerChatPanel({
     setPhase('');
     setPhaseLog([]);
 
-    controllerRef.current = streamAgentPlanner(
-      {
-        intent,
-        conversation_history: historyRef.current,
-        include_tool_recommendations: true,
-        planner_analysis: toolSelection.plannerAnalysis,
-        selected_tool_names: Array.from(selectedToolSet),
-      },
-      handleEvent,
-      (err) => {
-        appendAssistant(`Error: ${err.message}`);
-        setRunning(false);
-      },
-      () => {
-        setRunning(false);
-      },
-    );
-  }, [appendAssistant, handleEvent, running, selectedToolSet, toolSelection]);
+    ask({
+      intent,
+      conversation_history: historyRef.current,
+      include_tool_recommendations: true,
+      planner_analysis: toolSelection.plannerAnalysis,
+      selected_tool_names: Array.from(selectedToolSet),
+    });
+  }, [ask, running, selectedToolSet, toolSelection]);
 
   useEffect(() => {
     if (!initialIntent.trim() || autoStartedRef.current) return;
@@ -445,6 +461,10 @@ export default function AgentPlannerChatPanel({
             </div>
           </div>
         )}
+
+        {problem && (!problem.conversationId || problem.conversationId === conversationId) && (
+          <p role="alert" className="text-sm text-spotify-red break-words">{problem.text}</p>
+        )}
       </div>
 
       <div className="px-4 py-3 border-t border-spotify-gray flex items-center gap-2">
@@ -462,7 +482,7 @@ export default function AgentPlannerChatPanel({
           disabled={running || !!toolSelection}
         />
         {running ? (
-          <Button size="sm" variant="danger" onClick={handleStop}>Stop</Button>
+          <Button size="sm" variant="danger" onClick={firstPress(handleStop)}>Stop</Button>
         ) : (
           <Button
             size="sm"

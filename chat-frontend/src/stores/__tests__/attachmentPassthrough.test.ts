@@ -1,3 +1,4 @@
+import { uploadAttachment } from '../../api/chat';
 import { useChatStore } from '../chatStore';
 import type { Attachment } from '../../types/execution';
 import type { Conversation } from '../../types/chat';
@@ -25,12 +26,9 @@ let capturedStartRunArgs: {
   attachments?: Attachment[];
 } | null = null;
 
-let capturedUploadOptions: Array<{ workflowId?: string }> = [];
-
 vi.mock('../../api/chat', () => ({
   streamChatRoute: vi.fn(),
-  uploadAttachment: vi.fn((_: File, options?: { workflowId?: string }) => {
-    capturedUploadOptions.push(options ?? {});
+  uploadAttachment: vi.fn(() => {
     return Promise.resolve({
       status: 'ok',
       attachment: mockPdfAttachment,
@@ -82,7 +80,6 @@ function makeConversation(overrides: Partial<Conversation> = {}): Conversation {
 describe('auto-routing attachment passthrough', () => {
   beforeEach(() => {
     capturedStartRunArgs = null;
-    capturedUploadOptions = [];
     useChatStore.setState({
       conversations: [makeConversation()],
       activeConversationId: 'conv-1',
@@ -93,8 +90,6 @@ describe('auto-routing attachment passthrough', () => {
       uploading: false,
       streamingContent: '',
       activeNodeName: null,
-      controller: null,
-      interruptPending: false,
       pendingRouteMatch: null,
     });
   });
@@ -123,7 +118,7 @@ describe('auto-routing attachment passthrough', () => {
     expect(uploadAttachment).not.toHaveBeenCalled();
   });
 
-  it('confirmWorkflow uploads with workflow context and passes attachments to startRun', async () => {
+  it('confirmWorkflow uploads the file and passes attachments to startRun', async () => {
     const fakeFile = new File(['pdf-bytes'], 'invoice.pdf', { type: 'application/pdf' });
     useChatStore.setState({
       pendingRouteMatch: {
@@ -140,10 +135,10 @@ describe('auto-routing attachment passthrough', () => {
 
     expect(capturedStartRunArgs!.workflowId).toBe('wf-1');
     expect(capturedStartRunArgs!.attachments).toEqual([mockPdfAttachment]);
-    expect(capturedUploadOptions).toEqual([{ workflowId: 'wf-1' }]);
+    expect(uploadAttachment).toHaveBeenCalledWith(fakeFile);
   });
 
-  it('selectAlternative uploads with workflow context and passes attachments to startRun', async () => {
+  it('selectAlternative uploads the file and passes attachments to startRun', async () => {
     const fakeFile = new File(['pdf-bytes'], 'invoice.pdf', { type: 'application/pdf' });
     useChatStore.setState({
       pendingRouteMatch: {
@@ -160,7 +155,7 @@ describe('auto-routing attachment passthrough', () => {
 
     expect(capturedStartRunArgs!.workflowId).toBe('wf-2');
     expect(capturedStartRunArgs!.attachments).toEqual([mockPdfAttachment]);
-    expect(capturedUploadOptions).toEqual([{ workflowId: 'wf-2' }]);
+    expect(uploadAttachment).toHaveBeenCalledWith(fakeFile);
   });
 
   it('confirmWorkflow without attachments passes undefined', async () => {

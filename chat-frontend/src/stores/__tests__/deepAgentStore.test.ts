@@ -1,8 +1,8 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { useDeepAgentStore } from '../deepAgentStore';
+import { waitingPlan } from '../../__tests__/waitingPlan';
 
 const mockStreamDeepAgentPlan = vi.fn();
-const mockStreamDeepAgentExecute = vi.fn();
 const mockCreateConversation = vi.fn();
 const mockSaveMessage = vi.fn();
 const mockGetConversation = vi.fn();
@@ -14,7 +14,6 @@ const mockResumeRun = vi.fn();
 
 vi.mock('../../api/deepAgent', () => ({
   streamDeepAgentPlan: (...args: unknown[]) => mockStreamDeepAgentPlan(...args),
-  streamDeepAgentExecute: (...args: unknown[]) => mockStreamDeepAgentExecute(...args),
   createDeepAgentConversation: (...args: unknown[]) => mockCreateConversation(...args),
   saveDeepAgentMessage: (...args: unknown[]) => mockSaveMessage(...args),
   getDeepAgentConversation: (...args: unknown[]) => mockGetConversation(...args),
@@ -29,6 +28,7 @@ describe('deepAgentStore', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockTerminateRun.mockResolvedValue(undefined);
+    mockGetConversation.mockImplementation(async () => waitingPlan(useDeepAgentStore.getState().currentPlan!));
     useDeepAgentStore.getState().reset();
   });
 
@@ -77,7 +77,7 @@ describe('deepAgentStore', () => {
 
   it('approvePlan does nothing without a plan', () => {
     useDeepAgentStore.getState().approvePlan();
-    expect(mockStreamDeepAgentExecute).not.toHaveBeenCalled();
+    expect(mockStartDeepAgentRun).not.toHaveBeenCalled();
   });
 
   it('approvePlan starts execution when plan exists', async () => {
@@ -409,7 +409,7 @@ describe('deepAgentStore', () => {
       expect(mockSubscribeRunEvents).not.toHaveBeenCalled();
     });
 
-    it('transitions planStatus to done when run has error status', async () => {
+    it('transitions planStatus to error when run has error status', async () => {
       mockGetRunStatus.mockResolvedValue({ run_id: 'run-1', status: 'error' });
 
       useDeepAgentStore.setState({
@@ -421,12 +421,12 @@ describe('deepAgentStore', () => {
       await useDeepAgentStore.getState().reconnectRun('run-1');
 
       const state = useDeepAgentStore.getState();
-      expect(state.planStatus).toBe('done');
+      expect(state.planStatus).toBe('error');
       expect(state.running).toBe(false);
       expect(state.runId).toBeNull();
     });
 
-    it('transitions planStatus to done when run was terminated', async () => {
+    it('transitions planStatus to stopped when run was terminated', async () => {
       mockGetRunStatus.mockResolvedValue({ run_id: 'run-1', status: 'terminated' });
 
       useDeepAgentStore.setState({
@@ -438,23 +438,8 @@ describe('deepAgentStore', () => {
       await useDeepAgentStore.getState().reconnectRun('run-1');
 
       const state = useDeepAgentStore.getState();
-      expect(state.planStatus).toBe('done');
+      expect(state.planStatus).toBe('stopped');
       expect(state.running).toBe(false);
-    });
-
-    it('does not overwrite non-executing planStatus when run is done', async () => {
-      mockGetRunStatus.mockResolvedValue({ run_id: 'run-1', status: 'done' });
-
-      useDeepAgentStore.setState({
-        runId: 'run-1',
-        planStatus: 'awaiting_step_clarification',
-        running: false,
-      });
-
-      await useDeepAgentStore.getState().reconnectRun('run-1');
-
-      const state = useDeepAgentStore.getState();
-      expect(state.planStatus).toBe('awaiting_step_clarification');
     });
 
     it('subscribes to events when run is still running', async () => {
@@ -479,10 +464,11 @@ describe('deepAgentStore', () => {
         expect.any(Function),
         expect.any(Function),
         'evt-5',
+        expect.any(Function),
       );
     });
 
-    it('transitions to done when status API throws (expired Redis key)', async () => {
+    it('says that the state is not known when status API throws, and keeps the run', async () => {
       mockGetRunStatus.mockRejectedValue(new Error('Not found'));
 
       useDeepAgentStore.setState({
@@ -494,14 +480,14 @@ describe('deepAgentStore', () => {
       await useDeepAgentStore.getState().reconnectRun('run-1');
 
       const state = useDeepAgentStore.getState();
-      expect(state.planStatus).toBe('done');
+      expect(state.planStatus).toBe('unknown');
       expect(state.running).toBe(false);
-      expect(state.runId).toBeNull();
+      expect(state.runId).toBe('run-1');
     });
   });
 
   describe('SSE stream-close safety net', () => {
-    it('transitions executing planStatus to done when SSE stream ends without done event', async () => {
+    it('does not call a plan done when the stream ends without its last event', async () => {
       const mockController = { abort: vi.fn(), signal: new AbortController().signal };
       let capturedOnDone: (() => void) | null = null;
       mockGetRunStatus.mockResolvedValue({ run_id: 'run-2', status: 'running' });
@@ -524,9 +510,10 @@ describe('deepAgentStore', () => {
       capturedOnDone!();
 
       const state = useDeepAgentStore.getState();
-      expect(state.planStatus).toBe('done');
+      expect(state.planStatus).toBe('error');
+      expect(state.error).toContain('before the server said how this plan ended');
       expect(state.running).toBe(false);
-      expect(state.runId).toBeNull();
+      expect(state.runId).toBe('run-2');
     });
 
     it('only sets running=false when planStatus is not executing on SSE close', async () => {
@@ -566,7 +553,7 @@ describe('deepAgentStore', () => {
       expect(state.running).toBe(false);
     });
 
-    it('transitions to done on SSE close during approvePlan flow', async () => {
+    it('does not call a plan done on SSE close during approvePlan flow', async () => {
       const mockController = { abort: vi.fn(), signal: new AbortController().signal };
       let capturedOnDone: (() => void) | null = null;
       mockStartDeepAgentRun.mockResolvedValue({ run_id: 'run-approve' });
@@ -593,9 +580,10 @@ describe('deepAgentStore', () => {
       capturedOnDone!();
 
       const state = useDeepAgentStore.getState();
-      expect(state.planStatus).toBe('done');
+      expect(state.planStatus).toBe('error');
+      expect(state.error).toContain('before the server said how this plan ended');
       expect(state.running).toBe(false);
-      expect(state.runId).toBeNull();
+      expect(state.runId).toBe('run-approve');
     });
   });
 

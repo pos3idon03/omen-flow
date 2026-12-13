@@ -16,6 +16,12 @@ import {
   saveDeepAgentMessage,
   getDeepAgentConversation,
 } from '../api/deepAgent';
+import { isStillQueued } from '../api/waitForReviewer';
+import { isConversationGone, isLost, isNotTaken, isRefused, LOST_REQUEST } from '../utils/failedRequest';
+import { approvalOf, isNote, isSamePlan, newestPlan, NOTE, plansOfRuns, SAVES_APPROVAL } from '../utils/storedPlan';
+import { keepRefused } from '../utils/signInEnd';
+import { useApprovalStore } from './approvalStore';
+import { sameSession } from './session';
 
 export type PlanStatus =
   | 'idle'
@@ -25,6 +31,11 @@ export type PlanStatus =
   | 'executing'
   | 'awaiting_step_clarification'
   | 'done'
+  | 'stopped'
+  /** The person does not wait for the reviewer. The plan goes on after the answer. */
+  | 'left'
+  /** Nobody could say how it stands. */
+  | 'unknown'
   | 'error';
 
 export interface DeepAgentChatMessage {
@@ -37,12 +48,30 @@ export interface DeepAgentChatMessage {
   rawOutput?: string;
   metadata?: Record<string, unknown>;
   timestamp: string;
+  /** Of the end of a plan: the message with that plan, when it is known. */
+  planMessageId?: string;
 }
 
 interface PausedExecutionState {
   pausedAtStep: number;
   remainingSteps: DeepAgentPlanStep[];
   accumulatedContext: string;
+}
+
+/** A step whose agent waits for a reviewer. The plan goes on by itself after the answer. */
+export interface WaitingStep {
+  step?: number;
+  agentName?: string;
+  /** The thread of the step's agent, which its approval names too. */
+  threadId: string;
+}
+
+/** What the saved conversation says about its last run. */
+interface StoredState {
+  status: PlanStatus;
+  askedAt?: number;
+  /** It has an end that does not say of which run it is. */
+  hasEnd?: boolean;
 }
 
 interface DeepAgentState {
@@ -59,14 +88,22 @@ interface DeepAgentState {
   pausedExecution: PausedExecutionState | null;
   runId: string | null;
   origin: string | null;
+  waiting: WaitingStep | null;
 
-  sendMessage: (text: string, agentIds?: string[], origin?: string) => Promise<void>;
-  approvePlan: () => void;
+  /** Returns the conversation of the plan. None when it could not be made, or when another one is on the screen by now. */
+  sendMessage: (text: string, agentIds?: string[], origin?: string) => Promise<string | null>;
+  approvePlan: () => Promise<void>;
   rejectPlan: (feedback: string) => void;
-  answerStepClarification: (answer: string) => void;
+  answerStepClarification: (answer: string) => Promise<void>;
+  /** Goes on without the plan that waits for a reviewer. `isOver`: it does not wait any more, says the server. */
+  leaveWaiting: (isOver?: boolean) => void;
+  /** Stops the plan on the screen, and begins anew. */
   reset: () => void;
+  /** Takes the plan from the screen. It goes on. */
+  clear: () => void;
   loadConversation: (id: string) => Promise<void>;
-  reconnectRun: (runId: string) => Promise<void>;
+  /** Shows how this run goes on, or how it ended. `stored` is what its conversation says. */
+  reconnectRun: (runId: string, stored?: StoredState) => Promise<void>;
 }
 
 let _idCounter = 0;
@@ -86,7 +123,14 @@ function toStr(value: unknown): string {
   }
 }
 
-export const useDeepAgentStore = create<DeepAgentState>((set, get) => ({
+/** The step that waits after this event, if one does. Who answers is in the list of approvals. */
+function waitingStep(event?: DeepAgentSSEEvent): WaitingStep | null {
+  if (!event?.waits_for_reviewer) return null;
+  void useApprovalStore.getState().fetchApprovals();
+  return { step: event.step, agentName: event.agent_name, threadId: event.waits_for_reviewer.thread_id };
+}
+
+const NOTHING = {
   messages: [],
   currentPlan: null,
   planStatus: 'idle',
@@ -100,28 +144,50 @@ export const useDeepAgentStore = create<DeepAgentState>((set, get) => ({
   pausedExecution: null,
   runId: null,
   origin: null,
+  waiting: null,
+} satisfies Partial<DeepAgentState>;
+
+/** How a run of a plan has ended, by its status. */
+const ENDS: Record<string, PlanStatus | undefined> = { done: 'done', error: 'error', terminated: 'stopped' };
+
+/** Counts the plans that were on the screen. */
+let view = 0;
+
+/**
+ * Returns a question to ask after each `await` and in each event: is the plan of that time still on the screen?
+ * It is not after another one was opened, or after the person has signed out.
+ */
+function sameView(): () => boolean {
+  const mine = view;
+  return () => mine === view;
+}
+
+export const useDeepAgentStore = create<DeepAgentState>((set, get) => ({
+  ...NOTHING,
 
   sendMessage: async (text: string, agentIds?: string[], origin?: string) => {
     const trimmed = text.trim();
-    if (!trimmed) return;
+    if (!trimmed) return null;
 
-    const { planStatus } = get();
-    if (planStatus === 'awaiting_step_clarification') {
-      get().answerStepClarification(trimmed);
-      return;
+    const isHere = sameView();
+    let { conversationId } = get();
+    if (get().planStatus === 'awaiting_step_clarification') {
+      void get().answerStepClarification(trimmed);
+      return conversationId;
     }
 
-    let { conversationId } = get();
     if (!conversationId) {
       try {
         const conv = await createDeepAgentConversation(
           trimmed.slice(0, 60) || 'Deep Agent Chat',
         );
+        if (!isHere()) return null;
         conversationId = conv.id;
         set({ conversationId });
-      } catch {
-        set({ error: 'Failed to create conversation', planStatus: 'error' });
-        return;
+      } catch (err) {
+        _keepText(err, trimmed);
+        if (isHere()) set({ error: 'Failed to create conversation', planStatus: 'error' });
+        return null;
       }
     }
 
@@ -145,80 +211,27 @@ export const useDeepAgentStore = create<DeepAgentState>((set, get) => ({
       origin: s.origin || resolvedOrigin,
     }));
 
-    const history = get().messages.map((m) => ({
-      role: m.role,
-      content:
-        m.messageType === 'clarification' && m.questions?.length
-          ? `${m.content}\n${m.questions.map((q, i) => `${i + 1}. ${q}`).join('\n')}`
-          : m.content,
-    }));
-
     const intent = get().originalIntent || trimmed;
 
-    const controller = streamDeepAgentPlan(
-      intent,
-      history,
-      (event: DeepAgentSSEEvent) => _handlePlanEvent(event),
-      (err: Error) => {
-        set({ error: err.message, planStatus: 'error', running: false });
-      },
-      () => {
-        set({ running: false });
-      },
-      conversationId ?? undefined,
-      agentIds,
-      resolvedOrigin,
-    );
-
-    set({ controller });
+    _makePlan(intent, conversationId, agentIds, resolvedOrigin);
 
     try {
-      if (conversationId) {
-        await saveDeepAgentMessage(conversationId, 'user', trimmed);
-      }
+      await _save(conversationId, 'user', trimmed);
     } catch {
       // non-critical
     }
+    return conversationId;
   },
 
   approvePlan: async () => {
-    const { currentPlan, conversationId, originalIntent } = get();
-    if (!currentPlan || !conversationId) return;
+    const { currentPlan, conversationId, originalIntent, origin, planStatus } = get();
+    if (!currentPlan || !conversationId || planStatus !== 'awaiting_approval') return;
 
-    set({ planStatus: 'executing', running: true, streamingContent: '', activeStep: null });
-
-    try {
-      const { run_id } = await startDeepAgentRun(
-        currentPlan,
-        conversationId,
-        originalIntent,
-        get().origin || undefined,
-      );
-      set({ runId: run_id });
-
-      if (conversationId) {
-        saveDeepAgentMessage(
-          conversationId, 'system', run_id, 'message',
-          { type: 'run_id', run_id },
-        ).catch(() => {});
-      }
-
-      const controller = subscribeDeepAgentRunEvents(
-        run_id,
-        (event: DeepAgentSSEEvent) => _handleExecuteEvent(event),
-        (err: Error) => {
-          set({ error: err.message, planStatus: 'error', running: false });
-        },
-        () => {
-          _finishExecutionIfStale();
-        },
-      );
-
-      set({ controller });
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to start run';
-      set({ error: message, planStatus: 'error', running: false });
-    }
+    set({ planStatus: 'executing', running: true, streamingContent: '', activeStep: null, error: null });
+    await _run(conversationId, 'Failed to start run', async () => {
+      await _saveApproval(conversationId, currentPlan);
+      return startDeepAgentRun(currentPlan, conversationId, originalIntent, origin || undefined);
+    });
   },
 
   rejectPlan: (feedback: string) => {
@@ -241,35 +254,12 @@ export const useDeepAgentStore = create<DeepAgentState>((set, get) => ({
       error: null,
     }));
 
-    const history = get().messages.map((m) => ({
-      role: m.role,
-      content:
-        m.messageType === 'clarification' && m.questions?.length
-          ? `${m.content}\n${m.questions.map((q, i) => `${i + 1}. ${q}`).join('\n')}`
-          : m.content,
-    }));
-
     const intent = get().originalIntent || feedback;
 
-    const controller = streamDeepAgentPlan(
-      intent,
-      history,
-      (event: DeepAgentSSEEvent) => _handlePlanEvent(event),
-      (err: Error) => {
-        set({ error: err.message, planStatus: 'error', running: false });
-      },
-      () => {
-        set({ running: false });
-      },
-      conversationId ?? undefined,
-      undefined,
-      get().origin || undefined,
-    );
-
-    set({ controller });
+    _makePlan(intent, conversationId, undefined, get().origin || undefined);
 
     if (conversationId) {
-      saveDeepAgentMessage(conversationId, 'user', feedback, 'plan_feedback').catch(() => {});
+      _save(conversationId, 'user', feedback, 'plan_feedback').catch(() => {});
     }
   },
 
@@ -294,84 +284,53 @@ export const useDeepAgentStore = create<DeepAgentState>((set, get) => ({
       pausedExecution: null,
     }));
 
-    try {
-      const { run_id } = await resumeDeepAgentRun(
-        currentPlan,
-        conversationId,
-        originalIntent,
-        pausedExecution.pausedAtStep,
-        answer,
-        pausedExecution.accumulatedContext,
-        get().origin || undefined,
-      );
-      set({ runId: run_id });
+    _save(conversationId, 'user', answer).catch(() => {});
+    await _run(conversationId, 'Failed to resume run', () => resumeDeepAgentRun(
+      currentPlan,
+      conversationId,
+      originalIntent,
+      pausedExecution.pausedAtStep,
+      answer,
+      pausedExecution.accumulatedContext,
+      get().origin || undefined,
+    ));
+  },
 
-      const controller = subscribeDeepAgentRunEvents(
-        run_id,
-        (event: DeepAgentSSEEvent) => _handleExecuteEvent(event),
-        (err: Error) => {
-          set({ error: err.message, planStatus: 'error', running: false });
-        },
-        () => {
-          _finishExecutionIfStale();
-        },
-      );
-
-      set({ controller });
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to resume run';
-      set({ error: message, planStatus: 'error', running: false });
-    }
-
-    saveDeepAgentMessage(conversationId, 'user', answer).catch(() => {});
+  leaveWaiting: (isOver = false) => {
+    get().controller?.abort();
+    set({ waiting: null, planStatus: isOver ? 'done' : 'left', running: false, runId: null, activeStep: null });
   },
 
   reset: () => {
-    const { controller, runId } = get();
-    if (controller) controller.abort();
+    const { runId, planStatus, conversationId } = get();
     if (runId) {
       terminateDeepAgentRun(runId).catch(() => {});
+    } else if (conversationId && planStatus === 'awaiting_approval') {
+      _save(conversationId, 'system', 'Plan dismissed.', 'message', { type: NOTE.dismissed }).catch(() => {});
     }
-    set({
-      messages: [],
-      currentPlan: null,
-      planStatus: 'idle',
-      conversationId: null,
-      originalIntent: '',
-      running: false,
-      streamingContent: '',
-      activeStep: null,
-      error: null,
-      controller: null,
-      pausedExecution: null,
-      runId: null,
-      origin: null,
-    });
+    get().clear();
+  },
+
+  clear: () => {
+    view += 1;
+    get().controller?.abort();
+    set(NOTHING);
   },
 
   loadConversation: async (id: string) => {
-    const { controller } = get();
-    if (controller) controller.abort();
-
-    set({
-      messages: [],
-      currentPlan: null,
-      planStatus: 'idle',
-      conversationId: id,
-      originalIntent: '',
-      running: false,
-      streamingContent: '',
-      activeStep: null,
-      error: null,
-      controller: null,
-      pausedExecution: null,
-      runId: null,
-    });
+    get().clear();
+    set({ conversationId: id });
+    const isHere = sameView();
 
     try {
       const conv = await getDeepAgentConversation(id);
+      if (!isHere()) return;
+      conv.messages ??= [];
+      const approval = approvalOf(conv);
+      const plansByRun = plansOfRuns(conv);
       let activeRunId: string | null = null;
-      const hydrated: DeepAgentChatMessage[] = (conv.messages || []).map((m) => {
+      let askedAt: number | undefined;
+      const hydrated: DeepAgentChatMessage[] = conv.messages.map((m) => {
         let plan: DeepAgentPlan | undefined;
         let questions: string[] | undefined;
         let rawOutput: string | undefined;
@@ -394,8 +353,9 @@ export const useDeepAgentStore = create<DeepAgentState>((set, get) => ({
         }
 
         const meta = m.metadata as Record<string, unknown> | undefined;
-        if (meta?.type === 'run_id' && typeof meta.run_id === 'string') {
+        if (meta?.type === NOTE.run && typeof meta.run_id === 'string') {
           activeRunId = meta.run_id;
+          askedAt = m.created_at ? Date.parse(m.created_at) : undefined;
         }
 
         if (m.message_type === 'step_result' && meta?.raw_output && typeof meta.raw_output === 'string') {
@@ -425,89 +385,235 @@ export const useDeepAgentStore = create<DeepAgentState>((set, get) => ({
           rawOutput,
           metadata: meta,
           timestamp: m.created_at || new Date().toISOString(),
+          ...(messageType === 'execution_done' ? { planMessageId: plansByRun.get(meta?.run_id) } : {}),
         };
       });
 
-      const visible = hydrated.filter((m) => {
-        const mt = m.metadata as Record<string, unknown> | undefined;
-        return !(mt?.type === 'run_id');
-      });
+      const visible = hydrated.filter((m) => !isNote(m));
 
       const lastPlan = [...visible].reverse().find((m) => m.messageType === 'plan');
+      if (approval) {
+        const status = { waiting: 'awaiting_approval', unknown: 'unknown', dropped: 'done' } as const;
+        set({
+          messages: visible,
+          currentPlan: lastPlan?.plan || null,
+          planStatus: status[approval],
+          originalIntent: visible.find((m) => m.role === 'user' && m.messageType === 'message')?.content || '',
+          origin: typeof lastPlan?.metadata?.origin === 'string' ? lastPlan.metadata.origin : null,
+        });
+        return;
+      }
       const lastUserMsg = [...visible].reverse().find((m) => m.role === 'user');
-      const hasDone = visible.some((m) => m.messageType === 'execution_done');
+      // An older plan can end after a newer one has begun: its end says nothing about the newer one.
+      const lastRunAt = hydrated.map((m) => m.metadata?.type === NOTE.run).lastIndexOf(true);
+      const ends = hydrated.filter((m) => m.messageType === 'execution_done');
+      const namedEnd = activeRunId && ends.find((m) => m.metadata?.run_id === activeRunId);
+      const laterEnd = [...hydrated.slice(lastRunAt + 1)].reverse().find((m) => m.messageType === 'execution_done');
+      const isOfOlderRun = !!activeRunId && !namedEnd && !!laterEnd?.metadata?.run_id;
+      const end = namedEnd || (isOfOlderRun ? undefined : laterEnd);
+      const isOver = !!end && (!activeRunId || !!namedEnd);
       let status: PlanStatus = 'idle';
-      if (conv.status === 'completed') status = 'done';
+      // The server stores a plan that the person stopped as a failed one, too.
+      if (end) status = end.metadata?.error ? 'error' : end.role === 'system' ? 'stopped' : 'done';
+      else if (isOfOlderRun) status = 'unknown';
+      else if (conv.status === 'completed') status = 'done';
       else if (conv.status === 'failed') status = 'error';
-      else if (conv.status === 'executing') status = 'done';
-      else if (hasDone) status = 'done';
+      else if (conv.status === 'executing') status = 'unknown';
       else if (lastPlan) status = 'done';
+      const runToAskFor = isOver ? null : activeRunId;
 
       set({
         messages: visible,
         currentPlan: lastPlan?.plan || null,
-        planStatus: status,
+        planStatus: runToAskFor ? 'idle' : status,
         originalIntent: lastUserMsg?.content || '',
         conversationId: id,
-        runId: activeRunId,
+        runId: runToAskFor,
       });
 
-      if (activeRunId) {
-        get().reconnectRun(activeRunId).catch(() => {});
-      }
+      if (runToAskFor) await get().reconnectRun(runToAskFor, { status, askedAt, hasEnd: !!end });
     } catch (err) {
-      set({ error: 'Failed to load conversation', planStatus: 'error' });
+      if (!isHere()) return;
+      const isGone = (err as { status?: number }).status === 404;
+      set(isGone
+        ? { error: 'This plan does not exist any more.', planStatus: 'error', conversationId: null }
+        : { error: isNotTaken(err) ? (err as Error).message : 'Failed to load conversation', planStatus: 'error' });
     }
   },
 
-  reconnectRun: async (runId: string) => {
-    try {
-      const status = await getDeepAgentRunStatus(runId);
-      if (status.status === 'done' || status.status === 'error' || status.status === 'terminated') {
-        set((s) => ({
-          planStatus: s.planStatus === 'executing' ? 'done' : s.planStatus,
-          running: false,
-          runId: null,
-        }));
-        return;
-      }
+  reconnectRun: async (runId, stored = { status: 'unknown' }) => {
+    const isHere = sameView();
+    /** Not when another plan is on the screen by now, or when this one is followed already. */
+    const isWanted = () => isHere() && !(get().running && get().controller);
+    if (!isWanted()) return;
+    // A run that the server does not show is like one that it has forgotten.
+    const status = await getDeepAgentRunStatus(runId)
+      .catch((err) => (isRefused(err) ? { run_id: runId, status: 'refused', last_event: undefined, last_event_id: undefined } : null));
+    if (!isWanted()) return;
 
-      set({
-        planStatus: 'executing',
-        running: true,
-        runId,
-        streamingContent: '',
-      });
-
-      const controller = subscribeDeepAgentRunEvents(
-        runId,
-        (event: DeepAgentSSEEvent) => _handleExecuteEvent(event),
-        (err: Error) => {
-          set({ error: err.message, planStatus: 'error', running: false });
-        },
-        () => {
-          _finishExecutionIfStale();
-        },
-        status.last_event_id,
-      );
-
-      set({ controller });
-    } catch {
-      set((s) => ({
-        planStatus: s.planStatus === 'executing' ? 'done' : s.planStatus,
-        running: false,
-        runId: null,
-      }));
+    const last = status?.last_event;
+    const ended = ENDS[status?.status ?? ''];
+    if (ended || last?.type === 'execution_paused') {
+      set({ running: false, runId: ended ? null : runId, ...(ended ? { planStatus: ended } : {}) });
+      if (last && !(ended && stored.hasEnd)) _handleExecuteEvent(last);
+    } else if (status?.status === 'running' || (status?.status === 'pending' && isStillQueued(stored.askedAt))) {
+      set({ planStatus: 'executing', running: true, runId, streamingContent: '', waiting: waitingStep(last) });
+      _subscribe(runId, status.last_event_id);
+    } else {
+      // Without an answer, what is stored can be older than this run.
+      const planStatus = status || stored.hasEnd ? stored.status : 'unknown';
+      set({ planStatus, running: false, runId: planStatus === 'unknown' ? runId : null });
     }
   },
 }));
+
+/** Lets a stream change the plan on the screen only while it is the one that the stream is of. */
+function _whileHere<A extends unknown[]>(isHere: () => boolean, act: (...args: A) => void) {
+  return (...args: A) => {
+    if (isHere()) act(...args);
+  };
+}
+
+/** Saves messages one after another, so that the server has them in the order in which they were sent. */
+let lastSave: Promise<unknown> = Promise.resolve();
+function _save(...message: Parameters<typeof saveDeepAgentMessage>): Promise<unknown> {
+  const isMine = sameSession();
+  const saving = lastSave.then(() => (isMine() ? saveDeepAgentMessage(...message) : undefined));
+  lastSave = saving.catch(() => {});
+  return saving;
+}
+
+/** The last plan that was made here, while it is not known to be saved. */
+let unsavedPlan: Parameters<typeof saveDeepAgentMessage> | null = null;
+
+function _savePlan(conversationId: string, plan: DeepAgentPlan): void {
+  const { origin } = useDeepAgentStore.getState();
+  const message: Parameters<typeof saveDeepAgentMessage> =
+    [conversationId, 'assistant', JSON.stringify(plan), 'plan', { ...SAVES_APPROVAL, ...(origin ? { origin } : {}) }];
+  unsavedPlan = message;
+  _save(...message).then(() => {
+    if (unsavedPlan === message) unsavedPlan = null;
+  }, () => {});
+}
+
+/** The plan still waits for an approval. */
+class NotStarted extends Error {}
+/** It does not wait any more: another page has approved or replaced it. */
+class NotWaiting extends Error {}
+
+/** Must come before the run: a plan that has no saved approval can be approved after a reload. */
+async function _saveApproval(conversationId: string, plan: DeepAgentPlan): Promise<void> {
+  const isMine = sameSession();
+  let isWaiting: boolean;
+  try {
+    await lastSave;
+    if (unsavedPlan?.[0] === conversationId) {
+      await _save(...unsavedPlan);
+      unsavedPlan = null;
+    }
+    const conv = await getDeepAgentConversation(conversationId);
+    isWaiting = approvalOf(conv) === 'waiting' && isSamePlan(newestPlan(conv), plan);
+    if (isWaiting && isMine()) await _save(conversationId, 'system', 'Plan approved.', 'message', { type: NOTE.approved });
+  } catch {
+    throw new NotStarted('Your approval could not be saved. Nothing was started. Please try again.');
+  }
+  if (!isWaiting || !isMine()) throw new NotWaiting();
+}
+
+/** Opens the one stream of the plan on the screen. */
+function _listen(open: (isHere: () => boolean) => AbortController): void {
+  const { getState, setState } = useDeepAgentStore;
+  getState().controller?.abort();
+  setState({ controller: open(sameView()) });
+}
+
+/** A text that was sent last, and refused because the sign-in has ended, waits for the next sign-in. */
+function _keepText(err: unknown, text?: string): void {
+  if ((err as { status?: number }).status !== 401) return;
+  const [last] = useDeepAgentStore.getState().messages.slice(-1);
+  keepRefused(text ?? (last?.role === 'user' ? last.content : ''));
+}
+
+/** Asks for a plan, with all that was said before. */
+function _makePlan(intent: string, conversationId: string | null, agentIds?: string[], origin?: string): void {
+  const { getState, setState } = useDeepAgentStore;
+  const history = getState().messages.map((m) => ({
+    role: m.role,
+    content:
+      m.messageType === 'clarification' && m.questions?.length
+        ? `${m.content}\n${m.questions.map((q, i) => `${i + 1}. ${q}`).join('\n')}`
+        : m.content,
+  }));
+  _listen((isHere) => streamDeepAgentPlan(
+    intent,
+    history,
+    _whileHere(isHere, (event: DeepAgentSSEEvent) => _handlePlanEvent(event, conversationId)),
+    _whileHere(isHere, (err: Error) => {
+      _keepText(err);
+      setState({
+        error: err.message, planStatus: 'error', running: false,
+        // The next request begins a new one.
+        ...(isConversationGone(err) ? { conversationId: null } : {}),
+      });
+    }),
+    _whileHere(isHere, () => setState({ running: false })),
+    conversationId ?? undefined,
+    agentIds,
+    origin,
+  ));
+}
+
+function _subscribe(runId: string, lastEventId?: string): void {
+  const { setState, getState } = useDeepAgentStore;
+  _listen((isHere) => subscribeDeepAgentRunEvents(
+    runId,
+    _whileHere(isHere, _handleExecuteEvent),
+    _whileHere(isHere, (err: Error) => setState({
+      error: err.message, planStatus: 'error', running: false, waiting: null, ...(isRefused(err) ? { runId: null } : {}),
+    })),
+    _whileHere(isHere, _finishExecutionIfStale),
+    lastEventId,
+    () => isHere() && !!getState().waiting,
+  ));
+}
+
+/** Starts a run and shows it. It is saved with its plan, also when another plan is on the screen by then. */
+async function _run(conversationId: string, failure: string, request: () => Promise<{ run_id: string }>): Promise<void> {
+  const [isHere, isMine] = [sameView(), sameSession()];
+  try {
+    const { run_id } = await request();
+    if (!isMine()) return;
+    _save(conversationId, 'system', run_id, 'message', { type: NOTE.run, run_id }).catch(() => {});
+    if (!isHere()) return;
+    useDeepAgentStore.setState({ runId: run_id });
+    _subscribe(run_id);
+  } catch (err) {
+    const isOver = !(err instanceof NotStarted || err instanceof NotWaiting) && isNotTaken(err);
+    const refusal = `${(err as Error).message} Nothing was started. You can ask for another plan.`;
+    // Its approval is saved already: without an end nobody would know after a reload that it never began.
+    if (isOver && isMine()) _save(conversationId, 'system', refusal, 'execution_done', { error: true }).catch(() => {});
+    if (!isHere()) return;
+    _keepText(err);
+    if (err instanceof NotWaiting) return useDeepAgentStore.getState().loadConversation(conversationId);
+    if (err instanceof NotStarted) {
+      useDeepAgentStore.setState({ error: err.message, planStatus: 'awaiting_approval', running: false });
+      return;
+    }
+    const error = isOver ? refusal : isLost(err) ? LOST_REQUEST : err instanceof Error ? err.message : failure;
+    useDeepAgentStore.setState({ error, planStatus: 'error', running: false });
+  }
+}
 
 // ── SSE stream-close safety net ──────────────────────────────────
 
 function _finishExecutionIfStale(): void {
   const { planStatus } = useDeepAgentStore.getState();
   if (planStatus === 'executing') {
-    useDeepAgentStore.setState({ planStatus: 'done', running: false, runId: null });
+    useDeepAgentStore.setState({
+      error: 'The connection ended before the server said how this plan ended. Open it again to see its results.',
+      planStatus: 'error',
+      running: false,
+    });
   } else {
     useDeepAgentStore.setState({ running: false });
   }
@@ -515,9 +621,7 @@ function _finishExecutionIfStale(): void {
 
 // ── Internal event handlers ─────────────────────────────────────
 
-function _handlePlanEvent(event: DeepAgentSSEEvent): void {
-  const state = useDeepAgentStore.getState();
-
+function _handlePlanEvent(event: DeepAgentSSEEvent, conversationId: string | null): void {
   switch (event.type) {
     case 'planning':
       break;
@@ -538,14 +642,7 @@ function _handlePlanEvent(event: DeepAgentSSEEvent): void {
           planStatus: 'awaiting_approval',
         }));
 
-        if (state.conversationId) {
-          saveDeepAgentMessage(
-            state.conversationId,
-            'assistant',
-            JSON.stringify(event.plan),
-            'plan',
-          ).catch(() => {});
-        }
+        if (conversationId) _savePlan(conversationId, event.plan);
       }
       break;
 
@@ -564,9 +661,9 @@ function _handlePlanEvent(event: DeepAgentSSEEvent): void {
         planStatus: 'awaiting_clarification',
       }));
 
-      if (state.conversationId) {
-        saveDeepAgentMessage(
-          state.conversationId,
+      if (conversationId) {
+        _save(
+          conversationId,
           'assistant',
           JSON.stringify({ message: event.message, questions }),
           'message',
@@ -589,7 +686,14 @@ function _handlePlanEvent(event: DeepAgentSSEEvent): void {
   }
 }
 
+/** The run that is followed is always of this plan. */
+const newestPlanId = () => useDeepAgentStore.getState().messages.filter((m) => m.messageType === 'plan').pop()?.id;
+
 function _handleExecuteEvent(event: DeepAgentSSEEvent): void {
+  const waiting = waitingStep(event);
+  useDeepAgentStore.setState({ waiting, ...(waiting ? { activeStep: null, streamingContent: '' } : {}) });
+  if (waiting) return;
+
   switch (event.type) {
     case 'step_start':
       useDeepAgentStore.setState({
@@ -639,16 +743,6 @@ function _handleExecuteEvent(event: DeepAgentSSEEvent): void {
         streamingContent: '',
         activeStep: null,
       }));
-
-      const state = useDeepAgentStore.getState();
-      if (state.conversationId) {
-        saveDeepAgentMessage(
-          state.conversationId,
-          'assistant',
-          JSON.stringify({ message: event.message, questions, step: event.step }),
-          'message',
-        ).catch(() => {});
-      }
       break;
     }
 
@@ -695,6 +789,7 @@ function _handleExecuteEvent(event: DeepAgentSSEEvent): void {
           completed_count: event.completed_count,
         },
         timestamp: new Date().toISOString(),
+        planMessageId: newestPlanId(),
       };
       useDeepAgentStore.setState((s) => ({
         messages: [...s.messages, doneMsg],
@@ -713,10 +808,11 @@ function _handleExecuteEvent(event: DeepAgentSSEEvent): void {
         content: toStr(event.message) || 'Run was cancelled.',
         messageType: 'execution_done',
         timestamp: new Date().toISOString(),
+        planMessageId: newestPlanId(),
       };
       useDeepAgentStore.setState((s) => ({
         messages: [...s.messages, terminatedMsg],
-        planStatus: 'done',
+        planStatus: 'stopped',
         running: false,
         activeStep: null,
         runId: null,
@@ -729,6 +825,7 @@ function _handleExecuteEvent(event: DeepAgentSSEEvent): void {
         error: toStr(event.content || event.message) || 'Execution failed',
         planStatus: 'error',
         running: false,
+        runId: null,
       });
       break;
   }

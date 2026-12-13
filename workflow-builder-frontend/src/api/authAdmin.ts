@@ -34,11 +34,6 @@ export async function listUsers(q?: string): Promise<AdminUserSummary[]> {
   return data;
 }
 
-export async function listPlatformRoles(): Promise<PlatformRoleRow[]> {
-  const { data } = await gatewayClient.get<PlatformRoleRow[]>('/admin/platform-roles');
-  return data;
-}
-
 export async function createPlatformRole(body: {
   user_id?: string;
   username?: string;
@@ -58,39 +53,9 @@ export async function updatePlatformRole(
   return data;
 }
 
-export async function deletePlatformRole(id: string): Promise<void> {
-  await gatewayClient.delete(`/admin/platform-roles/${id}`);
-}
-
 export async function listWorkflowRoles(): Promise<WorkflowRoleRow[]> {
   const { data } = await gatewayClient.get<WorkflowRoleRow[]>('/admin/workflow-roles');
   return data;
-}
-
-export async function createWorkflowRole(body: {
-  user_id?: string;
-  username?: string;
-  workflow_id: string;
-  workflow_name: string;
-  access_level: WorkflowAccessLevel;
-}): Promise<WorkflowRoleRow> {
-  const { data } = await gatewayClient.post<WorkflowRoleRow>('/admin/workflow-roles', body);
-  return data;
-}
-
-export async function updateWorkflowRole(
-  id: string,
-  body: { workflow_name?: string; access_level?: WorkflowAccessLevel },
-): Promise<WorkflowRoleRow> {
-  const { data } = await gatewayClient.patch<WorkflowRoleRow>(
-    `/admin/workflow-roles/${id}`,
-    body,
-  );
-  return data;
-}
-
-export async function deleteWorkflowRole(id: string): Promise<void> {
-  await gatewayClient.delete(`/admin/workflow-roles/${id}`);
 }
 
 export async function createUser(body: {

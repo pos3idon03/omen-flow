@@ -1,24 +1,19 @@
 import { useEffect, useState } from 'react';
 import { useChannelStore } from '../../stores/channelStore';
 import { useUIStore } from '../../stores/uiStore';
-import { Mail, Inbox, Send, Plus, Trash2, Loader2, MessageCircle, Calendar } from 'lucide-react';
+import { Hash, Send, Plus, Trash2, Loader2 } from 'lucide-react';
 import type { TriggerChannel } from '../../types/channel';
+import { useCanBuild } from '../../hooks/useRole';
 import AddChannelModal from '../modals/AddChannelModal';
 
 const CHANNEL_ICONS: Record<string, React.ReactNode> = {
-  gmail: <Mail size={20} />,
-  outlook: <Inbox size={20} />,
   telegram: <Send size={20} />,
-  whatsapp: <MessageCircle size={20} />,
-  google_calendar: <Calendar size={20} />,
+  slack: <Hash size={20} />,
 };
 
 const CHANNEL_COLORS: Record<string, string> = {
-  gmail: 'text-red-400',
-  outlook: 'text-blue-400',
   telegram: 'text-sky-400',
-  whatsapp: 'text-green-400',
-  google_calendar: 'text-yellow-400',
+  slack: 'text-purple-400',
 };
 
 interface ChannelsSidebarProps {
@@ -27,11 +22,14 @@ interface ChannelsSidebarProps {
 
 export default function ChannelsSidebar({ collapsed }: ChannelsSidebarProps) {
   const channels = useChannelStore((s) => s.channels);
+  const loading = useChannelStore((s) => s.loading);
+  const error = useChannelStore((s) => s.error);
   const fetchChannels = useChannelStore((s) => s.fetchChannels);
   const activateChannel = useChannelStore((s) => s.activateChannel);
   const deactivateChannel = useChannelStore((s) => s.deactivateChannel);
   const deleteChannel = useChannelStore((s) => s.deleteChannel);
   const addToast = useUIStore((s) => s.addToast);
+  const canBuild = useCanBuild();
 
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [editChannel, setEditChannel] = useState<TriggerChannel | null>(null);
@@ -77,22 +75,40 @@ export default function ChannelsSidebar({ collapsed }: ChannelsSidebarProps) {
               Channels
             </span>
           )}
-          <button
-            onClick={() => {
-              setEditChannel(null);
-              setAddModalOpen(true);
-            }}
-            className={`p-1 rounded hover:bg-spotify-gray/50 text-spotify-silver hover:text-spotify-green transition-colors ${
-              collapsed ? 'mx-auto' : ''
-            }`}
-            title="Add Channel"
-          >
-            <Plus size={18} />
-          </button>
+          {canBuild && (
+            <button
+              onClick={() => {
+                setEditChannel(null);
+                setAddModalOpen(true);
+              }}
+              className={`p-1 rounded hover:bg-spotify-gray/50 text-spotify-silver hover:text-spotify-green transition-colors ${
+                collapsed ? 'mx-auto' : ''
+              }`}
+              title="Add Channel"
+              aria-label="Add Channel"
+            >
+              <Plus size={18} />
+            </button>
+          )}
         </div>
 
         {channels.length === 0 && !collapsed && (
-          <p className="text-xs text-spotify-lightgray px-6">No channels</p>
+          loading ? (
+            <p role="status" className="text-xs text-spotify-silver px-6">Loading channels...</p>
+          ) : error ? (
+            <div role="alert" className="px-6 text-xs text-spotify-red">
+              <p>{error}</p>
+              <button
+                type="button"
+                onClick={() => fetchChannels()}
+                className="mt-1 font-medium text-spotify-silver underline hover:text-spotify-white"
+              >
+                Try again
+              </button>
+            </div>
+          ) : (
+            <p className="text-xs text-spotify-lightgray px-6">No channels</p>
+          )
         )}
 
         <div className="flex flex-col gap-0.5">
@@ -104,13 +120,21 @@ export default function ChannelsSidebar({ collapsed }: ChannelsSidebarProps) {
               }`}
             >
               <span className={`shrink-0 ${CHANNEL_COLORS[ch.channel_type] || 'text-spotify-silver'}`}>
-                {CHANNEL_ICONS[ch.channel_type] ?? <Mail size={20} />}
+                {CHANNEL_ICONS[ch.channel_type] ?? <Send size={20} />}
               </span>
 
-              {!collapsed && (
+              {!collapsed && !canBuild && (
+                <>
+                  <p className="flex-1 min-w-0 text-sm text-spotify-white truncate">{ch.name}</p>
+                  <span className="text-xs text-spotify-silver">{ch.is_active ? 'On' : 'Off'}</span>
+                </>
+              )}
+
+              {!collapsed && canBuild && (
                 <>
                   <button
                     className="flex-1 min-w-0 text-left"
+                    aria-label={`Edit ${ch.name}`}
                     onClick={() => {
                       setEditChannel(ch);
                       setAddModalOpen(true);
@@ -121,9 +145,12 @@ export default function ChannelsSidebar({ collapsed }: ChannelsSidebarProps) {
 
                   <button
                     onClick={() => handleToggle(ch)}
+                    role="switch"
+                    aria-checked={ch.is_active}
+                    aria-label={ch.name}
                     disabled={togglingId === ch.id}
                     className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
-                      ch.is_active ? 'bg-spotify-green' : 'bg-spotify-lightgray/40'
+                      ch.is_active ? 'bg-spotify-green' : 'bg-spotify-line/40'
                     }`}
                     title={ch.is_active ? 'Deactivate' : 'Activate'}
                   >
@@ -141,6 +168,7 @@ export default function ChannelsSidebar({ collapsed }: ChannelsSidebarProps) {
                     onClick={() => handleDelete(ch)}
                     className="p-0.5 rounded text-spotify-lightgray hover:text-red-400 transition-colors shrink-0"
                     title="Delete"
+                    aria-label={`Delete ${ch.name}`}
                   >
                     <Trash2 size={14} />
                   </button>
@@ -150,7 +178,7 @@ export default function ChannelsSidebar({ collapsed }: ChannelsSidebarProps) {
               {collapsed && (
                 <span
                   className={`absolute right-2 top-1/2 -translate-y-1/2 w-1.5 h-1.5 rounded-full ${
-                    ch.is_active ? 'bg-spotify-green' : 'bg-spotify-lightgray'
+                    ch.is_active ? 'bg-spotify-green' : 'bg-spotify-line'
                   }`}
                 />
               )}

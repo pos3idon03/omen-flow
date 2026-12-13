@@ -7,9 +7,9 @@ from app.dtos.tool_playground_dto import (
     PlaygroundResponse,
     PlaygroundStep,
 )
-from app.features.auth import AuthContext, get_auth_context
+from app.features.auth.dependencies import require_builder_dep
 from app.features.tools.tool_playground import run_playground
-from app.utils.errors import ToolNotFoundError, WorkflowBuilderError
+from app.utils.errors import WorkflowBuilderError, text_for_people
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -19,11 +19,11 @@ router = APIRouter()
 @router.post(
     "/{tool_id}/playground",
     response_model=PlaygroundResponse,
+    dependencies=[Depends(require_builder_dep)],
 )
 async def playground_endpoint(
     tool_id: str,
     request: PlaygroundRequest,
-    ctx: AuthContext = Depends(get_auth_context),
 ):
     """Run a playground session: LLM plans and executes MCP tool calls."""
     try:
@@ -34,7 +34,6 @@ async def playground_endpoint(
         )
         result = await run_playground(
             tool_id, request.prompt,
-            user_id=ctx.user_id,
             attachments=attachments,
         )
         return PlaygroundResponse(
@@ -44,13 +43,8 @@ async def playground_endpoint(
             success=result["success"],
             error=result.get("error"),
         )
-    except ToolNotFoundError as e:
-        raise HTTPException(status_code=404, detail=e.message)
     except WorkflowBuilderError as e:
         raise HTTPException(status_code=e.status_code, detail=e.message)
     except Exception as e:
-        logger.error("Playground failed for tool %s: %s", tool_id, e)
-        raise HTTPException(
-            status_code=500,
-            detail=f"Playground execution failed: {e}",
-        )
+        logger.error("Playground failed for tool %s: %s", tool_id, type(e).__name__)
+        raise HTTPException(status_code=500, detail=text_for_people(e))

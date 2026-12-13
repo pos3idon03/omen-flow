@@ -39,7 +39,7 @@ export default function UserMenu() {
       <button
         onClick={() => setOpen((prev) => !prev)}
         className="flex items-center gap-2 px-3 h-9 rounded-full
-          bg-spotify-gray hover:bg-spotify-lightgray transition-colors"
+          bg-spotify-gray hover:bg-spotify-line transition-colors"
         aria-label="User menu"
       >
         <User size={18} className="text-spotify-white" />

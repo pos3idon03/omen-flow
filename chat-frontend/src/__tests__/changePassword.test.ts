@@ -67,11 +67,11 @@ describe('2FA API (TOTP)', () => {
       recovery_codes: ['code1', 'code2', 'code3'],
     });
 
-    const result = await authApi.setup2FA();
+    const result = await authApi.setup2FA('mypassword');
     expect(result.qr_code_uri).toContain('data:image/png');
     expect(result.secret).toBeTruthy();
     expect(result.recovery_codes).toHaveLength(3);
-    expect(authApi.setup2FA).toHaveBeenCalledWith();
+    expect(authApi.setup2FA).toHaveBeenCalledWith('mypassword');
   });
 
   it('verifies 2FA setup', async () => {

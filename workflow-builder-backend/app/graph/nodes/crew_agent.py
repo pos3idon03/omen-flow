@@ -29,6 +29,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
+from app.features.workflow.agent_text import FAILED, note
 from app.graph.nodes.agent_node.tool_recovery_middleware import ToolRecoveryMiddleware
 from app.utils.image_upload import extract_and_upload_images
 from app.utils.llm_compat.shared import extract_last_ai_text
@@ -130,7 +131,6 @@ async def run_crew(
     node_name: str,
     crew_config: dict[str, Any],
     guard_configs: dict[str, dict[str, Any]] | None = None,
-    approved_tools: set[str] | None = None,
     execute_tool_calls_fn: Any = None,
     normalize_content_fn: Any = None,
     has_tool_calls_fn: Any = None,
@@ -143,7 +143,6 @@ async def run_crew(
     build the final state update dict.
     """
     guard_configs = guard_configs or {}
-    approved_tools = approved_tools or set()
 
     members = crew_config.get("members", [])
     delegation = crew_config.get("delegation", "deny")
@@ -181,19 +180,15 @@ async def run_crew(
         except Exception as e:
             logger.error(
                 "Agent '%s': crew supervisor routing failed: %s",
-                node_name, e, exc_info=True,
+                node_name, type(e).__name__,
             )
-            all_new_messages.append(
-                AIMessage(content=f"Crew routing failed: {str(e)[:200]}")
-            )
-            status = f"failure:crew_routing:{str(e)[:100]}"
+            all_new_messages.append(AIMessage(content=FAILED))
+            status = f"failure:crew_routing:{type(e).__name__}"
             break
 
         if routing.finish or not routing.next_member:
             logger.info("Agent '%s': crew supervisor decided to finish", node_name)
-            decision_msg = AIMessage(
-                content=f"[Crew round {round_idx}] Finishing — all members have contributed.",
-            )
+            decision_msg = note(f"[Crew round {round_idx}] Finishing — all members have contributed.")
             all_new_messages.append(decision_msg)
             supervisor_context.append(decision_msg)
             break
@@ -215,12 +210,7 @@ async def run_crew(
             supervisor_context.append(correction)
             continue
 
-        delegation_msg = AIMessage(
-            content=(
-                f"[Crew round {round_idx}] Delegating to '{member_name}': "
-                f"{routing.instruction}"
-            ),
-        )
+        delegation_msg = note(f"[Crew round {round_idx}] Delegating to '{member_name}': {routing.instruction}")
         all_new_messages.append(delegation_msg)
         supervisor_context.append(delegation_msg)
 
@@ -238,7 +228,6 @@ async def run_crew(
             tool_map=member_tool_map,
             node_name=node_name,
             guard_configs=guard_configs,
-            approved_tools=approved_tools,
             execute_tool_calls_fn=execute_tool_calls_fn,
             normalize_content_fn=normalize_content_fn,
             has_tool_calls_fn=has_tool_calls_fn,
@@ -291,7 +280,6 @@ async def _run_member_step(
     tool_map: dict[str, Any],
     node_name: str,
     guard_configs: dict[str, dict[str, Any]],
-    approved_tools: set[str],
     execute_tool_calls_fn: Any,
     normalize_content_fn: Any,
     has_tool_calls_fn: Any,
@@ -365,14 +353,13 @@ async def _run_member_step(
             tool_results = await execute_tool_calls_fn(
                 response.tool_calls, tool_map, node_name,
                 guard_configs=guard_configs,
-                approved_tools=approved_tools,
             )
 
             recovery_action = await recovery.process_tool_results(tool_results)
             new_messages.extend(tool_results)
 
             if recovery_action.type == "escalate":
-                pending_guard = [recovery_action.escalation_data]
+                pending_guard = [{"ask": recovery_action.escalation_data}]
                 new_messages.extend(recovery_action.extra_messages)
                 status = f"tool_failure_escalation:{recovery_action.failed_tool}"
                 return new_messages, status, pending_guard
@@ -396,7 +383,7 @@ async def _run_member_step(
                     "Agent '%s' member '%s' LLM follow-up failed (%d/%d, round %d): %s",
                     node_name, member_name,
                     consecutive_llm_failures, _MAX_CONSECUTIVE_LLM_FAILURES,
-                    rounds, llm_exc,
+                    rounds, type(llm_exc).__name__,
                 )
                 if consecutive_llm_failures >= _MAX_CONSECUTIVE_LLM_FAILURES:
                     raise
@@ -414,23 +401,15 @@ async def _run_member_step(
 
     except Exception as e:
         if GuardApprovalRequired and isinstance(e, GuardApprovalRequired):
-            pending_guard = [e.guard_data]
-            blocked_tool = e.guard_data.get("tool_name", "unknown")
-            response = AIMessage(
-                content=f"Action '{blocked_tool}' requires human approval. Waiting for approval.",
-            )
-            new_messages.append(response)
-            return new_messages, f"guard_pending:{blocked_tool}", pending_guard
+            new_messages.extend(e.results)
+            return new_messages, f"guard_pending:{e.tool_name}", e.waiting
 
         logger.error(
             "Agent '%s' member '%s' failed: %s",
-            node_name, member_name, e, exc_info=True,
+            node_name, member_name, type(e).__name__,
         )
-        reason = str(e)[:200]
-        new_messages.append(
-            AIMessage(content=f"Member '{member_name}' failed: {reason}"),
-        )
-        return new_messages, f"failure:{reason}", []
+        new_messages.append(AIMessage(content=FAILED))
+        return new_messages, f"failure:{type(e).__name__}", []
 
     return new_messages, status, []
 
@@ -464,10 +443,7 @@ async def _synthesize_crew(
         response = await llm.ainvoke(synth_context)
         return [synthesis_instruction, response]
     except Exception as e:
-        logger.error("Crew synthesis failed: %s", e, exc_info=True)
-        return [
-            synthesis_instruction,
-            AIMessage(content=f"Crew synthesis failed: {str(e)[:200]}"),
-        ]
+        logger.error("Crew synthesis failed: %s", type(e).__name__)
+        return [synthesis_instruction, AIMessage(content=FAILED)]
 
 

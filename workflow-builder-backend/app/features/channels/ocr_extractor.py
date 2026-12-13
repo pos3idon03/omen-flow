@@ -8,13 +8,13 @@ documents-reader call fails or is unavailable.
 import base64
 import os
 
+from app.utils.config import get_documents_reader_url
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
 OCR_ENABLED = os.getenv("OCR_ENABLED", "true").lower() in ("true", "1", "yes")
 OCR_FALLBACK_MODEL = os.getenv("OCR_FALLBACK_MODEL", "")
-DOCUMENTS_READER_URL = os.getenv("DOCUMENTS_READER_URL", "").rstrip("/")
 MAX_OCR_CHARS = 50_000
 
 _EXT_TO_MIME = {
@@ -44,15 +44,16 @@ async def extract_text_from_image(file_bytes: bytes, filename: str) -> str | Non
 
 async def _ocr_via_documents_reader(file_bytes: bytes, filename: str) -> str | None:
     """POST the image to documents-reader /ocr/image and return extracted text."""
-    if not DOCUMENTS_READER_URL:
-        logger.warning("DOCUMENTS_READER_URL not set; skipping remote OCR for %s", filename)
+    reader_url = get_documents_reader_url()
+    if not reader_url:
+        logger.warning("DOCUMENTS_READER_URL not set; skipping remote OCR")
         return None
 
     import httpx
 
     ext = os.path.splitext(filename)[1].lstrip(".").lower()
     content_type = _EXT_TO_MIME.get(ext, "image/png")
-    url = f"{DOCUMENTS_READER_URL}/ocr/image"
+    url = f"{reader_url}/ocr/image"
 
     try:
         async with httpx.AsyncClient(timeout=300) as client:
@@ -65,12 +66,11 @@ async def _ocr_via_documents_reader(file_bytes: bytes, filename: str) -> str | N
             text = (data.get("extracted_text") or "").strip()
             if text:
                 logger.info(
-                    "documents-reader OCR extracted %d chars from %s",
-                    len(text), filename,
+                    "documents-reader OCR extracted %d chars", len(text),
                 )
             return text or None
     except Exception as exc:
-        logger.warning("documents-reader OCR failed for %s: %s", filename, exc)
+        logger.warning("documents-reader OCR failed: %s", type(exc).__name__)
         return None
 
 
@@ -86,20 +86,25 @@ async def extract_text_with_llm_vision(
     filename: str,
     model: str,
     api_key: str,
+    api_base: str = "",
 ) -> str | None:
     """Extract text from an image using a specific vision-capable LLM.
 
     Unlike ``_ocr_with_llm_fallback`` (which reads model from env vars),
-    this accepts an explicit ``model`` and ``api_key`` so the caller can
-    route to whichever LLM the agent has configured.
+    this accepts an explicit ``model``, ``api_key`` and ``api_base`` so the
+    caller can route to whichever LLM the agent has configured.
     """
     try:
         import litellm
 
+        from app.features.workflow.llm_provider import check_model_address, key_for
+
+        check_model_address(model.split("/", 1)[0], api_base)
         data_uri = _encode_image_data_uri(file_bytes, filename)
         response = await litellm.acompletion(
             model=model,
-            api_key=api_key or None,
+            api_key=key_for(api_base, api_key),
+            api_base=api_base if "://" in api_base else None,  # for Vertex AI it can be a location
             messages=[
                 {
                     "role": "user",
@@ -120,13 +125,12 @@ async def extract_text_with_llm_vision(
 
         if text:
             logger.info(
-                "LLM vision OCR (%s) extracted %d chars from %s",
-                model, len(text), filename,
+                "LLM vision OCR (%s) extracted %d chars", model, len(text),
             )
         return text or None
 
     except Exception as exc:
-        logger.warning("LLM vision OCR failed for %s (%s): %s", filename, model, exc)
+        logger.warning("LLM vision OCR failed (%s): %s", model, type(exc).__name__)
         return None
 
 
@@ -154,7 +158,13 @@ async def extract_text_with_ocr_api(
     """
     import httpx
 
-    base_url = (api_base or "https://api.mistral.ai").rstrip("/")
+    from app.features.workflow.llm_provider import check_model_address
+
+    vendor = model.split("/", 1)[0]
+    if not api_base and vendor != "mistral":
+        logger.warning("The OCR model %s has no address, so it is not asked", model)
+        return None  # the address below is Mistral's, and the key is not
+    base_url = (api_base or "https://api.mistral.ai").rstrip("/").removesuffix("/v1")
     model_name = model.split("/", 1)[-1] if "/" in model else model
     url = f"{base_url}/v1/ocr"
 
@@ -173,6 +183,7 @@ async def extract_text_with_ocr_api(
     }
 
     try:
+        check_model_address(vendor, api_base)
         async with httpx.AsyncClient(timeout=120) as client:
             resp = await client.post(url, json=payload, headers=headers)
             resp.raise_for_status()
@@ -190,13 +201,12 @@ async def extract_text_with_ocr_api(
 
         if text:
             logger.info(
-                "OCR API (%s) extracted %d chars from %s",
-                model, len(text), filename,
+                "OCR API (%s) extracted %d chars", model, len(text),
             )
         return text or None
 
     except Exception as exc:
-        logger.warning("OCR API extraction failed for %s (%s): %s", filename, model, exc)
+        logger.warning("OCR API extraction failed (%s): %s", model, type(exc).__name__)
         return None
 
 
@@ -210,7 +220,7 @@ async def _ocr_with_llm_fallback(file_bytes: bytes, filename: str) -> str | None
     if not model:
         model = os.getenv("OCR_LLM_MODEL", "")
     if not model:
-        logger.info("No OCR fallback model configured; skipping LLM OCR for %s", filename)
+        logger.info("No OCR fallback model configured; skipping LLM OCR")
         return None
 
     return await extract_text_with_llm_vision(file_bytes, filename, model, api_key="")

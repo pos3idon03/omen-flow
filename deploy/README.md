@@ -1,4 +1,7 @@
-# Local deployment
+# Deployment
+
+This page covers your own computer first, then
+[one Linux server](#running-on-a-server).
 
 The stack runs with **no `.env` files and no API keys**:
 
@@ -8,7 +11,7 @@ docker compose up --build -d
 
 Then open <http://127.0.0.1:3000> (builder) or <http://127.0.0.1:3001> (chat).
 On Windows use `127.0.0.1`, not `localhost` (IPv6 loopback vs Docker publish).
-Sign in with a mock user: `admin` / `admin123` or `dev` / `dev12345`.
+Sign in with a mock user: `admin@local` / `admin123` or `dev@local` / `dev12345`.
 
 Requires Docker Compose 2.24 or newer (optional `env_file` entries).
 
@@ -35,8 +38,6 @@ Enable with `--profile <name>` or `COMPOSE_PROFILES=a,b`:
 | `mcp` | MCP tool servers, Gotenberg, SearXNG |
 | `ocr` | `documents-reader` (PaddleOCR, up to 8 GB RAM) |
 | `graph` | Neo4j for graph RAG |
-| `skyvern` | Skyvern, its Postgres, MCP proxy (needs `mcp-skyvern/skyvern.env`) |
-| `browser-use` | browser-use MCP (needs LLM credentials in `browser-use-mcp/.env`) |
 | `sandbox` | Code-execution sandbox (build `sandbox-base` first, see compose comments) |
 | `tracing` | Phoenix + its Postgres (also set `PHOENIX_ENABLED=true`) |
 | `monitoring` | Prometheus, Loki, Promtail, Grafana, cAdvisor, exporters, arq-ui |
@@ -57,7 +58,10 @@ automatically). To change it:
   `OLLAMA_API_BASE=http://host.docker.internal:11434`.
 - Hosted model: `LLM_MODEL=gemini/gemini-2.5-flash` plus `GEMINI_API_KEY=...`
   (or the matching key for another provider).
-- NVIDIA GPU: add `-f deploy/compose.gpu.yml`.
+- NVIDIA GPU, on your own computer:
+  `docker compose -f docker-compose.yml -f deploy/compose.gpu.yml --profile ollama up -d`.
+  On a server, append the file to `COMPOSE_FILE` in `.env` instead
+  ([why](#3-start)).
 
 The backend also reads models configured in the UI (stored in the database),
 which take precedence over `LLM_MODEL`.
@@ -71,19 +75,129 @@ read after them and win:
 |---|---|
 | `auth-gateway/.env` | `auth-gateway` |
 | `workflow-builder-backend/.env` | backend and worker |
-| `browser-use-mcp/.env` | `browser-use` |
-| `mcp-skyvern/skyvern.env` | `skyvern` |
+
+To close sign-up on your own computer, set `SIGNUP_ENABLED=false` in both the root
+`.env`, which hides the form, and `auth-gateway/.env`, which refuses it.
 
 Deployment-wide values (ports, shared secrets) come from your shell or a root
-`.env` through Compose interpolation: `JWT_SECRET`, `ENCRYPTION_KEY`,
-`MOCK_USERS_JSON`, `APP_ENV`, `APP_DB_USER`, `APP_DB_PASSWORD`, `APP_DB_NAME`,
-`APP_DB_PORT`, `OLLAMA_MEMORY_LIMIT`, and others referenced as `${VAR:-default}`
+`.env` through Compose interpolation: `LISTEN_ADDRESS`, `JWT_SECRET`, `ENCRYPTION_KEY`,
+`AUTH_SERVICE_KEY`, `AUTH_GATEWAY_URL`, `REDIS_PASSWORD`, `SANDBOX_API_KEY`, `SANDBOX_NETWORK`, `MOCK_USERS_JSON`, `APP_ENV`,
+`APP_DB_USER`, `APP_DB_PASSWORD`, `APP_DB_NAME`, `OLLAMA_MEMORY_LIMIT`, and others referenced as `${VAR:-default}`
 in `docker-compose.yml`.
 
 > [!WARNING]
-> The default `JWT_SECRET`, `ENCRYPTION_KEY`, database passwords and mock users
-> are public development values. Set your own before exposing the stack beyond
-> your machine.
+> The default keys, passwords and mock users are public development values. On
+> a server, use the [server setup](#running-on-a-server), which refuses to start
+> with them.
+
+### Ports, Redis and the sandbox
+
+Every published port answers on `127.0.0.1` only, so nothing else in your network
+reaches the app. Redis, `app-db` and `sandbox-service` publish no port.
+
+- **Redis** asks for `REDIS_PASSWORD`. To look inside, run
+  `docker exec -it redis redis-cli`, which already knows the password.
+- **Another Redis:** put its address in `REDIS_URL` in
+  `workflow-builder-backend/.env`. The root `.env` does not work for it.
+
+  | `REDIS_URL` | Password used |
+  |---|---|
+  | `redis://host:6379/0` | `REDIS_PASSWORD` |
+  | `redis://:secret@host:6379/0` | `secret` |
+  | `redis://user:secret@host:6379/0` | `secret`, for `user` |
+  | `redis://:@host:6379/0` | None, for a Redis without a password |
+
+  Percent-encode special characters in the address. `REDIS_PASSWORD` needs none.
+- **The app database:** `docker exec -it app-db psql -U omen`. To open port 5434 on
+  `127.0.0.1` for a database program, use `deploy/compose.app-db-port.yml`. On a
+  server, append it to `COMPOSE_FILE` ([why](#3-start)).
+- **A website of your own that calls the app:** no other website may call the gateway or the
+  backend from a browser. Name it in `CORS_ORIGINS` (separated by commas), at home in `auth-gateway/.env`
+  and `workflow-builder-backend/.env`, on a server in the root `.env`. The builder and the chat need no entry. `*` lets in every website.
+- **`sandbox-service`** answers only calls with `SANDBOX_API_KEY`. The backend and the
+  worker send it, and only they share a network with the service.
+
+### From a phone or another computer at home
+
+> [!WARNING]
+> The passwords of `admin@local` and `dev@local` are public, and so is the default `JWT_SECRET`, with
+> which anyone can sign in without a password. Set both values below first. Do this only in a network
+> that you trust, and never forward these ports in your router. For the internet, use the
+> [server setup](#running-on-a-server).
+
+In the root `.env`, with your own password and with the key that `openssl rand -hex 32` prints:
+
+```
+LISTEN_ADDRESS=0.0.0.0
+JWT_SECRET=<the key>
+MOCK_USERS_JSON=[{"username":"admin","password":"<your password>","email":"admin@local","platform_role":"SuperAdmin"}]
+```
+
+Run `docker compose up -d`. Then open `http://<address of this computer>:3001` (chat) or `:3000`
+(builder) on the phone. `hostname -I` (Linux), `ipconfig` (Windows) or the network settings show the
+address, such as `192.168.1.20`. If nothing opens, allow the two ports in the firewall of the computer.
+
+`LISTEN_ADDRESS` also opens the gateway (8100) and the backend (8000). With the address of this
+computer in your network in place of `0.0.0.0`, only that network reaches it, but `127.0.0.1` no longer works.
+
+### How long a sign-in lasts
+
+Seven days from the password (`JWT_EXPIRE_DAYS`). It ends earlier, on every device, when the password,
+the second factor or the role changes or the person is deleted; whoever changes their own password stays
+signed in there. A change reaches the backend with the next token, so within 15 minutes
+(`ACCESS_TOKEN_MINUTES`). A run or a plan that is under way then still goes on to its end. More in
+[auth-gateway/README.md](../auth-gateway/README.md#when-a-sign-in-ends).
+
+### Personal bots and the gateway
+
+A person's own Slack or Telegram bot starts only the workflows that they may run at that
+moment. For this the backend and the worker ask the gateway, at `AUTH_GATEWAY_URL`, with
+`AUTH_SERVICE_KEY`. All three need the same key. If it is missing or wrong, or the gateway
+does not answer, personal bots start nothing and say so. Shared bots and schedules do
+not ask.
+
+With `ENFORCE_AUTH=false` nothing is asked and a personal bot may start everything, as
+everybody may in the app.
+
+### Models and MCP servers in your own network
+
+Builders enter the addresses of models and MCP servers in the app. The backend refuses
+an address in a private network when it is saved, tested and used, also after a
+redirect. Otherwise such an address could lead to Redis or the databases.
+
+To use Ollama, LM Studio or an MCP server in your own network, name its host in
+`ALLOWED_PRIVATE_HOSTS` in the root `.env`, then run `docker compose up -d`:
+
+```
+ALLOWED_PRIVATE_HOSTS=host.docker.internal,gpu.lan,192.168.1.20
+```
+
+- Write host names or IP addresses without ports, separated by commas.
+- On your own computer the default is `host.docker.internal`, which is the computer
+  itself. Keep it in the list when you add others. On a server the list is empty.
+- `host.docker.internal` covers every port of that computer that containers can reach.
+- The services of `docker-compose.yml`, such as `redis` or `postgrest`, are refused even
+  when they are in the list.
+- The bundled MCP services, and the model server in `OLLAMA_API_BASE` or `LLM_API_BASE`,
+  need no entry.
+
+### What sandbox code can reach
+
+Nothing: by default it has no network at all. It cannot call web addresses or install
+packages. Python is there with pandas, numpy, scipy, matplotlib, openpyxl, XlsxWriter,
+python-docx and pypdf.
+
+`SANDBOX_NETWORK=bridge` in the root `.env`, then `docker compose up -d`, gives it the internet.
+It stays cut off from Redis, the databases and `sandbox-service`, but the code, which a model
+wrote, can then also send your data anywhere and reach your computer and your local network:
+
+- **Docker Desktop:** every port that is open on your computer, `127.0.0.1` included,
+  through `host.docker.internal`. That covers the published ports of this stack (the
+  gateway with its public development users, Neo4j, Grafana and the other modules you
+  turned on, and `app-db` if you opened its port) and any other program you run.
+- **Docker Engine on Linux:** the ports that are open to your network, with `LISTEN_ADDRESS`
+  also the gateway, backend and frontends, but not those on `127.0.0.1`.
+- **Both:** the other devices in your network, such as the router, a NAS or a printer.
 
 ## Limitations of the local database
 
@@ -94,10 +208,281 @@ in `docker-compose.yml`.
 - **No Supabase Auth.** Identity comes from the auth-gateway. Foreign keys to
   `auth.users` are dropped by `deploy/db/migrate.sh` so mock-user ids can be
   stored.
-- **No Nango.** Nango-backed integrations (Gmail, GitHub, ...) are not part of
-  the local stack.
 - `supabase-gateway` ignores API keys and runs every request as `service_role`.
   It is only reachable on the compose network; never publish its port.
+
+## Running on a server
+
+For one Linux server: Contabo, or a virtual machine on Azure or AWS. It needs
+Docker Engine 28 or newer and Docker Compose 2.24.4 or newer (`docker version`,
+`docker compose version`). Before version 28, other machines on the same network
+could reach ports that Docker publishes on `127.0.0.1`.
+
+Use a virtual machine, not a managed container service (Azure Container Apps,
+AWS Fargate): the sandbox starts containers itself and needs the Docker socket.
+
+`docker-compose.server.yml` adds to the local setup: every password and key is
+required, real accounts replace the mock users, and only the gateway, backend and
+frontends publish a port, on `127.0.0.1`, for an HTTPS proxy on the same server.
+
+### 1. Accounts
+
+Real accounts (`AUTH_PROVIDER=real`) need a [Supabase](https://supabase.com)
+project, hosted or your own. It holds the accounts and their roles. Workflows and
+all other data stay in `app-db` on your server. There is no account store without
+Supabase.
+
+The gateway creates the first administrator at its first start, from
+`SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD`. Sign in with it and change
+the password.
+
+Add other people on the builder's **Roles** page (`/roles`). They choose their first
+password with **Forgot password**, which needs a mail server (`SMTP_*`). Without one,
+create the person with a password in the Supabase dashboard (Authentication, Users)
+and then give them a role on the Roles page.
+
+Public sign-up is closed, and the builder and the chat hide it.
+`SIGNUP_ENABLED=true` in `.env` opens it.
+
+### 2. Settings
+
+```bash
+git clone <your repository> omen-flow && cd omen-flow
+cp deploy/server.env.example .env && chmod 600 .env
+```
+
+Fill in every empty value that is not marked optional. The file has the command
+that creates each one. Do this before the first start: a database keeps the
+password it was created with, so changing the file later is not enough. To change
+it, also run `ALTER ROLE <name> PASSWORD '<new>'` in that database.
+
+Keys of language models go in `workflow-builder-backend/.env`, for example
+`LLM_MODEL` and `GEMINI_API_KEY`. Run `chmod 600` on that file too.
+
+### 3. Start
+
+```bash
+# Only with the sandbox profile:
+docker build -t sandbox-base:latest -f sandbox-service/Dockerfile.sandbox sandbox-service/
+
+docker compose -f docker-compose.yml -f docker-compose.server.yml up -d --build
+```
+
+`COMPOSE_FILE` in `.env` names both files, so a plain `docker compose up -d` and
+`./rebuild.sh` do the same. If a value is missing, the start stops and names it.
+
+Use plain `docker compose` from here on. `-f` replaces `COMPOSE_FILE`, so a command
+that names only some of the files leaves the server setup out. To add a file, append
+it in `.env`, for example for an NVIDIA GPU:
+
+```bash
+COMPOSE_FILE=docker-compose.yml:docker-compose.server.yml:deploy/compose.gpu.yml
+```
+
+If it happens anyway, `AUTH_PROVIDER=real` in `.env` makes the gateway refuse to
+start, so the mock users do not work. That is why the server setup does not start
+without this line.
+
+Check the gateway with `docker logs auth-gateway`. It says
+`Seed admin: ensured SuperAdmin` once the administrator exists.
+
+### 4. HTTPS proxy
+
+Point both names at the server, install [Caddy](https://caddyserver.com) on it, and
+put this in `/etc/caddy/Caddyfile`. Caddy gets the certificates by itself.
+
+```caddyfile
+(omen) {
+	# Not for strangers: metrics, the state of the queue, the API description.
+	# The other /api/webhooks addresses stay open: Slack and Telegram call them.
+	# /internal is only for the backend, which asks the gateway directly.
+	@closed path /internal/* /api/metrics /api/webhooks/queue/status /api/docs* /api/redoc* /api/openapi.json
+	respond @closed 404
+}
+
+builder.example.com {
+	import omen
+	reverse_proxy 127.0.0.1:3000
+}
+
+chat.example.com {
+	import omen
+	reverse_proxy 127.0.0.1:3001
+}
+```
+
+The frontends pass `/api` to the backend and `/auth` to the gateway, so the proxy
+needs nothing else. If you do put the gateway itself (port 8100) behind a proxy, pass on
+only `/auth/*` and `/admin/*`, never `/internal/*`. With this file, `WEBHOOK_BASE_URL` is
+`https://builder.example.com/api`.
+
+Answers arrive as server-sent events, which the proxy must not hold back. Caddy
+sends them on at once and has no read timeout, so it needs no setting. With another
+proxy, turn off response buffering and compression for `/api/` and allow at least
+300 seconds without data (in nginx: `proxy_buffering off; gzip off;
+proxy_read_timeout 300s;`).
+
+Sign-in attempts are limited per visitor. The gateway takes the visitor's address
+from `X-Forwarded-For`, which Caddy sets itself: it ignores what a visitor sends.
+If something stands in front of Caddy, such as a cloud load balancer, set
+`trusted_proxies` in Caddy, or all visitors share one limit. Another proxy must
+replace the header too, not add to it (in nginx:
+`proxy_set_header X-Forwarded-For $remote_addr;`). All addresses of one IPv6 /64
+network count as one visitor.
+
+### 5. Firewall
+
+Open 80 and 443, and 22 (SSH), best from your own address only. Close the rest in
+the firewall of your provider: the Contabo firewall, an Azure network security
+group, or an AWS security group.
+
+Do not rely on `ufw` alone. A port that Docker publishes goes around `ufw` and is
+open even when `ufw` says it is closed. The server setup publishes on `127.0.0.1`
+only, which is not reachable from outside. Keep it that way.
+
+To open Grafana or another internal page, use an SSH tunnel to its container:
+
+```bash
+# On the server: the address of the container
+docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' grafana
+# On your computer, then open http://127.0.0.1:3300
+ssh -L 3300:<address>:3000 you@server
+```
+
+Code in the sandbox has no network. If you give it the internet with
+`SANDBOX_NETWORK=bridge`, it also reaches the address where Azure and AWS hand out the
+credentials of the virtual machine (`169.254.169.254`). Then give the machine no
+managed identity or IAM role. On AWS, also require IMDSv2 with a hop limit of 1.
+
+### 6. Redis services
+
+Keep the Redis that comes with the stack, or use a single Redis. The app runs a
+script that does not work on a Redis **cluster**, and some Redis plans on Azure and
+AWS are clustered.
+
+### 7. Updating
+
+Make a backup first.
+
+```bash
+git pull
+# New: the key with which the backend asks the gateway (adds it once)
+grep -q '^AUTH_SERVICE_KEY=.' .env || printf '\nAUTH_SERVICE_KEY=%s\n' "$(openssl rand -hex 32)" >> .env
+docker compose up -d --build
+```
+
+If `.env` misses another value that the new version needs, the start stops and names it.
+`deploy/server.env.example` describes all of them.
+
+Update the backend, the worker and both frontends together, as this command does:
+an older page cannot answer the approvals of a newer backend. People who have the
+builder or the chat open must reload the page.
+
+From a version before sign-ins had an end (gateway migration `007`):
+
+- Put a new `JWT_SECRET` in `.env`. Older tokens last for days, and the gateway would still renew
+  them. Everybody signs in once more.
+- `.env` still has `SANDBOX_NETWORK=bridge` from the older example. Change it to `none`, unless the
+  code in the sandbox needs the internet. With the `sandbox` profile, build `sandbox-base` again.
+
+`db-migrate` applies new migrations, and the gateway its own when it starts. If
+`sandbox-service/Dockerfile.sandbox` changed, build `sandbox-base` again (step 3).
+
+With the `sandbox` profile: at its start `sandbox-service` removes the sandboxes that it
+left behind when it was stopped. It knows them by the name of the Compose project. Those
+of older versions carry no name and stay. Remove them once, before `docker compose up`,
+if no other installation uses the same Docker:
+
+```bash
+docker compose stop sandbox-service
+docker ps -aq --filter label=sandbox.session | xargs -r docker rm -f
+```
+
+### 8. Backups
+
+| What | Why |
+|---|---|
+| `.env` and `workflow-builder-backend/.env` | Without `ENCRYPTION_KEY`, the bot tokens and API keys in `app-db` cannot be read |
+| `app-db` | Workflows, channels, conversations |
+| `checkpoint-db` | Paused runs, waiting plans and approvals |
+| `redis` volume | The job queue, and waiting plans |
+| `shared-files` volume | Files and the version history of workflows |
+| `documents-reader-data` volume | Files that waiting runs still have to read, for up to 7 days, with the `ocr` profile |
+| `neo4j` volume | Graph RAG, with the `graph` profile |
+| The Supabase project | Accounts and roles. See its own backup settings |
+
+The app deletes its internal record of a finished plan from `checkpoint-db` after 30 days without activity; those of plans that wait, were stopped or asked the user a question stay.
+
+`app-db`, `checkpoint-db` and Redis belong together, so stop the app while you copy
+them:
+
+```bash
+B="$HOME/omen-backup"; mkdir -p "$B" && chmod 700 "$B"
+docker compose stop workflow-builder-backend workflow-worker
+
+find . -maxdepth 2 -name .env | tar czf "$B/env-files.tar.gz" -T -
+docker exec app-db sh -c 'pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"' > "$B/app-db.dump"
+docker exec checkpoint-db sh -c 'pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"' > "$B/checkpoint-db.dump"
+docker run --rm --volumes-from redis -v "$B:/backup" alpine \
+  tar czf /backup/redis.tar.gz -C /data .
+docker run --rm --volumes-from workflow-worker -v "$B:/backup" alpine \
+  tar czf /backup/shared-files.tar.gz -C /app/data/shared .
+
+# Only with the ocr profile:
+docker run --rm --volumes-from documents-reader -v "$B:/backup" alpine \
+  tar czf /backup/documents.tar.gz -C /app/data/documents .
+
+# Only with the graph profile. Neo4j must not run while its files are copied.
+docker compose stop neo4j
+docker run --rm --volumes-from neo4j -v "$B:/backup" alpine \
+  tar czf /backup/neo4j.tar.gz -C /data .
+docker compose start neo4j
+
+docker compose start workflow-builder-backend workflow-worker
+```
+
+The folder now holds every password. Copy it to another machine, encrypted, and try
+a restore before you need one.
+
+### 9. Restoring
+
+On a new server, or after `docker compose down -v`, which deletes all data. Use the
+same version of the code as the backup, and run this in the repository.
+
+> [!WARNING]
+> This overwrites the `.env` files in the repository, with every key and password
+> in them, and replaces both databases. Do not run it over data you still need: the
+> Redis, shared, document and Neo4j files would be mixed with those of the backup. The first
+> command keeps a copy of the present `.env` files in your home folder.
+
+```bash
+(umask 077; find . -maxdepth 2 -name .env |
+  tar czf "$HOME/env-before-restore-$(date +%Y%m%d-%H%M%S).tar.gz" -T -)
+
+B="$HOME/omen-backup"
+tar xzf "$B/env-files.tar.gz"
+docker compose up --no-start --build        # creates empty volumes, starts nothing
+
+docker run --rm --volumes-from redis -v "$B:/backup" alpine \
+  tar xzf /backup/redis.tar.gz -C /data
+docker run --rm --volumes-from workflow-worker -v "$B:/backup" alpine \
+  tar xzf /backup/shared-files.tar.gz -C /app/data/shared
+# Only with the ocr profile:
+docker run --rm --volumes-from documents-reader -v "$B:/backup" alpine \
+  tar xzf /backup/documents.tar.gz -C /app/data/documents
+# Only with the graph profile:
+docker run --rm --volumes-from neo4j -v "$B:/backup" alpine \
+  tar xzf /backup/neo4j.tar.gz -C /data
+
+docker compose up -d app-db checkpoint-db
+for db in app-db checkpoint-db; do
+  until docker exec $db pg_isready -q -h 127.0.0.1; do sleep 1; done
+  docker exec -i $db sh -c \
+    'pg_restore --clean --if-exists --create -U "$POSTGRES_USER" -d postgres' < "$B/$db.dump"
+done
+
+docker compose up -d
+```
 
 ## Resetting
 

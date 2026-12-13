@@ -26,7 +26,7 @@ export default function RAGDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const currentStore = useRAGStore((s) => s.currentStore);
-  const loading = useRAGStore((s) => s.loading);
+  const error = useRAGStore((s) => s.error);
   const fetchStore = useRAGStore((s) => s.fetchStore);
   const updateStore = useRAGStore((s) => s.updateStore);
   const addToast = useUIStore((s) => s.addToast);
@@ -74,14 +74,13 @@ export default function RAGDetailPage() {
     };
   }, [id, currentStore?.status, fetchStore]);
 
+  /** Throws when the server refuses, so that the form can say why. */
   const handleSaveConfig = async (config: Record<string, unknown>) => {
     if (!id) return;
     setSaving(true);
     try {
       await updateStore(id, { config });
       addToast('Configuration saved', 'success');
-    } catch (err) {
-      addToast((err as Error).message, 'error');
     } finally {
       setSaving(false);
     }
@@ -114,7 +113,7 @@ export default function RAGDetailPage() {
     [currentStore?.mode],
   );
 
-  if (loading && !currentStore) {
+  if (!currentStore && !error) {
     return (
       <div className="flex items-center justify-center h-full">
         <Loader2 className="animate-spin text-spotify-green" size={32} />
@@ -124,9 +123,7 @@ export default function RAGDetailPage() {
 
   if (!currentStore) {
     return (
-      <div className="flex items-center justify-center h-full text-spotify-silver">
-        Knowledge base not found.
-      </div>
+      <div role="alert" className="flex items-center justify-center h-full text-spotify-silver">{error}</div>
     );
   }
 

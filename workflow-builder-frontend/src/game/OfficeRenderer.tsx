@@ -106,7 +106,7 @@ const OfficeRenderer = forwardRef<OfficeRendererHandle, OfficeRendererProps>(
     // Build layout when data changes
     useEffect(() => {
       if (!viewportReady || !assetsReady) return;
-      clearTextureCache();
+      // The textures stay: the sprites of the old layout are drawn until React has replaced them.
       if (app.renderer) setRenderer(app.renderer);
 
       if (departments.length === 0) {

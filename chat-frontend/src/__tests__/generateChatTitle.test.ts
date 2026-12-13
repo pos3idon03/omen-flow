@@ -60,7 +60,6 @@ function seedNewConversation() {
     selectedJobPositionId: 'jp-1',
     running: false,
     runStartedAt: null,
-    controller: null,
     streamingContent: '',
     activeThinking: [],
     activeToolCalls: [],
@@ -68,7 +67,6 @@ function seedNewConversation() {
     activeRoutingSteps: [],
     activeDocumentProgress: null,
     completionData: null,
-    interruptPending: false,
     pendingRouteMatch: null,
     evaluations: {},
     expectedDuration: null,
@@ -165,7 +163,6 @@ describe('generateChatTitle integration', () => {
       selectedJobPositionId: null,
       running: false,
       runStartedAt: null,
-      controller: null,
       streamingContent: '',
       activeThinking: [],
       activeToolCalls: [],
@@ -173,7 +170,6 @@ describe('generateChatTitle integration', () => {
       activeRoutingSteps: [],
       activeDocumentProgress: null,
       completionData: null,
-      interruptPending: false,
       pendingRouteMatch: null,
       evaluations: {},
       expectedDuration: null,
@@ -204,7 +200,7 @@ describe('_executeWorkflow title generation', () => {
     useChatStore.getState()._executeWorkflow(
       'wf-1',
       'Process invoices for Q1',
-      'Invoice Processor',
+      { name: 'Invoice Processor' },
     );
 
     await new Promise((r) => setTimeout(r, 10));
@@ -223,7 +219,7 @@ describe('_executeWorkflow title generation', () => {
     useChatStore.getState()._executeWorkflow(
       'wf-1',
       'Process invoices',
-      'Invoice Processor',
+      { name: 'Invoice Processor' },
     );
 
     await new Promise((r) => setTimeout(r, 50));
@@ -245,7 +241,6 @@ describe('_executeWorkflow title generation', () => {
       selectedJobPositionId: 'jp-1',
       running: false,
       runStartedAt: null,
-      controller: null,
       streamingContent: '',
       activeThinking: [],
       activeToolCalls: [],
@@ -253,7 +248,6 @@ describe('_executeWorkflow title generation', () => {
       activeRoutingSteps: [],
       activeDocumentProgress: null,
       completionData: null,
-      interruptPending: false,
       pendingRouteMatch: null,
       evaluations: {},
       expectedDuration: null,
@@ -263,7 +257,7 @@ describe('_executeWorkflow title generation', () => {
     useChatStore.getState()._executeWorkflow(
       'wf-1',
       'Process invoices',
-      'Invoice Processor',
+      { name: 'Invoice Processor' },
     );
 
     await new Promise((r) => setTimeout(r, 50));

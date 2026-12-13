@@ -11,14 +11,6 @@ import { useTemplateStore } from '../stores/templateStore';
 import type { ToolResponse } from '../types/tool';
 
 vi.mock('../api/tools', () => ({
-  nangoAuthStatus: vi.fn().mockResolvedValue([
-    { source_tool: 'nango_gmail_toolkit', connected: true },
-    { source_tool: 'nango_outlook_toolkit', connected: false },
-    { source_tool: 'nango_slack_toolkit', connected: true },
-  ]),
-  nangoAuthStart: vi.fn(),
-  nangoSaveConnection: vi.fn(),
-  nangoAuthDisconnect: vi.fn(),
   runToolPlayground: vi.fn(),
 }));
 
@@ -38,12 +30,11 @@ const makeTool = (overrides: Partial<ToolResponse> = {}): ToolResponse => ({
 });
 
 const SEED_TOOLS: ToolResponse[] = [
-  makeTool({ id: '1', name: 'Gmail (Nango)', source_tool: 'nango_gmail_toolkit' }),
-  makeTool({ id: '2', name: 'Outlook (Nango)', source_tool: 'nango_outlook_toolkit' }),
-  makeTool({ id: '3', name: 'Slack (Nango)', source_tool: 'nango_slack_toolkit' }),
-  makeTool({ id: '4', name: 'Tavily Search', source_tool: 'tavily_search', has_api_key: true, auth_method: 'api_key_query' }),
-  makeTool({ id: '5', name: 'Firecrawl', source_tool: 'firecrawl_toolkit', has_api_key: false, auth_method: 'bearer' }),
-  makeTool({ id: '6', name: 'My Custom Tool', source_tool: 'my_custom_mcp', is_builtin: false }),
+  makeTool({ id: '1', name: 'Excel', source_tool: 'excel_toolkit' }),
+  makeTool({ id: '2', name: 'Word', source_tool: 'word_toolkit' }),
+  makeTool({ id: '3', name: 'Server with a key', source_tool: '', is_builtin: false, has_api_key: true }),
+  makeTool({ id: '4', name: 'Server without its key', source_tool: '', is_builtin: false, auth_method: 'bearer' }),
+  makeTool({ id: '5', name: 'Open server', source_tool: '', is_builtin: false, auth_method: 'none' }),
 ];
 
 const mockOnSave = vi.fn().mockResolvedValue(undefined);
@@ -140,74 +131,60 @@ describe('Skills tab – Active and Enabled counts in section headers', () => {
   it('shows Active count reflecting authorization status per section', async () => {
     await navigateToSkillsTab();
 
-    const emailHeader = screen.getByTestId('skill-section-header-email');
-    expect(within(emailHeader).getByText(/Active:/)).toBeInTheDocument();
-    // Gmail connected, Outlook not => Active: 1/2
-    expect(emailHeader).toHaveTextContent('Active: 1/2');
-
-    const messagingHeader = screen.getByTestId('skill-section-header-messaging');
-    // Slack connected => Active: 1/1
-    expect(messagingHeader).toHaveTextContent('Active: 1/1');
+    // Built-in tools need no key.
+    expect(screen.getByTestId('skill-section-header-office')).toHaveTextContent('Active: 2/2');
+    // One custom server has no key yet.
+    expect(screen.getByTestId('skill-section-header-custom')).toHaveTextContent('Active: 2/3');
   });
 
   it('shows Enabled: 0/N when no tools are checked', async () => {
     await navigateToSkillsTab();
 
-    const emailHeader = screen.getByTestId('skill-section-header-email');
-    expect(emailHeader).toHaveTextContent('Enabled: 0/2');
+    const officeHeader = screen.getByTestId('skill-section-header-office');
+    expect(officeHeader).toHaveTextContent('Enabled: 0/2');
 
-    const searchHeader = screen.getByTestId('skill-section-header-search');
-    // Tavily + Firecrawl in search
-    expect(searchHeader).toHaveTextContent('Enabled: 0/2');
+    expect(screen.getByTestId('skill-section-header-custom')).toHaveTextContent('Enabled: 0/3');
   });
 
   it('updates Enabled count when a tool checkbox is toggled', async () => {
     const user = await navigateToSkillsTab();
 
-    const emailHeader = screen.getByTestId('skill-section-header-email');
-    expect(emailHeader).toHaveTextContent('Enabled: 0/2');
+    const officeHeader = screen.getByTestId('skill-section-header-office');
+    expect(officeHeader).toHaveTextContent('Enabled: 0/2');
 
-    // Expand and check Gmail
-    await user.click(emailHeader);
-    const gmailCheckbox = within(
-      screen.getByText('Gmail (Nango)').closest('label')!,
+    // Expand and check Excel
+    await user.click(officeHeader);
+    const excelCheckbox = within(
+      screen.getByText('Excel').closest('label')!,
     ).getByRole('checkbox');
-    await user.click(gmailCheckbox);
+    await user.click(excelCheckbox);
 
-    expect(emailHeader).toHaveTextContent('Enabled: 1/2');
-  });
-
-  it('shows active count for search tools with has_api_key', async () => {
-    await navigateToSkillsTab();
-
-    const searchHeader = screen.getByTestId('skill-section-header-search');
-    // Tavily has_api_key=true (authorized), Firecrawl has_api_key=false (not authorized)
-    expect(searchHeader).toHaveTextContent('Active: 1/2');
+    expect(officeHeader).toHaveTextContent('Enabled: 1/2');
   });
 
   it('shows both Active and Enabled labels with pipe separator', async () => {
     await navigateToSkillsTab();
 
-    const emailHeader = screen.getByTestId('skill-section-header-email');
-    expect(emailHeader).toHaveTextContent('Active:');
-    expect(emailHeader).toHaveTextContent('|');
-    expect(emailHeader).toHaveTextContent('Enabled:');
+    const officeHeader = screen.getByTestId('skill-section-header-office');
+    expect(officeHeader).toHaveTextContent('Active:');
+    expect(officeHeader).toHaveTextContent('|');
+    expect(officeHeader).toHaveTextContent('Enabled:');
   });
 
   it('decrements Enabled count when a tool is unchecked', async () => {
     const user = await navigateToSkillsTab();
 
-    const emailHeader = screen.getByTestId('skill-section-header-email');
-    await user.click(emailHeader);
+    const officeHeader = screen.getByTestId('skill-section-header-office');
+    await user.click(officeHeader);
 
-    const gmailCheckbox = within(
-      screen.getByText('Gmail (Nango)').closest('label')!,
+    const excelCheckbox = within(
+      screen.getByText('Excel').closest('label')!,
     ).getByRole('checkbox');
 
-    await user.click(gmailCheckbox);
-    expect(emailHeader).toHaveTextContent('Enabled: 1/2');
+    await user.click(excelCheckbox);
+    expect(officeHeader).toHaveTextContent('Enabled: 1/2');
 
-    await user.click(gmailCheckbox);
-    expect(emailHeader).toHaveTextContent('Enabled: 0/2');
+    await user.click(excelCheckbox);
+    expect(officeHeader).toHaveTextContent('Enabled: 0/2');
   });
 });

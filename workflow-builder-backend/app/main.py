@@ -1,10 +1,12 @@
 from contextlib import asynccontextmanager
 import asyncio
 import logging
-import os
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
+from postgrest.exceptions import APIError
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.dal.database import db_manager
@@ -15,70 +17,49 @@ from app.features.queue.redis_pool import redis_manager
 from app.features.seeder import run_dev_seed
 from app.features.tools.tool_seeder import seed_builtin_tools
 from app.routes import register_routers
+from app.routes.refusal import Refusal, database_error_handler, refusal_handler
+from app.utils.config import get_cors_origins
+from app.utils.log_masking import MaskWebhookPathFilter, mask_path
+from app.utils.url_validator import guard_redirects
 
 logger = logging.getLogger(__name__)
 
-WATCH_RENEWAL_INTERVAL_SECONDS = 6 * 60 * 60  # 6 hours
-
-
-async def _watch_renewal_loop() -> None:
-    """Periodically renew expiring trigger watches."""
-    from app.features.channels.trigger_manager import renew_expiring_watches
-    while True:
-        await asyncio.sleep(WATCH_RENEWAL_INTERVAL_SECONDS)
-        try:
-            renewed = await renew_expiring_watches()
-            if renewed:
-                logger.info("Watch renewal cycle: %d renewed", renewed)
-        except Exception as exc:
-            logger.error("Watch renewal cycle failed: %s", exc)
+logging.getLogger("uvicorn.access").addFilter(MaskWebhookPathFilter())
+guard_redirects()
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    from app.features.workflow.pause_gate import check_library
+
+    await check_library()
     await db_manager.connect()
     logger.info("Database connected")
     init_tracing()
     await boot_governance()
     await seed_builtin_tools()
     await run_dev_seed()
+    redis_task = None
     try:
         await redis_manager.connect()
     except Exception as exc:
-        logger.warning("Redis unavailable — queue features disabled: %s", exc)
-    renewal_task = asyncio.create_task(_watch_renewal_loop())
-
-    from app.features.scheduler.scheduler_loop import scheduler_loop
-    scheduler_task = asyncio.create_task(scheduler_loop())
+        logger.warning("Redis unavailable — queue features are off until it answers: %s", type(exc).__name__)
+        redis_task = asyncio.create_task(redis_manager.keep_connecting())
+    from app.features.scheduler import scheduler_loop
+    scheduler_tasks = scheduler_loop.start()
 
     from app.features.shared_files.cleanup import shared_files_cleanup_loop
     cleanup_task = asyncio.create_task(shared_files_cleanup_loop())
 
-    from app.features.integrations.nango_token_refresher import nango_token_refresh_loop
-    nango_refresh_task = asyncio.create_task(nango_token_refresh_loop())
-
     yield
 
-    nango_refresh_task.cancel()
-    try:
-        await nango_refresh_task
-    except asyncio.CancelledError:
-        pass
-    cleanup_task.cancel()
-    try:
-        await cleanup_task
-    except asyncio.CancelledError:
-        pass
-    scheduler_task.cancel()
-    try:
-        await scheduler_task
-    except asyncio.CancelledError:
-        pass
-    renewal_task.cancel()
-    try:
-        await renewal_task
-    except asyncio.CancelledError:
-        pass
+    for task in filter(None, (cleanup_task, redis_task)):
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+    await scheduler_loop.stop(scheduler_tasks)
     await redis_manager.disconnect()
     await shutdown_governance()
     from app.features.workflow.checkpoint_pool import close_checkpoint_pool
@@ -95,15 +76,26 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+
+def add_cors(app: FastAPI) -> None:
+    """Let the sites in ``CORS_ORIGINS`` call the API, and no other site when it is empty.
+
+    The two apps need no entry: they call through their own address. Credentials
+    are allowed for listed sites only, as in the auth-gateway, and never when
+    ``*``, which lets in every site, is in the list.
+    """
+    origins = get_cors_origins()
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=origins,
+        allow_credentials="*" not in origins,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
 
 app.add_middleware(AuthContextMiddleware)
+add_cors(app)  # after it, so around it: the question of a browser whether a site may call has no token
 
 
 class RequestLoggingMiddleware:
@@ -118,7 +110,7 @@ class RequestLoggingMiddleware:
             return
 
         request = Request(scope, receive, send)
-        logger.info("Incoming request: %s %s", request.method, request.url.path)
+        logger.info("Incoming request: %s %s", request.method, mask_path(request.url.path))
 
         status_code: int | None = None
 
@@ -133,17 +125,37 @@ class RequestLoggingMiddleware:
             if status_code is not None:
                 logger.info(
                     "Response status: %s for %s %s",
-                    status_code, request.method, request.url.path,
+                    status_code, request.method, mask_path(request.url.path),
                 )
         except Exception as e:
             logger.error(
                 "Error processing request %s %s: %s",
-                request.method, request.url.path, str(e),
+                request.method, mask_path(request.url.path), str(e),
             )
             raise
 
 
 app.add_middleware(RequestLoggingMiddleware)
+
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(request: Request, exc: RequestValidationError):
+    """422 body without the rejected input (it can hold secrets).
+
+    FastAPI's default echoes ``input`` and ``ctx``. Messages of custom
+    validators embed the input, so those are replaced by a fixed text.
+    """
+    detail = []
+    for err in exc.errors():
+        err_type = str(err.get("type", ""))
+        msg = "Invalid value" if err_type in {"value_error", "assertion_error"} else str(err.get("msg", ""))
+        detail.append({"type": err_type, "loc": list(err.get("loc", ())), "msg": msg})
+    return JSONResponse(status_code=422, content={"detail": detail})
+
+
+app.add_exception_handler(Refusal, refusal_handler)
+app.add_exception_handler(APIError, database_error_handler)
 
 register_routers(app)
 

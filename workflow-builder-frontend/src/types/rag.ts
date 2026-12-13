@@ -18,7 +18,6 @@ export interface RAGDocument {
   filename: string;
   file_type: string | null;
   file_size: number | null;
-  storage_path: string | null;
   status: string;
   chunk_count: number;
   created_at: string | null;

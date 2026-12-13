@@ -6,16 +6,13 @@ microservice to fetch pages on demand so the agent can read large documents
 incrementally.
 """
 
-import os
-
 import httpx
 from langchain_core.tools import tool
 
+from app.utils.config import get_documents_reader_url
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
-
-DOCUMENTS_READER_URL = os.getenv("DOCUMENTS_READER_URL", "http://documents-reader:8030").rstrip("/")
 
 _TIMEOUT = 60
 
@@ -35,7 +32,7 @@ def create_read_document_pages_tool():
         Returns:
             Extracted text for each requested page, plus pagination info.
         """
-        url = f"{DOCUMENTS_READER_URL}/pdf/{document_id}/pages"
+        url = f"{get_documents_reader_url()}/pdf/{document_id}/pages"
         try:
             async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
                 resp = await client.get(url, params={"start": start_page, "count": count})
@@ -46,7 +43,7 @@ def create_read_document_pages_tool():
                 return f"Error: document '{document_id}' not found. It may have expired."
             return f"Error reading pages: {exc}"
         except Exception as exc:
-            logger.error("read_document_pages failed: %s", exc)
+            logger.error("read_document_pages failed: %s", type(exc).__name__)
             return f"Error reading pages: {exc}"
 
         parts: list[str] = []
@@ -79,7 +76,7 @@ def create_get_document_info_tool():
         Returns:
             Document filename and total page count.
         """
-        url = f"{DOCUMENTS_READER_URL}/pdf/{document_id}/metadata"
+        url = f"{get_documents_reader_url()}/pdf/{document_id}/metadata"
         try:
             async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
                 resp = await client.get(url)
@@ -90,7 +87,7 @@ def create_get_document_info_tool():
                 return f"Error: document '{document_id}' not found. It may have expired."
             return f"Error fetching document info: {exc}"
         except Exception as exc:
-            logger.error("get_document_info failed: %s", exc)
+            logger.error("get_document_info failed: %s", type(exc).__name__)
             return f"Error fetching document info: {exc}"
 
         return (
@@ -104,11 +101,11 @@ def create_get_document_info_tool():
 
 async def delete_document(document_id: str) -> bool:
     """Delete a document from the documents-reader store. Called on cleanup."""
-    url = f"{DOCUMENTS_READER_URL}/pdf/{document_id}"
+    url = f"{get_documents_reader_url()}/pdf/{document_id}"
     try:
         async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
             resp = await client.delete(url)
             return resp.status_code == 204
     except Exception as exc:
-        logger.warning("Failed to delete document %s: %s", document_id, exc)
+        logger.warning("Failed to delete document %s: %s", document_id, type(exc).__name__)
         return False

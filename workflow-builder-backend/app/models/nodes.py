@@ -21,9 +21,9 @@ class BaseNode(BaseModel):
 class ApprovalConfig(BaseModel):
     """Reusable approval/notification configuration for per-skill guards on agents and gate on supervisors."""
     enabled: bool = False
-    notification_channel: Optional[str] = None
+    notification_channel: Optional[Literal["approvals_page", "slack", "chat"]] = None
     slack_channel_id: Optional[str] = None
-    slack_tool_id: Optional[str] = None
+    slack_bot_id: Optional[str] = None
     operational_role_id: Optional[str] = None
 
 
@@ -104,9 +104,9 @@ class HumanNode(BaseNode):
     node_type: Literal["human"] = "human"
     approval_mode: ApprovalMode = ApprovalMode.INPUT
     llm_config: Optional[LLMConfig] = None
-    notification_channel: Optional[str] = None
+    notification_channel: Optional[Literal["approvals_page", "slack", "chat", "trigger"]] = None
     slack_channel_id: Optional[str] = None
-    slack_tool_id: Optional[str] = None
+    slack_bot_id: Optional[str] = None
     operational_role_id: Optional[str] = None
 
 

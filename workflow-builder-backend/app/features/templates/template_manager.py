@@ -1,15 +1,15 @@
 """Orchestration layer for document template operations."""
 
-import os
+import asyncio
 from typing import Any, Optional
 
 from app.dal import templates_dal, storage_dal
+from app.features.shared_files import names
 from app.models.template import (
     CATEGORY_ALLOWED_EXTENSIONS,
     MAX_TEMPLATE_SIZE,
     TemplateCategory,
 )
-from app.utils.config import get_shared_files_dir
 from app.utils.errors import WorkflowBuilderError
 from app.utils.logger import get_logger
 from app.utils.safe_filename import sanitize_filename
@@ -77,8 +77,7 @@ async def upload_template(
         )
     except Exception as exc:
         logger.warning(
-            "Markdown extraction failed for template '%s', proceeding without: %s",
-            name, exc,
+            "Markdown extraction failed for a template, proceeding without: %s", type(exc).__name__,
         )
 
     row = await templates_dal.insert_template({
@@ -92,7 +91,7 @@ async def upload_template(
         "markdown_content": markdown_content,
     })
     row["signed_url"] = storage_result.get("signed_url", "")
-    logger.info("Uploaded template '%s' (%s, %s)", name, cat.value, ext)
+    logger.info("Uploaded template '%s' (%s, %s)", row.get("id"), cat.value, ext)
     return row
 
 
@@ -145,7 +144,7 @@ async def delete_template(template_id: str) -> None:
     try:
         await storage_dal.delete_file(existing["storage_path"])
     except Exception as exc:
-        logger.warning("Failed to delete template file from storage: %s", exc)
+        logger.warning("Failed to delete template file from storage: %s", type(exc).__name__)
 
     await templates_dal.delete_template(template_id)
     logger.info("Deleted template '%s'", template_id)
@@ -164,16 +163,31 @@ async def get_templates_for_node(template_ids: list[str]) -> list[dict[str, Any]
     return rows
 
 
-_SHARED_DIR = get_shared_files_dir()
+async def begin_with_templates() -> None:
+    """Let a new request of the calling run begin with the templates as they are.
+
+    What earlier requests of the conversation made of them stays there, as documents with names of their own.
+    """
+    changed = await asyncio.to_thread(names.changed_templates)
+    if not changed:
+        return
+    titles: dict[str, str] = {}
+    try:
+        rows = await templates_dal.get_templates_by_ids([names.template_id(template) for template in changed])
+        titles = {str(row["id"]): row["name"] for row in rows}
+    except Exception as exc:
+        logger.warning("Documents are kept without the names of their templates: %s", type(exc).__name__)
+    for template in changed:
+        await asyncio.to_thread(names.keep_as_document, template, titles.get(names.template_id(template)) or "document")
 
 
 async def download_templates_to_shared(
     template_ids: list[str],
 ) -> list[dict[str, Any]]:
-    """Download template files to the shared volume and return metadata with local filenames.
+    """Put template files that are not there into the shared volume and return metadata with local filenames.
 
-    Each file is written as ``template_{id}.{ext}`` so it is accessible by
-    the tools that need shared-volume access (e.g. MarkItDown and Word MCP).
+    The tools open each as ``template_{id}.{ext}``, which gives the run a copy of its own.
+    The file of a template never changes: another file is another template.
     """
     if not template_ids:
         return []
@@ -189,18 +203,14 @@ async def download_templates_to_shared(
 
         if storage_path:
             try:
-                file_bytes = await storage_dal.download_file(storage_path)
-                dest = os.path.join(_SHARED_DIR, local_filename)
-                os.makedirs(_SHARED_DIR, exist_ok=True)
-                with open(dest, "wb") as fh:
-                    fh.write(file_bytes)
-                logger.info(
-                    "Downloaded template '%s' → %s", row.get("name"), dest,
-                )
+                original = names.original(local_filename)
+                if not await asyncio.to_thread(names.renew, original):
+                    file_bytes = await storage_dal.download_file(storage_path)
+                    await asyncio.to_thread(names.put, original, file_bytes)
             except Exception as exc:
                 logger.warning(
                     "Failed to download template '%s' to shared volume: %s",
-                    template_id, exc,
+                    template_id, type(exc).__name__,
                 )
                 local_filename = ""
 

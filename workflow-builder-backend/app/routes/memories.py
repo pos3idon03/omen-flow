@@ -30,6 +30,7 @@ _DEFAULT_EMBEDDING_MODEL = os.getenv(
 @router.get(
     "/{workflow_id}/memories",
     response_model=list[WorkflowMemoryResponse],
+    dependencies=[Depends(require_builder_dep)],
 )
 async def list_workflow_memories(
     workflow_id: str,
@@ -135,6 +136,7 @@ tool_memory_router = APIRouter()
 @tool_memory_router.get(
     "/{tool_id}/memories",
     response_model=list[WorkflowMemoryResponse],
+    dependencies=[Depends(require_builder_dep)],
 )
 async def list_tool_memories(
     tool_id: str,

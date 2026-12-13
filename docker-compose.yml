@@ -12,14 +12,18 @@
 #     mcp         MCP tool servers, Gotenberg, SearXNG
 #     ocr         documents-reader (PaddleOCR, ~8 GB RAM)
 #     graph       Neo4j for graph RAG
-#     skyvern     Skyvern browser automation (+ its Postgres and MCP proxy)
-#     browser-use browser-use MCP
 #     sandbox     code-execution sandbox (needs the sandbox-base image)
 #     tracing     Phoenix tracing (+ its Postgres)
 #     monitoring  Prometheus, Loki, Promtail, Grafana, cAdvisor, exporters, arq-ui
 #     all         every profile above
 #
 # Example:  COMPOSE_PROFILES=ollama,mcp docker compose up --build -d
+#
+# Only this computer reaches it. LISTEN_ADDRESS=0.0.0.0 opens the gateway, the backend
+# and the two apps to your network: read "From a phone" in deploy/README.md first.
+#
+# On a server, add docker-compose.server.yml: see "Running on a server" in
+# deploy/README.md. This file alone has public passwords and mock users.
 #
 # Per-service overrides are optional: ./<service>/.env files (see deploy/README.md).
 # Shipped defaults live in deploy/env/. Requires Docker Compose >= 2.24.
@@ -36,8 +40,19 @@ x-backend-env: &backend-env
   APP_ENV: ${APP_ENV:-production}
   JWT_SECRET: ${JWT_SECRET:-b4lt4k0s-d3v-jwt-s3cr3t-k3y-ch4ng3-1n-pr0d}
   ENCRYPTION_KEY: ${ENCRYPTION_KEY:-bG9jYWwtZGV2LW9ubHktZW5jcnlwdGlvbi1rZXktMDA=}
-  CHECKPOINT_DB_URI: ${CHECKPOINT_DB_URI:-postgresql://checkpoint:checkpoint@checkpoint-db:5432/checkpoints}
+  CHECKPOINT_DB_URI: ${CHECKPOINT_DB_URI:-postgresql://checkpoint:${CHECKPOINT_DB_PASSWORD:-checkpoint}@checkpoint-db:5432/checkpoints}
+  ENFORCE_AUTH: ${ENFORCE_AUTH:-true}
+  # Where both ask what the owner of a personal bot may do, with a key of its own.
+  AUTH_GATEWAY_URL: ${AUTH_GATEWAY_URL:-http://auth-gateway:8100}
+  AUTH_SERVICE_KEY: ${AUTH_SERVICE_KEY:-omen-dev-auth-service-key}
   MCP_INTERNAL_API_KEY: ${MCP_INTERNAL_API_KEY:-}
+  SANDBOX_API_KEY: ${SANDBOX_API_KEY:-omen-dev-sandbox-key}
+  # The tools say whether code in the sandbox has the internet.
+  SANDBOX_NETWORK: ${SANDBOX_NETWORK:-none}
+  REDIS_PASSWORD: ${REDIS_PASSWORD:-omen-dev-redis-password}
+  DOCUMENTS_READER_URL: ${DOCUMENTS_READER_URL:-http://documents-reader:8030}
+  # Private hosts where models and MCP servers may run. By default this computer.
+  ALLOWED_PRIVATE_HOSTS: ${ALLOWED_PRIVATE_HOSTS-host.docker.internal}
 
 services:
   # ===========================================================================
@@ -51,7 +66,7 @@ services:
         JWT_EXPIRE_DAYS: 7
     container_name: auth-gateway
     ports:
-      - "${AUTH_PORT:-8100}:8100"
+      - "${LISTEN_ADDRESS:-127.0.0.1}:${AUTH_PORT:-8100}:8100"
     env_file:
       - ./deploy/env/auth-gateway.env
       - path: ./auth-gateway/.env
@@ -59,7 +74,10 @@ services:
     environment:
       APP_ENV: ${APP_ENV:-production}
       JWT_SECRET: ${JWT_SECRET:-b4lt4k0s-d3v-jwt-s3cr3t-k3y-ch4ng3-1n-pr0d}
-      JWT_EXPIRE_DAYS: 7
+      # How long a sign-in lasts, and how long one token of it. The backend trusts a token until it runs out.
+      JWT_EXPIRE_DAYS: ${JWT_EXPIRE_DAYS:-7}
+      ACCESS_TOKEN_MINUTES: ${ACCESS_TOKEN_MINUTES:-15}
+      AUTH_SERVICE_KEY: ${AUTH_SERVICE_KEY:-omen-dev-auth-service-key}
       MOCK_USERS_JSON: ${MOCK_USERS_JSON:-[{"username":"admin","password":"admin123","email":"admin@local","platform_role":"SuperAdmin","workflow_access":[]},{"username":"dev","password":"dev12345","email":"dev@local","platform_role":"Builder","workflow_access":[]}]}
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
@@ -78,19 +96,19 @@ services:
     build: ./workflow-builder-backend
     container_name: workflow-builder-backend
     ports:
-      - "${BACKEND_PORT:-8000}:8000"
+      - "${LISTEN_ADDRESS:-127.0.0.1}:${BACKEND_PORT:-8000}:8000"
     env_file: *backend-env-files
     extra_hosts:
       - "host.docker.internal:host-gateway"
     environment:
       <<: *backend-env
-      ENFORCE_AUTH: ${ENFORCE_AUTH:-true}
-      DOCUMENTS_READER_URL: ${DOCUMENTS_READER_URL:-http://documents-reader:8030}
     volumes:
       - shared-files:/app/data/shared
       - ./workflow-builder-backend/app:/app/app
       - ./workflow-builder-backend/tests:/app/tests
     depends_on:
+      redis:
+        condition: service_healthy
       checkpoint-db:
         condition: service_started
       db-migrate:
@@ -100,6 +118,7 @@ services:
     networks:
       - default
       - mcp-internal
+      - sandbox-internal
     deploy:
       resources:
         limits:
@@ -119,7 +138,7 @@ services:
       - ./workflow-builder-backend/app:/app/app
     depends_on:
       redis:
-        condition: service_started
+        condition: service_healthy
       checkpoint-db:
         condition: service_started
       db-migrate:
@@ -130,6 +149,7 @@ services:
     networks:
       - default
       - mcp-internal
+      - sandbox-internal
     deploy:
       resources:
         limits:
@@ -143,12 +163,13 @@ services:
       args:
         VITE_API_URL: /api
         VITE_AUTH_URL: /auth
-        VITE_NANGO_PUBLIC_URL: ${VITE_NANGO_PUBLIC_URL:-http://localhost:3003}
-        VITE_NANGO_CONNECT_URL: ${VITE_NANGO_CONNECT_URL:-http://localhost:3009}
     container_name: workflow-builder-frontend
+    environment:
+      # Hides the sign-up form. The gateway has its own SIGNUP_ENABLED (auth-gateway/.env).
+      VITE_SIGNUP_ENABLED: ${SIGNUP_ENABLED:-true}
     # On Windows, use http://127.0.0.1:3000 if localhost fails (IPv6 loopback vs Docker publish).
     ports:
-      - "${BUILDER_FRONTEND_PORT:-3000}:80"
+      - "${LISTEN_ADDRESS:-127.0.0.1}:${BUILDER_FRONTEND_PORT:-3000}:80"
     deploy:
       resources:
         limits:
@@ -162,12 +183,13 @@ services:
       args:
         VITE_API_URL: /api
         VITE_AUTH_URL: /auth
-        VITE_NANGO_PUBLIC_URL: ${VITE_NANGO_PUBLIC_URL:-http://localhost:3003}
-        VITE_NANGO_CONNECT_URL: ${VITE_NANGO_CONNECT_URL:-http://localhost:3009}
     container_name: chat-frontend
+    environment:
+      # As in workflow-builder-frontend.
+      VITE_SIGNUP_ENABLED: ${SIGNUP_ENABLED:-true}
     # On Windows, use http://127.0.0.1:3001 if localhost fails (IPv6 loopback vs Docker publish).
     ports:
-      - "${CHAT_FRONTEND_PORT:-3001}:80"
+      - "${LISTEN_ADDRESS:-127.0.0.1}:${CHAT_FRONTEND_PORT:-3001}:80"
     deploy:
       resources:
         limits:
@@ -177,11 +199,21 @@ services:
   redis:
     image: redis:7-alpine
     container_name: redis
-    ports:
-      - "${REDIS_PORT:-6379}:6379"
+    expose:
+      - "6379"
+    environment:
+      # redis-cli reads this, so the health check needs no password argument.
+      REDISCLI_AUTH: ${REDIS_PASSWORD:-omen-dev-redis-password}
     volumes:
       - redis-data:/data
-    command: redis-server --appendonly yes
+    # appendonly must stay on: plans that wait for an approval depend on it.
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:-omen-dev-redis-password}"]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 60s  # it answers only once it has read its file
     deploy:
       resources:
         limits:
@@ -193,7 +225,7 @@ services:
     container_name: checkpoint-db
     environment:
       POSTGRES_USER: checkpoint
-      POSTGRES_PASSWORD: checkpoint
+      POSTGRES_PASSWORD: ${CHECKPOINT_DB_PASSWORD:-checkpoint}
       POSTGRES_DB: checkpoints
     volumes:
       - checkpoint-db-data:/var/lib/postgresql/data
@@ -215,13 +247,12 @@ services:
   app-db:
     image: pgvector/pgvector:pg16
     container_name: app-db
+    # No port: see deploy/compose.app-db-port.yml to open one.
     environment:
       POSTGRES_USER: ${APP_DB_USER:-omen}
       POSTGRES_PASSWORD: ${APP_DB_PASSWORD:-omen}
       POSTGRES_DB: ${APP_DB_NAME:-omen}
       AUTHENTICATOR_PASSWORD: ${APP_DB_AUTHENTICATOR_PASSWORD:-authenticator}
-    ports:
-      - "127.0.0.1:${APP_DB_PORT:-5434}:5432"
     volumes:
       - app-db-data:/var/lib/postgresql/data
       - ./deploy/db/init:/docker-entrypoint-initdb.d:ro
@@ -330,9 +361,11 @@ services:
     container_name: documents-reader
     profiles: [ocr, all]
     ports:
-      - "8030:8030"
+      - "127.0.0.1:8030:8030"
     volumes:
       - shared-files:/app/data/shared
+      # The text of files that a run still reads. It may wait days for an approval.
+      - documents-reader-data:/app/data/documents
       - ./documents-reader/app:/app/app
       - ./documents-reader/tests:/app/tests
       - paddlex-models:/root/.paddlex/official_models
@@ -367,64 +400,6 @@ services:
     environment:
       MCP_INTERNAL_API_KEY: ${MCP_INTERNAL_API_KEY:-}
     networks:
-      - mcp-internal
-    deploy:
-      resources:
-        limits:
-          memory: 512m
-    restart: unless-stopped
-
-  mcp-firecrawl:
-    build:
-      context: ./firecrawl-mcp
-    container_name: mcp-firecrawl
-    profiles: [mcp, all]
-    expose:
-      - "3000"
-    environment:
-      - CLOUD_SERVICE=true
-      - HOST=0.0.0.0
-      - PORT=3000
-      - MCP_INTERNAL_API_KEY=${MCP_INTERNAL_API_KEY:-}
-    networks:
-      - default
-      - mcp-internal
-    deploy:
-      resources:
-        limits:
-          memory: 512m
-    restart: unless-stopped
-
-  mcp-playwright:
-    build:
-      context: ./playwright-mcp
-    container_name: mcp-playwright
-    profiles: [mcp, all]
-    expose:
-      - "8021"
-      - "6080"
-    environment:
-      MCP_INTERNAL_API_KEY: ${MCP_INTERNAL_API_KEY:-}
-    networks:
-      - default
-      - mcp-internal
-    deploy:
-      resources:
-        limits:
-          memory: 1g
-    restart: unless-stopped
-
-  mcp-mydata:
-    build:
-      context: ./mydata-gov-mcp
-    container_name: mcp-mydata
-    profiles: [mcp, all]
-    expose:
-      - "8022"
-    environment:
-      MCP_INTERNAL_API_KEY: ${MCP_INTERNAL_API_KEY:-}
-    networks:
-      - default
       - mcp-internal
     deploy:
       resources:
@@ -544,26 +519,6 @@ services:
           memory: 512m
     restart: unless-stopped
 
-  mcp-yahoo-finance:
-    build:
-      context: ./yahoo-finance-mcp
-    container_name: mcp-yahoo-finance
-    profiles: [mcp, all]
-    expose:
-      - "8029"
-    environment:
-      MCP_INTERNAL_API_KEY: ${MCP_INTERNAL_API_KEY:-}
-      YFINANCE_CACHE_TTL_SECONDS: ${YFINANCE_CACHE_TTL_SECONDS:-300}
-      YFINANCE_THROTTLE_SECONDS: ${YFINANCE_THROTTLE_SECONDS:-0.5}
-    networks:
-      - default
-      - mcp-internal
-    deploy:
-      resources:
-        limits:
-          memory: 512m
-    restart: unless-stopped
-
   searxng:
     image: searxng/searxng:latest
     container_name: searxng
@@ -579,134 +534,6 @@ services:
     restart: unless-stopped
 
   # ===========================================================================
-  # Profile: skyvern — on-premise browser automation via AI (API + MCP proxy)
-  # ===========================================================================
-
-  skyvern-postgres:
-    image: postgres:14-alpine
-    container_name: skyvern-postgres
-    profiles: [skyvern, all]
-    environment:
-      POSTGRES_USER: skyvern
-      POSTGRES_PASSWORD: skyvern
-      POSTGRES_DB: skyvern
-      PGDATA: /var/lib/postgresql/data/pgdata
-    volumes:
-      - skyvern-db-data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U skyvern"]
-      interval: 5s
-      timeout: 5s
-      retries: 5
-    deploy:
-      resources:
-        limits:
-          memory: 256m
-    restart: unless-stopped
-
-  skyvern:
-    image: public.ecr.aws/skyvern/skyvern:latest
-    container_name: skyvern
-    profiles: [skyvern, all]
-    entrypoint: ["/bin/bash", "/opt/skyvern/entrypoint-mcp.sh"]
-    # Skyvern needs its own LLM credentials: copy mcp-skyvern/skyvern.env.template
-    # to mcp-skyvern/skyvern.env and fill it in before enabling this profile.
-    env_file:
-      - path: ./mcp-skyvern/skyvern.env
-        required: false
-    expose:
-      - "8000"
-      - "8001"
-    ports:
-      - "6080:6080"
-      - "5900:5900"
-    volumes:
-      - ./mcp-skyvern/entrypoint-mcp.sh:/opt/skyvern/entrypoint-mcp.sh:ro
-      - ./mcp-skyvern/start_mcp_server.py:/opt/skyvern/start_mcp_server.py:ro
-      - ./mcp-skyvern/cookie_autodismiss.js:/opt/skyvern/cookie_autodismiss.js:ro
-      - skyvern-artifacts:/data/artifacts
-      - skyvern-videos:/data/videos
-    environment:
-      - DATABASE_STRING=postgresql+psycopg://skyvern:skyvern@skyvern-postgres:5432/skyvern
-      - BROWSER_TYPE=chromium-headful
-      - ENABLE_CODE_BLOCK=true
-      - SKYVERN_TELEMETRY=false
-    depends_on:
-      skyvern-postgres:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD", "test", "-f", "/app/.streamlit/secrets.toml"]
-      interval: 5s
-      timeout: 5s
-      retries: 5
-    deploy:
-      resources:
-        limits:
-          memory: 4g
-    restart: unless-stopped
-
-  mcp-skyvern:
-    build:
-      context: ./mcp-skyvern
-    container_name: mcp-skyvern
-    profiles: [skyvern, all]
-    expose:
-      - "8028"
-    environment:
-      MCP_INTERNAL_API_KEY: ${MCP_INTERNAL_API_KEY:-}
-      SKYVERN_API_URL: http://skyvern:8001
-    depends_on:
-      skyvern:
-        condition: service_healthy
-    networks:
-      - default
-      - mcp-internal
-    deploy:
-      resources:
-        limits:
-          memory: 256m
-    restart: unless-stopped
-
-  # ===========================================================================
-  # Profile: browser-use — AI-powered browser automation via natural language
-  # ===========================================================================
-
-  browser-use:
-    build:
-      context: ./browser-use-mcp
-    container_name: browser-use
-    profiles: [browser-use, all]
-    # Needs LLM credentials (e.g. VERTEXAI_* or a provider key) in browser-use-mcp/.env.
-    env_file:
-      - path: ./browser-use-mcp/.env
-        required: false
-    expose:
-      - "8031"
-      - "8001"
-    ports:
-      - "${BROWSER_USE_NOVNC_PORT:-6081}:6080"
-    environment:
-      MCP_INTERNAL_API_KEY: ${MCP_INTERNAL_API_KEY:-}
-      BROWSER_USE_MAX_STEPS: ${BROWSER_USE_MAX_STEPS:-50}
-      BROWSER_USE_HEADLESS: ${BROWSER_USE_HEADLESS:-true}
-      BROWSER_USE_VNC_PASSWORD: ${BROWSER_USE_VNC_PASSWORD:-}
-      BROWSER_USE_API_KEY: ${BROWSER_USE_API_KEY:-}
-      BROWSER_SESSION_IDLE_TIMEOUT: ${BROWSER_SESSION_IDLE_TIMEOUT:-600}
-      BROWSER_SESSION_MAX_COUNT: ${BROWSER_SESSION_MAX_COUNT:-5}
-      VERTEXAI_PROJECT: ${VERTEXAI_PROJECT:-}
-      VERTEXAI_LOCATION: ${VERTEXAI_LOCATION:-us-central1}
-    volumes:
-      - shared-files:/workdir
-    networks:
-      - default
-      - mcp-internal
-    deploy:
-      resources:
-        limits:
-          memory: 4g
-    restart: unless-stopped
-
-  # ===========================================================================
   # Profile: graph — Neo4j for graph RAG
   # ===========================================================================
 
@@ -715,8 +542,8 @@ services:
     container_name: neo4j
     profiles: [graph, all]
     ports:
-      - "7474:7474"
-      - "7687:7687"
+      - "127.0.0.1:7474:7474"
+      - "127.0.0.1:7687:7687"
     environment:
       - NEO4J_AUTH=${NEO4J_USER:-neo4j}/${NEO4J_PASSWORD:-changeme}
       - NEO4J_PLUGINS=["apoc"]
@@ -738,23 +565,32 @@ services:
     build: ./sandbox-service
     container_name: sandbox-service
     profiles: [sandbox, all]
-    ports:
-      - "8005:8005"
+    expose:
+      - "8005"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./sandbox-service/seccomp-sandbox.json:/app/seccomp-sandbox.json:ro
     environment:
       - SANDBOX_IMAGE=sandbox-base:latest
+      # Marks its containers, so that at its start it removes only those that it left itself.
+      - SANDBOX_INSTALLATION=${COMPOSE_PROJECT_NAME:-}
       - SANDBOX_TIMEOUT=30
       - SANDBOX_MEMORY_LIMIT=256m
       - SANDBOX_CPU_LIMIT=0.5
       - SANDBOX_MAX_SESSIONS=10
       - SESSION_TTL_SECONDS=900
-      - SANDBOX_NETWORK=bridge
+      # "none" cuts sandbox code off from every network. "bridge" gives it the internet.
+      - SANDBOX_NETWORK=${SANDBOX_NETWORK:-none}
       - SANDBOX_PIDS_LIMIT=64
       - SECCOMP_PROFILE_PATH=/app/seccomp-sandbox.json
       # Set SANDBOX_RUNTIME=runsc to use gVisor when available
       - SANDBOX_RUNTIME=
+      # Must match the backend's and worker's. Without it every call is refused.
+      - SANDBOX_API_KEY=${SANDBOX_API_KEY:-omen-dev-sandbox-key}
+    # Only the backend and worker share this network. The containers the service
+    # starts stay on SANDBOX_NETWORK and cannot reach it.
+    networks:
+      - sandbox-internal
     deploy:
       resources:
         limits:
@@ -772,7 +608,7 @@ services:
     profiles: [tracing, all]
     environment:
       POSTGRES_USER: phoenix
-      POSTGRES_PASSWORD: phoenix
+      POSTGRES_PASSWORD: ${PHOENIX_DB_PASSWORD:-phoenix}
       POSTGRES_DB: phoenix
     volumes:
       - phoenix-db-data:/var/lib/postgresql/data
@@ -789,9 +625,9 @@ services:
     depends_on:
       - phoenix-db
     ports:
-      - "6006:6006"
+      - "127.0.0.1:6006:6006"
     environment:
-      - PHOENIX_SQL_DATABASE_URL=postgresql://phoenix:phoenix@phoenix-db:5432/phoenix
+      - PHOENIX_SQL_DATABASE_URL=postgresql://phoenix:${PHOENIX_DB_PASSWORD:-phoenix}@phoenix-db:5432/phoenix
       - PHOENIX_GRPC_PORT=4317
       - PHOENIX_PORT=6006
     deploy:
@@ -809,11 +645,12 @@ services:
     container_name: arq-ui
     profiles: [monitoring, all]
     ports:
-      - "8070:8000"
+      - "127.0.0.1:8070:8000"
     environment:
       - REDIS_HOST=redis
       - REDIS_PORT=6379
       - REDIS_DB=0
+      - REDIS_PASSWORD=${REDIS_PASSWORD:-omen-dev-redis-password}
     depends_on:
       - redis
     deploy:
@@ -827,7 +664,7 @@ services:
     container_name: prometheus
     profiles: [monitoring, all]
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
     volumes:
       - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus-data:/prometheus
@@ -845,7 +682,7 @@ services:
     container_name: loki
     profiles: [monitoring, all]
     ports:
-      - "3100:3100"
+      - "127.0.0.1:3100:3100"
     volumes:
       - ./monitoring/loki/loki.yml:/etc/loki/local-config.yaml:ro
       - loki-data:/loki
@@ -878,7 +715,7 @@ services:
     container_name: grafana
     profiles: [monitoring, all]
     ports:
-      - "3300:3000"
+      - "127.0.0.1:3300:3000"
     environment:
       - GF_SECURITY_ADMIN_USER=${GRAFANA_ADMIN_USER:-admin}
       - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-admin}
@@ -901,7 +738,7 @@ services:
     container_name: cadvisor
     profiles: [monitoring, all]
     ports:
-      - "8081:8080"
+      - "127.0.0.1:8081:8080"
     volumes:
       - /:/rootfs:ro
       - /var/run:/var/run:ro
@@ -919,9 +756,10 @@ services:
     container_name: redis-exporter
     profiles: [monitoring, all]
     ports:
-      - "9121:9121"
+      - "127.0.0.1:9121:9121"
     environment:
       - REDIS_ADDR=redis://redis:6379
+      - REDIS_PASSWORD=${REDIS_PASSWORD:-omen-dev-redis-password}
     depends_on:
       - redis
     deploy:
@@ -936,10 +774,14 @@ networks:
   mcp-internal:
     driver: bridge
     internal: true
+  sandbox-internal:
+    driver: bridge
+    internal: true
 
 volumes:
   app-db-data:
   shared-files:
+  documents-reader-data:
   neo4j-data:
   ollama-data:
   redis-data:
@@ -949,6 +791,3 @@ volumes:
   loki-data:
   grafana-data:
   paddlex-models:
-  skyvern-db-data:
-  skyvern-artifacts:
-  skyvern-videos:

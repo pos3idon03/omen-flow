@@ -60,13 +60,16 @@ function getSortValue(thread: UnifiedThreadRecord, field: SortField): string {
   }
 }
 
+/** Not a column of its own on a phone: it is below the title there. */
+const WIDE = 'hidden md:table-cell';
+
 const COLUMNS: { key: SortField; label: string; className?: string }[] = [
-  { key: 'job_role_name', label: 'Job Role' },
-  { key: 'conversation_type', label: 'Type' },
+  { key: 'job_role_name', label: 'Job Role', className: WIDE },
+  { key: 'conversation_type', label: 'Type', className: WIDE },
   { key: 'title', label: 'Title' },
-  { key: 'query', label: 'Query', className: 'max-w-[200px]' },
+  { key: 'query', label: 'Query', className: `max-w-[200px] ${WIDE}` },
   { key: 'date', label: 'Date' },
-  { key: 'time', label: 'Time' },
+  { key: 'time', label: 'Time', className: WIDE },
 ];
 
 export default function ThreadsTable({ threads, onSelect, onDelete }: ThreadsTableProps) {
@@ -112,23 +115,29 @@ export default function ThreadsTable({ threads, onSelect, onDelete }: ThreadsTab
   }
 
   return (
-    <div className="overflow-x-auto">
+    <div className="relative overflow-x-auto">
       <table className="w-full text-left text-sm">
         <thead>
           <tr className="border-b border-spotify-gray bg-spotify-darkgray">
             {COLUMNS.map((col) => (
               <th
                 key={col.key}
-                onClick={() => handleSort(col.key)}
-                className={`px-4 py-3 font-semibold text-spotify-silver cursor-pointer select-none hover:text-spotify-white transition-colors ${col.className ?? ''}`}
+                scope="col"
+                aria-sort={sortField !== col.key ? 'none' : sortDir === 'asc' ? 'ascending' : 'descending'}
+                className={`px-2 py-1.5 font-semibold text-spotify-silver ${col.className ?? ''}`}
               >
-                <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => handleSort(col.key)}
+                  className="flex items-center gap-1.5 rounded px-2 py-1.5 hover:text-spotify-white transition-colors
+                    focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green"
+                >
                   {col.label}
                   <SortIcon field={col.key} />
-                </div>
+                </button>
               </th>
             ))}
-            <th className="px-4 py-3 w-10" />
+            <th className="w-10"><span className="sr-only">Delete</span></th>
           </tr>
         </thead>
         <tbody>
@@ -138,10 +147,10 @@ export default function ThreadsTable({ threads, onSelect, onDelete }: ThreadsTab
               onClick={() => onSelect(t)}
               className="group border-b border-spotify-gray/50 cursor-pointer hover:bg-spotify-darkgray transition-colors"
             >
-              <td className="px-4 py-3 text-spotify-white whitespace-nowrap">
+              <td className={`px-4 py-3 text-spotify-white whitespace-nowrap ${WIDE}`}>
                 {t.job_role_name || '—'}
               </td>
-              <td className="px-4 py-3 whitespace-nowrap">
+              <td className={`px-4 py-3 whitespace-nowrap ${WIDE}`}>
                 <span className={`inline-block text-xs px-2 py-0.5 rounded-full font-medium ${
                   t.conversation_type === 'deep_agent'
                     ? 'bg-spotify-green/15 text-spotify-green'
@@ -154,25 +163,45 @@ export default function ThreadsTable({ threads, onSelect, onDelete }: ThreadsTab
                   {TYPE_LABELS[t.conversation_type] || t.conversation_type}
                 </span>
               </td>
-              <td className="px-4 py-3 text-spotify-white truncate max-w-[200px]">
-                {getDisplayTitle(t)}
+              <td className="w-full max-w-0 px-4 py-1 text-spotify-white md:w-auto md:max-w-[200px]">
+                {/* For the keyboard. A click anywhere in the row does the same. */}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelect(t);
+                  }}
+                  className="block w-full truncate rounded py-1 text-left
+                    focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green"
+                >
+                  {getDisplayTitle(t)}
+                  <span className="block truncate text-xs text-spotify-silver md:hidden">{summarizeQuery(t.query)}</span>
+                  <span className="block truncate text-xs text-spotify-silver md:hidden">
+                    {[TYPE_LABELS[t.conversation_type] || t.conversation_type, t.job_role_name].filter(Boolean).join(' · ')}
+                  </span>
+                </button>
               </td>
-              <td className="px-4 py-3 text-spotify-silver truncate max-w-[200px]">
+              <td className={`px-4 py-3 text-spotify-silver truncate max-w-[200px] ${WIDE}`}>
                 {summarizeQuery(t.query)}
               </td>
               <td className="px-4 py-3 text-spotify-silver whitespace-nowrap">
                 {formatDate(t.created_at)}
+                <span className="block text-xs md:hidden">{formatTime(t.created_at)}</span>
               </td>
-              <td className="px-4 py-3 text-spotify-silver whitespace-nowrap">
+              <td className={`px-4 py-3 text-spotify-silver whitespace-nowrap ${WIDE}`}>
                 {formatTime(t.created_at)}
               </td>
-              <td className="px-4 py-3 w-10">
+              <td className="px-1 md:px-4 py-1 w-10">
                 <button
+                  type="button"
+                  aria-label={`Delete ${getDisplayTitle(t)}`}
                   onClick={(e) => {
                     e.stopPropagation();
                     onDelete(t);
                   }}
-                  className="opacity-0 group-hover:opacity-100 p-1 rounded text-spotify-lightgray hover:text-spotify-red transition-all"
+                  className="flex items-center justify-center p-1 rounded text-spotify-lightgray hover:text-spotify-red transition-all
+                    [@media(hover:hover)]:opacity-0 group-hover:opacity-100 focus-visible:opacity-100
+                    focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green"
                 >
                   <Trash2 size={14} />
                 </button>

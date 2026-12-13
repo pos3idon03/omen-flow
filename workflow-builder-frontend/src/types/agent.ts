@@ -1,3 +1,4 @@
+import type { ApprovalMetadata } from './approval';
 import type { AgentConfig, RAGConfig } from './node';
 import type { Attachment } from './execution';
 
@@ -54,14 +55,23 @@ export interface AgentThreadSummary {
 }
 
 export interface AgentChatEvent {
-  type: 'thread_id' | 'chunk' | 'tool_call' | 'tool_result' | 'thinking' | 'done' | 'error' | 'guard_pending';
+  type: 'thread_id' | 'chunk' | 'tool_call' | 'tool_result' | 'thinking' | 'done' | 'error' | 'guard_pending' | 'interrupt' | 'terminated';
   thread_id?: string;
   content?: string;
   name?: string;
   response?: string;
   message?: string;
-  /* Guard-specific fields (present when type === 'guard_pending') */
+  /** Which refusal an 'error' is, when it has a name. */
+  code?: string;
+  /** With the code 'question_not_shown': the open question, for who may read it. */
+  question?: AgentChatEvent;
+  /* The question (present when type is 'guard_pending' or 'interrupt') */
+  notification_channel?: string;
+  /** The run on whose stream the rest appears after the answer. */
+  resume_run_id?: string;
   interrupted?: boolean;
+  /** Names the question in the answer to it. */
+  interrupt_id?: string;
   interrupt_type?: string;
   interrupt_prompt?: string;
   interrupt_node?: string;
@@ -69,7 +79,7 @@ export interface AgentChatEvent {
   tool_args?: Record<string, string>;
   tool_display_name?: string;
   agent_name?: string;
-  approval_metadata?: Record<string, unknown>;
+  approval_metadata?: ApprovalMetadata;
 }
 
 export interface AgentPlannerRequest {

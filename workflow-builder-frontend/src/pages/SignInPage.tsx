@@ -5,7 +5,9 @@ import { useAuthStore } from '../stores/authStore';
 import Button from '../components/shared/Button';
 import Input from '../components/shared/Input';
 import AuthLayout from '../components/auth/AuthLayout';
+import { isSignupOpen } from '../utils/runtimeConfig';
 import { sanitizeRedirectPath } from '../utils/sanitizeRedirect';
+import { endedAt } from '../utils/signInEnd';
 
 export default function SignInPage() {
   const navigate = useNavigate();
@@ -19,8 +21,9 @@ export default function SignInPage() {
   const [challengeToken, setChallengeToken] = useState<string | null>(null);
   const [otpCode, setOtpCode] = useState('');
 
+  const [wasAt] = useState(endedAt);
   const from = sanitizeRedirectPath(
-    (location.state as { from?: string } | null)?.from,
+    (location.state as { from?: string } | null)?.from ?? wasAt,
   );
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -80,7 +83,7 @@ export default function SignInPage() {
             placeholder="000000"
             required
           />
-          {error && <p className="text-sm text-spotify-red">{error}</p>}
+          {error && <p role="alert" className="text-sm text-spotify-red">{error}</p>}
           <Button type="submit" className="w-full" disabled={loading || otpCode.length !== 6}>
             {loading ? 'Verifying…' : 'Verify'}
           </Button>
@@ -107,6 +110,11 @@ export default function SignInPage() {
     >
       <h1 className="text-2xl font-semibold text-spotify-white mb-1">Sign In</h1>
       <p className="text-sm text-spotify-silver mb-6">Enter your credentials to continue</p>
+      {wasAt && (
+        <p role="status" className="mb-6 rounded-lg border border-spotify-gray bg-spotify-darkgray p-3 text-sm text-spotify-white">
+          Your sign-in has ended. Please sign in again to go on where you were.
+        </p>
+      )}
       <form onSubmit={handleSubmit} className="space-y-4">
         <Input
           label="Email"
@@ -124,7 +132,7 @@ export default function SignInPage() {
           autoComplete="current-password"
           required
         />
-        {error && <p className="text-sm text-spotify-red">{error}</p>}
+        {error && <p role="alert" className="text-sm text-spotify-red">{error}</p>}
         <Button type="submit" className="w-full" disabled={loading}>
           {loading ? 'Signing in…' : 'Sign in'}
         </Button>
@@ -134,12 +142,14 @@ export default function SignInPage() {
           Forgot password?
         </Link>
       </div>
-      <p className="mt-4 text-center text-sm text-spotify-silver">
-        No account?{' '}
-        <Link to="/signup" className="text-spotify-green hover:underline">
-          Sign up
-        </Link>
-      </p>
+      {isSignupOpen() && (
+        <p className="mt-4 text-center text-sm text-spotify-silver">
+          No account?{' '}
+          <Link to="/signup" className="text-spotify-green hover:underline">
+            Sign up
+          </Link>
+        </p>
+      )}
     </AuthLayout>
   );
 }

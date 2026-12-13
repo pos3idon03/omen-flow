@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "MCP Server for Excel workbook creation, editing, theming, and inspection"
 requires-python = ">=3.12"
 dependencies = [
-    "mcp[cli]>=1.6.0",
+    "mcp[cli]>=1.6.0,<2",
     "pydantic>=2.11.0",
     "openpyxl>=3.1.0",
     "xlsxwriter>=3.2.0",

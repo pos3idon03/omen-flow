@@ -8,7 +8,7 @@ import type { RoutingLog } from '../types/channel';
 const makeLog = (overrides: Partial<RoutingLog> = {}): RoutingLog => ({
   id: 'log-1',
   channel_id: 'ch-1',
-  channel_type: 'gmail',
+  channel_type: 'telegram',
   incoming_message:
     'New email received for user@example.com. From: sender@example.com. Subject: Invoice #1234. Preview: Please find attached the invoice for March.',
   sender_info: { from: 'sender@example.com', to: 'user@example.com' },
@@ -121,7 +121,7 @@ describe('RoutingLogsTable – message preview modal', () => {
       expect(screen.getByText('Routing Log Details')).toBeInTheDocument();
     });
 
-    const closeButton = screen.getByRole('button', { name: '' });
+    const closeButton = screen.getByRole('button', { name: 'Close' });
     await user.click(closeButton);
 
     await waitFor(() => {

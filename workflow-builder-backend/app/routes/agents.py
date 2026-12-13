@@ -28,12 +28,23 @@ from app.dtos.agent_dto import (
 )
 from app.features.agents.agent_planner_manager import stream_agent_planner
 from app.features.agents import agent_planner_history
+from app.features.agents.agent_access_manager import ensure_may_use
+from app.features.approvals.approval_settings import validate_approval_settings
+from app.features.auth import ownership
 from app.features.auth.context import AuthContext
-from app.features.auth.dependencies import get_auth_context
+from app.features.auth.dependencies import get_auth_context, require_builder_dep
+from app.features.rag.conversation_stores import check_connection
+from app.features.workflow import deleted_conversations
 from app.features.workflow.agent_tester import (
+    new_chat_id,
     run_standalone_agent_stream,
     resume_standalone_agent_stream,
 )
+from app.features.workflow.llm_provider import validate_model_address
+from app.features.workflow.pause_gate import AppAnswer
+from app.routes.owned import own_thread
+from app.routes.refusal import Refusal
+from app.models.prompt import prompt_of
 from app.utils.errors import WorkflowBuilderError
 from app.utils.logger import get_logger
 
@@ -53,24 +64,19 @@ async def planner_stream(request: AgentPlannerRequest):
     When include_tool_recommendations is True (default), uses the enhanced
     two-phase planner that analyzes intent and recommends tools.
     """
-    try:
-        history = [m.model_dump() for m in request.conversation_history]
-        stream = stream_agent_planner(
-            intent=request.intent,
-            conversation_history=history,
-            include_tool_recommendations=request.include_tool_recommendations,
-            skip_tool_selection=request.skip_tool_selection,
-            planner_analysis=request.planner_analysis,
-            selected_tool_names=request.selected_tool_names,
-        )
-        return StreamingResponse(
-            stream,
-            media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
-        )
-    except Exception as exc:
-        logger.error("Agent planner stream error: %s", exc, exc_info=True)
-        raise HTTPException(status_code=500, detail=str(exc))
+    stream = stream_agent_planner(
+        intent=request.intent,
+        conversation_history=[m.model_dump() for m in request.conversation_history],
+        include_tool_recommendations=request.include_tool_recommendations,
+        skip_tool_selection=request.skip_tool_selection,
+        planner_analysis=request.planner_analysis,
+        selected_tool_names=request.selected_tool_names,
+    )
+    return StreamingResponse(
+        stream,
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -199,7 +205,12 @@ async def save_planner_message(
 # ---------------------------------------------------------------------------
 
 
-@router.post("", response_model=AgentResponse, status_code=201)
+@router.post(
+    "",
+    response_model=AgentResponse,
+    status_code=201,
+    dependencies=[Depends(require_builder_dep)],
+)
 async def create_agent(request: CreateAgentRequest):
     """Create a new standalone agent."""
     data: dict[str, Any] = {
@@ -211,11 +222,14 @@ async def create_agent(request: CreateAgentRequest):
     if request.department_id:
         data["department_id"] = request.department_id
     try:
+        prompt_of(request.config)
+        await validate_approval_settings(request.config)
+        await check_connection(request.config)
+        await validate_model_address(request.config)
         row = await agent_dal.create_agent(data)
         return _to_response(row)
-    except Exception as exc:
-        logger.error("Failed to create standalone agent: %s", exc, exc_info=True)
-        raise HTTPException(status_code=500, detail=str(exc))
+    except WorkflowBuilderError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
 
 
 @router.get("", response_model=AgentListResponse)
@@ -237,25 +251,33 @@ async def get_agent(agent_id: str):
     return _to_response(row)
 
 
-@router.put("/{agent_id}", response_model=AgentResponse)
+@router.put(
+    "/{agent_id}",
+    response_model=AgentResponse,
+    dependencies=[Depends(require_builder_dep)],
+)
 async def update_agent(agent_id: str, request: UpdateAgentRequest):
     """Update a standalone agent's name, description, or configuration."""
     updates = request.model_dump(exclude_none=True)
     if not updates:
         raise HTTPException(status_code=400, detail="No fields to update")
     try:
+        config = updates.get("config") or {}
+        prompt_of(config)
+        await validate_approval_settings(config)
+        await check_connection(config)
+        await validate_model_address(config)
         row = await agent_dal.update_agent(agent_id, updates)
         if not row:
             raise HTTPException(status_code=404, detail="Agent not found")
         return _to_response(row)
     except HTTPException:
         raise
-    except Exception as exc:
-        logger.error("Failed to update standalone agent: %s", exc, exc_info=True)
-        raise HTTPException(status_code=500, detail=str(exc))
+    except WorkflowBuilderError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
 
 
-@router.delete("/{agent_id}", status_code=204)
+@router.delete("/{agent_id}", status_code=204, dependencies=[Depends(require_builder_dep)])
 async def delete_agent(agent_id: str):
     """Delete a standalone agent."""
     deleted = await agent_dal.delete_agent(agent_id)
@@ -280,12 +302,16 @@ async def chat_stream(
             if request.attachments
             else None
         )
+        await ensure_may_use([agent_id], ctx)
+        thread_id = request.thread_id or new_chat_id(agent_id)
+        await ownership.claim(thread_id, ctx)
         stream = run_standalone_agent_stream(
             agent_id=agent_id,
             message=request.message,
-            thread_id=request.thread_id,
+            thread_id=thread_id,
             attachments=attachments,
             requester_user_id=ctx.user_id,
+            app=AppAnswer(request.interrupt_id, ctx.can_manage_roles()),
         )
         return StreamingResponse(
             stream,
@@ -293,10 +319,10 @@ async def chat_stream(
             headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
         )
     except WorkflowBuilderError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+        raise Refusal(exc)
 
 
-@router.post("/{agent_id}/chat/{thread_id}/resume")
+@router.post("/{agent_id}/chat/{thread_id}/resume", dependencies=[Depends(own_thread)])
 async def resume_chat_stream(
     agent_id: str,
     thread_id: str,
@@ -305,11 +331,14 @@ async def resume_chat_stream(
 ):
     """Resume a paused agent after a guard (tool-approval) interrupt."""
     try:
+        await ensure_may_use([agent_id], ctx)
         stream = resume_standalone_agent_stream(
             agent_id=agent_id,
             thread_id=thread_id,
             decision=request.decision,
             feedback=request.feedback,
+            requester_user_id=ctx.user_id,
+            app=AppAnswer(request.interrupt_id, ctx.can_manage_roles()),
         )
         return StreamingResponse(
             stream,
@@ -317,22 +346,30 @@ async def resume_chat_stream(
             headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
         )
     except WorkflowBuilderError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+        raise Refusal(exc)
 
 
 @router.get("/{agent_id}/chat/threads", response_model=AgentThreadListResponse)
-async def list_chat_threads(agent_id: str):
-    """List chat threads for a standalone agent."""
+async def list_chat_threads(agent_id: str, ctx: AuthContext = Depends(get_auth_context)):
+    """List the caller's chat threads with a standalone agent. Administrators see those of everybody."""
     row = await agent_dal.get_agent(agent_id)
     if not row:
         raise HTTPException(status_code=404, detail="Agent not found")
     threads = await agent_chat_dal.list_threads(agent_id)
+    try:
+        shown = await ownership.only_usable([t["thread_id"] for t in threads], ctx)
+    except WorkflowBuilderError as exc:
+        raise Refusal(exc)
     return AgentThreadListResponse(
-        threads=[AgentThreadSummary(**t) for t in threads],
+        threads=[AgentThreadSummary(**t) for t in threads if t["thread_id"] in shown],
     )
 
 
-@router.get("/{agent_id}/chat/{thread_id}/history", response_model=AgentChatHistoryResponse)
+@router.get(
+    "/{agent_id}/chat/{thread_id}/history",
+    response_model=AgentChatHistoryResponse,
+    dependencies=[Depends(own_thread)],
+)
 async def get_chat_history(agent_id: str, thread_id: str):
     """Return message history for an agent chat thread."""
     messages = await agent_chat_dal.get_thread_messages(agent_id, thread_id)
@@ -352,10 +389,11 @@ async def get_chat_history(agent_id: str, thread_id: str):
     )
 
 
-@router.delete("/{agent_id}/chat/{thread_id}", status_code=204)
+@router.delete("/{agent_id}/chat/{thread_id}", status_code=204, dependencies=[Depends(own_thread)])
 async def delete_chat_thread(agent_id: str, thread_id: str):
     """Delete an agent chat thread."""
     await agent_chat_dal.delete_thread(agent_id, thread_id)
+    await deleted_conversations.forget(thread_id)
 
 
 # ---------------------------------------------------------------------------

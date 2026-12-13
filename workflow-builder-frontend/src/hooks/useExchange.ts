@@ -15,6 +15,7 @@ export function useExchange() {
   const [exporting, setExporting] = useState(false);
   const [importing, setImporting] = useState(false);
   const [previewBundle, setPreviewBundle] = useState<ExportBundleResponse | null>(null);
+  const [importError, setImportError] = useState('');
   const [importReport, setImportReport] = useState<ImportBundleResponse | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -62,6 +63,7 @@ export function useExchange() {
           addToast('Invalid bundle file: missing schema_version or empty content', 'error');
           return;
         }
+        setImportError('');
         setPreviewBundle(parsed);
       } catch {
         addToast('Failed to parse JSON file', 'error');
@@ -74,6 +76,7 @@ export function useExchange() {
     if (!previewBundle) return;
 
     setImporting(true);
+    setImportError('');
     try {
       const jsonStr = JSON.stringify(previewBundle);
       const blob = new Blob([jsonStr], { type: 'application/json' });
@@ -86,7 +89,7 @@ export function useExchange() {
         'success',
       );
     } catch (err) {
-      addToast((err as Error).message, 'error');
+      setImportError((err as Error).message);
     } finally {
       setImporting(false);
     }
@@ -105,6 +108,7 @@ export function useExchange() {
     importing,
     previewBundle,
     importReport,
+    importError,
     handleExport,
     openFilePicker,
     confirmImport,

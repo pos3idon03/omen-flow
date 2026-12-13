@@ -1,4 +1,5 @@
-import apiClient, { getAuthHeaders } from './client';
+import apiClient from './client';
+import { streamPost } from './sse';
 import type {
   NodeResponse,
   NodeListResponse,
@@ -74,49 +75,6 @@ export function streamNodeTest(
   onError: (err: Error) => void,
   onDone: () => void,
 ): AbortController {
-  const controller = new AbortController();
-  const baseURL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
-
-  fetch(`${baseURL}/workflows/${workflowId}/nodes/${nodeId}/test/stream`, {
-    method: 'POST',
-    headers: getAuthHeaders(),
-    body: JSON.stringify({ message, attachments }),
-    signal: controller.signal,
-  })
-    .then(async (response) => {
-      if (!response.ok) {
-        throw new Error(`Test stream failed: ${response.status}`);
-      }
-      const reader = response.body?.getReader();
-      if (!reader) throw new Error('No readable stream');
-
-      const decoder = new TextDecoder();
-      let buffer = '';
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop() || '';
-
-        for (const line of lines) {
-          if (line.startsWith('data: ')) {
-            try {
-              const parsed = JSON.parse(line.slice(6)) as NodeTestEvent;
-              onEvent(parsed);
-            } catch {
-              /* skip non-JSON lines */
-            }
-          }
-        }
-      }
-      onDone();
-    })
-    .catch((err) => {
-      if (err.name !== 'AbortError') onError(err);
-    });
-
-  return controller;
+  const path = `/workflows/${workflowId}/nodes/${nodeId}/test/stream`;
+  return streamPost(path, { message, attachments }, onEvent, onError, onDone, 'Test stream failed');
 }

@@ -1,6 +1,5 @@
-import apiClient, { getAuthHeaders } from './client';
-
-const BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+import apiClient from './client';
+import { streamPost } from './sse';
 
 export interface SimulatorSuite {
   id: string;
@@ -233,43 +232,9 @@ export async function startSuiteRun(
   options?: { run_label?: string },
 ): Promise<void> {
   const body = { run_label: options?.run_label ?? null };
-
-  const response = await fetch(`${BASE_URL}/simulator/suites/${suiteId}/run`, {
-    method: 'POST',
-    headers: getAuthHeaders(),
-    body: JSON.stringify(body),
+  return new Promise((resolve, reject) => {
+    streamPost(`/simulator/suites/${suiteId}/run`, body, onEvent, reject, resolve, 'Simulator run failed');
   });
-
-  if (!response.ok) {
-    throw new Error(`Simulator run failed: ${response.statusText}`);
-  }
-
-  const reader = response.body?.getReader();
-  if (!reader) throw new Error('No response body');
-
-  const decoder = new TextDecoder();
-  let buffer = '';
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split('\n');
-    buffer = lines.pop() || '';
-
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (trimmed.startsWith('data: ')) {
-        try {
-          const parsed: RunProgressEvent = JSON.parse(trimmed.slice(6));
-          onEvent(parsed);
-        } catch {
-          // skip unparseable
-        }
-      }
-    }
-  }
 }
 
 export async function listRuns(params?: {

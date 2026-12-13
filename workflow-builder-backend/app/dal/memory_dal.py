@@ -234,7 +234,7 @@ async def increment_access_count(memory_ids: list[str]) -> None:
                 {"mid": str(mid)},
             ).execute()
         except Exception as exc:
-            logger.debug("Failed to increment access_count for %s: %s", mid, exc)
+            logger.debug("Failed to increment access_count for %s: %s", mid, type(exc).__name__)
     logger.info("Incremented access_count for %d memories", len(memory_ids))
 
 

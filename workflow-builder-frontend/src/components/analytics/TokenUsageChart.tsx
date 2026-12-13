@@ -10,15 +10,11 @@ import {
 } from 'recharts';
 import { Loader2 } from 'lucide-react';
 import type { TokenUsagePoint } from '../../types/observability';
+import { chartDay } from '../../utils/chartDay';
 
 interface Props {
   data: TokenUsagePoint[];
   loading?: boolean;
-}
-
-function formatDate(dateStr: string): string {
-  const d = new Date(dateStr);
-  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 
 function formatTokens(n: number): string {
@@ -69,7 +65,7 @@ export default function TokenUsageChart({ data, loading }: Props) {
           <CartesianGrid strokeDasharray="3 3" stroke="#333" vertical={false} />
           <XAxis
             dataKey="date"
-            tickFormatter={formatDate}
+            tickFormatter={chartDay}
             tick={{ fill: '#a7a7a7', fontSize: 11 }}
             stroke="#333"
           />
@@ -86,7 +82,7 @@ export default function TokenUsageChart({ data, loading }: Props) {
               fontSize: '12px',
             }}
             labelStyle={{ color: '#fff' }}
-            labelFormatter={(label) => formatDate(String(label))}
+            labelFormatter={(label) => chartDay(String(label))}
             formatter={(value, name) => {
               const label = String(name).toLowerCase().includes('prompt') ? 'Prompt' : 'Completion';
               return [formatTokens(Number(value)), label];

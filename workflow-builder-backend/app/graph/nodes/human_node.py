@@ -12,8 +12,11 @@ from datetime import UTC, datetime
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
+from app.features.approvals.approval_formatter import SHORTENED, clip_for_review
 from app.features.observability import activity_manager
+from app.features.workflow.agent_text import ANSWER, WRITTEN, said_by_agent
 from app.features.workflow.llm_provider import init_chat_llm_from_db
+from app.features.workflow.pause_gate import DEFAULT_CHANNEL
 from app.graph.state import WorkflowState
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
@@ -36,15 +39,8 @@ _FORMAT_SYSTEM_PROMPT = (
 )
 
 _CHANNEL_FIELDS: dict[str, list[str]] = {
-    "slack": ["slack_channel_id", "slack_tool_id"],
+    "slack": ["slack_channel_id", "slack_bot_id", "operational_role_id"],
     "approvals_page": ["operational_role_id"],
-}
-
-_TRIGGER_CONTEXT_MAP: dict[str, dict[str, str]] = {
-    "slack": {
-        "slack_tool_id": "_channel_tool_id",
-        "slack_channel_id": "_channel_id",
-    },
 }
 
 
@@ -59,28 +55,6 @@ def _resolve_static_channel(
         if val:
             channel_config[key] = val
     return notification_channel, channel_config
-
-
-def _resolve_trigger_channel(
-    trigger_context: dict[str, Any],
-) -> tuple[str, dict[str, str]]:
-    """Resolve channel and config dynamically from ``trigger_context``.
-
-    Returns ``("chat", {})`` when the trigger context lacks channel
-    metadata (e.g. workflow started from the chat UI).
-    """
-    service = trigger_context.get("_channel_type", "")
-    field_map = _TRIGGER_CONTEXT_MAP.get(service)
-    if not field_map:
-        return "chat", {}
-
-    channel_config: dict[str, str] = {}
-    for config_key, ctx_key in field_map.items():
-        val = trigger_context.get(ctx_key, "")
-        if val:
-            channel_config[config_key] = str(val)
-
-    return service, channel_config
 
 
 def _extract_clarification_question(state: WorkflowState) -> str | None:
@@ -110,31 +84,23 @@ def _extract_clarification_question(state: WorkflowState) -> str | None:
 def _extract_conversation_context(state: WorkflowState) -> str:
     """Extract recent agent outputs as context for the human reviewer.
 
-    Walks messages in reverse collecting AI messages from agents until
-    the context budget is exhausted. This provides the human with the
-    actual content to review (e.g., a synthesized proposal) rather than
-    just the node's static description.
+    Walks messages in reverse collecting what the agents said, without the
+    app's notes, until the context budget is exhausted. This provides the
+    human with the actual content to review (e.g., a synthesized proposal)
+    rather than just the node's static description. Whatever is left out is marked.
     """
     snippets: list[str] = []
     budget = _MAX_CONTEXT_LEN
 
     for msg in reversed(state.get("messages", [])):
-        if not isinstance(msg, AIMessage):
+        text = said_by_agent(msg)
+        if not text or not msg.additional_kwargs.get("agent"):
             continue
-        content = getattr(msg, "content", None)
-        if not content or not isinstance(content, str):
-            continue
-        agent = getattr(msg, "additional_kwargs", {}).get("agent", "")
-        if not agent:
-            continue
-
-        snippet = content[:budget].strip()
-        if not snippet:
-            continue
-        snippets.append(snippet)
-        budget -= len(snippet)
         if budget <= 0:
+            snippets.append(SHORTENED)
             break
+        snippets.append(clip_for_review(text, budget))
+        budget -= len(text)
 
     if not snippets:
         return ""
@@ -188,7 +154,7 @@ async def _format_content_for_review(llm: Any, raw_content: str) -> str:
         if formatted and isinstance(formatted, str) and formatted.strip():
             return _restore_image_urls(formatted.strip(), image_map)
     except Exception as exc:
-        logger.warning("Content formatting LLM call failed, using raw content: %s", exc)
+        logger.warning("Content formatting LLM call failed, using raw content: %s", type(exc).__name__)
     return raw_content
 
 
@@ -203,16 +169,14 @@ async def create_human_node(config: dict[str, Any]) -> Callable:
     Otherwise, the node extracts recent agent outputs as context so the
     user sees the actual content to review (e.g., a proposal to approve).
 
-    If ``notification_channel`` is ``"trigger"``, the node resolves the
-    actual channel dynamically from ``state["trigger_context"]`` at
-    interrupt time, routing the notification back to the originating
-    channel (Telegram, Gmail, etc.).  Falls back to ``"chat"`` when no
-    trigger context is available (e.g. chat-initiated workflows).
+    If ``notification_channel`` is ``"trigger"``, the interrupt is stored as
+    a pending interrupt and the prompt is sent back to the sender on the
+    channel that started the run (Telegram, Slack), in the same thread.
     """
     node_name = config.get("node_name", "human")
     graph_name = config.get("graph_name", node_name)
     description = config.get("description", "Please provide additional information")
-    configured_channel = config.get("notification_channel") or "approvals_page"
+    configured_channel = config.get("notification_channel") or DEFAULT_CHANNEL
     workflow_name = config.get("_workflow_name", "")
 
     llm_config = config.get("llm_config")
@@ -225,7 +189,7 @@ async def create_human_node(config: dict[str, Any]) -> Callable:
         except Exception as exc:
             logger.warning(
                 "Human node '%s': failed to init formatting LLM, "
-                "content will be shown raw: %s", node_name, exc,
+                "content will be shown raw: %s", node_name, type(exc).__name__,
             )
 
     static_notification_channel: str | None = None
@@ -242,8 +206,10 @@ async def create_human_node(config: dict[str, Any]) -> Callable:
         obs_context = activity_manager.build_state_context(state)
 
         if configured_channel == "trigger":
-            trigger_ctx = state.get("trigger_context") or {}
-            effective_channel, channel_config = _resolve_trigger_channel(trigger_ctx)
+            # The prompt goes back to the sender through the channel replier,
+            # which needs no channel fields: the pending interrupt holds the
+            # sender key and the thread.
+            effective_channel, channel_config = "chat", {}
         else:
             effective_channel = static_notification_channel  # type: ignore[assignment]
             channel_config = static_channel_config or {}
@@ -295,10 +261,12 @@ async def create_human_node(config: dict[str, Any]) -> Callable:
         else:
             content = str(human_input)
 
-        preview = extract_text_content(content)[:100]
-        logger.info("Human node '%s' received input: %s", node_name, preview[:100])
+        # The answer is the user's text: never written to the logs.
+        logger.info("Human node '%s' received input", node_name)
 
-        msg_kwargs: dict[str, Any] = {}
+        msg_kwargs: dict[str, Any] = {ANSWER: True}
+        if isinstance(human_input, dict) and WRITTEN in human_input:
+            msg_kwargs[WRITTEN] = str(human_input[WRITTEN])
         if clarification:
             msg_kwargs["source"] = "clarification_response"
             msg_kwargs["in_response_to"] = clarification[:200]

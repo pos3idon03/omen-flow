@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import ToolsPage from '../pages/ToolsPage';
 import { useToolStore } from '../stores/toolStore';
 import type { ToolResponse } from '../types/tool';
+import { asRole } from './asRole';
 
 const mockRunToolPlayground = vi.fn().mockResolvedValue({
   plan: '',
@@ -27,10 +28,6 @@ const mockUploadAttachment = vi.fn().mockResolvedValue({
 });
 
 vi.mock('../api/tools', () => ({
-  nangoAuthStart: vi.fn(),
-  nangoSaveConnection: vi.fn(),
-  nangoAuthStatus: vi.fn().mockResolvedValue([]),
-  nangoAuthDisconnect: vi.fn(),
   runToolPlayground: (...args: unknown[]) => mockRunToolPlayground(...args),
 }));
 
@@ -40,10 +37,10 @@ vi.mock('../api/execution', () => ({
 
 const makeTool = (overrides: Partial<ToolResponse> = {}): ToolResponse => ({
   id: 'tool-1',
-  name: 'nango_gmail_toolkit',
-  description: 'Gmail',
+  name: 'excel_toolkit',
+  description: 'Spreadsheets',
   instructions: '',
-  source_tool: 'nango_gmail_toolkit',
+  source_tool: 'excel_toolkit',
   url: '',
   transport: 'http',
   has_api_key: true,
@@ -55,6 +52,7 @@ const makeTool = (overrides: Partial<ToolResponse> = {}): ToolResponse => ({
 
 describe('ToolPlaygroundModal – attachments', () => {
   beforeEach(() => {
+    asRole('Builder');
     vi.clearAllMocks();
     useToolStore.setState({
       tools: [makeTool()],
@@ -94,7 +92,7 @@ describe('ToolPlaygroundModal – attachments', () => {
     await userEvent.upload(fileInput, file);
 
     await waitFor(() => {
-      expect(mockUploadAttachment).toHaveBeenCalledWith(file, { pdfOcrMode: 'markitdown' });
+      expect(mockUploadAttachment).toHaveBeenCalledWith(file);
     });
 
     await waitFor(() => {

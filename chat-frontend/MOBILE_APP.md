@@ -111,8 +111,6 @@ For mobile builds, set these in a `.env.mobile` file:
 VITE_MOBILE=true
 VITE_API_URL=https://api.omen.example.com
 VITE_AUTH_URL=https://auth.omen.example.com
-VITE_NANGO_PUBLIC_URL=https://nango.omen.example.com
-VITE_NANGO_CONNECT_URL=https://connect.nango.omen.example.com
 ```
 
 Build with: `vite build --mode mobile`
@@ -135,7 +133,6 @@ Build with: `vite build --mode mobile`
 | Haptics | Tactile feedback on approve/reject | `@capacitor/haptics` |
 | App (Lifecycle) | Handle background/foreground transitions | `@capacitor/app` |
 | Local Notifications | Offline notification scheduling | `@capacitor/local-notifications` |
-| Browser | In-app browser for Nango OAuth flows | `@capacitor/browser` |
 
 ### Phase 3: Advanced
 
@@ -145,28 +142,6 @@ Build with: `vite build --mode mobile`
 | Camera | Attach photos to chat messages | `@capacitor/camera` |
 | File System | Download and manage attachments | `@capacitor/filesystem` |
 | Share | Share chat content to other apps | `@capacitor/share` |
-
-## OAuth / Nango Handling
-
-The current web app uses Nango's Connect UI, which opens a popup window for OAuth flows. On mobile, popups behave differently:
-
-1. Install the Capacitor Browser plugin: `npm install @capacitor/browser`
-2. Use the Browser plugin to open the Nango auth URL in an in-app browser tab
-3. Register a custom URL scheme (`com.omen.chat://`) as the OAuth redirect URI
-4. Handle the redirect back to the app via Capacitor's App URL listener:
-
-```typescript
-import { App } from '@capacitor/app';
-
-App.addListener('appUrlOpen', (event) => {
-  const url = new URL(event.url);
-  if (url.pathname.includes('oauth/callback')) {
-    // Extract connection ID, save via nangoSaveConnection
-  }
-});
-```
-
-5. Update the Nango configuration on the backend to include the mobile redirect URI
 
 ## SSE Streaming Considerations
 
@@ -260,7 +235,6 @@ This can be used instead of `isMobile` from the UI store when behavior should di
 |-------|-------|----------|
 | Setup | Capacitor init, platform projects, env config | 1-2 days |
 | Core | Push notifications, splash screen, keyboard handling | 2-3 days |
-| OAuth | Nango in-app browser flow + redirect handling | 1-2 days |
 | Polish | App icons, launch screen, safe areas, testing | 2-3 days |
 | Submission | App Store + Google Play submission and review | 3-5 days |
 | **Total** | | **~2-3 weeks** |

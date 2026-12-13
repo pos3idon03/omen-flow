@@ -47,6 +47,10 @@ class AuthContext:
             return False
         return self.platform_role in ("Builder", "Admin", "SuperAdmin")
 
+    def can_manage_roles(self) -> bool:
+        """Who may decide who the reviewers are."""
+        return self.unrestricted or self.platform_role in ("Admin", "SuperAdmin")
+
     def workflow_access_level(self, workflow_id: str) -> str | None:
         if self.unrestricted:
             return "Executor"
@@ -82,6 +86,12 @@ class AuthContext:
         if self.can_mutate_workflows():
             return True
         return self.can_execute_workflow(workflow_id)
+
+    def runnable_workflow_ids(self) -> set[str] | None:
+        """The workflows for which ``can_run_workflow`` is true. None for all of them."""
+        if self.unrestricted or self._has_full_workflow_access():
+            return None
+        return {str(w["workflow_id"]) for w in self.workflow_access if self.can_run_workflow(str(w["workflow_id"]))}
 
     def can_monitor_workflow(self, workflow_id: str) -> bool:
         if self.unrestricted or self._has_full_workflow_access():

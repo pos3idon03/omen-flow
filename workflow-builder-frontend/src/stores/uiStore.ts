@@ -19,7 +19,8 @@ interface UIStore {
 let toastCounter = 0;
 
 export const useUIStore = create<UIStore>((set, get) => ({
-  sidebarOpen: true,
+  // In a narrower window the names would take the place of the canvas.
+  sidebarOpen: window.innerWidth >= 1280,
   toasts: [],
 
   toggleSidebar: () => set({ sidebarOpen: !get().sidebarOpen }),
@@ -28,7 +29,8 @@ export const useUIStore = create<UIStore>((set, get) => ({
   addToast: (message, type) => {
     const id = `toast-${++toastCounter}`;
     set({ toasts: [...get().toasts, { id, message, type }] });
-    setTimeout(() => get().removeToast(id), 4000);
+    // Long enough to read it.
+    setTimeout(() => get().removeToast(id), Math.max(4000, message.length * 60));
   },
 
   removeToast: (id) => {

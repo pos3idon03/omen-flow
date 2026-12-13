@@ -105,6 +105,18 @@ async def get_llm_config_by_model(
     return _decrypt_api_key(result.data[0]) if result.data else None
 
 
+async def list_llm_configs_by_model(vendor_name: str, name: str) -> list[dict[str, Any]]:
+    """Every LLM config of one model. They can have different addresses and keys."""
+    result = (
+        db_manager.table(TABLE)
+        .select("*")
+        .eq("vendor_name", vendor_name)
+        .eq("name", name)
+        .execute()
+    )
+    return [_decrypt_api_key(r) for r in result.data]
+
+
 async def get_llm_config_by_name(
     name: str,
 ) -> Optional[dict[str, Any]]:

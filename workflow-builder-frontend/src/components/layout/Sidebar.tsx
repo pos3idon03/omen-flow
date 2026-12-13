@@ -1,12 +1,12 @@
-import { useState, useCallback } from 'react';
-import { NavLink, Link, useNavigate, useLocation } from 'react-router-dom';
+import { useState, useCallback, useRef } from 'react';
+import { NavLink, Link, useLocation } from 'react-router-dom';
 import type { LucideIcon } from 'lucide-react';
 import {
   LayoutDashboard, Cpu, Wrench, Activity,
   ChevronLeft, ChevronRight, ChevronDown,
   FileText, Network, Building2, BookOpen, Settings,
   Database, Shield, Bot, LogOut, User, FlaskConical,
-  Briefcase, GitCompareArrows, BrainCircuit, Workflow, Eye,
+  Briefcase, GitCompareArrows, BrainCircuit, Workflow, Eye, ClipboardCheck,
 } from 'lucide-react';
 import { useAuthStore } from '../../stores/authStore';
 import { useUIStore } from '../../stores/uiStore';
@@ -61,6 +61,7 @@ const sidebarEntries: SidebarEntry[] = [
       { to: '/simulator', label: 'Simulator', icon: FlaskConical },
     ],
   },
+  { to: '/approvals', label: 'Approvals', icon: ClipboardCheck },
   { to: '/roles', label: 'Roles Management', icon: Shield },
   { to: '/settings', label: 'Settings', icon: Settings },
   { to: '/documentation', label: 'Documentation', icon: BookOpen },
@@ -77,6 +78,7 @@ function NavItemLink({ item, sidebarOpen }: { item: NavItem; sidebarOpen: boolea
   return (
     <NavLink
       to={item.to}
+      title={sidebarOpen ? undefined : item.label}
       className={({ isActive }) =>
         `${LINK_BASE} ${isActive ? LINK_ACTIVE : LINK_INACTIVE}`
       }
@@ -94,24 +96,46 @@ interface CategoryGroupProps {
   onToggle: () => void;
 }
 
-function CategoryGroup({ category, sidebarOpen, expanded, onToggle }: CategoryGroupProps) {
-  const location = useLocation();
-  const hasActiveChild = category.items.some((item) =>
-    location.pathname.startsWith(item.to),
-  );
+/** A group of the collapsed sidebar. Its links open beside it, under the mouse or with a press. */
+function CollapsedGroup({ category, hasActiveChild }: { category: NavCategory; hasActiveChild: boolean }) {
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  /** Where the links are. The menu scrolls, so they would be cut off inside it. */
+  const [at, setAt] = useState<{ top: number; left: number } | null>(null);
 
-  if (!sidebarOpen) {
-    return (
-      <div className="relative group">
-        <button
-          className={`flex items-center justify-center w-full py-2.5 mx-0 px-0 transition-colors ${
-            hasActiveChild ? 'text-spotify-white' : 'text-spotify-silver hover:text-spotify-white'
-          }`}
-          title={category.label}
-        >
-          <category.icon size={20} className="shrink-0" />
-        </button>
-        <div className="absolute left-full top-0 ml-2 hidden group-hover:block z-50">
+  const open = () => {
+    const { top, right } = buttonRef.current!.getBoundingClientRect();
+    setAt({ top, left: right });
+  };
+  const close = () => setAt(null);
+
+  return (
+    <div
+      onMouseEnter={open}
+      onMouseLeave={close}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) close();
+      }}
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape' || !at) return;
+        buttonRef.current?.focus();
+        close();
+      }}
+    >
+      <button
+        ref={buttonRef}
+        type="button"
+        // The mouse has opened it on its way here. A press of a key has no detail.
+        onClick={(e) => (at && e.detail === 0 ? close() : open())}
+        aria-expanded={!!at}
+        className={`flex items-center justify-center w-full py-2.5 mx-0 px-0 transition-colors ${
+          hasActiveChild ? 'text-spotify-white' : 'text-spotify-silver hover:text-spotify-white'
+        }`}
+        title={category.label}
+      >
+        <category.icon size={20} className="shrink-0" />
+      </button>
+      {at && (
+        <div className="fixed z-50 pl-2" style={at}>
           <div className="bg-spotify-darkgray border border-spotify-gray rounded-lg shadow-lg py-2 min-w-[180px]">
             <span className="block px-3 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-spotify-lightgray">
               {category.label}
@@ -120,6 +144,7 @@ function CategoryGroup({ category, sidebarOpen, expanded, onToggle }: CategoryGr
               <NavLink
                 key={item.to}
                 to={item.to}
+                onClick={close}
                 className={({ isActive }) =>
                   `flex items-center gap-2 px-3 py-2 text-sm transition-colors ${
                     isActive
@@ -134,15 +159,25 @@ function CategoryGroup({ category, sidebarOpen, expanded, onToggle }: CategoryGr
             ))}
           </div>
         </div>
-      </div>
-    );
-  }
+      )}
+    </div>
+  );
+}
+
+function CategoryGroup({ category, sidebarOpen, expanded, onToggle }: CategoryGroupProps) {
+  const location = useLocation();
+  const hasActiveChild = category.items.some((item) =>
+    location.pathname.startsWith(item.to),
+  );
+
+  if (!sidebarOpen) return <CollapsedGroup category={category} hasActiveChild={hasActiveChild} />;
 
   return (
     <div>
       <button
         onClick={onToggle}
-        className={`${LINK_BASE} w-full text-left ${
+        aria-expanded={expanded}
+        className={`${LINK_BASE} w-[calc(100%-1rem)] text-left ${
           hasActiveChild
             ? 'text-spotify-white'
             : LINK_INACTIVE
@@ -159,7 +194,7 @@ function CategoryGroup({ category, sidebarOpen, expanded, onToggle }: CategoryGr
       </button>
       <div
         className={`overflow-hidden transition-all duration-200 ${
-          expanded ? 'max-h-96 opacity-100' : 'max-h-0 opacity-0'
+          expanded ? 'max-h-96 opacity-100' : 'invisible max-h-0 opacity-0'
         }`}
       >
         {category.items.map((item) => (
@@ -184,7 +219,6 @@ export default function Sidebar() {
   const toggle = useUIStore((s) => s.toggleSidebar);
   const user = useAuthStore((s) => s.user);
   const clearSession = useAuthStore((s) => s.clearSession);
-  const navigate = useNavigate();
 
   const [openCategories, setOpenCategories] = useState<Set<string>>(
     () => new Set(),
@@ -201,13 +235,14 @@ export default function Sidebar() {
 
   const handleLogout = () => {
     clearSession();
-    navigate('/signin');
+    // Loads the page anew: the other stores still hold what this person has seen.
+    window.location.replace('/signin');
   };
 
   return (
     <aside
       className={`h-screen bg-spotify-black flex flex-col border-r border-spotify-gray
-        transition-all duration-200 ${open ? 'w-64' : 'w-16'}`}
+        shrink-0 transition-all duration-200 ${open ? 'w-64' : 'w-16'}`}
     >
       <div className="flex items-center gap-3 px-4 h-16 border-b border-spotify-gray">
         {open && (
@@ -219,7 +254,9 @@ export default function Sidebar() {
           </Link>
         )}
         <button
+          type="button"
           onClick={toggle}
+          aria-label={open ? 'Collapse the sidebar' : 'Expand the sidebar'}
           className="ml-auto text-spotify-silver hover:text-spotify-white transition-colors"
         >
           {open ? <ChevronLeft size={18} /> : <ChevronRight size={18} />}
@@ -260,6 +297,7 @@ export default function Sidebar() {
         <button
           type="button"
           onClick={handleLogout}
+          title={open ? undefined : 'Sign out'}
           className={`flex items-center gap-2 w-full rounded-md px-2 py-2 text-sm text-spotify-silver hover:text-spotify-white hover:bg-spotify-gray/50 transition-colors ${
             open ? '' : 'justify-center'
           }`}

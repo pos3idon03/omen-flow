@@ -103,7 +103,7 @@ export async function getGraphSample(storeId: string): Promise<GraphSample> {
 }
 
 export function getExtractionProgressUrl(storeId: string): string {
-  const base = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+  const base = import.meta.env.VITE_API_URL || '/api';
   return `${base}/rag/${storeId}/progress`;
 }
 
@@ -141,26 +141,11 @@ export async function listEvaluationHistory(
   return data;
 }
 
-export async function getEvaluationRun(
-  storeId: string,
-  runId: string,
-): Promise<EvaluationResult> {
-  const { data } = await apiClient.get(`/rag/${storeId}/evaluate/${runId}`);
-  return data;
-}
-
 export async function setEvaluationBaseline(
   storeId: string,
   runId: string,
 ): Promise<void> {
   await apiClient.post(`/rag/${storeId}/evaluate/${runId}/baseline`);
-}
-
-export async function deleteEvaluationRun(
-  storeId: string,
-  runId: string,
-): Promise<void> {
-  await apiClient.delete(`/rag/${storeId}/evaluate/${runId}`);
 }
 
 // ---------------------------------------------------------------------------

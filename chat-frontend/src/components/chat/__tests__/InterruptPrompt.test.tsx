@@ -1,161 +1,72 @@
-import { render, screen, fireEvent } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import InterruptPrompt from '../InterruptPrompt';
+import { guardEvent } from '../../../__tests__/approvalRow';
+import { restoredQuestion } from '../../../stores/runTurn';
+import { questionOf } from '../../../utils/runQuestions';
+import type { ChatMessage } from '../../../types/chat';
 
-const mockResumeInterrupt = vi.fn();
+const decideInterrupt = vi.fn();
+const reloadInterrupt = vi.fn();
 
 vi.mock('../../../stores/chatStore', () => ({
-  useChatStore: (selector: (s: Record<string, unknown>) => unknown) =>
-    selector({ resumeInterrupt: mockResumeInterrupt }),
+  useChatStore: (selector: (s: Record<string, unknown>) => unknown) => selector({ decideInterrupt, reloadInterrupt }),
 }));
+
+const message = (fields: Record<string, unknown>): ChatMessage => ({
+  id: 'm1', role: 'interrupt', content: 'Review the proposal', timestamp: '2026-12-01T10:00:00Z',
+  ...restoredQuestion('Review the proposal', { interrupt_id: 'i1', interrupt_type: 'input', ...fields }),
+});
+const show = (shown: ChatMessage) => {
+  render(<MemoryRouter><InterruptPrompt message={shown} /></MemoryRouter>);
+  return userEvent.setup();
+};
 
 describe('InterruptPrompt', () => {
   afterEach(() => vi.clearAllMocks());
 
-  describe('approval mode (interruptType=input)', () => {
-    it('renders Approve, Reject, and Edit buttons', () => {
-      render(
-        <InterruptPrompt
-          prompt="Review the proposal"
-          interruptType="input"
-        />,
-      );
-
-      expect(screen.getByText('Approve')).toBeInTheDocument();
-      expect(screen.getByText('Reject')).toBeInTheDocument();
-      expect(screen.getByText('Edit')).toBeInTheDocument();
-    });
-
-    it('sends "approved" when Approve is clicked', () => {
-      render(
-        <InterruptPrompt
-          prompt="Review the proposal"
-          interruptType="input"
-        />,
-      );
-
-      fireEvent.click(screen.getByText('Approve'));
-      expect(mockResumeInterrupt).toHaveBeenCalledWith('approved');
-    });
-
-    it('sends "rejected" when Reject is clicked', () => {
-      render(
-        <InterruptPrompt
-          prompt="Review the proposal"
-          interruptType="input"
-        />,
-      );
-
-      fireEvent.click(screen.getByText('Reject'));
-      expect(mockResumeInterrupt).toHaveBeenCalledWith('rejected');
-    });
-
-    it('shows textarea when Edit is clicked and submits feedback', () => {
-      render(
-        <InterruptPrompt
-          prompt="Review the proposal"
-          interruptType="input"
-        />,
-      );
-
-      fireEvent.click(screen.getByText('Edit'));
-      const textarea = screen.getByPlaceholderText(/Describe what changes/i);
-      expect(textarea).toBeInTheDocument();
-
-      fireEvent.change(textarea, { target: { value: 'add resistant bands' } });
-      fireEvent.click(screen.getByText('Submit Changes'));
-      expect(mockResumeInterrupt).toHaveBeenCalledWith('edit: add resistant bands');
-    });
-
-    it('Cancel in edit mode returns to buttons', () => {
-      render(
-        <InterruptPrompt
-          prompt="Review the proposal"
-          interruptType="input"
-        />,
-      );
-
-      fireEvent.click(screen.getByText('Edit'));
-      expect(screen.getByText('Submit Changes')).toBeInTheDocument();
-
-      fireEvent.click(screen.getByText('Cancel'));
-      expect(screen.getByText('Approve')).toBeInTheDocument();
-      expect(screen.getByText('Edit')).toBeInTheDocument();
-    });
+  it.each(['input', 'gate'])('decides about the work of a step with buttons: %s', async (interrupt_type) => {
+    const user = show(message({ interrupt_type }));
+    await user.click(screen.getByRole('button', { name: 'Approve' }));
+    expect(decideInterrupt.mock.lastCall![0]).toBe('approved');
+    await user.click(screen.getByRole('button', { name: 'Reject' }));
+    expect(decideInterrupt.mock.lastCall![0]).toBe('rejected');
+    expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
+    expect(screen.getByText(/or type what should change/)).toBeInTheDocument();
   });
 
-  describe('clarification mode (interruptType=clarification)', () => {
-    it('renders text input and send button', () => {
-      render(
-        <InterruptPrompt
-          prompt="What is your budget?"
-          interruptType="clarification"
-        />,
-      );
-
-      expect(screen.getByPlaceholderText('Type your response...')).toBeInTheDocument();
-      expect(screen.getByText('Send')).toBeInTheDocument();
-      expect(screen.queryByText('Approve')).not.toBeInTheDocument();
-    });
-
-    it('sends custom text when Send is clicked', () => {
-      render(
-        <InterruptPrompt
-          prompt="What is your budget?"
-          interruptType="clarification"
-        />,
-      );
-
-      const input = screen.getByPlaceholderText('Type your response...');
-      fireEvent.change(input, { target: { value: '50000 EUR' } });
-      fireEvent.click(screen.getByText('Send'));
-      expect(mockResumeInterrupt).toHaveBeenCalledWith('50000 EUR');
-    });
+  it('leaves a question for a text to the message box', () => {
+    show(message({ interrupt_type: 'clarification' }));
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
   });
 
-  describe('no duplicate prompt text', () => {
-    it('does not render the prompt text in the approval prompt area', () => {
-      const { container } = render(
-        <InterruptPrompt
-          prompt="Review the proposal"
-          interruptType="input"
-        />,
-      );
-
-      const textContent = container.textContent ?? '';
-      const occurrences = textContent.split('Review the proposal').length - 1;
-      expect(occurrences).toBeLessThanOrEqual(1);
-    });
+  it('offers no Approve without the id of the question', async () => {
+    const user = show(message({ interrupt_id: undefined }));
+    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Show it again' }));
+    expect(reloadInterrupt).toHaveBeenCalledTimes(1);
+    expect(decideInterrupt).not.toHaveBeenCalled();
   });
 
-  describe('external channel', () => {
-    it('renders waiting message for external channel', () => {
-      render(
-        <MemoryRouter>
-          <InterruptPrompt
-            prompt="Review the proposal"
-            interruptType="input"
-            notificationChannel="slack"
-          />
-        </MemoryRouter>,
-      );
+  it('offers no Approve for a tool without its arguments', async () => {
+    show(message({ interrupt_type: 'guard' }));
+    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Show it again' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reject' })).toBeInTheDocument();
+  });
 
-      expect(screen.getByText(/Waiting for a response in Slack/)).toBeInTheDocument();
-      expect(screen.queryByText('Approve')).not.toBeInTheDocument();
-    });
+  it('decides about a tool with its arguments', async () => {
+    const user = show({ ...message({}), interruptType: 'guard', question: questionOf(guardEvent({ to: 'board' })) });
+    await user.click(screen.getByRole('button', { name: 'Approve' }));
+    expect(decideInterrupt.mock.lastCall![0]).toBe('approved');
+  });
 
-    it('shows approvals-page link when channel is approvals page', () => {
-      render(
-        <MemoryRouter>
-          <InterruptPrompt
-            prompt="Review the proposal"
-            interruptType="input"
-            notificationChannel="approvals_page"
-          />
-        </MemoryRouter>,
-      );
-
-      expect(screen.getByRole('link', { name: 'Open approvals page' })).toHaveAttribute('href', '/approvals');
-    });
+  it.each(['slack', 'approvals_page'])('links to the approvals when a reviewer answers: %s', (notification_channel) => {
+    show(message({ notification_channel }));
+    expect(screen.getByRole('link', { name: /open approvals/i })).toHaveAttribute('href', '/approvals');
+    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
   });
 });

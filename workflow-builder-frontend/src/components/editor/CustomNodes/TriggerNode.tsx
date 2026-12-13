@@ -1,24 +1,18 @@
-import { Mail, Inbox, Send, Zap, MessageSquare, Phone, Calendar } from 'lucide-react';
+import { Hash, Send, Zap, MessageSquare } from 'lucide-react';
 import { Handle, Position } from '@xyflow/react';
 import type { NodeProps } from '@xyflow/react';
 import type { TriggerService } from '../../../types/node';
 
 const SERVICE_ICONS: Record<TriggerService, React.ReactNode> = {
   chat: <MessageSquare size={16} />,
-  gmail: <Mail size={16} />,
-  outlook: <Inbox size={16} />,
   telegram: <Send size={16} />,
-  whatsapp: <Phone size={16} />,
-  google_calendar: <Calendar size={16} />,
+  slack: <Hash size={16} />,
 };
 
 const SERVICE_LABELS: Record<TriggerService, string> = {
   chat: 'Chat',
-  gmail: 'Gmail',
-  outlook: 'Outlook',
   telegram: 'Telegram',
-  whatsapp: 'WhatsApp',
-  google_calendar: 'Google Calendar',
+  slack: 'Slack',
 };
 
 export default function TriggerNode({ data, selected }: NodeProps) {

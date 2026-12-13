@@ -1,0 +1,168 @@
+"""Which messages of a run are for the person who asked, and which are the app's own notes.
+
+Agents and the app's inspectors read the notes ("[Plan]", "[Evaluation]"); a
+channel never gets them. A note is known by the mark of its message, not by its
+text: an agent may begin with a bracket too. A node that writes a message itself
+makes it with ``note``, unless the person is to read it.
+
+Whatever is written for a person out of stored messages (a reply, a question, an
+approval, the history of a chat) takes it from ``said_by_agent``.
+"""
+
+import re
+from typing import Any, Iterable
+
+from langchain_core.messages import AIMessage, HumanMessage
+
+from app.utils.llm_content import extract_text_content
+
+NOTE = "note"  # the "node_type" of a note
+# In the place of an agent's reply. The text of an exception is never in one: it can hold a prompt, an address or a key.
+FAILED = "This could not be finished because of an error. Please try again."
+NOT_PLANNED = "This request could not be planned because of an error. Please try again."
+CLOSING = "closing"  # the "node_type" of a text that ends the run: nobody sums it up
+# To the app when there is no reply, and to a channel, which is never left without an answer.
+NO_RESPONSE = "No response generated"
+NOTHING_TO_SHOW = "There is no text to show."
+AT_LIMIT = "Your request could not be finished: it reached its step limit."
+_LINK = re.compile(r"!?\[[^\[\]]*\]\(https?://\S+|https?://\S+", re.IGNORECASE)
+_TASK_LENGTH = 150  # of each open step in the reply
+_LIMIT = "limit"  # on the note of a node that may not work any more
+_RETRIEVED = "retrieved"  # on the message with retrieved content: the lengths of the lines before and after it
+WRITTEN = "written"  # on a message that holds more than what the person wrote (files, a channel's line around it): that alone
+REQUEST = "request"  # on the message that begins a request
+ANSWER = "answer"  # on what a person has answered to a question of the workflow
+_HEAD, _HEAD_END, _TAIL = "[Knowledge Graph Context from '", "']\n\n", "\n\n[Original Query: "
+_FOUND = "Retrieved context from knowledge graph '"  # how the note after it begins
+_EVALUATORS = frozenset({"_evaluator", "_seq_evaluator"})  # the "agent" of theirs
+
+
+def note(content: str, **marks: Any) -> AIMessage:
+    return AIMessage(content=content, additional_kwargs={**marks, "node_type": NOTE})
+
+
+def is_note(message: AIMessage) -> bool:
+    marks = message.additional_kwargs or {}
+    return marks.get("node_type") == NOTE or marks.get("agent") in _EVALUATORS
+
+
+def limit_note(content: str, *, agent: str) -> AIMessage:
+    """The note of a node that has reached its limit."""
+    return note(content, agent=agent, **{_LIMIT: True})
+
+
+def plain(content: Any) -> str:
+    return extract_text_content(content).strip().strip("​").strip()
+
+
+def said_by_agent(message: Any) -> str:
+    """What an agent says in this message. Empty for a step on the way, a note of the app and any other message."""
+    if not isinstance(message, AIMessage) or message.tool_calls or is_note(message):
+        return ""
+    return plain(message.content)
+
+
+def last_agent_text(messages: Iterable[Any], *, with_questions: bool = False) -> str:
+    """The last thing an agent said, as a rule without its questions. Empty when there is none."""
+    for message in reversed(list(messages)):
+        text = said_by_agent(message)
+        if text and (with_questions or message.additional_kwargs.get("node_type") != "clarification"):
+            return text
+    return ""
+
+
+def reply_in(messages: list[Any]) -> str:
+    """The reply in what a node has said: its last text, or that it is at its limit. Empty when there is none."""
+    if text := last_agent_text(messages, with_questions=True):
+        return text
+    at_limit = any(isinstance(m, AIMessage) and m.additional_kwargs.get(_LIMIT) for m in messages)
+    return AT_LIMIT if at_limit else ""
+
+
+def _end_before_link(text: str, end: int) -> int:
+    """``end``, or where the link begins that a cut there would go through: half a link leads somewhere else."""
+    return next((link.start() for link in _LINK.finditer(text) if link.start() < end < link.end()), end)
+
+
+def not_carried_out(tasks: list[str]) -> str:
+    """The line that tells a person which steps are still open: plain text, as whoever sends it escapes the whole reply."""
+    texts = [" ".join(task.split()) for task in tasks]
+    texts = [t if len(t) <= _TASK_LENGTH else f"{t[:_end_before_link(t, _TASK_LENGTH - 3)]}..." for t in texts]
+    return f"Not carried out: {'; '.join(texts)}" if texts else ""
+
+
+# Retrieved content goes to the agents as a message of the user, with a line of the app before and after it.
+
+
+def retrieved(store: str, found: str, query: str) -> HumanMessage:
+    """The message that holds retrieved content. Its mark says how long the two lines of the app are."""
+    head, tail = f"{_HEAD}{store}{_HEAD_END}", f"{_TAIL}{query}]"
+    return HumanMessage(content=f"{head}{found}{tail}", additional_kwargs={_RETRIEVED: [len(head), len(tail)]})
+
+
+def retrieved_text(messages: list[Any], index: int) -> str | None:
+    """The retrieved content in this message, without the lines of the app. None when it is any other message.
+
+    Never known by its text alone: a user can write the same. Messages stored before
+    the mark existed are known by what the app has said right after them.
+    """
+    message = messages[index]
+    content = message.content
+    if not isinstance(message, HumanMessage) or not isinstance(content, str):
+        return None
+    if lines := message.additional_kwargs.get(_RETRIEVED):
+        return content[lines[0]:len(content) - lines[1]]
+    said_next = messages[index + 1] if index + 1 < len(messages) else None
+    if not isinstance(said_next, AIMessage) or not plain(said_next.content).startswith(_FOUND):
+        return None
+    begin, end = content.find(_HEAD_END), content.rfind(_TAIL)
+    if not content.startswith(_HEAD) or not 0 <= begin <= end - len(_HEAD_END):
+        return None
+    return content[begin + len(_HEAD_END):end]
+
+
+def written(text: str, attachments: list[dict[str, Any]] | None) -> dict[str, str]:
+    """The mark for a message with attachments. Without a text of its own, a voice message is what the person said."""
+    if not attachments:
+        return {}
+    spoken = [a.get("extracted_text") or "" for a in attachments if a.get("file_type") == "voice"]
+    return {WRITTEN: text if text.strip() else "\n".join(spoken)}
+
+
+def last_request(messages: list[Any]) -> str:
+    """What the user wrote last, without retrieved content and attached files. Empty when there is nothing."""
+    for index in range(len(messages) - 1, -1, -1):
+        message = messages[index]
+        if isinstance(message, HumanMessage) and retrieved_text(messages, index) is None:
+            text = message.additional_kwargs.get(WRITTEN)
+            if text := (extract_text_content(message.content) if text is None else text).strip():
+                return text
+    return ""
+
+
+def since_request(messages: list[Any]) -> list[Any]:
+    """The messages from the last request on. All of them when none is marked: older conversations have no mark."""
+    for index in range(len(messages) - 1, -1, -1):
+        if isinstance(messages[index], HumanMessage) and messages[index].additional_kwargs.get(REQUEST):
+            return messages[index:]
+    return messages
+
+
+def conversation(messages: list[Any]) -> list[dict[str, str]]:
+    """What the person wrote, and what they got for it: the last thing that was said before they wrote again.
+
+    The app writes to its agents as a user too, so a person's message is known by its mark.
+    In older conversations, which have no mark, every message of a user counts.
+    """
+    marked = any(isinstance(m, HumanMessage) and m.additional_kwargs.get(REQUEST) for m in messages)
+    turns: list[dict[str, str]] = []
+    for index, message in enumerate(messages):
+        if text := said_by_agent(message):
+            if turns and turns[-1]["role"] == "assistant":
+                turns.pop()
+            turns.append({"role": "assistant", "content": text})
+        elif isinstance(message, HumanMessage) and retrieved_text(messages, index) is None:
+            marks = message.additional_kwargs
+            if not marked or marks.get(REQUEST) or marks.get(ANSWER):
+                turns.append({"role": "user", "content": last_request([message])})
+    return turns

@@ -1,5 +1,6 @@
 import React from 'react';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 import { describe, expect, it, vi } from 'vitest';
 import ThreadsTable from '../components/threads/ThreadsTable';
@@ -38,7 +39,33 @@ const mockThreads: UnifiedThreadRecord[] = [
   },
 ];
 
+const rowOf = (title: string) => screen.getByRole('button', { name: new RegExp(`^${title}`) }).closest('tr')!;
+
 describe('ThreadsTable', () => {
+  it('opens a thread with the keyboard, once', async () => {
+    const onSelect = vi.fn();
+    render(<ThreadsTable threads={[mockThreads[0]]} onSelect={onSelect} onDelete={vi.fn()} />);
+    screen.getByRole('button', { name: /^Finance Workflow/ }).focus();
+    await userEvent.keyboard('{Enter}');
+    expect(onSelect.mock.calls).toEqual([[mockThreads[0]]]);
+  });
+
+  it('names the thread that its delete button deletes, and does not open it', async () => {
+    const [onSelect, onDelete] = [vi.fn(), vi.fn()];
+    render(<ThreadsTable threads={mockThreads} onSelect={onSelect} onDelete={onDelete} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Delete Finance Workflow' }));
+    expect(onDelete.mock.calls).toEqual([[mockThreads[0]]]);
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it('says by which column it is sorted', async () => {
+    render(<ThreadsTable threads={mockThreads} onSelect={vi.fn()} onDelete={vi.fn()} />);
+    expect(screen.getByRole('columnheader', { name: 'Date' })).toHaveAttribute('aria-sort', 'descending');
+    await userEvent.click(screen.getByRole('button', { name: 'Title' }));
+    expect(screen.getByRole('columnheader', { name: 'Title' })).toHaveAttribute('aria-sort', 'ascending');
+    expect(screen.getByRole('columnheader', { name: 'Date' })).toHaveAttribute('aria-sort', 'none');
+  });
+
   it('renders all thread rows with entity names in Title column', () => {
     render(<ThreadsTable threads={mockThreads} onSelect={vi.fn()} onDelete={vi.fn()} />);
     expect(screen.getByText('Finance Workflow')).toBeInTheDocument();
@@ -54,8 +81,9 @@ describe('ThreadsTable', () => {
 
   it('displays formatted time as HH:mm', () => {
     render(<ThreadsTable threads={mockThreads} onSelect={vi.fn()} onDelete={vi.fn()} />);
-    const timeCell = screen.getByText((content) => content.includes('10:30') || content.includes('13:30'));
-    expect(timeCell).toBeInTheDocument();
+    const time = new Date(mockThreads[0].created_at);
+    const shown = [time.getHours(), time.getMinutes()].map((n) => String(n).padStart(2, '0')).join(':');
+    expect(within(rowOf('Finance Workflow')).getByRole('cell', { name: shown })).toBeInTheDocument();
   });
 
   it('shows type badges with correct labels', () => {
@@ -72,9 +100,11 @@ describe('ThreadsTable', () => {
   });
 
   it('summarizes query to 5 words max', () => {
-    render(<ThreadsTable threads={mockThreads} onSelect={vi.fn()} onDelete={vi.fn()} />);
-    expect(screen.getByText('Review the quarterly budget')).toBeInTheDocument();
-    expect(screen.getByText('Find competitor pricing data')).toBeInTheDocument();
+    const long = { ...mockThreads[0], id: 't4', entity_name: 'Long question', query: ' One two  three four five six' };
+    render(<ThreadsTable threads={[...mockThreads, long]} onSelect={vi.fn()} onDelete={vi.fn()} />);
+    const cells = (title: string) => within(rowOf(title));
+    expect(cells('Finance Workflow').getByRole('cell', { name: 'Review the quarterly budget' })).toBeInTheDocument();
+    expect(cells('Long question').getByRole('cell', { name: 'One two three four five…' })).toBeInTheDocument();
   });
 
   it('calls onSelect when a row is clicked', () => {

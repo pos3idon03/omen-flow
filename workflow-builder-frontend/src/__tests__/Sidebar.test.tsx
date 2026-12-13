@@ -4,6 +4,8 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import Sidebar from '../components/layout/Sidebar';
 import { useUIStore } from '../stores/uiStore';
+import { useAuthStore } from '../stores/authStore';
+import { AUTH_TOKEN_KEY } from '../constants/auth';
 
 vi.mock('../components/channels/ChannelsSidebar', () => ({
   default: () => <div data-testid="channels-sidebar" />,
@@ -40,6 +42,20 @@ describe('Sidebar', () => {
     expect(brandEl.className).toContain('font-display');
   });
 
+  it('loads the page anew on sign out, so that no data of the person stays in the stores', async () => {
+    const replace = vi.fn(() => expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBeNull());
+    vi.stubGlobal('location', { replace });
+    try {
+      useAuthStore.getState().setSession('token', { id: 'u1', username: 'ann', email: 'ann@test.com' } as never);
+      renderSidebar();
+      await userEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+      expect(replace).toHaveBeenCalledWith('/signin');
+      expect(useAuthStore.getState().user).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   describe('category headers', () => {
     it('renders all category headers as uppercase section labels', () => {
       renderSidebar();
@@ -58,7 +74,7 @@ describe('Sidebar', () => {
     it('renders LLM Hub children (collapsed by default)', () => {
       renderSidebar();
       const compareLink = screen.getByText('LLM Compare');
-      expect(compareLink.closest('[class*="max-h-0"]')).toBeTruthy();
+      expect(compareLink.closest('[class*="max-h-0"]')).toHaveClass('invisible');
       expect(screen.getByText('LLM Configs')).toBeInTheDocument();
       expect(screen.getByText('LLM Vendors')).toBeInTheDocument();
     });
@@ -115,6 +131,8 @@ describe('Sidebar', () => {
 
       const compareLink = screen.getByText('LLM Compare');
       expect(compareLink.closest('[class*="max-h-96"]')).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'LLM Hub' })).toHaveAttribute('aria-expanded', 'true');
+      expect(screen.getByRole('button', { name: 'AI Automation' })).toHaveAttribute('aria-expanded', 'false');
     });
 
     it('hides children again when category is re-collapsed', async () => {
@@ -148,6 +166,14 @@ describe('Sidebar', () => {
     it('hides brand text when collapsed', () => {
       renderSidebar();
       expect(screen.queryByText('OMEN AWB')).not.toBeInTheDocument();
+    });
+
+    it('still names its buttons and links when collapsed', async () => {
+      renderSidebar();
+      expect(screen.getByRole('button', { name: 'Sign out' })).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'Approvals' })).toBeInTheDocument();
+      await userEvent.click(screen.getByRole('button', { name: 'Expand the sidebar' }));
+      expect(screen.getByRole('button', { name: 'Collapse the sidebar' })).toBeInTheDocument();
     });
 
     it('hides nav item labels when collapsed', () => {

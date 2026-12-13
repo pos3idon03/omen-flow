@@ -9,3 +9,12 @@ export function filterLast7Days<
     return new Date(dateStr) >= cutoff;
   });
 }
+
+/** The first moment of a day as a date field gives it (`2026-04-25`), where this person is. Alone, that text is midnight in UTC. */
+export function startOfDay(day: string): Date {
+  return new Date(`${day}T00:00:00`);
+}
+
+export function endOfDay(day: string): Date {
+  return new Date(`${day}T23:59:59.999`);
+}

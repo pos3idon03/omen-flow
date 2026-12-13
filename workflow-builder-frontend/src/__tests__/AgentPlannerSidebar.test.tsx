@@ -2,10 +2,12 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import AgentPlannerSidebar from '../components/agents/AgentPlannerSidebar';
 
-const mockConversations = [
-  { id: 'conv-1', title: 'Research Agent', user_id: 'u1', created_at: '2026-01-01', messages: [] },
-  { id: 'conv-2', title: 'Support Agent', user_id: 'u1', created_at: '2026-01-02', messages: [] },
-];
+const { mockConversations } = vi.hoisted(() => ({
+  mockConversations: [
+    { id: 'conv-1', title: 'Research Agent', user_id: 'u1', created_at: '2026-01-01', messages: [] },
+    { id: 'conv-2', title: 'Support Agent', user_id: 'u1', created_at: '2026-01-02', messages: [] },
+  ],
+}));
 
 vi.mock('../api/agents', () => ({
   listPlannerConversations: vi.fn().mockResolvedValue({

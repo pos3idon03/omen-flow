@@ -29,42 +29,6 @@ export function getEmptyFilters(): ThreadFilters {
   return { jobRoles: [], types: [], titles: [], dateFrom: '', dateTo: '' };
 }
 
-export function applyFilters(threads: UnifiedThreadRecord[], filters: ThreadFilters): UnifiedThreadRecord[] {
-  let result = threads;
-
-  if (filters.jobRoles.length > 0) {
-    result = result.filter((t) => {
-      const role = t.job_role_name || '—';
-      return filters.jobRoles.includes(role);
-    });
-  }
-
-  if (filters.types.length > 0) {
-    result = result.filter((t) => {
-      const label = TYPE_LABELS[t.conversation_type] || t.conversation_type;
-      return filters.types.includes(label);
-    });
-  }
-
-  if (filters.titles.length > 0) {
-    result = result.filter((t) => filters.titles.includes(t.entity_name || 'Not Defined'));
-  }
-
-  if (filters.dateFrom) {
-    const from = new Date(filters.dateFrom);
-    from.setHours(0, 0, 0, 0);
-    result = result.filter((t) => new Date(t.created_at) >= from);
-  }
-
-  if (filters.dateTo) {
-    const to = new Date(filters.dateTo);
-    to.setHours(23, 59, 59, 999);
-    result = result.filter((t) => new Date(t.created_at) <= to);
-  }
-
-  return result;
-}
-
 export default function ThreadsFilters({ threads, filters, onChange }: ThreadsFiltersProps) {
   const jobRoleOptions = useMemo(() => {
     const set = new Set<string>();
@@ -98,21 +62,23 @@ export default function ThreadsFilters({ threads, filters, onChange }: ThreadsFi
         selected={filters.titles}
         onChange={(titles) => onChange({ ...filters, titles })}
       />
-      <div className="flex items-center gap-1.5 text-xs text-spotify-silver">
-        <span>From</span>
+      <div className="flex w-full md:w-auto min-w-0 items-center gap-1.5 text-xs text-spotify-silver">
+        <span aria-hidden>From</span>
         <input
           type="date"
+          aria-label="From"
           value={filters.dateFrom}
           onChange={(e) => onChange({ ...filters, dateFrom: e.target.value })}
-          className="px-2 py-1.5 border border-spotify-gray rounded-lg bg-white text-xs text-spotify-silver
+          className="min-w-0 flex-1 md:flex-none px-2 py-1.5 border border-spotify-gray rounded-lg bg-white text-xs text-spotify-silver
             focus:outline-none focus:ring-1 focus:ring-spotify-green"
         />
-        <span>To</span>
+        <span aria-hidden>To</span>
         <input
           type="date"
+          aria-label="To"
           value={filters.dateTo}
           onChange={(e) => onChange({ ...filters, dateTo: e.target.value })}
-          className="px-2 py-1.5 border border-spotify-gray rounded-lg bg-white text-xs text-spotify-silver
+          className="min-w-0 flex-1 md:flex-none px-2 py-1.5 border border-spotify-gray rounded-lg bg-white text-xs text-spotify-silver
             focus:outline-none focus:ring-1 focus:ring-spotify-green"
         />
       </div>

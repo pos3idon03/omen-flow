@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCanBuild } from '../../hooks/useRole';
 import { Edit2, RefreshCw } from 'lucide-react';
 import * as adminApi from '../../api/authAdmin';
 import * as agentAccessApi from '../../api/agentAccess';
@@ -11,6 +12,7 @@ import Modal from '../shared/Modal';
 import Button from '../shared/Button';
 
 export default function AgentRolesTab() {
+  const canBuild = useCanBuild();
   const [users, setUsers] = useState<UserWithRole[]>([]);
   const [agentGrants, setAgentGrants] = useState<AgentAccessRow[]>([]);
   const [agents, setAgents] = useState<StandaloneAgent[]>([]);
@@ -160,10 +162,10 @@ export default function AgentRolesTab() {
                       )}
                     </td>
                     <td className="py-3 px-4 text-right">
-                      {full ? (
+                      {full || !canBuild ? (
                         <span
                           className="text-xs text-spotify-silver"
-                          title="Privileged roles have access to all agents"
+                          title={full ? 'Privileged roles have access to all agents' : 'Needs the Builder role'}
                         >
                           —
                         </span>

@@ -15,7 +15,7 @@ from typing import Any, AsyncIterator
 from langchain_core.messages import AIMessage
 
 from app.dal import simulator_dal as dal
-from app.features.simulator.mock_tool_provider import TraceCollector, get_mock_response
+from app.features.simulator.mock_tool_provider import collect_traces
 from app.features.simulator.trace_evaluator import evaluate_trace
 from app.features.simulator.static_analyzer import (
     analyze_agent,
@@ -25,6 +25,9 @@ from app.features.tracing.tracing_projects import (
     SIMULATOR_PROJECT,
     project_scope,
 )
+from app.features.workflow import workflow_executor
+from app.features.workflow.agent_text import NO_RESPONSE
+from app.features.workflow.human_message import build_human_message
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -45,7 +48,6 @@ async def _invoke_workflow_dry_run(
     """
     from app.features.workflow.workflow_compiler import compile_workflow
     from app.features.workflow.workflow_manager import get_manifest
-    from app.features.workflow.workflow_executor import _build_human_message
 
     manifest = await get_manifest(workflow_id)
     for node in manifest.get("nodes", []):
@@ -58,13 +60,12 @@ async def _invoke_workflow_dry_run(
     compiled, manifest = await compile_workflow(workflow_id, manifest=manifest)
 
     thread_id = f"sim_v2_{uuid.uuid4().hex[:12]}"
-    state_config = manifest.get("state_config", {})
-    human_msg = _build_human_message(message, attachments)
+    human_msg = build_human_message(message, attachments)
 
     query = {
         "messages": [human_msg],
         "query_parts": {},
-        "max_iterations": state_config.get("max_iterations", 20),
+        "max_iterations": workflow_executor.max_iterations(manifest),
         "invocations": {},
         "actions": [],
         "current_turn": 0,
@@ -75,22 +76,18 @@ async def _invoke_workflow_dry_run(
         "channel_type": "simulator_v2",
         "soul_summary": "",
         "next_nodes": [],
-        "pending_guard_approval": [],
-        "approved_guard_tools": [],
-        "handled_guard_ids": [],
         "requester_user_id": "",
     }
 
     config = {
         "configurable": {"thread_id": thread_id},
-        "recursion_limit": state_config.get("max_iterations", 25) * 4,
+        "recursion_limit": workflow_executor.max_iterations(manifest) * 4,
     }
 
     node_outputs: list[dict[str, Any]] = []
-    trace_collector = TraceCollector()
     t0 = time.monotonic()
 
-    with project_scope(SIMULATOR_PROJECT):
+    with project_scope(SIMULATOR_PROJECT), collect_traces() as trace_collector:
         try:
             async for chunk in compiled.astream(query, config=config, stream_mode="updates"):
                 for node_name, node_data in chunk.items():
@@ -105,36 +102,17 @@ async def _invoke_workflow_dry_run(
                                         content = "\n".join(text_parts)
                                     if content:
                                         output["response"] = content
-                                    tool_calls = getattr(msg, "tool_calls", None)
-                                    if tool_calls:
-                                        for tc in tool_calls:
-                                            trace_collector.record_tool_call(
-                                                tool_name=tc.get("name", ""),
-                                                tool_args=tc.get("args", {}),
-                                                tool_response=get_mock_response("", tc.get("name", "")).get("status", "mock"),
-                                                latency_ms=0.0,
-                                            )
                                     break
                     node_outputs.append(output)
         except Exception as exc:
-            logger.warning("Workflow dry-run invocation failed: %s", exc)
+            logger.warning("Workflow dry-run invocation failed: %s", type(exc).__name__)
             node_outputs.append({
                 "node": "__error__",
                 "response": f"Execution error: {exc}",
             })
 
     latency = time.monotonic() - t0
-    response = ""
-    for output in reversed(node_outputs):
-        if "response" in output:
-            text = output["response"]
-            if isinstance(text, str) and text.strip():
-                response = text.strip()
-                break
-    if not response:
-        response = "No response generated"
-
-    return response, latency, trace_collector.get_traces()
+    return workflow_executor.extract_agent_response(node_outputs) or NO_RESPONSE, latency, trace_collector.get_traces()
 
 
 async def _invoke_agent_dry_run(
@@ -152,7 +130,6 @@ async def _invoke_agent_dry_run(
         _compile_agent_graph,
         _build_initial_state,
         _build_agent_run_config,
-        _build_human_message,
     )
 
     agent_row = await agent_dal.get_agent(agent_id)
@@ -178,31 +155,17 @@ async def _invoke_agent_dry_run(
         [],
         message,
         attachments,
+        agent_id=agent_id,
         max_iterations=max_iterations,
     )
 
-    trace_collector = TraceCollector()
     t0 = time.monotonic()
 
-    with project_scope(SIMULATOR_PROJECT):
+    with project_scope(SIMULATOR_PROJECT), collect_traces() as trace_collector:
         try:
-            async for chunk in compiled.astream(state, config=run_config, stream_mode="updates"):
-                for node_name, node_data in chunk.items():
-                    if isinstance(node_data, dict) and "messages" in node_data:
-                        for msg in reversed(node_data["messages"]):
-                            if isinstance(msg, AIMessage):
-                                tool_calls = getattr(msg, "tool_calls", None)
-                                if tool_calls:
-                                    for tc in tool_calls:
-                                        trace_collector.record_tool_call(
-                                            tool_name=tc.get("name", ""),
-                                            tool_args=tc.get("args", {}),
-                                            tool_response=get_mock_response("", tc.get("name", "")).get("status", "mock"),
-                                            latency_ms=0.0,
-                                        )
-                                break
+            await compiled.ainvoke(state, config=run_config)
         except Exception as exc:
-            logger.warning("Agent dry-run invocation failed: %s", exc)
+            logger.warning("Agent dry-run invocation failed: %s", type(exc).__name__)
 
     latency = time.monotonic() - t0
 
@@ -218,9 +181,9 @@ async def _invoke_agent_dry_run(
                 if content and content.strip():
                     return content.strip(), latency, trace_collector.get_traces()
     except Exception as exc:
-        logger.warning("Failed to extract agent state: %s", exc)
+        logger.warning("Failed to extract agent state: %s", type(exc).__name__)
 
-    return "No response generated", latency, trace_collector.get_traces()
+    return NO_RESPONSE, latency, trace_collector.get_traces()
 
 
 def _aggregate_results(
@@ -308,7 +271,7 @@ async def run_suite_stream(
                     "warning_count": static_result.warning_count,
                 })
         except Exception as exc:
-            logger.warning("Static analysis failed (non-fatal): %s", exc)
+            logger.warning("Static analysis failed (non-fatal): %s", type(exc).__name__)
 
     scenario_results: list[dict[str, Any]] = []
 
@@ -334,7 +297,7 @@ async def run_suite_stream(
                     entity_id, input_message, input_attachments,
                 )
         except Exception as exc:
-            logger.error("Scenario %d execution failed: %s", idx, exc)
+            logger.error("Scenario %d execution failed: %s", idx, type(exc).__name__)
             actual_output = f"Execution error: {exc}"
             latency_s = 0.0
             traces = []
@@ -344,7 +307,7 @@ async def run_suite_stream(
             try:
                 trace_eval = await evaluate_trace(traces, evaluators, actual_output)
             except Exception as exc:
-                logger.warning("Trace evaluation failed for scenario %d: %s", idx, exc)
+                logger.warning("Trace evaluation failed for scenario %d: %s", idx, type(exc).__name__)
 
         scenario_passed = True
         eval_score = 1.0
@@ -407,22 +370,3 @@ async def run_suite_stream(
         "total": len(scenarios),
         "summary": summary,
     })
-
-
-async def run_suite_inline(suite_id: str, run_label: str | None = None) -> dict[str, Any]:
-    """Non-streaming variant — runs all scenarios and returns the final result."""
-    results: list[str] = []
-    async for event_str in run_suite_stream(suite_id, run_label):
-        results.append(event_str)
-
-    last_event = results[-1] if results else ""
-    if last_event.startswith("data: "):
-        try:
-            data = json.loads(last_event[6:].strip())
-            if data.get("type") == "done":
-                run = await dal.get_run(data["run_id"])
-                return run or data
-            return data
-        except json.JSONDecodeError:
-            pass
-    return {"status": "failed", "message": "No valid result produced"}

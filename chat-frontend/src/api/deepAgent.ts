@@ -1,4 +1,7 @@
-import apiClient, { getAuthHeaders } from './client';
+import apiClient from './client';
+import { followEvents, streamPost } from './sse';
+import type { StopOutcome } from '../types/execution';
+import { isLastEvent } from '../utils/runQuestions';
 
 // ── Types ────────────────────────────────────────────────────────
 
@@ -24,7 +27,7 @@ export interface DeepAgentRunStatusResponse {
   run_id: string;
   status: string;
   last_event_id?: string;
-  last_event?: Record<string, unknown>;
+  last_event?: DeepAgentSSEEvent;
 }
 
 export interface DeepAgentSSEEvent {
@@ -60,6 +63,8 @@ export interface DeepAgentSSEEvent {
   step_count?: number;
   completed_count?: number;
   timed_out?: boolean;
+  /** Of a `step_clarification`: a reviewer answers the agent of this step, and the same run goes on. */
+  waits_for_reviewer?: { agent_id: string; thread_id: string };
 }
 
 export interface DeepAgentConversation {
@@ -79,59 +84,6 @@ export interface DeepAgentMessage {
   message_type: string;
   metadata?: Record<string, unknown>;
   created_at?: string;
-}
-
-// ── SSE streaming helpers ────────────────────────────────────────
-
-function streamSSE(
-  url: string,
-  body: Record<string, unknown>,
-  onEvent: (event: DeepAgentSSEEvent) => void,
-  onError: (err: Error) => void,
-  onDone: () => void,
-): AbortController {
-  const controller = new AbortController();
-  const baseURL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
-
-  fetch(`${baseURL}${url}`, {
-    method: 'POST',
-    headers: getAuthHeaders(),
-    body: JSON.stringify(body),
-    signal: controller.signal,
-  })
-    .then(async (response) => {
-      if (!response.ok) throw new Error(`Stream failed: ${response.status}`);
-      const reader = response.body?.getReader();
-      if (!reader) throw new Error('No readable stream');
-
-      const decoder = new TextDecoder();
-      let buffer = '';
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop() || '';
-
-        for (const line of lines) {
-          if (line.startsWith('data: ')) {
-            try {
-              onEvent(JSON.parse(line.slice(6)));
-            } catch {
-              /* skip non-JSON */
-            }
-          }
-        }
-      }
-      onDone();
-    })
-    .catch((err) => {
-      if (err.name !== 'AbortError') onError(err);
-    });
-
-  return controller;
 }
 
 // ── Plan / Execute streaming ─────────────────────────────────────
@@ -155,61 +107,9 @@ export function streamDeepAgentPlan(
   if (agentIds && agentIds.length > 0) {
     body.agent_ids = agentIds;
   }
-  return streamSSE(
+  return streamPost(
     '/deep-agent/plan/stream',
     body,
-    onEvent,
-    onError,
-    onDone,
-  );
-}
-
-export function streamDeepAgentExecute(
-  plan: DeepAgentPlan,
-  conversationId: string,
-  originalIntent: string,
-  onEvent: (event: DeepAgentSSEEvent) => void,
-  onError: (err: Error) => void,
-  onDone: () => void,
-  origin?: string,
-): AbortController {
-  return streamSSE(
-    '/deep-agent/execute/stream',
-    {
-      plan,
-      conversation_id: conversationId,
-      original_intent: originalIntent,
-      origin: origin || 'deep_agent',
-    },
-    onEvent,
-    onError,
-    onDone,
-  );
-}
-
-export function streamDeepAgentResumeExecute(
-  plan: DeepAgentPlan,
-  conversationId: string,
-  originalIntent: string,
-  resumeFromStep: number,
-  userAnswer: string,
-  priorContext: string,
-  onEvent: (event: DeepAgentSSEEvent) => void,
-  onError: (err: Error) => void,
-  onDone: () => void,
-  origin?: string,
-): AbortController {
-  return streamSSE(
-    '/deep-agent/execute/resume/stream',
-    {
-      plan,
-      conversation_id: conversationId,
-      original_intent: originalIntent,
-      resume_from_step: resumeFromStep,
-      user_answer: userAnswer,
-      prior_context: priorContext,
-      origin: origin || 'deep_agent',
-    },
     onEvent,
     onError,
     onDone,
@@ -271,92 +171,30 @@ export async function getDeepAgentRunStatus(
 
 export async function terminateDeepAgentRun(
   runId: string,
-): Promise<{ terminated: boolean; run_id: string; message: string }> {
+): Promise<{ terminated: boolean; run_id: string; message: string; outcome: StopOutcome }> {
   const { data } = await apiClient.post(`/deep-agent/runs/${runId}/terminate`);
   return data;
 }
 
-const SSE_MAX_RECONNECT_ATTEMPTS = 5;
-const SSE_RECONNECT_BASE_DELAY_MS = 2_000;
-
+/** Shows a plan that is at work, until its last event or until it asks the person. */
 export function subscribeDeepAgentRunEvents(
   runId: string,
   onEvent: (event: DeepAgentSSEEvent) => void,
   onError: (err: Error) => void,
   onDone: () => void,
   lastEventId?: string,
+  /** Whether the run only waits: that can take days, and the server closes a quiet stream before. */
+  isWaiting?: () => boolean,
 ): AbortController {
-  const controller = new AbortController();
-  const baseURL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
-  let cursor = lastEventId || '';
-  let reconnectAttempts = 0;
-
-  function connect() {
-    const headers: Record<string, string> = getAuthHeaders();
-    if (cursor) {
-      headers['Last-Event-ID'] = cursor;
-    }
-
-    fetch(`${baseURL}/deep-agent/runs/${runId}/events`, {
-      method: 'GET',
-      headers,
-      signal: controller.signal,
-    })
-      .then(async (response) => {
-        if (!response.ok) throw new Error(`Event stream failed: ${response.status}`);
-        const reader = response.body?.getReader();
-        if (!reader) throw new Error('No readable stream');
-
-        reconnectAttempts = 0;
-        const decoder = new TextDecoder();
-        let buffer = '';
-
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split('\n');
-          buffer = lines.pop() || '';
-
-          for (const line of lines) {
-            if (line.startsWith('id: ')) {
-              cursor = line.slice(4).trim();
-            } else if (line.startsWith('data: ')) {
-              try {
-                onEvent(JSON.parse(line.slice(6)));
-              } catch {
-                /* skip non-JSON */
-              }
-            }
-          }
-        }
-        onDone();
-      })
-      .catch((err) => {
-        if (err.name === 'AbortError') return;
-
-        reconnectAttempts++;
-        if (reconnectAttempts <= SSE_MAX_RECONNECT_ATTEMPTS && cursor) {
-          const delay =
-            SSE_RECONNECT_BASE_DELAY_MS * Math.pow(2, reconnectAttempts - 1);
-          setTimeout(() => {
-            if (!controller.signal.aborted) connect();
-          }, delay);
-        } else {
-          onError(
-            new Error(
-              cursor
-                ? 'Connection lost and could not be re-established. The run continues in the background.'
-                : `Event stream error: ${err.message}`,
-            ),
-          );
-        }
-      });
-  }
-
-  connect();
-  return controller;
+  return followEvents<DeepAgentSSEEvent>(`/deep-agent/runs/${runId}/events`, {
+    onEvent,
+    onError,
+    onDone,
+    isLast: (event) => isLastEvent(event.type) || event.type === 'execution_paused',
+    lastEventId,
+    isWaiting,
+    lost: 'The connection to the server was lost. The plan may still be at work: open it again to see how it goes on.',
+  });
 }
 
 // ── Conversation CRUD ────────────────────────────────────────────
@@ -368,16 +206,6 @@ export async function createDeepAgentConversation(
     '/deep-agent/conversations',
     { title },
   );
-  return data;
-}
-
-export async function listDeepAgentConversations(
-  limit = 50,
-  offset = 0,
-): Promise<{ conversations: DeepAgentConversation[]; total: number }> {
-  const { data } = await apiClient.get('/deep-agent/conversations', {
-    params: { limit, offset },
-  });
   return data;
 }
 

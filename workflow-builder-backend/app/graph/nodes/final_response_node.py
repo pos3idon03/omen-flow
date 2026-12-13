@@ -10,9 +10,11 @@ from typing import Any, Callable
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
+from app.features.workflow.agent_text import CLOSING, NO_RESPONSE, is_note, note, said_by_agent, since_request
 from app.features.workflow.prompt_builder import build_date_context
 from app.graph.nodes.node_utils import filter_agent_messages
 from app.graph.state import WorkflowState
+from app.graph.nodes.supervisor_node.planning import NO_STEPS
 from app.graph.nodes.supervisor_node.synthesis import try_single_agent_passthrough
 from app.utils.agent_summary import (
     append_agent_feedback_if_links_missing,
@@ -71,8 +73,24 @@ async def create_final_response_node(config: dict[str, Any]) -> Callable:
 
     llm = await _build_llm(supervisor_llm_config, config.get("pii_guard_config"))
 
+    def _end_with(text: str, action: str) -> dict[str, Any]:
+        tag = {"agent": _FINAL_RESPONSE_AGENT_TAG}
+        return {
+            "messages": [note(text, **tag) if text == NO_RESPONSE else AIMessage(content=text, additional_kwargs=tag)],
+            "actions": [action],
+            "next_nodes": [],
+            "invocations": {graph_name: 1},
+        }
+
     async def final_response_node(state: WorkflowState) -> dict[str, Any]:
         logger.info("FinalResponse: aggregating results for synthesis")
+
+        messages = list(state.get("messages", []))
+        last = messages[-1] if messages else None
+        if isinstance(last, AIMessage) and last.additional_kwargs.get("node_type") == CLOSING:
+            return _end_with(last.content, f"{node_name}:complete:closed")
+        if _supervisor_planned(state) and not _agent_outputs(messages):
+            return _end_with(NO_RESPONSE, f"{node_name}:complete:nothing_said")
 
         passthrough = try_single_agent_passthrough(state)
         if passthrough is not None:
@@ -86,18 +104,9 @@ async def create_final_response_node(config: dict[str, Any]) -> Callable:
             text = append_agent_feedback_if_links_missing(
                 text, fb if isinstance(fb, dict) else None,
             )
-            return {
-                "messages": [AIMessage(
-                    content=text,
-                    additional_kwargs={"agent": _FINAL_RESPONSE_AGENT_TAG},
-                )],
-                "actions": [f"{node_name}:complete:passthrough"],
-                "next_nodes": [],
-                "invocations": {graph_name: 1},
-            }
+            return _end_with(text, f"{node_name}:complete:passthrough")
 
-        all_messages = list(state.get("messages", []))
-        original_signed_urls = extract_signed_urls_from_messages(all_messages)
+        original_signed_urls = extract_signed_urls_from_messages(messages)
 
         synthesis_messages, placeholder_to_url = _build_synthesis_messages(state)
 
@@ -114,7 +123,7 @@ async def create_final_response_node(config: dict[str, Any]) -> Callable:
             )
             text = _fallback_aggregate(state)
         except Exception as exc:
-            logger.warning("FinalResponse synthesis LLM call failed: %s", exc)
+            logger.warning("FinalResponse synthesis LLM call failed: %s", type(exc).__name__)
             text = _fallback_aggregate(state)
 
         if placeholder_to_url:
@@ -128,15 +137,7 @@ async def create_final_response_node(config: dict[str, Any]) -> Callable:
             text, fb if isinstance(fb, dict) else None,
         )
 
-        return {
-            "messages": [AIMessage(
-                content=text,
-                additional_kwargs={"agent": _FINAL_RESPONSE_AGENT_TAG},
-            )],
-            "actions": [f"{node_name}:complete"],
-            "next_nodes": [],
-            "invocations": {graph_name: 1},
-        }
+        return _end_with(text, f"{node_name}:complete")
 
     return final_response_node
 
@@ -161,7 +162,7 @@ def _build_synthesis_messages(
 
     url_to_placeholder = {v: k for k, v in placeholder_to_url.items()}
 
-    date_ctx = build_date_context(include_tavily_time_sensitive_guidance=False)
+    date_ctx = build_date_context()
     system_prompt = f"{_FINAL_RESPONSE_SYSTEM_PROMPT}\n\n{date_ctx}"
     synthesis = [SystemMessage(content=system_prompt)] + filtered
 
@@ -199,31 +200,33 @@ def _build_synthesis_messages(
 def _filter_for_synthesis(messages: list) -> list:
     """Keep only the original user query and successful agent AIMessages.
 
-    Drops evaluator messages, tool calls/results, and supervisor routing
-    messages to give the synthesis LLM clean inputs.
+    Drops evaluator messages, tool calls/results, and the app's notes to
+    give the synthesis LLM clean inputs.
     """
-    return filter_agent_messages(
-        messages, cap=_SYNTHESIS_MSG_CAP, skip_internal_tags=True,
-    )
+    said = [m for m in messages if not (isinstance(m, AIMessage) and is_note(m))]
+    return filter_agent_messages(said, cap=_SYNTHESIS_MSG_CAP, skip_internal_tags=True)
 
 
 def _fallback_aggregate(state: WorkflowState) -> str:
     """Build a plain-text fallback when the synthesis LLM call fails."""
-    messages = list(state.get("messages", []))
-    agent_outputs: list[str] = []
-    for msg in messages:
-        if not isinstance(msg, AIMessage):
-            continue
-        agent_tag = (msg.additional_kwargs or {}).get("agent", "")
-        if not agent_tag or agent_tag.startswith("_"):
-            continue
-        content = extract_text_content(msg.content)
-        if content.strip():
-            agent_outputs.append(content.strip())
+    return "\n\n---\n\n".join(_agent_outputs(state.get("messages", []))) or NO_RESPONSE
 
-    if agent_outputs:
-        return "\n\n---\n\n".join(agent_outputs)
-    return "No response generated."
+
+def _supervisor_planned(state: WorkflowState) -> bool:
+    """Whether the supervisor gave the request to its agents, or reached its limit. Else it is for the writer."""
+    decisions = [a for a in state.get("actions") or [] if ":planned:" in a or ":routed:" in a]
+    return bool(decisions) and not decisions[-1].endswith(f":{NO_STEPS}")
+
+
+def _agent_outputs(messages: list) -> list[str]:
+    """What the agents have said to this request, without the nodes of the app and the questions to the user."""
+    outputs = []
+    for message in since_request(messages):
+        text = said_by_agent(message)
+        agent = message.additional_kwargs.get("agent", "")
+        if text and agent and not agent.startswith("_") and message.additional_kwargs.get("node_type") != "clarification":
+            outputs.append(text)
+    return outputs
 
 
 async def _build_llm(

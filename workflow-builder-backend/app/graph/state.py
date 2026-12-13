@@ -75,7 +75,7 @@ def _versioned_int_list_reducer(
     left: VersionedIntList,
     right: VersionedIntList,
 ) -> VersionedIntList:
-    """Version-aware reducer for completed_steps / active_steps.
+    """Version-aware reducer for completed_steps.
 
     Format: ``{"v": <plan_version>, "items": <list of int indices>}``
 
@@ -165,6 +165,9 @@ class WorkflowState(TypedDict):
     thread_id: NotRequired[str]
     run_id: NotRequired[str]
     workflow_id: NotRequired[str]
+    agent_id: NotRequired[str]  # set instead when a standalone agent runs in its own chat
+    waits_for: NotRequired[dict[str, Any] | None]  # the plan step that this agent runs for, see waiting_steps
+    files_of: NotRequired[str]  # the thread whose files this agent works with, when it began as a step of a plan
     workflow_name: NotRequired[str]
     channel_id: NotRequired[str]
     channel_type: NotRequired[str]
@@ -172,9 +175,6 @@ class WorkflowState(TypedDict):
     memory_context: NotRequired[str]
     next_nodes: NotRequired[List[str]]
     trigger_context: NotRequired[dict[str, Any]]
-    pending_guard_approval: Annotated[List[dict[str, Any]], operator.add]
-    approved_guard_tools: Annotated[List[str], operator.add]
-    handled_guard_ids: Annotated[List[str], operator.add]
     agent_instructions: NotRequired[Annotated[dict[str, str], _replace_dicts]]
     agent_data: NotRequired[Annotated[dict[str, dict[str, str]], _replace_dicts]]
     include_source_context: NotRequired[Annotated[dict[str, bool], _replace_dicts]]
@@ -184,10 +184,10 @@ class WorkflowState(TypedDict):
     generated_files: Annotated[List[dict[str, Any]], operator.add]
 
     plan: NotRequired[List[dict[str, Any]]]
+    not_carried_out: NotRequired[List[str]]  # the open tasks of a plan that the supervisor has given up
     step_index: NotRequired[int]
     completed_steps: NotRequired[Annotated[VersionedIntList, _versioned_int_list_reducer]]
-    active_steps: NotRequired[Annotated[VersionedIntList, _versioned_int_list_reducer]]
+    active_steps: NotRequired[VersionedIntList]  # those of the last round alone, see steps_at_work
     evaluation_status: NotRequired[str]
     replan_context: NotRequired[str]
-    guard_rejection_feedback: NotRequired[str]
     sequential_eval_retries: NotRequired[Annotated[dict[str, int], _replace_dicts]]

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { CheckCircle, X, Send, Workflow, MessageCircleQuestion } from 'lucide-react';
 import { useChatStore } from '../../stores/chatStore';
+import { isRunningHere } from '../../stores/runTurn';
 import type { PendingRouteMatch } from '../../types/chat';
 
 interface WorkflowConfirmationProps {
@@ -16,7 +17,7 @@ export default function WorkflowConfirmation({ pending }: WorkflowConfirmationPr
   const confirmWorkflow = useChatStore((s) => s.confirmWorkflow);
   const rejectWorkflow = useChatStore((s) => s.rejectWorkflow);
   const submitRoutingClarification = useChatStore((s) => s.submitRoutingClarification);
-  const running = useChatStore((s) => s.running);
+  const running = useChatStore(isRunningHere);
   const selectAlternative = useChatStore((s) => s.selectAlternative);
   const cancelRouteMatch = useChatStore((s) => s.cancelRouteMatch);
 
@@ -81,7 +82,7 @@ export default function WorkflowConfirmation({ pending }: WorkflowConfirmationPr
         </div>
         <button
           onClick={cancelRouteMatch}
-          className="mt-2 text-xs text-amber-600 hover:text-amber-800 transition-colors"
+          className="mt-2 text-xs text-amber-800 hover:underline transition-colors"
         >
           Cancel
         </button>
@@ -147,10 +148,10 @@ export default function WorkflowConfirmation({ pending }: WorkflowConfirmationPr
 
   if (clarifyOpen) {
     return (
-      <div className="mx-2 my-3 rounded-xl border border-cyan-500/40 bg-cyan-950/20 p-4">
+      <div className="mx-2 my-3 rounded-xl border border-cyan-500/40 bg-cyan-50 p-4">
         <div className="flex items-center gap-2 mb-2">
-          <MessageCircleQuestion size={16} className="text-cyan-400" />
-          <p className="text-sm font-medium text-cyan-200">Ask for clarification</p>
+          <MessageCircleQuestion size={16} className="text-cyan-700" />
+          <p className="text-sm font-medium text-cyan-800">Ask for clarification</p>
         </div>
         <p className="text-xs text-spotify-lightgray mb-2">
           Describe what you need; we will suggest workflows again using this context.
@@ -197,8 +198,8 @@ export default function WorkflowConfirmation({ pending }: WorkflowConfirmationPr
   return (
     <div className="mx-2 my-3 rounded-xl border border-purple-500/40 bg-purple-500/5 p-4">
       <div className="flex items-center gap-2 mb-2">
-        <Workflow size={16} className="text-purple-400" />
-        <p className="text-sm font-medium text-purple-300">
+        <Workflow size={16} className="text-purple-700" />
+        <p className="text-sm font-medium text-purple-700">
           Suggested Workflow
         </p>
       </div>
@@ -212,7 +213,7 @@ export default function WorkflowConfirmation({ pending }: WorkflowConfirmationPr
         </p>
       </div>
 
-      <p className="mb-3 text-xs text-purple-300/70">
+      <p className="mb-3 text-xs text-spotify-silver">
         Would you like to run this workflow?
       </p>
 
@@ -229,8 +230,8 @@ export default function WorkflowConfirmation({ pending }: WorkflowConfirmationPr
           onClick={() => {
             rejectWorkflow('');
           }}
-          className="flex items-center gap-1.5 rounded-lg bg-spotify-red/80 px-4 py-2 text-sm font-medium
-            text-white hover:bg-spotify-red active:scale-95 transition-all duration-150"
+          className="flex items-center gap-1.5 rounded-lg bg-spotify-red px-4 py-2 text-sm font-medium
+            text-white hover:brightness-110 active:scale-95 transition-all duration-150"
         >
           <X size={14} />
           Reject
@@ -239,7 +240,7 @@ export default function WorkflowConfirmation({ pending }: WorkflowConfirmationPr
           type="button"
           onClick={() => setClarifyOpen(true)}
           className="flex items-center gap-1.5 rounded-lg border border-purple-500/50 px-4 py-2 text-sm font-medium
-            text-purple-200 hover:bg-purple-500/10 active:scale-95 transition-all duration-150"
+            text-purple-700 hover:bg-purple-500/10 active:scale-95 transition-all duration-150"
         >
           <MessageCircleQuestion size={14} />
           Clarify

@@ -3,6 +3,7 @@
 from fastapi import Depends, FastAPI
 
 from app.features.auth.dependencies import require_platform_user_dep
+from app.routes.owned import own_attachments
 from app.routes.health import router as health_router
 from app.routes.workflows import router as workflow_router
 from app.routes.nodes import router as node_router
@@ -13,7 +14,7 @@ from app.routes.llm_vendors import router as llm_vendors_router
 from app.routes.tools import router as tool_router
 from app.routes.tool_instructions import router as tool_instructions_router
 from app.routes.tool_playground import router as tool_playground_router
-from app.routes.slack_interactivity import router as slack_interactivity_router
+from app.routes.slack_webhooks import router as slack_webhooks_router
 from app.routes.webhooks import router as webhooks_router
 from app.routes.channels import router as channels_router
 from app.routes.observability import router as observability_router
@@ -28,14 +29,10 @@ from app.routes.settings import router as settings_router
 from app.routes.templates import router as templates_router
 from app.routes.agents import router as agents_router
 from app.routes.deep_agent import router as deep_agent_router
-from app.routes.downloads import router as downloads_router
 from app.routes.operational_roles import router as operational_roles_router
 from app.routes.agent_access import router as agent_access_router
 from app.routes.approvals import router as approvals_router
 from app.routes.evaluations import router as evaluations_router
-from app.routes.nango_oauth import router as nango_oauth_router
-from app.routes.user_oauth import router as user_oauth_router
-from app.routes.workflow_accuracy import router as workflow_accuracy_router
 from app.routes.memories import router as memories_router
 from app.routes.memories import tool_memory_router
 from app.routes.governance import router as governance_router
@@ -51,7 +48,7 @@ from app.routes.versions import (
 
 
 def register_routers(app: FastAPI) -> None:
-    _p = [Depends(require_platform_user_dep)]
+    _p = [Depends(require_platform_user_dep), Depends(own_attachments)]
 
     app.include_router(health_router, tags=["Health"])
     app.include_router(workflow_router, prefix="/workflows", tags=["Workflows"], dependencies=_p)
@@ -74,12 +71,12 @@ def register_routers(app: FastAPI) -> None:
         dependencies=_p,
     )
     app.include_router(
-        slack_interactivity_router,
-        prefix="/slack",
-        tags=["Slack Interactivity"],
+        webhooks_router,
+        prefix="/webhooks",
+        tags=["Webhooks"],
     )
     app.include_router(
-        webhooks_router,
+        slack_webhooks_router,
         prefix="/webhooks",
         tags=["Webhooks"],
     )
@@ -162,12 +159,6 @@ def register_routers(app: FastAPI) -> None:
         dependencies=_p,
     )
     app.include_router(
-        downloads_router,
-        prefix="/downloads",
-        tags=["Downloads"],
-        dependencies=_p,
-    )
-    app.include_router(
         operational_roles_router,
         prefix="/operational-roles",
         tags=["Operational Roles"],
@@ -189,23 +180,6 @@ def register_routers(app: FastAPI) -> None:
         evaluations_router,
         prefix="/evaluations",
         tags=["Evaluations"],
-        dependencies=_p,
-    )
-    app.include_router(
-        nango_oauth_router,
-        prefix="/tools/nango/auth",
-        tags=["Nango OAuth"],
-        dependencies=_p,
-    )
-    app.include_router(
-        user_oauth_router,
-        prefix="/user-oauth",
-        tags=["User OAuth"],
-    )
-    app.include_router(
-        workflow_accuracy_router,
-        prefix="/workflows",
-        tags=["Workflow Accuracy"],
         dependencies=_p,
     )
     app.include_router(

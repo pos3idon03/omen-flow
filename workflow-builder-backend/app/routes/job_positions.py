@@ -1,8 +1,9 @@
 """Job position management endpoints."""
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from typing import Optional
 
+from app.features.auth.dependencies import require_builder_dep
 from app.features.job_positions import job_position_manager
 from app.dtos.job_position_dto import (
     AgentSummary,
@@ -22,8 +23,11 @@ from app.utils.logger import get_logger
 logger = get_logger(__name__)
 router = APIRouter()
 
+# Job positions are the same for everybody, so only a Builder changes them.
+_BUILDER = [Depends(require_builder_dep)]
 
-@router.post("", response_model=JobPositionResponse, status_code=201)
+
+@router.post("", response_model=JobPositionResponse, status_code=201, dependencies=_BUILDER)
 async def create_job_position(request: CreateJobPositionRequest):
     """Create a new job position."""
     try:
@@ -67,7 +71,7 @@ async def get_job_position(position_id: str):
         raise HTTPException(status_code=e.status_code, detail=e.message)
 
 
-@router.put("/{position_id}", response_model=JobPositionResponse)
+@router.put("/{position_id}", response_model=JobPositionResponse, dependencies=_BUILDER)
 async def update_job_position(position_id: str, request: UpdateJobPositionRequest):
     """Update a job position's name, description, or department."""
     try:
@@ -79,7 +83,7 @@ async def update_job_position(position_id: str, request: UpdateJobPositionReques
         raise HTTPException(status_code=e.status_code, detail=e.message)
 
 
-@router.delete("/{position_id}", status_code=204)
+@router.delete("/{position_id}", status_code=204, dependencies=_BUILDER)
 async def delete_job_position(position_id: str):
     """Delete a job position."""
     try:
@@ -88,7 +92,7 @@ async def delete_job_position(position_id: str):
         raise HTTPException(status_code=e.status_code, detail=e.message)
 
 
-@router.put("/{position_id}/workflows", response_model=AllocatedWorkflowsResponse)
+@router.put("/{position_id}/workflows", response_model=AllocatedWorkflowsResponse, dependencies=_BUILDER)
 async def set_position_workflows(
     position_id: str,
     request: AllocateWorkflowsRequest,
@@ -105,7 +109,7 @@ async def set_position_workflows(
         raise HTTPException(status_code=e.status_code, detail=e.message)
 
 
-@router.put("/{position_id}/agents", response_model=AllocatedAgentsResponse)
+@router.put("/{position_id}/agents", response_model=AllocatedAgentsResponse, dependencies=_BUILDER)
 async def set_position_agents(
     position_id: str,
     request: AllocateAgentsRequest,

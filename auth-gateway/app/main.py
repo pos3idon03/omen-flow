@@ -16,6 +16,7 @@ from app.features.seeder import run_dev_seed
 from app.routes.admin import router as admin_router
 from app.routes.auth import router as auth_router
 from app.routes.health import router as health_router
+from app.routes.internal import router as internal_router
 from app.routes.profile import router as profile_router
 from app.routes.two_factor import router as two_factor_router
 from app.utils.rate_limit import limiter
@@ -48,31 +49,22 @@ def create_app() -> FastAPI:
     app.state.limiter = limiter
     app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
-    origins: list[str] = []
-    if settings.cors_origins.strip():
-        origins = [o.strip() for o in settings.cors_origins.split(",") if o.strip()]
-    if origins:
-        app.add_middleware(
-            CORSMiddleware,
-            allow_origins=origins,
-            allow_credentials=True,
-            allow_methods=["*"],
-            allow_headers=["*"],
-        )
-    else:
-        app.add_middleware(
-            CORSMiddleware,
-            allow_origins=["*"],
-            allow_credentials=False,
-            allow_methods=["*"],
-            allow_headers=["*"],
-        )
+    origins = [o.strip() for o in settings.cors_origins.split(",") if o.strip()]
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=origins,
+        allow_credentials="*" not in origins,  # only for sites that are named
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
     app.include_router(health_router)
     app.include_router(auth_router)
     app.include_router(profile_router)
     app.include_router(two_factor_router)
     app.include_router(admin_router)
+    if settings.auth_service_key:
+        app.include_router(internal_router)
 
     from prometheus_fastapi_instrumentator import Instrumentator
 

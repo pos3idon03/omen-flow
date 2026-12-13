@@ -189,7 +189,7 @@ export default function Dropdown({
           bg-spotify-black border text-sm text-left
           transition-all duration-150 outline-none
           ${open ? 'border-spotify-green ring-1 ring-spotify-green/30' : 'border-spotify-gray'}
-          ${disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer hover:border-spotify-lightgray'}
+          ${disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer hover:border-spotify-line'}
           focus:border-spotify-green focus:ring-1 focus:ring-spotify-green/30`}
       >
         {icon && (
@@ -221,7 +221,8 @@ export default function Dropdown({
           style={{ animationDuration: '0.15s' }}
         >
           {showSearch && (
-            <div className="sticky top-0 z-10 bg-spotify-black border-b border-spotify-gray px-3 py-2 flex items-center gap-2">
+            <div className="sticky top-0 z-10 bg-spotify-black border-b border-spotify-gray px-3 py-2 flex items-center gap-2
+              focus-within:border-spotify-green">
               <Search size={14} className="shrink-0 text-spotify-lightgray" />
               <input
                 ref={searchRef}
@@ -258,6 +259,7 @@ export default function Dropdown({
                     onClick={() => select(opt.value)}
                     onMouseEnter={() => setHighlightIndex(i)}
                     className={`w-full flex items-center gap-2 px-3 py-2 text-sm text-left transition-colors duration-100 outline-none
+                      focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-spotify-green
                       ${isSelected ? 'bg-spotify-lavender' : isHighlighted ? 'bg-spotify-darkgray' : ''}
                       ${!isSelected && !isHighlighted ? 'hover:bg-spotify-darkgray' : ''}`}
                   >

@@ -7,6 +7,7 @@ import { useJobPositionStore } from '../stores/jobPositionStore';
 import { useDepartmentStore } from '../stores/departmentStore';
 import { useUIStore } from '../stores/uiStore';
 import type { JobPosition } from '../types/jobPosition';
+import { asRole } from './asRole';
 
 const SEED_POSITIONS: JobPosition[] = [
   {
@@ -34,6 +35,8 @@ const SEED_POSITIONS: JobPosition[] = [
     created_at: '2024-01-02T00:00:00Z',
   },
 ];
+
+beforeEach(() => asRole('Builder'));
 
 describe('JobPositionsPage', () => {
   beforeEach(() => {

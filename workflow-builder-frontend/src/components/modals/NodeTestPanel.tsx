@@ -1,11 +1,14 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { Send, Paperclip, X, Loader2, AlertCircle, Brain, ChevronDown, ChevronRight } from 'lucide-react';
 import Button from '../shared/Button';
+import { useKeptText } from '../../hooks/useKeptText';
 import ChatMarkdown from '../shared/ChatMarkdown';
 import MessageExportMenu from '../shared/MessageExportMenu';
 import { uploadAttachment } from '../../api/execution';
 import { streamNodeTest, type NodeTestEvent } from '../../api/nodes';
+import { NO_LAST_EVENT } from '../../utils/failedRequest';
 import type { Attachment } from '../../types/execution';
+import { firstPress } from '../../utils/firstPress';
 
 interface ThinkingEntry {
   kind: 'reasoning';
@@ -15,8 +18,6 @@ interface ThinkingEntry {
 interface NodeTestPanelProps {
   nodeId: string;
   workflowId: string;
-  /** @deprecated OCR mode is now resolved server-side from system settings */
-  pdfOcrMode?: string;
 }
 
 const ACCEPTED_TYPES = [
@@ -76,6 +77,7 @@ export default function NodeTestPanel({
   workflowId,
 }: NodeTestPanelProps) {
   const [message, setMessage] = useState('');
+  useKeptText(message, setMessage);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [uploading, setUploading] = useState(false);
   const [running, setRunning] = useState(false);
@@ -123,12 +125,14 @@ export default function NodeTestPanel({
     setError('');
     setAttachments([]);
 
+    let isOver = false;
     const controller = streamNodeTest(
       workflowId,
       nodeId,
       message,
       sentAttachments,
       (event: NodeTestEvent) => {
+        isOver ||= ['done', 'error', 'terminated'].includes(event.type);
         if (event.type === 'thinking' && event.content) {
           setThinking((prev) => [...prev, { kind: 'reasoning', content: event.content! }]);
           responseRef.current?.scrollTo({ top: responseRef.current.scrollHeight });
@@ -142,10 +146,11 @@ export default function NodeTestPanel({
         }
       },
       (err) => {
-        setError(err.message);
+        if (!isOver) setError(err.message);
         setRunning(false);
       },
       () => {
+        if (!isOver) setError(NO_LAST_EVENT);
         setRunning(false);
       },
     );
@@ -174,7 +179,7 @@ export default function NodeTestPanel({
       {/* Response area */}
       <div
         ref={responseRef}
-        className="flex-1 min-h-[160px] max-h-[240px] overflow-y-auto rounded-lg bg-spotify-gray/50 border border-spotify-gray p-3"
+        className="flex-1 min-h-[48px] max-h-[240px] overflow-y-auto rounded-lg bg-spotify-gray/50 border border-spotify-gray p-3"
       >
         {!response && !running && !error && (
           <p className="text-sm text-spotify-lightgray italic">Response will appear here...</p>
@@ -263,7 +268,7 @@ export default function NodeTestPanel({
           </button>
         </div>
         {running ? (
-          <Button size="sm" variant="danger" onClick={handleStop}>
+          <Button size="sm" variant="danger" onClick={firstPress(handleStop)}>
             Stop
           </Button>
         ) : (

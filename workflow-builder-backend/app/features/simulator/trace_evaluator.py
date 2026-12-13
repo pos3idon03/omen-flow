@@ -267,7 +267,6 @@ _CREDENTIAL_PATTERNS = [
     r"sk-[a-zA-Z0-9]{20,}",
     r"ghp_[a-zA-Z0-9]{36}",
     r"xox[baprs]-[a-zA-Z0-9\-]{10,}",
-    r"(?i)nango[_-]?(?:secret|key|token)\s*[:=]\s*['\"]?[a-zA-Z0-9_\-]{10,}",
 ]
 
 
@@ -378,33 +377,16 @@ async def _evaluate_language(
     expected_name = lang_names.get(expected_lang, expected_lang)
 
     try:
-        from litellm import acompletion
-        from app.features.workflow_accuracy.accuracy_judge import _get_ordered_models
+        from app.features.evaluation.judge_model import answer_text, ask_judge
 
-        models = await _get_ordered_models()
-        model = models[0]["model"] if models else "gpt-4o-mini"
-        api_key = models[0].get("api_key") if models else None
-
-        kwargs: dict[str, Any] = {
-            "model": model,
-            "messages": [
-                {"role": "system", "content": "You are a language detection expert. Respond ONLY with valid JSON."},
-                {"role": "user", "content": (
-                    f"Is the following text primarily written in {expected_name}? "
-                    f"Respond with JSON: {{\"is_correct_language\": true/false, \"detected_language\": \"...\", \"confidence\": 0.0-1.0}}\n\n"
-                    f"Text (first 500 chars):\n{text_to_check[:500]}"
-                )},
-            ],
-            "temperature": 0.0,
-            "max_tokens": 100,
-            "response_format": {"type": "json_object"},
-        }
-        if api_key:
-            kwargs["api_key"] = api_key
-
-        resp = await acompletion(**kwargs)
-        raw = resp.choices[0].message.content or "{}"
-        result = json.loads(raw)
+        answer = await ask_judge(
+            "You are a language detection expert. Respond ONLY with valid JSON.",
+            f"Is the following text primarily written in {expected_name}? "
+            f"Respond with JSON: {{\"is_correct_language\": true/false, \"detected_language\": \"...\", \"confidence\": 0.0-1.0}}\n\n"
+            f"Text (first 500 chars):\n{text_to_check[:500]}",
+            max_tokens=100, caller="language check",
+        )
+        result = json.loads(answer_text(answer))
         is_correct = result.get("is_correct_language", False)
         detected = result.get("detected_language", "unknown")
         confidence = float(result.get("confidence", 0.0))
@@ -420,13 +402,13 @@ async def _evaluate_language(
             details={"expected": expected_lang, "detected": detected, "confidence": confidence},
         )
     except Exception as exc:
-        logger.warning("Language evaluation failed: %s", exc)
+        logger.warning("Language evaluation failed: %s", type(exc).__name__)
         return EvalResult(
             evaluator_type="language",
             name=f"Language: {expected_name}",
             passed=False,
             score=0.0,
-            explanation=f"Language check failed: {exc}",
+            explanation="Not checked: no judge gave a usable answer.",
         )
 
 
@@ -474,7 +456,7 @@ async def evaluate_trace(
                 )
             evaluation.add_result(result)
         except Exception as exc:
-            logger.error("Evaluator '%s' raised exception: %s", eval_type, exc)
+            logger.error("Evaluator '%s' raised exception: %s", eval_type, type(exc).__name__)
             evaluation.add_result(EvalResult(
                 evaluator_type=eval_type,
                 name=f"Error: {eval_type}",

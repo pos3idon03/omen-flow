@@ -1,0 +1,23 @@
+# SearXNG asks the stand-in in place of the search engines of the internet.
+use_default_settings:
+  engines:
+    keep_only: []
+
+search:
+  formats: [html, json]
+
+server:
+  secret_key: e2e-searxng-key-that-protects-nothing
+  limiter: false
+
+engines:
+  - name: stand-in
+    engine: json_engine
+    enable_http: true
+    shortcut: e2e
+    categories: [general]
+    search_url: http://fakes:9000/search?q={query}
+    results_query: results
+    url_query: url
+    title_query: title
+    content_query: content

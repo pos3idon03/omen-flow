@@ -27,13 +27,9 @@ logger = get_logger(__name__)
 # ---------------------------------------------------------------------------
 
 _KEYWORD_TO_SOURCES: list[tuple[re.Pattern[str], list[str]]] = [
-    # Search & web
+    # Search
     (re.compile(r"\b(?:search|look\s*up|find\s+(?:information|data|articles|results))\b", re.I),
-     ["tavily_search", "searxng_search", "google_search"]),
-    (re.compile(r"\b(?:scrape|crawl|extract\s+(?:from\s+)?(?:web|url|page|site))\b", re.I),
-     ["firecrawl_toolkit"]),
-    (re.compile(r"\b(?:browse|navigate|open\s+(?:url|page|website))\b", re.I),
-     ["playwright_toolkit", "browser_use_toolkit", "skyvern_toolkit"]),
+     ["searxng_search", "google_search"]),
     (re.compile(r"\burl\s+context\b", re.I),
      ["url_context"]),
 
@@ -61,107 +57,17 @@ _KEYWORD_TO_SOURCES: list[tuple[re.Pattern[str], list[str]]] = [
     (re.compile(r"\b(?:markitdown|read\s+(?:document|file))\b", re.I),
      ["markitdown_toolkit"]),
 
-    # Communication
-    (re.compile(r"\b(?:email|gmail|send\s+(?:an?\s+)?(?:email|message\s+(?:to|via)\s+(?:email|gmail)))\b", re.I),
-     ["nango_gmail_toolkit"]),
-    (re.compile(r"\b(?:outlook|send\s+(?:via\s+)?outlook)\b", re.I),
-     ["nango_outlook_toolkit"]),
-    (re.compile(r"\b(?:slack|send\s+(?:to\s+)?slack|post\s+(?:to\s+)?slack)\b", re.I),
-     ["nango_slack_toolkit"]),
-    (re.compile(r"\b(?:telegram|send\s+(?:to\s+)?telegram)\b", re.I),
-     ["nango_telegram_toolkit"]),
-    (re.compile(r"\b(?:whatsapp)\b", re.I),
-     ["nango_whatsapp_toolkit"]),
-
-    # Social media
-    (re.compile(r"\b(?:linkedin|post\s+(?:to\s+)?linkedin)\b", re.I),
-     ["nango_linkedin_toolkit", "nango_linkedin_org_toolkit"]),
-    (re.compile(r"\b(?:twitter|tweet|post\s+(?:to\s+)?twitter)\b", re.I),
-     ["nango_twitter_toolkit"]),
-    (re.compile(r"\b(?:instagram)\b", re.I),
-     ["nango_instagram_toolkit"]),
-    (re.compile(r"\b(?:facebook)\b", re.I),
-     ["nango_facebook_toolkit"]),
-
-    # Productivity / project management
-    (re.compile(r"\b(?:jira|ticket|issue\s+track)\b", re.I),
-     ["nango_jira_toolkit"]),
-    (re.compile(r"\b(?:asana)\b", re.I),
-     ["nango_asana_toolkit"]),
-    (re.compile(r"\b(?:linear)\b", re.I),
-     ["nango_linear_toolkit"]),
-    (re.compile(r"\b(?:notion)\b", re.I),
-     ["nango_notion_toolkit"]),
-    (re.compile(r"\b(?:confluence|wiki)\b", re.I),
-     ["nango_confluence_toolkit"]),
-    (re.compile(r"\b(?:todoist|to.?do)\b", re.I),
-     ["todoist_toolkit"]),
-    (re.compile(r"\b(?:calendar|schedule|event|meeting)\b", re.I),
-     ["nango_google_calendar_toolkit"]),
-
-    # Google workspace
-    (re.compile(r"\b(?:google\s+drive|gdrive)\b", re.I),
-     ["nango_google_drive_toolkit"]),
-    (re.compile(r"\b(?:google\s+sheets?|gsheet)\b", re.I),
-     ["nango_google_sheets_toolkit"]),
-    (re.compile(r"\b(?:google\s+docs?|gdoc)\b", re.I),
-     ["nango_google_docs_toolkit"]),
-    (re.compile(r"\b(?:google\s+slides?)\b", re.I),
-     ["nango_google_slides_toolkit"]),
-
-    # OneDrive / Microsoft
-    (re.compile(r"\b(?:onedrive|sharepoint)\b", re.I),
-     ["nango_onedrive_toolkit"]),
-
     # Design / diagrams
     (re.compile(r"\b(?:diagram|flowchart|draw\.?io)\b", re.I),
      ["drawio_toolkit"]),
-    (re.compile(r"\b(?:mermaid|chart|graph\s+diagram)\b", re.I),
-     ["mermaid_chart_toolkit"]),
-    (re.compile(r"\b(?:canva|design\s+(?:a\s+)?(?:post|banner|image))\b", re.I),
-     ["canva_toolkit"]),
 
     # Dev / code
-    (re.compile(r"\b(?:github|git\s+repo|pull\s+request|PR)\b", re.I),
-     ["nango_github_toolkit"]),
-    (re.compile(r"\b(?:gitlab)\b", re.I),
-     ["nango_gitlab_toolkit"]),
     (re.compile(r"\b(?:code\s+exec|run\s+(?:python|code|script)|execute\s+code)\b", re.I),
      ["code_execution"]),
 
-    # CRM / ERP
-    (re.compile(r"\b(?:salesforce|crm)\b", re.I),
-     ["nango_salesforce_toolkit"]),
-    (re.compile(r"\b(?:zendesk|support\s+ticket)\b", re.I),
-     ["nango_zendesk_toolkit"]),
-    (re.compile(r"\b(?:sap|s4hana)\b", re.I),
-     ["nango_sap_s4hana_toolkit"]),
-    (re.compile(r"\b(?:personio|recruit|hiring)\b", re.I),
-     ["nango_personio_recruiting_toolkit"]),
-
-    # Finance
-    (re.compile(r"\b(?:stock|finance|market\s+data|alpha\s*vantage)\b", re.I),
-     ["alphavantage"]),
-    (re.compile(r"\b(?:yahoo\s+finance)\b", re.I),
-     ["yahoo_finance_toolkit"]),
-    (re.compile(r"\b(?:stripe|payment|invoice)\b", re.I),
-     ["stripe_toolkit"]),
-    (re.compile(r"\b(?:mydata|aade|tax)\b", re.I),
-     ["mydata_toolkit"]),
-
-    # Maps / weather
+    # Maps
     (re.compile(r"\b(?:map|location|directions|places?|geocod)\b", re.I),
      ["google_maps"]),
-    (re.compile(r"\b(?:weather|forecast|temperature)\b", re.I),
-     ["openweathermap"]),
-
-    # Meta / ads
-    (re.compile(r"\b(?:meta\s+ads?|facebook\s+ads?|ad\s+campaign)\b", re.I),
-     ["meta_ads_toolkit"]),
-
-    # Figma
-    (re.compile(r"\b(?:figma)\b", re.I),
-     ["nango_figma_toolkit"]),
 ]
 
 
@@ -199,7 +105,6 @@ def score_tool_relevance(
 
     return matched
 
-
 # ---------------------------------------------------------------------------
 # LLM-based tool relevance scorer (fallback for ambiguous intents)
 # ---------------------------------------------------------------------------
@@ -216,7 +121,7 @@ Task description:
 {task_text}
 
 Respond with ONLY a JSON array of toolkit source names that are relevant. \
-Example: ["excel_toolkit", "nango_gmail_toolkit"]
+Example: ["excel_toolkit", "word_toolkit"]
 If none are relevant, respond with: []
 """
 
@@ -286,7 +191,7 @@ async def score_tool_relevance_llm(
         return valid
 
     except (json.JSONDecodeError, Exception) as exc:
-        logger.warning("LLM tool relevance scorer failed: %s", exc)
+        logger.warning("LLM tool relevance scorer failed: %s", type(exc).__name__)
         return set()
 
 

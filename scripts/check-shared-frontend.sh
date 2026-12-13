@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# The two frontends are built apart and share no package, so these files exist in both.
+# Change one, copy it to the other app. Names each file that differs.
+set -u
+cd "$(dirname "$0")/.." || exit 1
+
+failed=0
+while read -r file; do
+  if ! cmp "chat-frontend/src/$file" "workflow-builder-frontend/src/$file"; then
+    failed=1
+  fi
+done <<'FILES'
+__tests__/MessageExport.test.tsx
+__tests__/VoiceRecorder.test.tsx
+__tests__/approvalRow.ts
+__tests__/approvalText.test.ts
+__tests__/attachmentBar.test.tsx
+__tests__/changePassword.test.ts
+__tests__/dialogFocus.test.tsx
+__tests__/expiredSignIn.test.ts
+__tests__/formatApiErrorMessage.test.ts
+__tests__/greyContrast.test.ts
+__tests__/pagePolicy.test.ts
+__tests__/sanitizeRedirect.test.ts
+__tests__/signInAgain.test.tsx
+__tests__/sse.test.ts
+__tests__/traces.ts
+__tests__/waitForReviewer.test.ts
+api/export.ts
+api/sse.ts
+api/storedFile.ts
+api/waitForReviewer.ts
+components/auth/AuthGuard.tsx
+components/auth/AuthLayout.tsx
+components/shared/ActionArguments.tsx
+components/shared/ActionReview.tsx
+components/shared/CopyField.tsx
+components/shared/MessageExportMenu.tsx
+components/shared/ModelImage.tsx
+components/shared/ShownLink.tsx
+components/shared/VoiceRecorder.tsx
+components/shared/WaitingForReviewer.tsx
+hooks/useFocusAfterQuestion.ts
+hooks/useDialog.ts
+hooks/useFocusIfLost.ts
+hooks/useKeptText.ts
+hooks/usePicture.ts
+hooks/useStop.ts
+pages/ForgotPasswordPage.tsx
+pages/ResetPasswordPage.tsx
+pages/SignInPage.tsx
+stores/signIn.ts
+utils/actionReview.ts
+utils/approvalText.ts
+utils/closedQuestion.ts
+utils/failedRequest.ts
+utils/firstPress.ts
+utils/formatApiErrorMessage.ts
+utils/runQuestions.ts
+utils/runtimeConfig.ts
+utils/sanitizeRedirect.ts
+utils/signInEnd.ts
+utils/stopOutcome.ts
+utils/visibleText.ts
+FILES
+
+if [ "$failed" -ne 0 ]; then
+  echo "A file that both frontends share is not the same in both. Copy the right one to the other app." >&2
+fi
+exit "$failed"

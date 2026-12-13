@@ -31,17 +31,6 @@ export function isDocumentUrl(href: string | undefined): boolean {
   }
 }
 
-/** True when URL points to a Supabase Storage signed object. */
-export function isSupabaseSignedUrl(href: string | undefined): boolean {
-  if (!href?.trim()) return false;
-  try {
-    const url = new URL(href);
-    return url.pathname.includes('/storage/v1/object/sign/');
-  } catch {
-    return false;
-  }
-}
-
 /** Basename from path for the `download` attribute; undefined if not derivable. */
 export function suggestedDownloadFilename(href: string): string | undefined {
   try {

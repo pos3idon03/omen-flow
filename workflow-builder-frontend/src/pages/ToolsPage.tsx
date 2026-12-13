@@ -1,18 +1,14 @@
 import { useEffect, useMemo, useState, useRef, useCallback } from 'react';
+import { asAddress } from '../utils/savedKey';
+import { useCanBuild } from '../hooks/useRole';
 import { useNavigate } from 'react-router-dom';
 import { useToolStore } from '../stores/toolStore';
 import { useUIStore } from '../stores/uiStore';
-import {
-  nangoAuthStart,
-  nangoSaveConnection,
-  nangoAuthStatus,
-  nangoAuthDisconnect,
-  runToolPlayground,
-} from '../api/tools';
-import { useToolAuthStatus } from '../hooks/useToolAuthStatus';
+import { runToolPlayground } from '../api/tools';
 import { uploadAttachment } from '../api/execution';
 import TopBar from '../components/layout/TopBar';
 import Button from '../components/shared/Button';
+import SaveError from '../components/shared/SaveError';
 import SearchInput from '../components/shared/SearchInput';
 import Modal from '../components/shared/Modal';
 import Input from '../components/shared/Input';
@@ -20,7 +16,7 @@ import TextArea from '../components/shared/TextArea';
 import Select from '../components/shared/Select';
 import {
   Plus, Edit2, Trash2, Loader2, Zap,
-  CheckCircle2, XCircle, Shield, ExternalLink,
+  CheckCircle2, XCircle, Shield,
   ChevronDown, RefreshCw, BookOpen, FlaskConical, History, Brain,
   Paperclip, X,
 } from 'lucide-react';
@@ -28,66 +24,26 @@ import type { Attachment } from '../types/execution';
 import VersionHistoryPanel from '../components/versioning/VersionHistoryPanel';
 import ToolMemoriesModal from '../components/tools/ToolMemoriesModal';
 import BrandIcon from '../components/shared/BrandIcon';
-import { getRuntimeConfig } from '../utils/runtimeConfig';
-import type { ToolResponse, TestToolResponse, AuthMethod, PlaygroundResponse, NangoAuthStatusItem } from '../types/tool';
-import { TOOL_CATEGORIES, ALL_CATEGORIZED_TOOLS, NANGO_SOURCE_TOOLS } from '../types/tool';
+import type { ToolResponse, TestToolResponse, AuthMethod, PlaygroundResponse } from '../types/tool';
+import { TOOL_CATEGORIES, ALL_CATEGORIZED_TOOLS, isToolAuthorized } from '../types/tool';
 
 type TestStatus = 'idle' | 'testing' | 'success' | 'error';
-
-function isNangoSource(tool: ToolResponse | null): boolean {
-  return !!tool && tool.source_tool in NANGO_SOURCE_TOOLS;
-}
 
 function isLibraryTool(tool: ToolResponse | null): boolean {
   return !!tool && tool.tool_type === 'library';
 }
 
-function isMyDataSource(tool: ToolResponse | null): boolean {
-  return !!tool && tool.source_tool === 'mydata_toolkit';
-}
-
 const DISPLAY_NAME_OVERRIDES: Record<string, string> = {
-  nango_google_drive_toolkit: 'Google Drive',
-  nango_google_sheets_toolkit: 'Google Sheets',
-  nango_google_docs_toolkit: 'Google Docs',
-  nango_google_slides_toolkit: 'Google Slides',
   google_search: 'Google Search',
   google_maps: 'Google Maps',
-  nango_slack_toolkit: 'Slack',
-  nango_telegram_toolkit: 'Telegram',
   url_context: 'URL Context',
   code_execution: 'Code Execution',
   draw_io: 'Draw.io',
-  canva_toolkit: 'Canva',
-  slidespeak_toolkit: 'SlideSpeak',
-  alai_toolkit: 'Alai Presentations',
-  nango_facebook_toolkit: 'Meta Ads',
-  playwright_toolkit: 'Playwright',
-  mydata_toolkit: 'myDATA Gov',
-  mermaid_chart_toolkit: 'Mermaid Chart',
   excel_toolkit: 'Excel',
   word_toolkit: 'Word',
   powerpoint_toolkit: 'PowerPoint',
   markitdown_toolkit: 'MarkItDown',
   pdf_toolkit: 'PDF Converter',
-  nango_google_calendar_toolkit: 'Google Calendar',
-  nango_gmail_toolkit: 'Gmail',
-  nango_github_toolkit: 'GitHub',
-  nango_outlook_toolkit: 'Outlook',
-  nango_linkedin_toolkit: 'LinkedIn',
-  nango_linkedin_org_toolkit: 'LinkedIn Org',
-  nango_asana_toolkit: 'Asana',
-  nango_instagram_toolkit: 'Instagram',
-  nango_zendesk_toolkit: 'Zendesk',
-  nango_notion_toolkit: 'Notion',
-  nango_confluence_toolkit: 'Confluence',
-  nango_twitter_toolkit: 'Twitter / X',
-  nango_gitlab_toolkit: 'GitLab',
-  nango_onedrive_toolkit: 'OneDrive',
-  nango_personio_recruiting_toolkit: 'Personio Recruiting',
-  nango_sap_s4hana_toolkit: 'SAP S/4HANA Cloud',
-  nango_mailchimp_toolkit: 'Mailchimp',
-  nango_salesforce_toolkit: 'Salesforce CRM',
 };
 
 function formatToolName(name: string): string {
@@ -114,9 +70,9 @@ export default function ToolsPage() {
   const updateTool = useToolStore((s) => s.updateTool);
   const deleteTool = useToolStore((s) => s.deleteTool);
   const addToast = useUIStore((s) => s.addToast);
-  const { isToolAuthorized, refreshStatuses: loadNangoStatuses } = useToolAuthStatus();
 
   const [search, setSearch] = useState('');
+  const canBuild = useCanBuild();
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<ToolResponse | null>(null);
   const [name, setName] = useState('');
@@ -125,15 +81,14 @@ export default function ToolsPage() {
   const [url, setUrl] = useState('');
   const [authMethod, setAuthMethod] = useState<AuthMethod>('bearer');
   const [apiKey, setApiKey] = useState('');
-  const [mydataUserId, setMydataUserId] = useState('');
-  const [mydataSubKey, setMydataSubKey] = useState('');
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
   const [testModalTool, setTestModalTool] = useState<ToolResponse | null>(null);
   const [playgroundTool, setPlaygroundTool] = useState<ToolResponse | null>(null);
   const [historyTool, setHistoryTool] = useState<ToolResponse | null>(null);
   const [memoryTool, setMemoryTool] = useState<ToolResponse | null>(null);
   const [changeSummary, setChangeSummary] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState('email');
+  const [chosenCategory, setChosenCategory] = useState<string | null>(null);
 
   const filteredTools = useMemo(() => {
     const q = search.toLowerCase().trim();
@@ -166,6 +121,7 @@ export default function ToolsPage() {
   }, [filteredTools]);
 
   const isSearching = search.trim().length > 0;
+  const selectedCategory = chosenCategory ?? groupedTools[0]?.key ?? '';
 
   const displayedTools = useMemo(() => {
     if (isSearching) return filteredTools;
@@ -182,49 +138,21 @@ export default function ToolsPage() {
   }, [isSearching, groupedTools, selectedCategory]);
 
   const isBuiltin = editing?.is_builtin ?? false;
-  const isNango = isNangoSource(editing);
   const isLibrary = isLibraryTool(editing);
-  const isMyData = isMyDataSource(editing);
+  /** A saved key is for the address that it was typed for. */
+  const keyStaysBehind = !isBuiltin && !!editing?.has_api_key && asAddress(url) !== asAddress(editing.url);
+  const needsKey = keyStaysBehind && authMethod !== 'none' && !apiKey.trim();
 
   useEffect(() => {
     fetchTools();
-    handleOAuthReturn();
   }, [fetchTools]);
-
-  function handleOAuthReturn() {
-    const params = new URLSearchParams(window.location.search);
-
-    const gmailAuth = params.get('gmail_auth');
-    if (gmailAuth) {
-      window.history.replaceState({}, '', window.location.pathname);
-      if (gmailAuth === 'success') {
-        addToast('Gmail authorized successfully', 'success');
-        fetchTools();
-      } else {
-        addToast('Gmail authorization failed', 'error');
-      }
-      return;
-    }
-
-    const gcalAuth = params.get('gcal_auth');
-    if (gcalAuth) {
-      window.history.replaceState({}, '', window.location.pathname);
-      if (gcalAuth === 'success') {
-        addToast('Google Calendar authorized successfully', 'success');
-        fetchTools();
-      } else {
-        addToast('Google Calendar authorization failed', 'error');
-      }
-      return;
-    }
-
-  }
 
   const openCreate = () => {
     setEditing(null);
     setName(''); setDescription(''); setInstructions('');
     setUrl(''); setAuthMethod('bearer'); setApiKey('');
-    setMydataUserId(''); setMydataSubKey(''); setChangeSummary('');
+    setChangeSummary('');
+    setSaveError('');
     setModalOpen(true);
   };
 
@@ -233,35 +161,29 @@ export default function ToolsPage() {
     setName(t.name); setDescription(t.description);
     setInstructions(t.instructions); setUrl(t.url);
     setAuthMethod(t.auth_method ?? 'api_key_query'); setApiKey('');
-    setMydataUserId(''); setMydataSubKey(''); setChangeSummary('');
+    setChangeSummary('');
+    setSaveError('');
     setModalOpen(true);
   };
 
   const handleSave = async () => {
     if (!name.trim()) return;
     setSaving(true);
+    setSaveError('');
     try {
-      let effectiveApiKey = apiKey;
-      if (isMyData && (mydataUserId || mydataSubKey)) {
-        effectiveApiKey = JSON.stringify({
-          user_id: mydataUserId,
-          subscription_key: mydataSubKey,
-        });
-      }
-
       if (editing) {
         const summaryField = changeSummary ? { change_summary: changeSummary } : {};
         const payload = isBuiltin
           ? {
               description,
               instructions,
-              ...(effectiveApiKey ? { api_key: effectiveApiKey } : {}),
               ...summaryField,
             }
           : {
               name, description, instructions, url,
               auth_method: authMethod,
-              ...(effectiveApiKey ? { api_key: effectiveApiKey } : {}),
+              // Without a word about the key, the server keeps the saved one. An empty one removes it.
+              ...(authMethod === 'none' ? (keyStaysBehind ? { api_key: '' } : {}) : apiKey ? { api_key: apiKey } : {}),
               ...summaryField,
             };
         await updateTool(editing.id, payload);
@@ -270,13 +192,13 @@ export default function ToolsPage() {
         await createTool({
           name, description, instructions, url,
           auth_method: authMethod,
-          ...(effectiveApiKey ? { api_key: effectiveApiKey } : {}),
+          ...(apiKey ? { api_key: apiKey } : {}),
         });
         addToast('Tool created', 'success');
       }
       setModalOpen(false);
     } catch (err) {
-      addToast((err as Error).message, 'error');
+      setSaveError((err as Error).message);
     } finally {
       setSaving(false);
     }
@@ -295,7 +217,7 @@ export default function ToolsPage() {
   return (
     <>
       <TopBar title="Tools">
-        <Button onClick={openCreate}><Plus size={16} /> New Tool</Button>
+        {canBuild && <Button onClick={openCreate}><Plus size={16} /> New Tool</Button>}
       </TopBar>
 
       <div className="flex-1 flex overflow-hidden">
@@ -311,7 +233,7 @@ export default function ToolsPage() {
                 <button
                   key={section.key}
                   type="button"
-                  onClick={() => { setSelectedCategory(section.key); setSearch(''); }}
+                  onClick={() => { setChosenCategory(section.key); setSearch(''); }}
                   data-testid={`category-${section.key}`}
                   className={`w-full flex items-center justify-between px-4 py-2.5 text-sm font-medium transition-colors ${
                     !isSearching && selectedCategory === section.key
@@ -349,7 +271,7 @@ export default function ToolsPage() {
           ) : !loading && tools.length === 0 ? (
             <div className="flex flex-col items-center justify-center h-64">
               <p className="text-spotify-silver mb-4">No tools registered yet.</p>
-              <Button onClick={openCreate}><Plus size={16} /> Create Tool</Button>
+              {canBuild && <Button onClick={openCreate}><Plus size={16} /> Create Tool</Button>}
             </div>
           ) : (
             <>
@@ -389,7 +311,7 @@ export default function ToolsPage() {
                         <td className="py-3 px-4 text-spotify-silver max-w-[200px] truncate">{t.description}</td>
                         <td className="py-3 px-4">
                           <span className="px-2 py-0.5 rounded-full text-xs bg-spotify-gray text-spotify-silver">
-                            {isNangoSource(t) ? 'OAuth'
+                            {t.is_builtin ? 'No Auth'
                               : t.auth_method === 'bearer' ? 'Bearer'
                               : t.auth_method === 'api_key_query' ? 'API Key'
                               : 'No Auth'}
@@ -404,24 +326,30 @@ export default function ToolsPage() {
                         </td>
                         <td className="py-3 px-4">
                           <div className="flex gap-2">
-                            {!isLibraryTool(t) && (
+                            {canBuild && !isLibraryTool(t) && (
                               <Button size="sm" variant="ghost" onClick={() => setTestModalTool(t)}>
                                 <Zap size={12} /> Test Connection
                               </Button>
                             )}
-                            {!isLibraryTool(t) && (
+                            {canBuild && !isLibraryTool(t) && (
                               <Button size="sm" variant="ghost" onClick={() => navigate(`/tools/${t.id}/instructions`)} title="Instructions Creator">
                                 <BookOpen size={12} />
                               </Button>
                             )}
-                            <Button size="sm" variant="ghost" onClick={() => setPlaygroundTool(t)} title="Playground">
-                              <FlaskConical size={12} />
-                            </Button>
+                            {canBuild && (
+                              <Button size="sm" variant="ghost" onClick={() => setPlaygroundTool(t)} title="Playground">
+                                <FlaskConical size={12} />
+                              </Button>
+                            )}
                             <Button size="sm" variant="ghost" onClick={() => setHistoryTool(t)} title="Version history"><History size={12} /></Button>
-                            <Button size="sm" variant="ghost" onClick={() => setMemoryTool(t)} title="Tool memories"><Brain size={12} /></Button>
-                            <Button size="sm" variant="ghost" onClick={() => openEdit(t)}><Edit2 size={12} /></Button>
-                            {!t.is_builtin && (
-                              <Button size="sm" variant="ghost" onClick={() => handleDelete(t.id)}><Trash2 size={12} /></Button>
+                            {canBuild && (
+                              <Button size="sm" variant="ghost" onClick={() => setMemoryTool(t)} title="Tool memories"><Brain size={12} /></Button>
+                            )}
+                            {canBuild && (
+                              <Button size="sm" variant="ghost" onClick={() => openEdit(t)} title="Edit tool"><Edit2 size={12} /></Button>
+                            )}
+                            {canBuild && !t.is_builtin && (
+                              <Button size="sm" variant="ghost" onClick={() => handleDelete(t.id)} title="Delete tool"><Trash2 size={12} /></Button>
                             )}
                           </div>
                         </td>
@@ -441,7 +369,16 @@ export default function ToolsPage() {
         </div>
       </div>
 
-      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title={editing ? 'Edit Tool' : 'Create Tool'} size="large">
+      <Modal
+      open={modalOpen}
+      onClose={() => setModalOpen(false)}
+      title={editing ? 'Edit Tool' : 'Create Tool'}
+      size="large"
+      hasUnsavedInput={
+        name !== (editing?.name ?? '') || description !== (editing?.description ?? '')
+        || instructions !== (editing?.instructions ?? '') || url !== (editing?.url ?? '') || !!apiKey
+      }
+    >
         <div className="flex flex-col flex-1 min-h-0 gap-4">
           {isBuiltin && (
             <div className={`flex items-center gap-2 p-3 rounded-lg shrink-0 ${
@@ -453,9 +390,7 @@ export default function ToolsPage() {
               <p className={`text-xs ${isLibrary ? 'text-blue-400' : 'text-spotify-green'}`}>
                 {isLibrary
                   ? 'Gemini-native tool. No additional credentials required — uses your configured Gemini API key. Only works with Gemini models.'
-                  : isNango
-                    ? 'This is a built-in tool. Authorize via OAuth below to connect.'
-                    : 'This is a built-in tool. You can edit the description, instructions, and API key.'}
+                  : 'This is a built-in tool. It needs no key. You can edit the description and instructions.'}
               </p>
             </div>
           )}
@@ -478,7 +413,7 @@ export default function ToolsPage() {
             />
           </div>
 
-          <div className="flex flex-col flex-1 min-h-0">
+          <div className="flex flex-col flex-1 min-h-[120px]">
             <TextArea
               label="Instructions"
               placeholder="Usage instructions for the LLM agent"
@@ -500,48 +435,24 @@ export default function ToolsPage() {
             </div>
           )}
 
-          <div className="shrink-0">
-            {isLibrary ? null
-              : isNango && editing ? (
-                <NangoOAuthSection
-                  sourceTool={editing.source_tool}
-                  onAuthComplete={() => { fetchTools(); loadNangoStatuses(); }}
-                />
-              ) : isMyData ? (
-                <div className="space-y-3">
-                  <label className="text-sm text-spotify-silver font-medium">AADE myDATA Credentials</label>
-                  <Input
-                    label="User ID (aade-user-id)"
-                    placeholder={editing?.has_api_key ? '********' : 'Enter your AADE User ID'}
-                    value={mydataUserId}
-                    onChange={(e) => setMydataUserId(e.target.value)}
-                  />
-                  <Input
-                    label="Subscription Key (API Key)"
-                    type="password"
-                    placeholder={editing?.has_api_key ? '********' : 'Enter your AADE subscription key'}
-                    value={mydataSubKey}
-                    onChange={(e) => setMydataSubKey(e.target.value)}
-                  />
-                </div>
-              ) : isBuiltin ? (
-                <Input
-                  label="API Key"
-                  type="password"
-                  placeholder={editing?.has_api_key ? '********' : 'Enter API key'}
-                  value={apiKey}
-                  onChange={(e) => setApiKey(e.target.value)}
-                />
-              ) : authMethod !== 'none' ? (
-                <Input
-                  label={authMethod === 'bearer' ? 'Bearer Token' : 'API Key'}
-                  type="password"
-                  placeholder={editing?.has_api_key ? '********' : authMethod === 'bearer' ? 'Enter bearer token' : 'Enter API key'}
-                  value={apiKey}
-                  onChange={(e) => setApiKey(e.target.value)}
-                />
-              ) : null}
-          </div>
+          {!isBuiltin && authMethod !== 'none' && (
+            <div className="shrink-0 space-y-2">
+              <Input
+                label={authMethod === 'bearer' ? 'Bearer Token' : 'API Key'}
+                type="password"
+                placeholder={editing?.has_api_key && !needsKey ? '********' : authMethod === 'bearer' ? 'Enter bearer token' : 'Enter API key'}
+                value={apiKey}
+                onChange={(e) => setApiKey(e.target.value)}
+                aria-describedby="tool-key-reason"
+              />
+              {needsKey && (
+                <p id="tool-key-reason" className="text-sm text-spotify-silver break-words">
+                  The saved key belongs to {editing?.url}, so it is not sent to another address. Enter the key for the
+                  new one, or choose the auth method None.
+                </p>
+              )}
+            </div>
+          )}
 
           {editing && (
             <div className="shrink-0">
@@ -554,9 +465,11 @@ export default function ToolsPage() {
             </div>
           )}
 
+          <SaveError text={saveError} />
+
           <div className="flex justify-end gap-3 pt-2 shrink-0">
             <Button variant="secondary" onClick={() => setModalOpen(false)}>Cancel</Button>
-            <Button onClick={handleSave} disabled={(!isBuiltin && !name.trim()) || saving}>
+            <Button onClick={handleSave} disabled={(!isBuiltin && !name.trim()) || saving || needsKey}>
               {saving ? 'Saving...' : editing ? 'Update' : 'Create'}
             </Button>
           </div>
@@ -591,122 +504,6 @@ export default function ToolsPage() {
         toolName={memoryTool ? formatToolName(memoryTool.name) : ''}
       />
     </>
-  );
-}
-
-function NangoOAuthSection({
-  sourceTool,
-  onAuthComplete,
-}: {
-  sourceTool: string;
-  onAuthComplete: () => void;
-}) {
-  const addToast = useUIStore((s) => s.addToast);
-  const [busy, setBusy] = useState(false);
-  const [connected, setConnected] = useState(false);
-  const [error, setError] = useState('');
-
-  useEffect(() => {
-    nangoAuthStatus()
-      .then((items: NangoAuthStatusItem[]) => {
-        const match = items.find((i) => i.source_tool === sourceTool);
-        setConnected(match?.connected ?? false);
-      })
-      .catch(() => setConnected(false));
-  }, [sourceTool]);
-
-  const displayName = DISPLAY_NAME_OVERRIDES[sourceTool] ?? formatToolName(sourceTool);
-
-  const handleAuthorize = async () => {
-    setBusy(true);
-    setError('');
-    try {
-      const { session_token } = await nangoAuthStart(sourceTool);
-      const nangoModule = await import('@nangohq/frontend');
-      const Nango = nangoModule.default;
-      const nangoApiUrl = getRuntimeConfig('VITE_NANGO_PUBLIC_URL') || 'http://localhost:3003';
-      const nangoConnectUrl = getRuntimeConfig('VITE_NANGO_CONNECT_URL') || 'http://localhost:3009';
-      const nango = new Nango({ host: nangoApiUrl });
-      const connectUI = nango.openConnectUI({
-        baseURL: nangoConnectUrl,
-        apiURL: nangoApiUrl,
-        onEvent: async (event: import('@nangohq/frontend').ConnectUIEvent) => {
-          if (event.type === 'connect') {
-            try {
-              await nangoSaveConnection(sourceTool, event.payload.connectionId);
-              setConnected(true);
-              onAuthComplete();
-              addToast(`${displayName} connected`, 'success');
-            } catch (err) {
-              setError((err as Error).message);
-            }
-          }
-          if (event.type === 'close') {
-            setBusy(false);
-          }
-        },
-      });
-      connectUI.setSessionToken(session_token);
-    } catch (err) {
-      setError((err as Error).message);
-      setBusy(false);
-    }
-  };
-
-  const handleDisconnect = async () => {
-    setBusy(true);
-    setError('');
-    try {
-      await nangoAuthDisconnect(sourceTool);
-      setConnected(false);
-      onAuthComplete();
-      addToast(`${displayName} disconnected`, 'success');
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  if (connected) {
-    return (
-      <div className="space-y-2">
-        <label className="flex items-center gap-2 text-sm text-spotify-silver font-medium">
-          <BrandIcon name={sourceTool} size={16} className="opacity-80" />
-          {displayName} Authorization
-        </label>
-        <div className="flex items-center gap-3">
-          <span className="flex items-center gap-1.5 text-xs text-spotify-green">
-            <CheckCircle2 size={14} /> Connected
-          </span>
-          <Button size="sm" variant="secondary" onClick={handleDisconnect} disabled={busy}>
-            Disconnect
-          </Button>
-          <Button size="sm" variant="secondary" onClick={handleAuthorize} disabled={busy}>
-            <ExternalLink size={12} /> Re-authorize
-          </Button>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="space-y-3">
-      <label className="flex items-center gap-2 text-sm text-spotify-silver font-medium">
-        <BrandIcon name={sourceTool} size={16} className="opacity-80" />
-        {displayName} Authorization
-      </label>
-      <p className="text-xs text-spotify-lightgray">
-        Connect your {displayName} account via OAuth. A modal will open to complete authorization.
-      </p>
-      {error && <p className="text-xs text-red-400">{error}</p>}
-      <Button onClick={handleAuthorize} disabled={busy}>
-        {busy
-          ? <><Loader2 size={14} className="animate-spin" /> Connecting...</>
-          : <><ExternalLink size={14} /> Authorize {displayName}</>
-        }
-      </Button>
-    </div>
   );
 }
 
@@ -794,11 +591,6 @@ function TestConnectionModal({
               <CheckCircle2 size={14} /> {message}
             </span>
           )}
-          {status === 'error' && (
-            <span className="flex items-center gap-1.5 text-xs text-red-400">
-              <XCircle size={14} /> {message}
-            </span>
-          )}
           {status === 'success' && loadedTools.length > 0 && (
             <Button
               variant="secondary"
@@ -815,8 +607,14 @@ function TestConnectionModal({
           )}
         </div>
 
+        {status === 'error' && (
+          <p role="alert" className="text-sm text-spotify-red break-words">
+            <span className="font-medium">The test failed: </span><span>{message}</span>
+          </p>
+        )}
+
         {status === 'success' && loadedTools.length > 0 && (
-          <div className="border border-spotify-gray rounded-lg overflow-hidden">
+          <div className="border border-spotify-gray rounded-lg overflow-x-auto">
             <table className="w-full text-sm text-left">
               <thead>
                 <tr className="border-b border-spotify-gray bg-spotify-gray/40 text-spotify-lightgray text-xs uppercase tracking-wider">
@@ -908,7 +706,7 @@ function ToolPlaygroundModal({
     setRequestError('');
     try {
       for (const file of Array.from(files)) {
-        const res = await uploadAttachment(file, { pdfOcrMode: 'markitdown' });
+        const res = await uploadAttachment(file);
         setAttachments((prev) => [...prev, res.attachment]);
       }
     } catch (err) {
@@ -1110,7 +908,7 @@ function ToolPlaygroundModal({
                         {step.error && (
                           <div>
                             <span className="text-[11px] text-red-400 uppercase">Error</span>
-                            <pre className="text-xs text-red-300 bg-red-500/10 rounded p-2 mt-0.5 overflow-x-auto">
+                            <pre className="text-xs text-red-300 bg-red-500/10 rounded p-2 mt-0.5 whitespace-pre-wrap break-words">
                               {step.error}
                             </pre>
                           </div>

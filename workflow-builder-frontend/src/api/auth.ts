@@ -1,4 +1,5 @@
 import gatewayClient from './gatewayClient';
+import { takeNewToken } from '../stores/signIn';
 
 export interface WorkflowAccessItem {
   workflow_id: string;
@@ -73,16 +74,23 @@ export async function fetchMe(): Promise<MeResponse> {
   return data;
 }
 
+/** After a change that ends each sign-in of the person. This device goes on with the new token. */
+interface NewSignIn {
+  detail: string;
+  access_token?: string;
+}
+
 // --- Password management ---
 
 export async function changePassword(
   oldPassword: string,
   newPassword: string,
 ): Promise<{ detail: string }> {
-  const { data } = await gatewayClient.post<{ detail: string }>('/auth/change-password', {
+  const { data } = await gatewayClient.post<NewSignIn>('/auth/change-password', {
     old_password: oldPassword,
     new_password: newPassword,
   });
+  takeNewToken(data.access_token);
   return data;
 }
 
@@ -122,24 +130,26 @@ export async function get2FAStatus(): Promise<TwoFactorStatusResponse> {
   return data;
 }
 
-export async function setup2FA(): Promise<TwoFactorSetupResponse> {
-  const { data } = await gatewayClient.post<TwoFactorSetupResponse>('/auth/2fa/setup');
+export async function setup2FA(password: string): Promise<TwoFactorSetupResponse> {
+  const { data } = await gatewayClient.post<TwoFactorSetupResponse>('/auth/2fa/setup', { password });
   return data;
 }
 
 export async function verifySetup2FA(code: string): Promise<{ detail: string }> {
-  const { data } = await gatewayClient.post<{ detail: string }>('/auth/2fa/verify-setup', {
+  const { data } = await gatewayClient.post<NewSignIn>('/auth/2fa/verify-setup', {
     code,
   });
+  takeNewToken(data.access_token);
   return data;
 }
 
 export async function disable2FA(password: string): Promise<{ detail: string }> {
-  const { data } = await gatewayClient.request<{ detail: string }>({
+  const { data } = await gatewayClient.request<NewSignIn>({
     method: 'DELETE',
     url: '/auth/2fa',
     data: { password },
   });
+  takeNewToken(data.access_token);
   return data;
 }
 

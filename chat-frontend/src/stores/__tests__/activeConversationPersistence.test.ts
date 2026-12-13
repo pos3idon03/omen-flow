@@ -46,10 +46,8 @@ describe('chatStore active conversation (URL-driven)', () => {
       activeNodeName: null,
       activeThinking: [],
       activeToolCalls: [],
-      controller: null,
       loadingHistory: false,
       hasMore: {},
-      interruptPending: false,
       pendingRouteMatch: null,
     });
   });
@@ -115,7 +113,7 @@ describe('chatStore active conversation (URL-driven)', () => {
     expect(useChatStore.getState().activeConversationId).toBeNull();
   });
 
-  it('navigates to /chat/:id when creating a conversation', async () => {
+  it('navigates to /threads/:id when creating a conversation', async () => {
     vi.mocked(historyApi.createConversation).mockResolvedValue({
       id: 'new-conv',
       title: 'New Chat',
@@ -127,20 +125,20 @@ describe('chatStore active conversation (URL-driven)', () => {
 
     await useChatStore.getState().createConversation();
 
-    expect(mockNavigate).toHaveBeenCalledWith('/chat/new-conv');
+    expect(mockNavigate).toHaveBeenCalledWith('/threads/new-conv');
     expect(useChatStore.getState().activeConversationId).toBe('new-conv');
   });
 
-  it('navigates to /chat when resetting chat', () => {
+  it('navigates to /threads when resetting chat', () => {
     useChatStore.setState({ activeConversationId: 'conv-1' });
 
     useChatStore.getState().resetChat();
 
-    expect(mockNavigate).toHaveBeenCalledWith('/chat');
+    expect(mockNavigate).toHaveBeenCalledWith('/threads');
     expect(useChatStore.getState().activeConversationId).toBeNull();
   });
 
-  it('navigates to /chat when deleting the active conversation', async () => {
+  it('navigates to /threads when deleting the active conversation', async () => {
     useChatStore.setState({
       conversations: [
         { id: 'conv-1', title: 'Chat', mode: 'manual', messages: [], createdAt: '2026-01-01T00:00:00Z' },
@@ -151,7 +149,7 @@ describe('chatStore active conversation (URL-driven)', () => {
     vi.mocked(historyApi.deleteConversation).mockResolvedValue(undefined);
     await useChatStore.getState().deleteConversation('conv-1');
 
-    expect(mockNavigate).toHaveBeenCalledWith('/chat');
+    expect(mockNavigate).toHaveBeenCalledWith('/threads');
     expect(useChatStore.getState().activeConversationId).toBeNull();
   });
 

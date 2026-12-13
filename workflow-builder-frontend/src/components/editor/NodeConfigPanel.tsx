@@ -1,8 +1,11 @@
+import { useCanBuild } from '../../hooks/useRole';
 import { useFlowStore } from '../../stores/flowStore';
+import { useUIStore } from '../../stores/uiStore';
 import { NODE_TYPE_COLORS, NODE_TYPE_LABELS } from '../../types/node';
-import type { NodeResponse } from '../../types/node';
+import type { InlineLLMConfig, NodeResponse } from '../../types/node';
 import { TRIGGER_SERVICE_LABELS } from '../../utils/nodeDefaults';
 import Button from '../shared/Button';
+import ModelSummary from '../shared/ModelSummary';
 import { Settings, Trash2, X } from 'lucide-react';
 
 const NON_EDITABLE_TYPES: ReadonlySet<string> = new Set(['start', 'end']);
@@ -12,6 +15,8 @@ interface NodeConfigPanelProps {
 }
 
 export default function NodeConfigPanel({ onEditNode }: NodeConfigPanelProps) {
+  const canBuild = useCanBuild();
+  const addToast = useUIStore((s) => s.addToast);
   const selectedNodeId = useFlowStore((s) => s.selectedNodeId);
   const getSelectedNode = useFlowStore((s) => s.getSelectedNode);
   const selectNode = useFlowStore((s) => s.selectNode);
@@ -32,7 +37,7 @@ export default function NodeConfigPanel({ onEditNode }: NodeConfigPanelProps) {
   const color = NODE_TYPE_COLORS[node.node_type];
   const config = node.config as Record<string, unknown>;
   const prompt = config?.prompt as Record<string, string> | undefined;
-  const llmConfig = config?.llm_config as Record<string, unknown> | undefined;
+  const llmConfig = config?.llm_config as InlineLLMConfig | undefined;
 
   return (
     <div className="w-64 bg-spotify-darkgray border-l border-spotify-gray h-full overflow-y-auto">
@@ -42,6 +47,7 @@ export default function NodeConfigPanel({ onEditNode }: NodeConfigPanelProps) {
         </span>
         <button
           onClick={() => selectNode(null)}
+          aria-label="Close"
           className="text-spotify-lightgray hover:text-spotify-white"
         >
           <X size={16} />
@@ -64,13 +70,7 @@ export default function NodeConfigPanel({ onEditNode }: NodeConfigPanelProps) {
         {llmConfig && (
           <div>
             <p className="text-xs text-spotify-lightgray uppercase tracking-wider mb-1">LLM</p>
-            <p className="text-xs text-spotify-silver">
-              {String((llmConfig.llm as Record<string, string>)?.vendor_name || '')}/
-              {String((llmConfig.llm as Record<string, string>)?.name || '')}
-            </p>
-            <p className="text-xs text-spotify-lightgray mt-0.5">
-              temp: {String(llmConfig.temperature)}, tokens: {String(llmConfig.max_tokens)}
-            </p>
+            <div className="text-xs text-spotify-silver"><ModelSummary config={llmConfig} /></div>
           </div>
         )}
 
@@ -99,34 +99,30 @@ export default function NodeConfigPanel({ onEditNode }: NodeConfigPanelProps) {
             <div>
               <p className="text-xs text-spotify-lightgray uppercase tracking-wider mb-1">Status</p>
               <span
-                className={`inline-flex items-center gap-1.5 text-xs font-medium ${config?.is_active ? 'text-green-400' : 'text-gray-400'}`}
+                className={`inline-flex items-center gap-1.5 text-xs font-medium ${config?.is_active ? 'text-green-400' : 'text-spotify-lightgray'}`}
               >
                 <span className={`w-2 h-2 rounded-full ${config?.is_active ? 'bg-green-500' : 'bg-gray-500'}`} />
                 {config?.is_active ? 'Active' : 'Inactive'}
               </span>
             </div>
-            {config?.tool_id && (
-              <div>
-                <p className="text-xs text-spotify-lightgray uppercase tracking-wider mb-1">Tool ID</p>
-                <p className="text-[10px] text-spotify-silver font-mono truncate">{String(config.tool_id)}</p>
-              </div>
-            )}
           </>
         )}
 
         <div className="flex gap-2 pt-2 border-t border-spotify-gray">
           {!NON_EDITABLE_TYPES.has(node.node_type) && (
             <Button size="sm" variant="secondary" onClick={() => onEditNode(node)}>
-              <Settings size={12} /> Edit
+              <Settings size={12} /> {canBuild ? 'Edit' : 'View'}
             </Button>
           )}
-          <Button
-            size="sm"
-            variant="danger"
-            onClick={() => removeNode(node.id)}
-          >
-            <Trash2 size={12} /> Delete
-          </Button>
+          {canBuild && (
+            <Button
+              size="sm"
+              variant="danger"
+              onClick={() => removeNode(node.id).catch((err: Error) => addToast(err.message, 'error'))}
+            >
+              <Trash2 size={12} /> Delete
+            </Button>
+          )}
         </div>
       </div>
     </div>

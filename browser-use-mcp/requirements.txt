@@ -1,7 +1,0 @@
-browser-use>=0.12.6,<1.0
-fastmcp
-fastapi
-uvicorn[standard]
-httpx
-playwright
-litellm

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Approval } from '../../types/approval';
+import { useApprovalStore } from '../../stores/approvalStore';
 import ApprovalCard from './ApprovalCard';
 import ApprovalDetailModal from './ApprovalDetailModal';
 
@@ -33,8 +34,9 @@ export default function ApprovalColumn({
   maxPageSize,
 }: ApprovalColumnProps) {
   const useFixedPageSize = maxPageSize !== undefined;
-  const [selectedApproval, setSelectedApproval] = useState<Approval | null>(null);
-  const [modalOpen, setModalOpen] = useState(false);
+  const [selected, setSelected] = useState<Approval | null>(null);
+  // Somebody else can answer or close it while it is open: then it is in another list.
+  const latest = useApprovalStore((s) => selected && [...s.toGive, ...s.toReceive, ...s.done].find((a) => a.id === selected.id));
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(maxPageSize ?? DEFAULT_PAGE_SIZE);
   const cardContainerRef = useRef<HTMLDivElement>(null);
@@ -80,20 +82,6 @@ export default function ApprovalColumn({
     return approvals.slice(start, start + pageSize);
   }, [approvals, clampedPage, pageSize]);
 
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [approvals]);
-
-  const handleOpen = (approval: Approval) => {
-    setSelectedApproval(approval);
-    setModalOpen(true);
-  };
-
-  const handleClose = () => {
-    setModalOpen(false);
-    setSelectedApproval(null);
-  };
-
   return (
     <div className="flex flex-col h-full min-h-0">
       {!hideTitle && (
@@ -114,8 +102,8 @@ export default function ApprovalColumn({
               approval={a}
               compact={compact}
               showActions={showActions}
-              onOpen={showActions ? () => handleOpen(a) : undefined}
-              onView={!showActions ? () => handleOpen(a) : undefined}
+              onOpen={showActions ? () => setSelected(a) : undefined}
+              onView={!showActions ? () => setSelected(a) : undefined}
             />
           ))
         )}
@@ -126,7 +114,7 @@ export default function ApprovalColumn({
             type="button"
             onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
             disabled={currentPage === 1}
-            className="px-2 py-1 rounded border border-spotify-lightgray/30 disabled:opacity-40 disabled:cursor-not-allowed"
+            className="px-2 py-1 rounded border border-spotify-line/30 disabled:opacity-40 disabled:cursor-not-allowed"
           >
             Prev
           </button>
@@ -137,7 +125,7 @@ export default function ApprovalColumn({
             type="button"
             onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
             disabled={currentPage === totalPages}
-            className="px-2 py-1 rounded border border-spotify-lightgray/30 disabled:opacity-40 disabled:cursor-not-allowed"
+            className="px-2 py-1 rounded border border-spotify-line/30 disabled:opacity-40 disabled:cursor-not-allowed"
           >
             Next
           </button>
@@ -145,9 +133,9 @@ export default function ApprovalColumn({
       )}
 
       <ApprovalDetailModal
-        approval={selectedApproval}
-        open={modalOpen}
-        onClose={handleClose}
+        approval={latest ?? selected}
+        open={!!selected}
+        onClose={() => setSelected(null)}
         readOnly={!showActions}
       />
     </div>

@@ -1,7 +1,7 @@
-"""Classify tool calls as read or write based on name patterns.
+"""Classify tool calls as read or write based on name patterns, to judge what a run has done.
 
-Used by the agent guard to auto-approve read/retrieve operations
-while requiring human approval for mutating (write/post) actions.
+A name is only a guess, so it never decides whether a guarded tool needs a
+reviewer. ``READ_ONLY_TOOLS`` does.
 
 Tool names from MCP servers or library tools often carry a service
 prefix (e.g. ``gdrive_google_drive_read_file``, ``slack_send_message``).
@@ -27,6 +27,22 @@ _WRITE_KEYWORDS = (
     "invite", "revoke", "cancel", "close", "reopen",
     "trash", "star", "label",
 )
+
+# The project's own tools that only read, by the built-in source (``source_tool``)
+# that provides them. Exact names, chosen by reading each tool down to the service
+# that does the work: leave one out when in doubt, then it asks. The file services'
+# tools here open a file and report on it. No sandbox tool is here: the sandbox
+# builds a shell command from the path that it is told to read.
+READ_ONLY_TOOLS: dict[str, frozenset[str]] = {
+    "searxng_search": frozenset({"searxng_search"}),
+    "searxng_academic_search": frozenset({"searxng_academic_search"}),
+    "searxng_news_search": frozenset({"searxng_news_search"}),
+    "searxng_image_search": frozenset({"searxng_image_search"}),
+    "searxng_discussion_search": frozenset({"searxng_discussion_search"}),
+    "excel_toolkit": frozenset({"excel_validate_workbook_integrity", "excel_summarize_structure_for_agent"}),
+    "word_toolkit": frozenset({"word_validate_document_accessibility", "word_summarize_structure_for_agent"}),
+    "powerpoint_toolkit": frozenset({"powerpoint_inspect_presentation", "powerpoint_validate_presentation_integrity"}),
+}
 
 
 def _action_segment(tool_name: str) -> str | None:

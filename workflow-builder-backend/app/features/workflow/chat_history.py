@@ -3,6 +3,7 @@
 from typing import Any, Optional
 
 from app.dal import chat_dal
+from app.features.workflow import deleted_conversations
 from app.utils.errors import WorkflowBuilderError
 from app.utils.logger import get_logger
 
@@ -52,9 +53,9 @@ async def update_conversation(chat_id: str, user_id: str, data: dict[str, Any]) 
 
 
 async def delete_conversation(chat_id: str, user_id: str) -> bool:
-    deleted = await chat_dal.delete_conversation(chat_id, user_id)
-    if not deleted:
-        raise WorkflowBuilderError(f"Conversation '{chat_id}' not found", status_code=404)
+    conversation = await get_conversation(chat_id, user_id)
+    await chat_dal.delete_conversation(chat_id, user_id)
+    await deleted_conversations.forget_own(conversation.get("thread_id"), user_id)
     return True
 
 

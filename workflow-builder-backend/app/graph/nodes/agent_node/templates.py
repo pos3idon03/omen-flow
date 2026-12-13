@@ -1,7 +1,9 @@
 """Template download and prompt-section building for agent nodes."""
 
+import asyncio
 from typing import Any
 
+from app.features.shared_files import names
 from app.features.templates.template_manager import download_templates_to_shared
 from app.utils.logger import get_logger
 
@@ -46,7 +48,7 @@ async def build_template_context(
     try:
         templates = await download_templates_to_shared(template_ids)
     except Exception as exc:
-        logger.warning("Agent '%s': failed to load templates: %s", node_name, exc)
+        logger.warning("Agent '%s': failed to load templates: %s", node_name, type(exc).__name__)
         return ""
 
     if not templates:
@@ -61,6 +63,7 @@ async def build_template_context(
     has_pptx_editable = False
     has_content = False
     markitdown_uris: list[tuple[str, str]] = []
+    documents: list[str] = []
 
     for tmpl in templates:
         name = tmpl.get("name", "Unnamed")
@@ -80,6 +83,10 @@ async def build_template_context(
             markitdown_uri = f"{markitdown_dir}/{local_filename}"
             lines.append(f"  MarkItDown URI: `{markitdown_uri}`")
             markitdown_uris.append((name, markitdown_uri))
+            documents += [
+                f"- {made} (made from \"{name}\", `{markitdown_dir}/{made}`)"
+                for made in await asyncio.to_thread(names.documents_of, local_filename)
+            ]
             if file_type in _WORD_EDITABLE_EXTENSIONS and can_edit_word:
                 has_word_editable = True
             elif file_type in _PPTX_EDITABLE_EXTENSIONS and can_edit_pptx:
@@ -134,6 +141,19 @@ async def build_template_context(
             "and discard the template's layouts, theme, and branding. "
             "Editing the template file preserves the original design."
         )
+
+    if documents:
+        lines += [
+            "### Documents made earlier in this conversation",
+            "",
+            "These were made from the templates by earlier requests. While they were made each was called like its "
+            "`Template file`; now they have the names below. For each template the one that was changed last is at the end.",
+            *documents,
+            "",
+            "When the user wants something changed in one of them, go on with that file, by its name here, and give a "
+            "new download link for it. Only for a new document begin with the `Template file`, which is untouched again.",
+            "",
+        ]
 
     if markitdown_uris:
         lines.append(

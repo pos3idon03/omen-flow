@@ -89,93 +89,11 @@ def classify_tool_error(error: Exception) -> dict[str, str | bool]:
             "is_permanent": False,
         }
 
-    if (
-        "stale element" in msg
-        or "stale ref" in msg
-        or "stale" in msg and "element" in msg
-        or "frame was detached" in msg
-    ):
-        return {
-            "category": "browser_stale_ref",
-            "retry_hint": (
-                "Browser reference is stale after page updates. "
-                "Take a fresh snapshot and retry with new refs."
-            ),
-            "is_permanent": False,
-        }
-
-    if (
-        "not visible" in msg
-        or "not clickable" in msg
-        or "outside of the viewport" in msg
-        or "intercepts pointer events" in msg
-        or "element is obscured" in msg
-        or "element is not attached" in msg
-        or "element is not enabled" in msg
-        or "element is disabled" in msg
-    ):
-        return {
-            "category": "browser_not_actionable",
-            "retry_hint": (
-                "Element is not actionable yet. Scroll into view or wait briefly, "
-                "then take a fresh snapshot and retry."
-            ),
-            "is_permanent": False,
-        }
-
-    if (
-        "navigation interrupted" in msg
-        or "execution context was destroyed" in msg
-        or "navigating frame was detached" in msg
-        or "target closed" in msg
-        or "page closed" in msg
-    ):
-        return {
-            "category": "browser_navigation_race",
-            "retry_hint": (
-                "Page is still transitioning. Wait briefly, take a fresh snapshot, "
-                "and retry once the page stabilizes."
-            ),
-            "is_permanent": False,
-        }
-
-    if (
-        "invalid ref" in msg
-        or ("ref" in msg and "required" in msg)
-        or "unknown ref" in msg
-        or "selector is required" in msg
-    ):
-        return {
-            "category": "browser_invalid_target",
-            "retry_hint": (
-                "Invalid browser target arguments. Re-read the latest snapshot and "
-                "send a valid ref/selector."
-            ),
-            "is_permanent": True,
-        }
-
     if "400" in msg or "invalid" in msg or "validation" in msg or "bad request" in msg:
         return {
             "category": "invalid_args",
             "retry_hint": "Invalid arguments. Fix parameters and retry.",
             "is_permanent": True,
-        }
-
-    if (
-        "queryselector" in msg
-        or "evaluatefunction" in msg
-        or "element is not" in msg
-        or ("playwright" in msg and ("error" in msg or "crash" in msg or "disconnected" in msg))
-        or ("browser" in msg and ("crash" in msg or "disconnected" in msg))
-    ):
-        return {
-            "category": "browser_error",
-            "retry_hint": (
-                "Browser element not found or page state changed. "
-                "Take a fresh snapshot before retrying — do NOT reuse "
-                "element refs from previous turns."
-            ),
-            "is_permanent": False,
         }
 
     if "safety" in msg or "policy violation" in msg or "content filter" in msg or "blocked by" in msg or "filtered" in msg:

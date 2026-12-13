@@ -195,7 +195,7 @@ class UpdateProfileRequest(BaseModel):
     )
 
 
-class TwoFactorDisableRequest(BaseModel):
+class PasswordConfirmation(BaseModel):
     password: str = Field(
         ..., min_length=1,
         description="Current password to confirm the sensitive action",
@@ -229,6 +229,14 @@ class MessageResponse(BaseModel):
         ...,
         description="Human-readable result message",
         examples=["Operation completed successfully"],
+    )
+
+
+class NewSignInResponse(MessageResponse):
+    """After a change that ends every sign-in of the person."""
+    access_token: str = Field(
+        ...,
+        description="Takes the place of the token this call was made with, which no longer counts",
     )
 
 

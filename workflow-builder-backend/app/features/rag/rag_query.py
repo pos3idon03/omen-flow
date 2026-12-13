@@ -48,9 +48,9 @@ async def hybrid_search(
     """
     t_start = time.monotonic()
     logger.info(
-        "hybrid_search: store=%s query='%s' db=%s top_k=%d "
+        "hybrid_search: store=%s query_len=%d db=%s top_k=%d "
         "graph=%s vector=%s keyword=%s multi_query=%s reranking=%s",
-        store_id, query[:100], database, top_k,
+        store_id, len(query), database, top_k,
         use_graph, use_vector, use_keyword, use_multi_query, use_reranking,
     )
 
@@ -63,7 +63,7 @@ async def hybrid_search(
     else:
         queries = [query]
 
-    logger.info("Retrieval queries (%d): %s", len(queries), [q[:60] for q in queries])
+    logger.info("Retrieval queries: %d", len(queries))
 
     # --- Stage 2: Parallel retrieval per query variation ---
     all_graph: list[dict[str, Any]] = []
@@ -183,7 +183,7 @@ async def _retrieve_single_query(
         results = await asyncio.gather(*tasks, return_exceptions=True)
         for label, result in zip(labels, results):
             if isinstance(result, Exception):
-                logger.error("%s search failed: %s", label, result)
+                logger.error("%s search failed: %s", label, type(result).__name__)
                 continue
             if label == "graph":
                 graph_ctx = result
@@ -304,8 +304,8 @@ async def vector_only_search(
 ) -> dict[str, Any]:
     """Vector-only search, optionally scoped to a conversation thread."""
     logger.info(
-        "vector_only_search: store=%s thread=%s query='%s' top_k=%d",
-        store_id, thread_id, query[:100], top_k,
+        "vector_only_search: store=%s thread=%s query_len=%d top_k=%d",
+        store_id, thread_id, len(query), top_k,
     )
     t_start = time.monotonic()
     query_embedding = await get_query_embedding(query, embedding_model=embedding_model)

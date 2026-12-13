@@ -1,5 +1,9 @@
-import apiClient, { getAuthHeaders } from './client';
-import type { Attachment, SSEEvent } from '../types/execution';
+import apiClient from './client';
+import { followEvents } from './sse';
+import type { Attachment, SSEEvent, StopOutcome } from '../types/execution';
+import { isLastEvent } from '../utils/runQuestions';
+
+export type RunEvent = { type: string; [key: string]: unknown };
 
 export interface StartRunResponse {
   run_id: string;
@@ -29,17 +33,20 @@ export async function startRun(
   return data;
 }
 
+/** Answers the question `interruptId`, which a run asked in the chat. The rest is on a new run. */
 export async function resumeRun(
   workflowId: string,
   threadId: string,
   input: string,
   attachments?: Attachment[],
+  interruptId?: string,
 ): Promise<StartRunResponse> {
   const { data } = await apiClient.post<StartRunResponse>('/runs/resume', {
     workflow_id: workflowId,
     thread_id: threadId,
     input,
     attachments,
+    interrupt_id: interruptId,
   });
   return data;
 }
@@ -49,14 +56,14 @@ export async function getRunStatus(runId: string): Promise<RunStatusResponse> {
   return data;
 }
 
-export async function terminateRun(runId: string): Promise<{ terminated: boolean }> {
+export async function terminateRun(
+  runId: string,
+): Promise<{ terminated: boolean; outcome: StopOutcome; message: string }> {
   const { data } = await apiClient.post(`/runs/${runId}/terminate`);
   return data;
 }
 
-const SSE_MAX_RECONNECT_ATTEMPTS = 5;
-const SSE_RECONNECT_BASE_DELAY_MS = 2_000;
-
+/** Shows a run that is at work. `onDone` is called when the stream ends, `onError` when it cannot be read any more. */
 export function subscribeRunEvents(
   runId: string,
   onEvent: (event: SSEEvent) => void,
@@ -64,72 +71,35 @@ export function subscribeRunEvents(
   onDone: () => void,
   lastEventId?: string,
 ): AbortController {
-  const controller = new AbortController();
-  const baseURL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
-  let cursor = lastEventId || '';
-  let reconnectAttempts = 0;
+  return followEvents<SSEEvent>(`/runs/${runId}/events`, {
+    onEvent,
+    onError,
+    onDone,
+    isLast: (event) => isLastEvent(event.type),
+    lastEventId,
+    lost: 'The connection to the server was lost. This may still be at work: reload the page to see how it goes on.',
+  });
+}
 
-  function connect() {
-    const headers: Record<string, string> = getAuthHeaders();
-    if (cursor) {
-      headers['Last-Event-ID'] = cursor;
-    }
-
-    fetch(`${baseURL}/runs/${runId}/events`, {
-      method: 'GET',
-      headers,
-      signal: controller.signal,
-    })
-      .then(async (response) => {
-        if (!response.ok) throw new Error(`Event stream failed: ${response.status}`);
-        const reader = response.body?.getReader();
-        if (!reader) throw new Error('No readable stream');
-
-        reconnectAttempts = 0;
-        const decoder = new TextDecoder();
-        let buffer = '';
-
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split('\n');
-          buffer = lines.pop() || '';
-
-          for (const line of lines) {
-            if (line.startsWith('id: ')) {
-              cursor = line.slice(4).trim();
-            } else if (line.startsWith('data: ')) {
-              try {
-                onEvent(JSON.parse(line.slice(6)));
-              } catch { /* skip non-JSON */ }
-            }
-          }
-        }
-        onDone();
-      })
-      .catch((err) => {
-        if (err.name === 'AbortError') return;
-
-        reconnectAttempts++;
-        if (reconnectAttempts <= SSE_MAX_RECONNECT_ATTEMPTS && cursor) {
-          const delay = SSE_RECONNECT_BASE_DELAY_MS * Math.pow(2, reconnectAttempts - 1);
-          setTimeout(() => {
-            if (!controller.signal.aborted) connect();
-          }, delay);
-        } else {
-          onError(
-            new Error(
-              cursor
-                ? 'Connection to the server was lost and could not be re-established. Please refresh and try again.'
-                : `Event stream error: ${err.message}`,
-            ),
-          );
-        }
-      });
-  }
-
-  connect();
-  return controller;
+/**
+ * Shows a run until its last event, also when that is hours away: a reviewer may
+ * answer tomorrow, and servers and proxies close a quiet connection before that.
+ * `onError` is called when the server refuses or the page fails, `onReconnect` each time it connects again.
+ */
+export function followRun(
+  runId: string,
+  onEvent: (event: RunEvent) => void,
+  onError: (err: Error) => void,
+  retryMs = 3000,
+  onReconnect?: () => void,
+): AbortController {
+  return followEvents<RunEvent>(`/runs/${runId}/events`, {
+    onEvent,
+    onError,
+    onDone: () => {},
+    isLast: (event) => isLastEvent(event.type),
+    isWaiting: () => true,
+    retryMs,
+    onReconnect,
+  });
 }

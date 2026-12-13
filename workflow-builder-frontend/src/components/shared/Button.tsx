@@ -10,7 +10,7 @@ const variants: Record<string, string> = {
   primary:
     'bg-spotify-green text-white font-semibold hover:bg-spotify-green-light',
   secondary:
-    'bg-transparent border border-spotify-lightgray text-spotify-white hover:border-spotify-white',
+    'bg-transparent border border-spotify-line text-spotify-white hover:border-spotify-white',
   danger:
     'bg-spotify-red text-white font-semibold hover:brightness-110',
   ghost:

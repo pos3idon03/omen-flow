@@ -87,7 +87,7 @@
   }
 
   .spotify-btn-secondary {
-    @apply bg-transparent border border-spotify-lightgray text-spotify-white font-semibold
+    @apply bg-transparent border border-spotify-line text-spotify-white font-semibold
            rounded-full px-6 py-2 hover:border-spotify-white hover:scale-105
            active:scale-95 transition-all duration-150;
   }
@@ -109,4 +109,32 @@
   .animate-slideUp {
     animation: slideUp 0.35s ease-out both;
   }
+}
+
+/* For fingers: a phone in both directions and a tablet, not only a narrow window.
+   `:root` makes these stronger than one utility class. */
+@media (pointer: coarse), (max-width: 767px) {
+  :root button:not([role='switch']),
+  :root nav a,
+  :root select,
+  :root textarea,
+  :root input:not([type='checkbox'], [type='radio'], [type='hidden']) {
+    min-height: 44px;
+  }
+
+  :root button:not([role='switch']) {
+    min-width: 44px;
+  }
+
+  /* iOS zooms into a field with smaller text. */
+  :root select,
+  :root textarea,
+  :root input:not([type='checkbox'], [type='radio'], [type='hidden']) {
+    font-size: 16px;
+  }
+}
+
+/* A disabled control stays readable (its text is a grey of the page, at most 60 % faded) and is never louder than the text. */
+:is(.disabled\:opacity-30, .disabled\:opacity-40, .disabled\:opacity-50):disabled {
+  opacity: 0.6;
 }

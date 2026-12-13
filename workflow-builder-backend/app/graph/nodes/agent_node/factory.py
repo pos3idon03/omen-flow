@@ -19,18 +19,17 @@ from datetime import UTC, datetime
 from typing import Any, Callable
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langgraph.errors import GraphBubbleUp
 
 from app.features.observability import activity_manager
+from app.features.rag.conversation_stores import may_be_read_here
+from app.features.simulator.mock_tool_provider import wrap_tools_for_dry_run
 from app.features.tools.tool_manager import (
-    detect_persistent_session_sources,
     get_library_tool_names,
     LIBRARY_TOOL_KEYS,
     partition_tools,
-    create_persistent_playwright_session,
-    PersistentMCPSession,
-    OAUTH_SOURCE_TOOLS,
-    load_user_oauth_tools,
 )
+from app.features.workflow.agent_text import limit_note
 from app.features.workflow.prompt_builder import (
     build_date_context,
     construct_prompt_with_strategy,
@@ -40,6 +39,7 @@ from app.features.workflow.prompt_builder import (
     build_tool_usage_protocol,
     AGENT_SECTION_LABELS,
 )
+from app.features.workflow.pause_gate import can_pause, questions_of_this_step
 from app.features.workflow.tool_relevance import score_tool_relevance
 from app.features.workflow.soul_context import append_memory_context, append_relevant_company_context
 from app.graph.nodes.code_exec_agent import run_code_exec
@@ -47,10 +47,13 @@ from app.graph.nodes.crew_agent import run_crew
 from app.graph.nodes.debate_agent import run_debate
 from app.graph.nodes.plan_execute_agent import run_plan_execute
 from app.features.workflow.deep_agent_runner import run_deep_agent
+from app.graph.nodes.node_utils import normalize_node_name, steps_at_work
 from app.graph.state import WorkflowState
 from app.models.agent_feedback import AgentFeedback, _SUMMARY_MAX_LEN
+from app.models.prompt import prompt_of
 from app.utils.agent_status_bus import AgentStatusBus, AgentStatusEvent
 from app.utils.config import get_env_bool, get_env_int
+from app.utils.errors import ApprovedToolGoneError, WorkflowBuilderError
 from app.utils.llm_compat import (
     detect_vendor,
     forced_tool_bind_choice,
@@ -72,6 +75,7 @@ from .documents import (
     extract_document_ids,
     extract_shared_filenames,
     extract_total_page_count,
+    notes_owner,
 )
 from app.features.workflow.llm_provider import is_image_generation_model, resolve_llm_config
 from .llm_setup import build_fallback_factories, build_llm, load_tools_and_instructions, resolve_fallback_rows
@@ -84,81 +88,33 @@ from .schema_utils import (
 )
 from .adaptive_planner import build_plan_context, maybe_plan
 from .output_validator import MAX_VALIDATION_RETRIES, validate_output
-from .solo_loop import FALLBACK_MESSAGE, MAX_TOOL_ROUNDS, _MAX_CONSECUTIVE_LLM_FAILURES, run_solo
+from .reviewed_calls import AgentRun, is_rejected, once_for_its_approval, run_in_steps
+from .reviewed_tool import Reviews, review_tool
+from .solo_loop import MAX_TOOL_ROUNDS, _MAX_CONSECUTIVE_LLM_FAILURES, run_solo
 from .templates import build_template_context
 from .tool_execution import build_guard_lookup, execute_tool_calls
-from .triggers import build_trigger_reply_instructions, detect_comm_tool_types, has_explicit_recipients
-from .validation import build_agent_feedback, validate_and_retry
+from .triggers import build_trigger_reply_instructions, has_explicit_recipients
+from .validation import build_agent_feedback, retries_in, second_attempt, validate_and_retry
 
 logger = get_logger(__name__)
 
-
-def _build_source_to_skill_id(
-    oauth_tool_configs: list[dict[str, Any]],
-) -> dict[str, str]:
-    """Map ``source_tool`` to ``skill_id`` from OAuth tool metadata."""
-    mapping: dict[str, str] = {}
-    for meta in oauth_tool_configs:
-        src = meta.get("source_tool", "")
-        sid = meta.get("tool_id", "")
-        if src and sid:
-            mapping[src] = sid
-    return mapping
-
-
-def _update_guard_configs_for_oauth(
-    guard_configs: dict[str, dict[str, Any]],
-    tool_name_to_source: dict[str, str],
-    oauth_tool_configs: list[dict[str, Any]],
-    skill_approval_configs: dict[str, dict[str, Any]],
-) -> None:
-    """Extend *guard_configs* in-place with dynamically loaded OAuth tools.
-
-    OAuth toolkit placeholders return ``None`` at factory init, so their
-    tool names never appear in ``tool_name_to_skill_id``.  When user-specific
-    OAuth tools are loaded at runtime this function maps each new tool name
-    back through ``source_tool`` -> ``skill_id`` -> approval config.
-    """
-    if not tool_name_to_source or not skill_approval_configs:
-        return
-
-    source_to_skill_id = _build_source_to_skill_id(oauth_tool_configs)
-
-    for tool_name, source in tool_name_to_source.items():
-        skill_id = source_to_skill_id.get(source, "")
-        if not skill_id:
-            continue
-        cfg = skill_approval_configs.get(skill_id)
-        if cfg and isinstance(cfg, dict) and cfg.get("enabled"):
-            guard_configs[tool_name] = cfg
-
-
-def _update_skill_id_mapping_for_oauth(
-    tool_name_to_skill_id: dict[str, str],
-    tool_name_to_source: dict[str, str],
-    oauth_tool_configs: list[dict[str, Any]],
-) -> None:
-    """Extend *tool_name_to_skill_id* in-place for dynamically loaded OAuth tools.
-
-    Ensures that recovery-memory lookups (which resolve
-    ``tool_name_to_skill_id[failed_tool]``) work for OAuth tools that
-    were not present at factory init.
-    """
-    if not tool_name_to_source:
-        return
-
-    source_to_skill_id = _build_source_to_skill_id(oauth_tool_configs)
-
-    for tool_name, source in tool_name_to_source.items():
-        skill_id = source_to_skill_id.get(source, "")
-        if skill_id and tool_name not in tool_name_to_skill_id:
-            tool_name_to_skill_id[tool_name] = skill_id
+# A pause ends the plan or the team that was at work. The agent itself finishes it.
+_GO_ON = {
+    "plan_execute": (
+        "Go on from here: finish the current step, carry out the remaining steps of the plan above, "
+        "then give the complete final answer to the original request."
+    ),
+    "crew": (
+        "Go on from here: finish the current task, do what the team still has to do for the original "
+        "request, then give the complete final answer to it."
+    ),
+}
 
 
 async def create_agent_node(config: dict[str, Any]) -> Callable:
     """Factory: returns a callable that executes an agent within the graph."""
-    llm_config = config.get("llm_config", {})
-    prompt_data = config.get("prompt", {})
+    llm_config = await resolve_llm_config(config.get("llm_config", {}))
+    prompt_data = prompt_of(config)
     skills_config = config.get("skills", [])
     tool_configs = config.get("tool_configs", {})
     max_iterations = config.get("max_iterations", 10)
@@ -175,7 +131,8 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
     max_plan_steps = plan_config.get("max_plan_steps", 10)
     crew_config = config.get("crew_config") or {}
     debate_config = config.get("debate_config") or {}
-    code_exec_config = config.get("code_exec_config") or {}
+    dry_run = bool(config.get("_simulator_dry_run"))
+    code_exec_config = (config.get("code_exec_config") or {}) | {"_simulator_dry_run": dry_run}
     skill_approval_configs: dict[str, dict[str, Any]] = config.get("skill_approval_configs", {})
     strategy: str | None = config.get("strategy")
     if not strategy and execution_mode == "solo":
@@ -267,45 +224,47 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
             finished_at=finished_at,
         )
 
-    persistent_sources = await detect_persistent_session_sources(skills_config)
-    needs_persistent = bool(persistent_sources)
-
-    resolved_llm_config = await resolve_llm_config(llm_config)
-
     all_tools, _tool_instructions, tool_metadata, tool_name_to_skill_id, failed_tool_sources = (
         await load_tools_and_instructions(
-            skills_config, tool_configs, skip_persistent=needs_persistent,
-            llm_config=resolved_llm_config,
+            skills_config,
+            workflow_id=status_workflow_id, node_name=node_name,
         )
     )
 
-    oauth_tool_configs = [
-        m for m in tool_metadata
-        if m.get("source_tool") in OAUTH_SOURCE_TOOLS
-    ]
+    def usable(tools: list[Any], source: str = "") -> list[Any]:
+        """These tools, or in a run of the simulator their mocks. No tool may reach the model another way."""
+        if not dry_run:
+            return tools
+        sources = {name: m.get("source_tool", "") for m in tool_metadata for name in m.get("tool_names", [])}
+        return wrap_tools_for_dry_run(tools, {getattr(t, "name", ""): source for t in tools} if source else sources)
 
-    if config.get("_simulator_dry_run", False):
-        from app.features.simulator.mock_tool_provider import create_mock_tools_for_source
-        loaded_tool_names = {getattr(t, "name", "") for t in all_tools}
-        expanded_sources: set[str] = set()
-        for meta in tool_metadata:
-            source = meta.get("source_tool", "")
-            if source in OAUTH_SOURCE_TOOLS and source not in expanded_sources:
-                expanded_sources.add(source)
-                for mock in create_mock_tools_for_source(source):
-                    if mock.name not in loaded_tool_names:
-                        all_tools.append(mock)
-                        loaded_tool_names.add(mock.name)
+    all_tools = usable(all_tools)
+    if dry_run:
         failed_tool_sources = []
 
+    # A mock does nothing, so nobody has to approve it.
+    guard_configs = {} if dry_run else build_guard_lookup(
+        skill_approval_configs, tool_name_to_skill_id, tool_metadata,
+    )
+
     regular_tools, library_tools = partition_tools(all_tools)
+    guarded_at_provider = [n for n in get_library_tool_names(library_tools) if n in guard_configs]
+    if guarded_at_provider:
+        # The model's provider runs these, so no call of them could wait. Saving such a guard is refused today.
+        logger.warning(
+            "Agent '%s': %s needs an approval but runs at the model's provider, not offered to the model",
+            node_name, ", ".join(guarded_at_provider),
+        )
+        library_tools = [t for t in library_tools if not t.keys() & set(guarded_at_provider)]
+        all_tools = [*regular_tools, *library_tools]
+        tool_metadata = [m for m in tool_metadata if m.get("source_tool") not in guarded_at_provider]
     all_tool_names: set[str] = {
         getattr(t, "name", "") for t in all_tools if hasattr(t, "name")
     }
 
     pii_guard_config = config.get("pii_guard_config")
     llm = await build_llm(
-        resolved_llm_config,
+        llm_config,
         use_library=bool(library_tools),
         pii_guard_config=pii_guard_config,
         is_image_model=_is_image_model,
@@ -350,13 +309,6 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
             if system_prompt
             else preflight_instructions
         )
-
-    if template_ids:
-        template_section = await build_template_context(
-            template_ids, node_name, available_tool_names=all_tool_names,
-        )
-        if template_section:
-            system_prompt = f"{system_prompt.rstrip()}\n\n{template_section}" if system_prompt else template_section
 
     config_directives = build_config_directives(output_format=output_format, capability=capability)
     if config_directives:
@@ -472,16 +424,8 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
             if filtered_instr:
                 base_prompt = f"{base_prompt.rstrip()}\n\n{filtered_instr}"
             system_prompt = base_prompt
-            if template_ids:
-                template_section = await build_template_context(
-                    template_ids, node_name, available_tool_names=all_tool_names,
-                )
-                if template_section:
-                    system_prompt = f"{system_prompt.rstrip()}\n\n{template_section}" if system_prompt else template_section
             if config_directives:
                 system_prompt = f"{system_prompt.rstrip()}\n\n{config_directives}" if system_prompt else config_directives
-
-    comm_tool_types = detect_comm_tool_types(set(tool_map.keys()))
 
     library_tool_names = get_library_tool_names(library_tools)
     bound_tool_names = set(tool_map.keys()) | {
@@ -490,11 +434,48 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
         if hasattr(t, "name")
     } | set(library_tool_names)
 
-    guard_configs = build_guard_lookup(
-        skill_approval_configs, tool_name_to_skill_id,
+    # The deep agent's own list holds tool names or skill ids. A skill in it is guarded like any other.
+    interrupt_tools = (not dry_run and (config.get("deep_agent_config") or {}).get("interrupt_tools")) or []
+    deep_review = functools.partial(
+        review_tool,
+        guard_configs=build_guard_lookup(
+            {skill_id: {"enabled": True} for skill_id in interrupt_tools}, tool_name_to_skill_id, tool_metadata,
+        ) | guard_configs,
+        always=interrupt_tools,
+        node_name=node_name,
     )
 
+    reviewed = {i for i, guard in ({} if dry_run else skill_approval_configs or {}).items() if guard and guard.get("enabled")}
+    # A toolkit of these that was not loaded has no names, so nothing above guards its tools: it must not come back later.
+    reviewed_sources = {m.get("source_tool") for m in tool_metadata if m.get("tool_id") in reviewed | set(interrupt_tools)}
+
     async def agent_node(state: WorkflowState) -> dict[str, Any]:
+        async def run_call(call: dict[str, Any]) -> Any:
+            [message] = await execute_tool_calls(
+                [call], tool_map, node_name,
+                activity_context=activity_manager.build_state_context(state) | {
+                    "node_name": node_name,
+                    "workflow_name": workflow_name,
+                },
+                tool_timeout=tool_timeout,
+                max_tool_result_chars=max_tool_result_chars,
+            )
+            return message
+
+        # For each run: an agent can live for days, and the shared folder does not keep the files of its templates so long.
+        templates = template_ids and await build_template_context(
+            template_ids, node_name, available_tool_names=all_tool_names,
+        )
+        with once_for_its_approval():
+            return await run_in_steps(functools.partial(work, state, templates or ""), run_call, node_name)
+
+    async def work(
+        state: WorkflowState, templates: str, transcript: list[Any], queued: dict[str, Any] | None = None,
+    ) -> AgentRun:
+        """Let the agent go on after ``transcript``, until it is done or needs a reviewer.
+
+        With ``queued`` it only makes this call, which had to wait for another one.
+        """
         started_at = datetime.now(UTC)
         my_count = state.get("invocations", {}).get(graph_name, 0)
 
@@ -547,7 +528,9 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                  for m in reversed(messages) if isinstance(m, HumanMessage)),
                 None,
             )
-            if last_user_query and last_user_query != scoped_instruction:
+            # The request itself is the prompt, unless the plan has divided it into several steps of this agent.
+            own_steps = [s for s in state.get("plan") or [] if normalize_node_name(s.get("agent_name", "")) == graph_name]
+            if last_user_query and last_user_query != scoped_instruction and len(own_steps) < 2:
                 scoped_instruction = last_user_query
 
         data_map = state.get("agent_data", {})
@@ -588,7 +571,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
         )
 
         effective_prompt = append_relevant_company_context(
-            system_prompt,
+            f"{system_prompt.rstrip()}\n\n{templates}".strip() if templates else system_prompt,
             state.get("soul_summary"),
         )
         effective_prompt = append_memory_context(
@@ -606,10 +589,8 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                 )
 
         trigger_ctx = state.get("trigger_context")
-        if trigger_ctx and comm_tool_types:
-            sender_instr = build_trigger_reply_instructions(
-                trigger_ctx, comm_tool_types,
-            )
+        if trigger_ctx:
+            sender_instr = build_trigger_reply_instructions(trigger_ctx)
             if sender_instr:
                 effective_prompt = (
                     f"{effective_prompt}\n\n{sender_instr}"
@@ -622,56 +603,26 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
             f"{effective_prompt}\n\n{date_ctx}" if effective_prompt else date_ctx
         )
 
-        if my_count >= max_iterations:
+        # The steps of a plan are no loop of this agent: the supervisor and the graph limit them.
+        if my_count >= max_iterations and graph_name not in steps_at_work(state):
             logger.warning("Agent '%s' reached max iterations (%d)", node_name, max_iterations)
-            response = AIMessage(content=f"Agent '{node_name}' reached its maximum iteration limit ({max_iterations}).")
-            response.additional_kwargs["agent"] = node_name
-            return {
+            response = limit_note(
+                f"Agent '{node_name}' reached its maximum iteration limit ({max_iterations}).", agent=node_name,
+            )
+            return {"result": {
                 "messages": [response],
                 "actions": [f"{node_name}:failure:max_iterations_reached"],
                 "invocations": {graph_name: my_count + 1},
-            }
+            }}
 
-        approved_tools = set(state.get("approved_guard_tools", []))
-
-        persistent_session: PersistentMCPSession | None = None
         run_tool_map = dict(tool_map)
         run_llm_with_tools = llm_with_tools
         run_llm_followup = llm_followup
 
-        if needs_persistent and "playwright_toolkit" in persistent_sources:
-            try:
-                persistent_session = await create_persistent_playwright_session()
-                session_tools = await persistent_session.start()
-                for st in session_tools:
-                    run_tool_map[st.name] = st
-                all_run_tools = list(effective_regular_tools) + session_tools
-                run_llm_with_tools, run_llm_followup, _, _ = _build_tool_bindings(
-                    all_run_tools, library_tools,
-                )
-                logger.info(
-                    "Agent '%s': persistent Playwright session active (%d tools)",
-                    node_name, len(session_tools),
-                )
-            except (asyncio.CancelledError, asyncio.TimeoutError) as exc:
-                logger.error(
-                    "Agent '%s': Playwright MCP session init timed out / cancelled "
-                    "(the MCP server may be unreachable): %s",
-                    node_name, exc,
-                )
-                persistent_session = None
-                if "playwright_toolkit" not in failed_tool_sources:
-                    failed_tool_sources.append("playwright_toolkit")
-            except Exception as exc:
-                logger.error(
-                    "Agent '%s': failed to create persistent Playwright session: %s",
-                    node_name, exc,
-                )
-                persistent_session = None
-                if "playwright_toolkit" not in failed_tool_sources:
-                    failed_tool_sources.append("playwright_toolkit")
+        # Only a deep agent asks in the middle of its work. Others ask in ``run_in_steps`` and have a transcript.
+        asked = [] if transcript else await questions_of_this_step()
 
-        if failed_tool_sources and not run_tool_map and not library_tools:
+        if failed_tool_sources and not run_tool_map and not library_tools and not asked:
             failed_labels = ", ".join(
                 s.replace("_toolkit", "").replace("_", " ").title()
                 for s in failed_tool_sources
@@ -688,78 +639,27 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
             )
             response = AIMessage(content=msg)
             response.additional_kwargs["agent"] = node_name
-            return {
-                "messages": [response],
+            return {"result": {
+                "messages": [*transcript, response],
                 "actions": [f"{node_name}:failure:tools_failed_to_load"],
                 "invocations": {graph_name: my_count + 1},
-            }
+                # Else the evaluator takes that of the agent's last step for this one.
+                "agent_feedback": {graph_name: AgentFeedback(
+                    status="failure", result_summary=msg, error_detail="tools_failed_to_load",
+                ).model_dump()},
+            }}
 
         run_guard_configs = dict(guard_configs)
 
-        requester_user_id = state.get("requester_user_id", "")
-        logger.info(
-            "Agent '%s': requester_user_id=%s, oauth_tool_configs=%d",
-            node_name, requester_user_id or "(empty)",
-            len(oauth_tool_configs),
-        )
-        if requester_user_id and oauth_tool_configs:
-            try:
-                user_result = await load_user_oauth_tools(
-                    requester_user_id, oauth_tool_configs,
-                )
-                if user_result.missing:
-                    missing_labels = ", ".join(
-                        s.replace("_toolkit", "").replace("_", " ").title()
-                        for s in user_result.missing
-                    )
-                    msg = (
-                        f"This workflow requires access to: {missing_labels}. "
-                        "Please connect your accounts in Settings > Connected Accounts, "
-                        "then try again."
-                    )
-                    response = AIMessage(content=msg)
-                    response.additional_kwargs["agent"] = node_name
-                    return {
-                        "messages": [response],
-                        "actions": [f"{node_name}:failure:missing_user_oauth"],
-                        "invocations": {graph_name: my_count + 1},
-                    }
-                if user_result.tools:
-                    for tname, t in user_result.tools.items():
-                        run_tool_map[tname] = t
-                    all_run_tools = list(run_tool_map.values())
-                    run_llm_with_tools, run_llm_followup, _, _ = _build_tool_bindings(
-                        all_run_tools, library_tools,
-                    )
-                    _update_guard_configs_for_oauth(
-                        run_guard_configs,
-                        user_result.tool_name_to_source,
-                        oauth_tool_configs,
-                        skill_approval_configs,
-                    )
-                    _update_skill_id_mapping_for_oauth(
-                        tool_name_to_skill_id,
-                        user_result.tool_name_to_source,
-                        oauth_tool_configs,
-                    )
-                    logger.info(
-                        "Agent '%s': swapped %d OAuth tools for user %s",
-                        node_name, len(user_result.tools), requester_user_id,
-                    )
-            except Exception as exc:
-                logger.error(
-                    "Agent '%s': user OAuth tool load failed for user %s: %s",
-                    node_name, requester_user_id, exc,
-                )
-
         run_max_tool_rounds = max_tool_rounds
 
-        if rag_runtime:
+        knowledge = rag_runtime if rag_runtime and may_be_read_here(rag_runtime["thread_id"]) else None
+        if knowledge:
             from app.features.tools.knowledge_store_tool import (
                 create_knowledge_store_query_tool,
                 KNOWLEDGE_STORE_QUERY_INSTRUCTIONS,
             )
-            ks_tool = create_knowledge_store_query_tool(rag_runtime)
+            [ks_tool] = usable([create_knowledge_store_query_tool(knowledge)])
             run_tool_map[ks_tool.name] = ks_tool
             all_run_tools = list(run_tool_map.values())
             run_llm_with_tools, run_llm_followup, _, _ = _build_tool_bindings(
@@ -772,7 +672,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
             )
             logger.info(
                 "Agent '%s': injected knowledge store query tool (store='%s')",
-                node_name, rag_runtime.get("store_name", "Unknown"),
+                node_name, knowledge.get("store_name", "Unknown"),
             )
 
         doc_ingestion_data = data_map.get("__doc_ingestion__")
@@ -786,9 +686,9 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                     WORKFLOW_DOC_QUERY_INSTRUCTIONS,
                 )
                 _di_thread_id = doc_ingestion_data.get("thread_id")
-                wdq_tool = create_workflow_document_query_tool(
+                [wdq_tool] = usable([create_workflow_document_query_tool(
                     _di_store_id, _di_embed_model, thread_id=_di_thread_id,
-                )
+                )])
                 run_tool_map[wdq_tool.name] = wdq_tool
                 all_run_tools = list(run_tool_map.values())
                 run_llm_with_tools, run_llm_followup, _, _ = (
@@ -813,8 +713,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
         if not _doc_ingestion_active:
             document_ids = extract_document_ids(messages)
             if document_ids:
-                thread_id = state.get("thread_id", "")
-                doc_tools = create_document_tools(thread_id)
+                doc_tools = usable(create_document_tools(notes_owner(state)))
                 for dt in doc_tools:
                     run_tool_map[dt.name] = dt
                 all_run_tools = list(run_tool_map.values())
@@ -841,10 +740,10 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                 has_markitdown = any(
                     n.startswith("markitdown_") for n in run_tool_map
                 )
-                if not has_markitdown:
-                    from app.features.tools.tool_manager import _load_markitdown_toolkit
+                if not has_markitdown and "markitdown_toolkit" not in reviewed_sources:
+                    from app.features.tools.loaders.mcp import load_markitdown_toolkit
                     try:
-                        md_tools = await _load_markitdown_toolkit({})
+                        md_tools = usable(await load_markitdown_toolkit({}) or [], "markitdown_toolkit")
                         if md_tools:
                             for mt in md_tools:
                                 run_tool_map[mt.name] = mt
@@ -860,7 +759,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                     except Exception as exc:
                         logger.error(
                             "Agent '%s': failed to load markitdown toolkit: %s",
-                            node_name, exc,
+                            node_name, type(exc).__name__,
                         )
                 if has_markitdown:
                     effective_prompt = append_markitdown_instructions(effective_prompt)
@@ -870,6 +769,16 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                         "skipping markitdown instructions",
                         node_name,
                     )
+
+        if asked:
+            missing = {ask.get("tool_name") for ask, _ in asked} - run_tool_map.keys()
+            if missing and failed_tool_sources and execution_mode == "deep_agent":
+                raise WorkflowBuilderError(
+                    f"The tools of agent '{node_name}' could not be loaded. Please try again.", status_code=503,
+                )
+            if missing or execution_mode != "deep_agent":
+                logger.warning("Agent '%s' cannot use the answer it waited for, nothing run", node_name)
+                raise ApprovedToolGoneError()
 
         fallback_fns = (
             build_fallback_factories(
@@ -888,32 +797,21 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
             fallback_llm_factories=fallback_fns,
         ) if fallback_fns else invoker.invoke_with_retry
 
+        paused = False
         try:
-            if rag_runtime:
-                messages = await prepend_rag_context(messages, rag_runtime, node_name)
-
-            await _log_agent_event(state, "node_started")
-            await _log_agent_event(
-                state,
-                "llm_request",
-                model_name=configured_model_name,
-            )
-            await _publish_status("thinking")
-
             async def _execute_tool_calls_with_context(
                 tool_calls: list[dict[str, Any]],
                 tool_map_arg: dict[str, Any],
                 node_name_arg: str,
                 *,
                 guard_configs: dict[str, dict[str, Any]] | None = None,
-                approved_tools: set[str] | None = None,
             ) -> list:
                 return await execute_tool_calls(
                     tool_calls,
                     tool_map_arg,
                     node_name_arg,
                     guard_configs=guard_configs,
-                    approved_tools=approved_tools,
+                    can_wait=can_pause(),
                     activity_context=activity_manager.build_state_context(state) | {
                         "node_name": node_name,
                         "workflow_name": workflow_name,
@@ -923,7 +821,29 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                     parallel_tool_calls=parallel_tool_calls,
                 )
 
-            if execution_mode == "plan_execute":
+            if queued:
+                [said] = await _execute_tool_calls_with_context([queued], run_tool_map, node_name)
+                paused = True
+                return {"transcript": [*transcript, said]}
+
+            if knowledge:
+                messages = await prepend_rag_context(messages, knowledge, node_name)
+
+            await _log_agent_event(state, "node_started")
+            await _log_agent_event(
+                state,
+                "llm_request",
+                model_name=configured_model_name,
+            )
+            await _publish_status("thinking")
+
+            mode = execution_mode
+            if transcript:
+                mode = "solo"
+                if execution_mode in _GO_ON:
+                    transcript = [*transcript, HumanMessage(content=_GO_ON[execution_mode])]
+
+            if mode == "plan_execute":
                 new_messages, status, pending_guard = await run_plan_execute(
                     messages=messages,
                     system_prompt=effective_prompt or "",
@@ -934,7 +854,6 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                     node_name=node_name,
                     max_plan_steps=max_plan_steps,
                     guard_configs=run_guard_configs,
-                    approved_tools=approved_tools,
                     execute_tool_calls_fn=_execute_tool_calls_with_context,
                     normalize_content_fn=normalizer.normalize_ai_message,
                     has_tool_calls_fn=_has_tool_calls,
@@ -943,7 +862,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                     tool_name_to_skill_id=tool_name_to_skill_id,
                     tool_metadata=tool_metadata,
                 )
-            elif execution_mode == "crew":
+            elif mode == "crew":
                 new_messages, status, pending_guard = await run_crew(
                     messages=messages,
                     system_prompt=effective_prompt or "",
@@ -955,14 +874,13 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                     node_name=node_name,
                     crew_config=crew_config,
                     guard_configs=run_guard_configs,
-                    approved_tools=approved_tools,
                     execute_tool_calls_fn=_execute_tool_calls_with_context,
                     normalize_content_fn=normalizer.normalize_ai_message,
                     has_tool_calls_fn=_has_tool_calls,
                     invoke_fn=invoke_fn_with_fallback,
                     GuardApprovalRequired=GuardApprovalRequired,
                 )
-            elif execution_mode == "debate":
+            elif mode == "debate":
                 new_messages, status, pending_guard = await run_debate(
                     messages=messages,
                     system_prompt=effective_prompt or "",
@@ -970,7 +888,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                     node_name=node_name,
                     debate_config=debate_config,
                 )
-            elif execution_mode == "code_exec":
+            elif mode == "code_exec":
                 new_messages, status, pending_guard = await run_code_exec(
                     messages=messages,
                     system_prompt=effective_prompt or "",
@@ -978,7 +896,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                     node_name=node_name,
                     code_exec_config=code_exec_config,
                 )
-            elif execution_mode == "deep_agent":
+            elif mode == "deep_agent":
                 new_messages, status, pending_guard = await run_deep_agent(
                     messages=messages,
                     system_prompt=effective_prompt or "",
@@ -988,7 +906,10 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                     node_name=node_name,
                     deep_config=config.get("deep_agent_config") or {},
                     llm_config=llm_config,
-                    thread_id=state.get("thread_id"),
+                    review_tool=functools.partial(
+                        deep_review, can_wait=can_pause(), reviews=Reviews(asked),
+                        max_rejections=run_max_tool_rounds,
+                    ),
                     workflow_id=state.get("workflow_id", ""),
                     org_id="default",
                     user_message=extract_text_content(
@@ -1002,7 +923,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                     messages[-1].content if messages else "",
                 )
                 _plan_steps: list[str] | None = None
-                if run_tool_map and not _is_image_model:
+                if run_tool_map and not _is_image_model and not transcript:
                     try:
                         _plan_steps = await maybe_plan(
                             user_message=_user_msg_text,
@@ -1014,7 +935,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                     except Exception as _plan_exc:
                         logger.warning(
                             "Agent '%s' adaptive planner failed: %s",
-                            node_name, _plan_exc,
+                            node_name, type(_plan_exc).__name__,
                         )
 
                 _solo_prompt = effective_prompt or ""
@@ -1032,7 +953,6 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                     tool_map=run_tool_map,
                     node_name=node_name,
                     guard_configs=run_guard_configs,
-                    approved_tools=approved_tools,
                     publish_status=_publish_status,
                     execute_tool_calls_fn=_execute_tool_calls_with_context,
                     invoker=invoker,
@@ -1044,6 +964,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                     tool_name_to_skill_id=tool_name_to_skill_id,
                     tool_metadata=tool_metadata,
                     injected_sources=set(relevant_sources),
+                    transcript=transcript,
                 )
 
                 # Output validation: retry if the output is incomplete
@@ -1052,6 +973,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                     and not pending_guard
                     and run_tool_map
                     and not _is_image_model
+                    and not any(is_rejected(m) for m in new_messages)
                 ):
                     _last_ai = next(
                         (m for m in reversed(new_messages) if isinstance(m, AIMessage)),
@@ -1060,7 +982,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                     _agent_output = extract_text_content(
                         _last_ai.content if _last_ai else "",
                     )
-                    for _val_attempt in range(MAX_VALIDATION_RETRIES):
+                    for _val_attempt in range(retries_in(transcript, "output"), MAX_VALIDATION_RETRIES):
                         validation = await validate_output(
                             original_request=_user_msg_text,
                             agent_output=_agent_output,
@@ -1072,12 +994,11 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                             break
 
                         logger.info(
-                            "Agent '%s' output validation failed (attempt %d/%d): %s",
+                            "Agent '%s' output validation failed (attempt %d/%d)",
                             node_name, _val_attempt + 1,
                             MAX_VALIDATION_RETRIES,
-                            validation.missing_actions,
                         )
-                        retry_msg = HumanMessage(content=validation.retry_prompt)
+                        retry_msg = second_attempt("output", validation.retry_prompt)
                         full_retry = messages + new_messages + [retry_msg]
                         try:
                             retry_resp = await invoker.invoke_with_retry(
@@ -1097,7 +1018,6 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                                     run_tool_map,
                                     node_name,
                                     guard_configs=run_guard_configs,
-                                    approved_tools=approved_tools,
                                 )
                                 new_messages.extend(tool_results)
                                 post_tool = await invoker.invoke_with_retry(
@@ -1112,12 +1032,21 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                                 _agent_output = extract_text_content(post_tool.content)
                             else:
                                 _agent_output = extract_text_content(retry_resp.content)
+                        except GuardApprovalRequired as ga:
+                            new_messages.extend(ga.results)
+                            pending_guard = ga.waiting
+                            break
                         except Exception as _val_exc:
                             logger.warning(
                                 "Agent '%s' validation retry failed: %s",
-                                node_name, _val_exc,
+                                node_name, type(_val_exc).__name__,
                             )
                             break
+
+            if pending_guard:
+                paused = True
+                await _publish_status("idle", "waiting for a reviewer")
+                return {"transcript": new_messages, "waiting": pending_guard}
 
             final_msg = new_messages[-1]
             if isinstance(final_msg, AIMessage):
@@ -1128,13 +1057,6 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                 configured_vendor_name,
                 configured_model_name,
                 fallback_vendor_name=vendor,
-            )
-            final_text = (
-                final_msg.content if isinstance(getattr(final_msg, "content", None), str)
-                else str(getattr(final_msg, "content", ""))
-            ) if hasattr(final_msg, "content") else ""
-            final_status = "success" if status.startswith("success") else (
-                "pending" if pending_guard else ("error" if status.startswith("failure") else "completed")
             )
             await _log_agent_event(
                 state,
@@ -1159,9 +1081,9 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                 task_validation_enabled
                 and status == "success"
                 and validation_task
-                and not pending_guard
+                and not any(is_rejected(m) for m in new_messages)
             ):
-                task_satisfied, task_judge_reason, new_messages, status, _judge_status = (
+                task_satisfied, task_judge_reason, new_messages, status, _judge_status, pending_guard = (
                     await validate_and_retry(
                         scoped_instruction=validation_task,
                         new_messages=new_messages,
@@ -1175,8 +1097,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                         llm_with_tools=run_llm_with_tools,
                         llm_followup=run_llm_followup,
                         guard_configs=run_guard_configs,
-                        approved_tools=approved_tools,
-                        max_retries=max_task_retries,
+                        max_retries=max_task_retries - retries_in(transcript, "task"),
                         max_tool_rounds=run_max_tool_rounds,
                         max_llm_retries=max_llm_retries,
                         publish_status=_publish_status,
@@ -1194,10 +1115,16 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                             "tool_name_to_skill_id": tool_name_to_skill_id,
                             "deep_agent_config": config.get("deep_agent_config") or {},
                             "llm_config": llm_config,
+                            "review_tool": functools.partial(
+                                deep_review, can_wait=False, reviews=Reviews([]), max_rejections=0,
+                            ),
                         },
                         library_tool_names=library_tool_names,
                     )
                 )
+                if pending_guard:
+                    paused = True
+                    return {"transcript": new_messages, "waiting": pending_guard}
 
             for msg in new_messages:
                 if isinstance(msg, AIMessage) and not (msg.additional_kwargs or {}).get("agent"):
@@ -1208,7 +1135,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
             )
             try:
                 feedback = await build_agent_feedback(
-                    new_messages, status, pending_guard,
+                    new_messages, status,
                     summary_max_len=summary_max_len,
                     task_satisfied=task_satisfied,
                     task_judge_reason=task_judge_reason,
@@ -1229,6 +1156,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                     next_step_hint="",
                     task_satisfied=task_satisfied,
                     task_judge_reason=task_judge_reason,
+                    judge_status=_judge_status,
                 )
             generated_files = extract_generated_files(new_messages)
             result: dict[str, Any] = {
@@ -1238,9 +1166,6 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                 "agent_feedback": {graph_name: feedback.model_dump()},
                 "generated_files": generated_files,
             }
-            if pending_guard:
-                result["pending_guard_approval"] = pending_guard
-                await _log_agent_event(state, "guard_requested")
 
             finished_at = datetime.now(UTC)
             elapsed = (finished_at - started_at).total_seconds()
@@ -1260,13 +1185,17 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                 finished_at=finished_at,
             )
 
-            return result
+            return {"result": result}
+        except GraphBubbleUp:  # a deep agent's tool asks a reviewer
+            paused = True
+            await _publish_status("idle", "waiting for a reviewer")
+            raise
         finally:
-            if persistent_session:
-                await persistent_session.stop()
-            if document_ids:
-                await cleanup_document_resources(
-                    document_ids, state.get("thread_id", ""),
-                )
+            # While paused, the rest of the run still reads them. A suite of the simulator runs again with them.
+            if document_ids and not paused and not dry_run:
+                if state.get("workflow_id") and not state.get("agent_id"):
+                    clear_scratchpad_only(notes_owner(state))  # the run deletes them at its end
+                else:
+                    await cleanup_document_resources(document_ids, notes_owner(state))
 
     return agent_node

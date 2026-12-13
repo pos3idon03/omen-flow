@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { fetchApprovalsCategorised, resolveApproval as apiResolve } from '../api/approvals';
+import { listApprovals, resolveApproval as apiResolve } from '../api/approvals';
 import type { Approval } from '../types/approval';
 
 interface ApprovalStore {
@@ -20,6 +20,9 @@ interface ApprovalStore {
   reset: () => void;
 }
 
+/** Counts the requests for the lists, and the sign-outs. Only the reply to the latest request is shown. */
+let latest = 0;
+
 export const useApprovalStore = create<ApprovalStore>((set, get) => ({
   toGive: [],
   toReceive: [],
@@ -28,18 +31,22 @@ export const useApprovalStore = create<ApprovalStore>((set, get) => ({
   error: null,
 
   fetchApprovals: async () => {
-    set({ loading: true, error: null });
+    latest += 1;
+    const mine = latest;
+    set({ loading: true });
     try {
-      const data = await fetchApprovalsCategorised();
+      const data = await listApprovals();
+      if (mine !== latest) return;
       set({
+        error: null,
         toGive: data.to_give,
         toReceive: data.to_receive,
         done: data.done,
       });
     } catch (err) {
-      set({ error: err instanceof Error ? err.message : 'Failed to load approvals' });
+      if (mine === latest) set({ error: err instanceof Error ? err.message : 'Failed to load approvals' });
     } finally {
-      set({ loading: false });
+      if (mine === latest) set({ loading: false });
     }
   },
 
@@ -75,6 +82,7 @@ export const useApprovalStore = create<ApprovalStore>((set, get) => ({
   },
 
   reset: () => {
+    latest += 1;
     set({ toGive: [], toReceive: [], done: [], loading: false, error: null });
   },
 }));

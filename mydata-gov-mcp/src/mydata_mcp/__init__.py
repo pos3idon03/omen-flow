@@ -1,1 +1,0 @@
-"""myDATA Gov MCP Server."""

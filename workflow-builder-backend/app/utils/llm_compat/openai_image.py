@@ -68,8 +68,8 @@ class OpenAIImageChatWrapper:
 
         prompt = _extract_image_prompt(messages)
         logger.info(
-            "OpenAIImageChatWrapper: generating image with model=%s, prompt=%s",
-            self.model, prompt[:120],
+            "OpenAIImageChatWrapper: generating image with model=%s, prompt of %d chars",
+            self.model, len(prompt),
         )
 
         gen_kwargs: dict[str, Any] = {

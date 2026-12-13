@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import LLMComparePage from '../pages/LLMComparePage';
+import { asRole } from './asRole';
 import { useLLMStore } from '../stores/llmStore';
 import { useLLMCompareStore } from '../stores/llmCompareStore';
 import { usePromptStore } from '../stores/promptStore';
@@ -102,7 +103,7 @@ const TOOLS: ToolResponse[] = [
     name: 'GitHub',
     description: 'GitHub integration',
     instructions: '',
-    source_tool: 'nango_github_toolkit',
+    source_tool: 'github_mcp',
     url: '',
     transport: 'http',
     has_api_key: true,
@@ -114,6 +115,7 @@ const TOOLS: ToolResponse[] = [
 
 describe('LLMComparePage', () => {
   beforeEach(() => {
+    asRole('Builder');
     vi.clearAllMocks();
     useLLMStore.setState({
       configs: CONFIGS,
@@ -369,6 +371,15 @@ describe('LLMComparePage', () => {
     render(<LLMComparePage />);
 
     expect(screen.getByText('web_search')).toBeInTheDocument();
-    expect(screen.getByText('completed')).toBeInTheDocument();
+    expect(screen.getByText('answered')).toBeInTheDocument();
+  });
+
+  it('does not wait for an answer any more after a refusal', () => {
+    const slots = useLLMCompareStore.getState().slots;
+    const messages = [{ role: 'user' as const, content: 'Hi' }, { role: 'assistant' as const, content: '' }];
+    useLLMCompareStore.setState({ slots: [{ configId: 'cfg-1', messages, streaming: false, error: 'No key.' }, slots[1], slots[2]] });
+    render(<LLMComparePage />);
+    expect(screen.getByRole('alert')).toHaveTextContent('No key.');
+    expect(screen.queryByText(/Generating/)).not.toBeInTheDocument();
   });
 });

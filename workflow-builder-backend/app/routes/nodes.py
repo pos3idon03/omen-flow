@@ -5,6 +5,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 
+from app.features.auth.context import AuthContext
 from app.features.auth.dependencies import require_builder_dep
 from app.dal import node_dal
 from app.dtos.edge_dto import EdgeResponse
@@ -17,9 +18,13 @@ from app.dtos.node_dto import (
     NodeListResponse,
     TestNodeRequest,
 )
+from app.features.approvals.approval_settings import validate_approval_settings
+from app.features.rag.conversation_stores import check_connection
 from app.features.workflow import workflow_manager
+from app.features.workflow.llm_provider import validate_model_address
 from app.features.workflow.node_tester import run_agent_node_test_stream
 from app.features.workflow.workflow_executor import invalidate_compiled_cache
+from app.models.prompt import prompt_of
 from app.utils.errors import WorkflowBuilderError
 from app.utils.logger import get_logger
 
@@ -36,6 +41,10 @@ router = APIRouter()
 async def create_node(workflow_id: str, request: CreateNodeRequest):
     """Create a node in the workflow graph."""
     try:
+        prompt_of(request.config)
+        await validate_approval_settings(request.config)
+        await check_connection(request.config)
+        await validate_model_address(request.config)
         result = await workflow_manager.add_node(
             workflow_id=workflow_id,
             node_type=request.node_type,
@@ -90,6 +99,11 @@ async def update_node(workflow_id: str, node_id: str, request: UpdateNodeRequest
     """Update a node's name, description, or configuration."""
     try:
         updates = request.model_dump(exclude_none=True)
+        config = updates.get("config") or {}
+        prompt_of(config)
+        await validate_approval_settings(config)
+        await check_connection(config)
+        await validate_model_address(config)
         node = await workflow_manager.update_node(node_id, updates)
         invalidate_compiled_cache(workflow_id)
         return _to_response(node, workflow_id)
@@ -113,7 +127,11 @@ async def update_node_position(
         raise HTTPException(status_code=e.status_code, detail=e.message)
 
 
-@router.delete("/{workflow_id}/nodes/{node_id}", status_code=204)
+@router.delete(
+    "/{workflow_id}/nodes/{node_id}",
+    status_code=204,
+    dependencies=[Depends(require_builder_dep)],
+)
 async def delete_node(workflow_id: str, node_id: str):
     """Delete a node and its connected edges."""
     try:
@@ -123,11 +141,10 @@ async def delete_node(workflow_id: str, node_id: str):
         raise HTTPException(status_code=e.status_code, detail=e.message)
 
 
-@router.post(
-    "/{workflow_id}/nodes/{node_id}/test/stream",
-    dependencies=[Depends(require_builder_dep)],
-)
-async def test_node_stream(workflow_id: str, node_id: str, request: TestNodeRequest):
+@router.post("/{workflow_id}/nodes/{node_id}/test/stream")
+async def test_node_stream(
+    workflow_id: str, node_id: str, request: TestNodeRequest, ctx: AuthContext = Depends(require_builder_dep),
+):
     """Stream agent node test output as server-sent events."""
     try:
         attachments = [a.model_dump() for a in request.attachments] if request.attachments else None
@@ -135,6 +152,7 @@ async def test_node_stream(workflow_id: str, node_id: str, request: TestNodeRequ
             node_id=node_id,
             message=request.message,
             attachments=attachments,
+            requester_user_id=ctx.user_id,
         )
         return StreamingResponse(
             stream,

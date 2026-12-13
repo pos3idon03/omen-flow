@@ -56,6 +56,7 @@ export default function PositionChatPage() {
 
   useEffect(() => {
     if (!positionId) return;
+    let left = false;
     startFreshChat();
     setSelectedJobPositionId(positionId);
     setMode('auto');
@@ -65,12 +66,14 @@ export default function PositionChatPage() {
       getJobPosition(positionId).catch(() => null),
       listWorkflows(positionId).catch(() => []),
     ]).then(([pos, wfs]) => {
+      if (left) return;
       setPosition(pos);
       setScopedWorkflows(wfs);
       setLoading(false);
     });
 
     return () => {
+      left = true;
       setSelectedJobPositionId(null);
       setSelectedWorkflowId(null);
       setSelectedAgentId(null);
@@ -154,23 +157,23 @@ export default function PositionChatPage() {
   return (
     <div className="flex h-full flex-col overflow-hidden">
       {/* Mode selector bar */}
-      <div className="px-4 py-3 border-b border-spotify-gray bg-white shrink-0">
-        <div className="flex items-center gap-3">
+      <div className="px-4 py-3 low:py-1 border-b border-spotify-gray bg-white shrink-0">
+        <div className="flex flex-wrap items-center gap-3">
           {position && (() => {
             const PositionIcon = getJobIcon(position.icon);
             return (
-              <div className="flex items-center gap-3 text-sm text-spotify-white font-semibold shrink-0">
+              <div className="flex w-full md:w-auto low:w-auto min-w-0 items-center gap-3 text-sm text-spotify-white font-semibold">
                 <div
-                  className="w-8 h-8 rounded-full flex items-center justify-center"
+                  className="w-8 h-8 shrink-0 rounded-full flex items-center justify-center"
                   style={{ backgroundColor: getIconColorHex(position.icon_color) }}
                 >
                   <PositionIcon size={16} className="text-white" />
                 </div>
-                {position.name}
+                <span className="truncate">{position.name}</span>
               </div>
             );
           })()}
-          <div className="w-44">
+          <div className="w-36 md:w-44">
             <Dropdown
               label=""
               value={positionMode}
@@ -180,7 +183,7 @@ export default function PositionChatPage() {
             />
           </div>
           {positionMode === 'workflows' && (
-            <div className="flex-1 max-w-xs">
+            <div className="flex-1 min-w-0 md:max-w-xs">
               <Dropdown
                 label=""
                 value={selectedWorkflowId}
@@ -192,7 +195,7 @@ export default function PositionChatPage() {
             </div>
           )}
           {positionMode === 'agents' && (
-            <div className="flex-1 max-w-xs">
+            <div className="flex-1 min-w-0 md:max-w-xs">
               <Dropdown
                 label=""
                 value={selectedAgentId}

@@ -1,11 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { useIsAdmin } from '../../hooks/useRole';
 import { Plus, Trash2, ChevronDown, ChevronRight, UserPlus } from 'lucide-react';
 import { useRolesStore } from '../../stores/rolesStore';
 import { listUsers, type AdminUserSummary } from '../../api/authAdmin';
+import { isLost, LOST_REQUEST } from '../../utils/failedRequest';
 import Modal from '../shared/Modal';
 import Button from '../shared/Button';
 import Input from '../shared/Input';
 import Select from '../shared/Select';
+
+function Failure({ text }: { text: string }) {
+  return text ? <p role="alert" className="text-sm text-spotify-red break-words">{text}</p> : null;
+}
 
 export default function OperationalRolesTab() {
   const roles = useRolesStore((s) => s.operationalRoles);
@@ -16,6 +22,7 @@ export default function OperationalRolesTab() {
   const addMember = useRolesStore((s) => s.addMember);
   const removeMember = useRolesStore((s) => s.removeMember);
 
+  const isAdmin = useIsAdmin();
   const [expandedRoleId, setExpandedRoleId] = useState<string | null>(null);
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [memberModalRoleId, setMemberModalRoleId] = useState<string | null>(null);
@@ -27,11 +34,42 @@ export default function OperationalRolesTab() {
   const [selectedUserId, setSelectedUserId] = useState('');
   const [userSearch, setUserSearch] = useState('');
 
-  useEffect(() => {
-    fetchRoles();
+  const [loadError, setLoadError] = useState('');
+  /** Why the last change failed. It is shown in the dialog when one is open. */
+  const [error, setError] = useState('');
+  /** Whether a change is on its way. Another one waits for it. */
+  const [saving, setSaving] = useState(false);
+
+  const load = useCallback(() => {
+    setLoadError('');
+    fetchRoles().catch((err: Error) => setLoadError(err.message || 'The roles could not be loaded.'));
   }, [fetchRoles]);
 
+  useEffect(load, [load]);
+
+  /** Makes a change, or shows why it failed. Resolves to whether it was made. */
+  const change = async (request: () => Promise<unknown>): Promise<boolean> => {
+    setError('');
+    setSaving(true);
+    try {
+      await request();
+      return true;
+    } catch (err) {
+      setError(isLost(err) ? LOST_REQUEST : (err as Error).message || 'This could not be changed.');
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const closeModal = () => {
+    setError('');
+    setCreateModalOpen(false);
+    setMemberModalRoleId(null);
+  };
+
   const openCreateModal = () => {
+    setError('');
     setRoleName('');
     setRoleDescription('');
     setCreateModalOpen(true);
@@ -39,19 +77,20 @@ export default function OperationalRolesTab() {
 
   const handleCreate = async () => {
     if (!roleName.trim()) return;
-    await createRole(roleName.trim(), roleDescription.trim());
-    setCreateModalOpen(false);
+    if (await change(() => createRole(roleName.trim(), roleDescription.trim()))) closeModal();
   };
 
   const openMemberModal = async (roleId: string) => {
+    setError('');
     setMemberModalRoleId(roleId);
     setSelectedUserId('');
     setUserSearch('');
     try {
       const data = await listUsers();
       setUsers(data);
-    } catch {
+    } catch (err) {
       setUsers([]);
+      setError((err as Error).message || 'The users could not be loaded.');
     }
   };
 
@@ -59,8 +98,7 @@ export default function OperationalRolesTab() {
     if (!memberModalRoleId || !selectedUserId) return;
     const user = users.find((u) => u.id === selectedUserId);
     if (!user) return;
-    await addMember(memberModalRoleId, user.id, user.username, user.email);
-    setMemberModalRoleId(null);
+    if (await change(() => addMember(memberModalRoleId, user.id, user.username, user.email))) closeModal();
   };
 
   const toggleExpand = (roleId: string) => {
@@ -81,19 +119,31 @@ export default function OperationalRolesTab() {
         <h3 className="text-sm font-semibold text-spotify-white">
           Operational Roles
         </h3>
-        <Button size="sm" onClick={openCreateModal}>
-          <Plus size={14} />
-          Create Role
-        </Button>
+        {isAdmin && (
+          <Button size="sm" onClick={openCreateModal} disabled={saving}>
+            <Plus size={14} />
+            Create Role
+          </Button>
+        )}
       </div>
+
+      {error && !createModalOpen && !memberModalRoleId && <div className="mb-3"><Failure text={error} /></div>}
+
+      {loadError && (
+        <div className="mb-3 flex flex-wrap items-center gap-3">
+          <Failure text={loadError} />
+          <Button size="sm" variant="secondary" onClick={load}>Try again</Button>
+        </div>
+      )}
 
       {loading && roles.length === 0 && (
         <p className="text-sm text-spotify-silver py-8 text-center">Loading...</p>
       )}
 
-      {!loading && roles.length === 0 && (
+      {!loading && !loadError && roles.length === 0 && (
         <p className="text-sm text-spotify-silver py-8 text-center">
-          No operational roles defined yet. Click "Create Role" to get started.
+          No operational roles defined yet.
+          {isAdmin ? ' Click "Create Role" to get started.' : ' An administrator can add them.'}
         </p>
       )}
 
@@ -105,37 +155,39 @@ export default function OperationalRolesTab() {
               key={role.id}
               className="bg-spotify-darkgray rounded-lg border border-spotify-gray/50 overflow-hidden"
             >
-              <div
-                className="flex items-center justify-between px-4 py-3 cursor-pointer hover:bg-spotify-gray/30 transition-colors"
-                onClick={() => toggleExpand(role.id)}
-              >
-                <div className="flex items-center gap-2">
+              <div className="flex items-center pr-4 hover:bg-spotify-gray/30 transition-colors">
+                <button
+                  type="button"
+                  aria-expanded={isExpanded}
+                  onClick={() => toggleExpand(role.id)}
+                  className="flex flex-1 min-w-0 items-center gap-2 px-4 py-3 text-left focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-spotify-green"
+                >
                   {isExpanded ? (
-                    <ChevronDown size={16} className="text-spotify-lightgray" />
+                    <ChevronDown size={16} className="shrink-0 text-spotify-lightgray" />
                   ) : (
-                    <ChevronRight size={16} className="text-spotify-lightgray" />
+                    <ChevronRight size={16} className="shrink-0 text-spotify-lightgray" />
                   )}
-                  <div>
-                    <span className="text-sm font-medium text-spotify-white">{role.name}</span>
+                  <span className="flex-1 min-w-0">
+                    <span className="block text-sm font-medium text-spotify-white">{role.name}</span>
                     {role.description && (
-                      <p className="text-xs text-spotify-silver mt-0.5">{role.description}</p>
+                      <span className="block text-xs text-spotify-silver mt-0.5">{role.description}</span>
                     )}
-                  </div>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="text-xs text-spotify-lightgray">
+                  </span>
+                  <span className="shrink-0 text-xs text-spotify-lightgray">
                     {role.members.length} member{role.members.length !== 1 ? 's' : ''}
                   </span>
+                </button>
+                {isAdmin && (
                   <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      deleteRole(role.id);
-                    }}
-                    className="text-spotify-silver hover:text-spotify-red transition-colors p-1"
+                    type="button"
+                    onClick={() => void change(() => deleteRole(role.id))}
+                    disabled={saving}
+                    className="text-spotify-silver hover:text-spotify-red transition-colors p-1 disabled:opacity-50"
+                    title="Delete role"
                   >
                     <Trash2 size={14} />
                   </button>
-                </div>
+                )}
               </div>
 
               {isExpanded && (
@@ -144,13 +196,16 @@ export default function OperationalRolesTab() {
                     <span className="text-xs text-spotify-silver uppercase tracking-wider">
                       Members
                     </span>
-                    <button
-                      onClick={() => openMemberModal(role.id)}
-                      className="flex items-center gap-1 text-xs text-spotify-green hover:text-spotify-green/80 transition-colors"
-                    >
-                      <UserPlus size={12} />
-                      Add Member
-                    </button>
+                    {isAdmin && (
+                      <button
+                        onClick={() => openMemberModal(role.id)}
+                        disabled={saving}
+                        className="flex items-center gap-1 text-xs text-spotify-green hover:text-spotify-green/80 transition-colors disabled:opacity-50"
+                      >
+                        <UserPlus size={12} />
+                        Add Member
+                      </button>
+                    )}
                   </div>
                   {role.members.length === 0 ? (
                     <p className="text-xs text-spotify-lightgray py-2">No members assigned.</p>
@@ -165,12 +220,16 @@ export default function OperationalRolesTab() {
                             <span className="text-sm text-spotify-white">{m.username}</span>
                             <span className="text-xs text-spotify-silver ml-2">{m.email}</span>
                           </div>
-                          <button
-                            onClick={() => removeMember(role.id, m.id)}
-                            className="text-spotify-silver hover:text-spotify-red transition-colors"
-                          >
-                            <Trash2 size={13} />
-                          </button>
+                          {isAdmin && (
+                            <button
+                              onClick={() => void change(() => removeMember(role.id, m.id))}
+                              disabled={saving}
+                              className="text-spotify-silver hover:text-spotify-red transition-colors disabled:opacity-50"
+                              title={`Remove ${m.username}`}
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          )}
                         </div>
                       ))}
                     </div>
@@ -198,7 +257,7 @@ export default function OperationalRolesTab() {
       {/* Create Role Modal */}
       <Modal
         open={createModalOpen}
-        onClose={() => setCreateModalOpen(false)}
+        onClose={closeModal}
         title="Create Operational Role"
       >
         <div className="space-y-4">
@@ -214,12 +273,13 @@ export default function OperationalRolesTab() {
             onChange={(e) => setRoleDescription(e.target.value)}
             placeholder="e.g. Users who can approve financial transactions"
           />
+          <Failure text={error} />
           <div className="flex justify-end gap-3 pt-2">
-            <Button variant="ghost" size="sm" onClick={() => setCreateModalOpen(false)}>
+            <Button variant="ghost" size="sm" onClick={closeModal}>
               Cancel
             </Button>
-            <Button size="sm" onClick={handleCreate} disabled={!roleName.trim()}>
-              Create
+            <Button size="sm" onClick={handleCreate} disabled={!roleName.trim() || saving}>
+              {saving ? 'Creating...' : 'Create'}
             </Button>
           </div>
         </div>
@@ -228,7 +288,7 @@ export default function OperationalRolesTab() {
       {/* Add Member Modal */}
       <Modal
         open={memberModalRoleId !== null}
-        onClose={() => setMemberModalRoleId(null)}
+        onClose={closeModal}
         title="Add Member"
       >
         <div className="space-y-4">
@@ -250,12 +310,13 @@ export default function OperationalRolesTab() {
               })),
             ]}
           />
+          <Failure text={error} />
           <div className="flex justify-end gap-3 pt-2">
-            <Button variant="ghost" size="sm" onClick={() => setMemberModalRoleId(null)}>
+            <Button variant="ghost" size="sm" onClick={closeModal}>
               Cancel
             </Button>
-            <Button size="sm" onClick={handleAddMember} disabled={!selectedUserId}>
-              Add
+            <Button size="sm" onClick={handleAddMember} disabled={!selectedUserId || saving}>
+              {saving ? 'Adding...' : 'Add'}
             </Button>
           </div>
         </div>

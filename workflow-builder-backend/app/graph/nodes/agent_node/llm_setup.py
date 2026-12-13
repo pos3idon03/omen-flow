@@ -9,11 +9,13 @@ from app.features.tools.tool_manager import (
 from app.features.settings.settings_manager import NON_CHAT_TYPES
 from app.features.workflow.llm_provider import (
     build_llm_from_config_row,
+    check_model_address,
     init_chat_llm_from_db,
     init_google_chat_llm,
     init_google_chat_llm_default,
     is_gemini_model,
     is_openai_image_api_model,
+    key_for,
 )
 from app.graph.nodes.node_utils import resolve_fallback_llm_rows
 from app.utils.logger import get_logger
@@ -71,13 +73,14 @@ async def build_llm(
                 llm_config.get("base_url")
                 or (llm_config.get("llm") or {}).get("base_url")
             )
+            check_model_address(llm_config.get("vendor_name"), api_base)
             logger.info(
                 "Agent LLM '%s' is an OpenAI image model — using "
                 "OpenAIImageChatWrapper (Images API) instead of chat completions",
                 cfg_name,
             )
             return OpenAIImageChatWrapper(
-                model=cfg_name, api_key=api_key, api_base=api_base,
+                model=cfg_name, api_key=key_for(api_base, api_key), api_base=api_base,
             )
 
     if use_library:
@@ -181,18 +184,17 @@ async def resolve_fallback_rows(
 
 async def load_tools_and_instructions(
     skills_config: list[dict[str, Any]],
-    tool_configs: dict[str, Any] | None = None,
     *,
-    skip_persistent: bool = False,
-    llm_config: dict[str, Any] | None = None,
+    workflow_id: str = "",
+    node_name: str = "",
 ) -> tuple[list[Any], list[str], list[dict[str, str]], dict[str, str], list[str]]:
     if not skills_config:
         return [], [], [], {}, []
     raw_tools, instructions, tool_metadata, tool_name_to_skill_id, failed_sources = (
         await get_tools_and_instructions_for_node(
-            skills_config, tool_configs or {},
-            skip_persistent=skip_persistent,
-            llm_config=llm_config,
+            skills_config,
+            workflow_id=workflow_id,
+            node_name=node_name,
         )
     )
     return flatten_tools(raw_tools), instructions, tool_metadata, tool_name_to_skill_id, failed_sources

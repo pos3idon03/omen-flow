@@ -90,14 +90,13 @@ async def extract_and_store_memories(
         return 0
 
     logger.info(
-        "Memory extraction summary for workflow=%s thread=%s (%d chars):\n%s",
-        workflow_id, thread_id, len(run_summary), run_summary[:1500],
+        "Memory extraction for workflow=%s thread=%s (%d chars)", workflow_id, thread_id, len(run_summary),
     )
 
     try:
         raw_memories = await _extract_memories_via_llm(run_summary)
     except Exception as exc:
-        logger.warning("Memory extraction LLM call failed (non-fatal): %s", exc)
+        logger.warning("Memory extraction LLM call failed (non-fatal): %s", type(exc).__name__)
         return 0
 
     if not raw_memories:
@@ -111,7 +110,7 @@ async def extract_and_store_memories(
         texts = [m["content"] for m in raw_memories]
         embeddings = await generate_embeddings(texts, embedding_model=embedding_model)
     except Exception as exc:
-        logger.warning("Memory embedding failed (non-fatal): %s", exc)
+        logger.warning("Memory embedding failed (non-fatal): %s", type(exc).__name__)
         return 0
 
     rows = []
@@ -396,7 +395,7 @@ async def _enqueue_consolidation(workflow_id: str, org_id: str) -> None:
         await pool.enqueue_job("run_memory_consolidation", workflow_id, org_id)
         logger.info("Enqueued memory consolidation for workflow=%s", workflow_id)
     except Exception as exc:
-        logger.warning("Failed to enqueue memory consolidation (non-fatal): %s", exc)
+        logger.warning("Failed to enqueue memory consolidation (non-fatal): %s", type(exc).__name__)
 
 
 async def _enqueue_tool_consolidation(tool_id: str, org_id: str) -> None:
@@ -408,4 +407,4 @@ async def _enqueue_tool_consolidation(tool_id: str, org_id: str) -> None:
         await pool.enqueue_job("run_tool_memory_consolidation", tool_id, org_id)
         logger.info("Enqueued tool memory consolidation for tool=%s", tool_id)
     except Exception as exc:
-        logger.warning("Failed to enqueue tool memory consolidation (non-fatal): %s", exc)
+        logger.warning("Failed to enqueue tool memory consolidation (non-fatal): %s", type(exc).__name__)

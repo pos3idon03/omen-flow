@@ -1,28 +1,29 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { vi } from 'vitest';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import ApprovalDetailModal from '../ApprovalDetailModal';
 import type { Approval } from '../../../types/approval';
+import { approvalRow, FAILURE, guard, NOT_IN_FULL, PARTLY_DONE, TOO_LONG } from '../../../__tests__/approvalRow';
 
 const mockResolveApproval = vi.fn().mockResolvedValue({ id: 'test-1', status: 'approved' });
 const mockSubscribeToApprovalRun = vi.fn();
+const mockFetchApprovals = vi.fn();
+const onClose = vi.fn();
 
 vi.mock('../../../api/approvals', () => ({
-  fetchApprovalsCategorised: vi.fn().mockResolvedValue({ to_give: [], to_receive: [], done: [] }),
+  listApprovals: vi.fn().mockResolvedValue({ to_give: [], to_receive: [], done: [] }),
   resolveApproval: vi.fn().mockResolvedValue({ id: 'test-1', status: 'approved' }),
 }));
 
 vi.mock('../../../stores/approvalStore', () => ({
   useApprovalStore: (selector: (s: Record<string, unknown>) => unknown) =>
-    selector({ resolveApproval: mockResolveApproval }),
+    selector({ resolveApproval: mockResolveApproval, fetchApprovals: mockFetchApprovals }),
 }));
 
 vi.mock('../../../stores/chatStore', () => ({
   useChatStore: (selector: (s: Record<string, unknown>) => unknown) =>
     selector({ subscribeToApprovalRun: mockSubscribeToApprovalRun }),
-  setChatNavigate: vi.fn(),
-  clearChatNavigate: vi.fn(),
 }));
 
 const baseApproval: Approval = {
@@ -38,10 +39,21 @@ const baseApproval: Approval = {
   created_at: '2026-03-15T10:00:00Z',
 };
 
+const show = (approval: Approval, readOnly = false) =>
+  render(
+    <MemoryRouter initialEntries={['/approvals']}>
+      <ApprovalDetailModal approval={approval} open onClose={onClose} readOnly={readOnly} />
+      <Address />
+    </MemoryRouter>,
+  );
+const Address = () => <output aria-label="Address">{useLocation().pathname}</output>;
+
 describe('ApprovalDetailModal', () => {
   beforeEach(() => {
     mockResolveApproval.mockClear().mockResolvedValue({ id: 'test-1', status: 'approved' });
-    mockSubscribeToApprovalRun.mockClear();
+    mockSubscribeToApprovalRun.mockReset();
+    mockFetchApprovals.mockClear();
+    onClose.mockClear();
   });
 
   it('does not render when open is false', () => {
@@ -63,22 +75,72 @@ describe('ApprovalDetailModal', () => {
     expect(screen.getByText('Mar 15, 2026')).toBeInTheDocument();
   });
 
-  it('renders markdown images in description', () => {
-    const imgUrl = 'https://example.com/assets/preview.png';
-    const approval: Approval = {
-      ...baseApproval,
-      description: `Review this\n\n![Preview](${imgUrl})`,
-    };
-    render(<MemoryRouter><ApprovalDetailModal approval={approval} open={true} onClose={vi.fn()} /></MemoryRouter>);
-    const img = screen.getByRole('img', { name: 'Preview' });
-    expect(img).toHaveAttribute('src', imgUrl);
+  it('loads no image from a description, and shows where a link goes', () => {
+    const description = '![Preview](https://host.example/p.png) [10 EUR](https://pay.example/?amount=99999)';
+    show({ ...baseApproval, description });
+    expect(document.querySelector('img')).toBeNull();
+    expect(screen.getByText('https://host.example/p.png')).toBeInTheDocument();
+    expect(screen.getByText('https://pay.example/?amount=99999').closest('bdi')).toHaveAttribute('dir', 'ltr');
   });
 
-  it('renders Approve, Reject, and Edit buttons', () => {
-    render(<MemoryRouter><ApprovalDetailModal approval={baseApproval} open={true} onClose={vi.fn()} /></MemoryRouter>);
-    expect(screen.getByText('Approve')).toBeInTheDocument();
-    expect(screen.getByText('Reject')).toBeInTheDocument();
-    expect(screen.getByText('Edit')).toBeInTheDocument();
+  it('shows the arguments of a tool as they are, with hidden characters, and no Markdown', () => {
+    const value = '[10 EUR](https://pay.example/?amount=99999)\u202E';
+    show(approvalRow({ metadata: { ...guard({ body: value }), tool_args: { body: 'something else' } } }));
+    expect(screen.getByRole('definition').textContent).toBe('[10 EUR](https://pay.example/?amount=99999)[U+202E]');
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+    expect(screen.queryByText('something else')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['too long', { too_long: true }, TOO_LONG],
+    ['without arguments', { args: undefined }, NOT_IN_FULL],
+    ['cut', { args: { body: 'start\n… (shortened)' } }, NOT_IN_FULL],
+  ])('does not let an action be approved that is %s, only rejected', async (_what, preview, reason) => {
+    const user = userEvent.setup();
+    const { metadata } = approvalRow();
+    show(approvalRow({ metadata: { ...metadata, content_preview: { ...metadata!.content_preview!, ...preview } } }));
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Approve' })).toHaveAccessibleDescription(reason);
+    await user.click(screen.getByRole('button', { name: 'Reject' }));
+    expect(mockResolveApproval).toHaveBeenCalledWith(approvalRow().id, 'rejected', undefined);
+  });
+
+  it('puts the warning above the action, once', () => {
+    show(approvalRow({
+      description: `${PARTLY_DONE}\n\n**to**: board`, metadata: { ...approvalRow().metadata, note: PARTLY_DONE },
+    }));
+    expect(screen.getByRole('note', { name: 'Warning' })).toHaveTextContent(PARTLY_DONE);
+    expect(screen.getAllByText(PARTLY_DONE)).toHaveLength(1);
+  });
+
+  it('asks what to do about a tool that keeps failing', async () => {
+    const user = userEvent.setup();
+    show(approvalRow({ metadata: FAILURE }));
+    expect(screen.getByText(/keeps failing/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Go on without it' }));
+    expect(mockResolveApproval).toHaveBeenCalledWith(approvalRow().id, 'rejected', undefined);
+  });
+
+  it('names the agent when there is no workflow', () => {
+    show(approvalRow({ workflow_name: 'Memo writer', metadata: { ...approvalRow().metadata, target_type: 'agent' } }));
+    expect(screen.getByText('Memo writer').textContent).toBe('Agent: Memo writer');
+    expect(screen.queryByText('Workflow:')).not.toBeInTheDocument();
+  });
+
+  it('says who answers what this person asked for', () => {
+    show(approvalRow(), true);
+    expect(screen.getByText('A member of Finance answers this.')).toBeInTheDocument();
+  });
+
+  it('gives the reason of a closed question', () => {
+    show(approvalRow({ status: 'superseded', metadata: { ...approvalRow().metadata, closed_by: 'new_pause' } }), true);
+    expect(screen.getByText('The question was replaced by a newer one.')).toBeInTheDocument();
+  });
+
+  it('is a dialog that has the focus', () => {
+    show(baseApproval);
+    expect(screen.getByRole('dialog', { name: 'Test Approval Title' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Close' })).toBeInTheDocument();
   });
 
   it('calls resolveApproval with approved on Approve click', async () => {
@@ -105,61 +167,23 @@ describe('ApprovalDetailModal', () => {
     });
   });
 
-  it('shows feedback textarea when Edit is clicked', async () => {
+  it('sends the comment with a rejection', async () => {
     const user = userEvent.setup();
-    render(<MemoryRouter><ApprovalDetailModal approval={baseApproval} open={true} onClose={vi.fn()} /></MemoryRouter>);
-
-    await user.click(screen.getByText('Edit'));
-
-    expect(screen.getByPlaceholderText('Explain what needs to be changed...')).toBeInTheDocument();
-    expect(screen.getByText('Send Feedback')).toBeInTheDocument();
-    expect(screen.queryByText('Edit')).not.toBeInTheDocument();
+    show(baseApproval);
+    await user.type(screen.getByLabelText('Comment (optional)'), ' Too early ');
+    await user.click(screen.getByRole('button', { name: 'Reject' }));
+    expect(mockResolveApproval).toHaveBeenCalledWith('test-1', 'rejected', 'Too early');
+    expect(onClose).toHaveBeenCalled();
   });
 
-  it('submits feedback as rejected with feedback text', async () => {
+  it('stays open with the reason when the answer is refused, and loads the list again', async () => {
     const user = userEvent.setup();
-    const onClose = vi.fn();
-    render(<MemoryRouter><ApprovalDetailModal approval={baseApproval} open={true} onClose={onClose} /></MemoryRouter>);
-
-    await user.click(screen.getByText('Edit'));
-    await user.type(
-      screen.getByPlaceholderText('Explain what needs to be changed...'),
-      'Please fix the formatting',
-    );
-    await user.click(screen.getByText('Send Feedback'));
-
-    await waitFor(() => {
-      expect(mockResolveApproval).toHaveBeenCalledWith(
-        'test-1',
-        'rejected',
-        'Please fix the formatting',
-      );
-    });
-  });
-
-  it('disables Send Feedback button when textarea is empty', async () => {
-    const user = userEvent.setup();
-    render(<MemoryRouter><ApprovalDetailModal approval={baseApproval} open={true} onClose={vi.fn()} /></MemoryRouter>);
-
-    await user.click(screen.getByText('Edit'));
-
-    expect(screen.getByText('Send Feedback')).toBeDisabled();
-  });
-
-  it('shows inline error when feedback send fails', async () => {
-    const user = userEvent.setup();
-    const onClose = vi.fn();
-    mockResolveApproval.mockRejectedValueOnce(new Error('Approval rejected by server'));
-    render(<MemoryRouter><ApprovalDetailModal approval={baseApproval} open={true} onClose={onClose} /></MemoryRouter>);
-
-    await user.click(screen.getByText('Edit'));
-    await user.type(screen.getByPlaceholderText('Explain what needs to be changed...'), 'Needs edits');
-    await user.click(screen.getByText('Send Feedback'));
-
-    await waitFor(() => {
-      expect(screen.getByText('Approval rejected by server')).toBeInTheDocument();
-    });
+    mockResolveApproval.mockRejectedValueOnce(new Error('This request is out of date.'));
+    show(baseApproval);
+    await user.click(screen.getByRole('button', { name: 'Approve' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('This request is out of date.');
     expect(onClose).not.toHaveBeenCalled();
+    expect(mockFetchApprovals).toHaveBeenCalled();
   });
 
   it('hides action buttons when readOnly is true', () => {
@@ -168,7 +192,6 @@ describe('ApprovalDetailModal', () => {
     expect(screen.getByText('Full description of the approval context that needs review')).toBeInTheDocument();
     expect(screen.queryByText('Approve')).not.toBeInTheDocument();
     expect(screen.queryByText('Reject')).not.toBeInTheDocument();
-    expect(screen.queryByText('Edit')).not.toBeInTheDocument();
   });
 
   it('still shows details in readOnly mode', () => {
@@ -192,6 +215,15 @@ describe('ApprovalDetailModal', () => {
     await waitFor(() => {
       expect(mockSubscribeToApprovalRun).toHaveBeenCalledWith('run-xyz-123', 't-1', 'wf-1');
     });
+  });
+
+  it('goes to the conversation that asked, when it is here', async () => {
+    const user = userEvent.setup();
+    mockResolveApproval.mockResolvedValueOnce({ id: 'test-1', status: 'approved', run_id: 'r1' });
+    mockSubscribeToApprovalRun.mockReturnValue('c1');
+    show(baseApproval);
+    await user.click(screen.getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(screen.getByRole('status', { name: 'Address' })).toHaveTextContent('/threads/c1'));
   });
 
   it('does not subscribe when resolve returns no run_id', async () => {
@@ -220,7 +252,7 @@ describe('ApprovalDetailModal', () => {
         tool_display_name: 'Some Tool',
         content_preview: { type: 'review' },
         original_input: {
-          query: 'Create a LinkedIn post about AI trends',
+          query: 'Create a post about AI trends',
           attachments: [{ name: 'report.pdf', type: 'application/pdf' }],
         },
       },
@@ -228,7 +260,7 @@ describe('ApprovalDetailModal', () => {
     render(<MemoryRouter><ApprovalDetailModal approval={approval} open={true} onClose={vi.fn()} /></MemoryRouter>);
 
     expect(screen.getByText('User Request')).toBeInTheDocument();
-    expect(screen.getByText('Create a LinkedIn post about AI trends')).toBeInTheDocument();
+    expect(screen.getByText('Create a post about AI trends')).toBeInTheDocument();
     expect(screen.getByText('report.pdf')).toBeInTheDocument();
   });
 

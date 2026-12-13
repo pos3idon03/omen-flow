@@ -21,13 +21,13 @@ async def get_settings(conn: asyncpg.Connection, user_id: UUID) -> dict | None:
     return dict(row) if row else None
 
 
-async def upsert_secret(
+async def store_pending_secret(
     conn: asyncpg.Connection,
     user_id: UUID,
     totp_secret_encrypted: str,
-) -> dict:
-    """Create or update the encrypted TOTP secret for a user (unverified)."""
-    row = await conn.fetchrow(
+) -> bool:
+    """Store the encrypted TOTP secret of a setup. An active second factor stays as it is, and the answer is False."""
+    result = await conn.execute(
         """
         INSERT INTO auth_gateway.two_factor_settings (user_id, totp_secret_encrypted, is_enabled, totp_verified)
         VALUES ($1, $2, FALSE, FALSE)
@@ -36,28 +36,44 @@ async def upsert_secret(
                 is_enabled   = FALSE,
                 totp_verified = FALSE,
                 verified_at  = NULL,
+                last_totp_step = NULL,
                 updated_at   = NOW()
-        RETURNING id, user_id, totp_secret_encrypted, is_enabled, totp_verified,
-                  verified_at, created_at, updated_at
+            WHERE two_factor_settings.is_enabled = FALSE
         """,
         user_id,
         totp_secret_encrypted,
     )
-    return dict(row)
+    return result != "INSERT 0 0"
 
 
-async def enable(conn: asyncpg.Connection, user_id: UUID) -> bool:
-    """Mark 2FA as enabled and verified. Returns True if row existed."""
+async def enable(conn: asyncpg.Connection, user_id: UUID, step: int) -> bool:
+    """Mark 2FA as enabled, with the time step of the code that confirmed it. Returns True if row existed."""
     result = await conn.execute(
         """
         UPDATE auth_gateway.two_factor_settings
         SET is_enabled   = TRUE,
             totp_verified = TRUE,
             verified_at  = NOW(),
+            last_totp_step = $2,
             updated_at   = NOW()
         WHERE user_id = $1
         """,
         user_id,
+        step,
+    )
+    return result != "UPDATE 0"
+
+
+async def use_step(conn: asyncpg.Connection, user_id: UUID, step: int) -> bool:
+    """Use up the TOTP code of a time step. False when it, or a later one, was used already. One atomic update."""
+    result = await conn.execute(
+        """
+        UPDATE auth_gateway.two_factor_settings
+        SET last_totp_step = $2
+        WHERE user_id = $1 AND is_enabled = TRUE AND (last_totp_step IS NULL OR last_totp_step < $2)
+        """,
+        user_id,
+        step,
     )
     return result != "UPDATE 0"
 

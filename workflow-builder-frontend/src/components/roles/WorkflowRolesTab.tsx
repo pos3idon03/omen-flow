@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useIsAdmin } from '../../hooks/useRole';
 import { Edit2, RefreshCw } from 'lucide-react';
 import * as adminApi from '../../api/authAdmin';
 import { useWorkflowStore } from '../../stores/workflowStore';
@@ -8,6 +9,7 @@ import Modal from '../shared/Modal';
 import Button from '../shared/Button';
 
 export default function WorkflowRolesTab() {
+  const isAdmin = useIsAdmin();
   const [users, setUsers] = useState<UserWithRole[]>([]);
   const [workflowRoles, setWorkflowRoles] = useState<adminApi.WorkflowRoleRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -156,8 +158,11 @@ export default function WorkflowRolesTab() {
                       )}
                     </td>
                     <td className="py-3 px-4 text-right">
-                      {full ? (
-                        <span className="text-xs text-spotify-silver" title="Privileged roles have access to all workflows">
+                      {full || !isAdmin ? (
+                        <span
+                          className="text-xs text-spotify-silver"
+                          title={full ? 'Privileged roles have access to all workflows' : 'Needs the Admin role'}
+                        >
                           —
                         </span>
                       ) : (

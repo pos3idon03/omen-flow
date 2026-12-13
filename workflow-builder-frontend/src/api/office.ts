@@ -7,6 +7,6 @@ export async function listOfficeAgents(): Promise<OfficeAgentsListResponse> {
 }
 
 export function getStatusStreamUrl(): string {
-  const base = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+  const base = import.meta.env.VITE_API_URL || '/api';
   return `${base}/office/status/stream`;
 }

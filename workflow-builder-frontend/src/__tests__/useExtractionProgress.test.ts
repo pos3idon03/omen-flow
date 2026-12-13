@@ -1,13 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import gatewayClient from '../api/gatewayClient';
 import { renderHook, act } from '@testing-library/react';
 import { useExtractionProgress } from '../hooks/useExtractionProgress';
+import { AUTH_TOKEN_KEY } from '../constants/auth';
 
 vi.mock('../api/rag', () => ({
   getExtractionProgressUrl: (id: string) => `http://test/rag/${id}/progress`,
-}));
-
-vi.mock('../api/client', () => ({
-  getAuthHeaders: () => ({ Authorization: 'Bearer test-token' }),
 }));
 
 function sseFrame(data: Record<string, unknown>): string {
@@ -35,6 +33,7 @@ function createMockStream(frames: string[]) {
 let fetchMockFn: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
+  localStorage.setItem(AUTH_TOKEN_KEY, 'test-token');
   fetchMockFn = vi.fn();
   vi.stubGlobal('fetch', fetchMockFn);
 });
@@ -174,6 +173,15 @@ describe('useExtractionProgress', () => {
     expect(onComplete).toHaveBeenCalledTimes(1);
   });
 
+  it('reports a fault of the page instead of hiding it', async () => {
+    const report = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const fault = new Error('x is undefined');
+    mockFetchWithFrames([sseFrame({ type: 'extraction_status', stage: 'completed', timestamp: 1 })]);
+    renderHook(() => useExtractionProgress('store-1', 'processing', { onComplete: () => { throw fault; } }));
+    await tick(50);
+    expect(report).toHaveBeenCalledWith(expect.anything(), fault);
+  });
+
   it('handles cancelled terminal stage', async () => {
     const onComplete = vi.fn();
 
@@ -228,8 +236,19 @@ describe('useExtractionProgress', () => {
     expect(result.current.isConnected).toBe(false);
   });
 
+  it('goes on with a new token when the old one has run out', async () => {
+    localStorage.setItem(AUTH_TOKEN_KEY, 'old');
+    vi.spyOn(gatewayClient, 'get').mockResolvedValue({ data: { user: { id: 'u' }, access_token: 'new' } });
+    fetchMockFn.mockResolvedValueOnce(new Response('{}', { status: 401 })).mockResolvedValue(new Response(new ReadableStream()));
+    const { result } = renderHook(() => useExtractionProgress('store-1', 'processing'));
+    await tick(50);
+    expect(fetchMockFn.mock.calls.map(([, init]) => init.headers.Authorization)).toEqual(['Bearer old', 'Bearer new']);
+    expect(result.current.isConnected).toBe(true);
+    localStorage.clear();
+  });
+
   it('sets isConnected false on non-ok response', async () => {
-    mockFetchWithFrames([], 401);
+    fetchMockFn.mockResolvedValue(new Response('{}', { status: 404 }));
 
     const { result } = renderHook(() =>
       useExtractionProgress('store-1', 'processing'),

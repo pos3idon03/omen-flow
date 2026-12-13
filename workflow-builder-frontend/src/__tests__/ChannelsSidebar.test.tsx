@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import ChannelsSidebar from '../components/channels/ChannelsSidebar';
 import { useChannelStore } from '../stores/channelStore';
 import { useUIStore } from '../stores/uiStore';
+import { asRole } from './asRole';
 import type { TriggerChannel } from '../types/channel';
 
 vi.mock('../components/modals/AddChannelModal', () => ({
@@ -12,13 +13,13 @@ vi.mock('../components/modals/AddChannelModal', () => ({
 
 const makeChannel = (overrides: Partial<TriggerChannel> = {}): TriggerChannel => ({
   id: 'ch-1',
-  channel_type: 'gmail',
-  name: 'My Gmail',
+  channel_type: 'telegram',
+  name: 'My bot',
   config: {},
+  is_shared: true,
+  setup_urls: null,
   llm_config_id: null,
   is_active: false,
-  event_key: null,
-  watch_expiration: null,
   created_at: '2025-01-01T00:00:00Z',
   updated_at: null,
   ...overrides,
@@ -32,6 +33,7 @@ describe('ChannelsSidebar', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    asRole('Builder');
     mockActivate.mockResolvedValue(undefined);
     mockDeactivate.mockResolvedValue(undefined);
     mockFetch.mockResolvedValue(undefined);
@@ -54,7 +56,7 @@ describe('ChannelsSidebar', () => {
 
   it('renders a toggle switch for each channel', () => {
     useChannelStore.setState({
-      channels: [makeChannel(), makeChannel({ id: 'ch-2', name: 'Outlook', channel_type: 'outlook' })],
+      channels: [makeChannel(), makeChannel({ id: 'ch-2', name: 'Other bot' })],
     });
 
     render(<ChannelsSidebar collapsed={false} />);
@@ -72,7 +74,7 @@ describe('ChannelsSidebar', () => {
 
     const toggle = screen.getByTitle('Activate');
     expect(toggle).toBeInTheDocument();
-    expect(toggle).toHaveClass('bg-spotify-lightgray/40');
+    expect(toggle).toHaveClass('bg-spotify-line/40');
   });
 
   it('shows toggle in active state when channel is active', () => {
@@ -184,5 +186,42 @@ describe('ChannelsSidebar', () => {
 
     expect(screen.queryByTitle('Activate')).not.toBeInTheDocument();
     expect(screen.queryByTitle('Deactivate')).not.toBeInTheDocument();
+  });
+
+  it('says that the list is loading, and does not call it empty', () => {
+    useChannelStore.setState({ loading: true });
+    render(<ChannelsSidebar collapsed={false} />);
+    expect(screen.getByRole('status')).toHaveTextContent('Loading channels...');
+    expect(screen.queryByText('No channels')).not.toBeInTheDocument();
+  });
+
+  it('shows why the list failed and loads it again', async () => {
+    const user = userEvent.setup();
+    useChannelStore.setState({ error: 'A platform role is required' });
+    render(<ChannelsSidebar collapsed={false} />);
+    expect(screen.getByRole('alert')).toHaveTextContent('A platform role is required');
+    expect(screen.queryByText('No channels')).not.toBeInTheDocument();
+
+    mockFetch.mockClear();
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['Viewer', null])('lets a person with the role %s only look', (role) => {
+    asRole(role);
+    useChannelStore.setState({ channels: [makeChannel({ is_active: true })] });
+    render(<ChannelsSidebar collapsed={false} />);
+
+    expect(screen.getByText('My bot')).toBeInTheDocument();
+    expect(screen.getByText('On')).toBeInTheDocument();
+    expect(screen.queryAllByRole('button')).toHaveLength(0);
+  });
+
+  it('names its controls for a screen reader', () => {
+    useChannelStore.setState({ channels: [makeChannel({ is_active: true })] });
+    render(<ChannelsSidebar collapsed={false} />);
+    expect(screen.getByRole('switch', { name: 'My bot' })).toBeChecked();
+    expect(screen.getByRole('button', { name: 'Edit My bot' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Delete My bot' })).toBeInTheDocument();
   });
 });

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useCanBuild } from '../hooks/useRole';
 import { useJobPositionStore } from '../stores/jobPositionStore';
 import { useDepartmentStore } from '../stores/departmentStore';
 import { useUIStore } from '../stores/uiStore';
@@ -11,6 +12,7 @@ import Modal from '../components/shared/Modal';
 import Input from '../components/shared/Input';
 import TextArea from '../components/shared/TextArea';
 import Select from '../components/shared/Select';
+import SaveError from '../components/shared/SaveError';
 import { Plus, Loader2, ExternalLink, Trash2, Briefcase } from 'lucide-react';
 import IconPicker, { getJobIcon } from '../components/shared/IconPicker';
 import { useTableSort } from '../hooks/useTableSort';
@@ -18,6 +20,7 @@ import type { JobPosition } from '../types/jobPosition';
 
 export default function JobPositionsPage() {
   const navigate = useNavigate();
+  const canBuild = useCanBuild();
   const jobPositions = useJobPositionStore((s) => s.jobPositions);
   const loading = useJobPositionStore((s) => s.loading);
   const error = useJobPositionStore((s) => s.error);
@@ -36,6 +39,7 @@ export default function JobPositionsPage() {
   const [newIcon, setNewIcon] = useState('Briefcase');
   const [newIconColor, setNewIconColor] = useState('bg-slate-500');
   const [creating, setCreating] = useState(false);
+  const [saveError, setSaveError] = useState('');
 
   const filtered = useMemo(() => {
     const q = search.toLowerCase().trim();
@@ -68,9 +72,15 @@ export default function JobPositionsPage() {
     fetchDepartments();
   }, [fetchJobPositions, fetchDepartments]);
 
+  const openCreate = () => {
+    setSaveError('');
+    setCreateOpen(true);
+  };
+
   const handleCreate = async () => {
     if (!newName.trim()) return;
     setCreating(true);
+    setSaveError('');
     try {
       const jp = await createJobPosition({
         name: newName.trim(),
@@ -88,7 +98,7 @@ export default function JobPositionsPage() {
       setNewIconColor('bg-slate-500');
       navigate(`/job-positions/${jp.id}`);
     } catch (err) {
-      addToast((err as Error).message, 'error');
+      setSaveError((err as Error).message);
     } finally {
       setCreating(false);
     }
@@ -107,9 +117,11 @@ export default function JobPositionsPage() {
   return (
     <>
       <TopBar title="Job Positions">
-        <Button onClick={() => setCreateOpen(true)}>
-          <Plus size={16} /> Create Job Position
-        </Button>
+        {canBuild && (
+          <Button onClick={openCreate}>
+            <Plus size={16} /> Create Job Position
+          </Button>
+        )}
       </TopBar>
 
       <div className="flex-1 overflow-y-auto p-6">
@@ -195,17 +207,21 @@ export default function JobPositionsPage() {
                         <Button
                           size="sm"
                           variant="ghost"
+                          aria-label={`Open ${jp.name}`}
                           onClick={() => navigate(`/job-positions/${jp.id}`)}
                         >
                           <ExternalLink size={12} />
                         </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => handleDelete(jp.id)}
-                        >
-                          <Trash2 size={12} />
-                        </Button>
+                        {canBuild && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            aria-label={`Delete ${jp.name}`}
+                            onClick={() => handleDelete(jp.id)}
+                          >
+                            <Trash2 size={12} />
+                          </Button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -219,11 +235,13 @@ export default function JobPositionsPage() {
           <div className="flex flex-col items-center justify-center h-64 text-center">
             <Briefcase size={48} className="text-spotify-gray mb-4" />
             <p className="text-spotify-silver mb-4">
-              No job positions yet. Create your first job position.
+              No job positions yet.{canBuild && ' Create your first job position.'}
             </p>
-            <Button onClick={() => setCreateOpen(true)}>
-              <Plus size={16} /> Create Job Position
-            </Button>
+            {canBuild && (
+              <Button onClick={openCreate}>
+                <Plus size={16} /> Create Job Position
+              </Button>
+            )}
           </div>
         )}
       </div>
@@ -266,6 +284,7 @@ export default function JobPositionsPage() {
               ...departments.map((d) => ({ value: d.id, label: d.name })),
             ]}
           />
+          <SaveError text={saveError} />
           <div className="flex justify-end gap-2 pt-2">
             <Button variant="secondary" onClick={() => setCreateOpen(false)}>
               Cancel

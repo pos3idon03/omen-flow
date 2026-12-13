@@ -40,7 +40,7 @@ export default function HomePage() {
   if (isDeepAgentActive) {
     return (
       <div className="flex h-full overflow-hidden">
-        <div className="flex-1 flex flex-col">
+        <div className="flex-1 min-w-0 flex flex-col">
           <DeepAgentChat />
         </div>
       </div>
@@ -50,8 +50,8 @@ export default function HomePage() {
   const displayName = user?.username?.split('@')[0] ?? '';
 
   return (
-    <div className="flex h-full overflow-hidden">
-      <div className="flex-1 flex flex-col items-center justify-center px-8">
+    <div className="h-full overflow-y-auto">
+      <div className="flex min-h-full flex-col items-center justify-center px-4 py-6 md:px-8">
         <div className="animate-fadeIn text-center max-w-lg">
           {displayName && (
             <h1 className="text-2xl font-semibold text-spotify-white mb-2">

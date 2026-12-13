@@ -366,53 +366,9 @@ async def get_system_llm_model_string(priority: str = "primary") -> str:
     return get_llm_config()["model"]
 
 
-async def get_ordered_system_llm_model_strings() -> list[dict[str, Any]]:
-    """Return all configured system LLM tiers as an ordered list.
-
-    Each entry contains ``model`` (litellm string) and ``api_key``
-    (if present).  Used by judges to iterate primary -> secondary ->
-    tertiary without duplicating the resolution logic.
-
-    For ``vertex_ai`` rows with an ``api_key``, ``model`` uses the
-    ``gemini/`` prefix so ``litellm.acompletion`` authenticates like
-    ``llm_provider._build_vertex_rest_llm``; without a key, ``vertex_ai/``
-    requires ADC.
-
-    Falls back to ``get_llm_config()["model"]`` when no DB settings exist.
-    """
-    try:
-        settings = await settings_dal.get_settings()
-    except Exception as exc:
-        logger.warning("Failed to load system settings for model list: %s", exc)
-        return [{"model": get_llm_config()["model"]}]
-
-    if not settings:
-        return [{"model": get_llm_config()["model"]}]
-
-    entries: list[dict[str, Any]] = []
-    for field in _PRIORITY_FIELDS:
-        config_id = settings.get(field)
-        if not config_id:
-            continue
-        try:
-            row = await llm_dal.get_llm_config(str(config_id))
-        except Exception:
-            continue
-        if not row:
-            continue
-        if not _is_chat_compatible(row):
-            continue
-        model = _litellm_completion_model_from_chat_row(row)
-        if not model:
-            continue
-        entry: dict[str, Any] = {"model": model}
-        if row.get("api_key"):
-            entry["api_key"] = row["api_key"]
-        entries.append(entry)
-
-    if not entries:
-        return [{"model": get_llm_config()["model"]}]
-    return entries
+async def get_ordered_system_llm_configs() -> list[dict[str, Any]]:
+    """The rows of the system models, primary first, for ``init_chat_llm_from_db()``. Never empty."""
+    return await get_fallback_llm_configs() or [_env_fallback_row()]
 
 
 def _env_fallback_row() -> dict[str, Any]:

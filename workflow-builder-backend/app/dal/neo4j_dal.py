@@ -106,8 +106,8 @@ async def query_subgraph(
 ) -> list[dict[str, Any]]:
     """Find nodes matching query_text and return their local subgraph."""
     logger.info(
-        "query_subgraph: query='%s' db=%s limit=%d store_id=%s",
-        query_text[:100], database, limit, store_id,
+        "query_subgraph: query_len=%d db=%s limit=%d store_id=%s",
+        len(query_text), database, limit, store_id,
     )
     t_start = time.monotonic()
     driver = await get_driver()
@@ -137,8 +137,8 @@ async def query_subgraph(
             })
     elapsed = time.monotonic() - t_start
     logger.info(
-        "query_subgraph: query='%s' -> %d results in %.2fs",
-        query_text[:100], len(results), elapsed,
+        "query_subgraph: query_len=%d -> %d results in %.2fs",
+        len(query_text), len(results), elapsed,
     )
     return results
 

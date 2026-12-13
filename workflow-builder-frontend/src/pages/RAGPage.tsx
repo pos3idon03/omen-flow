@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useCanBuild } from '../hooks/useRole';
 import { useRAGStore } from '../stores/ragStore';
 import { useUIStore } from '../stores/uiStore';
 import TopBar from '../components/layout/TopBar';
@@ -22,6 +23,7 @@ const STATUS_COLORS: Record<string, string> = {
 
 export default function RAGPage() {
   const navigate = useNavigate();
+  const canBuild = useCanBuild();
   const stores = useRAGStore((s) => s.stores);
   const loading = useRAGStore((s) => s.loading);
   const error = useRAGStore((s) => s.error);
@@ -35,6 +37,7 @@ export default function RAGPage() {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [mode, setMode] = useState<RAGStoreMode>('graph');
+  const [creating, setCreating] = useState(false);
 
   const filteredStores = useMemo(() => {
     const q = search.toLowerCase().trim();
@@ -57,7 +60,8 @@ export default function RAGPage() {
   }, [fetchStores]);
 
   const handleCreate = async () => {
-    if (!name.trim()) return;
+    if (!name.trim() || creating) return;
+    setCreating(true);
     try {
       const store = await createStore({ name: name.trim(), description, mode, config: {} });
       addToast(`${mode === 'graph' ? 'Knowledge graph' : 'Vector store'} created`, 'success');
@@ -68,6 +72,8 @@ export default function RAGPage() {
       navigate(`/rag/${store.id}`);
     } catch (err) {
       addToast((err as Error).message, 'error');
+    } finally {
+      setCreating(false);
     }
   };
 
@@ -84,9 +90,11 @@ export default function RAGPage() {
   return (
     <>
       <TopBar title="Knowledge Graphs">
-        <Button onClick={() => setCreateOpen(true)}>
-          <Plus size={16} /> New Knowledge Graph
-        </Button>
+        {canBuild && (
+          <Button onClick={() => setCreateOpen(true)}>
+            <Plus size={16} /> New Knowledge Graph
+          </Button>
+        )}
       </TopBar>
 
       <div className="flex-1 overflow-y-auto p-6">
@@ -162,12 +170,14 @@ export default function RAGPage() {
                   </td>
                   <td className="py-3 px-4">
                     <div className="flex gap-2">
-                      <Button size="sm" variant="ghost" onClick={() => navigate(`/rag/${store.id}`)}>
+                      <Button size="sm" variant="ghost" aria-label={`Open ${store.name}`} onClick={() => navigate(`/rag/${store.id}`)}>
                         <ExternalLink size={12} />
                       </Button>
-                      <Button size="sm" variant="ghost" onClick={() => handleDelete(store.id)}>
-                        <Trash2 size={12} />
-                      </Button>
+                      {canBuild && (
+                        <Button size="sm" variant="ghost" aria-label={`Delete ${store.name}`} onClick={() => handleDelete(store.id)}>
+                          <Trash2 size={12} />
+                        </Button>
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -180,16 +190,23 @@ export default function RAGPage() {
           <div className="flex flex-col items-center justify-center h-64 text-center">
             <Network size={48} className="text-spotify-lightgray mb-4" />
             <p className="text-spotify-silver mb-4">
-              No knowledge bases yet. Create your first Vector or Graph RAG store.
+              No knowledge bases yet.{canBuild && ' Create your first Vector or Graph RAG store.'}
             </p>
-            <Button onClick={() => setCreateOpen(true)}>
-              <Plus size={16} /> Create Knowledge Graph
-            </Button>
+            {canBuild && (
+              <Button onClick={() => setCreateOpen(true)}>
+                <Plus size={16} /> Create Knowledge Graph
+              </Button>
+            )}
           </div>
         )}
       </div>
 
-      <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Create Knowledge Base">
+      <Modal
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        title="Create Knowledge Base"
+        hasUnsavedInput={!!(name.trim() || description.trim())}
+      >
         <div className="space-y-4">
           {/* Mode selector */}
           <div>
@@ -201,7 +218,7 @@ export default function RAGPage() {
                 className={`flex flex-col items-center gap-2 p-4 rounded-lg border-2 transition-all text-left ${
                   mode === 'vector'
                     ? 'border-blue-400 bg-blue-500/10'
-                    : 'border-spotify-gray hover:border-spotify-lightgray'
+                    : 'border-spotify-gray hover:border-spotify-line'
                 }`}
               >
                 <Database size={24} className={mode === 'vector' ? 'text-blue-400' : 'text-spotify-lightgray'} />
@@ -216,7 +233,7 @@ export default function RAGPage() {
                 className={`flex flex-col items-center gap-2 p-4 rounded-lg border-2 transition-all text-left ${
                   mode === 'graph'
                     ? 'border-spotify-green bg-spotify-green/10'
-                    : 'border-spotify-gray hover:border-spotify-lightgray'
+                    : 'border-spotify-gray hover:border-spotify-line'
                 }`}
               >
                 <GitBranch size={24} className={mode === 'graph' ? 'text-spotify-green' : 'text-spotify-lightgray'} />
@@ -245,8 +262,8 @@ export default function RAGPage() {
             <Button variant="secondary" onClick={() => setCreateOpen(false)}>
               Cancel
             </Button>
-            <Button onClick={handleCreate} disabled={!name.trim()}>
-              Create
+            <Button onClick={handleCreate} disabled={!name.trim() || creating}>
+              {creating ? 'Creating...' : 'Create'}
             </Button>
           </div>
         </div>

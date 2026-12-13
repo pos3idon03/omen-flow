@@ -1,12 +1,13 @@
 import React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import ApprovalGrid from '../ApprovalGrid';
-import { fetchApprovalsCategorised } from '../../../api/approvals';
+import { listApprovals } from '../../../api/approvals';
+import { approvalRow } from '../../../__tests__/approvalRow';
 
 vi.mock('../../../api/approvals', () => ({
-  fetchApprovalsCategorised: vi.fn().mockResolvedValue({
+  listApprovals: vi.fn().mockResolvedValue({
     to_give: [
       {
         id: 'a1',
@@ -88,7 +89,7 @@ describe('ApprovalGrid', () => {
     vi.useRealTimers();
   });
 
-  it('renders all four category titles after loading', async () => {
+  it('renders all category titles after loading', async () => {
     render(<ApprovalGrid />);
     await waitFor(() => {
       expect(screen.getAllByText('To Give').length).toBeGreaterThanOrEqual(1);
@@ -96,6 +97,7 @@ describe('ApprovalGrid', () => {
     expect(screen.getAllByText('To Receive').length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('Approved').length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('Rejected').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('Closed').length).toBeGreaterThanOrEqual(1);
   });
 
   it('renders real approval cards from API', async () => {
@@ -121,6 +123,29 @@ describe('ApprovalGrid', () => {
     expect(screen.getByText('Approve Invoice 5')).toBeTruthy();
   });
 
+  it('shows a closed question with its reason, and not as rejected', async () => {
+    vi.mocked(listApprovals).mockResolvedValueOnce({
+      to_give: [], to_receive: [],
+      done: [approvalRow({ status: 'superseded', metadata: { ...approvalRow().metadata, closed_by: 'plan_stopped' } })],
+    });
+    render(<ApprovalGrid />);
+    expect(await screen.findByText('The run was stopped.')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Closed (1)' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Rejected (0)' })).toBeInTheDocument();
+  });
+
+  it('keeps the list when a refresh fails, and offers to try again', async () => {
+    const user = userEvent.setup();
+    render(<ApprovalGrid />);
+    expect(await screen.findByText('Approve Invoice')).toBeInTheDocument();
+    vi.mocked(listApprovals).mockRejectedValueOnce(new Error('Service Unavailable'));
+    act(() => void window.dispatchEvent(new Event('focus')));
+    expect(await screen.findByRole('alert')).toHaveTextContent('This list may be out of date. Service Unavailable');
+    expect(screen.getByText('Approve Invoice')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+  });
+
   it('uses a horizontally scrollable container for category panels', async () => {
     const { container } = render(<ApprovalGrid />);
     await waitFor(() => {
@@ -130,24 +155,24 @@ describe('ApprovalGrid', () => {
     expect(scrollContainer).toBeTruthy();
     const innerFlex = scrollContainer?.querySelector('.flex');
     expect(innerFlex).toBeTruthy();
-    expect(innerFlex?.children.length).toBe(4);
+    expect(innerFlex?.children.length).toBe(5);
   });
 
   it('polls and refetches on focus/visibility', async () => {
     vi.useFakeTimers();
     render(<ApprovalGrid />);
     await Promise.resolve();
-    const initialCalls = vi.mocked(fetchApprovalsCategorised).mock.calls.length;
+    const initialCalls = vi.mocked(listApprovals).mock.calls.length;
     expect(initialCalls).toBeGreaterThan(0);
 
     await vi.advanceTimersByTimeAsync(30_000);
     await Promise.resolve();
-    const afterPollCalls = vi.mocked(fetchApprovalsCategorised).mock.calls.length;
+    const afterPollCalls = vi.mocked(listApprovals).mock.calls.length;
     expect(afterPollCalls).toBeGreaterThan(initialCalls);
 
     window.dispatchEvent(new Event('focus'));
     await Promise.resolve();
-    const afterFocusCalls = vi.mocked(fetchApprovalsCategorised).mock.calls.length;
+    const afterFocusCalls = vi.mocked(listApprovals).mock.calls.length;
     expect(afterFocusCalls).toBeGreaterThan(afterPollCalls);
 
     Object.defineProperty(document, 'visibilityState', {
@@ -156,7 +181,7 @@ describe('ApprovalGrid', () => {
     });
     document.dispatchEvent(new Event('visibilitychange'));
     await Promise.resolve();
-    const afterVisibilityCalls = vi.mocked(fetchApprovalsCategorised).mock.calls.length;
+    const afterVisibilityCalls = vi.mocked(listApprovals).mock.calls.length;
     expect(afterVisibilityCalls).toBeGreaterThan(afterFocusCalls);
   });
 });

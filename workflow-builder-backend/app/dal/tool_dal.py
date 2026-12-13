@@ -97,25 +97,6 @@ async def find_by_source_tool(source_tool: str) -> Optional[dict[str, Any]]:
     return _decrypt_api_key(result.data[0]) if result.data else None
 
 
-async def delete_duplicates_by_name(
-    name_pattern: str,
-    keep_source_tool: str,
-) -> int:
-    """Delete tool rows matching *name_pattern* (case-insensitive ILIKE)
-    whose ``source_tool`` is NOT *keep_source_tool*.
-
-    Returns the number of deleted rows.
-    """
-    result = (
-        db_manager.table(TABLE)
-        .delete()
-        .ilike("name", name_pattern)
-        .neq("source_tool", keep_source_tool)
-        .execute()
-    )
-    return len(result.data)
-
-
 async def get_tools_by_ids(tool_ids: list[str]) -> list[dict[str, Any]]:
     if not tool_ids:
         return []

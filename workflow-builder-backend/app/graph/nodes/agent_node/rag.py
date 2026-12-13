@@ -2,8 +2,8 @@
 
 from typing import Any
 
-from langchain_core.messages import HumanMessage
-
+from app.features.rag.conversation_stores import thread_of
+from app.features.workflow.agent_text import last_request, retrieved
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -29,7 +29,7 @@ async def load_rag_config(
     try:
         store = await rag_dal.get_store(store_id)
     except Exception as exc:
-        logger.warning("Failed to load RAG store '%s': %s", store_id, exc)
+        logger.warning("Failed to load RAG store '%s': %s", store_id, type(exc).__name__)
         return None
 
     if not store:
@@ -56,6 +56,7 @@ async def load_rag_config(
 
     return {
         "rag_store_id": store_id,
+        "thread_id": thread_of(store),  # see ``may_be_read_here``
         "store_name": store.get("name", "Unknown"),
         "database": store.get("neo4j_database", "neo4j"),
         "top_k": rag_config.get("top_k", 5),
@@ -74,13 +75,7 @@ async def load_rag_config(
 
 def extract_rag_query(messages: list) -> str:
     """Extract the best query for RAG from the conversation context."""
-    for msg in reversed(messages):
-        if isinstance(msg, HumanMessage):
-            content = msg.content
-            if isinstance(content, str) and content.strip():
-                if not content.startswith("[Knowledge Graph Context"):
-                    return content.strip()
-    return ""
+    return last_request(messages)
 
 
 async def prepend_rag_context(
@@ -98,8 +93,8 @@ async def prepend_rag_context(
 
     store_name = rag_rt["store_name"]
     logger.info(
-        "Agent '%s' querying RAG store '%s' for: %s",
-        node_name, store_name, query[:100],
+        "Agent '%s' querying RAG store '%s', query of %d chars",
+        node_name, store_name, len(query),
     )
 
     try:
@@ -122,18 +117,11 @@ async def prepend_rag_context(
         )
         context_text = result.get("context_text", "")
     except Exception as exc:
-        logger.error("Agent '%s' RAG search failed: %s", node_name, exc)
+        logger.error("Agent '%s' RAG search failed: %s", node_name, type(exc).__name__)
         return messages
 
     if not context_text:
         logger.info("Agent '%s': RAG returned no context", node_name)
         return messages
 
-    context_msg = HumanMessage(
-        content=(
-            f"[Knowledge Graph Context from '{store_name}']\n\n"
-            f"{context_text}\n\n"
-            f"[Original Query: {query}]"
-        ),
-    )
-    return [context_msg] + messages
+    return [retrieved(store_name, context_text, query)] + messages

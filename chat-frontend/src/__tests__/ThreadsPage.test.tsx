@@ -1,7 +1,5 @@
-import React from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import '@testing-library/jest-dom';
-import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { act, cleanup, render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import ThreadsPage from '../pages/ThreadsPage';
 
@@ -102,6 +100,7 @@ vi.mock('../api/deepAgent', () => ({
 
 describe('ThreadsPage', () => {
   beforeEach(() => vi.clearAllMocks());
+  afterEach(() => vi.useRealTimers());
 
   it('renders the Threads page title', async () => {
     render(
@@ -160,7 +159,7 @@ describe('ThreadsPage', () => {
   });
 
   it('sends search query to server after debounce', async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     render(
       <MemoryRouter>
         <ThreadsPage />
@@ -181,7 +180,6 @@ describe('ThreadsPage', () => {
         expect.objectContaining({ search: 'tender' }),
       );
     });
-    vi.useRealTimers();
   });
 
   it('navigates to thread detail on row click', async () => {
@@ -198,7 +196,7 @@ describe('ThreadsPage', () => {
   });
 
   it('shows empty state when server returns no threads for search', async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     render(
       <MemoryRouter>
         <ThreadsPage />
@@ -217,7 +215,6 @@ describe('ThreadsPage', () => {
     await waitFor(() => {
       expect(screen.getByText('No threads found')).toBeInTheDocument();
     });
-    vi.useRealTimers();
   });
 
   it('renders filter dropdowns', () => {
@@ -246,5 +243,83 @@ describe('ThreadsPage', () => {
     expect(screen.getByText('Query')).toBeInTheDocument();
     expect(screen.getByText('Date')).toBeInTheDocument();
     expect(screen.getByText('Time')).toBeInTheDocument();
+  });
+
+  const find = (text: string) => fireEvent.change(screen.getByPlaceholderText('Search across all columns...'), { target: { value: text } });
+  const open = async () => {
+    const { container } = render(<MemoryRouter><ThreadsPage /></MemoryRouter>);
+    await screen.findByText('Tender Finder Workflow');
+    return container;
+  };
+  const only = (entity_name: string) => ({
+    threads: [{ id: entity_name, conversation_type: 'workflow', created_at: '2026-04-25T10:00:00Z', kind: 'chat', entity_name }],
+    total: 1, has_more: false,
+  });
+
+  it('asks for the whole first and last day, where the person is', async () => {
+    const before = process.env.TZ;
+    try {
+      for (const [zone, from, to] of [
+        ['America/New_York', '2026-04-25T04:00:00.000Z', '2026-04-27T03:59:59.999Z'],
+        ['Europe/Athens', '2026-04-24T21:00:00.000Z', '2026-04-26T20:59:59.999Z'],
+      ]) {
+        process.env.TZ = zone;
+        const container = await open();
+        const [first, last] = container.querySelectorAll('input[type="date"]');
+        fireEvent.change(first, { target: { value: '2026-04-25' } });
+        fireEvent.change(last, { target: { value: '2026-04-26' } });
+        await waitFor(() => expect(mockListThreads).toHaveBeenLastCalledWith(expect.objectContaining({ date_from: from, date_to: to })));
+        cleanup();
+      }
+    } finally {
+      if (before === undefined) delete process.env.TZ;
+      else process.env.TZ = before;
+    }
+  });
+
+  it('shows the results of the last search, also when an older one is answered later', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await open();
+    let answerFirst!: (threads: object) => void;
+    mockListThreads.mockReturnValueOnce(new Promise((resolve) => { answerFirst = resolve; }));
+    find('old');
+    await vi.advanceTimersByTimeAsync(350);
+    mockListThreads.mockResolvedValueOnce(only('Newer result'));
+    find('new');
+    await vi.advanceTimersByTimeAsync(350);
+    await screen.findByText('Newer result');
+    await act(async () => answerFirst(only('Older result')));
+    expect(screen.getByText('Newer result')).toBeInTheDocument();
+    expect(screen.queryByText('Older result')).not.toBeInTheDocument();
+  });
+
+  it('does not search for spaces', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await open();
+    find('   ');
+    await vi.advanceTimersByTimeAsync(350);
+    expect(mockListThreads.mock.calls.every(([params]) => params.search === undefined)).toBe(true);
+  });
+
+  it('says when the threads could not be loaded, not that there are none', async () => {
+    mockListThreads.mockRejectedValueOnce(new Error('down'));
+    render(<MemoryRouter><ThreadsPage /></MemoryRouter>);
+    expect(await screen.findByRole('alert')).toHaveTextContent('The threads could not be loaded.');
+    expect(screen.queryByText('No threads found')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Tender Finder Workflow')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('adds the next page to the first one', async () => {
+    mockListThreads
+      .mockResolvedValueOnce({ ...only('First page'), total: 2, has_more: true })
+      .mockResolvedValueOnce({ ...only('Second page'), total: 2 });
+    render(<MemoryRouter><ThreadsPage /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Load more (1 of 2)' }));
+    await screen.findByText('Second page');
+    expect(screen.getByText('First page')).toBeInTheDocument();
+    expect(mockListThreads).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 1 }));
+    expect(screen.queryByRole('button', { name: /Load more/ })).not.toBeInTheDocument();
   });
 });

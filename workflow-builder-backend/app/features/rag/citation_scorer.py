@@ -141,7 +141,7 @@ async def _acompletion_with_fallback(
     except Exception as primary_err:
         logger.warning(
             "Citation LLM call failed with model %s: %s — falling back to system primary",
-            model, primary_err,
+            model, type(primary_err).__name__,
         )
         try:
             fallback_model = await get_system_llm_model_string("primary")
@@ -155,7 +155,7 @@ async def _acompletion_with_fallback(
                     **kwargs,
                 )
         except Exception as fallback_err:
-            logger.error("Fallback LLM call also failed: %s", fallback_err)
+            logger.error("Fallback LLM call also failed: %s", type(fallback_err).__name__)
         raise primary_err
 
 
@@ -195,7 +195,7 @@ async def _score_precision(
         supported = sum(1 for i in items if i.get("supported"))
         return supported / len(items)
     except Exception as e:
-        logger.warning("Citation precision scoring failed: %s", e)
+        logger.warning("Citation precision scoring failed: %s", type(e).__name__)
         return 0.0
 
 
@@ -226,5 +226,5 @@ async def _score_recall(
             return 0.0
         return min(1.0, cited / total)
     except Exception as e:
-        logger.warning("Citation recall scoring failed: %s", e)
+        logger.warning("Citation recall scoring failed: %s", type(e).__name__)
         return 0.0

@@ -15,7 +15,7 @@ from app.models import (
     ReadFileBinaryResponse,
     ErrorResponse,
 )
-from app.services.container_manager import container_manager
+from app.services.container_manager import FileTooLargeError, OutOfTimeError, container_manager
 
 router = APIRouter(prefix="/sessions", tags=["sessions"])
 
@@ -32,7 +32,7 @@ async def create_session():
 @router.post(
     "/{session_id}/exec",
     response_model=ExecResponse,
-    responses={404: {"model": ErrorResponse}},
+    responses={400: {"model": ErrorResponse}, 404: {"model": ErrorResponse}},
 )
 async def exec_command(session_id: str, req: ExecRequest):
     try:
@@ -42,6 +42,8 @@ async def exec_command(session_id: str, req: ExecRequest):
         return ExecResponse(**result)
     except KeyError:
         raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 
@@ -49,7 +51,7 @@ async def exec_command(session_id: str, req: ExecRequest):
 @router.post(
     "/{session_id}/files/write",
     response_model=WriteFileResponse,
-    responses={404: {"model": ErrorResponse}},
+    responses={404: {"model": ErrorResponse}, 504: {"model": ErrorResponse}},
 )
 async def write_file(session_id: str, req: WriteFileRequest):
     try:
@@ -57,6 +59,8 @@ async def write_file(session_id: str, req: WriteFileRequest):
             session_id, req.path, req.content,
         )
         return WriteFileResponse(path=req.path, bytes_written=bytes_written)
+    except OutOfTimeError as exc:
+        raise HTTPException(status_code=504, detail=str(exc))
     except KeyError:
         raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found")
     except ValueError as exc:
@@ -111,7 +115,7 @@ async def read_file(session_id: str, path: str):
 @router.get(
     "/{session_id}/files/read-binary",
     response_model=ReadFileBinaryResponse,
-    responses={404: {"model": ErrorResponse}},
+    responses={404: {"model": ErrorResponse}, 413: {"model": ErrorResponse}},
 )
 async def read_file_binary(session_id: str, path: str):
     try:
@@ -125,6 +129,10 @@ async def read_file_binary(session_id: str, path: str):
         raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found")
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
+    except FileTooLargeError as exc:
+        raise HTTPException(status_code=413, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 

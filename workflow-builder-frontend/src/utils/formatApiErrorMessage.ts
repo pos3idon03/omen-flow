@@ -1,3 +1,5 @@
+import { inOtherWords } from './failedRequest';
+
 /**
  * Turns FastAPI / generic API error bodies into a single user-visible string.
  * FastAPI validation uses detail: [{ loc, msg, type }, ...] which must not be
@@ -6,6 +8,9 @@
 export function formatApiErrorMessage(data: unknown): string | null {
   if (!data || typeof data !== 'object') return null;
   const d = data as Record<string, unknown>;
+
+  const known = inOtherWords(d.code);
+  if (known) return known;
 
   const detail = d.detail;
   if (typeof detail === 'string' && detail.trim()) return detail;

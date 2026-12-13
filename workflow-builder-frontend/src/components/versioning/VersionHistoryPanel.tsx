@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
+import { useCanBuild } from '../../hooks/useRole';
 import { Loader2, Eye, RotateCcw } from 'lucide-react';
 import Modal from '../shared/Modal';
 import Button from '../shared/Button';
@@ -24,6 +25,7 @@ export default function VersionHistoryPanel({
   entityName,
   onReverted,
 }: Props) {
+  const canBuild = useCanBuild();
   const addToast = useUIStore((s) => s.addToast);
   const [versions, setVersions] = useState<VersionSummary[]>([]);
   const [loading, setLoading] = useState(false);
@@ -88,7 +90,7 @@ export default function VersionHistoryPanel({
                 {/* Timeline dot + line */}
                 <div className="flex flex-col items-center shrink-0 w-4">
                   <div className={`w-2.5 h-2.5 rounded-full shrink-0 ${
-                    idx === 0 ? 'bg-spotify-green' : 'bg-spotify-lightgray'
+                    idx === 0 ? 'bg-spotify-green' : 'bg-spotify-line'
                   }`} />
                   {idx < versions.length - 1 && (
                     <div className="w-px flex-1 bg-spotify-gray mt-1" />
@@ -114,7 +116,7 @@ export default function VersionHistoryPanel({
                 </div>
 
                 {/* Actions */}
-                <div className="flex gap-2 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
+                <div className="flex gap-2 shrink-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
                   <Button
                     size="sm"
                     variant="ghost"
@@ -123,7 +125,7 @@ export default function VersionHistoryPanel({
                   >
                     <Eye size={12} />
                   </Button>
-                  {idx > 0 && (
+                  {canBuild && idx > 0 && (
                     <Button
                       size="sm"
                       variant="ghost"

@@ -1,0 +1,139 @@
+# omen-flow on a server, on top of docker-compose.yml:
+#
+#     docker compose -f docker-compose.yml -f docker-compose.server.yml up -d --build
+#
+# Requires Docker Engine >= 28 and Docker Compose >= 2.24.4 (for `!override`).
+# Steps, HTTPS proxy and backups: "Running on a server" in deploy/README.md.
+# The values come from a root .env made from deploy/server.env.example.
+#
+# What it changes:
+#   - Every password and key that has a public default must be set. A variable
+#     is marked required in one place, but docker-compose.yml uses the same
+#     variable everywhere, so the default is never used.
+#   - Passwords of optional profiles are required in deploy/env/*.server.env.
+#     Compose reads the env file of a service only when its profile is on,
+#     while a `${NAME:?}` in this file would stop every start.
+#   - Real accounts instead of the mock users, and no public sign-up.
+#   - Only the gateway, backend and frontends publish a port, on 127.0.0.1, for
+#     an HTTPS proxy on the same machine.
+# `restart: unless-stopped` is already set in docker-compose.yml.
+
+x-app-env: &app-env
+  APP_ENV: production
+  ENFORCE_AUTH: "true"
+  WEBHOOK_BASE_URL: ${WEBHOOK_BASE_URL:?see deploy/server.env.example}
+  ALLOWED_PRIVATE_HOSTS: ${ALLOWED_PRIVATE_HOSTS:-}
+
+services:
+  auth-gateway:
+    ports: !override
+      - "127.0.0.1:${AUTH_PORT:-8100}:8100"
+    environment:
+      APP_ENV: production
+      JWT_SECRET: ${JWT_SECRET:?see deploy/server.env.example}
+      AUTH_SERVICE_KEY: ${AUTH_SERVICE_KEY:?see deploy/server.env.example}
+      # From .env, so that it also counts when this file is left out by mistake.
+      AUTH_PROVIDER: ${AUTH_PROVIDER:?see deploy/server.env.example}
+      # With AUTH_PROVIDER=mock nobody can sign in.
+      MOCK_USERS_JSON: "[]"
+      SUPABASE_URL: ${AUTH_SUPABASE_URL:?see deploy/server.env.example}
+      SUPABASE_KEY: ${AUTH_SUPABASE_KEY:?see deploy/server.env.example}
+      SUPABASE_SERVICE_ROLE_KEY: ${AUTH_SUPABASE_SERVICE_ROLE_KEY:?see deploy/server.env.example}
+      SUPABASE_DB_URL: ${AUTH_SUPABASE_DB_URL:?see deploy/server.env.example}
+      SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:?see deploy/server.env.example}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:?see deploy/server.env.example}
+      TOTP_ENCRYPTION_KEY: ${TOTP_ENCRYPTION_KEY:?see deploy/server.env.example}
+      FRONTEND_URL: ${FRONTEND_URL:?see deploy/server.env.example}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      SIGNUP_ENABLED: ${SIGNUP_ENABLED:-false}
+      # The proxies in front (Caddy through Docker, then nginx) have private
+      # addresses. Sign-in limits then count per visitor, not for all together.
+      FORWARDED_ALLOW_IPS: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+
+  workflow-builder-backend:
+    ports: !override
+      - "127.0.0.1:${BACKEND_PORT:-8000}:8000"
+    environment:
+      <<: *app-env
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?see deploy/server.env.example}
+      MCP_INTERNAL_API_KEY: ${MCP_INTERNAL_API_KEY:?see deploy/server.env.example}
+      SANDBOX_API_KEY: ${SANDBOX_API_KEY:?see deploy/server.env.example}
+
+  workflow-worker:
+    environment:
+      <<: *app-env
+
+  workflow-builder-frontend:
+    build:
+      args:
+        VITE_API_URL: ${VITE_API_URL:-/api}
+        VITE_AUTH_URL: ${VITE_AUTH_URL:-/auth}
+    environment:
+      # The same switch as auth-gateway: it hides the sign-up form.
+      VITE_SIGNUP_ENABLED: ${SIGNUP_ENABLED:-false}
+    ports: !override
+      - "127.0.0.1:${BUILDER_FRONTEND_PORT:-3000}:80"
+
+  chat-frontend:
+    build:
+      args:
+        VITE_API_URL: ${VITE_API_URL:-/api}
+        VITE_AUTH_URL: ${VITE_AUTH_URL:-/auth}
+    environment:
+      VITE_SIGNUP_ENABLED: ${SIGNUP_ENABLED:-false}
+    ports: !override
+      - "127.0.0.1:${CHAT_FRONTEND_PORT:-3001}:80"
+
+  redis:
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?see deploy/server.env.example}
+
+  checkpoint-db:
+    environment:
+      POSTGRES_PASSWORD: ${CHECKPOINT_DB_PASSWORD:?see deploy/server.env.example}
+
+  app-db:
+    environment:
+      POSTGRES_PASSWORD: ${APP_DB_PASSWORD:?see deploy/server.env.example}
+      AUTHENTICATOR_PASSWORD: ${APP_DB_AUTHENTICATOR_PASSWORD:?see deploy/server.env.example}
+
+  # Optional profiles
+
+  ollama:
+    ports: !reset []
+
+  documents-reader:
+    ports: !reset []
+
+  neo4j:
+    env_file:
+      - ./deploy/env/neo4j.server.env
+    ports: !reset []
+
+  phoenix-db:
+    env_file:
+      - ./deploy/env/phoenix-db.server.env
+
+  phoenix:
+    ports: !reset []
+
+  arq-ui:
+    ports: !reset []
+
+  prometheus:
+    ports: !reset []
+
+  loki:
+    ports: !reset []
+
+  grafana:
+    env_file:
+      - ./deploy/env/grafana.server.env
+    ports: !reset []
+
+  cadvisor:
+    ports: !reset []
+
+  redis-exporter:
+    ports: !reset []

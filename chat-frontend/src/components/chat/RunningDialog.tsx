@@ -1,5 +1,6 @@
 import { Bot, Loader2, Brain } from 'lucide-react';
 import { useChatStore } from '../../stores/chatStore';
+import { isRunningHere } from '../../stores/runTurn';
 import AgentStepList from './AgentStepList';
 import RunTimer from './RunTimer';
 import RoutingStepList from './RoutingStepList';
@@ -15,9 +16,7 @@ function formatExpectedDuration(ms: number): string {
 }
 
 export default function RunningDialog() {
-  const running = useChatStore((s) => s.running);
-  const activeConversationId = useChatStore((s) => s.activeConversationId);
-  const runningConversationId = useChatStore((s) => s.runningConversationId);
+  const running = useChatStore(isRunningHere);
   const activeNodeName = useChatStore((s) => s.activeNodeName);
   const activeTrajectory = useChatStore((s) => s.activeTrajectory);
   const runStartedAt = useChatStore((s) => s.runStartedAt);
@@ -25,7 +24,7 @@ export default function RunningDialog() {
   const activeDocumentProgress = useChatStore((s) => s.activeDocumentProgress);
   const expectedDuration = useChatStore((s) => s.expectedDuration);
 
-  if (!running || activeConversationId !== runningConversationId) return null;
+  if (!running) return null;
 
   const statusLabel = activeNodeName
     ? `${activeNodeName} reasoning`
@@ -37,7 +36,7 @@ export default function RunningDialog() {
       data-testid="running-dialog"
     >
       <div className="flex gap-3">
-        <div className="shrink-0 w-8 h-8 rounded-full flex items-center justify-center bg-spotify-gray border border-spotify-lightgray">
+        <div className="shrink-0 w-8 h-8 rounded-full flex items-center justify-center bg-spotify-gray border border-spotify-line">
           <Bot size={16} className="text-spotify-silver" />
         </div>
         <div className="rounded-2xl rounded-bl-md px-4 py-3 bg-spotify-darkgray border border-spotify-gray max-w-[85%]">

@@ -34,7 +34,7 @@ describe('AgentChatPanel deferred upload', () => {
     });
   });
 
-  it('calls uploadAttachment without pdfOcrMode (deferred)', async () => {
+  it('sends only the file', async () => {
     const user = userEvent.setup();
     render(<AgentChatPanel agentId="agent-1" />);
 
@@ -47,10 +47,7 @@ describe('AgentChatPanel deferred upload', () => {
 
     await waitFor(() => {
       expect(mockUploadAttachment).toHaveBeenCalledTimes(1);
-      const callArgs = mockUploadAttachment.mock.calls[0];
-      expect(callArgs[0]).toBe(png);
-      expect(callArgs[1]).toEqual(expect.objectContaining({ agentId: 'agent-1' }));
-      expect(callArgs[1].pdfOcrMode).toBeUndefined();
+      expect(mockUploadAttachment).toHaveBeenCalledWith(png);
     });
   });
 

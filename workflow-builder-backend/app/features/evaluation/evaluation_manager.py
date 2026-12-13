@@ -134,15 +134,15 @@ async def run_evaluation_inline(
             status=persist_status,
         )
         logger.info(
-            "Evaluation %s: id=%s score=%.2f", persist_status, eval_id, result.overall_score,
+            "Evaluation %s: id=%s score=%s", persist_status, eval_id, result.overall_score,
         )
         return {"status": persist_status, "overall_score": result.overall_score}
     except Exception as exc:
-        logger.error("Evaluation failed: id=%s error=%s", eval_id, exc)
+        logger.error("Evaluation failed: id=%s error=%s", eval_id, type(exc).__name__)
         await evaluation_dal.update_evaluation(
             eval_id, status="failed",
         )
-        return {"status": "failed", "error": str(exc)}
+        return {"status": "failed", "error": type(exc).__name__}
 
 
 async def get_evaluation(thread_id: str) -> dict[str, Any] | None:

@@ -1,19 +1,20 @@
 fastapi>=0.104.0
 uvicorn[standard]>=0.24.0
-langgraph>=0.2.0
+# Pinned: the approval gate (app/features/workflow/pause_gate.py) reads how this version
+# stores pauses and answers, with private names. Raise it only together with that file;
+# pause_gate.check_library stops the start when they do not fit.
+langgraph==1.3.3
 langchain-core>=0.3.0
 langchain-litellm>=0.1.0
 deepagents>=0.1.0
-langgraph-checkpoint-postgres>=3.0.0
+langgraph-checkpoint-postgres>=3.0.0,<4  # stores what the gate reads
 psycopg[binary,pool]>=3.2
 supabase>=2.0.0
 langchain-mcp-adapters>=0.1.0
-langchain-google-community[drive]>=0.1.0
+mcp>=1.24,<2  # langchain-mcp-adapters does not work with 2.x
 langchain-community>=0.2.0
 langchain-google-genai>=4.0.0
 google-genai>=1.63.0
-O365>=2.0.0
-pyowm>=3.3.0
 beautifulsoup4>=4.12.0
 arize-phoenix-otel>=0.6.0
 openinference-instrumentation>=0.1.0
@@ -22,7 +23,6 @@ pydantic>=2.0.0
 cryptography>=42.0.0
 PyJWT>=2.8.0
 httpx>=0.25.0
-google-api-python-client>=2.0.0
 google-auth>=2.48.0
 openpyxl>=3.1.0
 python-pptx>=0.6.0
@@ -49,6 +49,8 @@ markitdown[all]>=0.1.0
 prometheus-fastapi-instrumentator>=7.0.0
 agent-governance-toolkit[full]>=3.1.0,<4.0
 gitpython>=3.1.0
-weasyprint>=62.0
+weasyprint>=70.0
+# The program pandoc. Not Debian's: that one reads its Word and PowerPoint templates from files, which --sandbox forbids.
+pypandoc-binary==1.17
 pytest>=7.0.0
 pytest-asyncio>=0.23.0

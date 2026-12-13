@@ -1,28 +1,36 @@
-import { useRef, useEffect, useCallback } from 'react';
+import { useRef, useEffect, useCallback, useLayoutEffect, type ReactNode } from 'react';
 import { Loader2 } from 'lucide-react';
 import { useChatStore } from '../../stores/chatStore';
+import { isRunningHere, openQuestionIn } from '../../stores/runTurn';
+import { isAboutTool } from '../../utils/actionReview';
 import MessageBubble from './MessageBubble';
 import CompletionSummary from './CompletionSummary';
 import RunningDialog from './RunningDialog';
 
-export default function MessageList() {
+interface MessageListProps {
+  /** Comes after the last message, for example the buttons that answer it. */
+  children?: ReactNode;
+}
+
+export default function MessageList({ children }: MessageListProps) {
   const messages = useChatStore((s) => s.getActiveMessages());
-  const running = useChatStore((s) => s.running);
+  const running = useChatStore(isRunningHere);
   const loadingHistory = useChatStore((s) => s.loadingHistory);
   const activeId = useChatStore((s) => s.activeConversationId);
-  const runningConversationId = useChatStore((s) => s.runningConversationId);
   const hasMore = useChatStore((s) => activeId ? s.hasMore[activeId] ?? false : false);
   const loadMoreMessages = useChatStore((s) => s.loadMoreMessages);
   const completionData = useChatStore((s) => s.completionData);
-  const isRunningHere = running && activeId === runningConversationId;
 
   const bottomRef = useRef<HTMLDivElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
+  const open = openQuestionIn(messages);
+  const lastId = messages[messages.length - 1]?.id;
+  // Before the effects of a card that comes with the same change: it scrolls its own top into view.
+  useLayoutEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, completionData]);
+  }, [lastId, completionData]);
 
   const handleIntersect = useCallback(
     (entries: IntersectionObserverEntry[]) => {
@@ -55,7 +63,7 @@ export default function MessageList() {
     return () => observer.disconnect();
   }, [handleIntersect]);
 
-  if (messages.length === 0 && !isRunningHere && !loadingHistory) {
+  if (messages.length === 0 && !running && !loadingHistory) {
     return <div className="flex-1" />;
   }
 
@@ -70,7 +78,9 @@ export default function MessageList() {
       )}
 
       {messages.map((msg) => {
-        if (msg.role === 'interrupt' && msg.notificationChannel && msg.notificationChannel !== 'chat') return null;
+        // A card shows them instead.
+        if (msg === open && isAboutTool(msg.question?.metadata)) return null;
+        if (!msg.closedReason && msg.notificationChannel && msg.notificationChannel !== 'chat') return null;
         return <MessageBubble key={msg.id} message={msg} />;
       })}
 
@@ -83,6 +93,8 @@ export default function MessageList() {
       )}
 
       <RunningDialog />
+
+      {children}
 
       <div ref={bottomRef} />
     </div>

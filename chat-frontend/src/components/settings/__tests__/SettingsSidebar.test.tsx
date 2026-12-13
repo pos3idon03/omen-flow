@@ -1,6 +1,6 @@
 import { render, screen, fireEvent } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
-import SettingsSidebar, { type SettingsSection } from '../SettingsSidebar';
+import SettingsSidebar, { MobileSettingsTabs, type SettingsSection } from '../SettingsSidebar';
 
 function renderSidebar(overrides: Partial<{
   activeSection: SettingsSection;
@@ -103,4 +103,14 @@ describe('SettingsSidebar', () => {
       'Two-Factor Auth',
     ]);
   });
+});
+
+it('has tabs on a phone that a thumb can hit, and says which one is open', () => {
+  const onSelect = vi.fn();
+  render(<MobileSettingsTabs activeSection="password" onSelect={onSelect} />);
+  const tabs = screen.getAllByRole('button');
+  for (const tab of tabs) expect(tab).toHaveClass('min-h-[44px]');
+  expect(tabs.filter((tab) => tab.getAttribute('aria-current'))).toEqual([screen.getByRole('button', { name: 'Password' })]);
+  fireEvent.click(screen.getByRole('button', { name: 'Accounts' }));
+  expect(onSelect).toHaveBeenCalledWith('accounts');
 });

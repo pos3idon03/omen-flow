@@ -2,7 +2,7 @@ import { useRef, useState, useCallback } from 'react';
 import { Paperclip, X, Image, FileSpreadsheet, Presentation, Mic, FileText, type LucideIcon } from 'lucide-react';
 
 const ACCEPTED_TYPES =
-  '.jpg,.jpeg,.png,.gif,.webp,.xlsx,.xls,.pptx,.ppt,.mp3,.wav,.ogg,.webm,.pdf';
+  '.jpg,.jpeg,.png,.gif,.webp,.xlsx,.xls,.pptx,.ppt,.mp3,.wav,.ogg,.webm,.pdf,.docx,.doc';
 
 const TYPE_ICONS: Record<string, LucideIcon> = {
   image: Image,
@@ -97,6 +97,7 @@ export default function AttachmentBar({ files, onAdd, onRemove, disabled }: Atta
                 <span className="truncate">{file.name}</span>
                 <button
                   type="button"
+                  aria-label={`Remove ${file.name}`}
                   onClick={(e) => {
                     e.stopPropagation();
                     onRemove(idx);

@@ -36,6 +36,7 @@ vi.mock('../api/evaluations', () => ({
 }));
 
 import { useChatStore } from '../stores/chatStore';
+import { dropRuns } from '../stores/runTurn';
 import { getRunStatus, subscribeRunEvents } from '../api/runs';
 import { updateMessage } from '../api/history';
 import { fetchWorkflowAvgDuration } from '../api/observability';
@@ -43,13 +44,13 @@ import { fetchWorkflowAvgDuration } from '../api/observability';
 describe('hydrate reconnection', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    dropRuns();
     localStorage.clear();
     useChatStore.setState({
       conversations: [],
       activeConversationId: null,
       running: false,
       runStartedAt: null,
-      controller: null,
       activeRoutingSteps: [],
       activeDocumentProgress: null,
       expectedDuration: null,

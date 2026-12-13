@@ -1,6 +1,5 @@
 """Deep-agent orchestrator endpoints: plan, execute, and conversation persistence."""
 
-import json
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -11,10 +10,8 @@ from app.dtos.deep_agent_orchestrator_dto import (
     CreateDeepAgentConversationRequest,
     DeepAgentConversationListResponse,
     DeepAgentConversationResponse,
-    DeepAgentExecuteRequest,
     DeepAgentMessageResponse,
     DeepAgentPlanRequest,
-    DeepAgentResumeRequest,
     DeepAgentRunStatusResponse,
     DeepAgentTerminateResponse,
     ResumeDeepAgentRunRequest,
@@ -23,22 +20,32 @@ from app.dtos.deep_agent_orchestrator_dto import (
     StartDeepAgentRunResponse,
     UpdateDeepAgentConversationRequest,
 )
-from app.features.agents.deep_agent_orchestrator import (
-    stream_execute,
-    stream_plan,
-    stream_resume_execute,
-)
+from app.features.agents.agent_access_manager import ensure_may_use
+from app.features.agents.deep_agent_orchestrator import stream_plan
+from app.features.auth import ownership
 from app.features.auth.context import AuthContext
 from app.features.auth.dependencies import get_auth_context
-from app.utils.errors import WorkflowBuilderError
+from app.features.workflow.run_event_stream import set_run_owner
+from app.routes.owned import may_follow, own_plan, own_run, sse_of_run
+from app.routes.refusal import NOT_QUEUED, Refusal
+from app.utils.errors import ConversationNotFoundError, ConversationRefusedError, text_for_people
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 router = APIRouter()
 
 
+async def _owner_of_plan_to_run(
+    request: StartDeepAgentRunRequest | ResumeDeepAgentRunRequest, ctx: AuthContext,
+) -> str:
+    """Whom the plan is run for. The client sends the plan, so it may name any agent."""
+    owner = await ownership.require_plan(request.conversation_id, ctx)
+    await ensure_may_use([step.agent_id for step in request.plan.steps], ctx)
+    return owner
+
+
 # ---------------------------------------------------------------------------
-# Plan / Execute streaming
+# Plan streaming
 # ---------------------------------------------------------------------------
 
 
@@ -49,6 +56,8 @@ async def plan_stream(
 ):
     """SSE endpoint: generate an execution plan from user intent."""
     try:
+        if request.conversation_id:
+            await ownership.require_plan(request.conversation_id, ctx)
         history = [m.model_dump() for m in request.conversation_history]
         stream = stream_plan(
             intent=request.intent,
@@ -64,60 +73,11 @@ async def plan_stream(
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
         )
+    except ConversationRefusedError as exc:
+        raise Refusal(exc)
     except Exception as exc:
-        logger.error("Deep agent plan stream error: %s", exc, exc_info=True)
-        raise HTTPException(status_code=500, detail=str(exc))
-
-
-@router.post("/execute/stream")
-async def execute_stream(
-    request: DeepAgentExecuteRequest,
-    ctx: AuthContext = Depends(get_auth_context),
-):
-    """SSE endpoint: execute an approved plan step-by-step."""
-    try:
-        stream = stream_execute(
-            plan=request.plan.model_dump(),
-            conversation_id=request.conversation_id,
-            user_id=ctx.user_id,
-            original_intent=request.original_intent,
-            origin=request.origin,
-        )
-        return StreamingResponse(
-            stream,
-            media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
-        )
-    except Exception as exc:
-        logger.error("Deep agent execute stream error: %s", exc, exc_info=True)
-        raise HTTPException(status_code=500, detail=str(exc))
-
-
-@router.post("/execute/resume/stream")
-async def resume_execute_stream(
-    request: DeepAgentResumeRequest,
-    ctx: AuthContext = Depends(get_auth_context),
-):
-    """SSE endpoint: resume plan execution after a step clarification."""
-    try:
-        stream = stream_resume_execute(
-            plan=request.plan.model_dump(),
-            conversation_id=request.conversation_id,
-            user_id=ctx.user_id,
-            original_intent=request.original_intent,
-            resume_from_step=request.resume_from_step,
-            user_answer=request.user_answer,
-            prior_context=request.prior_context,
-            origin=request.origin,
-        )
-        return StreamingResponse(
-            stream,
-            media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
-        )
-    except Exception as exc:
-        logger.error("Deep agent resume stream error: %s", exc, exc_info=True)
-        raise HTTPException(status_code=500, detail=str(exc))
+        logger.error("Deep agent plan stream error: %s", type(exc).__name__)
+        raise HTTPException(status_code=500, detail=text_for_people(exc))
 
 
 # ---------------------------------------------------------------------------
@@ -136,17 +96,21 @@ async def start_run(
     run_id = uuid.uuid4().hex
 
     try:
+        owner = await _owner_of_plan_to_run(request, ctx)
+        await set_run_owner(run_id, owner)
         await enqueue_deep_agent_execute(
             run_id=run_id,
             plan=request.plan.model_dump(),
             conversation_id=request.conversation_id,
-            user_id=ctx.user_id,
+            user_id=owner,
             original_intent=request.original_intent,
             origin=request.origin,
         )
+    except ConversationRefusedError as exc:
+        raise Refusal(exc)
     except Exception as exc:
-        logger.error("Failed to enqueue deep agent run: %s", exc, exc_info=True)
-        raise HTTPException(status_code=503, detail=f"Queue unavailable: {exc}")
+        logger.error("Deep agent run not queued: %s", type(exc).__name__)
+        raise HTTPException(status_code=503, detail=NOT_QUEUED)
 
     return StartDeepAgentRunResponse(run_id=run_id, status="queued")
 
@@ -162,20 +126,24 @@ async def resume_run(
     run_id = uuid.uuid4().hex
 
     try:
+        owner = await _owner_of_plan_to_run(request, ctx)
+        await set_run_owner(run_id, owner)
         await enqueue_deep_agent_resume(
             run_id=run_id,
             plan=request.plan.model_dump(),
             conversation_id=request.conversation_id,
-            user_id=ctx.user_id,
+            user_id=owner,
             original_intent=request.original_intent,
             resume_from_step=request.resume_from_step,
             user_answer=request.user_answer,
             prior_context=request.prior_context,
             origin=request.origin,
         )
+    except ConversationRefusedError as exc:
+        raise Refusal(exc)
     except Exception as exc:
-        logger.error("Failed to enqueue deep agent resume: %s", exc, exc_info=True)
-        raise HTTPException(status_code=503, detail=f"Queue unavailable: {exc}")
+        logger.error("Deep agent resume not queued: %s", type(exc).__name__)
+        raise HTTPException(status_code=503, detail=NOT_QUEUED)
 
     return StartDeepAgentRunResponse(run_id=run_id, status="queued")
 
@@ -184,28 +152,14 @@ async def resume_run(
 async def stream_run_events(
     run_id: str,
     request: Request,
-    _: AuthContext = Depends(get_auth_context),
+    followed: bool = Depends(may_follow),
 ):
     """SSE endpoint that streams events from a queued deep-agent run.
 
     Supports reconnection via the standard ``Last-Event-ID`` header.
     """
-    from app.features.workflow.run_event_stream import (
-        subscribe_events,
-        KEEPALIVE_EVENT_TYPE,
-    )
-
-    last_event_id = request.headers.get("Last-Event-ID", "0")
-
-    async def event_generator():
-        async for entry_id, event in subscribe_events(run_id, last_event_id):
-            if event.get("type") == KEEPALIVE_EVENT_TYPE:
-                yield ": keepalive\n\n"
-                continue
-            yield f"id: {entry_id}\ndata: {json.dumps(event, default=str)}\n\n"
-
     return StreamingResponse(
-        event_generator(),
+        sse_of_run(run_id, request.headers.get("Last-Event-ID", "0"), followed),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
     )
@@ -214,29 +168,26 @@ async def stream_run_events(
 @router.get("/runs/{run_id}/status", response_model=DeepAgentRunStatusResponse)
 async def get_run_status(
     run_id: str,
-    _: AuthContext = Depends(get_auth_context),
+    followed: bool = Depends(may_follow),
 ):
     """Quick poll endpoint to check the current state of a queued deep-agent run."""
     from app.features.workflow.run_event_stream import (
         get_run_status as _get_status,
     )
 
-    result = await _get_status(run_id)
+    result = await _get_status(run_id) if followed else None
     if result is None:
         return DeepAgentRunStatusResponse(run_id=run_id, status="pending")
     return DeepAgentRunStatusResponse(**result)
 
 
-@router.post("/runs/{run_id}/terminate", response_model=DeepAgentTerminateResponse)
-async def terminate_run(
-    run_id: str,
-    _: AuthContext = Depends(get_auth_context),
-):
-    """Request cancellation of a queued/running deep-agent run."""
-    from app.features.workflow.run_event_stream import (
-        request_cancellation,
-        get_run_status as _get_status,
-    )
+@router.post(
+    "/runs/{run_id}/terminate", response_model=DeepAgentTerminateResponse, dependencies=[Depends(own_run)],
+)
+async def terminate_run(run_id: str):
+    """Stop a queued or running deep-agent run, or one that waits for a reviewer."""
+    from app.features.workflow import stop
+    from app.features.workflow.run_event_stream import get_run_status as _get_status
 
     status = await _get_status(run_id)
     if status and status.get("status") in ("done", "terminated", "error"):
@@ -244,13 +195,15 @@ async def terminate_run(
             terminated=False,
             run_id=run_id,
             message="Run already finished",
+            outcome=stop.Outcome.OVER.code,
         )
 
-    await request_cancellation(run_id)
+    outcome = await stop.stop_plan(run_id)
     return DeepAgentTerminateResponse(
-        terminated=True,
+        terminated=outcome.stopped,
         run_id=run_id,
-        message="Cancellation requested",
+        message=outcome.message,
+        outcome=outcome.code,
     )
 
 
@@ -275,8 +228,8 @@ async def create_conversation(
         conv = await dal.create_conversation(data)
         return _to_conv_response(conv)
     except Exception as exc:
-        logger.error("Failed to create deep-agent conversation: %s", exc, exc_info=True)
-        raise HTTPException(status_code=500, detail=str(exc))
+        logger.error("Failed to create deep-agent conversation: %s", type(exc).__name__)
+        raise HTTPException(status_code=500, detail=text_for_people(exc))
 
 
 @router.get("/conversations", response_model=DeepAgentConversationListResponse)
@@ -301,12 +254,12 @@ async def list_conversations(
 )
 async def get_conversation(
     conversation_id: str,
-    ctx: AuthContext = Depends(get_auth_context),
+    owner: str = Depends(own_plan),
 ):
     """Return a deep-agent conversation with its messages."""
-    conv = await dal.get_conversation(conversation_id, user_id=ctx.user_id)
+    conv = await dal.get_conversation(conversation_id, user_id=owner)
     if not conv:
-        raise HTTPException(status_code=404, detail="Conversation not found")
+        raise Refusal(ConversationNotFoundError())
     messages = await dal.list_messages(conversation_id)
     conv["messages"] = messages
     return _to_conv_response(conv)
@@ -319,27 +272,27 @@ async def get_conversation(
 async def update_conversation(
     conversation_id: str,
     body: UpdateDeepAgentConversationRequest,
-    ctx: AuthContext = Depends(get_auth_context),
+    owner: str = Depends(own_plan),
 ):
     """Update a deep-agent conversation's title or status."""
     data = body.model_dump(exclude_none=True)
     if not data:
         raise HTTPException(status_code=400, detail="No fields to update")
-    conv = await dal.update_conversation(conversation_id, user_id=ctx.user_id, data=data)
+    conv = await dal.update_conversation(conversation_id, user_id=owner, data=data)
     if not conv:
-        raise HTTPException(status_code=404, detail="Conversation not found")
+        raise Refusal(ConversationNotFoundError())
     return _to_conv_response(conv)
 
 
 @router.delete("/conversations/{conversation_id}", status_code=204)
 async def delete_conversation(
     conversation_id: str,
-    ctx: AuthContext = Depends(get_auth_context),
+    owner: str = Depends(own_plan),
 ):
     """Delete a deep-agent conversation."""
-    deleted = await dal.delete_conversation(conversation_id, user_id=ctx.user_id)
+    deleted = await dal.delete_conversation(conversation_id, user_id=owner)
     if not deleted:
-        raise HTTPException(status_code=404, detail="Conversation not found")
+        raise Refusal(ConversationNotFoundError())
 
 
 @router.post(
@@ -350,12 +303,12 @@ async def delete_conversation(
 async def save_message(
     conversation_id: str,
     body: SaveDeepAgentMessageRequest,
-    ctx: AuthContext = Depends(get_auth_context),
+    owner: str = Depends(own_plan),
 ):
     """Persist a message in a deep-agent conversation."""
-    conv = await dal.get_conversation(conversation_id, user_id=ctx.user_id)
+    conv = await dal.get_conversation(conversation_id, user_id=owner)
     if not conv:
-        raise HTTPException(status_code=404, detail="Conversation not found")
+        raise Refusal(ConversationNotFoundError())
     data = {
         "conversation_id": conversation_id,
         "role": body.role,
@@ -369,7 +322,7 @@ async def save_message(
     if body.role == "user" and not conv.get("initial_query"):
         try:
             await dal.update_conversation(
-                conversation_id, user_id=ctx.user_id,
+                conversation_id, user_id=owner,
                 data={"initial_query": body.content[:120]},
             )
         except Exception:

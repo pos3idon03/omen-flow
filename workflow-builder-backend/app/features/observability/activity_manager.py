@@ -39,6 +39,7 @@ from app.dtos.observability_dto import (
 )
 from app.utils.context_window_resolver import get_context_window
 from app.features.llm_vendor import pricing_manager
+from app.utils import run_records
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -166,6 +167,9 @@ async def extract_usage_details(
     }
 
 
+STEP_LIMIT = "step_limit"  # the reason of a "workflow_error": the graph was cut off, and its sender was told
+
+
 async def log_event(
     *,
     workflow_id: str | None = None,
@@ -185,8 +189,12 @@ async def log_event(
     total_cost: float = 0.0,
     started_at: datetime | None = None,
     finished_at: datetime | None = None,
+    reason: str = "",
 ) -> dict[str, Any] | None:
-    """Persist an append-only observability record without breaking workflows."""
+    """Persist an append-only observability record without breaking workflows.
+
+    ``reason`` is a fixed word for why a run did not finish, never the text of an error.
+    """
     if not thread_id:
         logger.debug("Skipping activity log without thread_id for event '%s'", event_type)
         return None
@@ -209,11 +217,12 @@ async def log_event(
         "total_cost": total_cost,
         "started_at": started_at.isoformat() if started_at else datetime.now(UTC).isoformat(),
         "finished_at": finished_at.isoformat() if finished_at else None,
+        **({"error_payload": {"reason": reason}} if reason else {}),
     }
     try:
         return await logger_activity_dal.create_activity(payload)
     except Exception as exc:
-        logger.warning("Failed to persist activity '%s' for thread '%s': %s", event_type, thread_id, exc)
+        logger.warning("Failed to persist activity '%s' for thread '%s': %s", event_type, thread_id, type(exc).__name__)
         return None
 
 
@@ -951,8 +960,10 @@ async def list_agent_traces(
 # Live runs
 # ---------------------------------------------------------------------------
 
-_TERMINAL_EVENTS = {"workflow_completed", "workflow_terminated"}
-_RUNNING_EVENTS = {"workflow_started", "workflow_resumed", "stream_chunk"}
+
+def reason_of(record: dict[str, Any]) -> str:
+    """The ``reason`` that ``log_event`` stored."""
+    return str((record.get("error_payload") or {}).get("reason", ""))
 
 
 def _map_run_status(latest_event_type: str, thread_id: str, pending_thread_ids: set[str]) -> str:
@@ -967,82 +978,49 @@ def _map_run_status(latest_event_type: str, thread_id: str, pending_thread_ids: 
 
 async def get_live_runs() -> LiveRunsResponse:
     """Return workflows that are currently running or waiting for action."""
-    rows = await logger_activity_dal.list_live_run_activities()
-
-    grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    for row in rows:
-        tid = str(row.get("thread_id", "") or "")
-        if tid:
-            grouped[tid].append(row)
-
+    open_runs = [
+        record for record in await logger_activity_dal.list_last_run_records()
+        if record["event_type"] not in run_records.FINAL and (record.get("workflow_id") or record.get("workflow_name"))
+    ]
     pending_thread_ids = await approval_dal.list_all_pending_thread_ids()
+    nodes = await logger_activity_dal.last_nodes([record["thread_id"] for record in open_runs])
 
-    items: list[LiveRunItem] = []
-    for tid, thread_rows in grouped.items():
-        latest = thread_rows[-1]
-        latest_event = str(latest.get("event_type", ""))
-
-        if latest_event in _TERMINAL_EVENTS:
-            continue
-
-        first = thread_rows[0]
-        workflow_id = str(first.get("workflow_id", "") or "")
-        workflow_name = str(first.get("workflow_name", "") or "")
-
-        if not workflow_id and not workflow_name:
-            continue
-
-        started_at_raw = first.get("started_at") or first.get("created_at")
-        started_at = _coerce_datetime(started_at_raw) if started_at_raw else None
-
-        current_step = ""
-        for r in reversed(thread_rows):
-            node = str(r.get("node_name", "") or "")
-            if node:
-                current_step = node
-                break
-
-        status = _map_run_status(latest_event, tid, pending_thread_ids)
-
-        items.append(LiveRunItem(
-            thread_id=tid,
-            workflow_id=workflow_id,
-            workflow_name=workflow_name,
-            started_at=started_at,
-            current_step=current_step,
-            status=status,
-        ))
-
+    items = [
+        LiveRunItem(
+            thread_id=record["thread_id"],
+            workflow_id=str(record.get("workflow_id") or ""),
+            workflow_name=record.get("workflow_name") or "",
+            started_at=_coerce_datetime(record.get("started_at") or record["created_at"]),
+            current_step=nodes.get(record["thread_id"], ""),
+            status=_map_run_status(record["event_type"], record["thread_id"], pending_thread_ids),
+            reason=reason_of(record),
+        )
+        for record in open_runs
+    ]
     items.sort(key=lambda i: i.started_at or datetime.min.replace(tzinfo=UTC), reverse=True)
     return LiveRunsResponse(data=items)
 
 
 async def force_stop_run(thread_id: str) -> ForceStopResponse:
-    """Force-stop a live workflow run by terminating it in-memory and logging a terminal event.
+    """Stop whatever Live Runs shows as this thread, and log a terminal event, so it is not shown any more.
 
-    This handles the case where a workflow appears stuck (interrupted/error) but
-    no active asyncio task exists any more.
+    Also when nothing is left to stop: the run may only look stuck. Nothing is
+    logged when that could not be found out. A plan whose run nobody knows is
+    logged but not called stopped.
     """
-    from app.features.workflow import workflow_executor
+    from app.features.workflow import stop
 
-    in_memory_cancelled = False
-    try:
-        result = await workflow_executor.terminate_workflow(thread_id)
-        in_memory_cancelled = result.get("terminated", False)
-    except Exception as exc:
-        logger.warning("In-memory termination failed for thread %s: %s", thread_id, exc)
-
-    await log_event(
-        thread_id=thread_id,
-        source="workflow",
-        event_type="workflow_terminated",
-        finished_at=datetime.now(UTC),
-    )
-    logger.info("Force-stopped live run: thread_id=%s, in_memory_cancelled=%s", thread_id, in_memory_cancelled)
+    outcome = await stop.stop_thread(thread_id)
+    if outcome is not stop.Outcome.FAILED:
+        await stop.record_stop(thread_id, dismiss=True)
+    stopped = outcome not in (stop.Outcome.FAILED, stop.Outcome.UNKNOWN)
+    logger.info("Force-stopped live run: thread_id=%s, outcome=%s", thread_id, outcome.name)
     return ForceStopResponse(
-        stopped=True,
+        stopped=stopped,
         thread_id=thread_id,
-        in_memory_cancelled=in_memory_cancelled,
+        in_memory_cancelled=outcome.stopped,
+        message="" if stopped else outcome.message,
+        outcome=outcome.code,
     )
 
 

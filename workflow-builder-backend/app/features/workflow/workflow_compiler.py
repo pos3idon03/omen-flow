@@ -11,6 +11,7 @@ from app.features.governance.agent_identity import build_agent_identity
 from app.features.tracing.tracing_projects import get_workflow_project_name
 from app.features.workflow.checkpoint_pool import get_async_postgres_saver
 from app.features.workflow.node_factory import create_node_callable
+from app.features.workflow.pause_gate import DEFAULT_CHANNEL
 from app.features.workflow.workflow_manager import get_manifest
 from app.graph.state import WorkflowState
 from app.utils.agent_status_bus import get_status_bus
@@ -25,7 +26,8 @@ from app.graph.edges.conditional import (
 
 _DeferredRouter = tuple[dict[str, Any], str, dict[str, Any]]
 from app.models.nodes import CONTROL_FLOW_TYPES
-from app.utils.errors import WorkflowCompilationError
+from app.models.prompt import prompt_of
+from app.utils.errors import ActionCutOffError, ApprovalOutOfDateError, PromptShapeError, WorkflowCompilationError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -43,12 +45,15 @@ def _should_retry_node(exc: Exception) -> bool:
     """Decide whether a node-level exception warrants a graph retry.
 
     Retries transient errors (HTTP 5xx, connection issues, LLM overload)
-    but skips interrupts, guard approvals, and common programming bugs.
+    but skips interrupts, guard approvals, steps that have begun an approved
+    action, and common programming bugs.
     """
     cls_name = type(exc).__name__.lower()
     if cls_name in _NON_RETRYABLE_NAMES:
         return False
-    if isinstance(exc, (GraphInterrupt, KeyboardInterrupt, SystemExit, GeneratorExit)):
+    if isinstance(exc, (
+        GraphInterrupt, ActionCutOffError, ApprovalOutOfDateError, KeyboardInterrupt, SystemExit, GeneratorExit,
+    )):
         return False
     if isinstance(exc, (ValueError, TypeError, SyntaxError, ImportError, LookupError)):
         return False
@@ -198,6 +203,10 @@ async def _register_nodes(
         config["_workflow_name"] = workflow_name
         config["_department_id"] = node_data.get("department_id") or ""
         config["_status_bus"] = get_status_bus()
+        try:
+            prompt_of(config)
+        except PromptShapeError as exc:
+            raise WorkflowCompilationError(f"'{node_name}': {exc.message}") from None
         if pii_guard_config is not None:
             config["pii_guard_config"] = pii_guard_config
 
@@ -281,7 +290,7 @@ async def _register_nodes(
         {
             "name": cfg["node_name"],
             "description": cfg.get("description", ""),
-            "role": (cfg.get("prompt") or {}).get("role", ""),
+            "role": prompt_of(cfg).get("role", ""),
             "tools": [
                 (s if isinstance(s, str) else s.get("name", "") or s.get("skill_name", ""))
                 for s in (cfg.get("skills") or [])
@@ -369,7 +378,7 @@ async def _register_nodes(
     for _, gn, cfg in pending:
         if cfg.get("node_type") != "human":
             continue
-        role = ((cfg.get("prompt") or {}).get("role") or "").lower()
+        role = (prompt_of(cfg).get("role") or "").lower()
         name_lower = gn.lower()
         if any(m in role or m in name_lower for m in _CLARIFIER_MARKERS):
             clarifier_names.append(gn)
@@ -843,7 +852,7 @@ async def _inject_sequential_evaluators(
 
         node_data = node_data_by_id.get(agent_id, {})
         config = node_data.get("config", {})
-        prompt = config.get("prompt", {})
+        prompt = prompt_of(config)
         task_description = (
             prompt.get("task")
             or prompt.get("role")
@@ -1286,7 +1295,7 @@ def _normalise_human_node_config(config: dict[str, Any]) -> None:
     if config["approval_mode"] != "input":
         config["approval_mode"] = "input"
     config.pop("requires_approval", None)
-    config.setdefault("notification_channel", "approvals_page")
+    config.setdefault("notification_channel", DEFAULT_CHANNEL)
     config.setdefault("llm_config", {**_DEFAULT_HUMAN_LLM_CONFIG})
 
 

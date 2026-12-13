@@ -12,6 +12,7 @@ vi.mock('../utils/nodeDefaults', () => ({
 
 import type { StandaloneAgent } from '../types/agent';
 import type { ExecutionMode } from '../types/node';
+import { asRole } from './asRole';
 
 const MOCK_AGENT: StandaloneAgent = {
   id: 'a1',
@@ -28,6 +29,7 @@ const MOCK_AGENT: StandaloneAgent = {
 
 describe('AgentsPage', () => {
   beforeEach(() => {
+    asRole('Builder');
     useAgentStore.setState({
       agents: [],
       loading: false,

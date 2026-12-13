@@ -26,8 +26,9 @@ vi.mock('../api/jobPositions', () => ({
   getJobPosition: vi.fn(),
 }));
 
+vi.mock('../api/userTriggers', () => ({ getTriggerStatus: vi.fn().mockResolvedValue({ triggers: [] }) }));
 vi.mock('../api/approvals', () => ({
-  fetchApprovalsCategorised: vi.fn().mockResolvedValue({ to_give: [], to_receive: [], done: [] }),
+  listApprovals: vi.fn().mockResolvedValue({ to_give: [], to_receive: [], done: [] }),
   resolveApproval: vi.fn(),
 }));
 
@@ -58,17 +59,6 @@ vi.mock('../stores/authStore', () => ({
     sel({
       user: { id: 'u1', username: 'artemis', email: 'artemis@omen.io', platform_role: 'admin', workflow_access: [] },
       clearSession: vi.fn(),
-    }),
-}));
-
-vi.mock('../stores/uiStore', () => ({
-  useUIStore: (sel: (s: Record<string, unknown>) => unknown) =>
-    sel({
-      sidebarOpen: true,
-      isMobile: false,
-      toggleSidebar: vi.fn(),
-      setSidebarOpen: vi.fn(),
-      addToast: vi.fn(),
     }),
 }));
 

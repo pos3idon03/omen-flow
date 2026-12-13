@@ -1,9 +1,11 @@
 """Structured planning schema and plan-step normalisation."""
 
+import json
+from collections import Counter
 from enum import Enum
 from typing import Any, List, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from app.graph.nodes.node_utils import normalize_node_name, parse_json_field
 from app.utils.logger import get_logger
@@ -12,6 +14,10 @@ logger = get_logger(__name__)
 
 INPUT_MODES: set[str] = {"full", "scoped", "prompt_only"}
 _DEFAULT_INPUT_MODE = "full"
+_KEPT_FIELDS = ("data", "expected_output", "input_mode")  # what a step has besides its agent, task and place
+
+
+NO_STEPS = "planned:0_steps"  # the action of a supervisor that leaves the request to the writer
 
 
 def build_routing_schema(agent_names: list[str]) -> type[BaseModel]:
@@ -64,6 +70,15 @@ def build_routing_schema(agent_names: list[str]) -> type[BaseModel]:
                 "means 'wait for both step 1 AND step 3'."
             ),
         )
+        replaces: List[int] = Field(
+            default_factory=list,
+            description=(
+                "Only on a REPLAN: the numbers of the OPEN steps that this step "
+                "stands for. [2] for step 2, kept or changed; [2, 3] when it merges "
+                "steps 2 and 3; the same number on several steps when they split one. "
+                "Empty list [] for a step that is new work, and in a first plan."
+            ),
+        )
         input_mode: Literal["full", "scoped", "prompt_only"] = Field(
             default="full",
             description=(
@@ -95,7 +110,8 @@ def build_routing_schema(agent_names: list[str]) -> type[BaseModel]:
                 "in parallel; steps with unmet dependencies wait. On first "
                 "call, provide the FULL end-to-end plan covering every agent "
                 "needed. On replan, provide only the REMAINING steps "
-                "(modified as needed based on evaluation feedback)."
+                "(modified as needed based on evaluation feedback), each with "
+                "the open steps that it replaces."
             ),
         )
         clarification_question: str = Field(
@@ -146,118 +162,199 @@ def plan_step_to_dict(step: Any) -> dict[str, Any]:
         "expected_output": getattr(step, "expected_output", ""),
         "data": parse_json_field(getattr(step, "data", "{}"), {}),
         "depends_on": depends_on,
+        "replaces": list(getattr(step, "replaces", None) or []),
         "input_mode": _resolve_input_mode(step),
     }
-
-
-def backfill_missing_replan_steps(
-    new_steps: list[dict[str, Any]],
-    original_plan: list[dict[str, Any]],
-    completed_indices: set[int],
-    node_name: str = "supervisor",
-) -> list[dict[str, Any]]:
-    """Re-inject remaining original-plan steps the LLM omitted during replan.
-
-    When the evaluator rejects a step and the supervisor replans, the LLM
-    often only retries the failed step but forgets to include downstream
-    steps (e.g. image creation, email sending).  This function detects
-    missing steps by comparing agent names in the new plan against the
-    remaining (non-completed) steps from the original plan, then appends
-    any that are absent.
-
-    Dependency references in backfilled steps are adjusted so they point
-    at the correct step numbers in the merged plan.
-    """
-    if not original_plan or not new_steps:
-        return new_steps
-
-    remaining_original = [
-        (i, step) for i, step in enumerate(original_plan)
-        if i not in completed_indices
-    ]
-    if not remaining_original:
-        return new_steps
-
-    new_agent_names = {
-        normalize_node_name(s.get("agent_name", ""))
-        for s in new_steps
-    }
-
-    missing: list[dict[str, Any]] = []
-    for orig_idx, orig_step in remaining_original:
-        orig_agent = normalize_node_name(orig_step.get("agent_name", ""))
-        if orig_agent not in new_agent_names:
-            backfill_step = dict(orig_step)
-            missing.append(backfill_step)
-
-    if not missing:
-        return new_steps
-
-    logger.info(
-        "Supervisor '%s': replan backfill — LLM omitted %d step(s): %s. "
-        "Re-injecting from original plan.",
-        node_name,
-        len(missing),
-        ", ".join(s.get("agent_name", "?") for s in missing),
-    )
-
-    merged = list(new_steps) + missing
-
-    existing_agents_to_step: dict[str, int] = {}
-    for i, s in enumerate(merged):
-        agent = normalize_node_name(s.get("agent_name", ""))
-        existing_agents_to_step[agent] = i + 1
-
-    for step in merged[len(new_steps):]:
-        old_deps = step.get("depends_on") or []
-        if old_deps:
-            new_deps = []
-            for dep_num in old_deps:
-                dep_idx = dep_num - 1
-                if dep_idx < len(original_plan):
-                    dep_agent = normalize_node_name(
-                        original_plan[dep_idx].get("agent_name", "")
-                    )
-                    mapped = existing_agents_to_step.get(dep_agent)
-                    if mapped is not None:
-                        new_deps.append(mapped)
-            step["depends_on"] = new_deps if new_deps else []
-        if not step.get("depends_on"):
-            last_new_step = len(new_steps)
-            step["depends_on"] = [last_new_step]
-
-    return merged
 
 
 def normalize_plan_steps(
     raw_steps: list,
     name_lookup: dict[str, str],
 ) -> list[dict[str, Any]]:
-    """Convert LLM plan steps to normalised dicts with resolved agent names.
+    """Convert LLM plan steps to normalised dicts with resolved agent names, numbered from 1.
 
     Validates ``depends_on`` references: a step may only depend on steps
     with a lower step_number (no forward / circular references).  Invalid
     references are silently dropped.
     """
-    result: list[dict[str, Any]] = []
-    for i, step in enumerate(raw_steps):
-        d = plan_step_to_dict(step)
-        raw_name = d.get("agent_name", "")
-        safe = normalize_node_name(raw_name)
-        resolved = name_lookup.get(safe, safe)
-        d["agent_name"] = resolved
-        d["step_number"] = i + 1
-        if isinstance(d.get("data"), str):
-            d["data"] = parse_json_field(d["data"], {})
+    steps = _read_steps(raw_steps, name_lookup)
+    numbers = [s.get("step_number") for s in steps]
+    if len(set(numbers)) < len(numbers) or any(not isinstance(n, int) or n < 1 for n in numbers):
+        steps = [{**s, "step_number": place} for place, s in enumerate(steps, 1)]
+    return [{k: v for k, v in s.items() if k != "replaces"} for s in _placed(steps)]
 
-        raw_deps = d.get("depends_on")
-        if raw_deps and isinstance(raw_deps, list):
-            d["depends_on"] = [
-                dep for dep in raw_deps
-                if isinstance(dep, int) and 1 <= dep <= i
-            ]
-        else:
-            d["depends_on"] = []
 
-        result.append(d)
-    return result
+def why_unusable(raw_steps: list, plan: list[dict[str, Any]], completed: set[int]) -> str:
+    """Why the app cannot tell from this new plan what becomes of each open step, for the model. Empty when it can."""
+    if not raw_steps:
+        return "There is no plan that can be read in your answer."
+    steps = [plan_step_to_dict(s) for s in raw_steps]
+    open_numbers = {i for i in range(1, len(plan) + 1) if i - 1 not in completed}
+    named = {n for s in steps for n in s.get("replaces") or []}
+    seen = [(*_same(s), frozenset(s.get("replaces") or [])) for s in steps]
+    times = Counter(seen)
+
+    def runs_again(old: dict[str, Any]) -> bool:
+        """Whether a step is this completed one, and not an open one with the same task."""
+        return any(
+            (agent, task) == _same(old) and task not in {_same(plan[n - 1])[1] for n in replaces & open_numbers}
+            for agent, task, replaces in seen
+        )
+
+    reasons = (
+        ('No step has these open steps in "replaces"', open_numbers - named),
+        ('These numbers in "replaces" are no open steps', named - open_numbers),
+        ("These steps are completed and must not be in the plan", {
+            i for i, s in enumerate(plan, 1) if i not in open_numbers and runs_again(s)
+        }),
+        ("The same step is in the plan more than once", {
+            s.get("step_number", 0) for s, key in zip(steps, seen) if times[key] > 1
+        }),
+    )
+    return " ".join(f"{text}: {', '.join(map(str, sorted(numbers)))}." for text, numbers in reasons if numbers)
+
+
+def ask_about_new_work(raw_steps: list, plan: list[dict[str, Any]], completed: set[int]) -> str:
+    """The question whether new work for an agent is a step that it has completed, in other words. Empty without one."""
+    questions = []
+    for step in map(plan_step_to_dict, raw_steps):
+        done = [
+            f"  Step {i}. {s.get('agent_name', '?')}: {s.get('task', '?')}\n"
+            for i, s in enumerate(plan, 1) if i - 1 in completed and _same(s)[0] == _same(step)[0]
+        ]
+        if done and not step.get("replaces"):
+            questions.append(
+                f"Step {step.get('step_number', '?')} is new work. Is it one of these completed steps? Then leave it out.\n"
+                f"{''.join(done)}"
+            )
+    return "".join(questions)
+
+
+def last_answer(result: dict[str, Any]) -> str:
+    """What the model answered and which fields of it were wrong, for the model. It may hold private data: not for a log."""
+    answer, raw, wrong = result.get("parsed"), result.get("raw"), result.get("parsing_error")
+    if answer is not None:
+        said = answer.model_dump_json()
+    else:
+        calls = [*getattr(raw, "tool_calls", []), *getattr(raw, "invalid_tool_calls", [])]
+        said = json.dumps([c["args"] for c in calls], ensure_ascii=False) if calls else str(getattr(raw, "content", ""))
+    errors = wrong.errors() if isinstance(wrong, ValidationError) else []
+    fields = "".join(f"Wrong in it: {'.'.join(map(str, e['loc']))}: {e['msg']}\n" for e in errors)
+    return f"{fields}Your last answer was:\n{said}\n"
+
+
+def details(step: dict[str, Any]) -> str:
+    """The lines with what a step has besides its agent and task, where that is set."""
+    data, mode = step.get("data"), _resolve_input_mode(step)
+    shown = {
+        "data": data if isinstance(data, str) or not data else json.dumps(data, ensure_ascii=False),
+        "expected_output": step.get("expected_output"),
+        "input_mode": mode if mode != _DEFAULT_INPUT_MODE else "",
+    }
+    return "".join(f"\n      {field}: {value}" for field, value in shown.items() if value)
+
+
+def _same(step: dict[str, Any]) -> tuple[str, str]:
+    return normalize_node_name(step.get("agent_name", "")), " ".join(str(step.get("task")).split())
+
+
+def revised_plan(
+    raw_steps: list,
+    plan: list[dict[str, Any]],
+    completed: set[int],
+    name_lookup: dict[str, str],
+) -> tuple[list[dict[str, Any]], int]:
+    """The plan after a rejection, and how many of its steps are completed: those come first, as they were.
+
+    ``raw_steps`` are the steps of the LLM that replace the open ones; ``why_unusable``
+    has nothing against them. They get numbers of the app. Each waits for what the LLM
+    says and for what the steps it replaces waited for: for every step that stands for
+    it now. The LLM wins where that would be a circle.
+    """
+    done_numbers = [i + 1 for i in sorted(completed) if i < len(plan)]
+    old = {n: {**plan_step_to_dict(s), "step_number": n} for n, s in enumerate(plan, 1)}
+    done = _placed([old[n] for n in done_numbers])
+    new = _read_steps(raw_steps, name_lookup)
+    for raw, step in zip(raw_steps, new):
+        replaced = set(step.get("replaces") or [])
+        before = old[min(replaced)] if len(replaced) == 1 else None
+        if before and _same(before) == _same(step):
+            # The mode has a default, so only what the LLM has set shows whether it chose one.
+            chosen = raw if isinstance(raw, dict) else raw.model_fields_set
+            step.update({
+                field: before[field] for field in _KEPT_FIELDS
+                if before.get(field) and (not step.get(field) or field not in chosen)
+            })
+
+    # From here on a step is its index in ``steps``.
+    steps = [*done, *new]
+    places = range(len(done), len(steps))
+    now_at = {n: [i] for i, n in enumerate(done_numbers)} | {
+        n: [i for i in places if n in (steps[i].get("replaces") or [])] for n in old if n not in done_numbers
+    }
+
+    def meant(number: int, by: int) -> list[int]:
+        """The steps that the LLM means with this number: its own come first, unless a completed step fits better."""
+        own = [i for i in places if i != by and steps[i].get("step_number") == number]
+        if number in done_numbers and not any(i < by for i in own):
+            return now_at[number]
+        return own or now_at.get(number, [])
+
+    waits = [(i, j) for i in places for n in _numbers_waited_for(steps[i]) for j in meant(n, i)]
+    waits += [
+        (i, j) for n in old if n not in done_numbers for i in now_at[n]
+        for d in _numbers_waited_for(old[n]) for j in now_at.get(d, [])
+    ]
+    waits_for: list[set[int]] = [set() for _ in steps]
+    for i, j in waits:
+        if i not in _needed_for(j, waits_for):
+            waits_for[i].add(j)
+
+    order = list(range(len(done)))
+    for i in places:
+        order += [j for j in sorted(_needed_for(i, waits_for), key=lambda j: (len(_needed_for(j, waits_for)), j)) if j not in order]
+    place = {i: n for n, i in enumerate(order, 1)}
+    revised = [
+        {**steps[i], "step_number": place[i], "depends_on": sorted(place[j] for j in waits_for[i])}
+        for i in order[len(done):]
+    ]
+    return done + [{k: v for k, v in s.items() if k != "replaces"} for s in revised], len(done)
+
+
+def _needed_for(step: int, waits_for: list[set[int]]) -> set[int]:
+    """This step and all that must be done before it."""
+    needed, to_see = set(), [step]
+    while to_see:
+        i = to_see.pop()
+        if i not in needed:
+            needed.add(i)
+            to_see.extend(waits_for[i])
+    return needed
+
+
+def _numbers_waited_for(step: dict[str, Any]) -> list[int]:
+    waits_for = step.get("depends_on")
+    return [n for n in waits_for if isinstance(n, int)] if isinstance(waits_for, list) else []
+
+
+def _read_steps(raw_steps: list, name_lookup: dict[str, str]) -> list[dict[str, Any]]:
+    """The steps of the LLM, with the numbers it gave them."""
+    steps = [dict(plan_step_to_dict(step)) for step in raw_steps]
+    for step in steps:
+        safe = normalize_node_name(step.get("agent_name", ""))
+        step["agent_name"] = name_lookup.get(safe, safe)
+        if isinstance(step.get("data"), str):
+            step["data"] = parse_json_field(step["data"], {})
+    return steps
+
+
+def _placed(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The steps with the numbers of their places, also where they wait for each other. None waits for a later one."""
+    places, placed = {}, []
+    for place, step in enumerate(steps, 1):
+        placed.append({
+            **step, "step_number": place,
+            "depends_on": [places[n] for n in _numbers_waited_for(step) if n in places],
+        })
+        places[step["step_number"]] = place
+    return placed

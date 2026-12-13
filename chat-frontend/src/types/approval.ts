@@ -1,19 +1,12 @@
-export type ApprovalStatus = 'pending' | 'approved' | 'rejected';
+export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'superseded';
+export type ApprovalDecision = 'approved' | 'rejected';
 
 export interface ApprovalContentPreview {
-  type: 'linkedin_post' | 'email' | 'telegram_message' | 'review' | 'generic';
-  text?: string;
-  image_url?: string;
-  video_url?: string;
-  alt_text?: string;
-  article_url?: string;
-  article_title?: string;
-  visibility?: string;
-  to?: string;
-  subject?: string;
-  body?: string;
-  chat_id?: string;
+  type: 'review' | 'generic';
+  /** What the tool will really get, for a tool that waits for an answer. */
   args?: Record<string, string>;
+  /** The arguments are not complete. */
+  too_long?: boolean;
 }
 
 export interface OriginalInput {
@@ -23,11 +16,23 @@ export interface OriginalInput {
 
 export interface ApprovalMetadata {
   agent_name?: string;
-  action_type?: 'guard' | 'input' | 'gate' | 'clarification';
+  /** 'guard' for a tool that waits for an answer before it runs. */
+  action_type?: string;
   tool_name?: string | null;
   tool_display_name?: string | null;
   content_preview?: ApprovalContentPreview;
   original_input?: OriginalInput;
+  /** 'agent' when it was asked in a chat with one agent: `workflow_name` is then the name of the agent. */
+  target_type?: string;
+  /** A warning for whoever answers, in plain text: the action may have been done in part already. */
+  note?: string;
+  /** 'tool_failure' when the agent asks what to do about a tool that keeps failing; `failure` then says it all. */
+  question?: string;
+  failure?: string;
+  /** Why it was closed without an answer. `closed_reason` is a sentence, when there is one. */
+  closed_by?: string;
+  closed_reason?: string;
+  [key: string]: unknown;
 }
 
 export interface Approval {
@@ -51,3 +56,11 @@ export interface Approval {
 }
 
 export type ApprovalCategory = 'to_give' | 'to_receive' | 'approved' | 'rejected';
+
+export interface ApprovalLists {
+  /** Waiting for the person who is signed in. */
+  to_give: Approval[];
+  /** Asked for by that person, waiting for someone else. */
+  to_receive: Approval[];
+  done: Approval[];
+}

@@ -46,8 +46,8 @@ async def generate_query_variations(
     """
     t_start = time.monotonic()
     logger.info(
-        "generate_query_variations: query='%s' count=%d model=%s",
-        query[:100], count, llm_model,
+        "generate_query_variations: query_len=%d count=%d model=%s",
+        len(query), count, llm_model,
     )
 
     try:
@@ -65,7 +65,7 @@ async def generate_query_variations(
         raw = extract_text_content(response.content)
         variations = _parse_variations(raw, count)
     except Exception as e:
-        logger.error("Multi-query generation failed: %s", e)
+        logger.error("Multi-query generation failed: %s", type(e).__name__)
         variations = []
 
     result = [query] + variations

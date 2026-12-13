@@ -9,6 +9,7 @@ import TopAgentsChart from '../components/observability/TopAgentsChart';
 import OtherUsageChart from '../components/observability/OtherUsageChart';
 import WorkflowListTable from '../components/observability/WorkflowListTable';
 import AgentListTable from '../components/observability/AgentListTable';
+import { useCanBuild } from '../hooks/useRole';
 import LiveViewTable from '../components/observability/LiveViewTable';
 import { useObservabilityStore, useAnyLoading, daysAgo, today } from '../stores/observabilityStore';
 
@@ -55,6 +56,7 @@ export default function ObservabilityPage() {
   const liveRunsLoading = useObservabilityStore((s) => s.liveRunsLoading);
   const fetchLiveRuns = useObservabilityStore((s) => s.fetchLiveRuns);
   const forceStopRun = useObservabilityStore((s) => s.forceStopRun);
+  const canBuild = useCanBuild();
   const forceStoppingThreadIds = useObservabilityStore((s) => s.forceStoppingThreadIds);
 
   const handleUpdate = useCallback(() => {
@@ -160,7 +162,7 @@ export default function ObservabilityPage() {
             runs={liveRuns}
             loading={liveRunsLoading}
             stoppingIds={forceStoppingThreadIds}
-            onForceStop={forceStopRun}
+            onForceStop={canBuild ? forceStopRun : undefined}
           />
         </div>
       )}

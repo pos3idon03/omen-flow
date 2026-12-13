@@ -1,12 +1,16 @@
 import type { ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import ModelImage, { ImageLink, keepInlineImages } from './ModelImage';
+import ShownLink from './ShownLink';
 
 interface ChatMarkdownProps {
   content?: string;
   text?: string;
   className?: string;
   variant?: 'default' | 'compact';
+  /** The text can come from anywhere: loads no image, and shows the real address of each link. */
+  untrusted?: boolean;
 }
 
 const markdownComponents = {
@@ -55,7 +59,8 @@ const markdownComponents = {
   em: ({ children }: { children?: ReactNode }) => <em className="italic">{children}</em>,
   del: ({ children }: { children?: ReactNode }) => <del className="opacity-80">{children}</del>,
   code: ({ children, className: codeClassName }: { children?: ReactNode; className?: string }) => {
-    const isBlock = Boolean(codeClassName?.startsWith('language-'));
+    // Also one without a language: only a block keeps its line breaks.
+    const isBlock = codeClassName?.startsWith('language-') || String(children).includes('\n');
     if (isBlock) {
       return (
         <pre className="bg-spotify-black/50 rounded-lg p-3 overflow-x-auto my-2 text-xs">
@@ -91,23 +96,17 @@ const markdownComponents = {
       />
     );
   },
-  img: ({ src, alt }: { src?: string; alt?: string }) => (
-    <a href={src} target="_blank" rel="noopener noreferrer" className="block my-2">
-      <img
-        src={src}
-        alt={alt || 'Generated image'}
-        className="max-w-full rounded-lg border border-spotify-gray shadow-md"
-        loading="lazy"
-      />
-    </a>
-  ),
+  img: ModelImage,
 };
+
+const untrustedComponents = { ...markdownComponents, a: ShownLink, img: ImageLink };
 
 export default function ChatMarkdown({
   content,
   text,
   className,
   variant = 'default',
+  untrusted = false,
 }: ChatMarkdownProps) {
   const resolvedContent = content ?? text ?? '';
   const containerClass = className
@@ -115,7 +114,11 @@ export default function ChatMarkdown({
 
   return (
     <div className={containerClass}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        urlTransform={untrusted ? undefined : keepInlineImages}
+        components={untrusted ? untrustedComponents : markdownComponents}
+      >
         {resolvedContent}
       </ReactMarkdown>
     </div>

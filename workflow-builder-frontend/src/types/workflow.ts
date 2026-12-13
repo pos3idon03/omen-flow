@@ -68,16 +68,6 @@ export interface WorkflowDetail {
   memory_config: WorkflowMemoryConfig | null;
 }
 
-export interface WorkflowManifest {
-  id: string;
-  name: string;
-  description: string;
-  nodes: NodeResponse[];
-  edges: EdgeResponse[];
-  state_config: WorkflowStateConfig | null;
-  memory_config: WorkflowMemoryConfig | null;
-}
-
 export interface CreateWorkflowRequest {
   name: string;
   description: string;

@@ -1,45 +1,32 @@
 """MCP interactions for the Tool Instructions Creator page."""
 
-import importlib
-import json as _json
+import uuid
 from typing import Any
 
+import httpx
 from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.tools import ToolException
 
 from app.dal import tool_dal
-from app.features.tools.tool_manager import (
-    INTERNAL_MCP_KEYS,
+from app.features.approvals.without_reviewer import why_not_run
+from app.features.shared_files import names
+from app.features.tools.loaders.mcp import (
     REMOTE_MCP_SERVERS,
-    _internal_mcp_headers,
+    get_custom_tools,
+    internal_mcp_headers,
 )
-from app.utils.errors import ToolNotFoundError
+from app.utils.errors import ToolNotFoundError, WorkflowBuilderError
 from app.utils.logger import get_logger
+from app.utils.run_thread import as_run
 
 logger = get_logger(__name__)
 
-QUERY_PARAM_AUTH_SOURCES = frozenset({"alphavantage"})
 
-JSON_HEADER_AUTH_SOURCES: dict[str, dict[str, str]] = {
-    "mydata_toolkit": {
-        "user_id": "x-mydata-user-id",
-        "subscription_key": "x-mydata-subscription-key",
-    },
-}
-
-OAUTH_TOKEN_EXTRACTORS: dict[str, str] = {}
-
-NANGO_MCP_SOURCES = frozenset({
-    "nango_slack_toolkit",
-    "nango_asana_toolkit",
-    "nango_notion_toolkit",
-    "nango_github_toolkit",
-    "nango_atlassian_toolkit",
-    "nango_linear_toolkit",
-    "nango_figma_toolkit",
-    "nango_paypal_toolkit",
-    "nango_square_toolkit",
-})
-"""OAuth toolkits that use their vendor's official MCP server."""
+def what_went_wrong(exc: Exception) -> str:
+    """For the builder of the tool: what its server said, which ``get_custom_tools`` gives without keys. Nothing else."""
+    if isinstance(exc, (ToolException, ConnectionError, httpx.HTTPError)):
+        return str(exc) or type(exc).__name__
+    return "The server could not be reached, or did not answer as expected."
 
 
 async def _get_tool_config(tool_id: str) -> dict[str, Any]:
@@ -50,169 +37,30 @@ async def _get_tool_config(tool_id: str) -> dict[str, Any]:
     return tool
 
 
-
-def _resolve_mcp_connection(cfg: dict[str, Any]) -> dict[str, Any]:
-    """Build the MultiServerMCPClient connection dict for a tool config.
-
-    Handles built-in MCP tools (using REMOTE_MCP_SERVERS) and custom MCP
-    tools (using the url field).  Auth is applied as a Bearer header for
-    built-in servers and as a query-param for custom / alphavantage.
-    """
-    source = cfg.get("source_tool", "")
-    api_key = cfg.get("api_key", "")
-    name = cfg.get("name", "mcp_tool")
-
-    if source:
-        source_key = source.replace("_toolkit", "")
-        url = REMOTE_MCP_SERVERS.get(source_key, REMOTE_MCP_SERVERS.get(source, ""))
-        if not url:
-            url = cfg.get("url", "")
-    else:
-        url = cfg.get("url", "")
-
-    if not url:
-        raise ValueError(f"Tool '{name}' has no MCP URL configured")
-
-    effective_token = api_key
-    extractor_path = OAUTH_TOKEN_EXTRACTORS.get(source)
-    if extractor_path and api_key:
-        module_path, func_name = extractor_path.rsplit(".", 1)
-        mod = importlib.import_module(module_path)
-        fn = getattr(mod, func_name)
-        extracted = fn(api_key)
-        if extracted:
-            effective_token = extracted
-
-    conn: dict[str, Any] = {
-        "url": url,
-        "transport": "streamable_http",
-    }
-
-    if effective_token:
-        header_map = JSON_HEADER_AUTH_SOURCES.get(source)
-        if header_map:
-            try:
-                creds = _json.loads(effective_token)
-                conn["headers"] = {
-                    header: creds[key]
-                    for key, header in header_map.items()
-                    if creds.get(key)
-                }
-            except (_json.JSONDecodeError, KeyError):
-                conn["headers"] = {"Authorization": f"Bearer {effective_token}"}
-        elif source in QUERY_PARAM_AUTH_SOURCES:
-            separator = "&" if "?" in url else "?"
-            conn["url"] = f"{url}{separator}apikey={effective_token}"
-        elif not source:
-            auth_method = cfg.get("auth_method") or "api_key_query"
-            if auth_method == "bearer":
-                conn["headers"] = {"Authorization": f"Bearer {effective_token}"}
-            else:
-                separator = "&" if "?" in url else "?"
-                conn["url"] = f"{url}{separator}apikey={effective_token}"
-        else:
-            conn["headers"] = {"Authorization": f"Bearer {effective_token}"}
-
-    source_key = source.replace("_toolkit", "") if source else ""
-    if source_key in INTERNAL_MCP_KEYS:
-        internal_headers = _internal_mcp_headers()
-        if internal_headers:
-            conn.setdefault("headers", {}).update(internal_headers)
-
-    return {name: conn}
+def _bundled_service(cfg: dict[str, Any]) -> str | None:
+    """The bundled MCP service of a tool. None for a custom server."""
+    service = (cfg.get("source_tool") or "").removesuffix("_toolkit")
+    return service if service in REMOTE_MCP_SERVERS else None
 
 
 async def _get_mcp_tools(cfg: dict[str, Any]) -> list[Any]:
-    """Connect to the MCP server and return the list of LangChain tools."""
-    from langchain_mcp_adapters.client import MultiServerMCPClient
-
-    source = cfg.get("source_tool", "")
-    if source in NANGO_MCP_SOURCES:
-        return await _get_nango_proxy_tools(cfg)
-
-    conn = _resolve_mcp_connection(cfg)
-    client = MultiServerMCPClient(conn)
-    return await client.get_tools()
-
-
-NANGO_EXTERNAL_MCP_SOURCES = frozenset({
-    "nango_slack_toolkit",
-    "nango_asana_toolkit",
-    "nango_github_toolkit",
-    "nango_notion_toolkit",
-    "nango_atlassian_toolkit",
-    "nango_linear_toolkit",
-    "nango_figma_toolkit",
-    "nango_paypal_toolkit",
-    "nango_square_toolkit",
-})
-
-
-async def _get_nango_proxy_tools(cfg: dict[str, Any]) -> list[Any]:
-    """Load tools for Nango OAuth integrations.
-
-    For proxy-based integrations (e.g. Slack), instantiates the hand-written
-    tools. For external MCP integrations (e.g. Asana), connects to the
-    vendor's official MCP server using the Nango-managed OAuth token.
-    """
-    from app.dal import nango_connection_dal
-
-    source = cfg.get("source_tool", "")
+    """Connect to the bundled MCP service or the custom server of a tool, and return the list of LangChain tools."""
     name = cfg.get("name", "mcp_tool")
-    row = await nango_connection_dal.get_any_connection(source)
-    if not row:
-        raise ValueError(
-            f"No active Nango connection found for '{name}'. "
-            f"Please authenticate with the integration first."
-        )
-    connection_id = row["connection_id"]
+    if service := _bundled_service(cfg):
+        from langchain_mcp_adapters.client import MultiServerMCPClient
 
-    if source in NANGO_EXTERNAL_MCP_SOURCES:
-        return await _load_nango_mcp_tools(source, connection_id)
-    return _load_nango_proxy_tools(source, connection_id)
-
-
-def _load_nango_proxy_tools(source: str, connection_id: str) -> list[Any]:
-    """Instantiate the proxy-based tools for a given Nango source.
-
-    Only used for sources in NANGO_MCP_SOURCES that are NOT in
-    NANGO_EXTERNAL_MCP_SOURCES (i.e. purely proxy-based with no official
-    MCP server). After migrating all sources to external MCP, this is a
-    safety net.
-    """
-    raise ValueError(f"No proxy tool builder for source '{source}'")
-
-
-async def _load_nango_mcp_tools(source: str, connection_id: str) -> list[Any]:
-    """Load tools from an external MCP server using Nango OAuth token."""
-    if source == "nango_slack_toolkit":
-        from app.features.tools.nango_slack_tools import build_nango_slack_mcp_tools
-        return await build_nango_slack_mcp_tools(connection_id=connection_id)
-    elif source == "nango_asana_toolkit":
-        from app.features.tools.nango_asana_tools import build_nango_asana_tools
-        return await build_nango_asana_tools(connection_id=connection_id)
-    elif source == "nango_github_toolkit":
-        from app.features.tools.nango_github_tools import build_nango_github_mcp_tools
-        return await build_nango_github_mcp_tools(connection_id=connection_id)
-    elif source == "nango_notion_toolkit":
-        from app.features.tools.nango_notion_tools import build_nango_notion_mcp_tools
-        return await build_nango_notion_mcp_tools(connection_id=connection_id)
-    elif source == "nango_atlassian_toolkit":
-        from app.features.tools.nango_atlassian_tools import build_nango_atlassian_mcp_tools
-        return await build_nango_atlassian_mcp_tools(connection_id=connection_id)
-    elif source == "nango_linear_toolkit":
-        from app.features.tools.nango_linear_tools import build_nango_linear_mcp_tools
-        return await build_nango_linear_mcp_tools(connection_id=connection_id)
-    elif source == "nango_figma_toolkit":
-        from app.features.tools.nango_figma_tools import build_nango_figma_mcp_tools
-        return await build_nango_figma_mcp_tools(connection_id=connection_id)
-    elif source == "nango_paypal_toolkit":
-        from app.features.tools.nango_paypal_tools import build_nango_paypal_mcp_tools
-        return await build_nango_paypal_mcp_tools(connection_id=connection_id)
-    elif source == "nango_square_toolkit":
-        from app.features.tools.nango_square_tools import build_nango_square_mcp_tools
-        return await build_nango_square_mcp_tools(connection_id=connection_id)
-    raise ValueError(f"No MCP tool builder for source '{source}'")
+        tools = await MultiServerMCPClient({name: {
+            "url": REMOTE_MCP_SERVERS[service], "transport": "streamable_http", "headers": internal_mcp_headers(),
+        }}).get_tools()
+        if service != "drawio":  # as in the loader for agents: the others read and write files of the shared folder
+            for tool in tools:
+                names.keep_to_own_files(tool)
+        return tools
+    if not cfg.get("url"):
+        raise WorkflowBuilderError(f"Tool '{name}' has no MCP URL configured", status_code=400)
+    return await get_custom_tools(
+        name, cfg["url"], cfg.get("api_key") or "", cfg.get("auth_method") or "api_key_query",
+    )
 
 
 async def list_mcp_tools(tool_id: str) -> list[dict[str, str]]:
@@ -241,7 +89,19 @@ async def get_tool_schema(
                 "description": t.description,
             }
 
-    raise ValueError(f"Tool '{tool_name}' not found on the MCP server")
+    raise WorkflowBuilderError(f"Tool '{tool_name}' not found on the MCP server", status_code=404)
+
+
+async def _refused(cfg: dict[str, Any], tool_name: str) -> str | None:
+    """Why this tool is not run here, or None. Agents know a tool of a bundled service with the service in its name."""
+    source, service = cfg.get("source_tool") or "", _bundled_service(cfg)
+    if not service:
+        source = ""  # ``_get_mcp_tools`` takes the address of the entry, whatever source it names
+    elif not tool_name.startswith(f"{service}_"):
+        tool_name = f"{service}_{tool_name}"
+    return (await why_not_run([
+        {"tool_id": str(cfg["id"]), "source_tool": source, "tool_names": [tool_name]},
+    ]))(tool_name)
 
 
 async def invoke_mcp_tool(
@@ -255,14 +115,18 @@ async def invoke_mcp_tool(
 
     for t in tools:
         if t.name == tool_name:
+            if refused := await _refused(cfg, tool_name):
+                return {"success": False, "result": None, "error": refused}
             try:
-                result = await t.ainvoke(input_data)
+                # A conversation of its own, so it finds no file that another one has made.
+                run = {"configurable": {"thread_id": f"instructions-{uuid.uuid4().hex}"}}
+                result = await as_run(run, t.ainvoke(input_data))
                 return {"success": True, "result": result, "error": None}
             except Exception as exc:
-                logger.warning("MCP tool '%s' invocation failed: %s", tool_name, exc)
-                return {"success": False, "result": None, "error": str(exc)}
+                logger.warning("MCP tool '%s' invocation failed: %s", tool_name, type(exc).__name__)
+                return {"success": False, "result": None, "error": what_went_wrong(exc)}
 
-    raise ValueError(f"Tool '{tool_name}' not found on the MCP server")
+    raise WorkflowBuilderError(f"Tool '{tool_name}' not found on the MCP server", status_code=404)
 
 
 PRETTIFY_SYSTEM_PROMPT = """\

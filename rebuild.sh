@@ -11,7 +11,6 @@ FRONTENDS=(workflow-builder-frontend chat-frontend)
 
 IMAGE_SERVICES=(
     redis arq-ui neo4j
-    nango-db nango-server
     checkpoint-db phoenix-db phoenix
     prometheus loki promtail grafana cadvisor redis-exporter
 )
@@ -42,7 +41,9 @@ if [ ${#SERVICES[@]} -eq 0 ]; then
 
     if $DO_PULL; then
         echo "Pulling image-based services..."
-        docker compose pull "${IMAGE_SERVICES[@]}"
+        # No names: naming a service turns its profile on. This way only modules in
+        # use are pulled, and nothing asks for the password of another one.
+        docker compose pull --ignore-buildable
     fi
 
     if $DO_NO_CACHE; then

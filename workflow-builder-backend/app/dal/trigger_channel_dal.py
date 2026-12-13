@@ -109,13 +109,13 @@ async def get_by_user_and_type(
     return result.data[0] if result.data else None
 
 
-async def list_expiring(before_iso: str) -> list[dict[str, Any]]:
-    """Return active channels whose watch expires before the given ISO timestamp."""
+async def delete_user_channel(channel_id: str, user_id: str) -> bool:
+    """Delete a channel only if it belongs to ``user_id``."""
     result = (
         db_manager.table(TABLE)
-        .select("*")
-        .eq("is_active", True)
-        .lt("watch_expiration", before_iso)
+        .delete()
+        .eq("id", channel_id)
+        .eq("user_id", user_id)
         .execute()
     )
-    return result.data
+    return len(result.data) > 0

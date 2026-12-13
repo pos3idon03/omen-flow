@@ -10,6 +10,7 @@ import type {
   AgentListItem,
   LiveRunItem,
 } from '../types/observability';
+import { useUIStore } from './uiStore';
 import * as observabilityApi from '../api/observability';
 
 export function daysAgo(n: number): string {
@@ -191,8 +192,21 @@ export const useObservabilityStore = create<ObservabilityStore>((set, get) => ({
     next.add(threadId);
     set({ forceStoppingThreadIds: next });
     try {
-      await observabilityApi.forceStopRun(threadId);
-      set({ liveRuns: get().liveRuns.filter((r) => r.thread_id !== threadId) });
+      const result = await observabilityApi.forceStopRun(threadId);
+      const over = result.outcome === 'over' || result.outcome === 'nothing';
+      if (over || result.outcome === 'ended') {
+        set({ liveRuns: get().liveRuns.filter((r) => r.thread_id !== threadId) });
+      }
+      // The server sends a message only when it did not accept the stop.
+      const { addToast } = useUIStore.getState();
+      if (over) addToast('This run was already over.', 'info');
+      else if (result.outcome === 'not_yet' || result.outcome === 'not_begun') {
+        addToast('Stop requested. The run ends soon.', 'info');
+      } else if (result.outcome !== 'ended') {
+        addToast(result.message || 'Nothing was stopped.', 'error');
+      }
+    } catch (err) {
+      useUIStore.getState().addToast((err as Error).message, 'error');
     } finally {
       const updated = new Set(get().forceStoppingThreadIds);
       updated.delete(threadId);

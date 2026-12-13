@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Brain, Loader2, Trash2, Pin, PinOff, Pencil, Plus, X, Check } from 'lucide-react';
+import { useCanBuild } from '../../hooks/useRole';
+import { Brain, Loader2, Trash2, Pin, PinOff, Pencil, Plus, Check } from 'lucide-react';
 import SortableHeader from '../shared/SortableHeader';
+import Modal from '../shared/Modal';
 import { useTableSort } from '../../hooks/useTableSort';
 import { useUIStore } from '../../stores/uiStore';
 import {
@@ -58,6 +60,7 @@ interface CreateModalState {
 }
 
 export default function WorkflowMemoriesTab({ workflowId }: Props) {
+  const canBuild = useCanBuild();
   const [memories, setMemories] = useState<WorkflowMemory[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeFilter, setActiveFilter] = useState<string | null>(null);
@@ -201,16 +204,18 @@ export default function WorkflowMemoriesTab({ workflowId }: Props) {
             </span>
           )}
         </div>
-        <button
-          type="button"
-          onClick={() =>
-            setCreateModal({ open: true, content: '', memoryType: 'lesson', scope: 'workflow', pinned: true })
-          }
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-spotify-green text-spotify-black text-xs font-semibold hover:bg-spotify-green/90 transition-colors"
-        >
-          <Plus size={14} />
-          Add Memory
-        </button>
+        {canBuild && (
+          <button
+            type="button"
+            onClick={() =>
+              setCreateModal({ open: true, content: '', memoryType: 'lesson', scope: 'workflow', pinned: true })
+            }
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-spotify-green text-spotify-black text-xs font-semibold hover:bg-spotify-green/90 transition-colors"
+          >
+            <Plus size={14} />
+            Add Memory
+          </button>
+        )}
       </div>
 
       {/* Filter pills */}
@@ -302,6 +307,7 @@ export default function WorkflowMemoriesTab({ workflowId }: Props) {
                     <button
                       type="button"
                       onClick={() => handleTogglePin(memory)}
+                      disabled={!canBuild}
                       className={`p-1 rounded transition-colors ${
                         memory.pinned
                           ? 'text-spotify-green hover:text-spotify-green/70'
@@ -358,24 +364,26 @@ export default function WorkflowMemoriesTab({ workflowId }: Props) {
                     })}
                   </td>
                   <td className="py-3 px-4">
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => openEditModal(memory)}
-                        className="p-1.5 rounded text-spotify-lightgray hover:text-spotify-green hover:bg-spotify-green/10 transition-colors"
-                        title="Edit memory"
-                      >
-                        <Pencil size={14} />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDelete(memory.id)}
-                        className="p-1.5 rounded text-spotify-lightgray hover:text-red-400 hover:bg-red-500/10 transition-colors"
-                        title="Delete memory"
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    </div>
+                    {canBuild && (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(memory)}
+                          className="p-1.5 rounded text-spotify-lightgray hover:text-spotify-green hover:bg-spotify-green/10 transition-colors"
+                          title="Edit memory"
+                        >
+                          <Pencil size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDelete(memory.id)}
+                          className="p-1.5 rounded text-spotify-lightgray hover:text-red-400 hover:bg-red-500/10 transition-colors"
+                          title="Delete memory"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -386,18 +394,13 @@ export default function WorkflowMemoriesTab({ workflowId }: Props) {
 
       {/* Edit Modal */}
       {editModal.open && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
-          <div className="bg-spotify-darkgray rounded-xl border border-spotify-gray w-full max-w-lg p-6 space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-spotify-white">Edit Memory</h3>
-              <button
-                type="button"
-                onClick={() => setEditModal({ open: false, memory: null, content: '', memoryType: 'lesson' })}
-                className="p-1 rounded hover:bg-spotify-gray transition-colors text-spotify-lightgray"
-              >
-                <X size={16} />
-              </button>
-            </div>
+        <Modal
+          open
+          onClose={() => setEditModal({ open: false, memory: null, content: '', memoryType: 'lesson' })}
+          title="Edit Memory"
+          hasUnsavedInput={editModal.content !== editModal.memory?.content}
+        >
+          <div className="space-y-4">
 
             <div className="space-y-3">
               <div>
@@ -459,23 +462,18 @@ export default function WorkflowMemoriesTab({ workflowId }: Props) {
               </button>
             </div>
           </div>
-        </div>
+        </Modal>
       )}
 
       {/* Create Modal */}
       {createModal.open && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
-          <div className="bg-spotify-darkgray rounded-xl border border-spotify-gray w-full max-w-lg p-6 space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-spotify-white">Add Memory</h3>
-              <button
-                type="button"
-                onClick={() => setCreateModal({ open: false, content: '', memoryType: 'lesson', scope: 'workflow', pinned: true })}
-                className="p-1 rounded hover:bg-spotify-gray transition-colors text-spotify-lightgray"
-              >
-                <X size={16} />
-              </button>
-            </div>
+        <Modal
+          open
+          onClose={() => setCreateModal({ open: false, content: '', memoryType: 'lesson', scope: 'workflow', pinned: true })}
+          title="Add Memory"
+          hasUnsavedInput={!!createModal.content.trim()}
+        >
+          <div className="space-y-4">
 
             <div className="space-y-3">
               <div>
@@ -511,7 +509,7 @@ export default function WorkflowMemoriesTab({ workflowId }: Props) {
                   placeholder="Describe the knowledge or correction this workflow should always remember..."
                   maxLength={500}
                   rows={4}
-                  className="w-full bg-spotify-gray text-spotify-white text-sm rounded-lg px-3 py-2 border border-spotify-gray focus:border-spotify-green outline-none resize-none placeholder:text-spotify-lightgray/50"
+                  className="w-full bg-spotify-gray text-spotify-white text-sm rounded-lg px-3 py-2 border border-spotify-gray focus:border-spotify-green outline-none resize-none placeholder:text-spotify-lightgray"
                 />
                 <p className="text-[10px] text-spotify-lightgray mt-1 text-right">
                   {createModal.content.length}/500
@@ -572,7 +570,7 @@ export default function WorkflowMemoriesTab({ workflowId }: Props) {
               </button>
             </div>
           </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

@@ -28,7 +28,7 @@ describe('SignInPage', () => {
 
   it('renders form fields and submit button', () => {
     renderPage();
-    expect(screen.getByLabelText('Username')).toBeInTheDocument();
+    expect(screen.getByLabelText('Email')).toBeInTheDocument();
     expect(screen.getByLabelText('Password')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /sign in/i })).toBeInTheDocument();
   });
@@ -49,12 +49,12 @@ describe('SignInPage', () => {
     vi.mocked(authApi.login).mockResolvedValue(mockResponse);
 
     renderPage();
-    await user.type(screen.getByLabelText('Username'), 'admin');
+    await user.type(screen.getByLabelText('Email'), 'a@x.com');
     await user.type(screen.getByLabelText('Password'), 'secret');
     await user.click(screen.getByRole('button', { name: /sign in/i }));
 
     await waitFor(() => {
-      expect(authApi.login).toHaveBeenCalledWith('admin', 'secret');
+      expect(authApi.login).toHaveBeenCalledWith('a@x.com', 'secret');
     });
   });
 
@@ -63,7 +63,7 @@ describe('SignInPage', () => {
     vi.mocked(authApi.login).mockRejectedValue(new Error('Invalid credentials'));
 
     renderPage();
-    await user.type(screen.getByLabelText('Username'), 'bad');
+    await user.type(screen.getByLabelText('Email'), 'bad@x.com');
     await user.type(screen.getByLabelText('Password'), 'wrong');
     await user.click(screen.getByRole('button', { name: /sign in/i }));
 

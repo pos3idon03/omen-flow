@@ -11,6 +11,9 @@ import type { InlineLLMConfig } from '../../types/node';
 import type { LLMVendorResponse } from '../../types/llmVendors';
 import TextArea from '../shared/TextArea';
 import { Zap } from 'lucide-react';
+import { useCanBuild } from '../../hooks/useRole';
+import { isLost, LOST_REQUEST } from '../../utils/failedRequest';
+import { keyOptions } from '../../utils/savedKey';
 
 interface LLMConfigModalProps {
   open: boolean;
@@ -25,6 +28,7 @@ export default function LLMConfigModal({
   current,
   onSelect,
 }: LLMConfigModalProps) {
+  const canBuild = useCanBuild();
   const configs = useLLMStore((s) => s.configs);
   const fetchConfigs = useLLMStore((s) => s.fetchConfigs);
   const createConfig = useLLMStore((s) => s.createConfig);
@@ -43,8 +47,13 @@ export default function LLMConfigModal({
   const [llmType, setLlmType] = useState<LLMType>('read_only');
   const [llmStatus, setLlmStatus] = useState<LLMStatus>('production');
   const [notes, setNotes] = useState('');
-  const [copyFromConfigId, setCopyFromConfigId] = useState('');
+  const [chosenSourceId, setChosenSourceId] = useState('');
   const [loading, setLoading] = useState(false);
+  const [saveError, setSaveError] = useState('');
+
+  const keySources = keyOptions(configs, vendorName, baseUrl);
+  // A source that was chosen for another vendor or address does not count any more.
+  const copyFromConfigId = keySources.some((s) => s.value === chosenSourceId) ? chosenSourceId : '';
 
   useEffect(() => {
     if (open) {
@@ -67,18 +76,16 @@ export default function LLMConfigModal({
     setLlmType('read_only');
     setLlmStatus('production');
     setNotes('');
-    setCopyFromConfigId('');
+    setChosenSourceId('');
+    setSaveError('');
 
-    if (current?.llm?.vendor_name && current?.llm?.name) {
-      setVendorName(current.llm.vendor_name);
-      setModelName(current.llm.name);
-      return;
-    }
+    setVendorName(current?.llm?.vendor_name ?? '');
+    setModelName(current?.llm?.name ?? '');
+  }, [open, current]);
 
-    const nextVendor = getVendorNames(vendorCatalog)[0] ?? '';
-    const nextModel = getModelNames(vendorCatalog, nextVendor)[0] ?? '';
-    setVendorName(nextVendor);
-    setModelName(nextModel);
+  // On its own, because the list can arrive after something was chosen.
+  useEffect(() => {
+    if (open) setVendorName((chosen) => chosen || (getVendorNames(vendorCatalog)[0] ?? ''));
   }, [open, current, vendorCatalog]);
 
   useEffect(() => {
@@ -110,10 +117,11 @@ export default function LLMConfigModal({
 
   const handleCreate = async () => {
     setLoading(true);
+    setSaveError('');
     try {
       const credentialPayload = copyFromConfigId
         ? { copy_credentials_from_config_id: copyFromConfigId }
-        : { api_key: apiKey || null };
+        : { api_key: apiKey.trim() || null };
       const created = await createConfig({
         vendor_name: vendorName,
         name: modelName,
@@ -133,6 +141,8 @@ export default function LLMConfigModal({
         config_id: created.id,
       });
       onClose();
+    } catch (err) {
+      setSaveError(isLost(err) ? LOST_REQUEST : (err as Error).message);
     } finally {
       setLoading(false);
     }
@@ -164,7 +174,12 @@ export default function LLMConfigModal({
   const hasVendorCatalog = vendorOptions.length > 0;
 
   return (
-    <Modal open={open} onClose={onClose} title="LLM Configuration">
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="LLM Configuration"
+      hasUnsavedInput={mode === 'create' && (!!apiKey || !!notes.trim())}
+    >
       <div className="flex gap-2 mb-4">
         <button
           type="button"
@@ -174,26 +189,28 @@ export default function LLMConfigModal({
         >
           Select Existing
         </button>
-        <button
-          type="button"
-          onClick={() => {
-            setMode('create');
-            setLlmType('read_only');
-            setLlmStatus('production');
-            setNotes('');
-          }}
-          className={`px-3 py-1.5 rounded-full text-sm font-medium transition-colors
-            ${mode === 'create' ? 'bg-spotify-green text-white' : 'bg-spotify-gray text-spotify-silver'}`}
-        >
-          Create New
-        </button>
+        {canBuild && (
+          <button
+            type="button"
+            onClick={() => {
+              setMode('create');
+              setLlmType('read_only');
+              setLlmStatus('production');
+              setNotes('');
+            }}
+            className={`px-3 py-1.5 rounded-full text-sm font-medium transition-colors
+              ${mode === 'create' ? 'bg-spotify-green text-white' : 'bg-spotify-gray text-spotify-silver'}`}
+          >
+            Create New
+          </button>
+        )}
       </div>
 
       {mode === 'select' ? (
         <div className="space-y-4">
           {configs.length === 0 ? (
             <p className="text-sm text-spotify-lightgray">
-              No LLM configs found. Create one first.
+              No LLM configs found.{canBuild ? ' Create one first.' : ''}
             </p>
           ) : (
             <Select
@@ -280,7 +297,7 @@ export default function LLMConfigModal({
             maxLength={2000}
             rows={2}
           />
-          {vendorName.toLowerCase() === 'ollama' && (
+          {(vendorName.toLowerCase() === 'ollama' || baseUrl) && (
             <Input
               label="Base URL (optional)"
               placeholder="http://ollama:11434"
@@ -288,33 +305,30 @@ export default function LLMConfigModal({
               onChange={(e) => setBaseUrl(e.target.value)}
             />
           )}
-          {configs.filter((c) => c.has_api_key).length > 0 && (
+          {keySources.length > 0 && (
             <Select
               label="Copy credentials from existing config"
               value={copyFromConfigId}
               onChange={(e) => {
-                setCopyFromConfigId(e.target.value);
+                setChosenSourceId(e.target.value);
                 if (e.target.value) setApiKey('');
               }}
-              options={[
-                { value: '', label: '-- Enter manually --' },
-                ...configs
-                  .filter((c) => c.has_api_key)
-                  .map((c) => ({
-                    value: c.id,
-                    label: `${c.vendor_name} / ${c.name}${c.notes ? ` — ${c.notes.slice(0, 40)}` : ''}`,
-                  })),
-              ]}
+              options={[{ value: '', label: '-- Enter manually --' }, ...keySources]}
             />
           )}
           <Input
             label="API Key (optional)"
             type="password"
+            autoComplete="off"
             placeholder={copyFromConfigId ? 'Using credentials from selected config' : 'Uses default if empty'}
             value={apiKey}
             onChange={(e) => setApiKey(e.target.value)}
             disabled={!!copyFromConfigId}
+            aria-describedby="llm-create-error"
           />
+          {saveError && (
+            <p id="llm-create-error" role="alert" className="text-sm text-spotify-red break-words">{saveError}</p>
+          )}
           <div className="flex justify-end gap-3 pt-2">
             <Button variant="secondary" onClick={onClose}>Cancel</Button>
             <Button onClick={handleCreate} disabled={!vendorName || !modelName || !hasVendorCatalog || loading}>

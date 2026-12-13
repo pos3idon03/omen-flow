@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi, type MockInstance } from 'vitest';
 import { AUTH_TOKEN_KEY } from '../constants/auth';
+import { subscribeDeepAgentRunEvents } from '../api/deepAgent';
 import { subscribeRunEvents } from '../api/runs';
+import { streamPost } from '../api/sse';
 
 function mockFetchStream(events: string[] = ['data: {"type":"done"}\n']) {
   const stream = new ReadableStream({
@@ -85,22 +87,7 @@ describe('subscribeRunEvents reconnection', () => {
     }
 
     await vi.waitFor(() => expect(errorFn).toHaveBeenCalled(), { timeout: 500 });
-    expect(errorFn.mock.calls[0][0].message).toContain('could not be re-established');
-  });
-
-  it('does not retry when there is no cursor (first connection failure)', async () => {
-    fetchSpy = vi
-      .spyOn(globalThis, 'fetch')
-      .mockRejectedValue(new Error('Network error'));
-
-    const errorFn = vi.fn();
-    subscribeRunEvents('run-1', () => {}, errorFn, () => {});
-
-    await vi.advanceTimersByTimeAsync(100);
-
-    expect(errorFn).toHaveBeenCalled();
-    expect(errorFn.mock.calls[0][0].message).toContain('Network error');
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(errorFn.mock.calls[0][0].message).toContain('may still be at work');
   });
 
   it('does not reconnect after abort', async () => {
@@ -128,14 +115,15 @@ describe('subscribeRunEvents reconnection', () => {
     fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
       callCount++;
       if (callCount === 1) {
+        let sent = false;
         const stream = new ReadableStream({
-          start(controller) {
-            controller.enqueue(
-              new TextEncoder().encode('id: 42-0\ndata: {"type":"chunk","node":"a"}\n'),
-            );
-            controller.error(new Error('Connection reset'));
+          // An error drops what was not read yet, so it comes only with the next read.
+          pull(controller) {
+            if (sent) controller.error(new Error('Connection reset'));
+            else controller.enqueue(new TextEncoder().encode('id: 42-0\ndata: {"type":"chunk","node":"a"}\n'));
+            sent = true;
           },
-        });
+        }, { highWaterMark: 0 });
         return new Response(stream, { status: 200 });
       }
       return mockFetchStream(['id: 43-0\ndata: {"type":"done","response":"ok"}\n']);
@@ -147,11 +135,116 @@ describe('subscribeRunEvents reconnection', () => {
 
     await vi.advanceTimersByTimeAsync(3_000);
 
-    if (callCount >= 2) {
-      const [, init] = fetchSpy.mock.calls[1] as [string, RequestInit];
-      const headers = init.headers as Record<string, string>;
-      expect(headers['Last-Event-ID']).toBe('42-0');
-    }
+    expect(callCount).toBe(2);
+    const [, init] = fetchSpy.mock.calls[1] as [string, RequestInit];
+    const headers = init.headers as Record<string, string>;
+    expect(headers['Last-Event-ID']).toBe('42-0');
+  });
+
+  it('does not ask again after a refusal, and gives its sentence', async () => {
+    fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ detail: 'Not your run.' }), { status: 403 }),
+    );
+    const errorFn = vi.fn();
+    subscribeRunEvents('run-1', () => {}, errorFn, () => {}, '0');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(errorFn.mock.calls.map(([err]) => err.message)).toEqual(['Not your run.']);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 });
- 
+
+describe.each([
+  ['a run', subscribeRunEvents as typeof subscribeDeepAgentRunEvents],
+  ['a plan', subscribeDeepAgentRunEvents],
+])('the stream of %s', (_what, subscribe) => {
+  const [event, failed, done] = [vi.fn(), vi.fn(), vi.fn()];
+  const types = () => event.mock.calls.map(([e]) => e.type);
+  const cursors = () => vi.mocked(fetch).mock.calls.map(([, init]) => (init!.headers as Record<string, string>)['Last-Event-ID']);
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    [event, failed, done].forEach((f) => f.mockReset());
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  it('goes on where it was when a quiet one was closed without a last event', async () => {
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(mockFetchStream(['id: 5-0\ndata: {"type":"chunk"}\n\n']))
+      .mockResolvedValueOnce(mockFetchStream(['id: 6-0\ndata: {"type":"done"}\n\n']));
+    subscribe('r', event, failed, done);
+    await vi.advanceTimersByTimeAsync(2_100);
+    expect(types()).toEqual(['chunk', 'done']);
+    expect(cursors()).toEqual([undefined, '5-0']);
+    expect(done).toHaveBeenCalledTimes(1);
+    expect(failed).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('goes on when it was dropped before its first event', async () => {
+    vi.spyOn(globalThis, 'fetch')
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValueOnce(mockFetchStream(['id: 1-0\ndata: {"type":"done"}\n\n']));
+    subscribe('r', event, failed, done);
+    await vi.advanceTimersByTimeAsync(2_100);
+    expect(types()).toEqual(['done']);
+    expect(failed).not.toHaveBeenCalled();
+  });
+
+  it('is given up after a few empty ones, without a claim how it ended', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => mockFetchStream([': keepalive\n\n']));
+    subscribe('r', event, failed, done);
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(fetch).toHaveBeenCalledTimes(6);
+    expect(done).toHaveBeenCalledTimes(1);
+    expect(failed).not.toHaveBeenCalled();
+  });
+
+  it('is given up after a few lost ones', async () => {
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Failed to fetch'));
+    subscribe('r', event, failed, done);
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(fetch).toHaveBeenCalledTimes(6);
+    expect(failed.mock.calls.map(([err]) => err.message)).toEqual([expect.stringMatching(/may still be at work/)]);
+  });
+
+  it('is over with its last event, also when the connection drops after it', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      let sent = false;
+      return new Response(new ReadableStream({
+        pull(controller) {
+          if (sent) controller.error(new TypeError('reset'));
+          else controller.enqueue(new TextEncoder().encode('id: 1-0\ndata: {"type":"done"}\n\n'));
+          sent = true;
+        },
+      }, { highWaterMark: 0 }));
+    });
+    subscribe('r', event, failed, done);
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(done).toHaveBeenCalledTimes(1);
+    expect(failed).not.toHaveBeenCalled();
+  });
+
+  it('reports a fault of the page instead of hiding it', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => mockFetchStream(['id: 1-0\ndata: {"type":"chunk"}\n\ndata: {"type":"done"}\n\n']));
+    event.mockImplementation(() => { throw new Error('x is undefined'); });
+    subscribe('r', event, failed, done);
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(failed.mock.calls.map(([err]) => err.message)).toEqual(['x is undefined']);
+    expect(event).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+it('a fault of the page in the events of a request is reported, and bad lines are passed over', async () => {
+  vi.spyOn(globalThis, 'fetch').mockResolvedValue(mockFetchStream(['data: no json\n', 'data: {"type":"chunk"}\n']));
+  const [failed, done] = [vi.fn(), vi.fn()];
+  streamPost('/x', {}, () => { throw new Error('x is undefined'); }, failed, done);
+  await vi.waitFor(() => expect(failed).toHaveBeenCalledWith(expect.objectContaining({ message: 'x is undefined' })));
+  expect(done).not.toHaveBeenCalled();
+  vi.restoreAllMocks();
+});

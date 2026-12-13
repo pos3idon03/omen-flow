@@ -23,7 +23,7 @@ export default function ToastContainer() {
       {toasts.map((t) => (
         <div
           key={t.id}
-          className={`flex items-center gap-3 bg-spotify-gray border border-spotify-lightgray
+          className={`flex items-center gap-3 bg-spotify-gray border border-spotify-line
             rounded-lg px-4 py-3 shadow-xl animate-slide-up ${isMobile ? 'w-full' : 'min-w-[300px]'}`}
         >
           {icons[t.type]}

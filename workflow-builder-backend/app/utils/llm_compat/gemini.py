@@ -346,7 +346,7 @@ class GeminiNormalizer(MessageNormalizer):
         Gemini struggles to produce valid function calls when the input
         contains ``image_url`` content blocks alongside tool declarations.
         This method extracts the image URL into a plain-text reference so
-        the model can pass it to tools like ``nango_linkedin_create_image_post``
+        the model can pass it to tools that accept an image URL
         without entering the (buggy) multimodal + tool-calling code path.
         """
         for msg in messages:
@@ -433,6 +433,8 @@ class GeminiNormalizer(MessageNormalizer):
         Gemini requires strictly alternating user/model roles.  AI messages
         that carry tool calls are never merged so that the tool-call /
         tool-result pairing remains intact.
+
+        The messages given are the stored ones, so they stay as they are.
         """
         if not messages:
             return messages
@@ -446,7 +448,7 @@ class GeminiNormalizer(MessageNormalizer):
             prev = merged[-1]
 
             if isinstance(msg, HumanMessage) and isinstance(prev, HumanMessage):
-                prev.content = f"{prev.content}\n\n{msg.content}"
+                merged[-1] = prev.model_copy(update={"content": f"{prev.content}\n\n{msg.content}"})
                 continue
 
             if (
@@ -457,7 +459,7 @@ class GeminiNormalizer(MessageNormalizer):
             ):
                 prev_text = extract_text_content(prev.content)
                 msg_text = extract_text_content(msg.content)
-                prev.content = f"{prev_text}\n\n{msg_text}"
+                merged[-1] = prev.model_copy(update={"content": f"{prev_text}\n\n{msg_text}"})
                 continue
 
             merged.append(msg)
@@ -608,7 +610,7 @@ async def _retry_gemini_model(
             if transient_failures >= _TRANSIENT_MAX_RETRIES:
                 logger.error(
                     "Agent '%s' [%s]: transient LLM error persisted after %d attempts: %s",
-                    node_name, model_label, transient_failures, exc,
+                    node_name, model_label, transient_failures, type(exc).__name__,
                 )
                 raise
 
@@ -623,7 +625,7 @@ async def _retry_gemini_model(
             wait = delay + jitter
             logger.warning(
                 "Agent '%s' [%s]: transient LLM error (attempt %d/%d), retrying in %.1fs: %s",
-                node_name, model_label, transient_failures, _TRANSIENT_MAX_RETRIES, wait, exc,
+                node_name, model_label, transient_failures, _TRANSIENT_MAX_RETRIES, wait, type(exc).__name__,
             )
             await asyncio.sleep(wait)
 
@@ -664,7 +666,7 @@ class GeminiInvokeStrategy(InvokeStrategy):
 
             logger.warning(
                 "Agent '%s': primary Gemini LLM failed (%s: %s), trying fallback models",
-                node_name, type(primary_exc).__name__, primary_exc,
+                node_name, type(primary_exc).__name__, type(primary_exc).__name__,
             )
             last_exc = primary_exc
             from app.utils.llm_compat.fallback_sanitizer import sanitize_messages_for_fallback
@@ -676,7 +678,7 @@ class GeminiInvokeStrategy(InvokeStrategy):
                 except Exception as build_exc:
                     logger.warning(
                         "Agent '%s': failed to build %s fallback LLM: %s",
-                        node_name, tier, build_exc,
+                        node_name, tier, type(build_exc).__name__,
                     )
                     continue
 
@@ -696,7 +698,7 @@ class GeminiInvokeStrategy(InvokeStrategy):
                 except Exception as fb_exc:
                     logger.warning(
                         "Agent '%s': %s fallback LLM also failed: %s",
-                        node_name, tier, fb_exc,
+                        node_name, tier, type(fb_exc).__name__,
                     )
                     last_exc = fb_exc
                     continue

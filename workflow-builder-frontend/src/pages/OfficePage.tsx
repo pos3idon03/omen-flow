@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { Application as PixiApplication } from 'pixi.js';
+import { useCanBuild } from '../hooks/useRole';
 import TopBar from '../components/layout/TopBar';
 import Button from '../components/shared/Button';
 import Input from '../components/shared/Input';
 import TextArea from '../components/shared/TextArea';
+import SaveError from '../components/shared/SaveError';
 import { useDepartmentStore } from '../stores/departmentStore';
+import { useUIStore } from '../stores/uiStore';
 import { listOfficeJobPositions } from '../api/jobPositions';
 import { getStatusStreamUrl } from '../api/office';
 import OfficeRenderer, { type OfficeRendererHandle } from '../game/OfficeRenderer';
@@ -18,12 +21,15 @@ const DEPT_COLORS = [
 ];
 
 export default function OfficePage() {
+  const canBuild = useCanBuild();
+  const addToast = useUIStore((s) => s.addToast);
   const rendererRef = useRef<OfficeRendererHandle | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [app, setApp] = useState<PixiApplication | null>(null);
 
   const departments = useDepartmentStore((s) => s.departments);
   const fetchDepartments = useDepartmentStore((s) => s.fetchDepartments);
+  const departmentsFailed = useDepartmentStore((s) => s.error);
   const createDepartment = useDepartmentStore((s) => s.createDepartment);
   const updateDepartment = useDepartmentStore((s) => s.updateDepartment);
   const deleteDepartment = useDepartmentStore((s) => s.deleteDepartment);
@@ -35,15 +41,27 @@ export default function OfficePage() {
   const [formName, setFormName] = useState('');
   const [formDesc, setFormDesc] = useState('');
   const [formColor, setFormColor] = useState(DEPT_COLORS[0]);
+  const [saveError, setSaveError] = useState('');
+
+  const [positionsFailed, setPositionsFailed] = useState(false);
 
   const fetchPositions = useCallback(async () => {
+    setPositionsFailed(false);
     try {
       const resp = await listOfficeJobPositions();
+      if (!Array.isArray(resp?.job_positions)) throw new Error('The server sent no list of job positions.');
       setJobPositions(resp.job_positions);
     } catch {
       setJobPositions([]);
+      setPositionsFailed(true);
     }
   }, []);
+
+  const loadFailed = !!departmentsFailed || positionsFailed;
+  const tryAgain = () => {
+    void fetchDepartments();
+    void fetchPositions();
+  };
 
   useEffect(() => {
     fetchDepartments();
@@ -134,6 +152,7 @@ export default function OfficePage() {
     setFormName('');
     setFormDesc('');
     setFormColor(DEPT_COLORS[departments.length % DEPT_COLORS.length]);
+    setSaveError('');
     setFormOpen(true);
   };
 
@@ -142,31 +161,32 @@ export default function OfficePage() {
     setFormName(dept.name);
     setFormDesc(dept.description);
     setFormColor(dept.color);
+    setSaveError('');
     setFormOpen(true);
   };
 
   const handleFormSave = async () => {
     if (!formName.trim()) return;
-    if (editingDept) {
-      await updateDepartment(editingDept.id, {
-        name: formName.trim(),
-        description: formDesc.trim(),
-        color: formColor,
-      });
-    } else {
-      await createDepartment({
-        name: formName.trim(),
-        description: formDesc.trim(),
-        color: formColor,
-        icon: '',
-      });
+    setSaveError('');
+    try {
+      const fields = { name: formName.trim(), description: formDesc.trim(), color: formColor };
+      if (editingDept) await updateDepartment(editingDept.id, fields);
+      else await createDepartment({ ...fields, icon: '' });
+    } catch (err) {
+      setSaveError((err as Error).message);
+      return;
     }
     setFormOpen(false);
     await fetchPositions();
   };
 
   const handleDelete = async (id: string) => {
-    await deleteDepartment(id);
+    try {
+      await deleteDepartment(id);
+    } catch (err) {
+      addToast((err as Error).message, 'error');
+      return;
+    }
     await fetchPositions();
   };
 
@@ -205,8 +225,9 @@ export default function OfficePage() {
         )}
 
         <button
+          aria-label={panelOpen ? 'Hide the departments' : 'Show the departments'}
           onClick={() => setPanelOpen(!panelOpen)}
-          className="absolute right-0 top-1/2 -translate-y-1/2 z-10 bg-spotify-gray hover:bg-spotify-lightgray text-spotify-white p-1 rounded-l-md transition-all"
+          className="absolute right-0 top-1/2 -translate-y-1/2 z-10 bg-spotify-gray hover:bg-spotify-line text-spotify-white p-1 rounded-l-md transition-all"
           style={{ right: panelOpen ? '320px' : '0' }}
         >
           {panelOpen ? <ChevronRight size={16} /> : <ChevronLeft size={16} />}
@@ -216,14 +237,16 @@ export default function OfficePage() {
           <aside className="w-80 bg-spotify-darkgray border-l border-spotify-gray flex flex-col shrink-0 overflow-hidden">
             <div className="px-4 py-3 border-b border-spotify-gray flex items-center justify-between">
               <h2 className="text-sm font-bold text-spotify-white">Departments</h2>
-              <Button size="sm" onClick={openCreateForm}>
-                <Plus size={12} /> Add
-              </Button>
+              {canBuild && (
+                <Button size="sm" onClick={openCreateForm}>
+                  <Plus size={12} /> Add
+                </Button>
+              )}
             </div>
 
             <div className="flex-1 overflow-y-auto p-3 space-y-2">
               {formOpen && (
-                <div className="bg-spotify-gray rounded-lg p-3 space-y-3 border border-spotify-lightgray/30">
+                <div className="bg-spotify-gray rounded-lg p-3 space-y-3 border border-spotify-line/30">
                   <p className="text-xs font-medium text-spotify-silver">
                     {editingDept ? 'Edit Department' : 'New Department'}
                   </p>
@@ -260,6 +283,7 @@ export default function OfficePage() {
                       />
                     </div>
                   </div>
+                  <SaveError text={saveError} />
                   <div className="flex gap-2 justify-end">
                     <Button size="sm" variant="secondary" onClick={() => setFormOpen(false)}>
                       Cancel
@@ -271,9 +295,18 @@ export default function OfficePage() {
                 </div>
               )}
 
-              {departments.length === 0 && !formOpen && (
+              {loadFailed && (
+                <div role="alert" className="rounded-lg border border-spotify-gray bg-spotify-gray/40 p-3 text-center">
+                  <p className="text-xs text-spotify-silver">The office could not be loaded.</p>
+                  <Button size="sm" variant="secondary" className="mt-2" onClick={tryAgain}>
+                    Try again
+                  </Button>
+                </div>
+              )}
+
+              {departments.length === 0 && !formOpen && !loadFailed && (
                 <p className="text-xs text-spotify-lightgray text-center py-8">
-                  No departments yet. Create one to organize your job positions.
+                  No departments yet.{canBuild && ' Create one to organize your job positions.'}
                 </p>
               )}
 
@@ -291,24 +324,30 @@ export default function OfficePage() {
                         className="w-3 h-3 rounded-full shrink-0"
                         style={{ backgroundColor: dept.color }}
                       />
-                      <span className="text-sm text-spotify-white font-medium flex-1 truncate">
+                      <span className="text-sm text-spotify-white font-medium flex-1 truncate" title={dept.name}>
                         {dept.name}
                       </span>
                       <span className="text-[10px] text-spotify-lightgray">
                         {deptPositions.length}
                       </span>
-                      <button
-                        onClick={() => openEditForm(dept)}
-                        className="text-spotify-silver hover:text-spotify-white p-1 transition-colors"
-                      >
-                        <Edit3 size={12} />
-                      </button>
-                      <button
-                        onClick={() => handleDelete(dept.id)}
-                        className="text-spotify-silver hover:text-red-400 p-1 transition-colors"
-                      >
-                        <Trash2 size={12} />
-                      </button>
+                      {canBuild && (
+                        <>
+                          <button
+                            aria-label={`Edit ${dept.name}`}
+                            onClick={() => openEditForm(dept)}
+                            className="text-spotify-silver hover:text-spotify-white p-1 transition-colors"
+                          >
+                            <Edit3 size={12} />
+                          </button>
+                          <button
+                            aria-label={`Delete ${dept.name}`}
+                            onClick={() => handleDelete(dept.id)}
+                            className="text-spotify-silver hover:text-red-400 p-1 transition-colors"
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        </>
+                      )}
                     </div>
                     {dept.description && (
                       <p className="text-[10px] text-spotify-lightgray mt-1 ml-5">

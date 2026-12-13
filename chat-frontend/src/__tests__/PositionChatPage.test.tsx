@@ -52,7 +52,7 @@ vi.mock('../api/workflows', () => ({
 }));
 
 vi.mock('../api/approvals', () => ({
-  fetchApprovalsCategorised: vi.fn().mockResolvedValue({ to_give: [], to_receive: [], done: [] }),
+  listApprovals: vi.fn().mockResolvedValue({ to_give: [], to_receive: [], done: [] }),
   resolveApproval: vi.fn(),
 }));
 
@@ -90,8 +90,8 @@ vi.mock('../stores/chatStore', () => ({
       running: false,
       activeNodeName: null,
       loadingHistory: false,
+      historyErrors: {},
       hasMore: {},
-      interruptPending: false,
       pendingRouteMatch: null,
       getActiveMessages: () => [],
       uploading: false,

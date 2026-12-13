@@ -1,3 +1,5 @@
+import type { StopOutcome } from './execution';
+
 export interface TokenUsagePoint {
   date: string;
   prompt_tokens: number;
@@ -172,6 +174,8 @@ export interface LiveRunItem {
   started_at: string | null;
   current_step: string;
   status: LiveRunStatus;
+  /** Why a run with an error did not finish, when that is known. */
+  reason?: string;
 }
 
 export interface LiveRunsResponse {
@@ -180,8 +184,11 @@ export interface LiveRunsResponse {
 
 export interface ForceStopResponse {
   stopped: boolean;
+  outcome: StopOutcome;
   thread_id: string;
   in_memory_cancelled: boolean;
+  /** Empty when `stopped` is true. */
+  message: string;
 }
 
 export interface AgentListItem {

@@ -1,4 +1,5 @@
-import apiClient, { getAuthHeaders } from './client';
+import apiClient from './client';
+import { streamPost } from './sse';
 import type {
   StandaloneAgent,
   AgentListResponse,
@@ -75,57 +76,11 @@ export function streamAgentChat(
   onError: (err: Error) => void,
   onDone: () => void,
 ): AbortController {
-  const controller = new AbortController();
-  const baseURL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
-
-  fetch(`${baseURL}/agents/${agentId}/chat/stream`, {
-    method: 'POST',
-    headers: getAuthHeaders(),
-    body: JSON.stringify({
-      message,
-      thread_id: threadId,
-      attachments,
-    }),
-    signal: controller.signal,
-  })
-    .then(async (response) => {
-      if (!response.ok) {
-        throw new Error(`Agent chat stream failed: ${response.status}`);
-      }
-      const reader = response.body?.getReader();
-      if (!reader) throw new Error('No readable stream');
-
-      const decoder = new TextDecoder();
-      let buffer = '';
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop() || '';
-
-        for (const line of lines) {
-          if (line.startsWith('data: ')) {
-            try {
-              const parsed = JSON.parse(line.slice(6)) as AgentChatEvent;
-              onEvent(parsed);
-            } catch {
-              /* skip non-JSON lines */
-            }
-          }
-        }
-      }
-      onDone();
-    })
-    .catch((err) => {
-      if (err.name !== 'AbortError') onError(err);
-    });
-
-  return controller;
+  const body = { message, thread_id: threadId, attachments };
+  return streamPost(`/agents/${agentId}/chat/stream`, body, onEvent, onError, onDone, 'Agent chat stream failed');
 }
 
+/** Answers the question `interruptId`, which is on the screen. */
 export function resumeAgentChat(
   agentId: string,
   threadId: string,
@@ -134,52 +89,10 @@ export function resumeAgentChat(
   onEvent: (event: AgentChatEvent) => void,
   onError: (err: Error) => void,
   onDone: () => void,
+  interruptId?: string,
 ): AbortController {
-  const controller = new AbortController();
-  const baseURL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
-
-  fetch(`${baseURL}/agents/${agentId}/chat/${threadId}/resume`, {
-    method: 'POST',
-    headers: getAuthHeaders(),
-    body: JSON.stringify({ decision, feedback }),
-    signal: controller.signal,
-  })
-    .then(async (response) => {
-      if (!response.ok) {
-        throw new Error(`Agent resume stream failed: ${response.status}`);
-      }
-      const reader = response.body?.getReader();
-      if (!reader) throw new Error('No readable stream');
-
-      const decoder = new TextDecoder();
-      let buffer = '';
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop() || '';
-
-        for (const line of lines) {
-          if (line.startsWith('data: ')) {
-            try {
-              const parsed = JSON.parse(line.slice(6)) as AgentChatEvent;
-              onEvent(parsed);
-            } catch {
-              /* skip non-JSON lines */
-            }
-          }
-        }
-      }
-      onDone();
-    })
-    .catch((err) => {
-      if (err.name !== 'AbortError') onError(err);
-    });
-
-  return controller;
+  const body = { decision, feedback, interrupt_id: interruptId };
+  return streamPost(`/agents/${agentId}/chat/${threadId}/resume`, body, onEvent, onError, onDone, 'Agent resume stream failed');
 }
 
 // ── Planner conversation persistence ──────────────────────────────
@@ -239,49 +152,5 @@ export function streamAgentPlanner(
   onError: (err: Error) => void,
   onDone: () => void,
 ): AbortController {
-  const controller = new AbortController();
-  const baseURL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
-
-  fetch(`${baseURL}/agents/planner/stream`, {
-    method: 'POST',
-    headers: getAuthHeaders(),
-    body: JSON.stringify(request),
-    signal: controller.signal,
-  })
-    .then(async (response) => {
-      if (!response.ok) {
-        throw new Error(`Agent planner stream failed: ${response.status}`);
-      }
-      const reader = response.body?.getReader();
-      if (!reader) throw new Error('No readable stream');
-
-      const decoder = new TextDecoder();
-      let buffer = '';
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop() || '';
-
-        for (const line of lines) {
-          if (line.startsWith('data: ')) {
-            try {
-              const parsed = JSON.parse(line.slice(6)) as AgentPlannerStreamEvent;
-              onEvent(parsed);
-            } catch {
-              /* skip non-JSON lines */
-            }
-          }
-        }
-      }
-      onDone();
-    })
-    .catch((err) => {
-      if (err.name !== 'AbortError') onError(err);
-    });
-
-  return controller;
+  return streamPost('/agents/planner/stream', { ...request }, onEvent, onError, onDone, 'Agent planner stream failed');
 }

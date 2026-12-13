@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import React from 'react';
 
@@ -79,6 +79,9 @@ vi.mock('../api/office', () => ({
 }));
 
 import OfficePage from '../pages/OfficePage';
+import { asRole } from './asRole';
+
+beforeEach(() => asRole('Builder'));
 
 describe('OfficePage', () => {
   it('renders the top bar with office title', () => {

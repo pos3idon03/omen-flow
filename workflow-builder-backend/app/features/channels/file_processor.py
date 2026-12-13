@@ -8,19 +8,17 @@ microservice which stores the document for iterative page-by-page
 reading by the agent.
 """
 
-import os
+import asyncio
 
 from app.dal import storage_dal
 from app.dtos.attachment_dto import AttachmentPayload
-from app.utils.config import get_shared_files_dir
+from app.features.shared_files import names
+from app.utils.config import get_documents_reader_url
 from app.utils.logger import get_logger
-from app.utils.safe_filename import sanitize_filename, sanitize_for_mcp
+from app.utils.safe_filename import sanitize_filename
 
 logger = get_logger(__name__)
 
-DOCUMENTS_READER_URL = os.getenv("DOCUMENTS_READER_URL", "").rstrip("/")
-
-SHARED_VOLUME_DIR = get_shared_files_dir()
 MAX_FILE_SIZE = 25 * 1024 * 1024  # 25 MB
 
 IMAGE_MIMES = {"image/jpeg", "image/png", "image/gif", "image/webp"}
@@ -76,96 +74,11 @@ def validate_file(filename: str, content_type: str, size: int) -> None:
 
 
 async def process_file(
-    file_bytes: bytes,
-    filename: str,
-    content_type: str,
-    *,
-    pdf_ocr_mode: str = "pymupdf",
-    llm_model: str | None = None,
-    llm_api_key: str | None = None,
-    llm_model_type: str = "",
-    llm_api_base: str = "",
+    file_bytes: bytes, filename: str, content_type: str, *, folder: str,
 ) -> AttachmentPayload:
-    """Upload a file to storage and process it according to its type.
-
-    For PDFs the file is uploaded to the documents-reader microservice which
-    stores it for iterative reading; no text is extracted at upload time.
-
-    When ``pdf_ocr_mode`` is ``"llm_ocr"`` and ``llm_model`` is provided,
-    both images and PDFs are processed by the agent's own LLM via vision,
-    bypassing PaddleOCR / PyMuPDF / documents-reader entirely.
-
-    If ``llm_model_type`` is ``"ocr"``, the vendor's dedicated OCR API is
-    called instead of the chat completions endpoint.
-
-    Returns a fully populated ``AttachmentPayload``.
-    """
-    filename = sanitize_filename(filename)
-    file_type = classify_mime(content_type)
-    folder = file_type
-    upload_result = await storage_dal.upload_file(
-        file_bytes, filename, content_type, folder=folder,
-    )
-    signed_url = upload_result["signed_url"]
-    storage_path = upload_result["path"]
-
-    extracted_text: str | None = None
-    ocr_text: str | None = None
-    image_url: str | None = None
-    document_id: str | None = None
-    total_pages: int | None = None
-    shared_fname: str | None = None
-
-    use_llm_ocr = pdf_ocr_mode == "llm_ocr" and llm_model
-
-    if file_type == "image":
-        image_url = signed_url
-        if use_llm_ocr:
-            extracted_text = await _process_image_llm_ocr(
-                file_bytes, filename, llm_model, llm_api_key or "",
-                model_type=llm_model_type, api_base=llm_api_base,
-            )
-        else:
-            extracted_text = await _process_image_ocr(file_bytes, filename)
-
-    elif file_type == "voice":
-        extracted_text = await _process_voice(file_bytes, filename)
-
-    elif file_type == "excel":
-        extracted_text = _process_excel(file_bytes, filename)
-
-    elif file_type == "powerpoint":
-        extracted_text = _process_powerpoint(file_bytes, filename)
-
-    elif file_type == "pdf":
-        if use_llm_ocr:
-            extracted_text = await _process_pdf_llm_ocr(
-                file_bytes, filename, llm_model, llm_api_key or "",
-                model_type=llm_model_type, api_base=llm_api_base,
-            )
-        else:
-            document_id, total_pages, shared_fname = await _process_pdf(
-                file_bytes, filename, pdf_ocr_mode=pdf_ocr_mode,
-            )
-
-    elif file_type == "document":
-        document_id, total_pages, shared_fname = await _process_document(
-            file_bytes, filename, pdf_ocr_mode=pdf_ocr_mode,
-        )
-
-    return AttachmentPayload(
-        file_url=signed_url,
-        file_type=file_type,
-        mime_type=content_type,
-        original_name=filename,
-        extracted_text=extracted_text,
-        ocr_text=ocr_text,
-        image_url=image_url,
-        storage_path=storage_path,
-        document_id=document_id,
-        total_pages=total_pages,
-        shared_filename=shared_fname,
-    )
+    """Store a file that somebody sent to a bot, and read it at once. ``folder`` says whose it is."""
+    stored = await upload_file_only(file_bytes, filename, content_type, folder=folder)
+    return AttachmentPayload(**await _read(stored.model_dump(), file_bytes))
 
 
 async def _process_image_ocr(file_bytes: bytes, filename: str) -> str | None:
@@ -202,7 +115,7 @@ async def _extract_single_image(
         )
 
     from app.features.channels.ocr_extractor import extract_text_with_llm_vision
-    return await extract_text_with_llm_vision(file_bytes, filename, model, api_key)
+    return await extract_text_with_llm_vision(file_bytes, filename, model, api_key, api_base=api_base)
 
 
 async def _process_pdf_llm_ocr(
@@ -217,12 +130,10 @@ async def _process_pdf_llm_ocr(
     """
     import fitz
 
-    _copy_to_shared_volume(file_bytes, filename)
-
     try:
         doc = fitz.open(stream=file_bytes, filetype="pdf")
     except Exception as exc:
-        logger.error("PyMuPDF failed to open %s: %s", filename, exc)
+        logger.error("PyMuPDF failed to open a PDF: %s", type(exc).__name__)
         return None
 
     page_texts: list[str] = []
@@ -241,7 +152,7 @@ async def _process_pdf_llm_ocr(
             else:
                 page_texts.append(f"--- Page {page_idx + 1} ---\n(no text extracted)")
         except Exception as exc:
-            logger.warning("LLM OCR failed on page %d of %s: %s", page_idx + 1, filename, exc)
+            logger.warning("LLM OCR failed on page %d of a PDF: %s", page_idx + 1, type(exc).__name__)
             page_texts.append(f"--- Page {page_idx + 1} ---\n(extraction failed)")
 
     doc.close()
@@ -251,8 +162,7 @@ async def _process_pdf_llm_ocr(
 
     result = "\n\n".join(page_texts)
     logger.info(
-        "LLM vision OCR extracted %d chars from %d pages of %s",
-        len(result), len(page_texts), filename,
+        "LLM vision OCR extracted %d chars from %d pages", len(result), len(page_texts),
     )
     return result
 
@@ -266,14 +176,12 @@ async def _process_voice(file_bytes: bytes, filename: str) -> str:
 def _process_excel(file_bytes: bytes, filename: str) -> str:
     from app.features.channels.document_extractor import extract_excel_content
 
-    _copy_to_shared_volume(file_bytes, filename)
     return extract_excel_content(file_bytes, filename)
 
 
 def _process_powerpoint(file_bytes: bytes, filename: str) -> str:
     from app.features.channels.document_extractor import extract_powerpoint_text
 
-    _copy_to_shared_volume(file_bytes, filename)
     return extract_powerpoint_text(file_bytes, filename)
 
 
@@ -282,33 +190,28 @@ async def _process_pdf(
     filename: str,
     *,
     pdf_ocr_mode: str = "pymupdf",
+    shared_name: str | None,
 ) -> tuple[str | None, int | None, str | None]:
     """Process a PDF and return ``(document_id, total_pages, shared_filename)``.
 
-    When *pdf_ocr_mode* is ``"markitdown"`` the PDF is only copied to the
-    shared volume so the MarkItDown MCP tool can convert it at agent runtime.
+    When *pdf_ocr_mode* is ``"markitdown"`` nothing happens here: the MarkItDown
+    MCP tool converts the copy on the shared volume at agent runtime.
     No documents-reader call is made and ``document_id`` stays ``None``.
 
     For other modes the PDF is uploaded to documents-reader for iterative
     page-by-page reading by the agent.
     """
-    _copy_to_shared_volume(file_bytes, filename)
-    safe_name = sanitize_for_mcp(filename)
-
     if pdf_ocr_mode == "markitdown":
-        logger.info(
-            "PDF '%s' prepared for MarkItDown processing on shared volume",
-            filename,
-        )
-        return None, None, safe_name
+        return None, None, shared_name
 
-    if not DOCUMENTS_READER_URL:
+    reader_url = get_documents_reader_url()
+    if not reader_url:
         logger.warning("DOCUMENTS_READER_URL not set; PDF will have no document_id")
         return None, None, None
 
     import httpx
 
-    url = f"{DOCUMENTS_READER_URL}/pdf/upload"
+    url = f"{reader_url}/pdf/upload"
 
     try:
         async with httpx.AsyncClient(timeout=300) as client:
@@ -322,12 +225,11 @@ async def _process_pdf(
             doc_id = data["document_id"]
             pages = data["total_pages"]
             logger.info(
-                "PDF '%s' uploaded to documents-reader: document_id=%s, pages=%d, method=%s",
-                filename, doc_id, pages, pdf_ocr_mode,
+                "PDF uploaded to documents-reader: pages=%d, method=%s", pages, pdf_ocr_mode,
             )
             return doc_id, pages, None
     except Exception as exc:
-        logger.error("documents-reader upload failed for %s: %s", filename, exc)
+        logger.error("documents-reader upload failed: %s", type(exc).__name__)
         return None, None, None
 
 
@@ -336,24 +238,19 @@ async def _process_document(
     filename: str,
     *,
     pdf_ocr_mode: str = "pymupdf",
+    shared_name: str | None,
 ) -> tuple[str | None, int | None, str | None]:
     """Process a DOCX and return ``(document_id, total_pages, shared_filename)``.
 
-    When *pdf_ocr_mode* is ``"markitdown"`` the file is only copied to the
-    shared volume for MarkItDown processing.  Otherwise it is uploaded to the
+    When *pdf_ocr_mode* is ``"markitdown"`` the copy on the shared volume is for
+    MarkItDown, and nothing happens here.  Otherwise it is uploaded to the
     documents-reader microservice for iterative page-by-page reading.
     """
-    _copy_to_shared_volume(file_bytes, filename)
-    safe_name = sanitize_for_mcp(filename)
-
     if pdf_ocr_mode == "markitdown":
-        logger.info(
-            "DOCX '%s' prepared for MarkItDown processing on shared volume",
-            filename,
-        )
-        return None, None, safe_name
+        return None, None, shared_name
 
-    if not DOCUMENTS_READER_URL:
+    reader_url = get_documents_reader_url()
+    if not reader_url:
         logger.warning("DOCUMENTS_READER_URL not set; DOCX will have no document_id")
         return None, None, None
 
@@ -364,7 +261,7 @@ async def _process_document(
         if filename.lower().endswith(".docx")
         else "application/msword"
     )
-    url = f"{DOCUMENTS_READER_URL}/pdf/upload"
+    url = f"{reader_url}/pdf/upload"
 
     try:
         async with httpx.AsyncClient(timeout=300) as client:
@@ -378,12 +275,11 @@ async def _process_document(
             doc_id = data["document_id"]
             pages = data["total_pages"]
             logger.info(
-                "DOCX '%s' uploaded to documents-reader: document_id=%s, pages=%d",
-                filename, doc_id, pages,
+                "DOCX uploaded to documents-reader: pages=%d", pages,
             )
             return doc_id, pages, None
     except Exception as exc:
-        logger.error("documents-reader upload failed for %s: %s", filename, exc)
+        logger.error("documents-reader upload failed: %s", type(exc).__name__)
         return None, None, None
 
 
@@ -391,23 +287,25 @@ async def upload_file_only(
     file_bytes: bytes,
     filename: str,
     content_type: str,
+    *,
+    folder: str,
 ) -> AttachmentPayload:
     """Fast upload path: store the file and return minimal metadata.
 
-    Validates, uploads to Supabase Storage, copies to the shared volume,
-    and returns an ``AttachmentPayload`` with only identity fields populated.
+    Uploads to Supabase Storage below ``folder``, which says whose the file is
+    (see ``shared_files.whose``), copies to the shared volume, and returns an
+    ``AttachmentPayload`` with only identity fields populated.
     No OCR, text extraction, or documents-reader calls are made.
     """
     filename = sanitize_filename(filename)
     file_type = classify_mime(content_type)
-    folder = file_type
     upload_result = await storage_dal.upload_file(
-        file_bytes, filename, content_type, folder=folder,
+        file_bytes, filename, content_type, folder=f"{folder}/{file_type}",
     )
     signed_url = upload_result["signed_url"]
     storage_path = upload_result["path"]
 
-    _copy_to_shared_volume(file_bytes, filename)
+    await _share(file_bytes, storage_path, filename)
 
     image_url = signed_url if file_type == "image" else None
 
@@ -452,18 +350,33 @@ async def process_raw_attachment(
 ) -> dict:
     """Enrich a previously uploaded raw attachment with extracted content.
 
-    Downloads file bytes from Supabase Storage (or the shared volume),
-    runs the appropriate processing, and returns an updated attachment dict.
+    Downloads file bytes from Supabase Storage, runs the appropriate
+    processing, and returns an updated attachment dict.
     """
-    storage_path = attachment.get("storage_path", "")
+    file_bytes = await _get_file_bytes(attachment.get("storage_path", ""))
+    if file_bytes is None:
+        logger.warning("Cannot retrieve the bytes of an attachment; skipping processing")
+        return attachment
+    return await _read(
+        attachment, file_bytes, pdf_ocr_mode=pdf_ocr_mode, llm_model=llm_model, llm_api_key=llm_api_key,
+        llm_model_type=llm_model_type, llm_api_base=llm_api_base,
+    )
+
+
+async def _read(
+    attachment: dict,
+    file_bytes: bytes,
+    *,
+    pdf_ocr_mode: str = "pymupdf",
+    llm_model: str | None = None,
+    llm_api_key: str | None = None,
+    llm_model_type: str = "",
+    llm_api_base: str = "",
+) -> dict:
+    """``attachment`` with what its file holds. The file tools find the file too."""
     filename = sanitize_filename(attachment.get("original_name", "file"))
     file_type = attachment.get("file_type", "")
-    content_type = attachment.get("mime_type", "application/octet-stream")
-
-    file_bytes = await _get_file_bytes(storage_path, filename)
-    if file_bytes is None:
-        logger.warning("Cannot retrieve bytes for %s; skipping processing", filename)
-        return attachment
+    shared_name = await _share(file_bytes, attachment.get("storage_path"), filename)
 
     use_llm_ocr = pdf_ocr_mode == "llm_ocr" and llm_model
     updated = dict(attachment)
@@ -494,7 +407,7 @@ async def process_raw_attachment(
             )
         else:
             doc_id, total_pages, shared_fname = await _process_pdf(
-                file_bytes, filename, pdf_ocr_mode=pdf_ocr_mode,
+                file_bytes, filename, pdf_ocr_mode=pdf_ocr_mode, shared_name=shared_name,
             )
             updated["document_id"] = doc_id
             updated["total_pages"] = total_pages
@@ -502,7 +415,7 @@ async def process_raw_attachment(
 
     elif file_type == "document":
         doc_id, total_pages, shared_fname = await _process_document(
-            file_bytes, filename, pdf_ocr_mode=pdf_ocr_mode,
+            file_bytes, filename, pdf_ocr_mode=pdf_ocr_mode, shared_name=shared_name,
         )
         updated["document_id"] = doc_id
         updated["total_pages"] = total_pages
@@ -511,38 +424,25 @@ async def process_raw_attachment(
     return updated
 
 
-async def _get_file_bytes(storage_path: str, filename: str) -> bytes | None:
-    """Retrieve file bytes from the shared volume or Supabase Storage."""
-    safe_name = sanitize_filename(filename)
-    shared_path = os.path.join(SHARED_VOLUME_DIR, safe_name)
-    if os.path.isfile(shared_path):
-        try:
-            with open(shared_path, "rb") as f:
-                return f.read()
-        except Exception as exc:
-            logger.warning("Failed to read from shared volume %s: %s", shared_path, exc)
-
-    if storage_path:
-        try:
-            return await storage_dal.download_file(storage_path)
-        except Exception as exc:
-            logger.warning("Failed to download from storage %s: %s", storage_path, exc)
-
-    return None
-
-
-def _copy_to_shared_volume(file_bytes: bytes, filename: str) -> None:
-    """Copy a file to the shared volume so MCP servers and download tools can access it.
-
-    Uses ``sanitize_for_mcp`` so the on-disk name matches what MCP services
-    (Word, PowerPoint, Excel) will look up after applying their own sanitization.
-    """
+async def _get_file_bytes(storage_path: str) -> bytes | None:
+    """The file as it was uploaded. Only the storage has it: what is on the shared volume can be another one."""
+    if not storage_path:
+        return None
     try:
-        safe_name = sanitize_for_mcp(filename)
-        os.makedirs(SHARED_VOLUME_DIR, exist_ok=True)
-        dest = os.path.join(SHARED_VOLUME_DIR, safe_name)
-        with open(dest, "wb") as f:
-            f.write(file_bytes)
-        logger.info("Copied file to shared volume: %s", dest)
-    except Exception as e:
-        logger.warning("Could not copy file to shared volume: %s", e)
+        return await storage_dal.download_file(storage_path)
+    except Exception as exc:
+        logger.warning("Failed to download an attachment from the storage: %s", type(exc).__name__)
+        return None
+
+
+async def _share(file_bytes: bytes, storage_path: str | None, filename: str) -> str | None:
+    """Give the MCP services an upload, under a name of its own. Returns the name, None when that failed."""
+    name = names.upload_name(storage_path, filename)
+    if not name:
+        return None
+    try:
+        await asyncio.to_thread(names.put, name, file_bytes)
+        return name
+    except OSError as exc:
+        logger.warning("Could not copy a file to the shared volume: %s", type(exc).__name__)
+        return None

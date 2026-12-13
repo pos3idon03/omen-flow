@@ -1,9 +1,8 @@
-"""Chat endpoints: auto-route messages to workflows, list available workflows, and chat history CRUD."""
+"""Chat endpoints: find the workflow for a message, list available workflows, and chat history CRUD."""
 
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import StreamingResponse
 
 from app.features.auth.context import AuthContext
 from app.features.auth.dependencies import get_auth_context
@@ -11,7 +10,6 @@ from app.dal import job_position_dal, workflow_dal
 from app.dtos.chat_dto import (
     ChatRouteMatchRequest,
     ChatRouteMatchResponse,
-    ChatRouteRequest,
     ChatWorkflowSummary,
     GenerateTitleRequest,
     GenerateTitleResponse,
@@ -28,11 +26,11 @@ from app.dtos.chat_history_dto import (
     UpdateConversationRequest,
     UpdateMessageRequest,
 )
-from app.dtos.execution_dto import ExecuteWorkflowResponse, ResumeWorkflowRequest
 from app.features.workflow import chat_router
 from app.features.workflow import chat_history
 from app.features.workflow import chat_title_generator
 from app.features.workflow.workflows_liaison_internal.types import RoutingContextInput
+from app.routes.refusal import Refusal
 from app.utils.errors import WorkflowBuilderError
 from app.utils.logger import get_logger
 
@@ -51,20 +49,6 @@ def _visible_workflow_ids(ctx: AuthContext) -> set[str] | None:
         str(x["workflow_id"])
         for x in ctx.workflow_access
         if str(x.get("access_level")) in ("Executor", "Monitor")
-    }
-
-
-def _executor_workflow_ids(ctx: AuthContext) -> set[str] | None:
-    """Workflows the user may execute from chat.
-
-    Builder/Admin/SuperAdmin can execute any workflow.
-    """
-    if ctx.unrestricted or ctx._has_full_workflow_access():
-        return None
-    return {
-        str(x["workflow_id"])
-        for x in ctx.workflow_access
-        if str(x.get("access_level")) == "Executor"
     }
 
 
@@ -158,90 +142,7 @@ async def match_chat_workflow(
             available_workflows=[WorkflowMatch(**w) for w in result.get("available_workflows", [])],
         )
     except WorkflowBuilderError as e:
-        raise HTTPException(status_code=e.status_code, detail=e.message)
-
-
-@router.post("/route", response_model=ExecuteWorkflowResponse)
-async def route_chat_message(
-    body: ChatRouteRequest,
-    ctx: AuthContext = Depends(get_auth_context),
-):
-    """Auto-route a message to the best workflow and execute it."""
-    try:
-        attachments = [a.model_dump() for a in body.attachments] if body.attachments else None
-        summaries = body.attachment_summaries
-        conv_history = [h.model_dump() for h in body.conversation_history] if body.conversation_history else None
-        result = await chat_router.route_and_execute(
-            message=body.message,
-            llm_config_id=body.llm_config_id,
-            thread_id=body.thread_id,
-            attachments=attachments,
-            allowed_execute_workflow_ids=_executor_workflow_ids(ctx),
-            requester_user_id=ctx.user_id,
-            attachment_summaries=summaries,
-            conversation_history=conv_history,
-        )
-        return ExecuteWorkflowResponse(**result)
-    except WorkflowBuilderError as e:
-        raise HTTPException(status_code=e.status_code, detail=e.message)
-
-
-@router.post("/route/stream")
-async def route_chat_message_stream(
-    body: ChatRouteRequest,
-    ctx: AuthContext = Depends(get_auth_context),
-):
-    """Auto-route a message and stream the workflow execution via SSE."""
-    try:
-        attachments = [a.model_dump() for a in body.attachments] if body.attachments else None
-        conv_history = [h.model_dump() for h in body.conversation_history] if body.conversation_history else None
-        stream = chat_router.route_and_execute_stream(
-            message=body.message,
-            llm_config_id=body.llm_config_id,
-            thread_id=body.thread_id,
-            attachments=attachments,
-            allowed_execute_workflow_ids=_executor_workflow_ids(ctx),
-            requester_user_id=ctx.user_id,
-            attachment_summaries=body.attachment_summaries,
-            conversation_history=conv_history,
-        )
-        return StreamingResponse(
-            stream,
-            media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
-        )
-    except WorkflowBuilderError as e:
-        raise HTTPException(status_code=e.status_code, detail=e.message)
-
-
-@router.post("/threads/{thread_id}/resume/stream")
-async def resume_chat_stream(
-    thread_id: str,
-    body: ResumeWorkflowRequest,
-    ctx: AuthContext = Depends(get_auth_context),
-):
-    """Resume an interrupted workflow from the chat UI with SSE streaming."""
-    try:
-        if not ctx.can_run_workflow(body.workflow_id):
-            raise HTTPException(
-                status_code=403,
-                detail="Not allowed to interact with this workflow",
-            )
-        attachments = [a.model_dump() for a in body.attachments] if body.attachments else None
-        stream = chat_router.resume_and_stream(
-            workflow_id=body.workflow_id,
-            thread_id=thread_id,
-            human_input=body.input,
-            attachments=attachments,
-            requester_user_id=ctx.user_id,
-        )
-        return StreamingResponse(
-            stream,
-            media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
-        )
-    except WorkflowBuilderError as e:
-        raise HTTPException(status_code=e.status_code, detail=e.message)
+        raise Refusal(e)
 
 
 # ── Title generation ────────────────────────────────────────────────
@@ -261,7 +162,7 @@ async def generate_title(
         )
         return GenerateTitleResponse(title=title)
     except Exception as exc:
-        logger.warning("Title generation endpoint error: %s", exc)
+        logger.warning("Title generation endpoint error: %s", type(exc).__name__)
         raise HTTPException(status_code=500, detail="Title generation failed")
 
 
@@ -287,7 +188,7 @@ async def create_conversation(
         )
         return ConversationResponse(**conv)
     except WorkflowBuilderError as e:
-        raise HTTPException(status_code=e.status_code, detail=e.message)
+        raise Refusal(e)
 
 
 @router.get("/conversations", response_model=list[ConversationResponse])
@@ -338,7 +239,7 @@ async def get_conversation(
         conv = await chat_history.get_conversation(chat_id, user_id=ctx.user_id)
         return ConversationResponse(**conv)
     except WorkflowBuilderError as e:
-        raise HTTPException(status_code=e.status_code, detail=e.message)
+        raise Refusal(e)
 
 
 @router.patch("/conversations/{chat_id}", response_model=ConversationResponse)
@@ -353,7 +254,7 @@ async def update_conversation(
         conv = await chat_history.update_conversation(chat_id, user_id=ctx.user_id, data=data)
         return ConversationResponse(**conv)
     except WorkflowBuilderError as e:
-        raise HTTPException(status_code=e.status_code, detail=e.message)
+        raise Refusal(e)
 
 
 @router.delete("/conversations/{chat_id}", status_code=204)
@@ -365,7 +266,7 @@ async def delete_conversation(
     try:
         await chat_history.delete_conversation(chat_id, user_id=ctx.user_id)
     except WorkflowBuilderError as e:
-        raise HTTPException(status_code=e.status_code, detail=e.message)
+        raise Refusal(e)
 
 
 # ── Message CRUD ────────────────────────────────────────────────────
@@ -382,7 +283,10 @@ async def list_messages(
     ctx: AuthContext = Depends(get_auth_context),
 ):
     """List messages in a conversation with pagination."""
-    await chat_history.get_conversation(chat_id, user_id=ctx.user_id)
+    try:
+        await chat_history.get_conversation(chat_id, user_id=ctx.user_id)
+    except WorkflowBuilderError as e:
+        raise Refusal(e)
     result = await chat_history.list_messages(chat_id, limit=limit, offset=offset)
     return PaginatedMessagesResponse(
         messages=[MessageResponse(**m) for m in result["messages"]],
@@ -413,7 +317,7 @@ async def create_message(
         )
         return MessageResponse(**msg)
     except WorkflowBuilderError as e:
-        raise HTTPException(status_code=e.status_code, detail=e.message)
+        raise Refusal(e)
 
 
 @router.patch(
@@ -439,4 +343,4 @@ async def update_message(
         )
         return MessageResponse(**msg)
     except WorkflowBuilderError as e:
-        raise HTTPException(status_code=e.status_code, detail=e.message)
+        raise Refusal(e)

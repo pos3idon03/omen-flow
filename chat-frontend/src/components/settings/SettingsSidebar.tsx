@@ -28,7 +28,8 @@ function MobileSettingsTabs({ activeSection, onSelect }: Pick<SettingsSidebarPro
               key={item.key}
               type="button"
               onClick={() => onSelect(item.key)}
-              className={`flex items-center gap-1.5 px-3 py-2 rounded-full text-xs font-medium whitespace-nowrap transition-colors ${
+              aria-current={isActive ? 'true' : undefined}
+              className={`flex min-h-[44px] items-center gap-1.5 px-3 py-2 rounded-full text-xs font-medium whitespace-nowrap transition-colors ${
                 isActive
                   ? 'bg-spotify-green text-white'
                   : 'text-spotify-silver hover:text-spotify-white bg-spotify-gray/50'

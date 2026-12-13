@@ -102,57 +102,14 @@ APPROVER_DEFAULT_PROMPT: dict[str, str] = {
 # ---------------------------------------------------------------------------
 
 _READER_PROMPTS: dict[str, dict[str, str]] = {
-    "gmail": {
-        "role": "You are an email reader agent.",
-        "context": (
-            "A new email notification was received. Your only job is to fetch "
-            "and present the full email content so downstream nodes can process it."
-        ),
-        "task": (
-            "Use your Gmail tools to read the most recent unread email. "
-            "Output the complete content including: sender, recipients, "
-            "subject, date, and the full body text."
-        ),
-        "constraints": (
-            "Do NOT reply to the email. Do NOT summarize or transform. "
-            "Output the raw email content in a clear, structured format."
-        ),
-        "structure": (
-            "## Email\n- **From:** [sender]\n- **To:** [recipients]\n"
-            "- **Subject:** [subject]\n- **Date:** [date]\n\n"
-            "## Body\n[full body text]"
-        ),
-    },
-    "outlook": {
-        "role": "You are an email reader agent.",
-        "context": (
-            "A new email notification was received. Your only job is to fetch "
-            "and present the full email content so downstream nodes can process it."
-        ),
-        "task": (
-            "Use your Outlook tools to read the most recent unread email. "
-            "Output the complete content including: sender, recipients, "
-            "subject, date, and the full body text."
-        ),
-        "constraints": (
-            "Do NOT reply to the email. Do NOT summarize or transform. "
-            "Output the raw email content in a clear, structured format."
-        ),
-        "structure": (
-            "## Email\n- **From:** [sender]\n- **To:** [recipients]\n"
-            "- **Subject:** [subject]\n- **Date:** [date]\n\n"
-            "## Body\n[full body text]"
-        ),
-    },
     "telegram": {
         "role": "You are a message reader agent.",
         "context": (
-            "A new Telegram message notification was received. Your only "
-            "job is to fetch and present the message content so downstream "
-            "nodes can process it."
+            "A new Telegram message was received. Your only job is to "
+            "present the message content so downstream nodes can process it."
         ),
         "task": (
-            "Use your Telegram tools to read the most recent message. "
+            "Read the message from the trigger context. "
             "Output the sender, chat, date, and full message body."
         ),
         "constraints": (
@@ -170,7 +127,7 @@ _MULTI_SERVICE_READER_PROMPT: dict[str, str] = {
     "role": "You are a multi-channel message reader agent.",
     "context": (
         "A new notification was received from one of several configured channels "
-        "(e.g. Gmail, Outlook, Telegram). The trigger_context field in the workflow "
+        "(e.g. Telegram, Slack). The trigger_context field in the workflow "
         "state tells you which service fired and provides the event payload."
     ),
     "task": (
@@ -193,8 +150,6 @@ _MULTI_SERVICE_READER_PROMPT: dict[str, str] = {
 }
 
 _READER_SERVICE_LABELS: dict[str, str] = {
-    "gmail": "Gmail",
-    "outlook": "Outlook",
     "telegram": "Telegram",
 }
 
@@ -234,7 +189,7 @@ def get_default_reader_agent_config(
 
     if len(trigger_pairs) == 1:
         service = trigger_pairs[0][0]
-        prompt = _READER_PROMPTS.get(service, _READER_PROMPTS["gmail"])
+        prompt = _READER_PROMPTS.get(service, _READER_PROMPTS["telegram"])
     else:
         prompt = _MULTI_SERVICE_READER_PROMPT
 

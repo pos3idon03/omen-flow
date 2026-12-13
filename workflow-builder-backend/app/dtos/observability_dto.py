@@ -5,6 +5,7 @@ from datetime import datetime
 from pydantic import BaseModel, Field
 
 from app.dtos.evaluation_dto import EvaluationDimension
+from app.dtos.execution_dto import StopOutcome
 
 
 class TokenUsagePoint(BaseModel):
@@ -610,6 +611,11 @@ class LiveRunItem(BaseModel):
         description="Current run status. Allowed values: 'running', 'waiting_approval'.",
         examples=["running"],
     )
+    reason: str = Field(
+        default="",
+        description="Why a run with an error did not finish, when that is known: 'step_limit'.",
+        examples=["step_limit"],
+    )
 
 
 class LiveRunsResponse(BaseModel):
@@ -626,7 +632,7 @@ class ForceStopResponse(BaseModel):
 
     stopped: bool = Field(
         ...,
-        description="True if the run was marked as terminated.",
+        description="True if nothing of the run acts any more.",
     )
     thread_id: str = Field(
         ...,
@@ -637,6 +643,8 @@ class ForceStopResponse(BaseModel):
         default=False,
         description="True if an active in-memory task was also cancelled.",
     )
+    message: str = Field(default="", description="Why the run was not stopped.")
+    outcome: StopOutcome = Field(..., description="How the stop ended")
 
 
 class AgentListItemResponse(BaseModel):

@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import LLMConfigModal from '../components/modals/LLMConfigModal';
+import { asRole } from './asRole';
 import { useLLMStore } from '../stores/llmStore';
 import { useLLMVendorsStore } from '../stores/llmVendorsStore';
 
@@ -24,6 +25,7 @@ const mockFetchVendors = vi.fn().mockResolvedValue(undefined);
 
 describe('LLMConfigModal', () => {
   beforeEach(() => {
+    asRole('Builder');
     vi.clearAllMocks();
     useLLMStore.setState({
       configs: [],
@@ -139,6 +141,7 @@ describe('LLMConfigModal', () => {
     );
 
     await user.click(screen.getByText('Create New'));
+    await user.selectOptions(screen.getByLabelText('Vendor Name'), 'openai');
 
     expect(screen.getByLabelText('Copy credentials from existing config')).toBeInTheDocument();
   });
@@ -177,6 +180,7 @@ describe('LLMConfigModal', () => {
     );
 
     await user.click(screen.getByText('Create New'));
+    await user.selectOptions(screen.getByLabelText('Vendor Name'), 'openai');
 
     const copySelect = screen.getByLabelText('Copy credentials from existing config');
     await user.selectOptions(copySelect, 'cfg-source');
@@ -224,5 +228,22 @@ describe('LLMConfigModal', () => {
       expect(mockOnSelect).toHaveBeenCalled();
       expect(mockOnClose).toHaveBeenCalled();
     });
+  });
+
+  it('keeps what was chosen when the list of vendors arrives late', async () => {
+    const user = userEvent.setup();
+    const { vendors } = useLLMVendorsStore.getState();
+    useLLMVendorsStore.setState({ vendors: [] });
+    useLLMStore.setState({ configs: [{
+      id: 'cfg-9', vendor_name: 'openai', name: 'gpt-4o', type: 'read_only', status: 'production',
+      max_tokens: 4096, temperature: 0, has_api_key: true, base_url: null, notes: null,
+    }] as never });
+    render(<LLMConfigModal open onClose={mockOnClose} onSelect={mockOnSelect} />);
+    await user.selectOptions(screen.getByRole('combobox', { name: 'LLM Configuration' }), 'cfg-9');
+
+    act(() => useLLMVendorsStore.setState({ vendors }));
+
+    await user.click(screen.getByRole('button', { name: 'Use Config' }));
+    expect(mockOnSelect).toHaveBeenCalledWith(expect.objectContaining({ config_id: 'cfg-9' }));
   });
 });

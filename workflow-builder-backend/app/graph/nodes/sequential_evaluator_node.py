@@ -9,7 +9,6 @@ On pass: advances to the next node in the chain.
 On fail: retries the same agent up to a configurable max, then proceeds.
 """
 
-import re
 from typing import Any, Callable
 
 from langchain_core.messages import AIMessage, ToolMessage
@@ -17,16 +16,13 @@ from langchain_core.messages import AIMessage, ToolMessage
 from app.features.evaluation.task_judge import validate_agent_task
 from app.graph.nodes.node_utils import normalize_node_name
 from app.graph.state import WorkflowState
+from app.utils.image_upload import MARKDOWN_IMAGE_RE
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
 _SEQ_EVALUATOR_TAG = "_seq_evaluator"
-
-_IMAGE_MD_RE = re.compile(
-    r"!\[(?:Generated Image|[^\]]*)\]\(https?://[^\s\)]+\)",
-)
 
 DEFAULT_MAX_RETRIES = 2
 
@@ -73,11 +69,10 @@ async def create_sequential_evaluator_node(config: dict[str, Any]) -> Callable:
             )
             return _build_pass_result(graph_name, node_name, agent_graph_name)
 
-        judge_reason = feedback.get("task_judge_reason", "")
         if (
             feedback.get("task_satisfied") is True
             and feedback.get("status") == "success"
-            and not _is_failopen(judge_reason)
+            and feedback.get("judge_status") != "error"
         ):
             logger.info(
                 "Sequential evaluator [%s]: agent internal validation passed — auto-passing",
@@ -106,14 +101,16 @@ async def create_sequential_evaluator_node(config: dict[str, Any]) -> Callable:
 
         if validation.satisfied:
             logger.info(
-                "Sequential evaluator [%s]: PASSED — %s",
-                agent_graph_name, validation.reason[:120],
+                "Sequential evaluator [%s]: %s",
+                agent_graph_name, "PASSED" if validation.checked else "goes on",
             )
-            return _build_pass_result(graph_name, node_name, agent_graph_name)
+            return _build_pass_result(
+                graph_name, node_name, agent_graph_name, not_checked="" if validation.checked else validation.reason,
+            )
 
         logger.info(
-            "Sequential evaluator [%s]: FAILED (retry %d/%d) — %s",
-            agent_graph_name, retries + 1, max_retries, validation.reason[:120],
+            "Sequential evaluator [%s]: FAILED (retry %d/%d)",
+            agent_graph_name, retries + 1, max_retries,
         )
         return _build_fail_result(
             graph_name, node_name, agent_graph_name,
@@ -128,15 +125,19 @@ def _build_pass_result(
     graph_name: str,
     node_name: str,
     agent_graph_name: str,
+    *,
+    not_checked: str = "",
 ) -> dict[str, Any]:
+    """The run goes on. ``not_checked`` says why nobody looked at what the agent did."""
+    verdict = f": {not_checked}" if not_checked else " passed."
     return {
         "evaluation_status": "pass",
         "sequential_eval_retries": {agent_graph_name: 0},
-        "actions": [f"{node_name}:pass"],
+        "actions": [f"{node_name}:{'not_checked' if not_checked else 'pass'}"],
         "invocations": {graph_name: 1},
         "messages": [
             AIMessage(
-                content=f"[Sequential Evaluation] Agent '{agent_graph_name}' passed.",
+                content=f"[Sequential Evaluation] Agent '{agent_graph_name}'{verdict}",
                 additional_kwargs={"agent": _SEQ_EVALUATOR_TAG},
             )
         ],
@@ -226,20 +227,7 @@ def _extract_original_query(messages: list) -> str:
 
 
 def _is_image_output(text: str) -> bool:
-    if not text or not _IMAGE_MD_RE.search(text):
+    if not text or not MARKDOWN_IMAGE_RE.search(text):
         return False
-    stripped = _IMAGE_MD_RE.sub("", text).strip()
+    stripped = MARKDOWN_IMAGE_RE.sub("", text).strip()
     return len(stripped) < 20
-
-
-_FAILOPEN_PATTERNS = (
-    "judge returned invalid json",
-    "judge_error:",
-)
-
-
-def _is_failopen(reason: str) -> bool:
-    if not reason:
-        return False
-    lower = reason.lower()
-    return any(pat in lower for pat in _FAILOPEN_PATTERNS)

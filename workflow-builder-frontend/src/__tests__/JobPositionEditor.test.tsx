@@ -8,6 +8,7 @@ import { useDepartmentStore } from '../stores/departmentStore';
 import { useWorkflowStore } from '../stores/workflowStore';
 import { useAgentStore } from '../stores/agentStore';
 import { useUIStore } from '../stores/uiStore';
+import { asRole } from './asRole';
 
 vi.mock('../api/jobPositions', () => ({
   getJobPosition: vi.fn(),
@@ -28,6 +29,8 @@ const MOCK_POSITION = {
   agents: [],
   created_at: '2024-01-01T00:00:00Z',
 };
+
+beforeEach(() => asRole('Builder'));
 
 describe('JobPositionEditorPage', () => {
   beforeEach(() => {

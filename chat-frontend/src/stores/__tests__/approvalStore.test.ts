@@ -51,7 +51,7 @@ const { mockFetchApprovalsCategorised, mockResolveApproval } = vi.hoisted(() => 
 }));
 
 vi.mock('../../api/approvals', () => ({
-  fetchApprovalsCategorised: mockFetchApprovalsCategorised,
+  listApprovals: mockFetchApprovalsCategorised,
   resolveApproval: mockResolveApproval,
 }));
 
@@ -121,5 +121,18 @@ describe('approvalStore', () => {
 
     expect(mockResolveApproval).toHaveBeenCalledWith('a1', 'rejected', 'needs changes');
     expect(mockFetchApprovalsCategorised).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not bring an answered one back with a list that was asked for before the answer', async () => {
+    const waits = { to_give: [{ id: 'a1', status: 'pending' }], to_receive: [], done: [] };
+    let late!: (lists: typeof waits) => void;
+    mockFetchApprovalsCategorised
+      .mockReturnValueOnce(new Promise((r) => { late = r; }))
+      .mockResolvedValueOnce({ to_give: [], to_receive: [], done: [{ id: 'a1', status: 'approved' }] });
+    const before = useApprovalStore.getState().fetchApprovals();
+    await useApprovalStore.getState().resolveApproval('a1', 'approved');
+    late(waits);
+    await before;
+    expect(useApprovalStore.getState()).toMatchObject({ toGive: [], done: [{ id: 'a1', status: 'approved' }], loading: false });
   });
 });

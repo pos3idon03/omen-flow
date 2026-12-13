@@ -24,6 +24,7 @@ from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
+from app.features.workflow.agent_text import FAILED, note
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
 
@@ -129,14 +130,12 @@ async def _run_perspective_round(
         except Exception as e:
             logger.error(
                 "Agent '%s': perspective '%s' failed in round %d: %s",
-                node_name, perspective["name"], round_idx, e, exc_info=True,
+                node_name, perspective["name"], round_idx, type(e).__name__,
             )
-            content = f"(Perspective '{perspective['name']}' failed: {str(e)[:200]})"
+            response, content = None, f"(Perspective '{perspective['name']}' failed)"
 
-        arg_msg = AIMessage(
-            content=f"[{perspective['name']} — Round {round_idx}] {content}",
-        )
-        round_messages.append(arg_msg)
+        text = f"[{perspective['name']} — Round {round_idx}] {content}"
+        round_messages.append(AIMessage(content=text) if response else note(text))
         new_arguments.append({
             "perspective": perspective["name"],
             "argument": content,
@@ -220,11 +219,8 @@ async def _synthesize_debate(
         response = await llm.ainvoke(synth_context)
         return [synthesis_instruction, response]
     except Exception as e:
-        logger.error("Debate synthesis failed: %s", e, exc_info=True)
-        return [
-            synthesis_instruction,
-            AIMessage(content=f"Debate synthesis failed: {str(e)[:200]}"),
-        ]
+        logger.error("Debate synthesis failed: %s", type(e).__name__)
+        return [synthesis_instruction, AIMessage(content=FAILED)]
 
 
 async def run_debate(
@@ -277,10 +273,9 @@ async def run_debate(
 
         if _check_convergence(arguments_by_round):
             logger.info("Agent '%s': debate converged at round %d", node_name, round_idx)
-            convergence_msg = AIMessage(
-                content=f"[Debate] Convergence detected at round {round_idx}. Proceeding to synthesis.",
+            all_new_messages.append(
+                note(f"[Debate] Convergence detected at round {round_idx}. Proceeding to synthesis."),
             )
-            all_new_messages.append(convergence_msg)
             break
     else:
         logger.info(

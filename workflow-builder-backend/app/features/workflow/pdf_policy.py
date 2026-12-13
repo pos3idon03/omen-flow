@@ -28,16 +28,6 @@ def resolve_pdf_ocr_mode_from_manifest(manifest: dict[str, Any]) -> str:
     return _DEFAULT_PDF_OCR_MODE
 
 
-async def resolve_pdf_ocr_mode_for_workflow(workflow_id: str) -> str:
-    """Resolve PDF OCR mode for a workflow ID using its manifest."""
-    from app.features.workflow.workflow_manager import get_manifest
-
-    manifest = await get_manifest(workflow_id)
-    mode = resolve_pdf_ocr_mode_from_manifest(manifest)
-    logger.info("Resolved PDF OCR mode for workflow %s: %s", workflow_id, mode)
-    return mode
-
-
 def _extract_llm_inner(llm_cfg: dict[str, Any] | None) -> dict[str, str] | None:
     """Extract ``{vendor_name, name}`` from an inline ``llm_config`` dict.
 
@@ -74,10 +64,18 @@ class ResolvedOcrLlm:
     api_base: str = ""
 
 
-async def resolve_llm_for_ocr(
-    workflow_id: str | None = None,
-    agent_id: str | None = None,
-) -> ResolvedOcrLlm | None:
+def _from_row(row: dict[str, Any]) -> ResolvedOcrLlm:
+    """The model of a saved configuration. Its key belongs to its address."""
+    vendor, name = row.get("vendor_name") or "", row.get("name") or ""
+    return ResolvedOcrLlm(
+        model=f"{vendor}/{name}" if vendor else name,
+        api_key=row.get("api_key") or "",
+        model_type=row.get("type") or "",
+        api_base=row.get("base_url") or "",
+    )
+
+
+async def resolve_llm_for_ocr() -> ResolvedOcrLlm | None:
     """Resolve the LLM used for OCR processing.
 
     OCR is a system-level concern, not an agent-level one.  The agent's
@@ -88,9 +86,6 @@ async def resolve_llm_for_ocr(
     1. System primary OCR LLM (``primary_ocr_llm_config_id`` in settings)
     2. Falls back to the system primary chat LLM
 
-    The ``workflow_id`` and ``agent_id`` parameters are accepted for
-    backward compatibility but are no longer used for resolution.
-
     Returns ``None`` only when no LLM can be resolved at all.
     """
     try:
@@ -98,34 +93,19 @@ async def resolve_llm_for_ocr(
 
         ocr_row = await get_system_ocr_llm_config("primary")
         if ocr_row:
-            vendor = ocr_row.get("vendor_name", "")
-            name = ocr_row.get("name", "")
-            model = f"{vendor}/{name}" if vendor else name
-            logger.info("Using system OCR LLM: %s", model)
-            return ResolvedOcrLlm(
-                model=model,
-                api_key=ocr_row.get("api_key", ""),
-                model_type=ocr_row.get("type", ""),
-                api_base=ocr_row.get("api_base", ""),
-            )
+            resolved = _from_row(ocr_row)
+            logger.info("Using system OCR LLM: %s", resolved.model)
+            return resolved
     except Exception as exc:
-        logger.warning("Failed to resolve system OCR LLM: %s", exc)
+        logger.warning("Failed to resolve system OCR LLM: %s", type(exc).__name__)
 
     try:
         from app.features.settings.settings_manager import get_system_llm_config
 
         row = await get_system_llm_config("primary")
         if row:
-            vendor = row.get("vendor_name", "")
-            name = row.get("name", "")
-            model = f"{vendor}/{name}" if vendor else name
-            return ResolvedOcrLlm(
-                model=model,
-                api_key=row.get("api_key", ""),
-                model_type=row.get("type", ""),
-                api_base=row.get("api_base", ""),
-            )
+            return _from_row(row)
     except Exception as exc:
-        logger.warning("Failed to resolve system LLM for OCR: %s", exc)
+        logger.warning("Failed to resolve system LLM for OCR: %s", type(exc).__name__)
 
     return None

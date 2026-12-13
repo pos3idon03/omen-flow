@@ -3,23 +3,18 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import MarkdownContent from '../MarkdownContent';
 
-vi.mock('../../../api/chat', () => ({
+vi.mock('../../../api/storedFile', async (original) => ({
+  ...(await original<typeof import('../../../api/storedFile')>()),
   refreshSignedUrl: vi.fn(),
 }));
 
-import { refreshSignedUrl } from '../../../api/chat';
+import { refreshSignedUrl } from '../../../api/storedFile';
+import { useUIStore } from '../../../stores/uiStore';
 
 describe('MarkdownContent', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     vi.stubGlobal('open', vi.fn());
-  });
-
-  it('renders markdown image syntax as an img with src', () => {
-    const src = 'https://example.com/storage/image.png';
-    render(<MarkdownContent text={`![Caption](${src})`} />);
-    const img = screen.getByRole('img', { name: 'Caption' });
-    expect(img.getAttribute('src')).toBe(src);
   });
 
   it('renders headings, blockquote, and task list semantics', () => {
@@ -108,6 +103,15 @@ describe('MarkdownContent', () => {
       await waitFor(() => {
         expect(window.open).toHaveBeenCalledWith(SIGNED_HREF, '_blank', 'noopener,noreferrer');
       });
+    });
+
+    it('says so when the file is not there for this person, and opens nothing', async () => {
+      vi.mocked(refreshSignedUrl).mockRejectedValue(Object.assign(new Error('File not found'), { status: 404 }));
+      useUIStore.setState({ toasts: [] });
+      render(<MarkdownContent text={`[Get file](${SIGNED_HREF})`} />);
+      fireEvent.click(screen.getByRole('link', { name: 'Get file' }));
+      await waitFor(() => expect(useUIStore.getState().toasts[0]?.message).toMatch(/cannot be opened.*somebody else/));
+      expect(window.open).not.toHaveBeenCalled();
     });
 
     it('does not intercept non-Supabase links', () => {

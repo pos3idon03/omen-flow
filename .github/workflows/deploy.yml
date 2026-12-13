@@ -1,12 +1,8 @@
+# Starts only by hand: GitHub, Actions, "Deploy to Koyeb", "Run workflow".
+# Actions that are not GitHub's own are pinned to a commit, because a tag can be moved to other code.
 name: Deploy to Koyeb
 
 on:
-  push:
-    branches:
-      - main
-    tags:
-      - "version-*"
-
   workflow_dispatch:
     inputs:
       service:
@@ -23,9 +19,6 @@ on:
           - workflow-builder-frontend
           - chat-frontend
           - mcp-drawio
-          - mcp-firecrawl
-          - mcp-playwright
-          - mcp-mydata
           - mcp-markitdown
           - mcp-excel
           - mcp-word
@@ -34,7 +27,6 @@ on:
           - documents-reader
           - sandbox-service
           - phoenix
-          - nango-server
       skip_scans:
         description: "Skip vulnerability scans"
         required: false
@@ -46,26 +38,67 @@ env:
   KOYEB_BUILDER_APP: omen-flow-builder
   KOYEB_CHAT_APP: omen-flow-chat
   KOYEB_PHOENIX_APP: omen-flow-phoenix
-  KOYEB_NANGO_APP: omen-flow-nango
-  IS_RELEASE: ${{ startsWith(github.ref, 'refs/tags/version-') }}
+
+permissions:
+  contents: read
 
 jobs:
   # -------------------------------------------------------------------
-  # Vulnerability scanning — runs on version tags and manual dispatch
-  # (skipped on plain push-to-main for faster iteration)
+  # Files that both frontends share — nothing is built or deployed when they differ
+  # -------------------------------------------------------------------
+  shared-frontend-files:
+    name: Check files shared by both frontends
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Compare shared files
+        run: ./scripts/check-shared-frontend.sh
+
+  frontend-tests:
+    name: Test ${{ matrix.app }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [chat-frontend, workflow-builder-frontend]
+    defaults:
+      run:
+        working-directory: ${{ matrix.app }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: ${{ matrix.app }}/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check types
+        run: npx tsc -b
+
+      - name: Run tests
+        run: npm test
+
+  # -------------------------------------------------------------------
+  # Vulnerability scanning — unless it is skipped by hand
   # -------------------------------------------------------------------
   vulnerability-scan:
     name: Scan third-party dependencies
     runs-on: ubuntu-latest
-    if: >-
-      startsWith(github.ref, 'refs/tags/version-')
-      || (github.event_name == 'workflow_dispatch' && github.event.inputs.skip_scans != 'true')
+    if: github.event.inputs.skip_scans != 'true'
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
 
       - name: Scan source dependencies
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1  # 0.35.0
         with:
           scan-type: "fs"
           scan-ref: "."
@@ -75,7 +108,7 @@ jobs:
           format: "table"
 
       - name: Scan Dockerfile misconfigurations
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1  # 0.35.0
         with:
           scan-type: "config"
           scan-ref: "."
@@ -86,9 +119,8 @@ jobs:
   scan-docker-images:
     name: Scan image — ${{ matrix.service }}
     runs-on: ubuntu-latest
-    if: >-
-      startsWith(github.ref, 'refs/tags/version-')
-      || (github.event_name == 'workflow_dispatch' && github.event.inputs.skip_scans != 'true')
+    needs: [shared-frontend-files, frontend-tests]
+    if: github.event.inputs.skip_scans != 'true'
     strategy:
       fail-fast: false
       max-parallel: 4
@@ -108,15 +140,6 @@ jobs:
             dockerfile: Dockerfile
           - service: mcp-drawio
             context: ./mcp-drawio
-            dockerfile: Dockerfile
-          - service: mcp-firecrawl
-            context: ./firecrawl-mcp
-            dockerfile: Dockerfile
-          - service: mcp-playwright
-            context: ./playwright-mcp
-            dockerfile: Dockerfile
-          - service: mcp-mydata
-            context: ./mydata-gov-mcp
             dockerfile: Dockerfile
           - service: mcp-markitdown
             context: ./mcp-markitdown
@@ -144,10 +167,10 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f  # v3.12.0
 
       - name: Build ${{ matrix.service }} image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8  # v6.19.2
         with:
           context: ${{ matrix.context }}
           file: ${{ matrix.context }}/${{ matrix.dockerfile }}
@@ -157,7 +180,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=${{ matrix.service }}
 
       - name: Scan ${{ matrix.service }} image
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1  # 0.35.0
         with:
           image-ref: "${{ matrix.service }}:scan"
           severity: "HIGH,CRITICAL"
@@ -171,19 +194,16 @@ jobs:
   deploy:
     name: Deploy services
     runs-on: ubuntu-latest
-    needs: [vulnerability-scan, scan-docker-images]
+    needs: [shared-frontend-files, frontend-tests, vulnerability-scan, scan-docker-images]
     if: always() && !failure() && !cancelled()
     steps:
       - name: Print trigger info
         run: |
           echo "Event: ${{ github.event_name }}"
           echo "Ref:   ${{ github.ref_name }}"
-          if [[ "${{ env.IS_RELEASE }}" == "true" ]]; then
-            echo "Release tag: ${{ github.ref_name }}"
-          fi
 
       - name: Install Koyeb CLI
-        uses: koyeb-community/koyeb-actions@v2
+        uses: koyeb-community/koyeb-actions@969e180512fa08ddac5231e2f78c8fb025fd5db7  # v2
         with:
           api_token: ${{ secrets.KOYEB_API_TOKEN }}
 
@@ -193,22 +213,19 @@ jobs:
 
       - name: Deploy auth-gateway
         if: |
-          github.event_name == 'push'
-          || github.event.inputs.service == 'auth-gateway'
+          github.event.inputs.service == 'auth-gateway'
           || github.event.inputs.service == 'all'
         run: koyeb service redeploy ${{ env.KOYEB_APP }}/auth-gateway
 
       - name: Deploy workflow-builder-backend
         if: |
-          github.event_name == 'push'
-          || github.event.inputs.service == 'workflow-builder-backend'
+          github.event.inputs.service == 'workflow-builder-backend'
           || github.event.inputs.service == 'all'
         run: koyeb service redeploy ${{ env.KOYEB_APP }}/workflow-builder-backend
 
       - name: Deploy workflow-worker
         if: |
-          github.event_name == 'push'
-          || github.event.inputs.service == 'workflow-worker'
+          github.event.inputs.service == 'workflow-worker'
           || github.event.inputs.service == 'all'
         run: koyeb service redeploy ${{ env.KOYEB_APP }}/workflow-worker
 
@@ -218,71 +235,43 @@ jobs:
 
       - name: Deploy mcp-drawio
         if: |
-          github.event_name == 'push'
-          || github.event.inputs.service == 'mcp-drawio'
+          github.event.inputs.service == 'mcp-drawio'
           || github.event.inputs.service == 'all'
         run: koyeb service redeploy ${{ env.KOYEB_APP }}/mcp-drawio
 
-      - name: Deploy mcp-firecrawl
-        if: |
-          github.event_name == 'push'
-          || github.event.inputs.service == 'mcp-firecrawl'
-          || github.event.inputs.service == 'all'
-        run: koyeb service redeploy ${{ env.KOYEB_APP }}/mcp-firecrawl
-
-      - name: Deploy mcp-playwright
-        if: |
-          github.event_name == 'push'
-          || github.event.inputs.service == 'mcp-playwright'
-          || github.event.inputs.service == 'all'
-        run: koyeb service redeploy ${{ env.KOYEB_APP }}/mcp-playwright
-
-      - name: Deploy mcp-mydata
-        if: |
-          github.event_name == 'push'
-          || github.event.inputs.service == 'mcp-mydata'
-          || github.event.inputs.service == 'all'
-        run: koyeb service redeploy ${{ env.KOYEB_APP }}/mcp-mydata
-
       - name: Deploy mcp-markitdown
         if: |
-          github.event_name == 'push'
-          || github.event.inputs.service == 'mcp-markitdown'
+          github.event.inputs.service == 'mcp-markitdown'
           || github.event.inputs.service == 'all'
         run: koyeb service redeploy ${{ env.KOYEB_APP }}/mcp-markitdown
 
       - name: Deploy mcp-excel
         if: |
-          github.event_name == 'push'
-          || github.event.inputs.service == 'mcp-excel'
+          github.event.inputs.service == 'mcp-excel'
           || github.event.inputs.service == 'all'
         run: koyeb service redeploy ${{ env.KOYEB_APP }}/mcp-excel
 
       - name: Deploy mcp-word
         if: |
-          github.event_name == 'push'
-          || github.event.inputs.service == 'mcp-word'
+          github.event.inputs.service == 'mcp-word'
           || github.event.inputs.service == 'all'
         run: koyeb service redeploy ${{ env.KOYEB_APP }}/mcp-word
 
       - name: Deploy mcp-powerpoint
         if: |
-          github.event_name == 'push'
-          || github.event.inputs.service == 'mcp-powerpoint'
+          github.event.inputs.service == 'mcp-powerpoint'
           || github.event.inputs.service == 'all'
         run: koyeb service redeploy ${{ env.KOYEB_APP }}/mcp-powerpoint
 
       - name: Deploy mcp-pdf
         if: |
-          github.event_name == 'push'
-          || github.event.inputs.service == 'mcp-pdf'
+          github.event.inputs.service == 'mcp-pdf'
           || github.event.inputs.service == 'all'
         run: koyeb service redeploy ${{ env.KOYEB_APP }}/mcp-pdf
 
       - name: Deploy documents-reader
         if: |
-          github.event_name == 'push'
-          || github.event.inputs.service == 'documents-reader'
+          github.event.inputs.service == 'documents-reader'
           || github.event.inputs.service == 'all'
         run: koyeb service redeploy ${{ env.KOYEB_APP }}/documents-reader
 
@@ -292,15 +281,13 @@ jobs:
 
       - name: Deploy redis
         if: |
-          github.event_name == 'push'
-          || github.event.inputs.service == 'redis'
+          github.event.inputs.service == 'redis'
           || github.event.inputs.service == 'all'
         run: koyeb service redeploy ${{ env.KOYEB_APP }}/redis
 
       - name: Deploy sandbox-service
         if: |
-          github.event_name == 'push'
-          || github.event.inputs.service == 'sandbox-service'
+          github.event.inputs.service == 'sandbox-service'
           || github.event.inputs.service == 'all'
         run: koyeb service redeploy ${{ env.KOYEB_APP }}/sandbox-service
 
@@ -310,15 +297,13 @@ jobs:
 
       - name: Deploy workflow-builder-frontend
         if: |
-          github.event_name == 'push'
-          || github.event.inputs.service == 'workflow-builder-frontend'
+          github.event.inputs.service == 'workflow-builder-frontend'
           || github.event.inputs.service == 'all'
         run: koyeb service redeploy ${{ env.KOYEB_BUILDER_APP }}/workflow-builder-frontend
 
       - name: Deploy chat-frontend
         if: |
-          github.event_name == 'push'
-          || github.event.inputs.service == 'chat-frontend'
+          github.event.inputs.service == 'chat-frontend'
           || github.event.inputs.service == 'all'
         run: koyeb service redeploy ${{ env.KOYEB_CHAT_APP }}/chat-frontend
 
@@ -328,21 +313,9 @@ jobs:
 
       - name: Deploy phoenix
         if: |
-          github.event_name == 'push'
-          || github.event.inputs.service == 'phoenix'
+          github.event.inputs.service == 'phoenix'
           || github.event.inputs.service == 'all'
         run: koyeb service redeploy ${{ env.KOYEB_PHOENIX_APP }}/phoenix
-
-      # ---------------------------------------------------------------
-      # Integrations (app: omen-flow-nango)
-      # ---------------------------------------------------------------
-
-      - name: Deploy nango-server
-        if: |
-          github.event_name == 'push'
-          || github.event.inputs.service == 'nango-server'
-          || github.event.inputs.service == 'all'
-        run: koyeb service redeploy ${{ env.KOYEB_NANGO_APP }}/nango-server
 
       # ---------------------------------------------------------------
       # Summary
@@ -362,6 +335,3 @@ jobs:
           echo ""
           echo "=== Phoenix (${KOYEB_PHOENIX_APP}) ==="
           koyeb services list --app ${{ env.KOYEB_PHOENIX_APP }} -o table || true
-          echo ""
-          echo "=== Nango (${KOYEB_NANGO_APP}) ==="
-          koyeb services list --app ${{ env.KOYEB_NANGO_APP }} -o table || true

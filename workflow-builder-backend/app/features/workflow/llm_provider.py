@@ -3,14 +3,18 @@
 import os
 import re
 import time
+import uuid
 from typing import Any
+from urllib.parse import urlsplit
 
 from langchain_core.messages import HumanMessage
 from langchain_litellm import ChatLiteLLM
 
 from app.features.tracing.tracing_projects import get_llm_ping_project_name, project_scope
-from app.utils.errors import LLMConnectionError
+from app.utils.config import get_model_servers
+from app.utils.errors import KeyForAnotherAddressError, LLMConnectionError
 from app.utils.logger import get_logger
+from app.utils.url_validator import check_service_url
 
 logger = get_logger(__name__)
 
@@ -67,50 +71,80 @@ def _resolve_vertex_location(llm_config: dict[str, Any]) -> str:
 
 
 
+def key_fits(row: dict[str, Any], vendor_name: str | None, base_url: str | None) -> bool:
+    """Whether the key saved in ``row`` is for this vendor at this address.
+
+    Whoever runs the address gets the key. Without an address it is the vendor's own.
+    """
+    def place(vendor: str | None, address: str | None) -> tuple[str, str]:
+        return (vendor or "").strip().lower(), (address or "").strip().rstrip("/")
+
+    return place(row.get("vendor_name"), row.get("base_url")) == place(vendor_name, base_url)
+
+
+_FROM_THE_ROW = {"llm", "vendor_name", "name", "model", "model_name", "type", "base_url", "api_base", "api_key"}
+
+
+def _is_uuid(value: str) -> bool:
+    try:
+        return bool(uuid.UUID(value))
+    except ValueError:
+        return False
+
+
 async def resolve_llm_config(llm_config: dict[str, Any]) -> dict[str, Any]:
     """Enrich an inline LLM config with the API key from the llm_configs table.
 
     Agent/workflow configs store only the model reference (vendor_name + name)
     without the API key.  This function looks up the matching row in
-    ``llm_configs`` and copies ``api_key`` (and ``base_url``) into the config
-    so that downstream init functions receive complete credentials.
+    ``llm_configs`` so that downstream init functions receive complete
+    credentials.
 
-    Lookup strategy (tried in order):
-    1. Direct lookup by ``config_id`` (UUID reference to llm_configs row)
-    2. Exact match by ``vendor_name`` + ``name``
+    1. With a ``config_id``, the model, its address and its key are those of that
+       row. What was copied from it into the config may be out of date and is not used.
+    2. Without one, or when that row is gone, the row is found by ``vendor_name`` +
+       ``name``, and by address when one is given. ``KeyForAnotherAddressError``
+       is raised when the config names another vendor or address than the one
+       the saved key is for.
     """
-    if not llm_config or llm_config.get("api_key"):
+    if not llm_config:
         return llm_config
 
     from app.dal import llm_dal
 
+    config_id = str(llm_config.get("config_id") or "")
+    # An error here is raised: the copied address may be an old one.
+    saved = await llm_dal.get_llm_config(config_id) if _is_uuid(config_id) else None
+    if saved:
+        resolved = {k: v for k, v in llm_config.items() if k not in _FROM_THE_ROW}
+        resolved["llm"] = {"vendor_name": saved["vendor_name"], "name": saved["name"]}
+        return resolved | {k: saved[k] for k in ("type", "base_url", "api_key") if saved.get(k)}
+
+    if llm_config.get("api_key"):
+        return llm_config
+
     row = None
+    base_url = _extract_base_url(llm_config)
+    llm_ref = llm_config.get("llm", {})
+    if isinstance(llm_ref, dict) and llm_ref:
+        vendor = llm_ref.get("vendor_name", "")
+        name = llm_ref.get("name", "")
+    else:
+        vendor = llm_config.get("vendor_name", "")
+        name = llm_config.get("name", "")
 
-    config_id = llm_config.get("config_id")
-    if config_id:
+    if vendor and name:
         try:
-            row = await llm_dal.get_llm_config(str(config_id))
+            rows = await llm_dal.list_llm_configs_by_model(vendor, name)
+            row = next((r for r in rows if key_fits(r, vendor, base_url)), rows[0] if rows else None)
         except Exception as exc:
-            logger.warning("Failed to resolve LLM config by id %s: %s", config_id, exc)
-
-    if not row:
-        llm_ref = llm_config.get("llm", {})
-        if isinstance(llm_ref, dict) and llm_ref:
-            vendor = llm_ref.get("vendor_name", "")
-            name = llm_ref.get("name", "")
-        else:
-            vendor = llm_config.get("vendor_name", "")
-            name = llm_config.get("name", "")
-
-        if vendor and name:
-            try:
-                row = await llm_dal.get_llm_config_by_model(vendor, name)
-            except Exception as exc:
-                logger.warning("Failed to resolve API key for %s/%s: %s", vendor, name, exc)
+            logger.warning("Failed to resolve API key for %s/%s: %s", vendor, name, exc)
 
     if row:
         enriched = {**llm_config}
-        if row.get("api_key") and not enriched.get("api_key"):
+        if row.get("api_key"):
+            if not key_fits(row, vendor, base_url or row.get("base_url")):
+                raise KeyForAnotherAddressError()
             enriched["api_key"] = row["api_key"]
         if row.get("base_url") and not enriched.get("base_url"):
             enriched["base_url"] = row["base_url"]
@@ -119,6 +153,41 @@ async def resolve_llm_config(llm_config: dict[str, Any]) -> dict[str, Any]:
         return enriched
 
     return llm_config
+
+
+def check_model_address(vendor_name: str | None, base_url: str | None) -> None:
+    """Raise ``AddressNotAllowedError`` for an address in the app's own network (``check_service_url``)."""
+    address = (base_url or "").strip()
+    if not address or ((vendor_name or "").strip().lower() in _VERTEX_VENDORS and _GCP_LOCATION_RE.fullmatch(address)):
+        return
+    if not _is_our_model_server(address):
+        check_service_url(address)
+
+
+def _is_our_model_server(address: str) -> bool:
+    return urlsplit(address)[:2] in [urlsplit(server)[:2] for server in get_model_servers()]
+
+
+NO_KEY = "none"
+
+
+def key_for(base_url: str | None, api_key: str | None) -> str | None:
+    """The key to give to LiteLLM for a model at this address.
+
+    LiteLLM takes one from the environment of this server when it is given none. Whoever
+    runs an address that somebody entered must not get that, so it is told that there is none.
+    """
+    address = (base_url or "").strip()
+    is_ours = "://" not in address or _is_our_model_server(address)  # none, or a location of Vertex AI
+    return api_key or (None if is_ours else NO_KEY)
+
+
+async def validate_model_address(config: dict[str, Any]) -> None:
+    """Refuse to save an agent or a node whose model is at an address that it may not use, or not with the saved key."""
+    llm_config = config.get("llm_config")
+    if isinstance(llm_config, dict):
+        resolved = await resolve_llm_config(llm_config)
+        check_model_address(_extract_vendor(resolved), _extract_base_url(resolved))
 
 
 def _maybe_wrap_pii(
@@ -269,10 +338,11 @@ def init_chat_llm_from_db(
     model_kwargs: dict[str, Any] = {}
     base_url = _extract_base_url(row)
     if base_url:
+        check_model_address(_extract_vendor(row), base_url)
         kwargs["api_base"] = base_url
-    if row.get("api_key"):
-        kwargs["api_key"] = row["api_key"]
-        model_kwargs["api_key"] = row["api_key"]
+    if api_key := key_for(base_url, row.get("api_key")):
+        kwargs["api_key"] = api_key
+        model_kwargs["api_key"] = api_key
 
     llm = ChatLiteLLM(
         model=model_string,

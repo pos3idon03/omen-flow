@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import LLMConfigsPage from '../pages/LLMConfigsPage';
+import { asRole } from './asRole';
 import { useLLMStore } from '../stores/llmStore';
 import { useLLMVendorsStore } from '../stores/llmVendorsStore';
 import { useUIStore } from '../stores/uiStore';
@@ -27,6 +28,7 @@ const mockAddToast = vi.fn();
 
 describe('LLMConfigsPage', () => {
   beforeEach(() => {
+    asRole('Builder');
     vi.clearAllMocks();
     useLLMStore.setState({
       configs: [],
@@ -242,6 +244,7 @@ describe('LLMConfigsPage', () => {
 
     render(<LLMConfigsPage />);
     await user.click(screen.getByText('New Config'));
+    await user.selectOptions(screen.getByLabelText('Vendor Name'), 'openai');
 
     expect(screen.getByLabelText('Copy credentials from existing config')).toBeInTheDocument();
   });
@@ -306,6 +309,7 @@ describe('LLMConfigsPage', () => {
 
     render(<LLMConfigsPage />);
     await user.click(screen.getByText('New Config'));
+    await user.selectOptions(screen.getByLabelText('Vendor Name'), 'openai');
 
     const copySelect = screen.getByLabelText('Copy credentials from existing config');
     await user.selectOptions(copySelect, 'cfg-source');

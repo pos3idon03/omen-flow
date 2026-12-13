@@ -60,6 +60,10 @@ def get_mock_user(username: str) -> MockUser | None:
     return _mock_users_by_username.get(username)
 
 
+def get_mock_user_by_id(user_id: UUID) -> MockUser | None:
+    return next((user for user in _mock_users_by_username.values() if user.id == user_id), None)
+
+
 def mock_authenticate(email: str, password: str) -> MockUser | None:
     """Authenticate by email (primary) or username (fallback)."""
     u = _mock_users_by_email.get(email.lower())

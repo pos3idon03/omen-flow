@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Check, X, MessageSquare, Bot, ChevronDown, ChevronUp } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { Check, X, MessageSquare, Send, Bot, ChevronDown, ChevronUp } from 'lucide-react';
 import type { DeepAgentPlan } from '../../api/deepAgent';
 import { useDeepAgentStore } from '../../stores/deepAgentStore';
 
@@ -16,10 +16,13 @@ function safeString(value: unknown): string {
 
 interface PlanCardProps {
   plan: DeepAgentPlan;
-  interactive?: boolean;
+  /** Only the newest plan can be approved or changed. */
+  isNewest: boolean;
+  /** Its place in the conversation. 0 when it is the only plan. */
+  number?: number;
 }
 
-export default function PlanCard({ plan, interactive = true }: PlanCardProps) {
+export default function PlanCard({ plan, isNewest, number = 0 }: PlanCardProps) {
   const [showFeedback, setShowFeedback] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [expanded, setExpanded] = useState(true);
@@ -27,7 +30,9 @@ export default function PlanCard({ plan, interactive = true }: PlanCardProps) {
   const rejectPlan = useDeepAgentStore((s) => s.rejectPlan);
   const planStatus = useDeepAgentStore((s) => s.planStatus);
 
-  const isActive = interactive && planStatus === 'awaiting_approval';
+  const changesRef = useRef<HTMLButtonElement>(null);
+
+  const isActive = isNewest && planStatus === 'awaiting_approval';
 
   const handleReject = () => {
     if (feedback.trim()) {
@@ -37,17 +42,26 @@ export default function PlanCard({ plan, interactive = true }: PlanCardProps) {
     }
   };
 
+  /** What was typed stays, for when it is opened again. */
+  const closeFeedback = () => {
+    setShowFeedback(false);
+    changesRef.current?.focus();
+  };
+
   return (
     <div className="rounded-xl border border-spotify-gray bg-spotify-darkgray overflow-hidden">
       <button
+        type="button"
+        aria-expanded={expanded}
         onClick={() => setExpanded(!expanded)}
-        className="w-full flex items-center justify-between px-4 py-3
+        className="w-full min-h-[44px] flex items-center justify-between px-4 py-3 rounded-xl
+          focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-spotify-green
           text-left hover:bg-spotify-gray/30 transition-colors"
       >
         <div className="flex items-center gap-2">
           <Bot size={16} className="text-spotify-green" />
           <span className="text-sm font-medium text-spotify-white">
-            Execution Plan
+            {number > 0 ? `Execution Plan ${number}` : 'Execution Plan'}
           </span>
           <span className="text-xs text-spotify-lightgray">
             ({plan.steps.length} step{plan.steps.length !== 1 ? 's' : ''})
@@ -99,52 +113,76 @@ export default function PlanCard({ plan, interactive = true }: PlanCardProps) {
 
           {isActive && (
             <div className="space-y-2 pt-2 border-t border-spotify-gray/50">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
+                  type="button"
                   onClick={approvePlan}
-                  className="flex items-center gap-1.5 px-4 py-2 rounded-lg
+                  className="flex min-h-[44px] md:min-h-0 items-center gap-1.5 px-4 py-2 rounded-lg
+                    focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green focus-visible:ring-offset-2
                     bg-spotify-green text-white text-xs font-medium
                     hover:bg-spotify-green-light active:scale-[0.98]
                     transition-all duration-150"
                 >
-                  <Check size={14} />
+                  <Check size={14} aria-hidden />
                   Approve Plan
                 </button>
                 <button
+                  ref={changesRef}
+                  type="button"
+                  aria-expanded={showFeedback}
                   onClick={() => setShowFeedback(!showFeedback)}
-                  className="flex items-center gap-1.5 px-4 py-2 rounded-lg
+                  className="flex min-h-[44px] md:min-h-0 items-center
+                    focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green gap-1.5 px-4 py-2 rounded-lg
                     border border-spotify-gray text-spotify-silver text-xs font-medium
                     hover:bg-spotify-gray/30 active:scale-[0.98]
                     transition-all duration-150"
                 >
-                  <MessageSquare size={14} />
+                  <MessageSquare size={14} aria-hidden />
                   Request Changes
                 </button>
               </div>
 
               {showFeedback && (
-                <div className="flex items-end gap-2">
+                <div className="space-y-2">
                   <textarea
+                    autoFocus
+                    aria-label="What should be changed?"
                     value={feedback}
                     onChange={(e) => setFeedback(e.target.value)}
                     placeholder="What should be changed?"
                     rows={2}
-                    className="flex-1 resize-none rounded-lg border border-spotify-gray
+                    className="w-full resize-none rounded-lg border border-spotify-gray
                       bg-spotify-black px-3 py-2 text-xs text-spotify-white
                       placeholder-spotify-lightgray focus:outline-none
-                      focus:border-spotify-green/50"
+                      focus:border-spotify-green focus:ring-1 focus:ring-spotify-green"
                   />
-                  <button
-                    onClick={handleReject}
-                    disabled={!feedback.trim()}
-                    className="shrink-0 px-3 py-2 rounded-lg
-                      bg-spotify-red/80 text-white text-xs font-medium
-                      hover:bg-spotify-red active:scale-[0.98]
-                      disabled:opacity-40 disabled:pointer-events-none
-                      transition-all duration-150"
-                  >
-                    <X size={14} />
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleReject}
+                      disabled={!feedback.trim()}
+                      className="flex min-h-[44px] md:min-h-0 items-center gap-1.5 px-4 py-2 rounded-lg
+                        bg-spotify-green text-white text-xs font-medium
+                        hover:bg-spotify-green-light active:scale-[0.98]
+                        disabled:opacity-40 disabled:pointer-events-none
+                        focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green focus-visible:ring-offset-2
+                        transition-all duration-150"
+                    >
+                      <Send size={14} aria-hidden />
+                      Send changes
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Close"
+                      onClick={closeFeedback}
+                      className="flex h-11 w-11 md:h-8 md:w-8 items-center justify-center rounded-lg
+                        text-spotify-silver hover:bg-spotify-gray/30
+                        focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green
+                        transition-colors duration-150"
+                    >
+                      <X size={14} aria-hidden />
+                    </button>
+                  </div>
                 </div>
               )}
             </div>

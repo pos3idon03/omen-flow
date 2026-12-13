@@ -35,6 +35,11 @@ def get_env_bool(key: str, default: bool = False) -> bool:
     return raw.strip().lower() in ("true", "1", "yes")
 
 
+def get_cors_origins() -> list[str]:
+    """Other sites that may call the API from a browser (comma-separated ``CORS_ORIGINS``). Empty: none."""
+    return [o.strip() for o in get_env("CORS_ORIGINS").split(",") if o.strip()]
+
+
 def get_checkpoint_connect_timeout() -> int:
     """Connection timeout in seconds for checkpoint/memory DB. Default 15; set CHECKPOINT_CONNECT_TIMEOUT to override."""
     return max(5, get_env_int("CHECKPOINT_CONNECT_TIMEOUT", 15))
@@ -57,6 +62,11 @@ def get_llm_api_base(model: str) -> str:
     if model.lower().startswith("ollama"):
         return get_env("OLLAMA_API_BASE", DEFAULT_OLLAMA_API_BASE)
     return ""
+
+
+def get_model_servers() -> list[str]:
+    """Addresses of model servers that belong to this installation, set by whoever runs it."""
+    return [a for a in (get_env("LLM_API_BASE"), get_env("OLLAMA_API_BASE", DEFAULT_OLLAMA_API_BASE)) if a]
 
 
 def get_llm_config() -> dict[str, Any]:
@@ -94,6 +104,16 @@ async def get_system_llm_config_with_fallback() -> dict[str, Any]:
         return get_llm_config()
 
 
+def get_slack_api_url() -> str:
+    """Where Slack's Web API answers. ``SLACK_API_URL`` is for tests with a stand-in, never a user's choice."""
+    return (get_env("SLACK_API_URL") or "https://slack.com/api").rstrip("/")
+
+
+def get_telegram_api_url() -> str:
+    """Where Telegram's Bot API answers. ``TELEGRAM_API_URL`` is for tests with a stand-in, never a user's choice."""
+    return (get_env("TELEGRAM_API_URL") or "https://api.telegram.org").rstrip("/")
+
+
 def get_llm_call_timeout() -> int:
     """Per-LLM-invocation timeout in seconds. Default 300; set LLM_CALL_TIMEOUT to override."""
     return max(30, get_env_int("LLM_CALL_TIMEOUT", 300))
@@ -107,21 +127,6 @@ def get_tool_timeout() -> int:
 def get_max_tool_result_chars() -> int:
     """Maximum characters for a single tool result. Default 50000; set MAX_TOOL_RESULT_CHARS to override."""
     return max(1000, get_env_int("MAX_TOOL_RESULT_CHARS", 50_000))
-
-
-def get_playwright_action_max_retries() -> int:
-    """Retries for Playwright action tools. Default 1; set PLAYWRIGHT_ACTION_MAX_RETRIES to override."""
-    return max(0, get_env_int("PLAYWRIGHT_ACTION_MAX_RETRIES", 1))
-
-
-def get_playwright_stabilize_wait_ms() -> int:
-    """Stabilization wait (ms) before Playwright action retries. Default 750."""
-    return max(0, get_env_int("PLAYWRIGHT_STABILIZE_WAIT_MS", 750))
-
-
-def get_playwright_escalate_to_vision_after() -> int:
-    """Optional threshold for suggesting vision fallback. 0 disables."""
-    return max(0, get_env_int("PLAYWRIGHT_ESCALATE_TO_VISION_AFTER", 0))
 
 
 def get_download_file_wait_retries() -> int:
@@ -148,6 +153,11 @@ def get_code_exec_config() -> dict[str, Any]:
     }
 
 
+def sandbox_has_network() -> bool:
+    """Whether the operator let the sandboxes reach the network. Off by default, as in the sandbox service."""
+    return get_env("SANDBOX_NETWORK", "none").strip().lower() not in ("", "none")
+
+
 def get_shared_files_dir() -> str:
     """Absolute path to the shared-files volume inside the container.
 
@@ -156,6 +166,19 @@ def get_shared_files_dir() -> str:
     never hardcode the path themselves.
     """
     return get_env("SHARED_FILES_DIR", "/app/data/shared")
+
+
+def get_documents_reader_url() -> str:
+    """Address of the documents-reader, which keeps PDF and Word files and reads images.
+
+    The compose service by default. ``DOCUMENTS_READER_URL=""`` turns it off.
+    """
+    return get_env("DOCUMENTS_READER_URL", "http://documents-reader:8030").rstrip("/")
+
+
+def get_auth_gateway_url() -> str:
+    """Address of the auth-gateway, as this process reaches it. The compose service by default."""
+    return get_env("AUTH_GATEWAY_URL", "http://auth-gateway:8100").rstrip("/")
 
 
 def get_markitdown_shared_dir() -> str:

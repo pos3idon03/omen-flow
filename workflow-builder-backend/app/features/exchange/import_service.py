@@ -13,7 +13,11 @@ from app.dtos.exchange_dto import (
     ImportWarning,
     ImportedEntityRef,
 )
-from app.utils.errors import WorkflowBuilderError
+from app.features.approvals.approval_settings import validate_approval_settings
+from app.features.rag.conversation_stores import check_connection
+from app.features.workflow.llm_provider import validate_model_address
+from app.models.prompt import prompt_of
+from app.utils.errors import AddressNotAllowedError, KeyForAnotherAddressError, WorkflowBuilderError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -50,6 +54,7 @@ def validate_bundle(raw: dict[str, Any]) -> None:
 async def import_bundle(raw: dict[str, Any]) -> ImportBundleResponse:
     """Parse, remap, and persist all entities from a bundle."""
     validate_bundle(raw)
+    await _check_configs(raw)
 
     warnings: list[ImportWarning] = []
     created_workflows: list[ImportedEntityRef] = []
@@ -71,6 +76,15 @@ async def import_bundle(raw: dict[str, Any]) -> ImportBundleResponse:
         agents=created_agents,
         warnings=warnings,
     )
+
+
+async def _check_configs(raw: dict[str, Any]) -> None:
+    """Refuse the bundle before anything is created, so no half import is left behind."""
+    nodes = [node for wf in raw["workflows"] for node in wf.get("nodes", [])]
+    for item in [*nodes, *raw["agents"]]:
+        prompt_of(item.get("config") or {})
+        await validate_approval_settings(item.get("config") or {})
+        await check_connection(item.get("config") or {})
 
 
 async def _import_single_workflow(
@@ -206,7 +220,7 @@ async def _check_llm_reference(
     entity_name: str,
     warnings: list[ImportWarning],
 ) -> None:
-    """Warn if the LLM vendor+model referenced in config doesn't exist on this instance."""
+    """Warn if the LLM referenced in config doesn't exist on this instance, or has a key for another address."""
     llm_config = config.get("llm_config")
     if not isinstance(llm_config, dict):
         return
@@ -225,4 +239,11 @@ async def _check_llm_reference(
             entity_name=entity_name,
             field="llm_config.llm",
             message=f"LLM '{vendor}/{model}' not found on this instance; reconfigure after import",
+        ))
+        return
+    try:
+        await validate_model_address(config)
+    except (KeyForAnotherAddressError, AddressNotAllowedError) as exc:
+        warnings.append(ImportWarning(
+            entity_type="node", entity_name=entity_name, field="llm_config.base_url", message=exc.message,
         ))

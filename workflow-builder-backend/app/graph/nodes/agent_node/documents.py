@@ -4,6 +4,7 @@ import re
 from typing import Any
 
 from langchain_core.messages import HumanMessage
+from langgraph.config import get_config
 
 from app.utils.logger import get_logger
 
@@ -74,7 +75,7 @@ def _extract_text_from_messages(messages: list[Any]) -> str:
 
 
 def extract_document_ids(messages: list[Any]) -> list[str]:
-    """Scan messages for document_id references injected by _build_human_message."""
+    """Scan messages for document_id references injected by build_human_message."""
     ids: list[str] = []
     content = _extract_text_from_messages(messages)
     for line in content.split("\n"):
@@ -118,6 +119,15 @@ def estimate_tool_rounds_for_pages(
     """
     chunks = (total_pages + chunk_size - 1) // chunk_size
     return chunks * 2 + 4
+
+
+def notes_owner(state: dict[str, Any]) -> str:
+    """The thread whose scratchpad an agent uses.
+
+    Only a workflow has its thread in the state. The chat and the test of one
+    agent run under a thread as well, and must not share one scratchpad.
+    """
+    return state.get("thread_id") or get_config()["configurable"]["thread_id"]
 
 
 def create_document_tools(thread_id: str) -> list[Any]:
@@ -164,7 +174,7 @@ async def cleanup_document_resources(
         try:
             await delete_document(doc_id)
         except Exception as exc:
-            logger.warning("Document cleanup failed for %s: %s", doc_id, exc)
+            logger.warning("Document cleanup failed for %s: %s", doc_id, type(exc).__name__)
     if thread_id:
         clear_scratchpad(thread_id)
 

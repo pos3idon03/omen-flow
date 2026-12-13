@@ -70,42 +70,42 @@ def extract_text(file_bytes: bytes, filename: str, content_type: str) -> str:
     if content_type == "application/pdf":
         text = _extract_pdf(file_bytes, filename)
         logger.info(
-            "Extracted text from '%s' (PDF, %d chars)", filename, len(text),
+            "Extracted text from a document (PDF, %d chars)", len(text),
         )
     elif content_type in ("text/markdown", "text/plain"):
         text = file_bytes.decode("utf-8", errors="replace")
         logger.info(
-            "Extracted text from '%s' (%s, %d chars)", filename, content_type, len(text),
+            "Extracted text from a document (%s, %d chars)", content_type, len(text),
         )
     elif content_type == "text/csv":
         text = _extract_csv(file_bytes, filename)
         logger.info(
-            "Extracted text from '%s' (CSV, %d chars)", filename, len(text),
+            "Extracted text from a document (CSV, %d chars)", len(text),
         )
     elif content_type in _EXCEL_MIMES:
         text = _extract_excel(file_bytes, filename)
         logger.info(
-            "Extracted text from '%s' (Excel, %d chars)", filename, len(text),
+            "Extracted text from a document (Excel, %d chars)", len(text),
         )
     elif content_type in _PPTX_MIMES:
         text = _extract_powerpoint(file_bytes, filename)
         logger.info(
-            "Extracted text from '%s' (PowerPoint, %d chars)", filename, len(text),
+            "Extracted text from a document (PowerPoint, %d chars)", len(text),
         )
     elif content_type in _DOCX_MIMES:
         text = _extract_docx(file_bytes, filename)
         logger.info(
-            "Extracted text from '%s' (Word, %d chars)", filename, len(text),
+            "Extracted text from a document (Word, %d chars)", len(text),
         )
     elif content_type in _IMAGE_MIMES:
         text = _extract_image_ocr(file_bytes, filename)
         logger.info(
-            "Extracted text from '%s' (Image OCR, %d chars)", filename, len(text),
+            "Extracted text from a document (Image OCR, %d chars)", len(text),
         )
     else:
         text = file_bytes.decode("utf-8", errors="replace")
         logger.info(
-            "Extracted text from '%s' (fallback decode, %d chars)", filename, len(text),
+            "Extracted text from a document (fallback decode, %d chars)", len(text),
         )
 
     return _sanitize_text(text)
@@ -215,11 +215,11 @@ def _extract_pdf(file_bytes: bytes, filename: str) -> str:
         doc.close()
         text = "\n\n".join(pages)
         logger.info(
-            "PDF '%s': %d pages, %d chars extracted", filename, page_count, len(text),
+            "PDF: %d pages, %d chars extracted", page_count, len(text),
         )
         return text
     except Exception as e:
-        logger.error("PDF extraction failed for %s: %s", filename, e)
+        logger.error("PDF extraction failed: %s", type(e).__name__)
         return ""
 
 
@@ -242,7 +242,7 @@ def _extract_csv(file_bytes: bytes, filename: str) -> str:
             rows.append(" | ".join(row))
         return "\n".join(rows)
     except Exception as e:
-        logger.error("CSV extraction failed for %s: %s", filename, e)
+        logger.error("CSV extraction failed: %s", type(e).__name__)
         return ""
 
 
@@ -265,9 +265,8 @@ def _chunk_fixed(
         if chunk.strip():
             chunks.append({"text": chunk.strip(), "index": idx})
             idx += 1
-        start = end - chunk_overlap
-        if chunk_overlap >= chunk_size:
-            start = end
+        # A part ends at a space, so a large overlap can reach back to its own start.
+        start = end - chunk_overlap if end - chunk_overlap > start else end
     return chunks
 
 
@@ -537,7 +536,7 @@ def _extract_image_ocr(file_bytes: bytes, filename: str) -> str:
     try:
         from app.features.channels.ocr_extractor import extract_text_from_image
     except ImportError:
-        logger.warning("ocr_extractor not available; cannot OCR image %s", filename)
+        logger.warning("ocr_extractor not available; cannot OCR an image")
         return ""
 
     try:

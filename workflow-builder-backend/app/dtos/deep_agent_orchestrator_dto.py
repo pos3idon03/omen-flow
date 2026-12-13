@@ -7,6 +7,8 @@ from typing import Any, Optional
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.dtos.execution_dto import StopOutcome
+
 
 # ── Plan request / response ────────────────────────────────────
 
@@ -87,64 +89,6 @@ class DeepAgentPlan(BaseModel):
     steps: list[DeepAgentPlanStep] = Field(
         ...,
         description="Ordered list of agent invocations",
-    )
-
-
-# ── Execution request ──────────────────────────────────────────
-
-class DeepAgentExecuteRequest(BaseModel):
-    """Execute a previously approved plan."""
-
-    plan: DeepAgentPlan = Field(
-        ...,
-        description="The approved plan to execute",
-    )
-    conversation_id: str = Field(
-        ...,
-        description="Conversation this execution belongs to",
-    )
-    original_intent: str = Field(
-        "",
-        description="The original user intent (passed to each agent)",
-    )
-    origin: Optional[str] = Field(
-        None,
-        description="Caller context: 'deep_agent' or 'free_planning'.",
-    )
-
-
-class DeepAgentResumeRequest(BaseModel):
-    """Resume execution after a step requested clarification."""
-
-    plan: DeepAgentPlan = Field(
-        ...,
-        description="The full plan being executed",
-    )
-    conversation_id: str = Field(
-        ...,
-        description="Conversation this execution belongs to",
-    )
-    original_intent: str = Field(
-        "",
-        description="The original user intent",
-    )
-    resume_from_step: int = Field(
-        ...,
-        ge=1,
-        description="1-based step number to resume from",
-    )
-    user_answer: str = Field(
-        ...,
-        min_length=1,
-        description="User's response to the clarification questions",
-    )
-    prior_context: str = Field(
-        "",
-        description="Accumulated context from previous steps",
-    )
-    origin: Optional[str] = Field(
-        None,
-        description="Caller context: 'deep_agent' or 'free_planning'.",
     )
 
 
@@ -255,6 +199,7 @@ class DeepAgentTerminateResponse(BaseModel):
         "",
         description="Human-readable status message",
     )
+    outcome: StopOutcome = Field(..., description="How the stop ended")
 
 
 # ── Conversation persistence DTOs ──────────────────────────────
@@ -288,7 +233,7 @@ class SaveDeepAgentMessageRequest(BaseModel):
     content: str = Field(..., min_length=1)
     message_type: str = Field(
         default="message",
-        description="message | plan | plan_feedback | step_result",
+        description="message | plan | plan_feedback | step_result | execution_done",
     )
     metadata: Optional[dict[str, Any]] = Field(None)
 

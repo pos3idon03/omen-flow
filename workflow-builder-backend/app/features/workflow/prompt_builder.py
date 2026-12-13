@@ -226,38 +226,17 @@ def build_config_directives(
     return "## Runtime Directives\n" + "\n".join(parts)
 
 
-def build_date_context(*, include_tavily_time_sensitive_guidance: bool = True) -> str:
-    """Return a prompt section with the current date and optional Tavily date hints.
-
-    Optional Tavily time-window hints apply only where tools run (e.g. agent
-    nodes). The supervisor always passes *False* so its prompt stays date-only
-    with no tool-specific instructions.
-    """
+def build_date_context() -> str:
+    """Return a prompt section with the current date and relative-date anchors."""
     now = datetime.now(UTC)
     formatted = now.strftime("%A, %B %d, %Y")
     yesterday = (now - timedelta(days=1)).strftime("%B %d, %Y")
-    yesterday_iso = (now - timedelta(days=1)).strftime("%Y-%m-%d")
-    today_iso = now.strftime("%Y-%m-%d")
     week_ago = (now - timedelta(days=7)).strftime("%B %d, %Y")
-    base = (
+    return (
         f"## Current Date/Time\n"
         f"Today is {formatted} (UTC).\n"
         f"- \"yesterday\" = {yesterday}\n"
         f"- \"last week\" = {week_ago} to {yesterday}\n"
-    )
-
-    if not include_tavily_time_sensitive_guidance:
-        return base
-
-    return base + (
-        f"\n### Time-Sensitive Search Guidance\n"
-        f"When using tavily_search for recent or time-sensitive queries:\n"
-        f"- Set `time_range` to narrow results: \"day\", \"week\", \"month\", or \"year\".\n"
-        f"- For \"today\" or \"latest\" queries, use time_range=\"day\" and include "
-        f"today's date ({today_iso}) in the query.\n"
-        f"- For \"this week\" queries, use time_range=\"week\".\n"
-        f"- For explicit date ranges, add start_date={yesterday_iso} or similar "
-        f"ISO-8601 dates to the query terms.\n"
     )
 
 

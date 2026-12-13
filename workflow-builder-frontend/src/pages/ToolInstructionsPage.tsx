@@ -1,4 +1,6 @@
 import { useEffect, useState, useCallback } from 'react';
+import { useCanBuild } from '../hooks/useRole';
+import NeedsBuilderRole from '../components/shared/NeedsBuilderRole';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useToolStore } from '../stores/toolStore';
 import { useUIStore } from '../stores/uiStore';
@@ -40,6 +42,7 @@ export default function ToolInstructionsPage() {
   const fetchTools = useToolStore((s) => s.fetchTools);
   const updateTool = useToolStore((s) => s.updateTool);
 
+  const canBuild = useCanBuild();
   const [tool, setTool] = useState<ToolResponse | null>(null);
 
   // MCP explorer state
@@ -197,127 +200,129 @@ export default function ToolInstructionsPage() {
 
       <div className="flex-1 overflow-y-auto flex flex-col">
         {/* ── Top 2/3: MCP Explorer ─────────────────────────── */}
-        <section className="flex-[2] min-h-0 flex flex-col border-b border-spotify-gray p-6 gap-4 overflow-hidden">
-          <div className="flex items-center gap-3">
-            <Button
-              size="sm"
-              onClick={handleListTools}
-              disabled={loading === 'list'}
-            >
-              {loading === 'list' ? (
-                <Loader2 size={14} className="animate-spin" />
-              ) : (
-                <List size={14} />
-              )}
-              List Tools
-            </Button>
-            {mcpTools.length > 0 && (
-              <span className="text-xs text-spotify-silver">
-                {mcpTools.length} tool(s) discovered
-              </span>
-            )}
-          </div>
-
-          <div className="flex-1 min-h-0 grid grid-cols-3 gap-4 overflow-hidden">
-            {/* Left panel: tool list */}
-            <div className="col-span-1 overflow-y-auto rounded-lg border border-spotify-gray bg-spotify-black/40 p-2">
-              {mcpTools.length === 0 ? (
-                <p className="text-xs text-spotify-silver p-3 text-center">
-                  Click "List Tools" to discover available MCP tools.
-                </p>
-              ) : (
-                <ul className="space-y-1">
-                  {mcpTools.map((t) => (
-                    <li key={t.name}>
-                      <button
-                        onClick={() => handleSelectTool(t.name)}
-                        className={`w-full text-left px-3 py-2 rounded-lg text-xs transition-colors ${
-                          selectedTool === t.name
-                            ? 'bg-spotify-green/20 text-spotify-green'
-                            : 'text-spotify-silver hover:bg-spotify-gray/60 hover:text-spotify-white'
-                        }`}
-                      >
-                        <span className="font-semibold block truncate">
-                          {t.name}
-                        </span>
-                        <span className="block text-[10px] opacity-70 truncate">
-                          {t.description}
-                        </span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
+        {canBuild && (
+          <section className="flex-[2] min-h-0 flex flex-col border-b border-spotify-gray p-6 gap-4 overflow-hidden">
+            <div className="flex items-center gap-3">
+              <Button
+                size="sm"
+                onClick={handleListTools}
+                disabled={loading === 'list'}
+              >
+                {loading === 'list' ? (
+                  <Loader2 size={14} className="animate-spin" />
+                ) : (
+                  <List size={14} />
+                )}
+                List Tools
+              </Button>
+              {mcpTools.length > 0 && (
+                <span className="text-xs text-spotify-silver">
+                  {mcpTools.length} tool(s) discovered
+                </span>
               )}
             </div>
 
-            {/* Right panel: schema / invoke / output */}
-            <div className="col-span-2 flex flex-col gap-3 overflow-hidden">
-              {/* Schema display */}
-              {schema && selectedTool && (
-                <div className="rounded-lg border border-spotify-gray bg-spotify-black/40 p-4 overflow-y-auto flex-1 min-h-0">
-                  <h3 className="text-xs font-bold text-spotify-white mb-1 flex items-center gap-1">
-                    <FileJson size={12} /> Input Schema — {schema.tool_name}
-                  </h3>
-                  <p className="text-[10px] text-spotify-silver mb-2">
-                    {schema.description}
+            <div className="flex-1 min-h-0 grid grid-cols-3 gap-4 overflow-hidden">
+              {/* Left panel: tool list */}
+              <div className="col-span-1 overflow-y-auto rounded-lg border border-spotify-gray bg-spotify-black/40 p-2">
+                {mcpTools.length === 0 ? (
+                  <p className="text-xs text-spotify-silver p-3 text-center">
+                    Click "List Tools" to discover available MCP tools.
                   </p>
-                  <div className="bg-spotify-black rounded p-3 overflow-auto max-h-48">
-                    <CollapsibleJson data={schema.input_schema} defaultExpanded={2} />
-                  </div>
+                ) : (
+                  <ul className="space-y-1">
+                    {mcpTools.map((t) => (
+                      <li key={t.name}>
+                        <button
+                          onClick={() => handleSelectTool(t.name)}
+                          className={`w-full text-left px-3 py-2 rounded-lg text-xs transition-colors ${
+                            selectedTool === t.name
+                              ? 'bg-spotify-green/20 text-spotify-green'
+                              : 'text-spotify-silver hover:bg-spotify-gray/60 hover:text-spotify-white'
+                          }`}
+                        >
+                          <span className="font-semibold block truncate">
+                            {t.name}
+                          </span>
+                          <span className="block text-[10px] opacity-70 truncate">
+                            {t.description}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
 
-                  <h3 className="text-xs font-bold text-spotify-white mt-4 mb-1">
-                    Input
-                  </h3>
-                  <textarea
-                    value={invokeInput}
-                    onChange={(e) => setInvokeInput(e.target.value)}
-                    className="spotify-input w-full resize-y min-h-[60px] text-xs font-mono"
-                    rows={4}
-                  />
-                  <div className="mt-2">
-                    <Button
-                      size="sm"
-                      onClick={handleInvoke}
-                      disabled={loading === 'invoke'}
-                    >
-                      {loading === 'invoke' ? (
-                        <Loader2 size={14} className="animate-spin" />
-                      ) : (
-                        <Play size={14} />
-                      )}
-                      Trigger Tool
-                    </Button>
-                  </div>
-                </div>
-              )}
-
-              {/* Output display */}
-              {output && (
-                <div className="rounded-lg border border-spotify-gray bg-spotify-black/40 p-4 overflow-y-auto flex-1 min-h-0">
-                  <div className="flex items-center justify-between mb-2">
-                    <h3 className="text-xs font-bold text-spotify-white">
-                      {output.label}
+              {/* Right panel: schema / invoke / output */}
+              <div className="col-span-2 flex flex-col gap-3 overflow-hidden">
+                {/* Schema display */}
+                {schema && selectedTool && (
+                  <div className="rounded-lg border border-spotify-gray bg-spotify-black/40 p-4 overflow-y-auto flex-1 min-h-0">
+                    <h3 className="text-xs font-bold text-spotify-white mb-1 flex items-center gap-1">
+                      <FileJson size={12} /> Input Schema — {schema.tool_name}
                     </h3>
-                  </div>
-                  <div className="bg-spotify-black rounded p-3 overflow-auto max-h-64">
-                    <CollapsibleJson data={output.data} defaultExpanded={2} />
-                  </div>
-                  <div className="flex justify-end mt-2">
-                    <Button size="sm" variant="ghost" onClick={handleAddToSkill}>
-                      <PlusCircle size={14} /> Add text to skill
-                    </Button>
-                  </div>
-                </div>
-              )}
+                    <p className="text-[10px] text-spotify-silver mb-2">
+                      {schema.description}
+                    </p>
+                    <div className="bg-spotify-black rounded p-3 overflow-auto max-h-48">
+                      <CollapsibleJson data={schema.input_schema} defaultExpanded={2} />
+                    </div>
 
-              {!schema && !output && (
-                <div className="flex items-center justify-center flex-1 text-xs text-spotify-silver">
-                  Select a tool on the left to view its schema and trigger it.
-                </div>
-              )}
+                    <h3 className="text-xs font-bold text-spotify-white mt-4 mb-1">
+                      Input
+                    </h3>
+                    <textarea
+                      value={invokeInput}
+                      onChange={(e) => setInvokeInput(e.target.value)}
+                      className="spotify-input w-full resize-y min-h-[60px] text-xs font-mono"
+                      rows={4}
+                    />
+                    <div className="mt-2">
+                      <Button
+                        size="sm"
+                        onClick={handleInvoke}
+                        disabled={loading === 'invoke'}
+                      >
+                        {loading === 'invoke' ? (
+                          <Loader2 size={14} className="animate-spin" />
+                        ) : (
+                          <Play size={14} />
+                        )}
+                        Trigger Tool
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Output display */}
+                {output && (
+                  <div className="rounded-lg border border-spotify-gray bg-spotify-black/40 p-4 overflow-y-auto flex-1 min-h-0">
+                    <div className="flex items-center justify-between mb-2">
+                      <h3 className="text-xs font-bold text-spotify-white">
+                        {output.label}
+                      </h3>
+                    </div>
+                    <div className="bg-spotify-black rounded p-3 overflow-auto max-h-64">
+                      <CollapsibleJson data={output.data} defaultExpanded={2} />
+                    </div>
+                    <div className="flex justify-end mt-2">
+                      <Button size="sm" variant="ghost" onClick={handleAddToSkill}>
+                        <PlusCircle size={14} /> Add text to skill
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
+                {!schema && !output && (
+                  <div className="flex items-center justify-center flex-1 text-xs text-spotify-silver">
+                    Select a tool on the left to view its schema and trigger it.
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
-        </section>
+          </section>
+        )}
 
         {/* ── Bottom 1/3: Skill Text Editor ────────────────── */}
         <section className="flex-[1] min-h-0 flex flex-col p-6 gap-3">
@@ -325,31 +330,37 @@ export default function ToolInstructionsPage() {
           <textarea
             value={skillText}
             onChange={(e) => setSkillText(e.target.value)}
-            placeholder="Accumulated skill text will appear here. You can also type or paste directly."
+            readOnly={!canBuild}
+            aria-label="Skill text"
+            placeholder={canBuild ? 'Accumulated skill text will appear here. You can also type or paste directly.' : 'No skill text yet.'}
             className="spotify-input w-full flex-1 min-h-[100px] resize-y text-xs font-mono"
           />
-          <div className="flex items-center justify-between">
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => setPrettifyOpen(true)}
-              disabled={!skillText.trim()}
-            >
-              <Sparkles size={14} /> Prettify Skill
-            </Button>
-            <Button
-              size="sm"
-              onClick={() => handleUpdateInstructions(skillText)}
-              disabled={saving || !skillText.trim()}
-            >
-              {saving ? (
-                <Loader2 size={14} className="animate-spin" />
-              ) : (
-                <Save size={14} />
-              )}
-              Update Instructions
-            </Button>
-          </div>
+          {canBuild ? (
+            <div className="flex items-center justify-between">
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => setPrettifyOpen(true)}
+                disabled={!skillText.trim()}
+              >
+                <Sparkles size={14} /> Prettify Skill
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => handleUpdateInstructions(skillText)}
+                disabled={saving || !skillText.trim()}
+              >
+                {saving ? (
+                  <Loader2 size={14} className="animate-spin" />
+                ) : (
+                  <Save size={14} />
+                )}
+                Update Instructions
+              </Button>
+            </div>
+          ) : (
+            <NeedsBuilderRole />
+          )}
         </section>
       </div>
 

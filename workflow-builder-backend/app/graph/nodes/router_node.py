@@ -5,7 +5,7 @@ from typing import Any, Callable
 from langchain_core.messages import AIMessage
 
 from app.graph.nodes.agent_node.schema_utils import format_generated_files_as_data
-from app.graph.nodes.node_utils import normalize_node_name as _normalize_node_name
+from app.graph.nodes.node_utils import handoff_of, normalize_node_name as _normalize_node_name
 from app.graph.nodes.supervisor_node.planning import _resolve_input_mode
 from app.graph.state import WorkflowState, get_completed_steps, get_plan_version, make_active_steps
 from app.utils.logger import get_logger
@@ -60,9 +60,9 @@ def _build_plan_router(
 ) -> Callable:
     """Build the plan-mode router callable with dependency-aware dispatch.
 
-    Reads the supervisor's plan from state and dispatches all steps whose
-    ``depends_on`` prerequisites are satisfied.  Multiple ready steps are
-    dispatched in parallel via ``next_nodes``.  Routes back to the
+    Reads the supervisor's plan from state and dispatches, for each agent,
+    the first step whose ``depends_on`` prerequisites are satisfied.  Steps of
+    different agents are dispatched in parallel via ``next_nodes``.  Routes back to the
     supervisor on evaluation failure, or forwards to the final-response
     node when all steps are done.
 
@@ -180,8 +180,9 @@ def _build_plan_router(
                     deps, plan, all_feedback, name_lookup,
                 )
 
+            # Always written, also when empty: the maps still hold what the agent got for its last step.
+            instruction_text = ""
             if task:
-                instruction_text = ""
                 if dep_context:
                     instruction_text = (
                         f"## Previous Step Results\n{dep_context}\n\n"
@@ -193,6 +194,8 @@ def _build_plan_router(
                 if step_data and isinstance(step_data, dict):
                     data_lines = "\n".join(f"  {k}: {v}" for k, v in step_data.items())
                     instruction_text += f"\n\nProvided data:\n{data_lines}"
+                if step.get("rejection"):
+                    instruction_text += f"\n\nYour last result for this step was not accepted: {step['rejection']}"
 
                 agent_templates = agent_template_map.get(resolved_agent, [])
                 if agent_templates:
@@ -233,10 +236,8 @@ def _build_plan_router(
                             f"appropriate toolkit for its file type."
                         )
 
-                instructions[resolved_agent] = instruction_text
-
-            if step_data and isinstance(step_data, dict):
-                agent_data_map[resolved_agent] = step_data
+            instructions[resolved_agent] = instruction_text
+            agent_data_map[resolved_agent] = step_data if isinstance(step_data, dict) else {}
 
             input_mode_map[resolved_agent] = mode
             include_src_map[resolved_agent] = mode != "prompt_only" and mode != "scoped"
@@ -248,7 +249,7 @@ def _build_plan_router(
             node_name, step_label, agent_label, len(dispatch_agents),
         )
 
-        result: dict[str, Any] = {
+        return {
             "next_nodes": dispatch_agents,
             "active_steps": make_active_steps(plan_version, dispatch_indices),
             "actions": [
@@ -258,13 +259,9 @@ def _build_plan_router(
             "invocations": {graph_name: 1},
             "include_source_context": include_src_map,
             "agent_input_mode": input_mode_map,
+            "agent_instructions": instructions,
+            "agent_data": agent_data_map,
         }
-        if instructions:
-            result["agent_instructions"] = instructions
-        if agent_data_map:
-            result["agent_data"] = agent_data_map
-
-        return result
 
     return plan_router_node
 
@@ -277,13 +274,11 @@ def _collect_dependency_outputs(
 ) -> str:
     """Build a prior-context block from completed dependency step outputs.
 
-    Looks up ``agent_feedback`` for each dependency step's agent and
-    extracts ``handoff_output`` (preferred) or ``result_summary`` to
-    construct a text block similar to the deep agent orchestrator's
-    ``accumulated_context``.  Returns an empty string when no useful
-    output is found.
+    Each completed step holds its own ``output`` (see the evaluator).  A step
+    completed before that was kept has only the last ``agent_feedback`` of its
+    agent.  Returns an empty string when no useful output is found.
     """
-    if not depends_on or not agent_feedback:
+    if not depends_on:
         return ""
 
     parts: list[str] = []
@@ -296,11 +291,9 @@ def _collect_dependency_outputs(
         safe_agent = _normalize_node_name(raw_agent)
         resolved = name_lookup.get(safe_agent, safe_agent)
 
-        fb = agent_feedback.get(resolved) or agent_feedback.get(safe_agent) or {}
-        if not isinstance(fb, dict):
-            continue
-
-        output = (fb.get("handoff_output") or fb.get("result_summary") or "").strip()
+        output = dep_step.get("output")
+        if output is None:
+            output = handoff_of(agent_feedback.get(resolved) or agent_feedback.get(safe_agent))
         if not output:
             continue
 
@@ -344,7 +337,9 @@ def _find_ready_steps(
     name_lookup: dict[str, str],
     agent_names: set[str],
 ) -> list[tuple[int, dict[str, Any], str]]:
-    """Return plan steps whose dependencies are all satisfied.
+    """Return, for each agent, its first plan step whose dependencies are all satisfied.
+
+    An agent runs once per round, with one instruction: its other steps follow in later rounds.
 
     Each entry is ``(step_index, step_dict, resolved_agent_name)``.
     Steps already in *completed* are skipped.  Steps with unresolvable
@@ -373,7 +368,8 @@ def _find_ready_steps(
             )
             continue
 
-        ready.append((idx, step, resolved_agent))
+        if resolved_agent not in (agent for _, _, agent in ready):
+            ready.append((idx, step, resolved_agent))
 
     return ready
 
@@ -418,7 +414,7 @@ async def _check_output_semantic(content: str, config: dict[str, Any]) -> dict[s
         if chosen in routes:
             return {"route": chosen, "reason": "Semantic classification"}
     except Exception as e:
-        logger.warning("Semantic routing failed: %s", e)
+        logger.warning("Semantic routing failed: %s", type(e).__name__)
     return {"route": "default", "reason": "Semantic fallback"}
 
 

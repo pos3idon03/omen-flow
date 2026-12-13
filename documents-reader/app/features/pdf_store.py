@@ -1,26 +1,47 @@
-"""In-memory document store with TTL-based cleanup.
+"""Document store on disk with TTL-based cleanup.
 
 Uploaded documents (PDF and DOCX) are parsed once and their per-page text
-is held in memory so the agent can request arbitrary page ranges on demand.
+is kept in a file so the agent can request arbitrary page ranges on demand,
+also after a restart. A run deletes its documents when it ends; the cleanup is
+for those that were left. They are kept for days because a run can wait that
+long for an approval.
+
+Each file has the name of its document id, which only this module makes.
 
 PDF extraction uses PyMuPDF or PaddleOCR.  DOCX extraction uses
 ``python-docx`` with paragraph-level chunking into logical pages.
 """
 
 import asyncio
+import json
+import os
+import re
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
 
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-TTL_SECONDS = 3600  # 1 hour
+TTL_SECONDS = 7 * 24 * 3600
+DOCUMENTS_DIR = Path(os.getenv("DOCUMENTS_DIR", "data/documents"))
+
+_DOCUMENT_ID = re.compile(r"[0-9a-f]{32}")
 
 _VALID_PDF_METHODS = {"pymupdf", "paddleocr"}
 
 DOCX_PAGE_CHAR_LIMIT = 3000
+MAX_UNPACKED = 200 * 1024 * 1024  # bytes: a DOCX is a ZIP file, and a small one can hold gigabytes
+
+
+class DocumentTooBigError(RuntimeError):
+    """The document is small, but not what is packed in it."""
+
+
+class DocumentNotSavedError(RuntimeError):
+    """The document was read, but there was no place for it on the disk."""
 
 
 @dataclass
@@ -30,12 +51,29 @@ class StoredDocument:
     pages: list[str]
     total_pages: int
     method: str = "pymupdf"
-    created_at: float = field(default_factory=time.monotonic)
+    created_at: float = field(default_factory=time.time)
 
-
-_store: dict[str, StoredDocument] = {}
 
 _cleanup_task: asyncio.Task | None = None
+
+
+def _path_of(document_id: str) -> Path | None:
+    """The file of a document. None for anything that is not an id of this store, such as a path."""
+    return DOCUMENTS_DIR / f"{document_id}.json" if _DOCUMENT_ID.fullmatch(document_id) else None
+
+
+def _save(doc: StoredDocument) -> None:
+    """Write the whole file or none, so that a reader never finds a part of it."""
+    path = _path_of(doc.document_id)
+    unfinished = path.with_suffix(".tmp")
+    try:
+        DOCUMENTS_DIR.mkdir(parents=True, exist_ok=True)
+        unfinished.write_text(json.dumps(asdict(doc)))
+        os.replace(unfinished, path)
+    except OSError as exc:
+        unfinished.unlink(missing_ok=True)
+        logger.error("Document %s not saved: %s", doc.document_id, exc.strerror)
+        raise DocumentNotSavedError("The document could not be saved") from exc
 
 
 def _extract_pages_pymupdf(file_bytes: bytes) -> list[str]:
@@ -62,7 +100,13 @@ def _extract_pages_docx(file_bytes: bytes) -> list[str]:
     can read them incrementally.
     """
     import io
+    import zipfile
+
     from docx import Document
+
+    with zipfile.ZipFile(io.BytesIO(file_bytes)) as packed:  # it unpacks no more than the sizes given there
+        if sum(entry.file_size for entry in packed.infolist()) > MAX_UNPACKED:
+            raise DocumentTooBigError("The document is too big when it is unpacked")
 
     doc = Document(io.BytesIO(file_bytes))
 
@@ -123,7 +167,7 @@ def store_document(
         total_pages=len(pages),
         method=method,
     )
-    _store[doc_id] = doc
+    _save(doc)
     logger.info(
         "Stored document '%s' as %s (%d pages, method=%s)",
         filename, doc_id, len(pages), method,
@@ -135,14 +179,18 @@ store_pdf = store_document
 
 
 def get_document(document_id: str) -> StoredDocument | None:
-    return _store.get(document_id)
+    path = _path_of(document_id)
+    try:
+        return StoredDocument(**json.loads(path.read_text())) if path else None
+    except FileNotFoundError:
+        return None
 
 
 def get_pages(
     document_id: str, start: int = 1, count: int = 10,
 ) -> dict | None:
     """Return a page slice. *start* is 1-indexed."""
-    doc = _store.get(document_id)
+    doc = get_document(document_id)
     if doc is None:
         return None
 
@@ -160,7 +208,7 @@ def get_pages(
 
 
 def get_metadata(document_id: str) -> dict | None:
-    doc = _store.get(document_id)
+    doc = get_document(document_id)
     if doc is None:
         return None
     return {
@@ -172,29 +220,39 @@ def get_metadata(document_id: str) -> dict | None:
 
 
 def delete_document(document_id: str) -> bool:
-    removed = _store.pop(document_id, None)
-    if removed:
-        logger.info("Deleted document %s ('%s')", document_id, removed.filename)
-    return removed is not None
+    path = _path_of(document_id)
+    try:
+        if path is None:
+            return False
+        path.unlink()
+    except FileNotFoundError:
+        return False
+    logger.info("Deleted document %s", document_id)
+    return True
 
 
 def _purge_expired() -> int:
-    now = time.monotonic()
-    expired = [
-        did for did, doc in _store.items()
-        if now - doc.created_at > TTL_SECONDS
-    ]
-    for did in expired:
-        del _store[did]
-    if expired:
-        logger.info("Purged %d expired documents", len(expired))
-    return len(expired)
+    """Delete the files that are too old, also one that was left unfinished."""
+    oldest, purged = time.time() - TTL_SECONDS, 0
+    for path in DOCUMENTS_DIR.glob("*"):
+        try:
+            if path.stat().st_mtime < oldest:
+                path.unlink()
+                purged += 1
+        except FileNotFoundError:  # its run ended just now
+            continue
+    if purged:
+        logger.info("Purged %d expired documents", purged)
+    return purged
 
 
 async def _cleanup_loop() -> None:
     while True:
         await asyncio.sleep(300)  # check every 5 minutes
-        _purge_expired()
+        try:
+            _purge_expired()
+        except OSError as exc:
+            logger.error("Expired documents not purged: %s", exc.strerror)
 
 
 def start_cleanup_task() -> None:

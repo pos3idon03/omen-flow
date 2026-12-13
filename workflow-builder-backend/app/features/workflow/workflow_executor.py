@@ -4,24 +4,60 @@ import asyncio
 import hashlib
 import json
 import uuid
+from contextlib import aclosing, asynccontextmanager
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from typing import Any, AsyncIterator
+from typing import Any, AsyncIterator, Awaitable, Callable, Coroutine
 
-from langchain_core.messages import AIMessage, HumanMessage
-from langgraph.errors import GraphRecursionError
-from langgraph.types import Command
+from langchain_core.messages import AIMessage
+from langgraph.errors import GraphRecursionError, UnknownInterruptError
+from langgraph.types import Overwrite
 
+from app.dal import llm_dal
 from app.features.observability import activity_manager
+from app.features.observability.activity_manager import STEP_LIMIT
+from app.features.shared_files import names, whose
+from app.features.templates.template_manager import begin_with_templates
 from app.features.tracing.tracing_integration import flush_traces
 from app.features.tracing.tracing_projects import get_workflow_project_name, project_scope
-from app.features.workflow.attachment_batcher import batch_attachments, resolve_batch_size_from_manifest
+from app.features.workflow import pause_gate, reviewer_questions, run_origin, thread_lock
+from app.features.workflow.agent_text import (
+    AT_LIMIT,
+    NO_RESPONSE,
+    NOTHING_TO_SHOW,
+    REQUEST,
+    WRITTEN,
+    not_carried_out,
+    plain,
+    reply_in,
+    written,
+)
+from app.features.workflow.checkpoint_pool import are_checkpoints_kept
+from app.features.workflow.human_message import build_human_message
 from app.features.workflow.memory_retriever import retrieve_relevant_memories
+from app.features.workflow.run_event_stream import (
+    is_cancellation_requested,
+    queued_on,
+    was_stopped,
+)
 from app.features.workflow.soul_rag import retrieve_soul_context
 from app.features.workflow.workflow_compiler import compile_workflow
 from app.graph.nodes.agent_node.documents import cleanup_document_resources
-from app.utils.errors import WorkflowExecutionError
+from app.graph.nodes.node_utils import open_tasks
+from app.utils.errors import (
+    ApprovalOutOfDateError,
+    ApprovedToolGoneError,
+    ConversationRefusedError,
+    NoQuestionError,
+    QuestionStoppedError,
+    RunStoppedError,
+    WorkflowExecutionError,
+    code_of,
+    text_for_people,
+)
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
+from app.utils.run_thread import as_run
 
 logger = get_logger(__name__)
 
@@ -72,7 +108,7 @@ async def _dispatch_evaluation(
             node_outputs=node_outputs,
         )
     except Exception as exc:
-        logger.warning("Evaluation dispatch failed (non-fatal): %s", exc)
+        logger.warning("Evaluation dispatch failed (non-fatal): %s", type(exc).__name__)
 
 
 async def _dispatch_memory_extraction(
@@ -98,9 +134,8 @@ async def _dispatch_memory_extraction(
         )
         logger.info("Enqueued memory extraction: workflow=%s thread=%s", workflow_id, thread_id)
     except Exception as exc:
-        logger.warning("Memory extraction dispatch failed (non-fatal): %s", exc)
+        logger.warning("Memory extraction dispatch failed (non-fatal): %s", type(exc).__name__)
 
-_active_run_tasks: dict[str, asyncio.Task] = {}
 _compiled_cache: dict[str, tuple[Any, dict[str, Any], str]] = {}
 
 
@@ -109,7 +144,10 @@ def _is_expected_interrupt_error(exc: Exception) -> bool:
 
     LangGraph versions may bubble interrupt exceptions using different class
     names/modules, so detect known variants across the exception chain.
+    A refused answer is not a pause, although its name says "interrupt".
     """
+    if isinstance(exc, UnknownInterruptError):
+        return False
     current: Exception | None = exc
     while current is not None:
         cls = current.__class__
@@ -127,8 +165,8 @@ def _is_expected_interrupt_error(exc: Exception) -> bool:
 async def _ensure_attachments_processed(
     attachments: list[dict[str, Any]] | None,
     workflow_id: str,
+    requester_user_id: str | None,
     *,
-    agent_id: str | None = None,
     publish_fn=None,
     run_id: str | None = None,
 ) -> list[dict[str, Any]] | None:
@@ -152,6 +190,7 @@ async def _ensure_attachments_processed(
     raw_indices = [i for i, a in enumerate(attachments) if needs_processing(a)]
     if not raw_indices:
         return attachments
+    whose.check_read(attachments, requester_user_id)
 
     pdf_ocr_mode = normalize_pdf_ocr_mode(None)
     try:
@@ -167,9 +206,7 @@ async def _ensure_attachments_processed(
     llm_api_base: str = ""
     if pdf_ocr_mode == "llm_ocr":
         try:
-            resolved = await resolve_llm_for_ocr(
-                workflow_id=workflow_id, agent_id=agent_id,
-            )
+            resolved = await resolve_llm_for_ocr()
             if resolved:
                 llm_model = resolved.model
                 llm_api_key = resolved.api_key
@@ -205,7 +242,7 @@ async def _ensure_attachments_processed(
             )
             processed[idx] = enriched
         except Exception as exc:
-            logger.warning("Failed to process attachment %s: %s", filename, exc)
+            logger.warning("Failed to process an attachment: %s", type(exc).__name__)
 
         if publish_fn and run_id:
             await publish_fn(run_id, {
@@ -216,291 +253,261 @@ async def _ensure_attachments_processed(
     return processed
 
 
+def new_thread_id() -> str:
+    return f"thread_{uuid.uuid4().hex[:12]}"
+
+
+def new_trigger_thread_id() -> str:
+    return f"{run_origin.THREAD_PREFIX}{uuid.uuid4().hex[:12]}"
+
+
+def new_graph_run_id() -> str:
+    """The "run_id" in the state of one request, which stays the same when the run goes on after a question."""
+    return f"run_{uuid.uuid4().hex[:12]}"
+
+
+@dataclass
+class _Run:
+    """One run of a workflow on its thread: what it works and begins with, and what has come of it."""
+
+    compiled: Any
+    manifest: dict[str, Any]
+    config: dict[str, Any]
+    thread_id: str
+    workflow_id: str
+    message: str  # from a person, or what the event of a trigger says
+    attachments: list[dict[str, Any]] | None
+    requester_user_id: str | None
+    run_id: str | None = None  # of its job
+    source: str = "workflow"  # of its end in the activity log
+    started_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    query: Any = None
+    note: str = ""  # what the sender must know before the response
+    outputs: list[dict[str, Any]] = field(default_factory=list)  # of each step
+    steps: int = 0
+    files: list[dict[str, Any]] = field(default_factory=list)
+    trace_id: str | None = None
+    interrupt: dict[str, Any] | None = None  # the question that it ended with
+    question: dict[str, Any] | None = None  # the same as an event has it, with what its approval adds
+    end: asyncio.Task | None = None  # writes the record of its end
+
+    @property
+    def name(self) -> str:
+        return self.manifest.get("name", "")
+
+    @property
+    def project(self) -> str:
+        """In Phoenix."""
+        return self.config.get("metadata", {}).get("phoenix_project", "")
+
+    @property
+    def tool_map(self) -> dict[str, str]:
+        return _extract_tool_map_from_manifest(self.manifest)
+
+    async def record(self, event_type: str, **more: Any) -> None:
+        """Add to the activity log. All records of one run share their ``started_at``."""
+        await activity_manager.log_event(**{
+            "workflow_id": self.workflow_id,
+            "workflow_name": self.name,
+            "thread_id": self.thread_id,
+            "source": self.source,
+            "event_type": event_type,
+            "started_at": self.started_at,
+            **more,
+        })
+
+    async def record_end(self, event_type: str, **more: Any) -> None:
+        """How the run ended, or that it asks. Only the first call counts, and it is written also when cancelled."""
+        if self.end is None:
+            self.end = asyncio.create_task(self.record(event_type, finished_at=datetime.now(UTC), **more))
+            await asyncio.shield(self.end)
+
+
+async def _load(
+    workflow_id: str,
+    thread_id: str,
+    message: str,
+    attachments: list[dict[str, Any]] | None,
+    requester_user_id: str | None,
+    **more: Any,
+) -> _Run:
+    compiled, manifest = await _get_or_compile(workflow_id)
+    config = _build_run_config(thread_id, manifest, workflow_id)
+    await as_run(config, asyncio.to_thread(names.give, attachments))
+    return _Run(compiled, manifest, config, thread_id, workflow_id, message, attachments, requester_user_id, **more)
+
+
+async def _context_of(run: _Run) -> dict[str, Any]:
+    """What a new request gets besides its message."""
+    return {
+        "soul_context": await retrieve_soul_context(run.manifest),
+        "memory_context": await _retrieve_memories_safe(
+            run.workflow_id, run.message, tool_ids=list(run.tool_map),
+        ),
+    }
+
+
+async def _take_message(run: _Run, app: pause_gate.AppAnswer) -> str:
+    """Begin with a message: the answer that the thread waits for, as far as ``app`` allows, or a new request.
+
+    Returns the event type with which the run begins in the activity log.
+    """
+    answer = await pause_gate.app_answer(
+        run.compiled, run.config, _build_resume_value(run.message, run.attachments), app, run.requester_user_id,
+    )
+    if answer is not None:
+        logger.info("Auto-resuming interrupted thread %s", run.thread_id)
+        await run_origin.hand_over_to_app(run.thread_id)
+        run.query, run.note = answer.query, answer.note
+    else:
+        await run_origin.begin_app_request(run.thread_id)
+        await as_run(run.config, begin_with_templates())
+        run.query = _build_initial_query(
+            run.message,
+            run.manifest,
+            run.attachments,
+            thread_id=run.thread_id,
+            workflow_id=run.workflow_id,
+            workflow_name=run.name,
+            requester_user_id=run.requester_user_id,
+            **await _context_of(run),
+        )
+        run.note = thread_lock.current(run.thread_id).note
+    return "workflow_started" if answer is None else "workflow_resumed"
+
+
+async def _take_answer(run: _Run, app: pause_gate.AppAnswer) -> None:
+    """Begin with the answer to the question of the thread. ``NoQuestionError`` when there is none."""
+    answer = await pause_gate.app_resume(
+        run.compiled, run.config, _build_resume_value(run.message, run.attachments), app, run.requester_user_id,
+    )
+    await run_origin.hand_over_to_app(run.thread_id)
+    run.query, run.note = answer.query, answer.note
+
+
+@asynccontextmanager
+async def _hold(thread_id: str, run_id: str | None = None) -> AsyncIterator[thread_lock.Hold]:
+    """The thread for one run. A question of a run that is cut off gets its approval first.
+
+    A question that the agent itself can no longer use an answer to is ended, and
+    so is every question of a run that the user stopped, or that failed after an
+    approved action.
+    """
+    from app.features.workflow import stop
+
+    async def end() -> None:
+        await stop.end_if_stopped(thread_id, run_id, held.answers)
+        await stop.end_cut_off_action(thread_id)
+        await delete_leftovers(thread_id)
+
+    run_id = run_id or uuid.uuid4().hex  # so that a stop of the thread finds every run
+    async with thread_lock.hold(
+        thread_id, settle=lambda: reviewer_questions.ensure_reviewer_asked(thread_id), run_id=run_id,
+    ) as held:
+        held.at_end = end
+        try:
+            yield held
+        except ApprovedToolGoneError:
+            await pause_gate.end_questions(thread_id)
+            raise
+
+
+@asynccontextmanager
+async def _typed_turn(thread_id: str, run_id: str | None = None) -> AsyncIterator[thread_lock.Hold]:
+    """One message from a person: allowed on this thread, and the only one at work there.
+
+    Raises a ``ConversationRefusedError`` before anything has changed. An answer
+    whose question was stopped while it was queued is refused, not taken for a new request.
+    An approved action that was cut off has no question any more: ``Hold.note`` says so to the sender.
+    """
+    from app.features.workflow import stop
+
+    await pause_gate.ensure_typed_allowed(thread_id)
+    async with _hold(thread_id, run_id) as held:
+        _, asker = await queued_on(run_id) if run_id else (None, None)
+        if asker and await is_cancellation_requested(asker):
+            raise QuestionStoppedError()
+        held.note = await stop.end_cut_off_action(thread_id)
+        try:
+            yield held
+        except NoQuestionError:
+            if held.note:
+                raise NoQuestionError(held.note) from None
+            raise
+
+
+def _with_note(response: str, note: str) -> str:
+    return "\n\n".join(text for text in (response, note) if text)
+
+
 async def execute_workflow(
     workflow_id: str,
     message: str,
     thread_id: str | None = None,
     attachments: list[dict[str, Any]] | None = None,
     requester_user_id: str | None = None,
+    run_id: str | None = None,
+    app: pause_gate.AppAnswer = pause_gate.AppAnswer(),
 ) -> dict[str, Any]:
     """Execute a compiled workflow and return the full response.
 
-    If the given ``thread_id`` has a pending interrupt from a prior run,
-    the message is treated as a resume so conversation context is preserved.
+    If the given ``thread_id`` waits for an answer from the chat, the message
+    is that answer, as far as ``app`` allows (see ``pause_gate.app_answer``).
+    A run that stopped without a question is not continued: the message starts
+    a new request, with the conversation so far as its context.
+
+    A job gives its ``run_id``. On it is stored that the graph began, and how the
+    run ended or that it asked: all that a retry of the job needs to know.
     """
-    attachments = await _ensure_attachments_processed(attachments, workflow_id)
-    compiled, manifest = await _get_or_compile(workflow_id)
-    thread_id = thread_id or f"thread_{uuid.uuid4().hex[:12]}"
-    config = _build_run_config(thread_id, manifest, workflow_id)
-    started_at = datetime.now(UTC)
-
-    batch_size = resolve_batch_size_from_manifest(manifest)
-    batches = batch_attachments(attachments, batch_size)
-
-    if await _has_pending_interrupt(compiled, config):
-        logger.info("Auto-resuming interrupted thread %s", thread_id)
-        resume_value = _build_resume_value(message, attachments)
-        query = Command(resume=resume_value)
-        await activity_manager.log_event(
-            workflow_id=workflow_id,
-            workflow_name=manifest.get("name", ""),
-            thread_id=thread_id,
-            source="chat",
-            event_type="workflow_resumed",
-            started_at=started_at,
-        )
-    else:
-        soul_context = await retrieve_soul_context(manifest)
-        tool_map = _extract_tool_map_from_manifest(manifest)
-        memory_context = await _retrieve_memories_safe(
-            workflow_id, message, tool_ids=list(tool_map.keys()),
-        )
-        first_batch = batches[0] if batches else attachments
-        batch_hint = (
-            f"\n\n[Processing batch 1 of {len(batches)}]"
-            if len(batches) > 1 else ""
-        )
-        query = _build_initial_query(
-            message + batch_hint,
-            manifest,
-            first_batch,
-            soul_context=soul_context,
-            thread_id=thread_id,
-            workflow_id=workflow_id,
-            workflow_name=manifest.get("name", ""),
-            requester_user_id=requester_user_id,
-            memory_context=memory_context,
-        )
-        await activity_manager.log_event(
-            workflow_id=workflow_id,
-            workflow_name=manifest.get("name", ""),
-            thread_id=thread_id,
-            source="chat",
-            event_type="workflow_started",
-            started_at=started_at,
+    thread_id = thread_id or new_thread_id()
+    async with _typed_turn(thread_id, run_id):
+        return await _execute_workflow(
+            workflow_id, message, thread_id, attachments, requester_user_id, run_id, app,
         )
 
-    tool_map = _extract_tool_map_from_manifest(manifest)
-    all_node_outputs: list[dict[str, Any]] = []
-    total_steps = 0
-    interrupt = None
-    try:
-        node_outputs, steps, interrupt = await _run_graph(compiled, query, config)
-        all_node_outputs.extend(node_outputs)
-        total_steps += steps
 
-        for batch_idx in range(1, len(batches)):
-            if interrupt:
-                break
-            batch = batches[batch_idx]
-            continuation_msg = (
-                f"Continue processing the remaining attachments. "
-                f"This is batch {batch_idx + 1} of {len(batches)}."
-            )
-            continuation_query = _build_initial_query(
-                continuation_msg,
-                manifest,
-                batch,
-                soul_context=None,
-                thread_id=thread_id,
-                workflow_id=workflow_id,
-                workflow_name=manifest.get("name", ""),
-                requester_user_id=requester_user_id,
-            )
-            node_outputs, steps, interrupt = await _run_graph(
-                compiled, continuation_query, config,
-            )
-            all_node_outputs.extend(node_outputs)
-            total_steps += steps
-    except Exception as exc:
-        await activity_manager.log_event(
-            workflow_id=workflow_id,
-            workflow_name=manifest.get("name", ""),
-            thread_id=thread_id,
-            source="workflow",
-            event_type="workflow_error",
-            started_at=started_at,
-            finished_at=datetime.now(UTC),
-        )
-        raise
-    finally:
-        await _cleanup_workflow_documents(attachments, thread_id)
-        await _cleanup_ephemeral_stores(compiled, config)
-
-    node_outputs = all_node_outputs
-    response_text = _extract_final_response(node_outputs)
-    result: dict[str, Any] = {
-        "thread_id": thread_id,
-        "workflow_id": workflow_id,
-        "response": response_text,
-        "node_outputs": node_outputs,
-        "steps_executed": total_steps,
-    }
-    if interrupt:
-        result.update(interrupt)
-        nc = interrupt.get("notification_channel", "approvals_page")
-        if nc == "approvals_page":
-            await _dispatch_approvals_page(
-                interrupt,
-                thread_id,
-                workflow_id,
-                requested_by=requester_user_id,
-                workflow_name=manifest.get("name", ""),
-                user_message=message,
-                user_attachments=attachments,
-            )
-        elif nc == "slack":
-            await _dispatch_external_approval(interrupt, thread_id, workflow_id)
-        await activity_manager.log_event(
-            workflow_id=workflow_id,
-            workflow_name=manifest.get("name", ""),
-            thread_id=thread_id,
-            source="workflow",
-            event_type="workflow_interrupted",
-            started_at=started_at,
-            finished_at=datetime.now(UTC),
-        )
-    else:
-        await activity_manager.log_event(
-            workflow_id=workflow_id,
-            workflow_name=manifest.get("name", ""),
-            thread_id=thread_id,
-            source="workflow",
-            event_type="workflow_completed",
-            started_at=started_at,
-            finished_at=datetime.now(UTC),
-        )
-        await _dispatch_memory_extraction(
-            workflow_id, thread_id, node_outputs,
-            user_message=message, tool_map=tool_map,
-        )
-    return result
-
-
-async def execute_workflow_stream(
+async def _execute_workflow(
     workflow_id: str,
     message: str,
-    thread_id: str | None = None,
-    attachments: list[dict[str, Any]] | None = None,
-    requester_user_id: str | None = None,
-) -> AsyncIterator[str]:
-    """Execute a workflow with SSE streaming.
+    thread_id: str,
+    attachments: list[dict[str, Any]] | None,
+    requester_user_id: str | None,
+    run_id: str | None,
+    app: pause_gate.AppAnswer,
+) -> dict[str, Any]:
+    attachments = await _ensure_attachments_processed(attachments, workflow_id, requester_user_id)
+    run = await _load(workflow_id, thread_id, message, attachments, requester_user_id, run_id=run_id)
+    await _run_to_end(run, _DIRECT_MARKED, await _take_message(run, app))
+    return _result(run)
 
-    If the given ``thread_id`` has a pending interrupt from a prior run,
-    the message is treated as a resume so conversation context is preserved.
-    """
-    attachments = await _ensure_attachments_processed(attachments, workflow_id)
-    compiled, manifest = await _get_or_compile(workflow_id)
-    thread_id = thread_id or f"thread_{uuid.uuid4().hex[:12]}"
-    config = _build_run_config(thread_id, manifest, workflow_id)
-    started_at = datetime.now(UTC)
 
-    batch_size = resolve_batch_size_from_manifest(manifest)
-    batches = batch_attachments(attachments, batch_size)
+def _result(run: _Run, **more: Any) -> dict[str, Any]:
+    """What the caller gets who waits for the end of a run."""
+    return {
+        "thread_id": run.thread_id,
+        "workflow_id": run.workflow_id,
+        "response": _with_note(_extract_final_response(run.outputs), run.note),
+        **more,
+        "node_outputs": run.outputs,
+        "steps_executed": run.steps,
+        **(run.interrupt or {}),
+    }
 
-    if await _has_pending_interrupt(compiled, config):
-        logger.info("Auto-resuming interrupted thread %s (stream)", thread_id)
-        resume_value = _build_resume_value(message, attachments)
-        query = Command(resume=resume_value)
-        start_event = "workflow_resumed"
-    else:
-        soul_context = await retrieve_soul_context(manifest)
-        tool_map = _extract_tool_map_from_manifest(manifest)
-        memory_context = await _retrieve_memories_safe(
-            workflow_id, message, tool_ids=list(tool_map.keys()),
-        )
-        first_batch = batches[0] if batches else attachments
-        batch_hint = (
-            f"\n\n[Processing batch 1 of {len(batches)}]"
-            if len(batches) > 1 else ""
-        )
-        query = _build_initial_query(
-            message + batch_hint,
-            manifest,
-            first_batch,
-            soul_context=soul_context,
-            thread_id=thread_id,
-            workflow_id=workflow_id,
-            workflow_name=manifest.get("name", ""),
-            requester_user_id=requester_user_id,
-            memory_context=memory_context,
-        )
-        start_event = "workflow_started"
 
-    await activity_manager.log_event(
-        workflow_id=workflow_id,
-        workflow_name=manifest.get("name", ""),
-        thread_id=thread_id,
-        source="chat",
-        event_type=start_event,
-        started_at=started_at,
-    )
-
-    async for event in _stream_graph(
-        compiled,
-        query,
-        config,
-        thread_id,
-        workflow_id,
-        started_at=started_at,
-        requester_user_id=requester_user_id,
-        user_message=message,
-        tool_map=_extract_tool_map_from_manifest(manifest),
-        attachments=first_batch if batches else attachments,
-    ):
-        yield event
-
-    for batch_idx in range(1, len(batches)):
-        batch = batches[batch_idx]
-        continuation_msg = (
-            f"Continue processing the remaining attachments. "
-            f"This is batch {batch_idx + 1} of {len(batches)}."
-        )
-        continuation_query = _build_initial_query(
-            continuation_msg,
-            manifest,
-            batch,
-            soul_context=None,
-            thread_id=thread_id,
-            workflow_id=workflow_id,
-            workflow_name=manifest.get("name", ""),
-            requester_user_id=requester_user_id,
-        )
-        async for event in _stream_graph(
-            compiled,
-            continuation_query,
-            config,
-            thread_id,
-            workflow_id,
-            started_at=started_at,
-            requester_user_id=requester_user_id,
-            user_message=continuation_msg,
-            tool_map=_extract_tool_map_from_manifest(manifest),
-            attachments=batch,
-        ):
-            yield event
+def _result_for_channel(run: _Run, agent_response: str) -> dict[str, Any]:
+    name = {"workflow_name": run.name} if run.interrupt else {}
+    return _result(run, agent_response=agent_response) | name
 
 
 async def terminate_workflow(thread_id: str) -> dict[str, Any]:
-    """Cancel an in-progress workflow run for the given thread."""
-    task = _active_run_tasks.pop(thread_id, None)
-    if task is None:
-        return {"terminated": False, "thread_id": thread_id, "message": "No active run"}
-    if task.done():
-        return {"terminated": False, "thread_id": thread_id, "message": "Already finished"}
-    task.cancel()
-    try:
-        await task
-    except asyncio.CancelledError:
-        pass
-    await activity_manager.log_event(
-        thread_id=thread_id,
-        source="workflow",
-        event_type="workflow_terminated",
-        finished_at=datetime.now(UTC),
-    )
-    logger.info("Workflow terminated: thread_id=%s", thread_id)
-    return {"terminated": True, "thread_id": thread_id, "message": "Terminated"}
+    """Stop the run on the given thread, at work or waiting for an answer, which then counts no more."""
+    from app.features.workflow import stop
+
+    outcome = await stop.stop_thread(thread_id)
+    logger.info("Thread stopped: thread_id=%s outcome=%s", thread_id, outcome.name)
+    return {
+        "terminated": outcome.stopped, "thread_id": thread_id, "message": outcome.message, "outcome": outcome.code,
+    }
 
 
 async def _retrieve_memories_safe(
@@ -517,7 +524,7 @@ async def _retrieve_memories_safe(
             tool_ids=tool_ids or [],
         )
     except Exception as exc:
-        logger.warning("Memory retrieval failed (non-fatal): %s", exc)
+        logger.warning("Memory retrieval failed (non-fatal): %s", type(exc).__name__)
         return ""
 
 
@@ -546,8 +553,10 @@ async def _get_or_compile(workflow_id: str) -> tuple[Any, dict[str, Any]]:
     from app.features.workflow.workflow_manager import get_manifest
 
     manifest = await get_manifest(workflow_id)
+    # With the saved models: a compiled workflow keeps their addresses and keys.
+    parts = [manifest, await llm_dal.list_llm_configs()]
     manifest_hash = hashlib.sha256(
-        json.dumps(manifest, sort_keys=True, default=str).encode()
+        json.dumps(parts, sort_keys=True, default=str).encode()
     ).hexdigest()[:16]
 
     cached = _compiled_cache.get(workflow_id)
@@ -555,7 +564,8 @@ async def _get_or_compile(workflow_id: str) -> tuple[Any, dict[str, Any]]:
         return cached[0], cached[1]
 
     compiled, manifest = await compile_workflow(workflow_id, manifest=manifest)
-    _compiled_cache[workflow_id] = (compiled, manifest, manifest_hash)
+    if reviewer_questions.has_checkpointer(compiled) or not are_checkpoints_kept():  # else the store was down
+        _compiled_cache[workflow_id] = (compiled, manifest, manifest_hash)
     return compiled, manifest
 
 
@@ -577,59 +587,60 @@ def _extract_document_ids_from_attachments(
     return ids
 
 
-async def _cleanup_workflow_documents(
-    attachments: list[dict[str, Any]] | None,
-    thread_id: str,
-) -> None:
-    """Delete uploaded documents and clear scratchpad after workflow execution."""
+async def _keep_documents(attachments: list[dict[str, Any]] | None, thread_id: str) -> None:
+    """Remember the uploaded documents that the graph is about to read, for ``delete_leftovers``.
+
+    A failure is only logged: the documents-reader forgets them by itself after a while.
+    """
     doc_ids = _extract_document_ids_from_attachments(attachments)
+    if not doc_ids:
+        return
+    try:
+        kept = await pause_gate.documents_of(thread_id)
+        await pause_gate.set_documents(thread_id, list(dict.fromkeys([*kept, *doc_ids])))
+    except Exception as exc:
+        logger.warning("Documents not remembered: thread=%s error=%s", thread_id, type(exc).__name__)
+
+
+async def delete_leftovers(thread_id: str) -> None:
+    """Delete the uploaded documents and the temporary store of a run that has ended, however it did.
+
+    Nothing happens while the run can go on, for example after an approval: it may
+    read them then. Only for the holder of the thread.
+    """
+    doc_ids = await pause_gate.documents_of(thread_id)
+    store = ((await pause_gate.state_of(thread_id)).get("agent_data") or {}).get("__doc_ingestion__")
+    if not (doc_ids or store) or await pause_gate.can_go_on(thread_id):
+        return
     if doc_ids:
         await cleanup_document_resources(doc_ids, thread_id)
+        await pause_gate.set_documents(thread_id, [])
+    if isinstance(store, dict) and store.get("store_id"):
+        await _delete_store(store["store_id"], store.get("thread_id"))
 
 
-async def _cleanup_ephemeral_stores(
-    compiled: Any,
-    config: dict[str, Any],
-) -> None:
-    """Clean up document ingestion stores after a workflow run.
+async def _delete_store(store_id: str, thread_id: str | None) -> None:
+    """Delete a document ingestion store with its embeddings. One with a ``thread_id`` is kept for its conversation.
 
-    Thread-scoped stores (those with a ``thread_id``) are kept alive so
-    subsequent messages in the same conversation can still query previously
-    ingested documents.  Only truly ephemeral stores (no ``thread_id``) are
-    deleted along with their embeddings.
+    A failure is only logged.
     """
+    from app.dal import rag_dal, vector_dal
+
     try:
-        state = await compiled.aget_state(config)
-        if not state or not state.values:
-            return
-        agent_data = state.values.get("agent_data", {})
-        ingestion_data = agent_data.get("__doc_ingestion__")
-        if not ingestion_data or not isinstance(ingestion_data, dict):
-            return
-        store_id = ingestion_data.get("store_id")
-        if not store_id:
-            return
-
-        thread_id = ingestion_data.get("thread_id")
         if thread_id:
-            from app.dal import rag_dal
             await rag_dal.update_store(store_id, {"status": "ready"})
-            logger.info(
-                "Thread-scoped store %s kept alive for thread %s",
-                store_id, thread_id,
-            )
+            logger.info("Thread-scoped store %s kept alive for thread %s", store_id, thread_id)
             return
-
-        from app.dal import rag_dal, vector_dal
-
         deleted_embeds = await vector_dal.delete_embeddings_for_store(store_id)
         await rag_dal.delete_store(store_id)
-        logger.info(
-            "Cleaned up ephemeral store %s: %d embeddings deleted",
-            store_id, deleted_embeds,
-        )
+        logger.info("Cleaned up ephemeral store %s: %d embeddings deleted", store_id, deleted_embeds)
     except Exception as exc:
-        logger.warning("Ephemeral store cleanup failed: %s", exc)
+        logger.warning("Ephemeral store cleanup failed: %s", type(exc).__name__)
+
+
+def max_iterations(manifest: dict[str, Any]) -> int:
+    """How many rounds a run of this workflow may take. Four steps of the graph count as one."""
+    return (manifest.get("state_config") or {}).get("max_iterations", 25)
 
 
 def _build_run_config(
@@ -638,14 +649,13 @@ def _build_run_config(
     workflow_id: str,
 ) -> dict[str, Any]:
     """Build the LangGraph run config with per-workflow Phoenix project metadata."""
-    state_config = manifest.get("state_config", {})
     project_name = get_workflow_project_name(
         manifest.get("name", ""), workflow_id,
     )
 
     return {
-        "configurable": {"thread_id": thread_id},
-        "recursion_limit": state_config.get("max_iterations", 25) * 4,
+        "configurable": {"thread_id": thread_id, **pause_gate.STRICT_RESUME},
+        "recursion_limit": max_iterations(manifest) * 4,
         "metadata": {
             "workflow_id": workflow_id,
             "workflow_name": manifest.get("name", ""),
@@ -666,193 +676,42 @@ def _build_initial_query(
     requester_user_id: str | None = None,
     memory_context: str = "",
 ) -> dict[str, Any]:
-    state_config = manifest.get("state_config", {})
-    human_msg = _build_human_message(message, attachments)
+    """The state a run begins with."""
+    human_msg = build_human_message(message, attachments)
+    human_msg.additional_kwargs[REQUEST] = True
     soul_context = soul_context or {}
-    run_id = f"run_{uuid.uuid4().hex[:12]}"
     return {
         "messages": [human_msg],
         "query_parts": {},
-        "max_iterations": state_config.get("max_iterations", 20),
-        "invocations": {},
+        "max_iterations": max_iterations(manifest),
+        "invocations": Overwrite({}),  # each request counts for itself
         "actions": [],
         "current_turn": 0,
         "thread_id": thread_id,
-        "run_id": run_id,
+        "run_id": new_graph_run_id(),
         "workflow_id": workflow_id,
+        "agent_id": "",  # an agent's chat may have used this thread before
+        "waits_for": None,
         "workflow_name": workflow_name,
         "channel_type": "chat",
         "soul_summary": soul_context.get("soul_summary", ""),
         "memory_context": memory_context,
         "next_nodes": [],
-        "pending_guard_approval": [],
-        "approved_guard_tools": [],
-        "handled_guard_ids": [],
         "requester_user_id": requester_user_id or "",
         "plan": [],
         "step_index": 0,
         "evaluation_status": "",
         "replan_context": "",
-        "guard_rejection_feedback": "",
-        "agent_feedback": {},
+        "not_carried_out": [],
+        "agent_feedback": Overwrite({}),
     }
-
-
-def _build_human_message(
-    message: str,
-    attachments: list[dict[str, Any]] | None = None,
-) -> HumanMessage:
-    """Construct a plain or multimodal HumanMessage.
-
-    When attachments are present the ``content`` field becomes a list of
-    content blocks (text + image_url) following the OpenAI multimodal format
-    that LangChain and LiteLLM both support.
-
-    PDFs with a ``document_id`` are not inlined; instead the agent receives
-    instructions to read them iteratively via the ``read_document_pages`` tool.
-    """
-    if not attachments:
-        return HumanMessage(content=message)
-
-    text_parts: list[str] = [message]
-    image_blocks: list[dict[str, Any]] = []
-
-    if len(attachments) > 1:
-        manifest_lines = [
-            f"\n## Attached Files ({len(attachments)} total — you MUST process ALL of them)",
-        ]
-        for i, att in enumerate(attachments, 1):
-            name = att.get("original_name", "file")
-            ftype = att.get("file_type", "unknown")
-            manifest_lines.append(f"{i}. **{name}** ({ftype})")
-        manifest_lines.append(
-            "\nIMPORTANT: You MUST extract or analyze information from EVERY "
-            "file listed above. Do NOT skip any attachment. Present results "
-            "for each file separately in your response."
-        )
-        text_parts.append("\n".join(manifest_lines))
-
-    for att in attachments:
-        file_type = att.get("file_type", "")
-        name = att.get("original_name", "file")
-
-        if file_type == "image":
-            url = att.get("image_url") or att.get("file_url", "")
-            if url:
-                image_blocks.append({
-                    "type": "image_url",
-                    "image_url": {"url": url, "detail": "high"},
-                })
-            ocr_text = att.get("extracted_text", "")
-            if ocr_text:
-                text_parts.append(f"\n[OCR text extracted from {name}]:\n{ocr_text}")
-
-        elif file_type == "voice":
-            transcript = att.get("extracted_text", "")
-            if transcript:
-                text_parts.append(f"\n[Voice message transcription from {name}]:\n{transcript}")
-
-        elif file_type == "excel":
-            content = att.get("extracted_text", "")
-            if content:
-                text_parts.append(f"\n[Excel file content – {name}]:\n{content}")
-            text_parts.append(
-                f"\nThe Excel file '{name}' is available for detailed analysis "
-                f"using the excel_* tools. Note: Some cells may contain formulas. "
-                f"If you need to edit this file, first call excel_inspect_workbook "
-                f"to see the full formula map before making changes."
-            )
-
-        elif file_type == "powerpoint":
-            extracted = att.get("extracted_text", "")
-            if extracted:
-                text_parts.append(f"\n[PowerPoint content – {name}]:\n{extracted}")
-
-        elif file_type == "pdf":
-            shared_fname = att.get("shared_filename")
-            doc_id = att.get("document_id")
-            total = att.get("total_pages", 0)
-            stor_path = att.get("storage_path", "")
-            mime = att.get("mime_type", "application/pdf")
-            if shared_fname:
-                from app.utils.config import get_markitdown_shared_dir
-                markitdown_dir = get_markitdown_shared_dir()
-                text_parts.append(
-                    f"\n[PDF document '{name}' uploaded for MarkItDown processing, "
-                    f"shared_filename: {shared_fname}, "
-                    f'uri: "file:///{markitdown_dir.lstrip("/")}/{shared_fname}"]'
-                )
-            elif doc_id:
-                msg = (
-                    f"\n[PDF document '{name}' uploaded — {total} pages, "
-                    f"document_id: {doc_id}]"
-                )
-                if stor_path:
-                    msg += (
-                        f"\n[Attachment info: storage_path='{stor_path}', "
-                        f"filename='{name}', mime_type='{mime}']"
-                    )
-                text_parts.append(msg)
-            else:
-                pdf_text = att.get("extracted_text", "")
-                if pdf_text:
-                    text_parts.append(f"\n[PDF content – {name}]:\n{pdf_text}")
-                if stor_path:
-                    text_parts.append(
-                        f"[Attachment info: storage_path='{stor_path}', "
-                        f"filename='{name}', mime_type='{mime}']"
-                    )
-
-        elif file_type == "document":
-            shared_fname = att.get("shared_filename")
-            doc_id = att.get("document_id")
-            total = att.get("total_pages", 0)
-            stor_path = att.get("storage_path", "")
-            mime = att.get("mime_type", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
-            if shared_fname:
-                from app.utils.config import get_markitdown_shared_dir
-                markitdown_dir = get_markitdown_shared_dir()
-                text_parts.append(
-                    f"\n[Word document '{name}' uploaded for MarkItDown processing, "
-                    f"shared_filename: {shared_fname}, "
-                    f'uri: "file:///{markitdown_dir.lstrip("/")}/{shared_fname}"]'
-                )
-            elif doc_id:
-                msg = (
-                    f"\n[Word document '{name}' uploaded — {total} pages, "
-                    f"document_id: {doc_id}]"
-                )
-                if stor_path:
-                    msg += (
-                        f"\n[Attachment info: storage_path='{stor_path}', "
-                        f"filename='{name}', mime_type='{mime}']"
-                    )
-                text_parts.append(msg)
-            else:
-                doc_text = att.get("extracted_text", "")
-                if doc_text:
-                    text_parts.append(f"\n[Word document content – {name}]:\n{doc_text}")
-                if stor_path:
-                    text_parts.append(
-                        f"[Attachment info: storage_path='{stor_path}', "
-                        f"filename='{name}', mime_type='{mime}']"
-                    )
-
-    combined_text = "\n".join(text_parts)
-
-    if not image_blocks:
-        return HumanMessage(content=combined_text)
-
-    content: list[dict[str, Any]] = [{"type": "text", "text": combined_text}]
-    content.extend(image_blocks)
-    return HumanMessage(content=content)
 
 
 def _build_resume_value(
     human_input: str,
     attachments: list[dict[str, Any]] | None = None,
 ) -> str | dict[str, Any]:
-    """Build the value passed to ``Command(resume=...)``.
+    """Build the value that answers a pause.
 
     When attachments are present the resume value becomes a dict so the
     human node can construct a proper multimodal ``HumanMessage``.
@@ -860,8 +719,8 @@ def _build_resume_value(
     if not attachments:
         return human_input
 
-    msg = _build_human_message(human_input, attachments)
-    return {"input": human_input, "content": msg.content}
+    msg = build_human_message(human_input, attachments)
+    return {"input": human_input, "content": msg.content, **written(human_input, attachments)}
 
 
 # ---------------------------------------------------------------------------
@@ -869,24 +728,12 @@ def _build_resume_value(
 # ---------------------------------------------------------------------------
 
 _TRIGGER_MESSAGE_TEMPLATES: dict[str, str] = {
-    "gmail": (
-        "New Gmail notification received. History ID: {historyId}. "
-        "Use your Gmail tools to read the latest unread email and "
-        "output its full content."
-    ),
-    "gmail_enriched": (
-        "New email received from {from_sender}.\n"
-        "Subject: {subject}\n"
-        "Content: {snippet}\n\n"
-        "Process the request described in this email and produce a complete response."
-    ),
-    "outlook": (
-        "New Outlook notification received. Resource: {resource}. "
-        "Use your Outlook tools to read the latest unread email and "
-        "output its full content."
-    ),
     "telegram": (
         "New Telegram message received in chat {chat_id} from {from_user}. "
+        "Message: {text}"
+    ),
+    "slack": (
+        "New Slack message received in {slack_channel} from user {slack_user_id}. "
         "Message: {text}"
     ),
 }
@@ -894,17 +741,6 @@ _TRIGGER_MESSAGE_TEMPLATES: dict[str, str] = {
 
 def _build_trigger_message(service: str, payload: dict[str, Any]) -> str:
     """Construct a human-readable initial message from the trigger event payload."""
-    if service == "gmail" and payload.get("subject"):
-        template = _TRIGGER_MESSAGE_TEMPLATES["gmail_enriched"]
-        try:
-            return template.format_map({
-                "from_sender": payload.get("from", "unknown"),
-                "subject": payload.get("subject", "(no subject)"),
-                "snippet": payload.get("snippet", ""),
-            })
-        except KeyError:
-            pass
-
     template = _TRIGGER_MESSAGE_TEMPLATES.get(service)
     if template is None:
         return f"New {service} event received: {json.dumps(payload)}"
@@ -920,50 +756,21 @@ def _build_trigger_query(
     manifest: dict[str, Any],
     attachments: list[dict[str, Any]] | None = None,
     channel_meta: dict[str, str] | None = None,
-    soul_context: dict[str, str] | None = None,
     *,
-    thread_id: str,
-    workflow_id: str,
-    workflow_name: str,
-    requester_user_id: str | None = None,
-    memory_context: str = "",
+    run_id: str | None = None,
+    **about: Any,
 ) -> dict[str, Any]:
-    state_config = manifest.get("state_config", {})
-    human_msg = _build_human_message(message, attachments)
-    soul_context = soul_context or {}
-
-    trigger_context: dict[str, Any] = {**event_payload}
-    if channel_meta:
-        trigger_context.update(channel_meta)
-
-    run_id = f"run_{uuid.uuid4().hex[:12]}"
-    return {
-        "messages": [human_msg],
-        "query_parts": {},
-        "max_iterations": state_config.get("max_iterations", 20),
-        "invocations": {},
-        "actions": [],
-        "current_turn": 0,
-        "thread_id": thread_id,
-        "run_id": run_id,
-        "workflow_id": workflow_id,
-        "workflow_name": workflow_name,
-        "channel_id": (channel_meta or {}).get("_channel_id", ""),
-        "channel_type": (channel_meta or {}).get("_channel_type", "trigger"),
-        "soul_summary": soul_context.get("soul_summary", ""),
-        "memory_context": memory_context,
-        "next_nodes": [],
-        "trigger_context": trigger_context,
-        "pending_guard_approval": [],
-        "approved_guard_tools": [],
-        "handled_guard_ids": [],
-        "requester_user_id": requester_user_id or "",
-        "plan": [],
-        "step_index": 0,
-        "evaluation_status": "",
-        "replan_context": "",
-        "guard_rejection_feedback": "",
-        "agent_feedback": {},
+    """``_build_initial_query`` for an event of a channel. ``about`` is what that one takes by name."""
+    query = _build_initial_query(message, manifest, attachments, **about)
+    if "text" in event_payload:  # what the person wrote: ``message`` has a line of the app around it
+        text = event_payload["text"] or ""
+        query["messages"][0].additional_kwargs.update({WRITTEN: text} | written(text, attachments))
+    channel_meta = channel_meta or {}
+    return query | {
+        "run_id": run_id or query["run_id"],
+        "channel_id": channel_meta.get("_channel_id", ""),
+        "channel_type": channel_meta.get("_channel_type", "trigger"),
+        "trigger_context": {**event_payload, **channel_meta},
     }
 
 
@@ -975,117 +782,44 @@ async def execute_from_trigger(
     channel_meta: dict[str, str] | None = None,
     attachments: list[dict[str, Any]] | None = None,
     requester_user_id: str | None = None,
+    thread_id: str | None = None,
+    run_id: str | None = None,
 ) -> dict[str, Any]:
     """Execute a workflow triggered by an external event.
 
     ``channel_meta`` supplies trigger channel metadata (``_channel_id``,
-    ``_channel_type``, ``_channel_tool_id``) so that human nodes with
+    ``_channel_type``) so that human nodes with
     ``notification_channel="trigger"`` can route interrupts back to the
     originating channel.
 
-    ``requester_user_id`` optionally identifies the user whose OAuth
-    connections should be loaded for tools that require per-user tokens.
+    ``requester_user_id`` optionally identifies the user the run acts for
+    (approvals and memory). ``run_id`` is a ``new_graph_run_id``, for a caller
+    that must recognise the run later. ``agent_response`` in the result is for
+    the channel: ``response`` can be a note of the app.
     """
-    compiled, manifest = await _get_or_compile(workflow_id)
-    thread_id = f"trigger_{uuid.uuid4().hex[:12]}"
-    config = _build_run_config(thread_id, manifest, workflow_id)
-    started_at = datetime.now(UTC)
-
     message = _build_trigger_message(trigger_service, event_payload)
-    soul_context = await retrieve_soul_context(manifest)
-    tool_map = _extract_tool_map_from_manifest(manifest)
-    memory_context = await _retrieve_memories_safe(
-        workflow_id, message, tool_ids=list(tool_map.keys()),
-    )
-    query = _build_trigger_query(
+    thread_id = thread_id or new_trigger_thread_id()
+    run = await _load(workflow_id, thread_id, message, attachments, requester_user_id, source="trigger")
+    run.query = _build_trigger_query(
         message,
         event_payload,
-        manifest,
+        run.manifest,
         attachments,
         channel_meta=channel_meta,
-        soul_context=soul_context,
         thread_id=thread_id,
         workflow_id=workflow_id,
-        workflow_name=manifest.get("name", ""),
+        workflow_name=run.name,
         requester_user_id=requester_user_id,
-        memory_context=memory_context,
+        run_id=run_id,
+        **await _context_of(run),
     )
-    await activity_manager.log_event(
-        workflow_id=workflow_id,
-        workflow_name=manifest.get("name", ""),
-        thread_id=thread_id,
-        source="trigger",
-        event_type="trigger_started",
-        started_at=started_at,
-    )
-    try:
-        node_outputs, steps, interrupt = await _run_graph(compiled, query, config)
-    except Exception as exc:
-        await activity_manager.log_event(
-            workflow_id=workflow_id,
-            workflow_name=manifest.get("name", ""),
-            thread_id=thread_id,
-            source="trigger",
-            event_type="workflow_error",
-            started_at=started_at,
-            finished_at=datetime.now(UTC),
+    async with _hold(thread_id):
+        await _run_to_end(run, _DIRECT, "trigger_started", source="trigger")
+        logger.info(
+            "Trigger execution complete: service=%s, workflow=%s, thread=%s, steps=%d",
+            trigger_service, workflow_id, thread_id, run.steps,
         )
-        raise
-    finally:
-        await _cleanup_workflow_documents(attachments, thread_id)
-        await _cleanup_ephemeral_stores(compiled, config)
-
-    response_text = _extract_final_response(node_outputs)
-    logger.info(
-        "Trigger execution complete: service=%s, workflow=%s, thread=%s, steps=%d",
-        trigger_service, workflow_id, thread_id, steps,
-    )
-    result: dict[str, Any] = {
-        "thread_id": thread_id,
-        "workflow_id": workflow_id,
-        "response": response_text,
-        "node_outputs": node_outputs,
-        "steps_executed": steps,
-    }
-    if interrupt:
-        result.update(interrupt)
-        result["workflow_name"] = manifest.get("name", "")
-        nc = interrupt.get("notification_channel", "approvals_page")
-        if nc == "approvals_page":
-            await _dispatch_approvals_page(
-                interrupt,
-                thread_id,
-                workflow_id,
-                workflow_name=manifest.get("name", ""),
-                user_message=message,
-                user_attachments=attachments,
-            )
-        elif nc == "slack":
-            await _dispatch_external_approval(interrupt, thread_id, workflow_id)
-        await activity_manager.log_event(
-            workflow_id=workflow_id,
-            workflow_name=manifest.get("name", ""),
-            thread_id=thread_id,
-            source="trigger",
-            event_type="workflow_interrupted",
-            started_at=started_at,
-            finished_at=datetime.now(UTC),
-        )
-    else:
-        await activity_manager.log_event(
-            workflow_id=workflow_id,
-            workflow_name=manifest.get("name", ""),
-            thread_id=thread_id,
-            source="trigger",
-            event_type="workflow_completed",
-            started_at=started_at,
-            finished_at=datetime.now(UTC),
-        )
-        await _dispatch_memory_extraction(
-            workflow_id, thread_id, node_outputs,
-            user_message=message, tool_map=tool_map,
-        )
-    return result
+        return _result_for_channel(run, extract_agent_response(run.outputs))
 
 
 async def resume_workflow(
@@ -1094,124 +828,40 @@ async def resume_workflow(
     human_input: str,
     attachments: list[dict[str, Any]] | None = None,
     requester_user_id: str | None = None,
+    *,
+    channel_question: dict[str, Any],
 ) -> dict[str, Any]:
-    """Resume an interrupted workflow with the human's response."""
-    compiled, manifest = await _get_or_compile(workflow_id)
-    config = _build_run_config(thread_id, manifest, workflow_id)
-    started_at = datetime.now(UTC)
+    """Answer in a channel the question a workflow waits with. ``NoQuestionError`` when it asked nothing.
 
-    resume_value = _build_resume_value(human_input, attachments)
-    resume_cmd = Command(resume=resume_value)
-    await activity_manager.log_event(
-        workflow_id=workflow_id,
-        workflow_name=manifest.get("name", ""),
-        thread_id=thread_id,
-        source="chat",
-        event_type="workflow_resumed",
-        started_at=started_at,
-    )
-    try:
-        node_outputs, steps, interrupt = await _run_graph(compiled, resume_cmd, config)
-    except Exception as exc:
-        await activity_manager.log_event(
-            workflow_id=workflow_id,
-            workflow_name=manifest.get("name", ""),
-            thread_id=thread_id,
-            source="chat",
-            event_type="workflow_error",
-            started_at=started_at,
-            finished_at=datetime.now(UTC),
+    ``channel_question`` is the record of the question that the sender answers in a channel (see
+    ``interrupt_notify.answer_to``). ``agent_response`` is as in ``execute_from_trigger``.
+    """
+    async with _typed_turn(thread_id):
+        return await _resume_workflow(
+            workflow_id, thread_id, human_input, attachments, requester_user_id, channel_question,
         )
-        raise
-    finally:
-        await _cleanup_workflow_documents(attachments, thread_id)
-        await _cleanup_ephemeral_stores(compiled, config)
-
-    response_text = _extract_final_response(node_outputs)
-    result: dict[str, Any] = {
-        "thread_id": thread_id,
-        "workflow_id": workflow_id,
-        "response": response_text,
-        "node_outputs": node_outputs,
-        "steps_executed": steps,
-    }
-    if interrupt:
-        result.update(interrupt)
-        result["workflow_name"] = manifest.get("name", "")
-        nc = interrupt.get("notification_channel", "approvals_page")
-        if nc == "approvals_page":
-            await _dispatch_approvals_page(
-                interrupt,
-                thread_id,
-                workflow_id,
-                requested_by=requester_user_id,
-                workflow_name=manifest.get("name", ""),
-                user_message=human_input,
-                user_attachments=attachments,
-            )
-        elif nc == "slack":
-            await _dispatch_external_approval(interrupt, thread_id, workflow_id)
-        await activity_manager.log_event(
-            workflow_id=workflow_id,
-            workflow_name=manifest.get("name", ""),
-            thread_id=thread_id,
-            source="chat",
-            event_type="workflow_interrupted",
-            started_at=started_at,
-            finished_at=datetime.now(UTC),
-        )
-    else:
-        await activity_manager.log_event(
-            workflow_id=workflow_id,
-            workflow_name=manifest.get("name", ""),
-            thread_id=thread_id,
-            source="chat",
-            event_type="workflow_completed",
-            started_at=started_at,
-            finished_at=datetime.now(UTC),
-        )
-        await _dispatch_memory_extraction(
-            workflow_id, thread_id, node_outputs,
-            user_message=human_input, tool_map=_extract_tool_map_from_manifest(manifest),
-        )
-    return result
 
 
-async def resume_workflow_stream(
+async def _resume_workflow(
     workflow_id: str,
     thread_id: str,
     human_input: str,
-    attachments: list[dict[str, Any]] | None = None,
-    requester_user_id: str | None = None,
-) -> AsyncIterator[str]:
-    """Resume an interrupted workflow with SSE streaming."""
-    compiled, manifest = await _get_or_compile(workflow_id)
-    config = _build_run_config(thread_id, manifest, workflow_id)
-    started_at = datetime.now(UTC)
+    attachments: list[dict[str, Any]] | None,
+    requester_user_id: str | None,
+    channel_question: dict[str, Any],
+) -> dict[str, Any]:
+    from app.features.workflow.interrupt_notify import answer_to
 
-    resume_value = _build_resume_value(human_input, attachments)
-    resume_cmd = Command(resume=resume_value)
-    await activity_manager.log_event(
-        workflow_id=workflow_id,
-        workflow_name=manifest.get("name", ""),
-        thread_id=thread_id,
-        source="chat",
-        event_type="workflow_resumed",
-        started_at=started_at,
+    run = await _load(workflow_id, thread_id, human_input, attachments, requester_user_id, source="chat")
+    answer = await pause_gate.typed_resume(
+        run.compiled, run.config, _build_resume_value(human_input, attachments),
+        answer_to(channel_question, human_input),
     )
-    async for event in _stream_graph(
-        compiled,
-        resume_cmd,
-        config,
-        thread_id,
-        workflow_id,
-        started_at=started_at,
-        requester_user_id=requester_user_id,
-        user_message=human_input,
-        tool_map=_extract_tool_map_from_manifest(manifest),
-        attachments=attachments,
-    ):
-        yield event
+    run.query, run.note = answer.query, answer.note
+    await _run_to_end(run, _DIRECT, "workflow_resumed")
+    return _result_for_channel(
+        run, _with_note(extract_agent_response(run.outputs) or NOTHING_TO_SHOW, run.note),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1219,550 +869,367 @@ async def resume_workflow_stream(
 # ---------------------------------------------------------------------------
 
 
-_KEEPALIVE_SENTINEL = object()
-_HEARTBEAT_INTERVAL_S = 15
+async def _read_aloud(run: _Run, node: str, data: Any) -> list[dict[str, Any]]:
+    """What the app sees of a step: its thoughts, its calls and what it said."""
+    output: dict[str, Any] = {"node": node}
+    events: list[dict[str, Any]] = []
+    data = data if isinstance(data, dict) else {}
+    messages = data.get("messages") or []
+    said = _last_said(messages)
+    if said and said.tool_calls:  # then it was only a thought
+        said = None
+    if said:
+        text = _text_of(said)
+        output |= {**({"response": text} if text else {}), **_for_channel(messages, text)}
+    for message in messages:
+        if not isinstance(message, AIMessage) or message is said:
+            continue
+        if thought := extract_text_content(message.content) if message.content else "":
+            events.append({"type": "thinking", "node": node, "content": thought})
+        events += [{"type": "tool_call", "node": node, "name": c["name"]} for c in message.tool_calls if c.get("name")]
+    run.files.extend(data.get("generated_files") or [])
+    run.outputs.append(output)
+    await run.record("stream_chunk", started_at=None, node_name=node, node_type="stream")
+    return [*events, _chunk(output)]
 
 
-async def _iter_with_heartbeat(
-    aiterable: Any, interval: float = _HEARTBEAT_INTERVAL_S,
-) -> AsyncIterator[Any]:
-    """Wrap an async iterable, yielding ``_KEEPALIVE_SENTINEL`` during idle gaps.
+async def _read_quietly(run: _Run, node: str, data: Any) -> list[dict[str, Any]]:
+    """Nothing is told. The caller gets what the step said last, as it is, and its files with it."""
+    output: dict[str, Any] = {"node": node}
+    if isinstance(data, dict):
+        messages = data.get("messages") or []
+        if said := _last_said(messages):
+            output |= {"response": said.content, **_for_channel(messages, said.content)}
+        if files := data.get("generated_files"):
+            output["generated_files"] = files
+    run.outputs.append(output)
+    run.steps += 1
+    return []
 
-    Prevents SSE connections from timing out when a graph node (e.g. deep-agent
-    ``ainvoke``) blocks for minutes without producing ``astream`` updates.
+
+def _last_said(messages: list[Any]) -> AIMessage | None:
+    return next((m for m in reversed(messages) if isinstance(m, AIMessage) and m.content), None)
+
+
+def _text_of(message: AIMessage) -> str:
+    return extract_text_content(message.content).strip().strip("\u200b").strip()
+
+
+def _chunk(output: dict[str, Any]) -> dict[str, Any]:
+    said = {"content": output["response"]} if "response" in output else {}
+    return {"type": "chunk", "node": output["node"], **said}
+
+
+_Read = Callable[[_Run, str, Any], Awaitable[list[dict[str, Any]]]]
+
+
+@dataclass(frozen=True)
+class _Way:
+    """In what the ways to run a graph differ. All else is the same for each of them."""
+
+    read: _Read  # makes the events of a step from what it returned
+    tries_again: bool = False  # goes on once after an error in a step
+    evaluates: bool = True
+    shows_files: bool = False  # the approval has the files that came with the message
+    marks_end: bool = False  # the end is recorded in one go with the question, and on the run of the job too
+
+
+_QUEUE = _Way(read=_read_aloud)
+_DIRECT = _Way(read=_read_quietly, tries_again=True, evaluates=False, shows_files=True)
+_DIRECT_MARKED = replace(_DIRECT, marks_end=True)
+
+
+class _FailedError(Exception):
+    """A run failed for good. ``note`` says which approved action may be partly done."""
+
+    def __init__(self, cause: Exception, note: str = "") -> None:
+        super().__init__(type(cause).__name__)
+        self.cause = cause
+        self.note = note
+
+
+async def _events(run: _Run, way: _Way) -> AsyncIterator[dict[str, Any]]:
+    """Run the graph and tell what happens, up to its question or its response.
+
+    Every way to run a workflow goes through here. ``run.note`` is told first and
+    again with the response. An error in a step is tried again once from the last
+    checkpoint, if this ``way`` does so, but never when the step may have done an
+    approved action. Raises whatever else ends the run: ``RunStoppedError``, a
+    refusal, or the error, as a ``_FailedError`` when the way would have tried again.
     """
-    aiter = aiterable.__aiter__()
-    while True:
-        fut = asyncio.ensure_future(aiter.__anext__())
-        while True:
-            done, _ = await asyncio.wait({fut}, timeout=interval)
-            if done:
-                try:
-                    yield fut.result()
-                except StopAsyncIteration:
-                    return
-                break
-            yield _KEEPALIVE_SENTINEL
+    from app.features.workflow import stop
 
-
-async def _stream_graph(
-    compiled: Any,
-    query: Any,
-    config: dict[str, Any],
-    thread_id: str,
-    workflow_id: str,
-    *,
-    started_at: datetime,
-    requester_user_id: str | None = None,
-    user_message: str = "",
-    tool_map: dict[str, str] | None = None,
-    attachments: list[dict[str, Any]] | None = None,
-) -> AsyncIterator[str]:
-    """Shared SSE streaming loop used by both execute and resume paths."""
-    phoenix_project = config.get("metadata", {}).get("phoenix_project", "")
-    yield _sse_event({"type": "thread_id", "thread_id": thread_id})
-
-    _active_run_tasks[thread_id] = asyncio.current_task()
-    node_outputs: list[dict[str, Any]] = []
-    all_generated_files: list[dict[str, Any]] = []
-    trace_id: str | None = None
-    eval_dispatched = False
-    wf_meta_id = str(config.get("metadata", {}).get("workflow_id", workflow_id))
-    wf_meta_name = str(config.get("metadata", {}).get("workflow_name", ""))
+    thread_lock.current(run.thread_id)  # without a hold nothing may begin: this is no error of a step
+    if run.note:
+        yield {"type": "chunk", "node": "__system__", "content": run.note}
+    error: Exception | None = None
     try:
-        with project_scope(phoenix_project):
-            trace_id = _get_current_trace_id()
-            try:
-                async for chunk in _iter_with_heartbeat(compiled.astream(query, config=config, stream_mode="updates")):
-                    if chunk is _KEEPALIVE_SENTINEL:
-                        yield ": keepalive\n\n"
-                        continue
-                    for node_name, node_data in chunk.items():
-                        ai_content = None
-                        if isinstance(node_data, dict) and "messages" in node_data:
-                            msgs = node_data["messages"]
-
-                            final_ai_idx = None
-                            for i in range(len(msgs) - 1, -1, -1):
-                                if isinstance(msgs[i], AIMessage) and getattr(msgs[i], "content", None):
-                                    if not bool(getattr(msgs[i], "tool_calls", None)):
-                                        final_ai_idx = i
-                                        raw_content = extract_text_content(msgs[i].content)
-                                        raw_content = raw_content.strip().strip("\u200b").strip() or None
-                                        ai_content = raw_content
-                                    break
-
-                            for i, msg in enumerate(msgs):
-                                if not isinstance(msg, AIMessage):
-                                    continue
-                                if i == final_ai_idx:
-                                    continue
-                                msg_content = getattr(msg, "content", None)
-                                has_tools = bool(getattr(msg, "tool_calls", None))
-                                if msg_content:
-                                    thinking_text = extract_text_content(msg_content)
-                                    if thinking_text:
-                                        yield _sse_event({"type": "thinking", "node": node_name, "content": thinking_text})
-                                if has_tools:
-                                    for tc in msg.tool_calls:
-                                        tc_name = tc.get("name", "") if isinstance(tc, dict) else getattr(tc, "name", "")
-                                        if tc_name:
-                                            yield _sse_event({"type": "tool_call", "node": node_name, "name": tc_name})
-
-                        node_files = (
-                            node_data.get("generated_files", [])
-                            if isinstance(node_data, dict) else []
-                        )
-                        all_generated_files.extend(node_files)
-                        node_outputs.append({"node": node_name, **({"response": ai_content} if ai_content else {})})
-                        await activity_manager.log_event(
-                            workflow_id=wf_meta_id,
-                            workflow_name=wf_meta_name,
-                            thread_id=thread_id,
-                            source="workflow",
-                            event_type="stream_chunk",
-                            node_name=node_name,
-                            node_type="stream",
-                        )
-                        yield _sse_event({
-                            "type": "chunk",
-                            "node": node_name,
-                            **({"content": ai_content} if ai_content else {}),
-                        })
-            except Exception as exc:
-                if not _is_expected_interrupt_error(exc):
-                    raise
-                logger.info("Graph emitted interrupt during streaming for thread %s", thread_id)
-
-        interrupt = await _check_interrupt(compiled, config)
-        if interrupt:
-            nc = interrupt.get("notification_channel", "approvals_page")
-            if nc == "approvals_page":
-                await _dispatch_approvals_page(
-                    interrupt,
-                    thread_id,
-                    workflow_id,
-                    requested_by=requester_user_id,
-                    workflow_name=wf_meta_name,
-                    user_message=user_message,
-                )
-            elif nc == "slack":
-                await _dispatch_external_approval(interrupt, thread_id, workflow_id)
-            await activity_manager.log_event(
-                workflow_id=wf_meta_id,
-                workflow_name=wf_meta_name,
-                thread_id=thread_id,
-                source="workflow",
-                event_type="workflow_interrupted",
-                started_at=started_at,
-                finished_at=datetime.now(UTC),
-            )
-            yield _sse_event({
-                "type": "interrupt",
-                "thread_id": thread_id,
-                "workflow_id": workflow_id,
-                **interrupt,
-            })
-        else:
-            final_response = _extract_final_response(node_outputs)
-            path_taken = [n["node"] for n in node_outputs if n.get("node")]
-            await activity_manager.log_event(
-                workflow_id=wf_meta_id,
-                workflow_name=wf_meta_name,
-                thread_id=thread_id,
-                source="workflow",
-                event_type="workflow_completed",
-                started_at=started_at,
-                finished_at=datetime.now(UTC),
-            )
-            done_event: dict[str, Any] = {
-                "type": "done",
-                "response": final_response,
-                "trace_id": trace_id,
-                "path_taken": path_taken,
-            }
-            if all_generated_files:
-                done_event["attachments"] = all_generated_files
-            yield _sse_event(done_event)
-            flush_traces()
-            await _dispatch_evaluation(
-                thread_id, workflow_id, trace_id, node_outputs,
-                user_message=user_message,
-                final_response=final_response,
-                workflow_name=wf_meta_name,
-                phoenix_project=phoenix_project,
-            )
-            await _dispatch_memory_extraction(
-                workflow_id, thread_id, node_outputs,
-                user_message=user_message, tool_map=tool_map,
-            )
-            eval_dispatched = True
-    except asyncio.CancelledError:
-        await activity_manager.log_event(
-            workflow_id=wf_meta_id,
-            workflow_name=wf_meta_name,
-            thread_id=thread_id,
-            source="workflow",
-            event_type="workflow_terminated",
-            started_at=started_at,
-            finished_at=datetime.now(UTC),
-        )
-        yield _sse_event({"type": "terminated", "thread_id": thread_id})
+        async with aclosing(_steps(run, way, run.query)) as events:
+            async for event in events:
+                yield event
+    except UnknownInterruptError:
+        raise ApprovalOutOfDateError() from None
+    except (ApprovalOutOfDateError, ConversationRefusedError, RunStoppedError):
         raise
     except Exception as exc:
-        if _has_checkpointer(compiled):
-            logger.warning(
-                "Stream error for thread %s, attempting auto-resume from checkpoint: %s",
-                thread_id, exc,
-            )
-            try:
-                async for chunk in _iter_with_heartbeat(compiled.astream(None, config=config, stream_mode="updates")):
-                    if chunk is _KEEPALIVE_SENTINEL:
-                        yield ": keepalive\n\n"
-                        continue
-                    for rn, rd in chunk.items():
-                        ai_content = None
-                        if isinstance(rd, dict) and "messages" in rd:
-                            for m in reversed(rd["messages"]):
-                                if isinstance(m, AIMessage) and getattr(m, "content", None):
-                                    raw = extract_text_content(m.content)
-                                    raw = raw.strip().strip("\u200b").strip() or None
-                                    ai_content = raw
-                                    break
-                        node_outputs.append({"node": rn, **({"response": ai_content} if ai_content else {})})
-                        yield _sse_event({
-                            "type": "chunk",
-                            "node": rn,
-                            **({"content": ai_content} if ai_content else {}),
-                        })
-                logger.info("Auto-resume streaming succeeded for thread %s", thread_id)
-            except Exception as resume_exc:
-                logger.error(
-                    "Auto-resume streaming also failed for thread %s: %s (original: %s)",
-                    thread_id, resume_exc, exc,
-                )
-                await activity_manager.log_event(
-                    workflow_id=wf_meta_id,
-                    workflow_name=wf_meta_name,
-                    thread_id=thread_id,
-                    source="workflow",
-                    event_type="workflow_error",
-                    started_at=started_at,
-                    finished_at=datetime.now(UTC),
-                )
-                yield _sse_event({"type": "done", "response": f"Workflow error: {exc}"})
-        else:
-            logger.error("Unhandled error in _stream_graph: %s", exc, exc_info=True)
-            await activity_manager.log_event(
-                workflow_id=wf_meta_id,
-                workflow_name=wf_meta_name,
-                thread_id=thread_id,
-                source="workflow",
-                event_type="workflow_error",
-                started_at=started_at,
-                finished_at=datetime.now(UTC),
-            )
-            yield _sse_event({"type": "done", "response": f"Workflow error: {exc}"})
-    finally:
-        _active_run_tasks.pop(thread_id, None)
-        try:
-            await _cleanup_workflow_documents(attachments, thread_id)
-        except Exception as cleanup_exc:
-            logger.warning(
-                "Workflow document cleanup failed for thread %s: %s",
-                thread_id, cleanup_exc,
-            )
-        try:
-            await _cleanup_ephemeral_stores(compiled, config)
-        except Exception as cleanup_exc:
-            logger.warning(
-                "Ephemeral store cleanup failed for thread %s: %s",
-                thread_id, cleanup_exc,
-            )
-        if node_outputs and not eval_dispatched:
-            try:
-                final = _extract_final_response(node_outputs)
-                flush_traces()
-                await asyncio.shield(_dispatch_evaluation(
-                    thread_id, workflow_id, trace_id, node_outputs,
-                    user_message=user_message,
-                    final_response=final,
-                    workflow_name=wf_meta_name,
-                    phoenix_project=phoenix_project,
-                ))
-            except (asyncio.CancelledError, Exception) as exc:
-                logger.warning(
-                    "Post-cancellation evaluation dispatch failed for thread %s: %s",
-                    thread_id, exc,
-                )
+        if not way.tries_again:
+            raise
+        note, may_repeat = await stop.end_failed_step(run.thread_id)
+        if not may_repeat or not reviewer_questions.has_checkpointer(run.compiled):
+            raise _FailedError(exc, note) from exc
+        error = exc
 
-
-async def _run_graph(
-    compiled: Any,
-    query: Any,
-    config: dict[str, Any],
-) -> tuple[list[dict[str, Any]], int, dict[str, Any] | None]:
-    """Run the graph to completion and return (node_outputs, steps, interrupt_data).
-
-    When the graph has an active checkpointer and a transient error occurs,
-    one auto-resume attempt is made from the last checkpoint before giving up.
-    """
-    phoenix_project = config.get("metadata", {}).get("phoenix_project", "")
-    node_outputs: list[dict[str, Any]] = []
-    steps = 0
-    try:
-        with project_scope(phoenix_project):
-            async for chunk in compiled.astream(query, config=config, stream_mode="updates"):
-                for node_name, node_data in chunk.items():
-                    steps += 1
-                    output: dict[str, Any] = {"node": node_name}
-                    if isinstance(node_data, dict):
-                        if "messages" in node_data:
-                            for msg in reversed(node_data["messages"]):
-                                if isinstance(msg, AIMessage) and getattr(msg, "content", None):
-                                    output["response"] = msg.content
-                                    break
-                        node_files = node_data.get("generated_files", [])
-                        if node_files:
-                            output["generated_files"] = node_files
-                    node_outputs.append(output)
-    except GraphRecursionError:
+    if error:
         logger.warning(
-            "Graph hit recursion limit after %d steps – returning partial outputs",
-            steps,
+            "Run failed, going on from its last checkpoint: thread=%s error=%s", run.thread_id, type(error).__name__,
         )
-        node_outputs.append({
-            "node": "__system__",
-            "response": (
-                "The workflow reached its maximum complexity limit. "
-                "Partial results from completed agents are included above."
-            ),
-        })
-    except Exception as e:
-        if _is_expected_interrupt_error(e):
-            logger.info("Graph emitted interrupt while executing")
-            interrupt = await _check_interrupt(compiled, config)
-            return node_outputs, steps, interrupt
-
-        if _has_checkpointer(compiled):
-            logger.warning(
-                "Graph execution error after %d steps, attempting auto-resume from checkpoint: %s",
-                steps, e,
-            )
-            try:
-                resumed_outputs, resumed_steps = await _auto_resume_from_checkpoint(
-                    compiled, config, phoenix_project,
-                )
-                node_outputs.extend(resumed_outputs)
-                steps += resumed_steps
-            except Exception as resume_exc:
-                logger.error(
-                    "Auto-resume also failed: %s (original error: %s)",
-                    resume_exc, e,
-                )
-                raise WorkflowExecutionError(str(e)) from resume_exc
-        else:
-            logger.error("Graph execution error: %s", e)
-            raise WorkflowExecutionError(str(e))
-
-    interrupt = await _check_interrupt(compiled, config)
-    return node_outputs, steps, interrupt
-
-
-def _has_checkpointer(compiled: Any) -> bool:
-    """Return True if the compiled graph has an active checkpointer."""
-    return getattr(compiled, "checkpointer", None) is not None
-
-
-async def _auto_resume_from_checkpoint(
-    compiled: Any,
-    config: dict[str, Any],
-    phoenix_project: str,
-) -> tuple[list[dict[str, Any]], int]:
-    """Resume a graph from the last checkpoint after a transient failure.
-
-    Returns (node_outputs, steps) from the resumed execution.
-    """
-    node_outputs: list[dict[str, Any]] = []
-    steps = 0
-    with project_scope(phoenix_project):
-        async for chunk in compiled.astream(None, config=config, stream_mode="updates"):
-            for node_name, node_data in chunk.items():
-                steps += 1
-                output: dict[str, Any] = {"node": node_name}
-                if isinstance(node_data, dict):
-                    if "messages" in node_data:
-                        for msg in reversed(node_data["messages"]):
-                            if isinstance(msg, AIMessage) and getattr(msg, "content", None):
-                                output["response"] = msg.content
-                                break
-                    node_files = node_data.get("generated_files", [])
-                    if node_files:
-                        output["generated_files"] = node_files
-                node_outputs.append(output)
-    logger.info("Auto-resume completed successfully after %d additional steps", steps)
-    return node_outputs, steps
-
-
-async def _has_pending_interrupt(compiled: Any, config: dict[str, Any]) -> bool:
-    """Check whether the thread has a pending interrupt from a prior run.
-
-    Used as a safety net: if the frontend calls execute instead of resume
-    on a thread that is waiting for human input, auto-switch to resume mode.
-    Returns ``False`` when the checkpointer is missing or on any error.
-    """
-    try:
-        state = await compiled.aget_state(config)
-        if state and state.next:
-            return True
-    except Exception:
-        pass
-    return False
-
-
-async def _check_interrupt(compiled: Any, config: dict[str, Any]) -> dict[str, Any] | None:
-    """Inspect the graph state after streaming to detect a pending interrupt."""
-    try:
-        state = await compiled.aget_state(config)
-        if not state.next:
-            return None
-
-        for task in state.tasks:
-            if hasattr(task, "interrupts") and task.interrupts:
-                interrupt_value = task.interrupts[0].value
-                if isinstance(interrupt_value, dict):
-                    result = {
-                        "interrupted": True,
-                        "interrupt_prompt": interrupt_value.get("prompt", ""),
-                        "interrupt_node": interrupt_value.get("node", ""),
-                        "interrupt_type": interrupt_value.get("type", "input"),
-                    }
-                    if "content" in interrupt_value:
-                        result["interrupt_content"] = interrupt_value["content"]
-                    nc = interrupt_value.get("notification_channel")
-                    if nc:
-                        result["notification_channel"] = nc
-                    _CHANNEL_KEYS = (
-                        "slack_channel_id", "slack_tool_id",
-                        "operational_role_id",
-                    )
-                    for key in _CHANNEL_KEYS:
-                        if interrupt_value.get(key):
-                            result[key] = interrupt_value[key]
-                    _EXTRA_KEYS = (
-                        "tool_name", "tool_args", "error_category",
-                        "agent_name", "tool_display_name", "approval_metadata",
-                    )
-                    for key in _EXTRA_KEYS:
-                        if interrupt_value.get(key):
-                            result[key] = interrupt_value[key]
-                    return result
-                return {
-                    "interrupted": True,
-                    "interrupt_prompt": str(interrupt_value),
-                    "interrupt_node": "",
-                }
-
-        return {"interrupted": True, "interrupt_prompt": "", "interrupt_node": ""}
-    except Exception as exc:
-        err_msg = str(exc).lower()
-        if "checkpointer" in err_msg or "no checkpointer" in err_msg:
+        outputs, steps = len(run.outputs), run.steps
+        try:
+            async with aclosing(_steps(run, way, None)) as events:
+                async for event in events:
+                    yield event
+        except RunStoppedError:
+            raise
+        except Exception as exc:
             logger.error(
-                "Interrupt check failed: no checkpointer. Human nodes (Approver, Clarifier) "
-                "require CHECKPOINT_DB_URI to be set so the workflow can pause and resume. "
-                "Set CHECKPOINT_DB_URI to a Postgres connection string in your environment."
+                "Run failed again: thread=%s error=%s first=%s",
+                run.thread_id, type(exc).__name__, type(error).__name__,
             )
+            raise _FailedError(error) from exc
+        if _CUT_OFF in run.outputs:  # then only that is told of the second time
+            del run.outputs[outputs:-1]
+            run.steps = steps
+
+    async with aclosing(_end(run, way)) as events:
+        async for event in events:
+            yield event
+
+
+async def _steps(run: _Run, way: _Way, query: Any) -> AsyncIterator[dict[str, Any]]:
+    """The events of the graph until it is over, asks something or comes to its step limit."""
+    held = thread_lock.current(run.thread_id)
+    with project_scope(run.project):
+        run.trace_id = run.trace_id or _get_current_trace_id()
+        steps = held.steps(run.compiled.astream(query, config=run.config, stream_mode="updates"))
+        try:
+            async with aclosing(steps) as chunks:
+                async for chunk in chunks:
+                    for node, data in chunk.items():
+                        for event in await way.read(run, node, data):
+                            yield event
+        except GraphRecursionError:
+            logger.warning("Graph hit its step limit: thread=%s", run.thread_id)
+            run.outputs.append(_CUT_OFF)
+            yield _chunk(_CUT_OFF)
+        except (ApprovalOutOfDateError, ConversationRefusedError, RunStoppedError):
+            raise  # never taken for a question, whatever they came from
+        except Exception as exc:
+            if not _is_expected_interrupt_error(exc):
+                raise
+            logger.info("Graph emitted interrupt: thread=%s", run.thread_id)
+
+
+async def _end(run: _Run, way: _Way) -> AsyncIterator[dict[str, Any]]:
+    """Ask, or give the response: the end of a run that did not fail.
+
+    The thread is released before the event that says so, because people answer at once.
+    """
+    held = thread_lock.current(run.thread_id)
+    run.interrupt = await reviewer_questions.check_interrupt(run.compiled, run.config)
+
+    async def ask() -> dict[str, Any] | None:
+        if run.interrupt:
+            approval = await reviewer_questions.dispatch_approval(
+                run.interrupt, run.thread_id, run.workflow_id,
+                requested_by=run.requester_user_id, workflow_name=run.name, user_message=run.message,
+                user_attachments=run.attachments if way.shows_files else None,
+            )
+            run.question = reviewer_questions.as_asked(run.interrupt, approval)
         else:
-            logger.warning("Failed to check interrupt state: %s", exc)
-        return None
+            run.outputs.extend(await _left_open(run.compiled, run.config, run.outputs))
+        if way.marks_end:
+            await _mark_end(run)
+        return run.question
 
+    if await held.finish(ask):
+        yield await _question_event(run, held, way, run.question)
+        return
 
-async def _dispatch_approvals_page(
-    interrupt: dict[str, Any],
-    thread_id: str,
-    workflow_id: str,
-    *,
-    requested_by: str | None = None,
-    workflow_name: str = "",
-    user_message: str = "",
-    user_attachments: list[dict[str, Any]] | None = None,
-) -> None:
-    """Create an approval record so it appears on the Approvals page in chat-frontend."""
-    from app.features.approvals import approval_manager
-    from app.features.approvals.approval_formatter import (
-        format_guard_description,
+    if not way.marks_end:
+        await run.record_end(**_end_of(run.outputs))
+    await held.release()
+    yield {
+        "type": "done",
+        "response": _with_note(_extract_final_response(run.outputs), run.note),
+        "trace_id": run.trace_id,
+        "path_taken": [output["node"] for output in run.outputs if output.get("node")],
+        **({"attachments": run.files} if run.files else {}),
+    }
+    if way.evaluates:
+        await _evaluate(run)
+    await _dispatch_memory_extraction(
+        run.workflow_id, run.thread_id, run.outputs, user_message=run.message, tool_map=run.tool_map,
     )
 
-    if not requested_by:
-        logger.warning(
-            "Creating approvals_page item without requester: workflow=%s thread=%s node=%s",
-            workflow_id, thread_id, interrupt.get("interrupt_node", ""),
+
+async def _mark_end(run: _Run) -> None:
+    """Record the end of a run, or that it asks, for a retry of its job too."""
+    from app.features.workflow.run_event_stream import publish_event
+
+    await run.record_end(**({"event_type": "workflow_interrupted"} if run.interrupt else _end_of(run.outputs)))
+    if run.run_id:
+        await publish_event(
+            run.run_id, {"type": "interrupt" if run.interrupt else "done", "thread_id": run.thread_id},
         )
 
-    interrupt_type = interrupt.get("interrupt_type", "input")
-    node_name = interrupt.get("interrupt_node", "")
 
-    title = f"{workflow_name} requires approval" if workflow_name else "Approval Required"
+async def _question_event(
+    run: _Run, held: thread_lock.Hold, way: _Way, question: dict[str, Any],
+) -> dict[str, Any]:
+    """Record that the run asks, release its thread, and return what the app is told."""
 
-    if interrupt_type == "guard" and interrupt.get("tool_name"):
-        description = format_guard_description(
-            interrupt["tool_name"],
-            interrupt.get("tool_args") or {},
+    async def ensure_not_stopped() -> None:
+        if run.run_id and not way.marks_end and await was_stopped(run.run_id):
+            raise RunStoppedError()
+
+    await ensure_not_stopped()
+    if not way.marks_end:
+        await run.record_end("workflow_interrupted")
+    await held.release()
+    await ensure_not_stopped()  # then the question has been ended with the release
+    return {"type": "interrupt", "thread_id": run.thread_id, "workflow_id": run.workflow_id, **question}
+
+
+async def _evaluate(run: _Run) -> None:
+    flush_traces()
+    await _dispatch_evaluation(
+        run.thread_id, run.workflow_id, run.trace_id, run.outputs,
+        user_message=run.message,
+        final_response=_extract_final_response(run.outputs),
+        workflow_name=run.name,
+        phoenix_project=run.project,
+    )
+
+
+_LAST_WRITE_SECONDS = 1  # a log that does not answer must not hold up a shutdown
+
+
+async def _end_cancelled(run: _Run, way: _Way, held: thread_lock.Hold) -> dict[str, Any] | None:
+    """Record how a run ended that was cancelled, if nothing says it yet: no run may stay "running".
+
+    It asks, if it has a question, which is returned. Else it failed, unless the user stopped it.
+    ``held`` can have been released since.
+    """
+    from app.features.workflow import stop
+
+    async def look() -> dict[str, Any] | None:
+        question = await reviewer_questions.question_left(run.compiled, run.config, run.thread_id)
+        if question and way.marks_end:
+            run.interrupt = question
+            await _mark_end(run)
+        return question
+
+    try:
+        question = await held.finish(look)  # or what ``_end`` has found, which it does to its end
+    except Exception:  # in ``_end``
+        question = await look()
+    if await was_stopped(held.run_id):
+        await stop.record_stop(
+            run.thread_id, workflow_id=run.workflow_id, workflow_name=run.name, started_at=run.started_at,
         )
-    elif interrupt_type == "gate":
-        description = interrupt.get("interrupt_content", "")
+        return None
+    if run.end:
+        await asyncio.wait({run.end}, timeout=_LAST_WRITE_SECONDS)
     else:
-        description = interrupt.get("interrupt_content", "")
-
-    metadata = interrupt.get("approval_metadata") or {}
-
-    if user_message or user_attachments:
-        metadata["original_input"] = {
-            "query": user_message,
-            "attachments": user_attachments or [],
-        }
-
-    try:
-        await approval_manager.create_approval(
-            workflow_id=workflow_id,
-            workflow_name=workflow_name or node_name,
-            thread_id=thread_id,
-            node_name=node_name,
-            title=title,
-            description=description,
-            operational_role_id=interrupt.get("operational_role_id"),
-            requested_by=requested_by,
-            interrupt_data=interrupt,
-            metadata=metadata,
-        )
-    except Exception as exc:
-        logger.error("Failed to create approvals_page approval record: %s", exc)
+        await run.record_end("workflow_interrupted" if question else "workflow_error")
+    return question
 
 
-async def _dispatch_external_approval(
-    interrupt: dict[str, Any],
-    thread_id: str,
-    workflow_id: str,
-) -> None:
-    """Send an approval prompt to Slack."""
-    prompt = interrupt.get("interrupt_prompt", "")
-    content = interrupt.get("interrupt_content")
+async def _end_refused(run: _Run, held: thread_lock.Hold, refusal: ApprovalOutOfDateError) -> None:
+    """Record the end of a run whose answer the graph refused: another question can wait on the thread by then."""
+
+    async def record() -> None:
+        question = None
+        if not isinstance(refusal, ApprovedToolGoneError):  # its question still waits, and is ended by ``_hold``
+            question = await reviewer_questions.question_left(run.compiled, run.config, run.thread_id)
+        await run.record_end("workflow_interrupted" if question else "workflow_error")
+
+    await held.finish(record)
+
+
+async def _run_to_end(run: _Run, way: _Way, start: str, source: str = "chat") -> None:
+    """``_events`` for a caller who waits for the end: ``run`` has all that came of it then.
+
+    ``start`` and its ``source`` are the first record of the run.
+    """
+    from app.features.workflow.run_event_stream import mark_begun
+
+    held = thread_lock.current(run.thread_id)  # also for after its release
 
     try:
-        from app.features.channels.slack_approval import (
-            send_approval_message as slack_send,
-        )
+        await run.record(start, source=source)
+        if run.run_id:
+            await mark_begun(run.run_id, run.thread_id, run.started_at)
+        await _keep_documents(run.attachments, run.thread_id)
+        async with aclosing(_events(run, way)) as events:
+            async for _ in events:
+                pass
+    except (RunStoppedError, QuestionStoppedError):
+        raise  # recorded as the thread is released
+    except asyncio.CancelledError:
+        await _end_cancelled(run, way, held)
+        raise
+    except _FailedError as failed:
+        logger.error("Run failed: thread=%s error=%s", run.thread_id, type(failed.cause).__name__)
+        await run.record_end("workflow_error")
+        raise WorkflowExecutionError(
+            _with_note(text_for_people(failed.cause), failed.note),
+        ) from failed.__cause__
+    except ApprovalOutOfDateError as refusal:
+        await _end_refused(run, held, refusal)
+        raise
+    except Exception:
+        await run.record_end("workflow_error")
+        raise
 
-        await slack_send(
-            slack_tool_id=interrupt.get("slack_tool_id", ""),
-            slack_channel_id=interrupt.get("slack_channel_id", ""),
-            prompt=prompt,
-            content=content,
-            thread_id=thread_id,
-            workflow_id=workflow_id,
-        )
+
+def _for_channel(messages: list[Any], response: Any) -> dict[str, str]:
+    """The "agent_response" of a node whose last message is not an agent's, as ``extract_agent_response`` reads it."""
+    said = reply_in(messages)
+    return {} if said == plain(response) else {"agent_response": said}
+
+
+# The last output of a run that the graph has cut off at its step limit.
+_CUT_OFF = {
+    "node": "__system__",
+    "response": (
+        "The workflow reached its maximum complexity limit. "
+        "Partial results from completed agents are included above."
+    ),
+    "agent_response": AT_LIMIT,
+}
+
+
+async def _left_open(compiled: Any, config: dict[str, Any], node_outputs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The last output of a run that is over with open steps in its plan: which. Nothing when there are none."""
+    if not reviewer_questions.has_checkpointer(compiled):
+        return []
+    try:
+        state = await compiled.aget_state(config)
     except Exception as exc:
-        logger.error("Failed to send Slack approval message: %s", exc)
+        logger.error("Open steps not read: error=%s", type(exc).__name__)
+        return []
+    tasks = list(state.values.get("not_carried_out") or [])
+    if _CUT_OFF in node_outputs:
+        tasks += open_tasks(state.values, state.next)
+    return [{"not_carried_out": tasks}] if tasks else []
+
+
+def _end_of(node_outputs: list[dict[str, Any]]) -> dict[str, str]:
+    """What to record for a run that ended and asks nothing: one that was cut off has not finished."""
+    if _CUT_OFF in node_outputs:
+        return {"event_type": "workflow_error", "reason": STEP_LIMIT}
+    return {"event_type": "workflow_completed"}
 
 
 # ---------------------------------------------------------------------------
@@ -1777,64 +1244,71 @@ async def execute_workflow_to_stream(
     thread_id: str | None = None,
     attachments: list[dict[str, Any]] | None = None,
     requester_user_id: str | None = None,
+    app: pause_gate.AppAnswer = pause_gate.AppAnswer(),
 ) -> dict[str, Any]:
     """Execute a workflow and publish events to a Redis Stream.
 
     Called by the arq worker so the graph runs independently of any HTTP
     connection.  The frontend subscribes to the stream for real-time updates.
+    The message counts as in ``execute_workflow``. Stop ends it at any moment.
     """
-    from app.features.workflow.run_event_stream import publish_event
+    thread_id = thread_id or new_thread_id()
+
+    async def run() -> dict[str, Any]:
+        async with _typed_turn(thread_id, run_id) as held:
+            held.watched = True
+            return await _execute_workflow_to_stream(
+                run_id, workflow_id, message, thread_id, attachments, requester_user_id, app,
+            )
+
+    return await _until_stopped(run_id, thread_id, run())
+
+
+async def _until_stopped(
+    run_id: str, thread_id: str, run: Coroutine[Any, Any, dict[str, Any]],
+) -> dict[str, Any]:
+    """The result of ``run``, which the user can stop. What it waits for is ended then."""
+    from app.features.workflow import stop
+    from app.features.workflow.run_event_stream import (
+        publish_event,
+        run_until_stopped,
+        set_run_ttl,
+        terminal_status,
+    )
+
+    try:
+        return await run_until_stopped(run_id, run)
+    except RunStoppedError:
+        await stop.stop_run(run_id)
+        status = await terminal_status(run_id)
+        if status is None:
+            status = "terminated"
+            await publish_event(run_id, {"type": "terminated", "thread_id": thread_id})
+            await set_run_ttl(run_id)
+        return {"status": status, "thread_id": thread_id}
+
+
+async def _execute_workflow_to_stream(
+    run_id: str,
+    workflow_id: str,
+    message: str,
+    thread_id: str,
+    attachments: list[dict[str, Any]] | None,
+    requester_user_id: str | None,
+    app: pause_gate.AppAnswer,
+) -> dict[str, Any]:
+    from app.features.workflow.run_event_stream import mark_begun, publish_event
 
     attachments = await _ensure_attachments_processed(
-        attachments, workflow_id,
+        attachments, workflow_id, requester_user_id,
         publish_fn=publish_event, run_id=run_id,
     )
 
-    compiled, manifest = await _get_or_compile(workflow_id)
-    thread_id = thread_id or f"thread_{uuid.uuid4().hex[:12]}"
-    config = _build_run_config(thread_id, manifest, workflow_id)
-    started_at = datetime.now(UTC)
-
+    run = await _load(workflow_id, thread_id, message, attachments, requester_user_id, run_id=run_id)
     await publish_event(run_id, {"type": "thread_id", "thread_id": thread_id})
-
-    if await _has_pending_interrupt(compiled, config):
-        logger.info("Auto-resuming interrupted thread %s (stream-to-redis)", thread_id)
-        resume_value = _build_resume_value(message, attachments)
-        query = Command(resume=resume_value)
-        start_event = "workflow_resumed"
-    else:
-        soul_context = await retrieve_soul_context(manifest)
-        tool_map = _extract_tool_map_from_manifest(manifest)
-        memory_context = await _retrieve_memories_safe(
-            workflow_id, message, tool_ids=list(tool_map.keys()),
-        )
-        query = _build_initial_query(
-            message, manifest, attachments,
-            soul_context=soul_context,
-            thread_id=thread_id,
-            workflow_id=workflow_id,
-            workflow_name=manifest.get("name", ""),
-            requester_user_id=requester_user_id,
-            memory_context=memory_context,
-        )
-        start_event = "workflow_started"
-
-    await activity_manager.log_event(
-        workflow_id=workflow_id,
-        workflow_name=manifest.get("name", ""),
-        thread_id=thread_id,
-        source="chat",
-        event_type=start_event,
-        started_at=started_at,
-    )
-
-    return await _run_graph_to_stream(
-        run_id, compiled, query, config, thread_id, workflow_id,
-        started_at=started_at,
-        requester_user_id=requester_user_id,
-        user_message=message,
-        tool_map=_extract_tool_map_from_manifest(manifest),
-    )
+    await run.record(await _take_message(run, app), source="chat")
+    await mark_begun(run_id, thread_id, run.started_at)
+    return await _run_graph_to_stream(run)
 
 
 async def resume_workflow_to_stream(
@@ -1844,236 +1318,142 @@ async def resume_workflow_to_stream(
     human_input: str,
     attachments: list[dict[str, Any]] | None = None,
     requester_user_id: str | None = None,
+    approval_id: str | None = None,
+    interrupt_id: str | None = None,
+    is_admin: bool = False,
 ) -> dict[str, Any]:
-    """Resume an interrupted workflow and publish events to a Redis Stream."""
-    from app.features.workflow.run_event_stream import publish_event
+    """Resume an interrupted workflow and publish events to a Redis Stream.
 
-    compiled, manifest = await _get_or_compile(workflow_id)
-    config = _build_run_config(thread_id, manifest, workflow_id)
-    started_at = datetime.now(UTC)
+    With ``approval_id`` the answer is for the pause ``interrupt_id`` only;
+    ``ApprovalOutOfDateError`` is raised, and nothing runs, when that has ended.
+    Without it the answer was typed, and answers the question of the thread;
+    ``interrupt_id`` and ``is_admin`` are as in ``pause_gate.AppAnswer`` then.
+    """
+    turn = _hold(thread_id, run_id) if approval_id else _typed_turn(thread_id, run_id)
 
-    resume_value = _build_resume_value(human_input, attachments)
-    resume_cmd = Command(resume=resume_value)
+    async def run() -> dict[str, Any]:
+        async with turn as held:
+            held.watched = held.answers = True
+            return await _resume_workflow_to_stream(
+                run_id, workflow_id, thread_id, human_input, attachments, requester_user_id,
+                approval_id, interrupt_id, is_admin,
+            )
+
+    return await _until_stopped(run_id, thread_id, run())
+
+
+async def _resume_workflow_to_stream(
+    run_id: str,
+    workflow_id: str,
+    thread_id: str,
+    human_input: str,
+    attachments: list[dict[str, Any]] | None,
+    requester_user_id: str | None,
+    approval_id: str | None,
+    interrupt_id: str | None,
+    is_admin: bool,
+) -> dict[str, Any]:
+    from app.features.approvals import approval_resume
+    from app.features.workflow.run_event_stream import mark_begun, publish_event
+
+    try:
+        run = await _load(workflow_id, thread_id, human_input, attachments, requester_user_id, run_id=run_id)
+    except Exception as exc:
+        if not approval_id or not approval_resume.is_gone(exc):
+            raise
+        logger.error("Workflow of an approval not loaded: workflow=%s error=%s", workflow_id, type(exc).__name__)
+        raise ApprovalOutOfDateError() from None
+
+    if approval_id:
+        answer = await pause_gate.approval_answer(
+            run.compiled, run.config, interrupt_id, _build_resume_value(human_input, attachments),
+        )
+        run.query, run.note = answer.query, answer.note
+    else:
+        await _take_answer(run, pause_gate.AppAnswer(interrupt_id, is_admin))
+    await mark_begun(run_id, thread_id, run.started_at)  # only for its time: an approval knows if it was used
+    if approval_id:
+        await approval_resume.begin(approval_id, thread_id)
 
     await publish_event(run_id, {"type": "thread_id", "thread_id": thread_id})
-
-    await activity_manager.log_event(
-        workflow_id=workflow_id,
-        workflow_name=manifest.get("name", ""),
-        thread_id=thread_id,
-        source="chat",
-        event_type="workflow_resumed",
-        started_at=started_at,
-    )
-
-    return await _run_graph_to_stream(
-        run_id, compiled, resume_cmd, config, thread_id, workflow_id,
-        started_at=started_at,
-        requester_user_id=requester_user_id,
-        user_message=human_input,
-        tool_map=_extract_tool_map_from_manifest(manifest),
-    )
-
-
-async def _run_graph_to_stream(
-    run_id: str,
-    compiled: Any,
-    query: Any,
-    config: dict[str, Any],
-    thread_id: str,
-    workflow_id: str,
-    *,
-    started_at: datetime,
-    requester_user_id: str | None = None,
-    user_message: str = "",
-    tool_map: dict[str, str] | None = None,
-) -> dict[str, Any]:
-    """Graph loop that publishes events to a Redis Stream instead of yielding SSE."""
-    from app.features.workflow.run_event_stream import (
-        publish_event,
-        is_cancellation_requested,
-        clear_cancellation,
-        set_run_ttl,
-    )
-
-    phoenix_project = config.get("metadata", {}).get("phoenix_project", "")
-    node_outputs: list[dict[str, Any]] = []
-    all_generated_files: list[dict[str, Any]] = []
-    trace_id: str | None = None
+    await run.record("workflow_resumed", source="chat")  # cut off before this is done, its job is tried again
     try:
-        with project_scope(phoenix_project):
-            trace_id = _get_current_trace_id()
-            try:
-                async for chunk in compiled.astream(query, config=config, stream_mode="updates"):
-                    if await is_cancellation_requested(run_id):
-                        await clear_cancellation(run_id)
-                        raise asyncio.CancelledError()
+        return await _run_graph_to_stream(run)
+    except ApprovalOutOfDateError:
+        if approval_id:
+            await approval_resume.unmark_started(approval_id)
+        raise
 
-                    for node_name, node_data in chunk.items():
-                        ai_content = None
-                        if isinstance(node_data, dict) and "messages" in node_data:
-                            msgs = node_data["messages"]
 
-                            final_ai_idx = None
-                            for i in range(len(msgs) - 1, -1, -1):
-                                if isinstance(msgs[i], AIMessage) and getattr(msgs[i], "content", None):
-                                    if not bool(getattr(msgs[i], "tool_calls", None)):
-                                        final_ai_idx = i
-                                        raw_content = extract_text_content(msgs[i].content)
-                                        raw_content = raw_content.strip().strip("\u200b").strip() or None
-                                        ai_content = raw_content
-                                    break
+async def _run_graph_to_stream(run: _Run) -> dict[str, Any]:
+    """``_events`` on the Redis Stream of the run, which a job does not need a reader for.
 
-                            for i, msg in enumerate(msgs):
-                                if not isinstance(msg, AIMessage):
-                                    continue
-                                if i == final_ai_idx:
-                                    continue
-                                msg_content = getattr(msg, "content", None)
-                                has_tools = bool(getattr(msg, "tool_calls", None))
-                                if msg_content:
-                                    thinking_text = extract_text_content(msg_content)
-                                    if thinking_text:
-                                        await publish_event(run_id, {"type": "thinking", "node": node_name, "content": thinking_text})
-                                if has_tools:
-                                    for tc in msg.tool_calls:
-                                        tc_name = tc.get("name", "") if isinstance(tc, dict) else getattr(tc, "name", "")
-                                        if tc_name:
-                                            await publish_event(run_id, {"type": "tool_call", "node": node_name, "name": tc_name})
+    A cancelled run tells the app only about a question it had already asked: the
+    caller knows whether the user stopped it or the worker will try it again.
+    """
+    from app.features.workflow import stop
+    from app.features.workflow.run_event_stream import publish_event, set_run_ttl
 
-                        node_files = (
-                            node_data.get("generated_files", [])
-                            if isinstance(node_data, dict) else []
-                        )
-                        all_generated_files.extend(node_files)
-                        node_outputs.append({"node": node_name, **({"response": ai_content} if ai_content else {})})
-                        await activity_manager.log_event(
-                            workflow_id=str(config.get("metadata", {}).get("workflow_id", workflow_id)),
-                            workflow_name=str(config.get("metadata", {}).get("workflow_name", "")),
-                            thread_id=thread_id,
-                            source="workflow",
-                            event_type="stream_chunk",
-                            node_name=node_name,
-                            node_type="stream",
-                        )
-                        await publish_event(run_id, {
-                            "type": "chunk",
-                            "node": node_name,
-                            **({"content": ai_content} if ai_content else {}),
-                        })
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                if not _is_expected_interrupt_error(exc):
-                    raise
-                logger.info("Graph emitted interrupt during queue streaming for thread %s", thread_id)
-
-        interrupt = await _check_interrupt(compiled, config)
-        if interrupt:
-            _queue_wf_name = str(config.get("metadata", {}).get("workflow_name", ""))
-            nc = interrupt.get("notification_channel", "approvals_page")
-            if nc == "approvals_page":
-                await _dispatch_approvals_page(
-                    interrupt,
-                    thread_id,
-                    workflow_id,
-                    requested_by=requester_user_id,
-                    workflow_name=_queue_wf_name,
-                    user_message=user_message,
-                )
-            elif nc == "slack":
-                await _dispatch_external_approval(interrupt, thread_id, workflow_id)
-            await activity_manager.log_event(
-                workflow_id=str(config.get("metadata", {}).get("workflow_id", workflow_id)),
-                workflow_name=_queue_wf_name,
-                thread_id=thread_id,
-                source="workflow",
-                event_type="workflow_interrupted",
-                started_at=started_at,
-                finished_at=datetime.now(UTC),
-            )
-            await publish_event(run_id, {
-                "type": "interrupt",
-                "thread_id": thread_id,
-                "workflow_id": workflow_id,
-                **interrupt,
-            })
-            return {"status": "interrupted", "thread_id": thread_id, **interrupt}
-        else:
-            final_response = _extract_final_response(node_outputs)
-            path_taken = [n["node"] for n in node_outputs if n.get("node")]
-            await activity_manager.log_event(
-                workflow_id=str(config.get("metadata", {}).get("workflow_id", workflow_id)),
-                workflow_name=str(config.get("metadata", {}).get("workflow_name", "")),
-                thread_id=thread_id,
-                source="workflow",
-                event_type="workflow_completed",
-                started_at=started_at,
-                finished_at=datetime.now(UTC),
-            )
-            done_event: dict[str, Any] = {
-                "type": "done",
-                "response": final_response,
-                "trace_id": trace_id,
-                "path_taken": path_taken,
-            }
-            if all_generated_files:
-                done_event["attachments"] = all_generated_files
-            await publish_event(run_id, done_event)
-            wf_name = str(config.get("metadata", {}).get("workflow_name", ""))
-            flush_traces()
-            await _dispatch_evaluation(
-                thread_id, workflow_id, trace_id, node_outputs,
-                user_message=user_message,
-                final_response=final_response,
-                workflow_name=wf_name,
-                phoenix_project=phoenix_project,
-            )
-            await _dispatch_memory_extraction(
-                workflow_id, thread_id, node_outputs,
-                user_message=user_message, tool_map=tool_map,
-            )
-            return {"status": "completed", "thread_id": thread_id, "response": final_response}
-
+    run_id, thread_id = run.run_id, run.thread_id
+    held = thread_lock.current(thread_id)
+    try:
+        await _keep_documents(run.attachments, thread_id)
+        async with aclosing(_events(run, _QUEUE)) as events:
+            async for event in events:
+                await publish_event(run_id, event)
+        if run.question:
+            if await was_stopped(run_id):  # as it was told: the stop must be the last that the app hears
+                raise RunStoppedError()
+            return {"status": "interrupted", "thread_id": thread_id, **run.question}
+        return {
+            "status": "completed", "thread_id": thread_id, "response": _extract_final_response(run.outputs),
+            "agent_response": extract_agent_response(run.outputs),
+        }
     except asyncio.CancelledError:
-        await activity_manager.log_event(
-            workflow_id=str(config.get("metadata", {}).get("workflow_id", workflow_id)),
-            workflow_name=str(config.get("metadata", {}).get("workflow_name", "")),
-            thread_id=thread_id,
-            source="workflow",
-            event_type="workflow_terminated",
-            started_at=started_at,
-            finished_at=datetime.now(UTC),
-        )
-        await publish_event(run_id, {"type": "terminated", "thread_id": thread_id})
-        await set_run_ttl(run_id)
-        return {"status": "terminated", "thread_id": thread_id}
-
+        if question := await _end_cancelled(run, _QUEUE, held):
+            await publish_event(run_id, await _question_event(run, held, _QUEUE, question))
+        raise
+    except ApprovalOutOfDateError as refusal:
+        await _end_refused(run, held, refusal)
+        raise  # told by the caller, as the next two
+    except (RunStoppedError, QuestionStoppedError):
+        raise  # a stop is recorded with the release
     except Exception as exc:
-        logger.error("Unhandled error in _run_graph_to_stream: %s", exc, exc_info=True)
-        await activity_manager.log_event(
-            workflow_id=str(config.get("metadata", {}).get("workflow_id", workflow_id)),
-            workflow_name=str(config.get("metadata", {}).get("workflow_name", "")),
-            thread_id=thread_id,
-            source="workflow",
-            event_type="workflow_error",
-            started_at=started_at,
-            finished_at=datetime.now(UTC),
-        )
-        await publish_event(run_id, {"type": "error", "message": str(exc)})
+        logger.error("Run failed: thread=%s error=%s", thread_id, type(exc).__name__)
+        await run.record_end("workflow_error")
+        action_note, _ = await stop.end_failed_step(thread_id)
+        said = _with_note(text_for_people(exc), action_note)
+        await held.release()
+        await publish_event(run_id, {"type": "error", "message": said, **code_of(exc)})
         await set_run_ttl(run_id)
-        return {"status": "error", "thread_id": thread_id, "error": str(exc)}
+        return {"status": "error", "thread_id": thread_id, "error": said, "cut_off": action_note}
+
+
+_EVALUATOR_NODES = ("_seq_eval_", "_evaluator")  # how the names of their nodes begin: their notes are no answers
+
+
+def extract_agent_response(node_outputs: list[dict[str, Any]]) -> str:
+    """The last response of an agent, without the app's notes: what a channel may get. Empty when there is none.
+
+    Like ``_extract_final_response`` it ends with the open steps of the plan.
+    """
+    for output in reversed(node_outputs):
+        if output.get("node", "").startswith(_EVALUATOR_NODES):
+            continue
+        if response := plain(output.get("agent_response", output.get("response", ""))):
+            return _with_note(response, _open_steps_in(node_outputs))
+    return _open_steps_in(node_outputs)
 
 
 def _extract_final_response(node_outputs: list[dict[str, Any]]) -> str:
     for output in reversed(node_outputs):
-        if "response" in output:
+        if "response" in output and not output.get("node", "").startswith(_EVALUATOR_NODES):
             text = extract_text_content(output["response"])
             text = text.strip().strip("\u200b").strip()
             if text:
-                return text
-    return "No response generated"
+                return _with_note(text, _open_steps_in(node_outputs))
+    return _with_note(NO_RESPONSE, _open_steps_in(node_outputs))
 
 
-def _sse_event(data: dict[str, Any]) -> str:
-    return f"data: {json.dumps(data)}\n\n"
+def _open_steps_in(node_outputs: list[dict[str, Any]]) -> str:
+    return not_carried_out([task for output in node_outputs for task in output.get("not_carried_out", ())])

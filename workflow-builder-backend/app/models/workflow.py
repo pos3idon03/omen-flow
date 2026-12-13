@@ -19,7 +19,7 @@ class WorkflowMemory(BaseModel):
 class WorkflowState(BaseModel):
     messages: list[dict[str, Any]] = Field(default_factory=list)
     query_parts: dict[str, Any] = Field(default_factory=dict)
-    max_iterations: int = 20
+    max_iterations: int = 25
     invocations: dict[str, int] = Field(default_factory=dict)
     actions: list[str] = Field(default_factory=list)
 

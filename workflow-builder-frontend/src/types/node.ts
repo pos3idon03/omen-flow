@@ -12,7 +12,7 @@ export type NodeType =
 
 export const CONTROL_FLOW_TYPES: ReadonlySet<NodeType> = new Set(['start', 'trigger']);
 
-export type TriggerService = 'chat' | 'gmail' | 'outlook' | 'telegram' | 'whatsapp' | 'google_calendar';
+export type TriggerService = 'chat' | 'telegram' | 'slack';
 
 export type OutputFormat = 'markdown' | 'json' | 'text' | 'image' | 'video';
 export type Capability = 'read_only' | 'actionable';
@@ -133,7 +133,6 @@ export interface SupervisorConfig {
   prompt?: PromptConfig;
   prompt_id?: string;
   max_iterations?: number;
-  gate_config?: SkillApprovalConfig;
   strategy?: ReasoningStrategy;
   sequential?: boolean;
 }
@@ -151,7 +150,7 @@ export interface SkillApprovalConfig {
   enabled: boolean;
   notification_channel?: NotificationChannel;
   slack_channel_id?: string;
-  slack_tool_id?: string;
+  slack_bot_id?: string;
   operational_role_id?: string;
 }
 
@@ -159,7 +158,7 @@ export interface HumanConfig {
   approval_mode?: ApprovalMode;
   notification_channel?: NotificationChannel;
   slack_channel_id?: string;
-  slack_tool_id?: string;
+  slack_bot_id?: string;
   operational_role_id?: string;
   prompt?: PromptConfig;
   prompt_id?: string;

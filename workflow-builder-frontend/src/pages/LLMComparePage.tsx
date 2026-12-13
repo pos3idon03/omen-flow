@@ -3,6 +3,7 @@ import {
   Send, Loader2, AlertCircle, User, Bot, ChevronDown, ChevronUp,
   Trash2, StopCircle, Paperclip, X, Wrench, BookOpen,
 } from 'lucide-react';
+import { useCanBuild } from '../hooks/useRole';
 import Button from '../components/shared/Button';
 import Select from '../components/shared/Select';
 import ChatMarkdown from '../components/shared/ChatMarkdown';
@@ -52,36 +53,44 @@ function fileTypeLabel(mime: string): string {
 // Tool call collapsible block
 // ---------------------------------------------------------------------------
 
+/** The longest answer of a tool, in characters, that is shown without opening its block. */
+const SHORT_RESULT = 300;
+
 function ToolCallBlock({ tc }: { tc: ToolCallEntry }) {
   const [open, setOpen] = useState(false);
+  // In sight without a click, as it may say why the tool was not run.
+  const isShort = tc.result !== undefined && tc.result.length <= SHORT_RESULT;
   return (
     <div className="my-1.5 rounded-lg border border-spotify-gray/50 bg-spotify-black/30 text-xs overflow-hidden">
       <button
         type="button"
+        aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
         className="w-full flex items-center gap-2 px-2.5 py-1.5 text-left hover:bg-spotify-gray/20 transition-colors"
       >
         <Wrench size={11} className="text-spotify-green shrink-0" />
         <span className="font-medium text-spotify-white truncate">{tc.name}</span>
         {tc.result !== undefined ? (
-          <span className="ml-auto text-[10px] text-spotify-lightgray">completed</span>
+          <span className="ml-auto text-[10px] text-spotify-lightgray">answered</span>
         ) : (
           <Loader2 size={10} className="ml-auto animate-spin text-spotify-green" />
         )}
         {open ? <ChevronUp size={10} /> : <ChevronDown size={10} />}
       </button>
-      {open && (
+      {(open || isShort) && (
         <div className="px-2.5 pb-2 space-y-1.5 border-t border-spotify-gray/30 pt-1.5">
-          <div>
-            <span className="text-[10px] text-spotify-lightgray uppercase tracking-wide">Arguments</span>
-            <pre className="bg-spotify-black/50 rounded p-1.5 mt-0.5 overflow-x-auto text-[10px] text-spotify-silver">
-              {JSON.stringify(tc.args, null, 2)}
-            </pre>
-          </div>
+          {open && (
+            <div>
+              <span className="text-[10px] text-spotify-lightgray uppercase tracking-wide">Arguments</span>
+              <pre className="bg-spotify-black/50 rounded p-1.5 mt-0.5 overflow-x-auto text-[10px] text-spotify-silver">
+                {JSON.stringify(tc.args, null, 2)}
+              </pre>
+            </div>
+          )}
           {tc.result !== undefined && (
             <div>
               <span className="text-[10px] text-spotify-lightgray uppercase tracking-wide">Result</span>
-              <pre className="bg-spotify-black/50 rounded p-1.5 mt-0.5 overflow-x-auto text-[10px] text-spotify-silver max-h-[120px] overflow-y-auto">
+              <pre className="bg-spotify-black/50 rounded p-1.5 mt-0.5 text-spotify-silver whitespace-pre-wrap break-words max-h-[120px] overflow-y-auto">
                 {tc.result}
               </pre>
             </div>
@@ -96,7 +105,9 @@ function ToolCallBlock({ tc }: { tc: ToolCallEntry }) {
 // Message bubble
 // ---------------------------------------------------------------------------
 
-function MessageBubble({ msg }: { msg: ChatMessage }) {
+function MessageBubble({ msg, waiting }: { msg: ChatMessage; waiting: boolean }) {
+  const isEmpty = msg.role === 'assistant' && !msg.content && !msg.toolCalls?.length;
+  if (isEmpty && !waiting) return null;
   const isUser = msg.role === 'user';
   return (
     <div className={`flex gap-2.5 ${isUser ? 'justify-end' : 'justify-start'}`}>
@@ -191,14 +202,14 @@ function CompareColumn({ slotIndex }: { slotIndex: number }) {
           </div>
         )}
         {slot.messages.map((msg, i) => (
-          <MessageBubble key={i} msg={msg} />
+          <MessageBubble key={i} msg={msg} waiting={slot.streaming && i === slot.messages.length - 1} />
         ))}
       </div>
 
       {slot.error && (
-        <div className="mx-3 mb-3 p-2.5 rounded-lg bg-red-500/10 border border-red-500/30 flex items-start gap-2">
+        <div role="alert" className="mx-3 mb-3 p-2.5 rounded-lg bg-red-500/10 border border-red-500/30 flex items-start gap-2">
           <AlertCircle size={14} className="text-red-400 shrink-0 mt-0.5" />
-          <p className="text-xs text-red-300">{slot.error}</p>
+          <p className="text-xs text-spotify-red">{slot.error}</p>
         </div>
       )}
 
@@ -305,6 +316,7 @@ function ToolSelectorPanel() {
 // ---------------------------------------------------------------------------
 
 export default function LLMComparePage() {
+  const canBuild = useCanBuild();
   const [query, setQuery] = useState('');
   const [showPrompt, setShowPrompt] = useState(false);
   const [showTools, setShowTools] = useState(false);
@@ -385,6 +397,15 @@ export default function LLMComparePage() {
   };
 
   const isCustomPrompt = !promptId;
+
+  if (!canBuild) {
+    return (
+      <div className="p-6 space-y-3">
+        <h1 className="text-xl font-display font-bold text-spotify-white tracking-wide">LLM Compare</h1>
+        <p className="text-sm text-spotify-silver">Comparing models needs the Builder role.</p>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col h-full overflow-hidden p-6 gap-4">
