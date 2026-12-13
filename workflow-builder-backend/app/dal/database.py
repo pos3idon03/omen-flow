@@ -10,6 +10,36 @@ from app.utils.logger import get_logger
 logger = get_logger(__name__)
 
 
+def _storable(value: Any) -> Any:
+    """``value`` with a visible mark for each NUL, which Postgres stores neither as text nor within JSON."""
+    if isinstance(value, str):
+        return value.replace("\x00", "\ufffd")
+    if isinstance(value, dict):
+        return {_storable(k): _storable(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_storable(v) for v in value]
+    return value
+
+
+class _Table:
+    """A table of the client. A person or a model can write a NUL, and no row may be lost for that."""
+
+    def __init__(self, table: Any) -> None:
+        self._table = table
+
+    def insert(self, json: Any, **options: Any) -> Any:
+        return self._table.insert(_storable(json), **options)
+
+    def upsert(self, json: Any, **options: Any) -> Any:
+        return self._table.upsert(_storable(json), **options)
+
+    def update(self, json: Any, **options: Any) -> Any:
+        return self._table.update(_storable(json), **options)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._table, name)
+
+
 class DatabaseManager:
     """Manages the Supabase client lifecycle."""
 
@@ -36,7 +66,7 @@ class DatabaseManager:
         return self._client
 
     def table(self, name: str) -> Any:
-        return self.client.table(name)
+        return _Table(self.client.table(name))
 
 
 db_manager = DatabaseManager()

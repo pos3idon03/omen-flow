@@ -102,6 +102,15 @@ def _check_not_null(table: str, values: dict[str, Any], *, whole_row: bool) -> N
             })
 
 
+def _check_characters(values: Any) -> None:
+    """Postgres stores no NUL, neither as text nor within JSON."""
+    if "\\u0000" in json.dumps(values, default=str).replace("\\\\", ""):
+        raise APIError({
+            "message": "unsupported Unicode escape sequence", "code": "22P05", "hint": None,
+            "details": "\\u0000 cannot be converted to text.",
+        })
+
+
 # Tables with a name, or a pair, that exists once. The tables of the others are not checked.
 _UNIQUE = {
     "departments": ("name",), "job_positions": ("name",), "operational_roles": ("name",),
@@ -274,6 +283,7 @@ class FakeQuery:
 
         for item in self._payload if isinstance(self._payload, list) else [self._payload]:
             _check_uuids(self._table, item or {})
+            _check_characters(item)
             _check_not_null(self._table, item or {}, whole_row=self._op in ("insert", "upsert"))
 
         if self._op == "insert":

@@ -43,7 +43,7 @@ def no_old_records(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture
 def fake_db(monkeypatch: pytest.MonkeyPatch) -> FakeDB:
     fake = FakeDB()
-    monkeypatch.setattr(db_manager, "table", fake.table)
+    monkeypatch.setattr(db_manager, "_client", fake)
     return fake
 
 
