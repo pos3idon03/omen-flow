@@ -36,8 +36,12 @@ async def send_channel_message(
     recipient_key: str,
     text: str,
     event_payload: dict[str, Any] | None = None,
+    *,
+    blocks: list[dict[str, Any]] | None = None,
 ) -> bool:
     """Send a plain-text message to the original sender on the trigger channel.
+
+    ``blocks`` are for Slack, which shows them in the place of ``text``; both are escaped already then.
 
     Returns True on success, False on failure (logged but never raised).
     """
@@ -45,7 +49,7 @@ async def send_channel_message(
         if channel_type == "telegram":
             return await _send_telegram(channel, recipient_key, text, event_payload)
         if channel_type == "slack":
-            return await _send_slack(channel, text, event_payload)
+            return await _send_slack(channel, text, event_payload, blocks)
         logger.warning("Unsupported channel type for replier: %s", channel_type)
         return False
     except Exception as exc:
@@ -83,6 +87,7 @@ async def _send_slack(
     channel: dict[str, Any],
     text: str,
     event_payload: dict[str, Any] | None,
+    blocks: list[dict[str, Any]] | None = None,
 ) -> bool:
     """Reply in the thread the message came from. A failure is logged by code only."""
     slack_channel = (event_payload or {}).get("slack_channel")
@@ -95,8 +100,8 @@ async def _send_slack(
         logger.warning("No usable bot_token for Slack channel %s", channel.get("id"))
         return False
     try:
-        for part in _escaped_parts(text):
-            await slack_client.post_message(bot_token, slack_channel, part, thread_ts=thread_ts)
+        for part in [text] if blocks else _escaped_parts(text):
+            await slack_client.post_message(bot_token, slack_channel, part, thread_ts=thread_ts, blocks=blocks)
     except slack_client.SlackError as exc:
         logger.error("Slack reply failed: channel=%s code=%s", channel.get("id"), exc.code)
         return False

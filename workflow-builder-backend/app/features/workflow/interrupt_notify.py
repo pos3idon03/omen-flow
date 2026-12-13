@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from typing import Any
 
 from app.dal import pending_interrupt_dal
-from app.features.channels import channel_replier
+from app.features.channels import channel_replier, sender_question
+from app.features.workflow.pause_gate import WaitingPause, needs_reviewer
 from app.features.workflow.run_event_stream import was_thread_stopped
+from app.utils.errors import ActionNotShownError, NoQuestionError, ReviewerRequiredError, TooLongForChannelError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -65,10 +68,13 @@ async def store_and_notify_trigger_interrupt(
         await pending_interrupt_dal.resolve_interrupt(stored["id"])
         logger.info("Question not asked, its run was stopped: thread=%s", thread_id)
         return
-    question = f"{interrupt_prompt}\n\n{interrupt_content}" if interrupt_content else interrupt_prompt
-    delivered = await channel_replier.send_channel_message(
-        channel, channel_type, sender_key, question, event_payload,
-    )
+    if sender_question.is_action(result):
+        delivered = await show_action(channel, channel_type, sender_key, stored["id"], result, event_payload)
+    else:
+        question = f"{interrupt_prompt}\n\n{interrupt_content}" if interrupt_content else interrupt_prompt
+        delivered = await channel_replier.send_channel_message(
+            channel, channel_type, sender_key, question, event_payload,
+        )
     if not delivered:
         logger.warning(
             "Question not delivered: channel=%s type=%s workflow=%s",
@@ -79,3 +85,50 @@ async def store_and_notify_trigger_interrupt(
         "Stored pending interrupt: workflow=%s, thread=%s, sender=%s, channel=%s",
         workflow_id, thread_id, sender_key, notification_channel or channel_type,
     )
+
+
+async def show_action(
+    channel: dict[str, Any],
+    channel_type: str,
+    sender_key: str,
+    record_id: str,
+    question: dict[str, Any],
+    event_payload: dict[str, Any],
+) -> bool:
+    """Show the sender which action they are asked about. Only once that is stored can they approve it."""
+    from app.features.workflow import workflow_executor
+
+    message = sender_question.render(channel_type, question, workflow_executor.note_of(question))
+    delivered = await channel_replier.send_channel_message(
+        channel, channel_type, sender_key, message.text, event_payload, blocks=message.blocks,
+    )
+    if delivered:
+        try:
+            await pending_interrupt_dal.set_prompt(record_id, message.action)
+        except Exception as exc:  # a yes shows it again
+            logger.error("Shown action not stored: question=%s error=%s", record_id, type(exc).__name__)
+    return delivered
+
+
+def answer_to(record: dict[str, Any], answer: str) -> Callable[[list[WaitingPause]], WaitingPause]:
+    """Finds, among the pauses a run waits at, the one that the sender was asked about with ``record``.
+
+    It refuses an ``answer`` that would approve an action that the sender was not shown, or not in full.
+    """
+    from app.features.workflow import workflow_executor
+    from app.graph.nodes.agent_node.reviewed_calls import is_approval
+
+    def find(pauses: list[WaitingPause]) -> WaitingPause:
+        pause = next((p for p in pauses if question_id(record["thread_id"], p.id) == record["id"]), None)
+        if pause is None:
+            raise ReviewerRequiredError() if any(map(needs_reviewer, pauses)) else NoQuestionError()
+        question = workflow_executor.describe_pause(pause.id, pause.value)
+        if sender_question.is_action(question) and is_approval(answer):
+            message = sender_question.render(record["channel_type"], question)
+            if not message.is_whole:
+                raise TooLongForChannelError()
+            if record["interrupt_prompt"] != message.action:
+                raise ActionNotShownError(question)
+        return pause
+
+    return find

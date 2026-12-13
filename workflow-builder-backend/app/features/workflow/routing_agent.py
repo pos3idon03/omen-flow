@@ -20,7 +20,7 @@ from app.features.workflow.channel_liaison_flow import (
     start_attachment_summary_gate,
     try_handle_pending_selection,
 )
-from app.features.workflow.interrupt_notify import store_and_notify_trigger_interrupt
+from app.features.workflow.interrupt_notify import show_action, store_and_notify_trigger_interrupt
 from app.features.workflow.workflows_liaison_internal import (
     fetch_candidate_workflows,
     liaison_result_to_matches,
@@ -30,6 +30,7 @@ from app.features.workflow.workflows_liaison_internal import (
 )
 from app.features.channels import channel_replier
 from app.utils.errors import (
+    ActionNotShownError,
     ActionTooLongError,
     ConversationRefusedError,
     QuestionNotReadError,
@@ -298,13 +299,16 @@ async def _try_resume_interrupt(
     try:
         result = await workflow_executor.resume_workflow(
             pending["workflow_id"], thread_id, message,
-            requester_user_id=channel.get("user_id"), from_channel=True,
+            requester_user_id=channel.get("user_id"), channel_question=pending,
         )
     except (ConversationRefusedError, RunStoppedError) as exc:
-        if isinstance(exc, (ThreadBusyError, RunLockUnavailableError, ActionTooLongError)):
+        if isinstance(exc, (ThreadBusyError, RunLockUnavailableError, ActionTooLongError, ActionNotShownError)):
             # The question was not answered: the sender can try again.
             await pending_interrupt_dal.reopen_interrupt(pending["id"])
-        if await run_origin.flow_may_tell(thread_id) or not has_origin:
+        may_tell = await run_origin.flow_may_tell(thread_id) or not has_origin
+        if may_tell and isinstance(exc, ActionNotShownError):
+            await show_action(channel, channel_type, sender_key, pending["id"], exc.question, event_payload)
+        elif may_tell:
             await channel_replier.send_channel_message(
                 channel, channel_type, sender_key, exc.message, event_payload,
             )

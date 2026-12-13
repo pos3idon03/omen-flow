@@ -38,6 +38,11 @@ async def is_open(interrupt_id: str) -> bool:
     return bool(result.data)
 
 
+async def set_prompt(interrupt_id: str, prompt: str) -> None:
+    """Store what the sender was shown."""
+    db_manager.table(TABLE).update({"interrupt_prompt": prompt}).eq("id", interrupt_id).execute()
+
+
 async def resolve_interrupt(interrupt_id: str) -> Optional[dict[str, Any]]:
     """Mark a pending interrupt as resolved."""
     result = (

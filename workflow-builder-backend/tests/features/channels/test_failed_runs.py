@@ -168,7 +168,7 @@ async def test_a_question_that_starts_like_an_approval_is_answered_too(slack, fa
     sender_question(sender_key="C1:1.0:U9", interrupt_prompt="[Approval Required] ok?")
     answers = []
 
-    async def resume(workflow_id, thread_id, message, requester_user_id=None, from_channel=False):
+    async def resume(workflow_id, thread_id, message, requester_user_id=None, channel_question=None):
         answers.append((workflow_id, thread_id, message))
         return {"response": "Done."}
 

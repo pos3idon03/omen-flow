@@ -71,6 +71,7 @@ def build_guard_data(
     (see ``reviewed_calls``): the arguments shown may be shortened or masked.
     """
     from app.features.approvals.approval_formatter import (
+        MAX_ARGUMENT_IN_MESSAGE,
         clip_for_review,
         format_guard_metadata,
         format_guard_title,
@@ -97,7 +98,9 @@ def build_guard_data(
         "tool_args": {k: clip_for_review(str(v)) for k, v in tool_args.items()},
         # Masked before it is turned into text and cut, while names can still be told apart.
         "slack_tool_args": {
-            k: clip_for_review(v if isinstance(v, str) else json.dumps(v, ensure_ascii=False, default=str))
+            k: clip_for_review(
+                v if isinstance(v, str) else json.dumps(v, ensure_ascii=False, default=str), MAX_ARGUMENT_IN_MESSAGE,
+            )
             for k, v in mask_secrets(tool_args).items()
         },
         "notification_channel": channel,

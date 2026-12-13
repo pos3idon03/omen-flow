@@ -1,5 +1,7 @@
 """Custom exception classes for the workflow builder."""
 
+from typing import Any
+
 
 UNEXPECTED_MESSAGE = "Something went wrong. Please try again."
 
@@ -105,6 +107,24 @@ class TooLongForSlackError(ActionTooLongError):
 
     def __init__(self) -> None:
         super().__init__("This action is too long for Slack. Open Approvals in the app to see all of it.")
+
+
+class TooLongForChannelError(ActionTooLongError):
+    """The message in Slack or Telegram had no room for all of the action that its sender answers."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "This action is too long to be shown here in full, so it cannot be approved here. "
+            'Reply "no" to reject it.',
+        )
+
+
+class ActionNotShownError(ConversationRefusedError):
+    """The sender approved an action that their conversation never showed. ``question`` is to be shown now."""
+
+    def __init__(self, question: dict[str, Any]) -> None:
+        self.question = question
+        super().__init__("This action was not shown yet, so it was not approved.", status_code=409)
 
 
 class QuestionClosedError(ConversationRefusedError):

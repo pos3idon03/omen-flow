@@ -6,6 +6,7 @@ so the frontend can render clean approval cards instead of raw prompt dumps.
 
 import json
 import re
+import unicodedata
 from typing import Any
 
 
@@ -17,6 +18,8 @@ def get_tool_display_name(tool_name: str) -> str:
 
 TOOL_FAILURE = "tool_failure"  # the type of that question, and ``question`` in the metadata of its approval
 SHORTENED = "… (shortened)"
+# Of one argument in a question that Slack or Telegram shows: no message has room for more.
+MAX_ARGUMENT_IN_MESSAGE = 4000
 # Of all arguments of an approval together, without their names. Nobody can approve an action with more.
 MAX_ARGUMENTS_SHOWN = 50_000
 
@@ -63,14 +66,19 @@ def _names_a_secret(name: str) -> bool:
     return any(secret in plain for secret in _SECRET_NAMES)
 
 
-# Characters that end a line or change the reading direction, left alone by json.dumps.
-_INVISIBLE = re.compile("[\x7f-\x9f\u2028-\u202e\u2066-\u2069]")
+# Drawn as nothing or as a space although they are letters or marks: what Unicode lets a program leave out.
+_BLANK = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0f\uffa0\U000e0000-\U000e0fff]")
+
+
+def _is_hidden(char: str) -> bool:
+    """Whether nobody could see this character, or it changes the order or the lines of the text."""
+    return char != " " and (unicodedata.category(char)[0] in "CZ" or bool(_BLANK.match(char)))
 
 
 def _quote(value: Any) -> str:
-    """``value`` as JSON on one line, so that it cannot look like another argument."""
+    """``value`` as JSON on one line, so that it cannot look like another argument. Nothing in it is hidden."""
     text = json.dumps(value, ensure_ascii=False, default=str)
-    return _INVISIBLE.sub(lambda m: f"\\u{ord(m.group()):04x}", text)
+    return "".join(json.dumps(char)[1:-1] if _is_hidden(char) else char for char in text)
 
 
 def format_arguments(args: dict[str, Any]) -> str:

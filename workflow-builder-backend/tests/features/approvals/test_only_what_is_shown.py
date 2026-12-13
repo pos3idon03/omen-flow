@@ -26,6 +26,10 @@ from tests.features.approvals.test_stop_ends_the_question import approve
 
 TOO_LONG = "This action is too long to be shown in full, so it cannot be approved. Reject it and ask for a shorter one."
 NOT_IN_SLACK = "This action is too long for Slack. Open Approvals in the app to see all of it."
+NOT_HERE = (
+    "This action is too long to be shown here in full, so it cannot be approved here. "
+    'Reply "no" to reject it.'
+)
 LIMIT = 50_000
 HUGE = ("send_mail", {"to": "a@example.com", "text": "x" * LIMIT})
 LONG = ("send_mail", {"to": "a@example.com", "text": "x" * 5000})
@@ -176,7 +180,7 @@ async def test_the_sender_in_a_channel_cannot_approve_it_and_can_still_answer(ru
             fake_db.rows("trigger_channels")[0], "chan-sl-1", "slack", sender, text, {}, payload,
         )
 
-    assert (await says("yes"))["status"] == "refused" and slack.sent[-1].text == TOO_LONG
+    assert (await says("yes"))["status"] == "refused" and slack.sent[-1].text == NOT_HERE
     assert run.ran == [] and fake_db.rows("pending_interrupts")[0]["resolved"] is False
     await says("no")
     assert run.ran == ["guard_rejected:send_mail"]
@@ -194,7 +198,7 @@ async def test_an_approval_asked_again_is_still_too_long(run, rows, client):
 # -- what Slack shows --------------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("args", [
-    {"text": "x" * 2001}, {"a": "x" * 1500, "b": "y" * 1500}, {"text": "&" * 700}, {"text": "\n" * 1600},
+    {"text": "x" * 3000}, {"a": "x" * 1500, "b": "y" * 1500}, {"text": "&" * 700}, {"text": "\n" * 1600},
     {"text": "```" * 600}, {"text": "\x85" * 600}, {"x" * 3000: "a"},
 ])
 async def test_slack_cannot_approve_what_it_cuts(run, rows, work, client, slack, slack_channel, slack_api, args):
@@ -211,7 +215,7 @@ async def test_slack_cannot_approve_what_it_cuts(run, rows, work, client, slack,
     assert run.ran == ["guard_approved:send_mail"]
 
 
-@pytest.mark.parametrize("args", [{"text": "x" * 2000}, {"a": "x" * 1400, "b": "y" * 1400}, {"text": "&" * 500}, {}])
+@pytest.mark.parametrize("args", [{"text": "x" * 2800}, {"a": "x" * 1400, "b": "y" * 1400}, {"text": "&" * 500}, {}])
 async def test_slack_approves_what_it_shows_whole(run, rows, work, slack, slack_channel, args):
     await run.start(("send_mail", args))
     assert buttons(slack.sent[0]) == ["workflow_approve", "workflow_reject"]

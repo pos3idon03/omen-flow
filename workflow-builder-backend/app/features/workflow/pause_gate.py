@@ -14,6 +14,7 @@ thread belongs to no workflow, so a graph other than the one that paused sees no
 pause, and its run would silently replace it.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, TypedDict
 
@@ -260,12 +261,19 @@ def _resume(config: dict[str, Any], pause: WaitingPause, value: Any) -> Command:
     return Command(resume={pause.id: value})
 
 
-async def typed_answer(compiled: Any, config: dict[str, Any], value: Any) -> Continuation | None:
+# Which of the pauses shown is answered. Raises when the answer is not allowed for it.
+Choose = Callable[[list[WaitingPause]], WaitingPause]
+
+
+async def typed_answer(
+    compiled: Any, config: dict[str, Any], value: Any, choose: Choose | None = None,
+) -> Continuation | None:
     """How the run goes on when a person sends ``value``. None: as a new request.
 
     Raises ``ReviewerRequiredError`` when the pause waits for a reviewer. A step
     that failed after its answer is repeated with that answer, and ``value`` is
     not used. Errors while reading are raised, never taken for "not paused".
+    Without ``choose`` the first pause is answered.
     """
     checkpointer = getattr(compiled, "checkpointer", None)
     if checkpointer is None:
@@ -282,15 +290,17 @@ async def typed_answer(compiled: Any, config: dict[str, Any], value: Any) -> Con
     if any(pause.answered for pause in shown):
         thread_lock.goes_on_from_question(config["configurable"]["thread_id"])
         return Continuation(None, RETRIED_MESSAGE)
-    pause = shown[0]
+    pause = choose(shown) if choose else shown[0]
     if needs_reviewer(pause):
         raise ReviewerRequiredError()
     return Continuation(_resume(config, pause, value))
 
 
-async def typed_resume(compiled: Any, config: dict[str, Any], value: Any) -> Continuation:
+async def typed_resume(
+    compiled: Any, config: dict[str, Any], value: Any, choose: Choose | None = None,
+) -> Continuation:
     """``typed_answer`` for callers that only answer. ``NoQuestionError`` when nothing was asked."""
-    answer = await typed_answer(compiled, config, value)
+    answer = await typed_answer(compiled, config, value, choose)
     if answer is None:
         raise NoQuestionError()
     return answer

@@ -63,21 +63,21 @@ def fits_in_section(raw: str) -> bool:
     return not _escape_within(raw, MAX_SECTION_LENGTH - len(SHORTENED_NOTE))[1]
 
 
-def _section(text: str) -> dict[str, Any]:
+def section(text: str) -> dict[str, Any]:
     # verbatim: Slack must not turn bare names such as @here into mentions.
     return {"type": "section", "text": {"type": "mrkdwn", "text": text, "verbatim": True}}
 
 
-def _content_section(content: str) -> tuple[dict[str, Any], bool]:
-    """The block that shows ``content``, and whether that was cut."""
+def content_section(content: str, note: str = SHORTENED_NOTE) -> tuple[dict[str, Any], bool]:
+    """The block that shows ``content``, ending with ``note`` when it was cut, and whether it was."""
     intro = f"*Content for review:*\n{_FENCE}\n"
     outro = f"\n{_FENCE}"
     # A fence inside the text would end the code block early.
     unfenced = content.replace(_FENCE, "`​`​`")
     text, was_cut = _escape_within(
-        unfenced, MAX_SECTION_LENGTH - len(intro + outro + SHORTENED_NOTE),
+        unfenced, MAX_SECTION_LENGTH - len(intro + outro + note),
     )
-    return _section(intro + text + outro + (SHORTENED_NOTE if was_cut else "")), was_cut
+    return section(intro + text + outro + (note if was_cut else "")), was_cut
 
 
 def slack_prompt(asked: dict[str, Any], metadata: dict[str, Any] | None) -> str:
@@ -96,7 +96,7 @@ def why_not_approved(asked: dict[str, Any], metadata: dict[str, Any] | None) -> 
     if is_too_long(metadata):
         return ActionTooLongError()
     content, is_cut = slack_content(asked)
-    if is_cut or _content_section(content or "")[1] or not fits_in_section(slack_prompt(asked, metadata)):
+    if is_cut or content_section(content or "")[1] or not fits_in_section(slack_prompt(asked, metadata)):
         return TooLongForSlackError()
     return None
 
@@ -117,13 +117,13 @@ def _build_blocks(
     """``prompt`` is already escaped and shortened; ``content`` is raw. ``no_approval`` takes the place of Approve."""
     blocks: list[dict[str, Any]] = [
         {"type": "header", "text": {"type": "plain_text", "text": "Approval Required"}},
-        _section(prompt),
+        section(prompt),
     ]
     if content and content.strip():
-        blocks.append(_content_section(content)[0])
+        blocks.append(content_section(content)[0])
     buttons = [_button("Reject", "danger", "workflow_reject", approval_id)]
     if no_approval:
-        blocks.append(_section(no_approval))
+        blocks.append(section(no_approval))
     else:
         buttons.insert(0, _button("Approve", "primary", "workflow_approve", approval_id))
     blocks.append({"type": "divider"})

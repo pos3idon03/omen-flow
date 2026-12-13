@@ -1255,15 +1255,16 @@ async def resume_workflow(
     attachments: list[dict[str, Any]] | None = None,
     requester_user_id: str | None = None,
     *,
-    from_channel: bool = False,
+    channel_question: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Answer the question a workflow waits with. ``NoQuestionError`` when it asked nothing.
 
-    The channel flow says that the answer is ``from_channel``. ``agent_response`` is as in ``execute_from_trigger``.
+    ``channel_question`` is the record of the question that the sender answers in a channel (see
+    ``interrupt_notify.answer_to``). ``agent_response`` is as in ``execute_from_trigger``.
     """
     async with _typed_turn(thread_id):
         return await _resume_workflow(
-            workflow_id, thread_id, human_input, attachments, requester_user_id, from_channel,
+            workflow_id, thread_id, human_input, attachments, requester_user_id, channel_question,
         )
 
 
@@ -1273,15 +1274,18 @@ async def _resume_workflow(
     human_input: str,
     attachments: list[dict[str, Any]] | None,
     requester_user_id: str | None,
-    from_channel: bool,
+    channel_question: dict[str, Any] | None,
 ) -> dict[str, Any]:
+    from app.features.workflow.interrupt_notify import answer_to
+
     compiled, manifest = await _get_or_compile(workflow_id)
     config = _build_run_config(thread_id, manifest, workflow_id)
     started_at = datetime.now(UTC)
 
     resume_value = _build_resume_value(human_input, attachments)
-    answer = await pause_gate.typed_resume(compiled, config, resume_value)
-    if not from_channel:
+    choose = answer_to(channel_question, human_input) if channel_question else None
+    answer = await pause_gate.typed_resume(compiled, config, resume_value, choose)
+    if not channel_question:
         await run_origin.hand_over_to_app(thread_id)
     await activity_manager.log_event(
         workflow_id=workflow_id,
@@ -1909,6 +1913,14 @@ PARTLY_DONE_WARNING = (
     "This action was interrupted and may already be partly done. Please check before approving."
 )
 
+
+def note_of(question: dict[str, Any]) -> str:
+    """What must be read before an answer to a question that is asked again. Empty for most."""
+    if question.get("may_be_partly_done"):
+        return PARTLY_DONE_WARNING
+    return AgentNotLoadedError().message if question.get("agent_not_loaded") else ""
+
+
 _PAUSE_KEYS = (
     "slack_channel_id", "slack_bot_id", "operational_role_id",
     "tool_name", "tool_args", "slack_tool_args", "tool_call_id", "args_digest", "error_category",
@@ -2058,10 +2070,8 @@ async def _dispatch_approval(
     metadata = {**(interrupt.get("approval_metadata") or {}), "target_type": target_type}
     if interrupt.get("interrupt_type") == TOOL_FAILURE:
         metadata |= format_failure_metadata(interrupt)
-    if interrupt.get("may_be_partly_done"):
-        metadata["note"] = PARTLY_DONE_WARNING
-    elif interrupt.get("agent_not_loaded"):
-        metadata["note"] = AgentNotLoadedError().message
+    if note := note_of(interrupt):
+        metadata["note"] = note
 
     # What the reviewer decides on. Whatever Slack has no room for must be in the app.
     prompt = interrupt.get("interrupt_prompt", "")
@@ -2071,8 +2081,8 @@ async def _dispatch_approval(
         description = f"{prompt}\n\n{content}"
     if interrupt.get("interrupt_type") == "guard" and interrupt.get("tool_name"):
         description = format_guard_description(interrupt["tool_name"], interrupt.get("tool_args") or {})
-    if "note" in metadata:
-        description = f"{metadata['note']}\n\n{description}"
+    if note:
+        description = f"{note}\n\n{description}"
 
     if user_message or user_attachments:
         metadata["original_input"] = {
