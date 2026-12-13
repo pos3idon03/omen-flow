@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, screen, within, waitFor } from '@testing-library/react';
+import { act, render, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import RolesManagement from '../components/roles/RolesManagement';
 import { useRolesStore } from '../stores/rolesStore';
@@ -488,6 +488,36 @@ describe('RolesManagement', () => {
       if (roles.length) await screen.findByText('Finance Approval');
       return user;
     }
+
+    it('sends a new role once, also when "Create" is pressed twice', async () => {
+      const user = await openTab();
+      let answer!: (role: typeof ROLE) => void;
+      const create = vi.mocked(operationalRolesApi.createOperationalRole);
+      create.mockClear();
+      create.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+      await user.click(screen.getByRole('button', { name: 'Create Role' }));
+      await user.type(screen.getByLabelText('Role Name'), 'Legal');
+      await user.dblClick(screen.getByRole('button', { name: 'Create' }));
+      expect(create).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole('button', { name: 'Creating...' })).toBeDisabled();
+
+      await act(async () => answer({ ...ROLE, id: 'or2', name: 'Legal', members: [] }));
+      expect(screen.queryByLabelText('Role Name')).not.toBeInTheDocument();
+      expect(screen.getByText('Legal')).toBeInTheDocument();
+    });
+
+    it('opens a role by keyboard, and says whether it is open', async () => {
+      const user = await openTab();
+      const header = screen.getByRole('button', { name: /^Finance Approval/ });
+      expect(header).toHaveAttribute('aria-expanded', 'false');
+      header.focus();
+      await user.keyboard('{Enter}');
+      expect(header).toHaveAttribute('aria-expanded', 'true');
+      expect(screen.getByText('alice')).toBeInTheDocument();
+      await user.keyboard(' ');
+      expect(screen.queryByText('alice')).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Delete Finance Approval' })).toBeInTheDocument();
+    });
 
     it('shows that a role was not created, and keeps what was typed', async () => {
       const user = await openTab();
