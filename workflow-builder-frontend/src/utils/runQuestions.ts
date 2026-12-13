@@ -1,3 +1,7 @@
+import type { ReviewState } from '../api/waitForReviewer';
+import type { ApprovalMetadata } from '../types/approval';
+import { toolQuestionOf, type ToolQuestion } from './actionReview';
+
 /** The last event of a run. Nothing follows it on the same stream. */
 const LAST_EVENTS = new Set(['done', 'interrupted', 'interrupt', 'terminated', 'error']);
 
@@ -10,16 +14,58 @@ export function isForReviewer(channel: unknown): boolean {
   return channel === 'slack' || channel === 'approvals_page';
 }
 
+/** An open question, whether its event or a refused answer brought it. */
+export interface Question {
+  /** Names the question in the answer to it. */
+  id?: string;
+  metadata: ApprovalMetadata | null;
+  /** What is asked, for a question that is not about a tool. */
+  text: string;
+  /** The arguments as the event lists them: the server cuts them, so they are shown only without the whole ones. */
+  listed?: Record<string, string>;
+  forReviewer: boolean;
+  /** The run that goes on after the reviewer's answer. Without it the rest cannot be shown here. */
+  runId?: string;
+  /** Set by the screen that follows `runId`. */
+  state?: ReviewState;
+}
+
+interface QuestionEvent extends ToolQuestion {
+  interrupt_id?: string;
+  interrupt_content?: string;
+  notification_channel?: string;
+  resume_run_id?: string;
+}
+
+/** The question in an `interrupt` or `guard_pending` event. */
+export function questionOf(event: QuestionEvent): Question {
+  return {
+    id: event.interrupt_id,
+    metadata: toolQuestionOf(event) ?? event.approval_metadata ?? null,
+    text: event.interrupt_content || event.interrupt_prompt || '',
+    listed: event.tool_args,
+    forReviewer: isForReviewer(event.notification_channel),
+    runId: event.resume_run_id,
+  };
+}
+
+interface Refusal {
+  code?: string;
+  /** Absent when this person may not read it. */
+  question?: QuestionEvent;
+}
+
 /** Whether a refused answer or an error event says that the open question is not the one on the screen, or that none is. */
-export function isQuestionOutdated(refused: unknown): boolean {
-  const code = (refused as { code?: string } | null)?.code;
+export function isQuestionOutdated(reason: unknown): boolean {
+  const code = (reason as Refusal | null)?.code;
   return code === 'no_question_waiting' || code === 'question_not_shown';
 }
 
-/** The question that is open instead, as its event. Null when there is none, or when this person may not read it. */
-export function openQuestionOf<T extends object>(refused: T): (T & { type: 'interrupt' }) | null {
-  const { code, question } = refused as { code?: string; question?: T };
-  return code === 'question_not_shown' && question ? { ...question, type: 'interrupt' } : null;
+/** The question to show after a refused answer or an error event: `current`, the one that is open instead, or none. */
+export function afterRefusal(current: Question | null, reason: unknown): Question | null {
+  if (!isQuestionOutdated(reason)) return current;
+  const { code, question } = reason as Refusal;
+  return code === 'question_not_shown' && question ? questionOf(question) : null;
 }
 
 export const LEFT_QUESTION = 'You left this question. A reviewer can still answer it under Approvals.';

@@ -12,6 +12,11 @@ export function isToolFailure(metadata: ApprovalMetadata | null): boolean {
   return metadata?.question === 'tool_failure';
 }
 
+/** Whether it is about a tool, so it is answered with buttons and not with a text. */
+export function isAboutTool(metadata: ApprovalMetadata | null | undefined): boolean {
+  return metadata?.action_type === 'guard' || metadata?.question === 'tool_failure';
+}
+
 /** Why an action can only be rejected, or an empty text: nobody approves what they cannot see in full. */
 export function whyNotApproved(metadata: ApprovalMetadata | null): string {
   const preview = metadata?.content_preview;
@@ -25,8 +30,6 @@ export function whyNotApproved(metadata: ApprovalMetadata | null): string {
 
 /** The fields with which an event asks about a tool. */
 export interface ToolQuestion {
-  /** Names the question in the answer to it. */
-  interrupt_id?: string;
   interrupt_type?: string;
   interrupt_prompt?: string;
   tool_name?: string;

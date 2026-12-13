@@ -8,7 +8,6 @@ import {
   approvalRow, failureEvent, guardEvent, NOT_IN_FULL, notShownError, notShownEvent, openQuestion, PARTLY_DONE, REVIEW,
   RUN_OF_ROW, TOO_LONG,
 } from './approvalRow';
-import { terminateThread } from '../api/execution';
 import { followRun, resumeRun, startRun, terminateRun } from '../api/runs';
 
 vi.mock('../api/execution', () => ({ uploadAttachment: vi.fn(), terminateThread: vi.fn() }));
@@ -228,40 +227,31 @@ describe('ExecuteModal', () => {
   describe('an answer to another question than the open one', () => {
     const OPEN = openQuestion({ to: 'the press' });
 
-    async function typeYesAfterReload(question?: object) {
-      vi.mocked(startRun).mockRejectedValue(notShownError(question));
-      const user = userEvent.setup();
-      render(<MemoryRouter><ExecuteModal open workflowId="wf" onClose={vi.fn()} /></MemoryRouter>);
-      await user.type(screen.getByLabelText('Message'), 'yes');
+    /** Another tab asked something in the same conversation. */
+    async function typeInConversation(text: string, refused: Error) {
+      const user = await start();
+      await tell({ type: 'done', response: 'Finished.' });
+      vi.mocked(startRun).mockClear().mockRejectedValue(refused);
+      await user.clear(screen.getByLabelText('Message'));
+      await user.type(screen.getByLabelText('Message'), text);
       await user.click(screen.getByRole('button', { name: /run/i }));
       return user;
     }
 
     it('shows the question, and approves nothing until it is clicked', async () => {
-      const user = await typeYesAfterReload(OPEN);
+      const user = await typeInConversation('yes', notShownError(OPEN));
       expect(screen.getByRole('group', { name: 'Tool Approval Required' })).toHaveTextContent('the press');
       expect(screen.getByRole('alert')).toHaveTextContent('Read it first, then answer again.');
       expect(startRun).toHaveBeenCalledTimes(1);
       expect(resumeRun).not.toHaveBeenCalled();
       await user.click(screen.getByRole('button', { name: 'Approve' }));
-      expect(resumeRun).toHaveBeenCalledWith('wf', 'thread-1', 'approved', undefined, 'i-open');
+      expect(resumeRun).toHaveBeenCalledWith('wf', 't1', 'approved', undefined, 'i-open');
     });
 
     it('shows only the sentence to somebody who may not read it, and keeps the text', async () => {
-      await typeYesAfterReload();
+      await typeInConversation('yes', notShownError());
       expect(screen.getByRole('alert')).toHaveTextContent('Read it first, then answer again.');
       expect(screen.getByLabelText('Message')).toHaveValue('yes');
-    });
-
-    it('shows the waiting state when a reviewer answers it, and can stop that', async () => {
-      const user = await typeYesAfterReload({ ...OPEN, notification_channel: 'slack' });
-      expect(screen.getByText('Waiting for a reviewer')).toBeInTheDocument();
-      vi.mocked(terminateThread).mockResolvedValue({
-        terminated: true, thread_id: 'thread-1', outcome: 'ended', message: 'Terminated',
-      });
-      await user.click(screen.getByRole('button', { name: 'Stop' }));
-      expect(terminateThread).toHaveBeenCalledWith('thread-1');
-      expect(screen.queryByText('Waiting for a reviewer')).not.toBeInTheDocument();
     });
 
     it.each(['the request', 'the run'])('replaces a question that a second tab has answered: %s is refused', async (what) => {

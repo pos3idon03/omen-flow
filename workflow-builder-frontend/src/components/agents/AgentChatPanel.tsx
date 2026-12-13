@@ -1,7 +1,7 @@
-import { useState, useRef, useCallback, useEffect } from 'react';
+import { useState, useRef, useCallback, useEffect, useLayoutEffect } from 'react';
 import { Send, Paperclip, X, Loader2, AlertCircle, MessageSquarePlus, Bot, User, Brain, ChevronDown, ChevronRight } from 'lucide-react';
 import Button from '../shared/Button';
-import ActionArguments from '../shared/ActionArguments';
+import ActionArguments, { VisibleText } from '../shared/ActionArguments';
 import ActionReview, { ActionReviewCard } from '../shared/ActionReview';
 import ChatMarkdown from '../shared/ChatMarkdown';
 import MessageAttachments from '../shared/MessageAttachments';
@@ -10,26 +10,16 @@ import ConversationExportMenu from '../shared/ConversationExportMenu';
 import WaitingForReviewer from '../shared/WaitingForReviewer';
 import { terminateThread, uploadAttachment, type PdfOcrMode } from '../../api/execution';
 import { streamAgentChat, resumeAgentChat, getChatHistory } from '../../api/agents';
-import { waitForReviewer, type ReviewState } from '../../api/waitForReviewer';
+import { waitForReviewer } from '../../api/waitForReviewer';
 import { useFocusAfterQuestion } from '../../hooks/useFocusAfterQuestion';
 import { useStop } from '../../hooks/useStop';
-import { isForReviewer, isLastEvent, isQuestionOutdated, LEFT_QUESTION, openQuestionOf } from '../../utils/runQuestions';
-import { toolQuestionOf } from '../../utils/actionReview';
-import type { ApprovalDecision, ApprovalMetadata } from '../../types/approval';
+import {
+  afterRefusal, isLastEvent, isQuestionOutdated, LEFT_QUESTION, questionOf, type Question,
+} from '../../utils/runQuestions';
+import { isAboutTool } from '../../utils/actionReview';
+import type { ApprovalDecision } from '../../types/approval';
 import type { AgentChatEvent, AgentChatMessage } from '../../types/agent';
 import type { Attachment } from '../../types/execution';
-
-interface GuardPendingInfo {
-  interruptId?: string;
-  metadata: ApprovalMetadata;
-  listed?: Record<string, string>;
-}
-
-interface ReviewerWait extends GuardPendingInfo {
-  /** False when the rest of the run cannot be shown here. */
-  goesOnHere: boolean;
-  state?: ReviewState;
-}
 
 interface ThinkingEntry {
   kind: 'reasoning';
@@ -123,13 +113,14 @@ export default function AgentChatPanel({
   const [streamingThinking, setStreamingThinking] = useState<ThinkingEntry[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [error, setError] = useState('');
-  const [guardPending, setGuardPending] = useState<GuardPendingInfo | null>(null);
-  const [waiting, setWaiting] = useState<ReviewerWait | null>(null);
+  const [question, setQuestion] = useState<Question | null>(null);
   const [notice, setNotice] = useState('');
   const abortRef = useRef<AbortController | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
+  const waiting = question?.forReviewer ?? false;
+  const deciding = !!question && !waiting;
   const waitingRef = useRef(waiting);
   waitingRef.current = waiting;
   const followRef = useRef<{ runId: string; controller: AbortController } | null>(null);
@@ -139,7 +130,7 @@ export default function AgentChatPanel({
   const runThreadRef = useRef<string | null>(null);
 
   const { stopping, stop, settle, reset } = useStop({
-    isWaiting: () => !!waitingRef.current,
+    isWaiting: () => waitingRef.current,
     onStopped: () => {
       // A run that only waits has no stream of its own to say it.
       clearQuestion();
@@ -151,7 +142,7 @@ export default function AgentChatPanel({
     },
     onMessage: (text, failed) => (failed ? setError(text) : setNotice(text)),
   });
-  useFocusAfterQuestion(!!waiting || !!guardPending, running, boxRef);
+  useFocusAfterQuestion(!!question, running, boxRef);
 
   const stopFollowing = useCallback(() => {
     followRef.current?.controller.abort();
@@ -174,8 +165,7 @@ export default function AgentChatPanel({
   const clearQuestion = useCallback(() => {
     stopFollowing();
     reset();
-    setWaiting(null);
-    setGuardPending(null);
+    setQuestion(null);
     setNotice('');
   }, [stopFollowing, reset]);
 
@@ -218,7 +208,8 @@ export default function AgentChatPanel({
     }
   }, []);
 
-  useEffect(() => {
+  // Before the effects of a card that comes with the same change: it scrolls its own top into view.
+  useLayoutEffect(() => {
     scrollToBottom();
   }, [messages, streamingResponse, streamingThinking, scrollToBottom]);
 
@@ -234,8 +225,50 @@ export default function AgentChatPanel({
     onThreadChange?.(null);
   }, [onThreadChange, clearStreaming, clearQuestion]);
 
+  const show = useCallback(
+    (next: Question) => {
+      clearStreaming();
+      const { runId } = next;
+      const known = !!runId && followRef.current?.runId === runId;
+      setQuestion((prev) => (known ? { ...next, state: prev?.state } : next));
+      if (!next.forReviewer) return;
+      setRunning(false);
+      if (!runId || known) return;
+      stopFollowing();
+      const controller = waitForReviewer(runId, {
+        onEvent: (event) => {
+          setQuestion(null);
+          setRunning(!isLastEvent(event.type));
+          handleEventRef.current(event as unknown as AgentChatEvent);
+        },
+        onError: (err) => {
+          clearQuestion();
+          setRunning(false);
+          setError(err.message);
+        },
+        onClosed: (reason) => {
+          clearQuestion();
+          setNotice(reason);
+        },
+        onState: (state) => setQuestion((prev) => prev && { ...prev, state }),
+      });
+      followRef.current = { runId, controller };
+    },
+    [clearStreaming, clearQuestion, stopFollowing],
+  );
+
+  /** For an 'error' event and for a request that was refused. `answered` is the question whose answer it refuses. */
+  const refuse = useCallback(
+    (reason: { message?: string }, answered: Question | null = null) => {
+      const next = afterRefusal(answered, reason);
+      if (next) show(next);
+      setError(reason.message || 'Agent execution failed');
+    },
+    [show],
+  );
+
   const handleEvent = useCallback(
-    (event: AgentChatEvent) => {
+    (event: AgentChatEvent, answered: Question | null = null) => {
       // A question can still be ended by a stop that was not answered yet.
       if (event.type === 'interrupt') settle();
       else if (isLastEvent(event.type)) reset();
@@ -267,60 +300,18 @@ export default function AgentChatPanel({
         }
       } else if (event.type === 'guard_pending' || event.type === 'interrupt') {
         // One question comes as both events, one after the other.
-        clearStreaming();
-        const asked: GuardPendingInfo = {
-          interruptId: event.interrupt_id,
-          metadata: toolQuestionOf(event) ?? { action_type: 'guard' },
-          listed: event.tool_args,
-        };
-        if (!isForReviewer(event.notification_channel)) {
-          setGuardPending(asked);
-          return;
-        }
-        const runId = event.resume_run_id;
-        const known = !!runId && followRef.current?.runId === runId;
-        setWaiting((prev) => ({ ...asked, goesOnHere: !!runId, state: known ? prev?.state : undefined }));
-        setRunning(false);
-        if (!runId || known) return;
-        stopFollowing();
-        const controller = waitForReviewer(runId, {
-          onEvent: (next) => {
-            setWaiting(null);
-            setRunning(!isLastEvent(next.type));
-            handleEventRef.current(next as unknown as AgentChatEvent);
-          },
-          onError: (err) => {
-            clearQuestion();
-            setRunning(false);
-            setError(err.message);
-          },
-          onClosed: (reason) => {
-            clearQuestion();
-            setNotice(reason);
-          },
-          onState: (state) => setWaiting((prev) => prev && { ...prev, state }),
-        });
-        followRef.current = { runId, controller };
+        show(questionOf(event));
       } else if (event.type === 'terminated') {
         clearStreaming();
         setNotice(event.message || 'This was stopped.');
       } else if (event.type === 'error') {
-        const open = openQuestionOf(event);
-        if (open) handleEventRef.current(open);
-        setError(event.message || 'Agent execution failed');
+        refuse(event, answered);
       }
     },
-    [onThreadChange, clearStreaming, clearQuestion, stopFollowing, settle, reset],
+    [onThreadChange, clearStreaming, show, refuse, settle, reset],
   );
   const handleEventRef = useRef(handleEvent);
   handleEventRef.current = handleEvent;
-
-  /** The same as an 'error' event, when the request itself was refused. */
-  const refused = useCallback((err: Error) => {
-    const open = openQuestionOf<Partial<AgentChatEvent>>(err as Partial<AgentChatEvent>);
-    if (open) handleEventRef.current(open);
-    setError(err.message);
-  }, []);
 
   const handleUpload = useCallback(
     async (files: FileList | null) => {
@@ -395,7 +386,7 @@ export default function AgentChatPanel({
       },
       (err) => {
         takeBack(err);
-        refused(err);
+        refuse(err);
         setRunning(false);
       },
       () => {
@@ -404,7 +395,7 @@ export default function AgentChatPanel({
     );
 
     abortRef.current = controller;
-  }, [message, attachments, running, agentId, threadId, handleEvent, refused, clearStreaming, reset]);
+  }, [message, attachments, running, agentId, threadId, handleEvent, refuse, clearStreaming, reset]);
 
   const handleStop = () => {
     const runThread = runThreadRef.current;
@@ -422,13 +413,9 @@ export default function AgentChatPanel({
       if (!threadId || running) return;
 
       const feedback = decision === 'rejected' ? comment : undefined;
-      const asked = guardPending;
-      let accepted = false;
-      // The question stays open when the answer was refused, unless it is gone or another one is open.
-      const reopen = (reason: unknown) => {
-        if (!accepted && !isQuestionOutdated(reason)) setGuardPending(asked);
-      };
-      setGuardPending(null);
+      // The question, until its answer is accepted.
+      let answered = question;
+      setQuestion(null);
       reset();
       runThreadRef.current = threadId;
       setRunning(true);
@@ -442,22 +429,20 @@ export default function AgentChatPanel({
         decision,
         feedback,
         (event: AgentChatEvent) => {
-          if (event.type === 'error') reopen(event);
-          else if (event.type !== 'thread_id') accepted = true;
-          handleEvent(event);
+          if (event.type !== 'error' && event.type !== 'thread_id') answered = null;
+          handleEvent(event, answered);
         },
         (err) => {
-          reopen(err);
-          refused(err);
+          refuse(err, answered);
           setRunning(false);
         },
         () => {
           setRunning(false);
         },
-        asked?.interruptId,
+        question?.id,
       );
     },
-    [agentId, threadId, running, guardPending, handleEvent, refused, clearStreaming, reset],
+    [agentId, threadId, running, question, handleEvent, refuse, clearStreaming, reset],
   );
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -594,18 +579,18 @@ export default function AgentChatPanel({
         )}
 
         {/* Guard approval card */}
-        {guardPending && !running && (
+        {deciding && !running && (
           <ActionReviewCard
-            metadata={guardPending.metadata}
-            fallback={<ListedArguments args={guardPending.listed} />}
+            metadata={isAboutTool(question.metadata) ? question.metadata : { ...question.metadata, action_type: 'guard' }}
+            fallback={<ListedArguments args={question.listed} />}
             onAnswer={handleGuardDecision}
           />
         )}
 
         {waiting && (
           <WaitingForReviewer
-            goesOnHere={waiting.goesOnHere}
-            state={waiting.state}
+            goesOnHere={!!question?.runId}
+            state={question?.state}
             stopping={stopping}
             onStop={handleStop}
             onLeave={() => {
@@ -613,7 +598,16 @@ export default function AgentChatPanel({
               setNotice(LEFT_QUESTION);
             }}
           >
-            <ActionReview metadata={waiting.metadata} fallback={<ListedArguments args={waiting.listed} />} />
+            <ActionReview
+              metadata={question?.metadata ?? null}
+              fallback={isAboutTool(question?.metadata)
+                ? <ListedArguments args={question?.listed} />
+                : question?.text && (
+                  <p className="text-sm text-spotify-white whitespace-pre-wrap break-words">
+                    <VisibleText text={question.text} />
+                  </p>
+                )}
+            />
           </WaitingForReviewer>
         )}
 
@@ -656,7 +650,7 @@ export default function AgentChatPanel({
               aria-label="Message"
               rows={2}
               className="spotify-input w-full resize-none pr-10 text-sm"
-              disabled={running || !!guardPending}
+              disabled={running || deciding}
             />
             <input
               ref={fileInputRef}
@@ -669,7 +663,7 @@ export default function AgentChatPanel({
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              disabled={running || uploading || !!guardPending}
+              disabled={running || uploading || deciding}
               className="absolute right-2 bottom-2 text-spotify-lightgray hover:text-spotify-white disabled:opacity-40 transition-colors"
               title="Attach file"
             >
@@ -684,7 +678,7 @@ export default function AgentChatPanel({
             <Button
               size="sm"
               onClick={handleSend}
-              disabled={!!guardPending || (!message.trim() && attachments.length === 0)}
+              disabled={deciding || (!message.trim() && attachments.length === 0)}
             >
               <Send size={12} />
               Send

@@ -472,6 +472,24 @@ describe('AgentChatPanel with a reviewer', () => {
     });
   });
 
+  it('shows the top of a question, also when text arrived just before it', async () => {
+    const order: string[] = [];
+    const scrollTop = vi.spyOn(Element.prototype, 'scrollTop', 'set').mockImplementation(() => void order.push('bottom'));
+    Element.prototype.scrollIntoView = () => void order.push('card');
+    try {
+      await start();
+      await act(async () => chat({ type: 'chunk', content: 'I will send it.' }));
+      await act(async () => {
+        chat({ ...QUESTION, type: 'interrupt', notification_channel: 'chat', resume_run_id: undefined });
+        chatEnds();
+      });
+      expect(order.at(-1)).toBe('card');
+    } finally {
+      scrollTop.mockRestore();
+      delete (Element.prototype as Partial<Element>).scrollIntoView;
+    }
+  });
+
   describe('a question in the chat', () => {
     const NONE = 'There is no question waiting for an answer. Send a new message to continue.';
 
