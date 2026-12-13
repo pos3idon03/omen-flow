@@ -1983,8 +1983,6 @@ async def _ask(
 
     ``resume_run_id`` is the run on whose stream it goes on after the answer.
     """
-    from app.features.approvals import approval_resume
-
     interrupt = await _check_interrupt(compiled, config)
     if not interrupt:
         return None
@@ -1993,7 +1991,19 @@ async def _ask(
         requested_by=requested_by, workflow_name=workflow_name, user_message=user_message,
         target_type=target_type,
     )
-    return {**interrupt, "resume_run_id": approval_resume.run_id_of(approval)} if approval else interrupt
+    return _as_asked(interrupt, approval)
+
+
+def _as_asked(interrupt: dict[str, Any], approval: dict[str, Any] | None) -> dict[str, Any]:
+    """The question as the app gets it in an event, with what only its ``approval`` knows."""
+    from app.features.approvals import approval_resume
+
+    if not approval:
+        return interrupt
+    event = {**interrupt, "resume_run_id": approval_resume.run_id_of(approval)}
+    if note := (approval.get("metadata") or {}).get("note"):
+        event["approval_metadata"] = {**(interrupt.get("approval_metadata") or {}), "note": note}
+    return event
 
 
 async def _question_left(
@@ -2008,10 +2018,16 @@ async def _question_left(
         await _ensure_reviewer_asked(thread_id)
         interrupt = await _check_interrupt(compiled, config)
         pause = await pause_gate.find_waiting_pause(thread_id, interrupt) if interrupt else None
+        if not pause or pause.answered:
+            return None
+        rows = await approval_dal.list_on_thread(thread_id) if pause_gate.needs_reviewer(pause) else []
     except Exception as exc:
         logger.error("Question not checked: thread=%s error=%s", thread_id, type(exc).__name__)
         return None
-    return interrupt if pause and not pause.answered else None
+    approval = next(
+        (r for r in rows if r["status"] == "pending" and pause_gate.shows(r.get("interrupt_data") or {}, pause)), None,
+    )
+    return _as_asked(interrupt, approval)
 
 
 async def _dispatch_approval(

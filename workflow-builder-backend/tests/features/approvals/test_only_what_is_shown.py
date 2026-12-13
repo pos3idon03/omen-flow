@@ -1,5 +1,6 @@
 """A reviewer approves only what they can see in full, and is told when an action may be a repetition."""
 
+import asyncio
 import json
 
 import pytest
@@ -21,7 +22,7 @@ from tests.features.approvals.test_nobody_asked import down
 from tests.features.approvals.test_plans_ask import late, plan  # noqa: F401
 from tests.features.approvals.test_scheduled_runs import SEND
 from tests.features.approvals.test_slack_approvals import dispatch, shared_bot  # noqa: F401
-from tests.features.approvals.test_stop_and_shutdown import job
+from tests.features.approvals.test_stop_and_shutdown import Gate, job, reached, shut_down
 from tests.features.approvals.test_stop_ends_the_question import approve
 
 TOO_LONG = "This action is too long to be shown in full, so it cannot be approved. Reject it and ask for a shorter one."
@@ -383,3 +384,49 @@ async def test_slack_says_what_the_buttons_do_for_a_failing_tool(dispatch, slack
     assert text.endswith(
         "Approve: the agent is told to try this tool again. Reject: the agent is told to go on without it."
     )
+
+
+# -- the warning in the events of the chat and of Execute ----------------------------------------------------------------------
+
+async def cut_off(row, team, work) -> None:
+    """The worker stops while the approved action is at work."""
+    team.during["send_mail"] = Gate()
+    await approve(row)
+    task = asyncio.create_task(work())
+    await reached(team.during["send_mail"])
+    await shut_down(task)
+
+
+async def check_the_warning(first: dict, team, rows, work, fake_redis) -> None:
+    assert first["type"] == "interrupt" and "note" not in first["approval_metadata"]
+    [row] = rows()
+    await cut_off(row, team, work)
+    [again] = rows("pending")
+    asked = [e for e in fake_redis.events(first["resume_run_id"]) if e["type"] == "interrupt"]
+    assert [e["approval_metadata"].get("note") for e in asked] == [PARTLY_DONE]
+    assert asked[0]["approval_metadata"]["content_preview"] == first["approval_metadata"]["content_preview"]
+    assert asked[0]["resume_run_id"] == again["id"].replace("-", "")
+    assert "note" not in again["interrupt_data"]["approval_metadata"]
+
+
+async def test_the_chat_is_told_that_an_action_is_repeated(chat, team, rows, work, fake_redis):  # noqa: F811
+    team.says(asks(call("send_mail", "c1", to="a@example.com")), "Done.")
+    await chat()
+    await check_the_warning(chat.events[-1], team, rows, work, fake_redis)
+
+
+async def test_execute_is_told_that_an_action_is_repeated(flow, team, rows, work, fake_redis):
+    team.says(asks(call("send_mail", "c1", to="a@example.com")), "Done.")
+    await job()
+    await check_the_warning(fake_redis.events("r1")[-1], team, rows, work, fake_redis)
+
+
+async def test_a_reused_approval_keeps_its_warning_in_the_event(run, rows):
+    await run.start(SEND)
+    row = await ask_again(rows, resume_started_at="2026-12-13T00:00:00+00:00")
+    await workflow_executor.ask_reviewer_again(row["id"])
+    asked = await workflow_executor._ask(
+        run.compiled, {"configurable": {"thread_id": "t-1"}}, "t-1", "wf-1",
+        requested_by=None, workflow_name="Mailer", user_message="go",
+    )
+    assert asked["approval_metadata"]["note"] == PARTLY_DONE and len(rows("pending")) == 1
