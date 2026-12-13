@@ -371,10 +371,13 @@ async def typed_answer(
     not used; ``NoQuestionError`` when it may have acted on it. Errors while reading are raised, never taken for "not paused".
     Without ``choose`` the first pause is answered.
     """
+    thread_id = config["configurable"]["thread_id"]
     checkpointer = getattr(compiled, "checkpointer", None)
     if checkpointer is None:
+        if await waits(thread_id):  # compiled while the store was down: this graph cannot go on from there
+            raise QuestionUnknownError()
         return None
-    pauses = await waiting_pauses(checkpointer, config["configurable"]["thread_id"])
+    pauses = await waiting_pauses(checkpointer, thread_id)
     if not pauses:
         return None  # new, finished, or stopped without a question
     state = await compiled.aget_state(config)
@@ -386,12 +389,18 @@ async def typed_answer(
     if any(may_have_acted(pause) for pause in shown):
         raise NoQuestionError()
     if any(pause.answered for pause in shown):
-        thread_lock.goes_on_from_question(config["configurable"]["thread_id"])
+        thread_lock.goes_on_from_question(thread_id)
         return Continuation(None, RETRIED_MESSAGE)
     pause = choose(shown) if choose else shown[0]
     if needs_reviewer(pause):
         raise ReviewerRequiredError()
     return Continuation(_resume(config, pause, value))
+
+
+async def _nothing_asked(config: dict[str, Any]) -> NoQuestionError:
+    """For an answer that found no question. ``QuestionUnknownError`` when nobody can tell whether there is one."""
+    await open_pauses(config["configurable"]["thread_id"])
+    return NoQuestionError()
 
 
 async def typed_resume(
@@ -400,7 +409,7 @@ async def typed_resume(
     """``typed_answer`` for callers that only answer. ``NoQuestionError`` when nothing was asked."""
     answer = await typed_answer(compiled, config, value, choose)
     if answer is None:
-        raise NoQuestionError()
+        raise await _nothing_asked(config)
     return answer
 
 
@@ -429,7 +438,7 @@ async def app_answer(
     except _NotShown as exc:
         raise await _not_shown(config["configurable"]["thread_id"], exc.pause, app, user_id) from None
     if answer is None and app.interrupt_id:
-        raise NoQuestionError()
+        raise await _nothing_asked(config)
     return answer
 
 
@@ -439,7 +448,7 @@ async def app_resume(
     """``app_answer`` for callers that only answer. ``NoQuestionError`` when nothing was asked."""
     answer = await app_answer(compiled, config, value, app, user_id)
     if answer is None:
-        raise NoQuestionError()
+        raise await _nothing_asked(config)
     return answer
 
 

@@ -29,9 +29,14 @@ def _checkpoint_uri() -> str:
     return os.getenv("CHECKPOINT_DB_URI", "").strip()
 
 
+def are_checkpoints_kept() -> bool:
+    """Whether this installation has a store for them, which may be down."""
+    return bool(_checkpoint_uri())
+
+
 async def is_store_down() -> bool:
     """Whether checkpoints are kept, but cannot be read now. ``get_async_postgres_saver`` does not tell that apart."""
-    return bool(_checkpoint_uri()) and await get_async_postgres_saver() is None
+    return are_checkpoints_kept() and await get_async_postgres_saver() is None
 
 
 def _pool_max_size() -> int:

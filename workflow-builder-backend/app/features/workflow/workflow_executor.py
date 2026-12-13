@@ -30,6 +30,7 @@ from app.features.workflow.agent_text import (
     reply_in,
     written,
 )
+from app.features.workflow.checkpoint_pool import are_checkpoints_kept
 from app.features.workflow.human_message import build_human_message
 from app.features.workflow.memory_retriever import retrieve_relevant_memories
 from app.features.workflow.run_event_stream import (
@@ -559,7 +560,8 @@ async def _get_or_compile(workflow_id: str) -> tuple[Any, dict[str, Any]]:
         return cached[0], cached[1]
 
     compiled, manifest = await compile_workflow(workflow_id, manifest=manifest)
-    _compiled_cache[workflow_id] = (compiled, manifest, manifest_hash)
+    if reviewer_questions.has_checkpointer(compiled) or not are_checkpoints_kept():  # else the store was down
+        _compiled_cache[workflow_id] = (compiled, manifest, manifest_hash)
     return compiled, manifest
 
 
