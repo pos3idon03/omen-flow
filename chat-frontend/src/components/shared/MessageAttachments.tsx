@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { Paperclip, Image, FileSpreadsheet, Presentation, FileText, Mic, Download, Loader2 } from 'lucide-react';
 import type { Attachment } from '../../types/execution';
-import { isSignedAddress, refreshSignedUrl } from '../../api/storedFile';
+import { isSignedAddress } from '../../api/storedFile';
+import { openStoredFile } from '../../utils/openStoredFile';
 
 const TYPE_ICONS: Record<string, React.ElementType> = {
   image: Image,
@@ -27,21 +28,12 @@ function AttachmentChip({ att }: { att: Attachment }) {
   const needsRefresh = att.file_url && isSignedAddress(att.file_url);
 
   const handleClick = async (e: React.MouseEvent) => {
-    if (!needsRefresh) return;
+    if (!att.file_url) return;
     e.preventDefault();
     if (refreshing) return;
     setRefreshing(true);
-    try {
-      const freshUrl = await refreshSignedUrl({
-        storagePath: att.storage_path || undefined,
-        signedUrl: att.file_url,
-      });
-      window.open(freshUrl, '_blank', 'noopener,noreferrer');
-    } catch {
-      window.open(att.file_url, '_blank', 'noopener,noreferrer');
-    } finally {
-      setRefreshing(false);
-    }
+    await openStoredFile(att.file_url, att.storage_path || undefined);
+    setRefreshing(false);
   };
 
   const chip = (

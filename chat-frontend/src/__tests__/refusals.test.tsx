@@ -51,6 +51,15 @@ beforeEach(() => {
   vi.mocked(startRun).mockResolvedValue({ run_id: 'run-1', thread_id: 'thread-new', status: 'queued' });
 });
 
+it('a file that is not the own one is told, and nothing goes on waiting', async () => {
+  vi.mocked(startRun).mockRejectedValueOnce(refused(422, '', 'An attached file is not one of your uploads, so nothing was started. Please attach it again.'));
+  await page();
+  await send('Read it');
+  expect(screen.getByText(/not one of your uploads.*attach it again/)).toBeInTheDocument();
+  expect(s().running).toBe(false);
+  expect(box()).toBeEnabled();
+});
+
 describe('a conversation that the server does not continue', () => {
   it('keeps the text of a workflow request, and the next one begins anew', async () => {
     vi.mocked(startRun).mockRejectedValueOnce(GONE());

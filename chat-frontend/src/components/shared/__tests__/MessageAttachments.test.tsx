@@ -9,6 +9,7 @@ vi.mock('../../../api/storedFile', async (original) => ({
 }));
 
 import { refreshSignedUrl } from '../../../api/storedFile';
+import { useUIStore } from '../../../stores/uiStore';
 
 const makeAttachment = (overrides: Partial<Attachment> = {}): Attachment => ({
   file_url: 'https://storage.example.com/file.pdf',
@@ -114,6 +115,16 @@ describe('MessageAttachments', () => {
       await waitFor(() => {
         expect(window.open).toHaveBeenCalledWith(SIGNED_URL, '_blank', 'noopener,noreferrer');
       });
+    });
+
+    it('says so when the file is not there for this person, and opens nothing', async () => {
+      vi.mocked(refreshSignedUrl).mockRejectedValue(Object.assign(new Error('File not found'), { status: 404 }));
+      useUIStore.setState({ toasts: [] });
+      render(<MessageAttachments attachments={[makeAttachment({ file_url: SIGNED_URL })]} />);
+      fireEvent.click(screen.getByTitle('Download report.pdf'));
+      await waitFor(() => expect(useUIStore.getState().toasts[0]?.message).toMatch(/cannot be opened.*somebody else/));
+      expect(window.open).not.toHaveBeenCalled();
+      await waitFor(() => expect(document.querySelector('.animate-spin')).toBeNull());
     });
 
     it('uses direct link for non-Supabase URLs', () => {

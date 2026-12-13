@@ -2,7 +2,8 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { ReactNode } from 'react';
 import { isDocumentUrl, suggestedDownloadFilename } from '../../utils/markdownLinks';
-import { isSignedAddress, refreshSignedUrl } from '../../api/storedFile';
+import { isSignedAddress } from '../../api/storedFile';
+import { openStoredFile } from '../../utils/openStoredFile';
 import ModelImage, { ImageLink, keepInlineImages } from './ModelImage';
 import ShownLink from './ShownLink';
 
@@ -19,10 +20,7 @@ function handleSignedLinkClick(href: string, e: React.MouseEvent<HTMLAnchorEleme
   e.preventDefault();
   const anchor = e.currentTarget;
   anchor.style.opacity = '0.5';
-  refreshSignedUrl({ signedUrl: href })
-    .then((freshUrl) => window.open(freshUrl, '_blank', 'noopener,noreferrer'))
-    .catch(() => window.open(href, '_blank', 'noopener,noreferrer'))
-    .finally(() => { anchor.style.opacity = ''; });
+  void openStoredFile(href).finally(() => { anchor.style.opacity = ''; });
 }
 
 // Outside the component: a new function at each render would load each image again.

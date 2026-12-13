@@ -69,6 +69,14 @@ describe('the chat with an agent', () => {
     expect(getChatHistory).toHaveBeenCalledTimes(1);
   });
 
+  it('says that a file is not the own one, and does not go on waiting', async () => {
+    render(<Chat />);
+    await send('Read it');
+    await act(async () => fail(refused(422, '', 'An attached file is not one of your uploads, so nothing was started. Please attach it again.')));
+    expect(screen.getByRole('alert')).toHaveTextContent(/not one of your uploads.*attach it again/);
+    expect(box()).toBeEnabled();
+  });
+
   it('begins anew also when the stream says it, where there is no status', async () => {
     render(<Chat thread="t" />);
     await screen.findByText('Hello again');
