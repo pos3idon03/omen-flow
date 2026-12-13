@@ -29,7 +29,8 @@ _ALL_SECRET_FIELDS: tuple[str, ...] = tuple(
 _ALL_FLAGS = frozenset(f"{f}_set" for f in _ALL_SECRET_FIELDS)
 
 # Keys only the server writes (via merge_config's ``server_values``).
-SERVER_FIELDS: tuple[str, ...] = ("bot_user_id", "bot_name", "team_id", "team_name")
+SENDER_FIELD = "owner_sender_id"  # who may write to a personal bot (see ``pairing``)
+SERVER_FIELDS: tuple[str, ...] = ("bot_user_id", "bot_name", "team_id", "team_name", SENDER_FIELD)
 
 
 _PRINTABLE_ASCII = re.compile(r"[\x21-\x7e]+")

@@ -7,7 +7,20 @@ from pydantic import BaseModel, Field
 from app.dtos.trigger_channel_dto import SetupUrls
 
 
-class UserTriggerStatusItem(BaseModel):
+class Pairing(BaseModel):
+    """Whether a personal bot knows its owner. It answers nobody before that, and nobody else after it."""
+
+    needs_pairing: bool = Field(False, description="The bot does not know its owner yet, so it answers nobody")
+    pairing_code: Optional[str] = Field(
+        None,
+        description="One-time code that the owner sends to the bot in a private chat: '/start <code>' in Telegram, "
+        "'connect <code>' in Slack. Null when none is valid now; POST /user-triggers/{service}/pairing-code makes one",
+    )
+    pairing_expires_at: Optional[str] = Field(None, description="Until when the code works (ISO 8601)")
+    pairing_url: Optional[str] = Field(None, description="Telegram only: opens the bot and sends it the code")
+
+
+class UserTriggerStatusItem(Pairing):
     """Status of a single trigger-eligible service for the current user."""
 
     service: str = Field(
@@ -59,7 +72,7 @@ class ActivateUserTriggerRequest(BaseModel):
     )
 
 
-class ActivateUserTriggerResponse(BaseModel):
+class ActivateUserTriggerResponse(Pairing):
     """Result of activating a user trigger."""
 
     channel_id: str = Field(..., description="Created/activated trigger channel ID")

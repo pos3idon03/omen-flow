@@ -11,12 +11,13 @@ from app.dtos.user_trigger_dto import (
     ActivateUserTriggerRequest,
     ActivateUserTriggerResponse,
     DeactivateUserTriggerResponse,
+    Pairing,
     UserTriggerStatusItem,
     UserTriggerStatusResponse,
 )
 from app.features.auth.context import AuthContext
 from app.features.auth.dependencies import require_platform_user_dep
-from app.features.channels import channel_manager
+from app.features.channels import channel_manager, pairing
 from app.features.settings.settings_manager import get_system_llm_config
 from app.utils.errors import WorkflowBuilderError
 from app.utils.logger import get_logger
@@ -27,11 +28,13 @@ router = APIRouter()
 TRIGGER_ELIGIBLE_SERVICES = ["telegram", "slack"]
 
 
-def _state(channel: dict | None) -> dict:
+async def _state(channel: dict | None) -> dict:
     """Fields every user-trigger response reports about a channel."""
     config = (channel or {}).get("config") or {}
+    connected = channel_manager.is_connected(channel)
     return {
-        "connected": channel_manager.is_connected(channel),
+        **(await pairing.state(channel) if connected else {}),
+        "connected": connected,
         "bot_name": config.get("bot_name") if channel else None,
         "team_name": config.get("team_name") if channel else None,
         "setup_urls": channel_manager.setup_urls(channel) if channel else None,
@@ -62,7 +65,7 @@ async def get_trigger_status(auth: AuthContext = Depends(require_platform_user_d
             service=service,
             is_active=bool(channel and channel.get("is_active")),
             channel_id=channel["id"] if channel else None,
-            **_state(channel),
+            **await _state(channel),
         ))
 
     return UserTriggerStatusResponse(triggers=items)
@@ -98,15 +101,26 @@ async def activate_trigger(
         else:
             result = await _create_and_activate(service, user_id, incoming, body)
 
+        if pairing.needs_pairing(result):
+            await _new_code(result)  # connected all the same when that fails: the owner can ask for a code again
         return ActivateUserTriggerResponse(
             channel_id=result["id"],
             service=service,
             is_active=True,
-            **_state(result),
+            **await _state(result),
         )
 
     except WorkflowBuilderError as e:
         raise HTTPException(status_code=e.status_code, detail=e.message)
+
+
+async def _new_code(channel: dict) -> bool:
+    try:
+        await pairing.new_code(channel)
+        return True
+    except Exception as exc:
+        logger.error("No pairing code made: channel=%s error=%s", channel["id"], type(exc).__name__)
+        return False
 
 
 async def _backfill_llm_config(channel_id: str) -> None:
@@ -152,6 +166,21 @@ async def _create_and_activate(
         "llm_config_id": llm_config_id,
         "user_id": user_id,
     })
+
+
+@router.post("/{service}/pairing-code", response_model=Pairing)
+async def make_pairing_code(
+    service: str,
+    auth: AuthContext = Depends(require_platform_user_dep),
+):
+    """Make a new one-time code for the caller's own bot. Whoever sends it to the bot first is its owner then."""
+    _require_service(service)
+    channel = await trigger_channel_dal.get_by_user_and_type(_require_user_id(auth), service)
+    if not channel_manager.is_connected(channel):
+        raise HTTPException(status_code=404, detail=f"No trigger channel found for {service}")
+    if not await _new_code(channel):
+        raise HTTPException(status_code=503, detail="No code could be made right now. Please try again in a moment.")
+    return Pairing(**await pairing.state(channel))
 
 
 @router.delete("/{service}", status_code=204)

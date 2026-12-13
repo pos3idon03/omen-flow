@@ -16,7 +16,7 @@ from pydantic import BaseModel
 
 from app.dal import approval_dal, trigger_channel_dal
 from app.features.approvals import approval_manager
-from app.features.channels import event_dedup, rate_limit_notice, slack_client
+from app.features.channels import event_dedup, pairing, rate_limit_notice, slack_client
 from app.features.channels.channel_secrets import get_secret
 from app.features.channels.pending_questions import has_pending_question
 from app.features.channels.slack_approval import APPROVAL_ACTIONS, decode_action_value, shorten
@@ -151,6 +151,9 @@ async def slack_events(
         p = message.event_payload
         dedup_key = f"slack:{channel_id}:{p['slack_channel']}:{p['ts']}"
         if not await event_dedup.claim(dedup_key, CLAIM_TTL_SECONDS):
+            return SlackEventAck()
+        if not await pairing.admit(channel, "slack", message.text, p, private=p["is_dm"]):
+            await event_dedup.extend(dedup_key, QUEUED_TTL_SECONDS)
             return SlackEventAck()
     except Exception as exc:
         # Redis or the database is unavailable: let Slack retry.

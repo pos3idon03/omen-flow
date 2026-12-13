@@ -19,6 +19,7 @@ from app.dal import trigger_channel_dal
 from app.features.channels import slack_client
 from app.features.channels.channel_secrets import (
     SECRET_FIELDS,
+    SENDER_FIELD,
     SERVER_FIELDS,
     get_secret,
     merge_config,
@@ -252,6 +253,11 @@ async def _prepare_activation(
         candidate["config"] = merge_config(
             "slack", candidate["config"], {}, server_values=asdict(identity),
         )
+        same_bot = previous_bot == identity.bot_user_id
+    else:
+        same_bot = _same_telegram_bot(get_secret(channel, "bot_token"), get_secret(candidate, "bot_token"))
+    if not same_bot:
+        candidate["config"].pop(SENDER_FIELD, None)  # the new one was not paired yet
 
     event_key, watch_resource = await _register_watch(
         channel_type, candidate, previous=channel if stored else None,

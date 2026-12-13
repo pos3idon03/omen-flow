@@ -29,7 +29,7 @@ from app.features.workflow.workflows_liaison_internal import (
     route_with_liaison_llm,
     to_liaison_refs,
 )
-from app.features.channels import channel_replier, telegram_mention
+from app.features.channels import channel_replier, pairing, telegram_mention
 from app.utils.errors import (
     ActionNotShownError,
     ActionTooLongError,
@@ -74,6 +74,10 @@ async def route_incoming_message(
     if not channel:
         logger.error("Routing agent: channel %s not found", channel_id)
         return {"status": "error", "detail": "channel not found"}
+
+    if not pairing.may_write(channel, channel_type, event_payload):
+        logger.warning("Message for a personal bot that is not its owner's, nothing is run: channel=%s", channel_id)
+        return {"status": "ignored"}
 
     sender_key = channel_replier.extract_sender_key(channel_type, event_payload)
     if channel_type == "telegram" and not sender_key:

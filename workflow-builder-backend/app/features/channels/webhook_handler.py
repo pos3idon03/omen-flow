@@ -7,7 +7,7 @@ Redis/arq job queue.
 from typing import Any
 
 from app.dal import trigger_channel_dal
-from app.features.channels import attachment_fetcher, channel_replier, rate_limit_notice, telegram_mention
+from app.features.channels import attachment_fetcher, channel_replier, pairing, rate_limit_notice, telegram_mention
 from app.features.channels.channel_secrets import get_secret
 from app.features.queue import queue_manager
 from app.features.workflow.channel_liaison_flow import start_attachment_summary_gate
@@ -111,6 +111,8 @@ async def handle_telegram_webhook(
         "text": text,
         "message_id": message_id,
     }
+    if not await pairing.admit(channel, "telegram", text, event_payload, private=chat.get("type") == "private"):
+        return {"status": "ignored", "detail": "not the owner of the bot, or their pairing code"}
     if not_a_person:
         return await _refuse_not_a_person(channel, event_payload)
     if not channel_replier.extract_sender_key("telegram", event_payload):
