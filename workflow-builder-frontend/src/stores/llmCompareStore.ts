@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { streamLLMCompare, type LLMCompareEvent } from '../api/llmCompare';
+import { NO_LAST_EVENT } from '../utils/failedRequest';
 import type { Attachment } from '../types/execution';
 
 export interface ToolCallEntry {
@@ -135,6 +136,7 @@ export const useLLMCompareStore = create<LLMCompareStore>((set, get) => ({
       };
 
       const slotIndex = index;
+      let isOver = false;
       const controller = streamLLMCompare(
         {
           configId,
@@ -145,6 +147,7 @@ export const useLLMCompareStore = create<LLMCompareStore>((set, get) => ({
           toolIds,
         },
         (event: LLMCompareEvent) => {
+          isOver ||= event.type === 'done' || event.type === 'error';
           if (event.type === 'token') {
             set((state) => {
               const updated = [...state.slots] as [CompareSlot, CompareSlot, CompareSlot];
@@ -208,7 +211,7 @@ export const useLLMCompareStore = create<LLMCompareStore>((set, get) => ({
             updated[slotIndex] = {
               ...updated[slotIndex],
               streaming: false,
-              error: err.message,
+              error: isOver ? updated[slotIndex].error : err.message,
             };
             return { slots: updated };
           });
@@ -216,7 +219,11 @@ export const useLLMCompareStore = create<LLMCompareStore>((set, get) => ({
         () => {
           set((state) => {
             const updated = [...state.slots] as [CompareSlot, CompareSlot, CompareSlot];
-            updated[slotIndex] = { ...updated[slotIndex], streaming: false };
+            updated[slotIndex] = {
+              ...updated[slotIndex],
+              streaming: false,
+              ...(isOver ? {} : { error: NO_LAST_EVENT }),
+            };
             return { slots: updated };
           });
         },

@@ -97,7 +97,9 @@ function ToolCallBlock({ tc }: { tc: ToolCallEntry }) {
 // Message bubble
 // ---------------------------------------------------------------------------
 
-function MessageBubble({ msg }: { msg: ChatMessage }) {
+function MessageBubble({ msg, waiting }: { msg: ChatMessage; waiting: boolean }) {
+  const isEmpty = msg.role === 'assistant' && !msg.content && !msg.toolCalls?.length;
+  if (isEmpty && !waiting) return null;
   const isUser = msg.role === 'user';
   return (
     <div className={`flex gap-2.5 ${isUser ? 'justify-end' : 'justify-start'}`}>
@@ -192,14 +194,14 @@ function CompareColumn({ slotIndex }: { slotIndex: number }) {
           </div>
         )}
         {slot.messages.map((msg, i) => (
-          <MessageBubble key={i} msg={msg} />
+          <MessageBubble key={i} msg={msg} waiting={slot.streaming && i === slot.messages.length - 1} />
         ))}
       </div>
 
       {slot.error && (
-        <div className="mx-3 mb-3 p-2.5 rounded-lg bg-red-500/10 border border-red-500/30 flex items-start gap-2">
+        <div role="alert" className="mx-3 mb-3 p-2.5 rounded-lg bg-red-500/10 border border-red-500/30 flex items-start gap-2">
           <AlertCircle size={14} className="text-red-400 shrink-0 mt-0.5" />
-          <p className="text-xs text-red-300">{slot.error}</p>
+          <p className="text-xs text-spotify-red">{slot.error}</p>
         </div>
       )}
 

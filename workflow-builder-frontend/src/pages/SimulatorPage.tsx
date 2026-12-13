@@ -414,14 +414,9 @@ function RunTab() {
       addToast('Add at least one scenario', 'error');
       return;
     }
-    try {
-      await store.startRun();
-      addToast('Run complete', 'success');
-      store.fetchRuns();
-      store.fetchHealthScore();
-    } catch (err) {
-      addToast((err as Error).message, 'error');
-    }
+    if (await store.startRun()) addToast('Run complete', 'success');
+    store.fetchRuns();
+    store.fetchHealthScore();
   };
 
   const progressPct = store.runProgress && store.runProgress.total > 0

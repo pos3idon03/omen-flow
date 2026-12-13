@@ -5,6 +5,7 @@ import ChatMarkdown from '../shared/ChatMarkdown';
 import MessageExportMenu from '../shared/MessageExportMenu';
 import { uploadAttachment } from '../../api/execution';
 import { streamNodeTest, type NodeTestEvent } from '../../api/nodes';
+import { NO_LAST_EVENT } from '../../utils/failedRequest';
 import type { Attachment } from '../../types/execution';
 
 interface ThinkingEntry {
@@ -123,12 +124,14 @@ export default function NodeTestPanel({
     setError('');
     setAttachments([]);
 
+    let isOver = false;
     const controller = streamNodeTest(
       workflowId,
       nodeId,
       message,
       sentAttachments,
       (event: NodeTestEvent) => {
+        isOver ||= ['done', 'error', 'terminated'].includes(event.type);
         if (event.type === 'thinking' && event.content) {
           setThinking((prev) => [...prev, { kind: 'reasoning', content: event.content! }]);
           responseRef.current?.scrollTo({ top: responseRef.current.scrollHeight });
@@ -142,10 +145,11 @@ export default function NodeTestPanel({
         }
       },
       (err) => {
-        setError(err.message);
+        if (!isOver) setError(err.message);
         setRunning(false);
       },
       () => {
+        if (!isOver) setError(NO_LAST_EVENT);
         setRunning(false);
       },
     );

@@ -373,4 +373,13 @@ describe('LLMComparePage', () => {
     expect(screen.getByText('web_search')).toBeInTheDocument();
     expect(screen.getByText('completed')).toBeInTheDocument();
   });
+
+  it('does not wait for an answer any more after a refusal', () => {
+    const slots = useLLMCompareStore.getState().slots;
+    const messages = [{ role: 'user' as const, content: 'Hi' }, { role: 'assistant' as const, content: '' }];
+    useLLMCompareStore.setState({ slots: [{ configId: 'cfg-1', messages, streaming: false, error: 'No key.' }, slots[1], slots[2]] });
+    render(<LLMComparePage />);
+    expect(screen.getByRole('alert')).toHaveTextContent('No key.');
+    expect(screen.queryByText(/Generating/)).not.toBeInTheDocument();
+  });
 });

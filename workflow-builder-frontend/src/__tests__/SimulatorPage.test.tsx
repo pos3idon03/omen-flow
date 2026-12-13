@@ -1,228 +1,51 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import SimulatorPage from '../pages/SimulatorPage';
-import { useWorkflowStore } from '../stores/workflowStore';
-import { useSimulatorStore } from '../stores/simulatorStore';
+import * as api from '../api/simulator';
+import { useSimulatorV2Store } from '../stores/simulatorV2Store';
 import { useUIStore } from '../stores/uiStore';
 
-vi.mock('../components/layout/TopBar', () => ({
-  default: ({ title, subtitle }: { title: string; subtitle?: string }) => (
-    <div data-testid="top-bar">
-      <span>{title}</span>
-      {subtitle && <span>{subtitle}</span>}
-    </div>
-  ),
-}));
+vi.mock('../api/simulator');
+vi.mock('../api/workflows', () => ({ listWorkflows: vi.fn().mockResolvedValue([]) }));
+vi.mock('../api/agents', () => ({ listAgents: vi.fn().mockResolvedValue({ agents: [], total: 0 }) }));
 
-vi.mock('../api/workflowAccuracy', () => ({
-  listScenarios: vi.fn().mockResolvedValue([]),
-  addScenario: vi.fn().mockResolvedValue({
-    id: 'new-s', workflow_id: 'w1', input_message: 'q', expected_output: 'a',
-    tags: [], status: 'approved', created_at: null,
-  }),
-  deleteScenario: vi.fn().mockResolvedValue(undefined),
-  listAccuracyRuns: vi.fn().mockResolvedValue([]),
-  getAccuracyRun: vi.fn().mockResolvedValue(null),
-  setBaseline: vi.fn().mockResolvedValue(undefined),
-  startAccuracyRun: vi.fn().mockResolvedValue(undefined),
-}));
+const SCENARIO = { input_message: 'Hi', expected_output: 'Hello', tags: [] };
+const addToast = vi.fn();
 
-const MOCK_WORKFLOWS = [
-  { id: 'w1', name: 'Test Workflow', description: 'desc', node_count: 3, edge_count: 2, created_at: '2025-01-01' },
-  { id: 'w2', name: 'Other Workflow', description: '', node_count: 1, edge_count: 0, created_at: '2025-01-02' },
-];
-
-const MOCK_SCENARIOS = [
-  {
-    id: 's1', workflow_id: 'w1', input_message: 'What is AI?',
-    expected_output: 'Artificial intelligence.', tags: [], status: 'approved',
-    input_attachments: [], expected_output_attachments: [], created_at: null,
-  },
-];
-
-const MOCK_SCENARIOS_WITH_ATTACHMENTS = [
-  {
-    id: 's2', workflow_id: 'w1', input_message: 'Summarize this document',
-    expected_output: 'Summary.', tags: [], status: 'approved',
-    input_attachments: [
-      { file_url: 'https://example.com/doc.pdf', file_type: 'pdf', mime_type: 'application/pdf', original_name: 'doc.pdf' },
-      { file_url: 'https://example.com/img.png', file_type: 'image', mime_type: 'image/png', original_name: 'screenshot.png' },
-    ],
-    expected_output_attachments: [
-      { file_url: 'https://example.com/ref.pdf', file_type: 'pdf', mime_type: 'application/pdf', original_name: 'reference.pdf' },
-    ],
-    created_at: null,
-  },
-];
-
-const MOCK_RUN = {
-  id: 'r1', workflow_id: 'w1', status: 'completed',
-  total_scenarios: 1, passed: 1, failed: 0, overall_score: 90.0,
-  results: [{
-    scenario_id: 's1', input_message: 'What is AI?',
-    expected_output: 'Artificial intelligence.', actual_output: 'AI is artificial intelligence.',
-    passed: true, score: 0.9, dimensions: [
-      { name: 'Correctness', score: 0.95, explanation: 'Good' },
-      { name: 'Completeness', score: 0.90, explanation: 'Complete' },
-      { name: 'Quality', score: 0.85, explanation: 'Nice' },
-    ],
-    explanation: 'Output matches.', latency_s: 1.2,
-  }],
-  summary: { avg_correctness: 0.95, avg_completeness: 0.90, avg_quality: 0.85, avg_latency_s: 1.2 },
-  run_label: null, is_baseline: false, started_at: null, completed_at: null, created_at: '2025-01-01',
-};
-
-function renderPage() {
-  return render(
-    <MemoryRouter>
-      <SimulatorPage />
-    </MemoryRouter>,
-  );
+async function run(...events: object[]) {
+  vi.mocked(api.startSuiteRun).mockImplementation(async (_id, onEvent) => events.forEach((e) => onEvent(e as never)));
+  const user = userEvent.setup();
+  render(<SimulatorPage />);
+  await user.click(screen.getByRole('button', { name: 'Run' }));
+  await user.click(screen.getByRole('button', { name: 'Run Test Suite' }));
+  await vi.waitFor(() => expect(addToast).toHaveBeenCalled());
 }
 
-describe('SimulatorPage', () => {
-  beforeEach(() => {
-    useUIStore.setState({ sidebarOpen: true, toasts: [] });
-    useWorkflowStore.setState({ workflows: MOCK_WORKFLOWS, loading: false, error: null });
-    useSimulatorStore.setState({
-      selectedWorkflowId: null,
-      scenarios: [],
-      runs: [],
-      currentRun: null,
-      loading: false,
-      running: false,
-      runProgress: null,
-      error: null,
-    });
+beforeEach(() => {
+  vi.clearAllMocks();
+  window.HTMLElement.prototype.scrollIntoView = vi.fn();
+  vi.mocked(api.listSuites).mockResolvedValue([]);
+  vi.mocked(api.listRuns).mockResolvedValue([]);
+  useUIStore.setState({ addToast });
+  useSimulatorV2Store.setState({
+    entityType: 'workflow', entityId: 'w1', running: false, error: null,
+    currentSuite: { id: 's', name: 'S', scenarios: [SCENARIO], evaluators: [] } as never,
+  });
+});
+
+describe('a run of a test suite', () => {
+  it('that ended is called complete', async () => {
+    await run({ type: 'run_started', total: 1 }, { type: 'done', total: 1, passed: 1 });
+    expect(addToast.mock.calls).toEqual([['Run complete', 'success']]);
   });
 
-  it('renders page title', () => {
-    renderPage();
-    expect(screen.getByText('Simulator')).toBeInTheDocument();
-  });
-
-  it('renders workflow selector with options', () => {
-    renderPage();
-    expect(screen.getByText('-- Choose a workflow --')).toBeInTheDocument();
-    expect(screen.getByText('Test Workflow')).toBeInTheDocument();
-    expect(screen.getByText('Other Workflow')).toBeInTheDocument();
-  });
-
-  it('shows Test and History tabs after selecting a workflow', () => {
-    useSimulatorStore.setState({ selectedWorkflowId: 'w1' });
-    renderPage();
-    expect(screen.getByText('Test')).toBeInTheDocument();
-    expect(screen.getByText('History')).toBeInTheDocument();
-  });
-
-  it('shows golden scenarios section when workflow selected', () => {
-    useSimulatorStore.setState({ selectedWorkflowId: 'w1', scenarios: MOCK_SCENARIOS });
-    renderPage();
-    expect(screen.getByText('Golden Scenarios')).toBeInTheDocument();
-    expect(screen.getByDisplayValue('What is AI?')).toBeInTheDocument();
-  });
-
-  it('shows Test Accuracy button disabled when no scenarios', () => {
-    useSimulatorStore.setState({ selectedWorkflowId: 'w1', scenarios: [] });
-    renderPage();
-    const btn = screen.getByText('Test Accuracy');
-    expect(btn.closest('button')).toBeDisabled();
-  });
-
-  it('shows Test Accuracy button enabled when scenarios exist', () => {
-    useSimulatorStore.setState({ selectedWorkflowId: 'w1', scenarios: MOCK_SCENARIOS });
-    renderPage();
-    const btn = screen.getByText('Test Accuracy');
-    expect(btn.closest('button')).not.toBeDisabled();
-  });
-
-  it('renders progress bar during run', () => {
-    useSimulatorStore.setState({
-      selectedWorkflowId: 'w1',
-      scenarios: MOCK_SCENARIOS,
-      running: true,
-      runProgress: { completed: 3, total: 10, currentScenario: 'testing...' },
-    });
-    renderPage();
-    expect(screen.getByText('3/10 scenarios')).toBeInTheDocument();
-    expect(screen.getByText('30%')).toBeInTheDocument();
-  });
-
-  it('renders green score badge for passing run', () => {
-    useSimulatorStore.setState({
-      selectedWorkflowId: 'w1',
-      scenarios: MOCK_SCENARIOS,
-      currentRun: MOCK_RUN,
-    });
-    renderPage();
-    expect(screen.getByText('90%')).toBeInTheDocument();
-    expect(screen.getByText('Passed')).toBeInTheDocument();
-  });
-
-  it('renders red score badge for failing run', () => {
-    const failedRun = { ...MOCK_RUN, overall_score: 40.0, passed: 0, failed: 1 };
-    useSimulatorStore.setState({
-      selectedWorkflowId: 'w1',
-      scenarios: MOCK_SCENARIOS,
-      currentRun: failedRun,
-    });
-    renderPage();
-    expect(screen.getByText('40%')).toBeInTheDocument();
-    expect(screen.getByText('Failed')).toBeInTheDocument();
-  });
-
-  it('renders history tab with runs', () => {
-    useSimulatorStore.setState({
-      selectedWorkflowId: 'w1',
-      scenarios: MOCK_SCENARIOS,
-      runs: [
-        {
-          id: 'r1', workflow_id: 'w1', status: 'completed',
-          total_scenarios: 2, passed: 2, failed: 0, overall_score: 95.0,
-          summary: {}, run_label: 'v1.0', is_baseline: false, created_at: '2025-01-01',
-        },
-      ],
-    });
-    renderPage();
-
-    fireEvent.click(screen.getByText('History'));
-    expect(screen.getByText('Run History')).toBeInTheDocument();
-    expect(screen.getByText('v1.0')).toBeInTheDocument();
-  });
-
-  it('renders scenario count label', () => {
-    useSimulatorStore.setState({
-      selectedWorkflowId: 'w1',
-      scenarios: MOCK_SCENARIOS,
-    });
-    renderPage();
-    expect(screen.getByText('(1/50)')).toBeInTheDocument();
-  });
-
-  it('shows attachment indicators when scenario has attachments', () => {
-    useSimulatorStore.setState({
-      selectedWorkflowId: 'w1',
-      scenarios: MOCK_SCENARIOS_WITH_ATTACHMENTS,
-    });
-    renderPage();
-    expect(screen.getByTitle('2 input file(s)')).toBeInTheDocument();
-    expect(screen.getByTitle('1 expected file(s)')).toBeInTheDocument();
-  });
-
-  it('renders file upload buttons in scenario creation form', () => {
-    useSimulatorStore.setState({ selectedWorkflowId: 'w1', scenarios: [] });
-    renderPage();
-    expect(screen.getByText('Attach input files')).toBeInTheDocument();
-    expect(screen.getByText('Attach expected files')).toBeInTheDocument();
-  });
-
-  it('does not show attachment indicators when scenario has no attachments', () => {
-    useSimulatorStore.setState({
-      selectedWorkflowId: 'w1',
-      scenarios: MOCK_SCENARIOS,
-    });
-    renderPage();
-    expect(screen.queryByTitle('0 input file(s)')).not.toBeInTheDocument();
+  it.each([
+    ['failed', [{ type: 'error', message: 'No model.' }], 'No model.'],
+    ['ended without a last event', [{ type: 'run_started', total: 1 }], expect.stringContaining('The connection ended before')],
+  ])('that %s is not', async (_how, events, reason) => {
+    await run(...events);
+    expect(addToast.mock.calls).toEqual([[reason, 'error']]);
+    expect(screen.getByRole('button', { name: 'Run Test Suite' })).toBeEnabled();
   });
 });
