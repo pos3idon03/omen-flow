@@ -94,6 +94,7 @@ app really has, so a new route without a decision fails there.
 | --- | --- |
 | Every step runs once, with its own task, and gets the results that it needs | `every_step_of_a_plan`: `independent_steps_of_one_agent_all_run`, `a_step_waits_for_all_it_needs_and_gets_the_result_of_each`, `a_step_gets_nothing_that_was_for_another_step` |
 | Only a step that ran is called done | `every_step_of_a_plan`: `an_agent_that_cannot_start_does_not_pass_with_its_last_result` |
+| A step of a plan that failed is told, saved and counted as failed, and the next step knows | `every_way_to_run_a_plan`: `a_step_that_failed_is_a_failed_step` |
 | A new plan says which open steps it replaces. The app guesses nothing | `a_new_plan_names_what_it_replaces`: `two_answers_that_do_not_say_it_leave_the_open_steps_as_they_were`, `the_words_of_a_step_decide_nothing` |
 | What was not carried out is named by the app at the end | `what_was_not_carried_out`: `the_app_names_the_open_steps`, `so_does_a_channel` |
 | A plan that waits for a reviewer goes on after the answer, also hours later | `plans_ask`: `the_answer_ends_the_step_and_the_plan_goes_on`, `a_plan_that_still_waits_after_hours_goes_on` |
