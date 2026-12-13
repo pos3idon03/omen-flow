@@ -70,6 +70,7 @@ async def update_store(store_id: str, data: dict[str, Any]) -> dict[str, Any] | 
     if "description" in data and data["description"] is not None:
         updates["description"] = data["description"]
     if "config" in data and data["config"] is not None:
+        RAGStoreConfig(**data["config"])  # ValueError when it makes no sense
         updates["config"] = data["config"]
     updates["updated_at"] = datetime.now(timezone.utc).isoformat()
     return await rag_dal.update_store(store_id, updates)
@@ -184,7 +185,12 @@ async def trigger_extraction(store_id: str) -> dict[str, Any]:
         "updated_at": datetime.now(timezone.utc).isoformat(),
     })
 
-    result = await enqueue_rag_extraction(store_id)
+    try:
+        result = await enqueue_rag_extraction(store_id)
+    except Exception:
+        # "processing" would refuse every further try.
+        await rag_dal.update_store(store_id, {"status": "error", "error_message": "The extraction could not be queued."})
+        raise
     return {"status": "started", "job_id": result.get("job_id")}
 
 

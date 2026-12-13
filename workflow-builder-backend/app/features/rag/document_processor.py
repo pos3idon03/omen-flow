@@ -265,9 +265,8 @@ def _chunk_fixed(
         if chunk.strip():
             chunks.append({"text": chunk.strip(), "index": idx})
             idx += 1
-        start = end - chunk_overlap
-        if chunk_overlap >= chunk_size:
-            start = end
+        # A part ends at a space, so a large overlap can reach back to its own start.
+        start = end - chunk_overlap if end - chunk_overlap > start else end
     return chunks
 
 

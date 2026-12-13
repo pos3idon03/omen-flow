@@ -42,6 +42,7 @@ router = APIRouter()
 
 # Knowledge bases are used by everybody's agents, so only a Builder changes them.
 _BUILDER = [Depends(require_builder_dep)]
+_BAD_CONFIG = "The configuration of the knowledge base is not valid."
 
 
 @router.post("", response_model=RAGResponse, status_code=201, dependencies=_BUILDER)
@@ -53,6 +54,8 @@ async def create_rag(request: CreateRAGRequest):
             mode=request.mode,
         )
         return _to_response(store)
+    except ValueError:
+        raise HTTPException(status_code=422, detail=_BAD_CONFIG)
     except Exception as e:
         logger.error("Failed to create RAG store: %s", e)
         raise HTTPException(status_code=500, detail=str(e))
@@ -86,7 +89,10 @@ async def get_rag(store_id: str):
 async def update_rag(store_id: str, request: UpdateRAGRequest):
     """Update a RAG store's name, description, or configuration."""
     data = request.model_dump(exclude_none=True)
-    store = await rag_manager.update_store(store_id, data)
+    try:
+        store = await rag_manager.update_store(store_id, data)
+    except ValueError:
+        raise HTTPException(status_code=422, detail=_BAD_CONFIG)
     if not store:
         raise HTTPException(status_code=404, detail="RAG store not found")
     full = await rag_manager.get_store(store_id)

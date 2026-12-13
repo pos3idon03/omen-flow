@@ -9,8 +9,8 @@ from pydantic import BaseModel, Field, model_validator
 
 class ChunkingConfig(BaseModel):
     strategy: str = "fixed"
-    chunk_size: int = 1000
-    chunk_overlap: int = 100
+    chunk_size: int = Field(default=1000, ge=1)
+    chunk_overlap: int = Field(default=100, ge=0)
     semantic_threshold: float = 0.85
 
 
