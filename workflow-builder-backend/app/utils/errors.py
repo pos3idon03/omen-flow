@@ -74,6 +74,10 @@ class AgentNotLoadedError(WorkflowBuilderError):
         super().__init__("The agent could not be loaded, so nothing has run yet.", status_code=503)
 
 
+class ActionCutOffError(WorkflowBuilderError):
+    """A step failed after it had begun an approved action, so it must not run again. The text is that of the failure."""
+
+
 class QuestionUnknownError(WorkflowBuilderError):
     """Nobody can tell whether a run waits for an answer, so it must not be taken for finished."""
 

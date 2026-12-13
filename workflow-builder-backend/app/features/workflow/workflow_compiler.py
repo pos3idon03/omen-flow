@@ -25,7 +25,7 @@ from app.graph.edges.conditional import (
 
 _DeferredRouter = tuple[dict[str, Any], str, dict[str, Any]]
 from app.models.nodes import CONTROL_FLOW_TYPES
-from app.utils.errors import ApprovalOutOfDateError, WorkflowCompilationError
+from app.utils.errors import ActionCutOffError, ApprovalOutOfDateError, WorkflowCompilationError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -43,12 +43,15 @@ def _should_retry_node(exc: Exception) -> bool:
     """Decide whether a node-level exception warrants a graph retry.
 
     Retries transient errors (HTTP 5xx, connection issues, LLM overload)
-    but skips interrupts, guard approvals, and common programming bugs.
+    but skips interrupts, guard approvals, steps that have begun an approved
+    action, and common programming bugs.
     """
     cls_name = type(exc).__name__.lower()
     if cls_name in _NON_RETRYABLE_NAMES:
         return False
-    if isinstance(exc, (GraphInterrupt, ApprovalOutOfDateError, KeyboardInterrupt, SystemExit, GeneratorExit)):
+    if isinstance(exc, (
+        GraphInterrupt, ActionCutOffError, ApprovalOutOfDateError, KeyboardInterrupt, SystemExit, GeneratorExit,
+    )):
         return False
     if isinstance(exc, (ValueError, TypeError, SyntaxError, ImportError, LookupError)):
         return False

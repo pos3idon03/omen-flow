@@ -15,12 +15,16 @@ checkpointer of its own, which makes LangGraph use that one.
 import hashlib
 import json
 import re
-from typing import Any, Awaitable, Callable, TypedDict
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Any, Awaitable, Callable, Iterator, TypedDict
 
 from langchain_core.messages import HumanMessage, ToolMessage
+from langgraph.errors import GraphBubbleUp
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
+from app.utils.errors import ActionCutOffError, ApprovalOutOfDateError, text_for_people
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -29,6 +33,9 @@ _APPROVALS = frozenset({"approved", "approve", "yes", "true"})
 # "no", alone or before a comma or the like. In "no problem" and "No. 5 is right" it is none.
 _CLEAR_NO = re.compile(r"(no|reject|rejected)\s*($|[,:;!]|\.(?!\s*\d))", re.IGNORECASE)
 _STEP_LIMIT = 10_000  # the agent's own limit on tool rounds ends the run long before
+
+
+_begun: ContextVar[list[str] | None] = ContextVar("begun", default=None)  # the approved actions of the step at work
 
 
 class AgentRun(TypedDict, total=False):
@@ -94,6 +101,26 @@ def _decision(answer: Any) -> tuple[bool, str]:
     return text.rstrip(" .!,").lower() in _APPROVALS, text.partition(":")[2].strip()
 
 
+@contextmanager
+def once_for_its_approval() -> Iterator[None]:
+    """Around a step of the graph: a failure after an approved action has begun is an ``ActionCutOffError``.
+
+    LangGraph does not try such a step again (``workflow_compiler``).
+    """
+    begun: list[str] = []
+    token = _begun.set(begun)  # a list, because tools work in copies of this context
+    try:
+        yield
+    except (GraphBubbleUp, ApprovalOutOfDateError):
+        raise
+    except Exception as exc:
+        if begun:
+            raise ActionCutOffError(text_for_people(exc)) from exc
+        raise
+    finally:
+        _begun.reset(token)
+
+
 async def answer_call(
     call: dict[str, Any], ask: dict[str, Any], answer: Any, run_call: RunCall,
 ) -> tuple[ToolMessage, str]:
@@ -113,6 +140,8 @@ async def answer_call(
         logger.error("Guarded call differs from its approval, not run: tool=%s agent=%s", name, ask.get("node"))
         return not_run(call, f"'{name}' is not the action that was approved, so it was not run."), "guard_mismatch"
     logger.info("Guarded call approved: tool=%s agent=%s", name, ask.get("node"))
+    if (begun := _begun.get()) is not None:
+        begun.append(name)
     return await run_call(call), "guard_approved"
 
 

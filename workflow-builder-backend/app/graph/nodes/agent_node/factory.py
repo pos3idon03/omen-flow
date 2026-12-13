@@ -84,7 +84,7 @@ from .schema_utils import (
 )
 from .adaptive_planner import build_plan_context, maybe_plan
 from .output_validator import MAX_VALIDATION_RETRIES, validate_output
-from .reviewed_calls import AgentRun, is_rejected, run_in_steps
+from .reviewed_calls import AgentRun, is_rejected, once_for_its_approval, run_in_steps
 from .reviewed_tool import Reviews, review_tool
 from .solo_loop import MAX_TOOL_ROUNDS, _MAX_CONSECUTIVE_LLM_FAILURES, run_solo
 from .templates import build_template_context
@@ -457,7 +457,8 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
             )
             return message
 
-        return await run_in_steps(functools.partial(work, state), run_call, node_name)
+        with once_for_its_approval():
+            return await run_in_steps(functools.partial(work, state), run_call, node_name)
 
     async def work(
         state: WorkflowState, transcript: list[Any], queued: dict[str, Any] | None = None,
