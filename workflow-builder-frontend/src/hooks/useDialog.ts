@@ -21,12 +21,26 @@ export function useDialog(
   const escapes = useRef(escapeCloses);
   escapes.current = escapeCloses;
 
+  // Read while rendering: a field with autoFocus has the focus by the time an effect runs, and is not what to go back to.
+  const opener = useRef<HTMLElement | null>(null);
+  if (!isOpen) opener.current = null;
+  else if (!opener.current) opener.current = document.activeElement as HTMLElement | null;
+
   useEffect(() => {
     if (!isOpen) return;
     const id = Symbol('dialog');
     open.push(id);
-    const before = document.activeElement as HTMLElement | null;
-    if (!panel.current?.contains(before)) panel.current?.focus();
+    const before = opener.current;
+    // A panel that slides in is not focusable in its first frame: try again for a few frames.
+    let frames = 0;
+    let retry = 0;
+    const takeFocus = () => {
+      const at = document.activeElement;
+      if (!panel.current || panel.current.contains(at)) return;
+      panel.current.focus();
+      if (!panel.current.contains(document.activeElement) && frames++ < 12) retry = requestAnimationFrame(takeFocus);
+    };
+    takeFocus();
 
     const onKey = (e: KeyboardEvent) => {
       if (open[open.length - 1] !== id || !panel.current) return;
@@ -54,6 +68,7 @@ export function useDialog(
     };
     document.addEventListener('keydown', onKey);
     return () => {
+      cancelAnimationFrame(retry);
       document.removeEventListener('keydown', onKey);
       open.splice(open.indexOf(id), 1);
       before?.focus?.();

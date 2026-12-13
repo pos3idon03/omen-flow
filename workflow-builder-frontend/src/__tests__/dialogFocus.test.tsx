@@ -45,6 +45,24 @@ describe('a dialog holds the keyboard', () => {
     expect(screen.getByRole('button', { name: 'Open' })).toHaveFocus();
   });
 
+  it('the focus goes back to what opened it also when a field inside took the focus on opening', async () => {
+    const user = userEvent.setup();
+    function WithField() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button onClick={() => setOpen(true)}>Open</button>
+          <Modal open={open} onClose={() => setOpen(false)} title="Rename"><input aria-label="New name" autoFocus /></Modal>
+        </>
+      );
+    }
+    render(<WithField />);
+    await user.click(screen.getByRole('button', { name: 'Open' }));
+    expect(screen.getByLabelText('New name')).toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('button', { name: 'Open' })).toHaveFocus();
+  });
+
   it('Escape does not close it where closing would lose what was typed', async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();
