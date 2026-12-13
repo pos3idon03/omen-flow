@@ -462,6 +462,12 @@ CREATE INDEX IF NOT EXISTS idx_approvals_status       ON public.approvals(status
 CREATE INDEX IF NOT EXISTS idx_approvals_role         ON public.approvals(operational_role_id);
 CREATE INDEX IF NOT EXISTS idx_approvals_requested_by ON public.approvals(requested_by);
 CREATE INDEX IF NOT EXISTS idx_approvals_created      ON public.approvals(created_at DESC);
+-- Which search each of these serves: migrations/081_approval_indexes.sql
+CREATE INDEX IF NOT EXISTS idx_approvals_thread       ON public.approvals(thread_id);
+CREATE INDEX IF NOT EXISTS idx_approvals_plan_run     ON public.approvals((metadata->>'plan_run_id')) WHERE metadata->>'plan_run_id' IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_approvals_resolved     ON public.approvals(resolved_at);
+CREATE INDEX IF NOT EXISTS idx_approvals_not_resumed  ON public.approvals(resolved_at)
+    WHERE status IN ('approved', 'rejected') AND metadata->>'resume_started_at' IS NULL AND metadata->>'resume_given_up_at' IS NULL;
 
 -- ============================================================
 -- 11. Logger activity
