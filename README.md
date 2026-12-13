@@ -189,7 +189,7 @@ from the repo root.
 | Backend | Python 3.12, pandoc, Pango and Cairo (below) | `cd workflow-builder-backend && pip install -r requirements-dev.txt && python -m pytest` |
 | `auth-gateway`, `documents-reader`, `sandbox-service` | Python 3.12 | `cd auth-gateway && pip install -r requirements.txt && python -m pytest`, the same in the others |
 | `mcp-markitdown` | Python 3.12 | `pip install pytest fastapi httpx "uvicorn[standard]" && python -m pytest mcp-markitdown/tests` |
-| Migrations | Docker | `cd workflow-builder-backend && for t in tests/migrations/run_*.sh; do sh $t \|\| break; done` |
+| Migrations | Docker | `cd workflow-builder-backend && sh tests/migrations/run_078.sh`, the same for each other `run_*.sh` there |
 | Queries in a real Postgres | Docker, the packages of the backend | `cd workflow-builder-backend && PYTHON=python sh tests/postgres/run_old_plan_records.sh` |
 | The whole app in a browser | Docker, Python 3.12 | `e2e/run.sh`, see [e2e/README.md](e2e/README.md) |
 
