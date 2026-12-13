@@ -45,6 +45,10 @@ async def _start_backend():
             break
         except OSError:
             await asyncio.sleep(0.5)
+    else:
+        await _stop_backend()
+        # Ends this process with an error, so that Docker starts the container again.
+        raise RuntimeError(f"markitdown-mcp did not start on port {BACKEND_PORT}")
 
 
 async def _stop_backend():

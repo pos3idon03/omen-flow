@@ -15,6 +15,7 @@ tests
 !/sandbox-service/tests/
 !/auth-gateway/tests/
 !/documents-reader/tests/
+!/mcp-markitdown/tests/
 .env
 .env.*example
 .env.production
