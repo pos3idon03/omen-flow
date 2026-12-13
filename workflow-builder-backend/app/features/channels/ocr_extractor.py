@@ -98,13 +98,13 @@ async def extract_text_with_llm_vision(
     try:
         import litellm
 
-        from app.features.workflow.llm_provider import check_model_address
+        from app.features.workflow.llm_provider import check_model_address, key_for
 
         check_model_address(model.split("/", 1)[0], api_base)
         data_uri = _encode_image_data_uri(file_bytes, filename)
         response = await litellm.acompletion(
             model=model,
-            api_key=api_key or None,
+            api_key=key_for(api_base, api_key),
             api_base=api_base if "://" in api_base else None,  # for Vertex AI it can be a location
             messages=[
                 {

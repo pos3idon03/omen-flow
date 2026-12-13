@@ -19,6 +19,7 @@ from app.features.llm_vendor.vendor_manager import _normalize_vendor_name
 from app.features.workflow.llm_provider import (
     check_model_address,
     key_fits,
+    key_for,
     test_connection,
     test_embedding_connection,
     test_image_generation_connection,
@@ -253,8 +254,8 @@ def _row_to_llm_config(row: dict) -> dict:
     }
     if row.get("base_url"):
         config["api_base"] = row["base_url"].rstrip("/")
-    if row.get("api_key"):
-        config["api_key"] = row["api_key"]
+    if api_key := key_for(row.get("base_url"), row.get("api_key")):
+        config["api_key"] = api_key
     return config
 
 

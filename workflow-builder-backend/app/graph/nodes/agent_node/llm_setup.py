@@ -15,6 +15,7 @@ from app.features.workflow.llm_provider import (
     init_google_chat_llm_default,
     is_gemini_model,
     is_openai_image_api_model,
+    key_for,
 )
 from app.graph.nodes.node_utils import resolve_fallback_llm_rows
 from app.utils.logger import get_logger
@@ -79,7 +80,7 @@ async def build_llm(
                 cfg_name,
             )
             return OpenAIImageChatWrapper(
-                model=cfg_name, api_key=api_key, api_base=api_base,
+                model=cfg_name, api_key=key_for(api_base, api_key), api_base=api_base,
             )
 
     if use_library:

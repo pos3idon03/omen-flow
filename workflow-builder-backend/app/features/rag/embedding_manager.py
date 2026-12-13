@@ -50,7 +50,7 @@ async def resolve_model_connection(model_string: str) -> dict[str, Any]:
     forwarded as-is.
     """
     from app.dal import llm_dal
-    from app.features.workflow.llm_provider import check_model_address
+    from app.features.workflow.llm_provider import check_model_address, key_for
 
     if "/" in model_string:
         vendor, name = model_string.split("/", 1)
@@ -67,16 +67,15 @@ async def resolve_model_connection(model_string: str) -> dict[str, Any]:
             check_model_address(row.get("vendor_name"), row["base_url"])
             kwargs["api_base"] = row["base_url"].rstrip("/")
 
-        raw_key = row.get("api_key")
-        if raw_key:
-            kwargs["api_key"] = raw_key
+        if api_key := key_for(row.get("base_url"), row.get("api_key")):
+            kwargs["api_key"] = api_key
 
     if kwargs:
         logger.debug(
             "resolve_model_connection(%s): api_base=%s, has_credential=%s",
             model_string,
             kwargs.get("api_base", "<default>"),
-            bool(kwargs.get("api_key")),
+            bool(row and row.get("api_key")),
         )
     return kwargs
 

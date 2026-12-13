@@ -160,9 +160,26 @@ def check_model_address(vendor_name: str | None, base_url: str | None) -> None:
     address = (base_url or "").strip()
     if not address or ((vendor_name or "").strip().lower() in _VERTEX_VENDORS and _GCP_LOCATION_RE.fullmatch(address)):
         return
-    if urlsplit(address)[:2] in [urlsplit(server)[:2] for server in get_model_servers()]:
-        return
-    check_service_url(address)
+    if not _is_our_model_server(address):
+        check_service_url(address)
+
+
+def _is_our_model_server(address: str) -> bool:
+    return urlsplit(address)[:2] in [urlsplit(server)[:2] for server in get_model_servers()]
+
+
+NO_KEY = "none"
+
+
+def key_for(base_url: str | None, api_key: str | None) -> str | None:
+    """The key to give to LiteLLM for a model at this address.
+
+    LiteLLM takes one from the environment of this server when it is given none. Whoever
+    runs an address that somebody entered must not get that, so it is told that there is none.
+    """
+    address = (base_url or "").strip()
+    is_ours = "://" not in address or _is_our_model_server(address)  # none, or a location of Vertex AI
+    return api_key or (None if is_ours else NO_KEY)
 
 
 async def validate_model_address(config: dict[str, Any]) -> None:
@@ -323,9 +340,9 @@ def init_chat_llm_from_db(
     if base_url:
         check_model_address(_extract_vendor(row), base_url)
         kwargs["api_base"] = base_url
-    if row.get("api_key"):
-        kwargs["api_key"] = row["api_key"]
-        model_kwargs["api_key"] = row["api_key"]
+    if api_key := key_for(base_url, row.get("api_key")):
+        kwargs["api_key"] = api_key
+        model_kwargs["api_key"] = api_key
 
     llm = ChatLiteLLM(
         model=model_string,
