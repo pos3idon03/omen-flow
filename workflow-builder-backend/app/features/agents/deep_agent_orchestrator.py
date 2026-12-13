@@ -21,9 +21,10 @@ import asyncio
 import json
 import re
 import uuid
-from contextlib import contextmanager
+from contextlib import aclosing, contextmanager
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any, AsyncIterator
+from typing import Any, AsyncGenerator, AsyncIterator
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
@@ -392,14 +393,9 @@ async def _update_conversation_status(
         )
 
 
-async def _persist_step_result(
-    conversation_id: str,
-    step_num: int,
-    agent_name: str,
-    meta: dict[str, Any],
-) -> None:
+async def _persist_step_result(conversation_id: str, step_num: int, agent_name: str, went: _Went) -> None:
     """Persist the result of a completed execution step."""
-    clarification = meta.get("clarification")
+    clarification = went.clarification
     if clarification:
         await _persist_message(
             conversation_id,
@@ -414,8 +410,7 @@ async def _persist_step_result(
         )
         return
 
-    raw_result = meta.get("raw_result", "(no output)")
-    summary = meta.get("summary", "")
+    raw_result, summary = went.raw_result, went.summary
     is_error = not summary and raw_result.startswith("Step timed out")
 
     if is_error:
@@ -591,56 +586,113 @@ def _get_step_timeout() -> int:
     return max(60, get_env_int("DEEP_AGENT_STEP_TIMEOUT", 300))
 
 
-async def _run_step(
-    step: dict[str, Any],
-    *,
-    accumulated_context: str,
-    user_id: str,
-    project_name: str,
-    tracer: Any,
-    llm: Any | None,
-    workflow_name: str = "Deep Agent",
-) -> AsyncIterator[str]:
-    """Execute a single plan step and yield SSE events.
+@dataclass
+class _Went:
+    """How a step of a plan went."""
 
-    Yields ``step_start``, tool/chunk events, and finally either
-    ``step_done`` (with ``result`` + ``raw_output``) or
-    ``step_clarification`` if the agent asks for more info.
+    raw_result: str = "(no output)"
+    summary: str = ""  # empty when it failed or asks
+    clarification: dict[str, Any] | None = None  # what it asks the user
+    waiting: bool = False  # for a reviewer
+    failed: str | None = None  # why the plan cannot go on
 
-    Each step is subject to a configurable timeout (``DEEP_AGENT_STEP_TIMEOUT``
-    env var, default 300s).  If the timeout fires the step is aborted and a
-    ``step_error`` is emitted with whatever partial output was collected.
 
-    The last yielded event is a JSON-encoded metadata dict (prefixed
-    ``__meta__:``) carrying ``raw_result``, ``summary``, and optionally
-    ``clarification`` so the caller can update its accumulated context.
+@dataclass
+class _Execution:
+    """One run of a plan.
+
+    With ``on_worker`` it can outlive the request that started it: the user can
+    stop it, a step can wait for a reviewer, and the conversation shows how it
+    goes. Otherwise it is only streamed, and ends with its request.
     """
+
+    run_id: str
+    plan: dict[str, Any]
+    conversation_id: str
+    user_id: str
+    original_intent: str
+    origin: str | None
+    start_from_step: int
+    context: str  # what the next step is told of those before it
+    on_worker: bool = False
+    step_response: str | None = None  # of the first step, when it has been done already
+    completed: int = 0
+    begun_id: str | None = None  # the mark of the job, when the run had begun before it
+    llm: Any = None
+    tracer: Any = None
+    went: _Went = field(default_factory=_Went)  # the step at work, or the last one
+    result: dict[str, Any] = field(default_factory=dict)  # of the job
+
+    @property
+    def thread_id(self) -> str:
+        from app.features.agents import waiting_steps
+
+        return waiting_steps.plan_thread(self.conversation_id)
+
+    @property
+    def workflow_name(self) -> str:
+        return _resolve_workflow_name(self.origin)
+
+    def waits_for(self, step: dict[str, Any]) -> dict[str, Any]:
+        """What continues the plan when this step needs a reviewer."""
+        return {
+            "run_id": self.run_id, "plan": self.plan, "conversation_id": self.conversation_id,
+            "user_id": self.user_id, "original_intent": self.original_intent, "origin": self.origin,
+            "step_number": step.get("step_number", 0), "agent_name": step.get("agent_name", "Unknown"),
+            "context": self.context, "completed": self.completed,
+        }
+
+    async def record(self, event_type: str, **more: Any) -> None:
+        await activity_manager.log_event(
+            thread_id=self.thread_id,
+            workflow_name=self.workflow_name,
+            source="deep_agent_orchestrator",
+            event_type=event_type,
+            **more,
+        )
+
+    async def record_end(self, event_type: str) -> None:
+        await self.record(event_type, finished_at=datetime.now(UTC))
+
+
+async def _run_step(run: _Execution, step: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
+    """Let the agent of a step work, and tell the app. How it went is in ``run.went``.
+
+    The events are ``step_start``, those of the tools, and at last ``step_done``,
+    ``step_clarification`` if the agent asks the user something, or ``step_error``.
+
+    Each step may take ``_get_step_timeout``. After that it is done with what the
+    agent has said so far, or failed if that is not much.
+    """
+    from app.features.agents import waiting_steps
     from app.features.workflow.agent_tester import run_standalone_agent_stream
 
     step_num = step.get("step_number", 0)
     agent_id = step.get("agent_id", "")
     agent_name = step.get("agent_name", "Unknown")
     description = step.get("description", "")
-    expected_input = step.get("expected_input", "")
 
-    yield _sse_event({
+    yield {
         "type": "step_start",
         "step": step_num,
         "agent_name": agent_name,
         "description": description,
-    })
+    }
 
-    message = expected_input or description
-    if accumulated_context:
-        message = f"{accumulated_context}\nCurrent task: {message}"
+    message = step.get("expected_input", "") or description
+    if run.context:
+        message = f"{run.context}\nCurrent task: {message}"
 
     step_text_parts: list[str] = []
     thinking_parts: list[str] = []
     done_response: str = ""
     tools_were_called: bool = False
+    question: dict[str, Any] | None = None
+    may_wait = False
+    went_wrong = False
 
     step_span_ctx = (
-        tracer.start_as_current_span(
+        run.tracer.start_as_current_span(
             f"step-{step_num}-{agent_name}",
             attributes={
                 _SPAN_KIND_ATTR: "AGENT",
@@ -649,60 +701,52 @@ async def _run_step(
                 "deep_agent.agent_name": agent_name,
             },
         )
-        if tracer
+        if run.tracer
         else _noop_span()
     )
     timed_out = False
     step_timeout = _get_step_timeout()
+    # A stream that ends with its request has no answer that could continue it.
+    waits = {"waits_for": run.waits_for(step)} if run.on_worker else {"can_wait": False}
 
     with step_span_ctx:
         try:
-            async for chunk in run_standalone_agent_stream(
+            async with aclosing(run_standalone_agent_stream(
                 agent_id=agent_id,
                 message=message,
-                requester_user_id=user_id,
-                project_name_override=project_name,
+                requester_user_id=run.user_id,
+                project_name_override=get_main_agentic_input_project_name(),
                 timeout_seconds=step_timeout,
                 source_override="deep_agent_orchestrator",
-                workflow_name_override=workflow_name,
-                can_wait=False,  # this stream ends with the request, so no answer could continue it
-            ):
-                if not chunk.startswith("data: "):
-                    continue
-                try:
-                    event = json.loads(chunk[6:].strip())
-                except (json.JSONDecodeError, IndexError):
-                    continue
+                workflow_name_override=run.workflow_name,
+                **waits,
+            )) as chunks:
+                async for chunk in chunks:
+                    if not chunk.startswith("data: "):
+                        continue
+                    try:
+                        event = json.loads(chunk[6:].strip())
+                    except (json.JSONDecodeError, IndexError):
+                        continue
 
-                event_type = event.get("type", "")
-                if event_type == "chunk":
-                    content = event.get("content", "")
-                    step_text_parts.append(content)
-                elif event_type == "thinking":
-                    thinking_parts.append(event.get("content", ""))
-                elif event_type == "tool_call":
-                    tools_were_called = True
-                    yield _sse_event({
-                        "type": "tool_call",
-                        "name": event.get("name", ""),
-                        "step": step_num,
-                    })
-                elif event_type == "tool_result":
-                    yield _sse_event({
-                        "type": "tool_result",
-                        "name": event.get("name", ""),
-                        "step": step_num,
-                    })
-                elif event_type == "done":
-                    done_response = event.get("response", "")
-                elif event_type == "error":
-                    yield _sse_event({
-                        "type": "step_error",
-                        "step": step_num,
-                        "content": STEP_FAILED_MESSAGE,
-                    })
-                elif event_type == "terminated":
-                    timed_out = True
+                    event_type = event.get("type", "")
+                    if event_type == "chunk":
+                        step_text_parts.append(event.get("content", ""))
+                    elif event_type == "thinking":
+                        thinking_parts.append(event.get("content", ""))
+                    elif event_type in ("tool_call", "tool_result"):
+                        tools_were_called = tools_were_called or event_type == "tool_call"
+                        yield {"type": event_type, "name": event.get("name", ""), "step": step_num}
+                    elif event_type == "done":
+                        done_response = event.get("response", "")
+                    elif event_type == "interrupt":
+                        question = event
+                    elif event_type == "error":
+                        went_wrong, may_wait = True, bool(event.get("may_wait"))
+                        said = event.get("message", "Agent error") if run.on_worker else STEP_FAILED_MESSAGE
+                        yield {"type": "step_error", "step": step_num, "content": said}
+                    elif event_type == "terminated":
+                        timed_out = True
 
         except asyncio.TimeoutError:
             timed_out = True
@@ -715,58 +759,63 @@ async def _run_step(
                 "Deep agent step %d (%s) failed: %s",
                 step_num, agent_name, type(exc).__name__,
             )
-            yield _sse_event({
-                "type": "step_error",
-                "step": step_num,
-                "content": STEP_FAILED_MESSAGE,
-            })
+            went_wrong = True
+            yield {"type": "step_error", "step": step_num, "content": STEP_FAILED_MESSAGE}
+
+    if run.on_worker:
+        if question:
+            run.went.failed = await waiting_steps.begin_waiting(waits["waits_for"], question)
+            run.went.waiting = not run.went.failed
+            return
+        if may_wait:
+            run.went.failed = waiting_steps.NOT_KNOWN
+            return
+        if timed_out or went_wrong:
+            # The plan goes on. The agent may have asked all the same, just before it was cut off.
+            await waiting_steps.close_questions(run.run_id, "plan_went_on", waiting_steps.WENT_ON)
 
     if timed_out:
         partial = "".join(step_text_parts) or "".join(thinking_parts) or ""
         if len(partial) > _PARTIAL_OUTPUT_THRESHOLD:
-            raw_result = partial
-            timeout_note = f"(Step timed out after {step_timeout}s — partial output shown)\n\n{raw_result}"
-            yield _sse_event({
+            note = f"(Step timed out after {step_timeout}s — partial output shown)\n\n{partial}"
+            run.went = _Went(partial, note)
+            yield {
                 "type": "step_done",
                 "step": step_num,
-                "result": timeout_note,
-                "raw_output": raw_result,
+                "result": note,
+                "raw_output": partial,
                 "timed_out": True,
-            })
-            yield f"__meta__:{json.dumps({'raw_result': raw_result, 'summary': timeout_note, 'clarification': None})}"
+            }
             return
 
         timeout_msg = (
             f"Step timed out after {step_timeout}s."
             + (f" Partial output: {partial[:500]}" if partial else "")
         )
-        yield _sse_event({
-            "type": "step_error",
-            "step": step_num,
-            "content": timeout_msg,
-        })
-        yield f"__meta__:{json.dumps({'raw_result': timeout_msg, 'summary': '', 'clarification': None})}"
+        run.went = _Went(timeout_msg)
+        yield {"type": "step_error", "step": step_num, "content": timeout_msg}
         return
 
-    raw_result = "".join(step_text_parts)
-    if not raw_result and done_response:
-        raw_result = done_response
-    if not raw_result and thinking_parts:
-        raw_result = "".join(thinking_parts)
-    raw_result = raw_result or "(no output)"
+    raw_result = "".join(step_text_parts) or done_response or "".join(thinking_parts) or "(no output)"
+    yield await _report_step(run, step, raw_result, tools_were_called)
 
-    clarification = await _detect_step_clarification(llm, raw_result)
+
+async def _report_step(
+    run: _Execution, step: dict[str, Any], raw_result: str, tools_were_called: bool,
+) -> dict[str, Any]:
+    """The event that tells the app how a step ended. ``run.went`` says it too."""
+    step_num, agent_name = step.get("step_number", 0), step.get("agent_name", "Unknown")
+    clarification = await _detect_step_clarification(run.llm, raw_result)
     if clarification:
-        yield _sse_event({
+        run.went = _Went(raw_result, clarification=clarification)
+        return {
             "type": "step_clarification",
             "step": step_num,
             "agent_name": agent_name,
             "message": clarification["message"],
             "questions": clarification["questions"],
             "raw_output": raw_result,
-        })
-        yield f"__meta__:{json.dumps({'raw_result': raw_result, 'summary': '', 'clarification': clarification})}"
-        return
+        }
 
     if _detect_incomplete_step(raw_result, tools_were_called):
         error_msg = (
@@ -774,17 +823,163 @@ async def _run_step(
             f"The agent indicated intent to proceed but did not invoke any tools."
         )
         logger.warning("Incomplete deep-agent step detected: %s", error_msg)
-        yield _sse_event({"type": "step_error", "step": step_num, "content": error_msg})
-        yield f"__meta__:{json.dumps({'raw_result': raw_result, 'summary': '', 'clarification': None})}"
+        run.went = _Went(raw_result)
+        return {"type": "step_error", "step": step_num, "content": error_msg}
+
+    run.went = _Went(raw_result, raw_result)
+    return {"type": "step_done", "step": step_num, "result": raw_result, "raw_output": raw_result}
+
+
+async def _execute(run: _Execution) -> AsyncIterator[dict[str, Any]]:
+    """Execute an approved plan step by step, and tell the app. ``run.result`` is what a job returns.
+
+    All agent calls trace under a single parent span in the
+    ``main-agentic-input`` Phoenix project. Each step emits ``step_done`` with
+    both a summary and the full ``raw_output``.
+
+    If an agent asks the user something, the plan pauses with ``execution_paused``.
+    On the worker the events of a step are sent as it works, not told here: a stop cuts them off with it.
+    """
+    from app.features.agents import waiting_steps
+    from app.features.workflow.run_event_stream import add_plan_run, mark_plan_begun, run_until_stopped, was_stopped
+
+    steps = run.plan.get("steps", [])
+    if not steps:
+        run.result = {"status": "error", "detail": "Plan has no steps to execute."}
+        yield {"type": "error", "content": "Plan has no steps to execute."}
+        yield {"type": "done", "summary": ""}
         return
 
-    yield _sse_event({
-        "type": "step_done",
-        "step": step_num,
-        "result": raw_result,
-        "raw_output": raw_result,
-    })
-    yield f"__meta__:{json.dumps({'raw_result': raw_result, 'summary': raw_result})}"
+    whom = (run.run_id, run.conversation_id, run.user_id, run.workflow_name)
+    if run.on_worker:
+        if await was_stopped(run.run_id):  # maybe long ago: the conversation may have a newer plan
+            run.result = dict(_STOPPED) if await _is_stop_told(run.run_id) else await _end_stopped(*whom)
+            return
+        await add_plan_run(run.thread_id, run.run_id)
+        await mark_plan_begun(run.thread_id, run.run_id)
+        await _update_conversation_status(run.conversation_id, run.user_id, "executing")
+    await run.record("workflow_started", actor_name="deep_agent_executor", started_at=datetime.now(UTC))
+
+    run.tracer = _get_tracer()
+    try:
+        run.llm, _ = await _get_llm_with_fallback()
+    except Exception as exc:
+        logger.warning("Could not init LLM for step summarization: %s", type(exc).__name__)
+
+    try:
+        if not run.on_worker:
+            await mark_plan_begun(run.thread_id, run.run_id)
+        with project_scope(get_main_agentic_input_project_name()):
+            exec_span_ctx = (
+                run.tracer.start_as_current_span(
+                    "deep-agent-execute",
+                    attributes={
+                        _SPAN_KIND_ATTR: "CHAIN",
+                        "deep_agent.conversation_id": run.conversation_id,
+                        "deep_agent.user_id": run.user_id,
+                        "deep_agent.phase": "execution",
+                        "deep_agent.total_steps": len(steps),
+                        "deep_agent.start_from_step": run.start_from_step,
+                        **({"deep_agent.run_id": run.run_id} if run.on_worker else {}),
+                    },
+                )
+                if run.tracer
+                else _noop_span()
+            )
+            with exec_span_ctx:
+                for step in steps:
+                    step_num = step.get("step_number", 0)
+                    agent_name = step.get("agent_name", "Unknown")
+
+                    if step_num < run.start_from_step:
+                        continue
+
+                    run.went = _Went()
+                    if run.on_worker:
+                        try:
+                            await run_until_stopped(run.run_id, _run_step_to_stream(run, step))
+                        except RunStoppedError:
+                            run.result = await _end_stopped(*whom)
+                            return
+                    else:
+                        async with aclosing(_run_step(run, step)) as events:
+                            async for event in events:
+                                yield event
+
+                    went = run.went
+                    if went.failed:
+                        await _record_failed_execution(*whom, went.failed)
+                        run.result = {"status": "error", "detail": went.failed}
+                        return
+                    if went.waiting:
+                        if await was_stopped(run.run_id):  # nobody reads the flag after this
+                            run.result = await _end_stopped(*whom)
+                            return
+                        await run.record_end("workflow_interrupted")
+                        run.result = {"status": "waiting", "waiting_at_step": step_num}
+                        return
+
+                    run.context += (
+                        f"\nResult from step {step_num} ({agent_name}): "
+                        f"{went.raw_result[:4000]}\n"
+                    )
+                    if run.on_worker:
+                        await _persist_step_result(run.conversation_id, step_num, agent_name, went)
+                    if went.summary:
+                        run.completed += 1
+
+                    if went.clarification:
+                        if run.on_worker:
+                            await waiting_steps.close_questions(run.run_id)  # the answer starts a run of its own
+                        # Another run that paused here may have been stopped: the answer is not for that one.
+                        await waiting_steps.begin_pause(
+                            run.run_id, run.plan, run.conversation_id, run.user_id, run.origin, step_num,
+                        )
+                        yield {
+                            "type": "execution_paused",
+                            "paused_at_step": step_num,
+                            "remaining_steps": [s for s in steps if s.get("step_number", 0) > step_num],
+                            "accumulated_context": run.context,
+                        }
+                        if run.on_worker and await was_stopped(run.run_id):  # nobody reads the flag after this
+                            run.result = await _end_stopped(*whom)
+                            return
+                        await run.record_end("workflow_interrupted")
+                        run.result = {"status": "paused", "paused_at_step": step_num}
+                        return
+
+    except Exception as exc:
+        logger.error("Deep agent plan failed: %s", type(exc).__name__)
+        if run.on_worker:
+            reason = text_for_people(exc)
+            await _record_failed_execution(*whom, reason)
+            run.result = {"status": "error", "detail": reason}
+        else:
+            yield {"type": "error", "content": PLAN_FAILED_MESSAGE}
+            await run.record_end("workflow_error")
+            yield {"type": "done", "summary": ""}
+        return
+
+    total_steps = len(steps)
+    completion_note = (
+        f"All {total_steps} steps completed."
+        if run.completed >= total_steps
+        else f"Completed {run.completed} of {total_steps} steps."
+    )
+    counts = {"step_count": total_steps, "completed_count": run.completed}
+    done = {"type": "done", "summary": completion_note, **counts}
+    if not run.on_worker:
+        await run.record_end("workflow_completed")
+        yield done
+        return
+    await waiting_steps.close_questions(run.run_id)
+    yield done
+    await _persist_message(
+        run.conversation_id, "assistant", completion_note, "execution_done", {**counts, "run_id": run.run_id},
+    )
+    await _update_conversation_status(run.conversation_id, run.user_id, "completed")
+    await run.record_end("workflow_completed")
+    run.result = {"status": "completed", "summary": completion_note}
 
 
 async def stream_execute(
@@ -796,14 +991,9 @@ async def stream_execute(
     prior_context: str = "",
     origin: str | None = None,
 ) -> AsyncIterator[str]:
-    """Execute an approved plan step-by-step, streaming progress.
+    """Execute an approved plan and stream its progress as SSE (see ``_execute``).
 
-    All agent calls trace under a single parent span in the
-    ``main-agentic-input`` Phoenix project.  Each step emits
-    ``step_done`` with both a summary and the full ``raw_output``.
-
-    If an agent asks for clarification the stream emits
-    ``step_clarification`` and stops.  The frontend should call
+    After ``step_clarification`` the stream stops. The frontend should call
     ``stream_resume_execute`` with the user's answer to continue.
 
     Parameters
@@ -815,155 +1005,23 @@ async def stream_execute(
     origin : str | None
         Caller context for observability naming.
     """
-    from app.features.agents import waiting_steps
-    from app.features.workflow.run_event_stream import mark_plan_begun
-
-    run_id = uuid.uuid4().hex  # nobody is told it, so nobody can stop it
-    workflow_name = _resolve_workflow_name(origin)
-    thread_id = waiting_steps.plan_thread(conversation_id)
-
-    steps = plan.get("steps", [])
-    if not steps:
-        yield _sse_event({"type": "error", "content": "Plan has no steps to execute."})
-        yield _sse_event({"type": "done", "summary": ""})
-        return
-
-    exec_started_at = datetime.now(UTC)
-    await activity_manager.log_event(
-        thread_id=thread_id,
-        workflow_name=workflow_name,
-        source="deep_agent_orchestrator",
-        event_type="workflow_started",
-        actor_name="deep_agent_executor",
-        started_at=exec_started_at,
+    run = _Execution(
+        run_id=uuid.uuid4().hex,  # nobody is told it, so nobody can stop it
+        plan=plan,
+        conversation_id=conversation_id,
+        user_id=user_id,
+        original_intent=original_intent,
+        origin=origin,
+        start_from_step=start_from_step,
+        context=_first_context(prior_context, original_intent),
     )
+    async with aclosing(_execute(run)) as events:
+        async for event in events:
+            yield _sse_event(event)
 
-    tracer = _get_tracer()
-    project_name = get_main_agentic_input_project_name()
 
-    llm = None
-    llm_cfg: dict[str, Any] = {}
-    try:
-        llm, llm_cfg = await _get_llm_with_fallback()
-    except Exception as exc:
-        logger.warning("Could not init LLM for step summarization: %s", type(exc).__name__)
-
-    step_summaries: list[str] = []
-    accumulated_context = prior_context or (
-        f"Original request: {original_intent}\n" if original_intent else ""
-    )
-
-    try:
-        await mark_plan_begun(thread_id, run_id)
-        with project_scope(project_name):
-            exec_span_ctx = (
-                tracer.start_as_current_span(
-                    "deep-agent-execute",
-                    attributes={
-                        _SPAN_KIND_ATTR: "CHAIN",
-                        "deep_agent.conversation_id": conversation_id,
-                        "deep_agent.user_id": user_id,
-                        "deep_agent.phase": "execution",
-                        "deep_agent.total_steps": len(steps),
-                        "deep_agent.start_from_step": start_from_step,
-                    },
-                )
-                if tracer
-                else _noop_span()
-            )
-            with exec_span_ctx:
-                for step in steps:
-                    step_num = step.get("step_number", 0)
-                    agent_name = step.get("agent_name", "Unknown")
-
-                    if step_num < start_from_step:
-                        continue
-
-                    meta: dict[str, Any] = {}
-                    async for event_str in _run_step(
-                        step,
-                        accumulated_context=accumulated_context,
-                        user_id=user_id,
-                        project_name=project_name,
-                        tracer=tracer,
-                        llm=llm,
-                        workflow_name=workflow_name,
-                    ):
-                        if event_str.startswith("__meta__:"):
-                            meta = json.loads(event_str[9:])
-                        else:
-                            yield event_str
-
-                    raw_result = meta.get("raw_result", "(no output)")
-                    summary = meta.get("summary", "")
-                    accumulated_context += (
-                        f"\nResult from step {step_num} ({agent_name}): "
-                        f"{raw_result[:4000]}\n"
-                    )
-
-                    if summary:
-                        step_summaries.append(
-                            f"Step {step_num} ({agent_name}): {summary}"
-                        )
-
-                    if meta.get("clarification"):
-                        remaining_steps = [
-                            s for s in steps if s.get("step_number", 0) > step_num
-                        ]
-                        # Another run that paused here may have been stopped: the answer is not for that one.
-                        await waiting_steps.begin_pause(
-                            run_id, plan, conversation_id, user_id, origin, step_num,
-                        )
-                        yield _sse_event({
-                            "type": "execution_paused",
-                            "paused_at_step": step_num,
-                            "remaining_steps": remaining_steps,
-                            "accumulated_context": accumulated_context,
-                        })
-                        await activity_manager.log_event(
-                            thread_id=thread_id,
-                            workflow_name=workflow_name,
-                            source="deep_agent_orchestrator",
-                            event_type="workflow_interrupted",
-                            finished_at=datetime.now(UTC),
-                        )
-                        return
-
-    except Exception as exc:
-        logger.error("Deep agent stream_execute failed: %s", type(exc).__name__)
-        yield _sse_event({"type": "error", "content": PLAN_FAILED_MESSAGE})
-        await activity_manager.log_event(
-            thread_id=thread_id,
-            workflow_name=workflow_name,
-            source="deep_agent_orchestrator",
-            event_type="workflow_error",
-            finished_at=datetime.now(UTC),
-        )
-        yield _sse_event({"type": "done", "summary": ""})
-        return
-
-    total_steps = len(steps)
-    executed_count = len(step_summaries)
-    completion_note = (
-        f"All {total_steps} steps completed."
-        if executed_count >= total_steps
-        else f"Completed {executed_count} of {total_steps} steps."
-    )
-
-    await activity_manager.log_event(
-        thread_id=thread_id,
-        workflow_name=workflow_name,
-        source="deep_agent_orchestrator",
-        event_type="workflow_completed",
-        finished_at=datetime.now(UTC),
-    )
-
-    yield _sse_event({
-        "type": "done",
-        "summary": completion_note,
-        "step_count": total_steps,
-        "completed_count": executed_count,
-    })
+def _first_context(prior_context: str, original_intent: str) -> str:
+    return prior_context or (f"Original request: {original_intent}\n" if original_intent else "")
 
 
 async def stream_resume_execute(
@@ -1019,237 +1077,41 @@ async def stream_resume_execute(
 # ---------------------------------------------------------------------------
 
 
-async def _run_step_to_stream(
-    run_id: str,
-    step: dict[str, Any],
-    *,
-    thread_id: str,
-    accumulated_context: str,
-    user_id: str,
-    project_name: str,
-    tracer: Any,
-    llm: Any | None,
-    waits_for: dict[str, Any],
-    response: str | None = None,
-    begun_id: str | None = None,
-    workflow_name: str = "Deep Agent",
-) -> dict[str, Any]:
-    """Execute a single plan step and publish events to a Redis Stream.
-
-    ``waits_for`` is what continues the plan when the step needs a reviewer.
-    ``response`` is the result of a step that was done after such an answer:
-    then nothing runs and the app is only told.
-
-    From here on the plan counts as begun, so no retry of its job repeats it.
-    ``begun_id`` is the mark of that job when the run had begun before it.
-
-    Returns a metadata dict with ``raw_result``, ``summary``, and
-    optionally ``clarification`` so the caller can update accumulated context.
-    With ``waiting`` the step is not over, with ``failed`` the plan cannot go on.
-    """
-    from app.features.agents import waiting_steps
-    from app.features.workflow import pause_gate
-    from app.features.workflow.agent_tester import run_standalone_agent_stream
-    from app.features.workflow.run_event_stream import mark_begun, publish_event
-
-    await mark_begun(begun_id or run_id, thread_id)
-    step_num = step.get("step_number", 0)
-    agent_id = step.get("agent_id", "")
-    agent_name = step.get("agent_name", "Unknown")
-    description = step.get("description", "")
-    expected_input = step.get("expected_input", "")
-
-    if response is not None:
-        return await _report_step(run_id, step_num, agent_name, response or "(no output)", True, llm)
-
-    await pause_gate.set_open_step(run_id, step_num)
-    await publish_event(run_id, {
-        "type": "step_start",
-        "step": step_num,
-        "agent_name": agent_name,
-        "description": description,
-    })
-
-    message = expected_input or description
-    if accumulated_context:
-        message = f"{accumulated_context}\nCurrent task: {message}"
-
-    step_text_parts: list[str] = []
-    thinking_parts: list[str] = []
-    done_response: str = ""
-    tools_were_called: bool = False
-    question: dict[str, Any] | None = None
-    may_wait = False
-    went_wrong = False
-
-    step_span_ctx = (
-        tracer.start_as_current_span(
-            f"step-{step_num}-{agent_name}",
-            attributes={
-                _SPAN_KIND_ATTR: "AGENT",
-                "deep_agent.step": step_num,
-                "deep_agent.agent_id": agent_id,
-                "deep_agent.agent_name": agent_name,
-            },
-        )
-        if tracer
-        else _noop_span()
-    )
-    timed_out = False
-    step_timeout = _get_step_timeout()
-
-    with step_span_ctx:
-        try:
-            async for chunk in run_standalone_agent_stream(
-                agent_id=agent_id,
-                message=message,
-                requester_user_id=user_id,
-                project_name_override=project_name,
-                timeout_seconds=step_timeout,
-                source_override="deep_agent_orchestrator",
-                workflow_name_override=workflow_name,
-                waits_for=waits_for,
-            ):
-                if not chunk.startswith("data: "):
-                    continue
-                try:
-                    event = json.loads(chunk[6:].strip())
-                except (json.JSONDecodeError, IndexError):
-                    continue
-
-                event_type = event.get("type", "")
-                if event_type == "chunk":
-                    content = event.get("content", "")
-                    step_text_parts.append(content)
-                elif event_type == "thinking":
-                    thinking_parts.append(event.get("content", ""))
-                elif event_type == "tool_call":
-                    tools_were_called = True
-                    await publish_event(run_id, {
-                        "type": "tool_call",
-                        "name": event.get("name", ""),
-                        "step": step_num,
-                    })
-                elif event_type == "tool_result":
-                    await publish_event(run_id, {
-                        "type": "tool_result",
-                        "name": event.get("name", ""),
-                        "step": step_num,
-                    })
-                elif event_type == "done":
-                    done_response = event.get("response", "")
-                elif event_type == "interrupt":
-                    question = event
-                elif event_type == "error":
-                    went_wrong, may_wait = True, bool(event.get("may_wait"))
-                    await publish_event(run_id, {
-                        "type": "step_error",
-                        "step": step_num,
-                        "content": event.get("message", "Agent error"),
-                    })
-                elif event_type == "terminated":
-                    timed_out = True
-
-        except asyncio.TimeoutError:
-            timed_out = True
-            logger.warning(
-                "Deep agent step %d (%s) timed out after %ds",
-                step_num, agent_name, step_timeout,
-            )
-        except Exception as exc:
-            logger.error(
-                "Deep agent step %d (%s) failed: %s",
-                step_num, agent_name, type(exc).__name__,
-            )
-            went_wrong = True
-            await publish_event(run_id, {
-                "type": "step_error",
-                "step": step_num,
-                "content": STEP_FAILED_MESSAGE,
-            })
-
-    if question:
-        failed = await waiting_steps.begin_waiting(waits_for, question)
-        return {"failed": failed} if failed else {"waiting": True}
-    if may_wait:
-        return {"failed": waiting_steps.NOT_KNOWN}
-    if timed_out or went_wrong:
-        # The plan goes on. The agent may have asked all the same, just before it was cut off.
-        await waiting_steps.close_questions(run_id, "plan_went_on", waiting_steps.WENT_ON)
-
-    if timed_out:
-        partial = "".join(step_text_parts) or "".join(thinking_parts) or ""
-        if len(partial) > _PARTIAL_OUTPUT_THRESHOLD:
-            raw_result = partial
-            timeout_note = f"(Step timed out after {step_timeout}s — partial output shown)\n\n{raw_result}"
-            await publish_event(run_id, {
-                "type": "step_done",
-                "step": step_num,
-                "result": timeout_note,
-                "raw_output": raw_result,
-                "timed_out": True,
-            })
-            return {"raw_result": raw_result, "summary": timeout_note, "clarification": None}
-
-        timeout_msg = (
-            f"Step timed out after {step_timeout}s."
-            + (f" Partial output: {partial[:500]}" if partial else "")
-        )
-        await publish_event(run_id, {
-            "type": "step_error",
-            "step": step_num,
-            "content": timeout_msg,
-        })
-        return {"raw_result": timeout_msg, "summary": "", "clarification": None}
-
-    raw_result = "".join(step_text_parts)
-    if not raw_result and done_response:
-        raw_result = done_response
-    if not raw_result and thinking_parts:
-        raw_result = "".join(thinking_parts)
-    return await _report_step(
-        run_id, step_num, agent_name, raw_result or "(no output)", tools_were_called, llm,
-    )
-
-
-async def _report_step(
-    run_id: str, step_num: int, agent_name: str, raw_result: str, tools_were_called: bool, llm: Any | None,
-) -> dict[str, Any]:
-    """Tell the app how a step ended. Returns what ``_run_step_to_stream`` does."""
+async def _publish_all(run_id: str, events: AsyncGenerator[dict[str, Any], None]) -> None:
+    """Send these events to the app. When one cannot be sent, who made it deals with that."""
     from app.features.workflow.run_event_stream import publish_event
 
-    clarification = await _detect_step_clarification(llm, raw_result)
-    if clarification:
-        await publish_event(run_id, {
-            "type": "step_clarification",
-            "step": step_num,
-            "agent_name": agent_name,
-            "message": clarification["message"],
-            "questions": clarification["questions"],
-            "raw_output": raw_result,
-        })
-        return {"raw_result": raw_result, "summary": "", "clarification": clarification}
+    async with aclosing(events):
+        try:
+            event = await anext(events)
+            while True:
+                try:
+                    await publish_event(run_id, event)
+                except Exception as exc:
+                    event = await events.athrow(exc)
+                else:
+                    event = await anext(events)
+        except StopAsyncIteration:
+            return
 
-    if _detect_incomplete_step(raw_result, tools_were_called):
-        error_msg = (
-            f"Step {step_num} ({agent_name}) ended without performing any actions. "
-            f"The agent indicated intent to proceed but did not invoke any tools."
-        )
-        logger.warning("Incomplete deep-agent step detected: %s", error_msg)
-        await publish_event(run_id, {
-            "type": "step_error",
-            "step": step_num,
-            "content": error_msg,
-        })
-        return {"raw_result": raw_result, "summary": "", "clarification": None}
 
-    await publish_event(run_id, {
-        "type": "step_done",
-        "step": step_num,
-        "result": raw_result,
-        "raw_output": raw_result,
-    })
-    return {"raw_result": raw_result, "summary": raw_result, "clarification": None}
+async def _run_step_to_stream(run: _Execution, step: dict[str, Any]) -> None:
+    """``_run_step`` on the Redis Stream of the run.
+
+    From here on the plan counts as begun, so no retry of its job repeats it.
+    With ``run.step_response`` the first step was done after a reviewer's answer:
+    then nothing runs and the app is only told.
+    """
+    from app.features.workflow import pause_gate
+    from app.features.workflow.run_event_stream import mark_begun, publish_event
+
+    await mark_begun(run.begun_id or run.run_id, run.thread_id)
+    step_num = step.get("step_number", 0)
+    if run.step_response is not None and step_num == run.start_from_step:
+        await publish_event(run.run_id, await _report_step(run, step, run.step_response or "(no output)", True))
+        return
+    await pause_gate.set_open_step(run.run_id, step_num)
+    await _publish_all(run.run_id, _run_step(run, step))
 
 
 async def end_run(run_id: str, error: str | None, note: str = "") -> None:
@@ -1381,206 +1243,29 @@ async def execute_plan_to_stream(
     """Execute an approved plan and publish events to a Redis Stream.
 
     With ``step_response`` the first step has been done already, with this
-    result, after ``completed_before`` others. For ``begun_id`` see ``_run_step_to_stream``.
+    result, after ``completed_before`` others. For ``begun_id`` see ``_Execution``.
 
     Called by the arq worker so execution runs independently of any HTTP
     connection. The frontend subscribes to the stream for real-time updates.
 
     Returns a result dict with status and summary.
     """
-    from app.features.agents import waiting_steps
-    from app.features.workflow.run_event_stream import (
-        add_plan_run,
-        mark_plan_begun,
-        publish_event,
-        run_until_stopped,
-        was_stopped,
+    run = _Execution(
+        run_id=run_id,
+        plan=plan,
+        conversation_id=conversation_id,
+        user_id=user_id,
+        original_intent=original_intent,
+        origin=origin,
+        start_from_step=start_from_step,
+        context=_first_context(prior_context, original_intent),
+        on_worker=True,
+        step_response=step_response,
+        completed=completed_before,
+        begun_id=begun_id,
     )
-
-    workflow_name = _resolve_workflow_name(origin)
-    thread_id = waiting_steps.plan_thread(conversation_id)
-
-    steps = plan.get("steps", [])
-    if not steps:
-        await publish_event(run_id, {"type": "error", "content": "Plan has no steps to execute."})
-        await publish_event(run_id, {"type": "done", "summary": ""})
-        return {"status": "error", "detail": "Plan has no steps to execute."}
-
-    if await was_stopped(run_id):  # maybe long ago: the conversation may have a newer plan
-        if await _is_stop_told(run_id):
-            return dict(_STOPPED)
-        return await _end_stopped(run_id, conversation_id, user_id, workflow_name)
-
-    exec_started_at = datetime.now(UTC)
-    await add_plan_run(thread_id, run_id)
-    await mark_plan_begun(thread_id, run_id)
-    await _update_conversation_status(conversation_id, user_id, "executing")
-    await activity_manager.log_event(
-        thread_id=thread_id,
-        workflow_name=workflow_name,
-        source="deep_agent_orchestrator",
-        event_type="workflow_started",
-        actor_name="deep_agent_executor",
-        started_at=exec_started_at,
-    )
-
-    tracer = _get_tracer()
-    project_name = get_main_agentic_input_project_name()
-
-    llm = None
-    llm_cfg: dict[str, Any] = {}
-    try:
-        llm, llm_cfg = await _get_llm_with_fallback()
-    except Exception as exc:
-        logger.warning("Could not init LLM for step summarization: %s", type(exc).__name__)
-
-    step_summaries: list[str] = []
-    accumulated_context = prior_context or (
-        f"Original request: {original_intent}\n" if original_intent else ""
-    )
-
-    try:
-        with project_scope(project_name):
-            exec_span_ctx = (
-                tracer.start_as_current_span(
-                    "deep-agent-execute",
-                    attributes={
-                        _SPAN_KIND_ATTR: "CHAIN",
-                        "deep_agent.conversation_id": conversation_id,
-                        "deep_agent.user_id": user_id,
-                        "deep_agent.phase": "execution",
-                        "deep_agent.total_steps": len(steps),
-                        "deep_agent.start_from_step": start_from_step,
-                        "deep_agent.run_id": run_id,
-                    },
-                )
-                if tracer
-                else _noop_span()
-            )
-            with exec_span_ctx:
-                for step in steps:
-                    step_num = step.get("step_number", 0)
-                    agent_name = step.get("agent_name", "Unknown")
-
-                    if step_num < start_from_step:
-                        continue
-
-                    try:
-                        meta = await run_until_stopped(run_id, _run_step_to_stream(
-                            run_id,
-                            step,
-                            thread_id=thread_id,
-                            accumulated_context=accumulated_context,
-                            user_id=user_id,
-                            project_name=project_name,
-                            tracer=tracer,
-                            llm=llm,
-                            waits_for={
-                                "run_id": run_id, "plan": plan, "conversation_id": conversation_id,
-                                "user_id": user_id, "original_intent": original_intent, "origin": origin,
-                                "step_number": step_num, "agent_name": agent_name, "context": accumulated_context,
-                                "completed": completed_before + len(step_summaries),
-                            },
-                            response=step_response if step_num == start_from_step else None,
-                            begun_id=begun_id,
-                            workflow_name=workflow_name,
-                        ))
-                    except RunStoppedError:
-                        return await _end_stopped(run_id, conversation_id, user_id, workflow_name)
-
-                    if meta.get("failed"):
-                        await _record_failed_execution(
-                            run_id, conversation_id, user_id, workflow_name, meta["failed"],
-                        )
-                        return {"status": "error", "detail": meta["failed"]}
-                    if meta.get("waiting"):
-                        if await was_stopped(run_id):  # nobody reads the flag after this
-                            return await _end_stopped(run_id, conversation_id, user_id, workflow_name)
-                        await activity_manager.log_event(
-                            thread_id=thread_id,
-                            workflow_name=workflow_name,
-                            source="deep_agent_orchestrator",
-                            event_type="workflow_interrupted",
-                            finished_at=datetime.now(UTC),
-                        )
-                        return {"status": "waiting", "waiting_at_step": step_num}
-
-                    raw_result = meta.get("raw_result", "(no output)")
-                    summary = meta.get("summary", "")
-                    accumulated_context += (
-                        f"\nResult from step {step_num} ({agent_name}): "
-                        f"{raw_result[:4000]}\n"
-                    )
-
-                    await _persist_step_result(
-                        conversation_id, step_num, agent_name, meta,
-                    )
-
-                    if summary:
-                        step_summaries.append(
-                            f"Step {step_num} ({agent_name}): {summary}"
-                        )
-
-                    if meta.get("clarification"):
-                        remaining_steps = [
-                            s for s in steps if s.get("step_number", 0) > step_num
-                        ]
-                        await waiting_steps.close_questions(run_id)  # the answer starts a run of its own
-                        await waiting_steps.begin_pause(
-                            run_id, plan, conversation_id, user_id, origin, step_num,
-                        )
-                        await publish_event(run_id, {
-                            "type": "execution_paused",
-                            "paused_at_step": step_num,
-                            "remaining_steps": remaining_steps,
-                            "accumulated_context": accumulated_context,
-                        })
-                        if await was_stopped(run_id):  # nobody reads the flag after this
-                            return await _end_stopped(run_id, conversation_id, user_id, workflow_name)
-                        await activity_manager.log_event(
-                            thread_id=thread_id,
-                            workflow_name=workflow_name,
-                            source="deep_agent_orchestrator",
-                            event_type="workflow_interrupted",
-                            finished_at=datetime.now(UTC),
-                        )
-                        return {"status": "paused", "paused_at_step": step_num}
-
-    except Exception as exc:
-        logger.error("Deep agent execute_plan_to_stream failed: %s", type(exc).__name__)
-        reason = text_for_people(exc)
-        await _record_failed_execution(run_id, conversation_id, user_id, workflow_name, reason)
-        return {"status": "error", "detail": reason}
-
-    total_steps = len(steps)
-    executed_count = completed_before + len(step_summaries)
-    completion_note = (
-        f"All {total_steps} steps completed."
-        if executed_count >= total_steps
-        else f"Completed {executed_count} of {total_steps} steps."
-    )
-    await waiting_steps.close_questions(run_id)
-    await publish_event(run_id, {
-        "type": "done",
-        "summary": completion_note,
-        "step_count": total_steps,
-        "completed_count": executed_count,
-    })
-    await _persist_message(
-        conversation_id, "assistant",
-        completion_note,
-        "execution_done",
-        {"step_count": total_steps, "completed_count": executed_count, "run_id": run_id},
-    )
-    await _update_conversation_status(conversation_id, user_id, "completed")
-    await activity_manager.log_event(
-        thread_id=thread_id,
-        workflow_name=workflow_name,
-        source="deep_agent_orchestrator",
-        event_type="workflow_completed",
-        finished_at=datetime.now(UTC),
-    )
-    return {"status": "completed", "summary": completion_note}
+    await _publish_all(run_id, _execute(run))
+    return run.result
 
 
 async def resume_execute_to_stream(
