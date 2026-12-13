@@ -3,6 +3,7 @@
 import asyncio
 import os
 import time
+from datetime import UTC, datetime
 
 import pytest
 
@@ -56,10 +57,69 @@ def test_without_a_folder_there_is_nothing_to_do(tmp_path):
     assert cleanup.cleanup_stale_files(ttl_seconds=1, shared_dir=str(tmp_path / "gone")) == 0
 
 
-async def test_a_fault_does_not_end_the_clean_up(monkeypatch):
+HOUR, DAY = 3600, 86400
+
+
+@pytest.fixture
+def sweep(folder, fake_db, monkeypatch):
+    """One round of the clean-up, as the app runs it."""
+    monkeypatch.setattr(cleanup, "get_shared_files_dir", lambda: folder.root)
+
+    async def once():
+        rounds = iter([None])
+
+        async def sleep(_):
+            if next(rounds, "over") == "over":
+                raise asyncio.CancelledError
+
+        monkeypatch.setattr(cleanup.asyncio, "sleep", sleep)
+        with pytest.raises(asyncio.CancelledError):
+            await cleanup.shared_files_cleanup_loop()
+
+    return once
+
+
+def approval(fake_db, status: str, answered_before: float | None = None) -> None:
+    at = None if answered_before is None else datetime.fromtimestamp(time.time() - answered_before, UTC).isoformat()
+    fake_db.table("approvals").insert({"thread_id": "t-1", "status": status, "resolved_at": at}).execute()
+
+
+async def test_without_a_run_that_waits_they_go_after_an_hour(folder, sweep, fake_db):
+    approval(fake_db, "approved", answered_before=2 * HOUR)
+    new, old = folder("new.pdf", HOUR - 60), folder("old.pdf", HOUR + 60)
+    await sweep()
+    assert new.exists() and not old.exists()
+
+
+async def test_while_a_run_waits_for_a_reviewer_they_stay_for_a_week(folder, sweep, fake_db):
+    approval(fake_db, "pending")
+    days, weeks = folder("days.pdf", 6 * DAY), folder("weeks.pdf", 8 * DAY)
+    await sweep()
+    assert days.exists() and not weeks.exists()
+
+
+@pytest.mark.parametrize("status", ["approved", "rejected"])
+async def test_the_run_that_was_just_answered_still_finds_them(folder, sweep, fake_db, status):
+    approval(fake_db, status, answered_before=60)
+    file = folder("report.pdf", DAY)
+    await sweep()
+    assert file.exists()
+
+
+async def test_while_nobody_can_tell_whether_a_run_waits_they_stay(folder, sweep, monkeypatch, caplog):
+    async def down():
+        raise ConnectionError("postgresql://secret")
+
+    monkeypatch.setattr(cleanup.approval_dal, "list_all_pending_thread_ids", down)
+    file = folder("report.pdf", DAY)
+    await sweep()
+    assert file.exists() and "secret" not in caplog.text
+
+
+async def test_a_fault_does_not_end_the_clean_up(fake_db, monkeypatch):
     calls = []
 
-    def broken():
+    def broken(**_):
         calls.append(1)
         if len(calls) == 3:
             raise asyncio.CancelledError

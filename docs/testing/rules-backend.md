@@ -218,6 +218,7 @@ app really has, so a new route without a decision fails there.
 | Records of a finished plan go after 30 days. What could still refuse or continue something stays | `old_records_of_plans`: `the_records_of_a_finished_plan_go_after_30_days`, `a_plan_that_waits_for_a_reviewer_stays_and_can_be_answered` |
 | Where a run came from is forgotten after its time | `run_origin`: `old_origins_are_removed` |
 | Files in the shared folder go after their time, the history of prompts stays | `old_files_go`: `exactly_after_its_time`, `the_history_stays_and_empty_folders_go` |
+| While a run waits for a reviewer, or was just answered, they stay for a week instead of an hour | `old_files_go`: `while_a_run_waits_for_a_reviewer_they_stay_for_a_week`, `the_run_that_was_just_answered_still_finds_them`, `while_nobody_can_tell_whether_a_run_waits_they_stay` |
 | Files of the documents-reader are kept for seven days at most | reader `documents_are_kept`: `a_file_is_kept_for_seven_days` |
 | A fault does not end a clean-up for good | `old_files_go`: `a_fault_does_not_end_the_clean_up`; reader `documents_are_kept`: `the_cleanup_goes_on_after_an_error` |
 
