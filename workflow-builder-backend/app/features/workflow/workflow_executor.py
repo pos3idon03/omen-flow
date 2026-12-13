@@ -1171,6 +1171,18 @@ async def _end_cancelled(run: _Run, way: _Way, held: thread_lock.Hold) -> dict[s
     return question
 
 
+async def _end_refused(run: _Run, held: thread_lock.Hold, refusal: ApprovalOutOfDateError) -> None:
+    """Record the end of a run whose answer the graph refused: another question can wait on the thread by then."""
+
+    async def record() -> None:
+        question = None
+        if not isinstance(refusal, ApprovedToolGoneError):  # its question still waits, and is ended by ``_hold``
+            question = await reviewer_questions.question_left(run.compiled, run.config, run.thread_id)
+        await run.record_end("workflow_interrupted" if question else "workflow_error")
+
+    await held.finish(record)
+
+
 async def _run_to_end(run: _Run, way: _Way, start: str, source: str = "chat") -> None:
     """``_events`` for a caller who waits for the end: ``run`` has all that came of it then.
 
@@ -1199,6 +1211,9 @@ async def _run_to_end(run: _Run, way: _Way, start: str, source: str = "chat") ->
         raise WorkflowExecutionError(
             _with_note(text_for_people(failed.cause), failed.note),
         ) from failed.__cause__
+    except ApprovalOutOfDateError as refusal:
+        await _end_refused(run, held, refusal)
+        raise
     except Exception:
         await run.record_end("workflow_error")
         raise
@@ -1422,8 +1437,11 @@ async def _run_graph_to_stream(run: _Run) -> dict[str, Any]:
         if question := await _end_cancelled(run, _QUEUE, held):
             await publish_event(run_id, await _question_event(run, held, _QUEUE, question))
         raise
-    except (RunStoppedError, ApprovalOutOfDateError, QuestionStoppedError):
-        raise  # told by the caller. A stop is recorded with the release
+    except ApprovalOutOfDateError as refusal:
+        await _end_refused(run, held, refusal)
+        raise  # told by the caller, as the next two
+    except (RunStoppedError, QuestionStoppedError):
+        raise  # a stop is recorded with the release
     except Exception as exc:
         logger.error("Run failed: thread=%s error=%s", thread_id, type(exc).__name__)
         await run.record_end("workflow_error")
