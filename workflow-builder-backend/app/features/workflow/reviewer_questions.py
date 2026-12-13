@@ -109,10 +109,10 @@ async def ask(
         requested_by=requested_by, workflow_name=workflow_name, user_message=user_message,
         target_type=target_type,
     )
-    return _as_asked(interrupt, approval)
+    return as_asked(interrupt, approval)
 
 
-def _as_asked(interrupt: dict[str, Any], approval: dict[str, Any] | None) -> dict[str, Any]:
+def as_asked(interrupt: dict[str, Any], approval: dict[str, Any] | None) -> dict[str, Any]:
     """The question as the app gets it in an event, with what only its ``approval`` knows."""
     from app.features.approvals import approval_resume
 
@@ -145,7 +145,7 @@ async def question_left(
     approval = next(
         (r for r in rows if r["status"] == "pending" and pause_gate.shows(r.get("interrupt_data") or {}, pause)), None,
     )
-    return _as_asked(interrupt, approval)
+    return as_asked(interrupt, approval)
 
 
 async def dispatch_approval(

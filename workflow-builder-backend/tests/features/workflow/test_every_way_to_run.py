@@ -21,7 +21,7 @@ from langgraph.types import Send, interrupt
 from app.features.approvals import approval_manager, approval_resume
 from app.features.observability import activity_manager
 from app.features.queue import worker
-from app.features.workflow import pause_gate, run_event_stream, thread_lock, workflow_executor
+from app.features.workflow import pause_gate, reviewer_questions, run_event_stream, thread_lock, workflow_executor
 from app.graph.nodes.agent_node.reviewed_calls import answer_call
 from app.graph.nodes.agent_node.tool_execution import build_guard_data
 from app.graph.state import WorkflowState
@@ -30,6 +30,7 @@ from tests.features.approvals.agent_kit import call
 from tests.features.approvals.conftest import cut_off, rows, run, work  # noqa: F401
 from tests.features.approvals.test_stop_and_shutdown import Gate, reached, slow
 
+CHECK, CHECK_NAME = reviewer_questions, "check_interrupt"
 GOLDEN = Path(__file__).with_name("every_way_to_run.json")
 SECRET = "purple elephant"
 SENTENCE = "This model is switched off."
@@ -471,6 +472,25 @@ def at_the_record(kind: str, how: str):
     return scenario
 
 
+def at_the_call(module, name: str, how: str, *asks, only: str | None = None, go_on: bool = False):
+    """``how`` comes while the run waits for this call, which returns only with ``go_on``."""
+    async def scenario(story, way):
+        real, gate = getattr(module, name), Gate()
+
+        async def wait(*args, **kwargs):
+            if (only is None or args[-1]["type"] == only) and not gate.reached.is_set():
+                await gate()
+            return await real(*args, **kwargs)
+
+        story.patch.setattr(module, name, wait)
+        story.compile(LAST, *((step, story.asks(channel)) for step, channel in asks))
+        task = asyncio.create_task(story.go(way))
+        await asyncio.wait({task, asyncio.create_task(gate.reached.wait())}, return_when=asyncio.FIRST_COMPLETED, timeout=2)
+        if not task.done():
+            await story.stopped_at(gate, task, how, go_on)
+    return scenario
+
+
 async def stopped_while_it_waits(story, way):
     story.compile(LAST, ("ask", story.asks(REVIEWER)))
     await story.go(way, attachments=[{"original_name": "a.pdf", "file_type": "pdf", "document_id": "doc-1"}])
@@ -509,6 +529,15 @@ FROM_THE_START = {
     "shutdown at the end": at_the_record("workflow_completed", "shutdown"),
     "stop at the question": at_the_record("workflow_interrupted", "stop"),
     "shutdown at the question": at_the_record("workflow_interrupted", "shutdown"),
+    "shutdown at the check": at_the_call(CHECK, CHECK_NAME, "shutdown", ("ask", REVIEWER), go_on=True),
+    "shutdown after the end": at_the_call(workflow_executor, "_dispatch_memory_extraction", "shutdown"),
+    "shutdown as the end is told": at_the_call(run_event_stream, "publish_event", "shutdown", only="done", go_on=True),
+    "shutdown as it tells its question": at_the_call(
+        run_event_stream, "publish_event", "shutdown", ("ask", REVIEWER), only="interrupt", go_on=True,
+    ),
+    "stop as it tells its question": at_the_call(
+        run_event_stream, "publish_event", "elsewhere", ("ask", REVIEWER), only="interrupt", go_on=True,
+    ),
     "stop while it waits": stopped_while_it_waits, "stop before it began": stopped_before_it_began,
 }
 

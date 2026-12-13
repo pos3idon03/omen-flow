@@ -230,7 +230,8 @@ async def test_a_graph_cannot_run_without_its_thread(run):
     """The shared place every run goes through, so a new way in is safe by default."""
     config = workflow_executor._build_run_config("t-1", {}, "wf-1")
     with pytest.raises(RuntimeError):
-        await workflow_executor._run_graph(run.compiled, {"messages": []}, config)
+        begun = workflow_executor._Run(run.compiled, {}, config, "t-1", "wf-1", "x", None, None, query={"messages": []})
+        await anext(workflow_executor._events(begun, workflow_executor._DIRECT))
     async with thread_lock.hold("t-1") as held:
         pass
     with pytest.raises(RuntimeError):  # nor with a hold that has ended

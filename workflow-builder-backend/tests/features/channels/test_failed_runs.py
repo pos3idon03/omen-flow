@@ -19,6 +19,7 @@ from app.features.workflow import (
     thread_lock,
     workflow_executor,
 )
+from app.utils.errors import WorkflowExecutionError
 from tests.features.channels.test_slack_events import pending_row, routed  # noqa: F401
 
 GENERIC = "Something went wrong while working on that request. Please ask again."
@@ -228,6 +229,7 @@ async def test_a_cancelled_run_writes_the_terminal_event(monkeypatch, fake_redis
 
     async def cancelled(*a, **k):
         raise asyncio.CancelledError
+        yield
 
     async def nothing(*a, **k):
         return None
@@ -242,7 +244,7 @@ async def test_a_cancelled_run_writes_the_terminal_event(monkeypatch, fake_redis
     monkeypatch.setattr(workflow_executor.activity_manager, "log_event", log_event)
     monkeypatch.setattr(workflow_executor, "_get_or_compile", compiled)
     monkeypatch.setattr(workflow_executor, "_build_run_config", lambda *a, **k: {})
-    monkeypatch.setattr(workflow_executor, "_run_graph", cancelled)
+    monkeypatch.setattr(workflow_executor, "_events", cancelled)
     monkeypatch.setattr(workflow_executor, "_cleanup_ephemeral_stores", nothing)
     monkeypatch.setattr(workflow_executor, "retrieve_soul_context", soul)
     monkeypatch.setattr(workflow_executor, "_retrieve_memories_safe", nothing)
@@ -271,25 +273,21 @@ async def test_graph_errors_are_logged_by_type(caplog, fake_redis):
     class Compiled:
         checkpointer = object()
 
-        def astream(self, *a, **k):
-            raise RuntimeError("purple elephant")
+        def astream(self, query, **k):
+            raise KeyError("purple elephant") if query is None else RuntimeError("purple elephant")
 
-    async def resume(*a, **k):
-        raise KeyError("purple elephant")
+    async def fail():
+        run = workflow_executor._Run(Compiled(), {}, {"configurable": {"thread_id": "t-1"}}, "t-1", "wf-1", "x", None, None)
+        run.query = {}
+        with pytest.raises(WorkflowExecutionError):
+            async with thread_lock.hold("t-1"):
+                await workflow_executor._run_to_end(run, workflow_executor._DIRECT)
 
     caplog.set_level(logging.DEBUG)
-    original = workflow_executor._auto_resume_from_checkpoint
-    workflow_executor._auto_resume_from_checkpoint = resume
-    try:
-        with pytest.raises(Exception):
-            async with thread_lock.hold("t-1"):
-                await workflow_executor._run_graph(Compiled(), {}, {"configurable": {"thread_id": "t-1"}})
-        Compiled.checkpointer = None
-        with pytest.raises(Exception):
-            async with thread_lock.hold("t-1"):
-                await workflow_executor._run_graph(Compiled(), {}, {"configurable": {"thread_id": "t-1"}})
-    finally:
-        workflow_executor._auto_resume_from_checkpoint = original
+    await fail()
+    assert "KeyError" in caplog.text  # it was tried again
+    Compiled.checkpointer = None
+    await fail()
     assert "purple elephant" not in caplog.text
     assert "RuntimeError" in caplog.text
 

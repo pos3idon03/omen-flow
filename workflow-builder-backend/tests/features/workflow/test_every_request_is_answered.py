@@ -261,18 +261,20 @@ async def test_an_agent_at_its_limit_after_an_approval(begin, answer, said):  # 
 
 async def test_the_limit_is_also_told_when_the_run_was_repeated(run, steps, from_slack, monkeypatch):  # noqa: F811
     """A step failed, the run went on from its last checkpoint and then came to the limit."""
-    real, failed = workflow_executor._auto_resume_from_checkpoint, []
+    real, failed, config = workflow_executor._build_run_config, [], {}
 
     async def fail_once():
         if not failed:
             failed.append(1)
+            config["recursion_limit"] = 1
             raise RuntimeError(SECRET)
 
-    async def again(compiled, config, project):
-        return await real(compiled, {**config, "recursion_limit": 1}, project)
+    def build(*args):
+        config.update(real(*args))
+        return config
 
     run.compiled, steps.plan, steps.begins = steps.compiled, [], fail_once
-    monkeypatch.setattr(workflow_executor, "_auto_resume_from_checkpoint", again)
+    monkeypatch.setattr(workflow_executor, "_build_run_config", build)
     assert await from_slack() == [AT_LIMIT]
 
 
