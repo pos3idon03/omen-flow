@@ -55,7 +55,8 @@ def test_code_in_the_sandbox_does_not_reach_the_app(workshop, as_user):
     note = tag()
     doors = [("redis", 6379), ("app-db", 5432), ("supabase-gateway", 8000), ("workflow-builder-backend", 8000),
              ("sandbox-service", 8005), ("mcp-word", 8025)]
-    places = [(place, port) for name, port in doors for place in (name, *inside(name, "hostname", "-i").split())]
+    # By address. A name would be looked up outside this computer, as the sandbox does not know those of the app.
+    places = [(address, port) for name, port in doors for address in inside(name, "hostname", "-i").split()]
     code = f"""
 import socket
 open_doors = []
@@ -74,6 +75,19 @@ print('open:', open_doors)
     as_user.start(workshop.workflow(skills=[workshop.sandbox]), f"Look {note}").finished(limit=90)
     assert "open: []" in results(note)[1]
     assert "No such file" in results(note)[1]
+
+
+def test_one_more_conversation_than_there_are_sandboxes_still_gets_one():
+    """It replaces the one that was used longest ago. Before, the service did not answer anybody after that."""
+    said = python_in("workflow-worker", """
+import os, httpx
+service = httpx.Client(base_url="http://sandbox-service:8005", timeout=30,
+                       headers={"x-sandbox-api-key": os.environ["SANDBOX_API_KEY"]})
+for _ in range(11):
+    last = service.post("/sessions").raise_for_status().json()["session_id"]
+print(service.post(f"/sessions/{last}/exec", json={"command": "echo it works", "timeout": 10}).json()["stdout"])
+""")
+    assert "it works" in said
 
 
 def test_the_sandbox_refuses_who_does_not_have_its_key():
