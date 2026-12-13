@@ -17,7 +17,7 @@ vi.mock('../api/agents');
 
 const CHOOSE = 'Select which of the proposed MCP tools to include.';
 const USE = { name: 'Use this prompt' };
-const tool = (id: string, name: string) => ({ id, name, source_tool: '', description: '' });
+const tool = (id: string, name: string, source_tool = '') => ({ id, name, source_tool, description: '' });
 
 let send: (event: AgentPlannerStreamEvent) => void;
 const updatePrompt = vi.fn();
@@ -28,7 +28,7 @@ beforeEach(() => {
   asRole('Builder');
   vi.spyOn(apiClient, 'get').mockRejectedValue(new Error('offline'));
   useUIStore.setState({ toasts: [] });
-  useToolStore.setState({ tools: [tool('w', 'Word'), tool('x', 'Excel'), tool('m', 'Maps')] as never, fetchTools: vi.fn() });
+  useToolStore.setState({ tools: [tool('w', 'Word'), tool('x', 'Excel'), tool('m', 'Maps', 'google_maps')] as never, fetchTools: vi.fn() });
   usePromptStore.setState({
     prompts: [{ id: 'p', name: 'From the library', role: 'L', task: 'L', constraints: 'L', structure: 'L' }] as never,
     fetchPrompts: vi.fn(), updatePrompt,
@@ -91,14 +91,14 @@ describe('"Use this prompt"', () => {
   });
 
   it.each([
-    ['those that were ticked', ['Maps'], ['x', 'm']], ['none when none was ticked', [], ['x']],
+    ['those that were ticked', ['Maps'], ['x', 'm']], ['one that goes by its other name', ['google_maps'], ['x', 'm']], ['none when none was ticked', [], ['x']],
   ])('adds to the chosen tools %s, not those of the text', async (_what, ticked, skills) => {
     await tab('Skills');
     await userEvent.click(screen.getByRole('button', { name: /Custom/ }));
     await userEvent.click(screen.getByRole('checkbox', { name: /Excel/ }));
     await userEvent.type(screen.getByPlaceholderText(/Describe the agent/), 'A planner{Enter}');
     await act(async () => {
-      send({ type: 'awaiting_tool_selection', message: CHOOSE, planner_analysis: {}, recommended_tools: ['Word', 'Maps'].map((name) => ({ name, reason: '' })) });
+      send({ type: 'awaiting_tool_selection', message: CHOOSE, planner_analysis: {}, recommended_tools: ['Word', 'Maps', 'google_maps'].map((name) => ({ name, reason: '' })) });
     });
     await userEvent.click(screen.getByRole('button', { name: 'Clear all' }));
     // The last one is that of the chat; the Skills tab has one as well.

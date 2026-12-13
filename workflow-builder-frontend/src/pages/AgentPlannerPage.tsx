@@ -13,6 +13,7 @@ import { AGENT_DEFAULT_PROMPT, getDefaultConfig } from '../utils/nodeDefaults';
 import type { PlannedPrompt } from '../utils/parsePlannedPrompt';
 import { useToolStore } from '../stores/toolStore';
 import type { PromptConfig } from '../types/node';
+import type { ToolResponse } from '../types/tool';
 
 interface PlannerLocationState {
   initialIntent?: string;
@@ -68,8 +69,10 @@ export default function AgentPlannerPage() {
   const fillPrompt = ({ fields, tools: names }: PlannedPrompt) => {
     const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
     const skills = (config.skills as string[]) || [];
-    const found = tools.filter((t) => !skills.includes(t.id) && names.some((name) => same(name, t.name)));
-    const missing = names.filter((name) => !tools.some((t) => same(name, t.name)));
+    // The planner reads both names of a tool and may use either.
+    const isNamed = (t: ToolResponse, name: string) => same(name, t.name) || same(name, t.source_tool || '');
+    const found = tools.filter((t) => !skills.includes(t.id) && names.some((name) => isNamed(t, name)));
+    const missing = names.filter((name) => !tools.some((t) => isNamed(t, name)));
 
     setConfig({
       ...config,

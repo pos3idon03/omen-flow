@@ -20,6 +20,7 @@ describe('an answer of the planner', () => {
     ['another level and case', '# SECTION 1: ROLE\nA\n## section 2: sop\nB'],
     ['spaces round the colon', '### Section 1 : Role \nA\n###  Section 2:SOP\nB'],
     ['bold headings and Windows lines', '### **Section 1: Role**\r\nA\r\n### **Section 2: SOP**\r\nB'],
+    ['lines between the sections', '### Section 1: Role\nA\n\n---\n\n### Section 2: SOP\nB\n\n---\n'],
     ['a sentence before', 'Here it is.\n\n### Section 1: Role\nA\n### Section 2: SOP\nB'],
   ])('is read with %s', (_what, answer) => {
     expect(parsePlannedPrompt(answer)).toEqual({ fields: { role: 'A', task: 'B' }, tools: [] });

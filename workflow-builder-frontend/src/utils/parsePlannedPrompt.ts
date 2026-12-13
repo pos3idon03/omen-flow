@@ -19,7 +19,8 @@ export function parsePlannedPrompt(answer: string): PlannedPrompt | null {
   let open = -1;
   let start = 0;
   const close = (end: number) => {
-    if (open >= 0) texts[open] = answer.slice(start, end).trim() || undefined;
+    // Models like to draw a line between the sections
+    if (open >= 0) texts[open] = answer.slice(start, end).trim().replace(/(^|\n)\s*-{3,}$/, '').trim() || undefined;
   };
   for (const heading of answer.matchAll(HEADING)) {
     const section = SECTIONS.indexOf(heading[2].toLowerCase());
