@@ -6,7 +6,7 @@ storage are stand-ins (`fakes/`). Which test proves which rule: [docs/testing/ru
 
 ## Run them
 
-Needed: Docker with Compose 2.24 or newer, Python 3.12 (or `uv`), and about 8 GB of free memory.
+Needed: Docker with Compose 2.24 or newer, Python 3.12 (or `uv`), and 2 GB of memory for the running app.
 
 ```sh
 e2e/run.sh                          # everything

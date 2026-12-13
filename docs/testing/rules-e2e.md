@@ -53,7 +53,7 @@ agent does outside is counted by a stand-in, so "nothing happens" means that no 
 | An agent makes Word, Excel, PowerPoint and PDF files and reads them again | `test_documents`: `an_agent_makes_office_files_and_reads_them_again` |
 | A web search gives the agent what was found | `test_tools`: `the_agent_searches_the_web_and_gets_what_is_found` |
 | Each conversation has a sandbox of its own | `test_tools`: `the_sandbox_runs_code_and_keeps_its_files_for_itself` |
-| Code in the sandbox reaches neither the app nor the internet | `test_tools`: `code_in_the_sandbox_does_not_reach_the_app` |
+| Code in the sandbox does not reach the services of the app | `test_tools`: `code_in_the_sandbox_does_not_reach_the_app` |
 | The sandbox refuses a call without its key | `test_tools`: `the_sandbox_refuses_who_does_not_have_its_key` |
 | A server that somebody adds is tested and used, and its key is never shown | `test_tools`: `a_server_added_on_screen_is_tested_and_used_and_its_key_stays_secret`, `a_wrong_key_is_told_and_not_shown` |
 | An address inside the network of the app is refused | `test_tools`: `an_address_inside_the_network_is_refused` |
