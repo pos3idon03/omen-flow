@@ -1,14 +1,4 @@
-import { CONVERSATION_GONE } from './failedRequest';
-
-/**
- * Answers of the server that do not say what to do. The first two it also gives for what exists and is
- * somebody else's, or is from before it stored whose it is.
- */
-const IN_OTHER_WORDS: Record<string, string> = {
-  'Conversation not found': CONVERSATION_GONE,
-  'Run not found': 'How this went on cannot be shown: the server does not know this run as yours.',
-  'Not allowed to use this agent': 'You may not use this agent. Ask an administrator for access, or choose another agent.',
-};
+import { inOtherWords } from './failedRequest';
 
 /**
  * Turns FastAPI / generic API error bodies into a single user-visible string.
@@ -19,8 +9,11 @@ export function formatApiErrorMessage(data: unknown): string | null {
   if (!data || typeof data !== 'object') return null;
   const d = data as Record<string, unknown>;
 
+  const known = inOtherWords(d.code);
+  if (known) return known;
+
   const detail = d.detail;
-  if (typeof detail === 'string' && detail.trim()) return IN_OTHER_WORDS[detail] ?? detail;
+  if (typeof detail === 'string' && detail.trim()) return detail;
 
   if (Array.isArray(detail)) {
     const parts = detail.map((item) => {

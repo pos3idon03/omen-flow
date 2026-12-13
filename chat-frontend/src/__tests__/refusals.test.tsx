@@ -24,10 +24,11 @@ vi.mock('../api/runs', () => ({
 vi.mock('../api/agents', () => ({ streamAgentChat: vi.fn(), resumeAgentChat: vi.fn() }));
 
 /** An error as the client makes it from the answer of the server. */
-const refused = (status: number, detail: string) => Object.assign(new Error(formatApiErrorMessage({ detail })!), { status });
-const GONE = () => refused(404, 'Conversation not found');
-const BUSY = () => refused(503, 'This conversation cannot be opened right now. Please try again in a moment.');
-const FORBIDDEN = () => refused(403, 'Not allowed to use this agent');
+const refused = (status: number, code: string, detail = 'x') =>
+  Object.assign(new Error(formatApiErrorMessage({ detail, code })!), { status, code });
+const GONE = () => refused(404, 'conversation_not_found');
+const BUSY = () => refused(503, 'conversation_owner_unknown', 'This conversation cannot be opened right now. Please try again in a moment.');
+const FORBIDDEN = () => refused(403, 'agent_not_allowed');
 
 const s = () => useChatStore.getState();
 const box = () => screen.getByRole('textbox', { name: 'Message' });
@@ -76,6 +77,16 @@ describe('a conversation that the server does not continue', () => {
     expect(vi.mocked(streamAgentChat).mock.calls[1][5]).toBeUndefined();
   });
 
+  it('does so too when the stream says it, where there is no status', async () => {
+    await page(AGENT_CONVERSATION);
+    await send('Hi');
+    await act(async () => last().send({ type: 'error', message: 'Gone.', code: 'conversation_not_found' }));
+    expect(box()).toHaveValue('Hi');
+    expect(saved()).toEqual(['withdrawn: ']);
+    await send('Hi');
+    expect(vi.mocked(streamAgentChat).mock.calls[1][5]).toBeUndefined();
+  });
+
   it('closes a question that cannot be answered there', async () => {
     records.push({
       id: 'r', chat_id: 'c1', query: 'Pay', response: 'To whom?', order_number: 1, workflow_name: null, message_type: 'clarifier',
@@ -119,7 +130,7 @@ describe('a run that the server does not show', () => {
     await openPage(CONVERSATION);
     const record = await history.saveMessage('c1', { query: 'Write it', response: '', message_type: 'pending' });
     persistActiveRun({ conversationId: 'c1', runId: 'run-1', messageRecordId: record.id, message: 'Write it' });
-    vi.mocked(getRunStatus).mockRejectedValue(refused(404, 'Run not found'));
+    vi.mocked(getRunStatus).mockRejectedValue(refused(404, 'run_not_found'));
     await act(() => s().hydrate());
     expect(getPersistedRuns()).toEqual([]);
     expect(saved()).toEqual([expect.stringMatching(/^error: .*cannot be shown/)]);
@@ -134,7 +145,7 @@ describe('a run that the server does not show', () => {
       created_at: 'x', metadata: { interrupt_id: 'q', workflow_id: 'wf', notification_channel: 'approvals_page', resume_run_id: 'run-9' },
     });
     await page();
-    await act(async () => last().fail(refused(404, 'Run not found')));
+    await act(async () => last().fail(refused(404, 'run_not_found')));
     expect(screen.getByText(/cannot be shown/)).toBeInTheDocument();
     await act(() => openPage(CONVERSATION));
     expect(streams).toHaveLength(1);

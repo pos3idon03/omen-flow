@@ -21,9 +21,10 @@ vi.mock('../api/agents', () => ({
 }));
 
 /** An error as the client makes it from the answer of the server. */
-const refused = (status: number, detail: string) => Object.assign(new Error(formatApiErrorMessage({ detail })!), { status });
-const GONE = () => refused(404, 'Conversation not found');
-const BUSY = () => refused(503, 'This conversation cannot be opened right now. Please try again in a moment.');
+const refused = (status: number, code: string, detail = 'x') =>
+  Object.assign(new Error(formatApiErrorMessage({ detail, code })!), { status, code });
+const GONE = () => refused(404, 'conversation_not_found');
+const BUSY = () => refused(503, 'conversation_owner_unknown', 'This conversation cannot be opened right now. Please try again in a moment.');
 const HELLO = { id: 'm', role: 'assistant', content: 'Hello again', tool_calls: [], created_at: 'x' };
 
 let fail: (err: Error) => void;
@@ -68,8 +69,18 @@ describe('the chat with an agent', () => {
     expect(getChatHistory).toHaveBeenCalledTimes(1);
   });
 
+  it('begins anew also when the stream says it, where there is no status', async () => {
+    render(<Chat thread="t" />);
+    await screen.findByText('Hello again');
+    await send('Hi');
+    const onEvent = vi.mocked(streamAgentChat).mock.calls[0][4];
+    await act(async () => onEvent({ type: 'error', message: 'Gone.', code: 'conversation_not_found' } as never));
+    expect(box()).toHaveValue('Hi');
+    expect(screen.getByText('new')).toBeInTheDocument();
+  });
+
   it.each([
-    ['503', BUSY, /try again in a moment/i], ['403', () => refused(403, 'Not allowed to use this agent'), /may not use this agent/],
+    ['503', BUSY, /try again in a moment/i], ['403', () => refused(403, 'agent_not_allowed'), /may not use this agent/],
   ])('keeps the text after a %s', async (_status, error, text) => {
     render(<Chat />);
     await send('Hi');

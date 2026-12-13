@@ -16,6 +16,7 @@ __tests__/approvalText.test.ts
 __tests__/changePassword.test.ts
 __tests__/formatApiErrorMessage.test.ts
 __tests__/sanitizeRedirect.test.ts
+__tests__/sse.test.ts
 __tests__/waitForReviewer.test.ts
 api/export.ts
 api/sse.ts

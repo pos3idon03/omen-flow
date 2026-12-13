@@ -1,7 +1,14 @@
 import { getAuthHeaders, refusal } from './client';
-import { isRefused } from '../utils/failedRequest';
+import { inOtherWords, isRefused } from '../utils/failedRequest';
 
 export const API_URL: string = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+
+/** An error event, with the sentence that a refused request with its code gets. The server puts its own in either field. */
+function worded<E>(event: E): E {
+  const { type, code } = (event ?? {}) as { type?: string; code?: string };
+  const text = type === 'error' ? inOtherWords(code) : undefined;
+  return text ? { ...event, message: text, content: text } : event;
+}
 
 /** Calls `onEvent` for each event of the response, with the id that the server gave it. */
 export async function readEvents<E>(response: Response, onEvent: (event: E, id?: string) => void): Promise<void> {
@@ -25,7 +32,7 @@ export async function readEvents<E>(response: Response, onEvent: (event: E, id?:
       if (!line.startsWith('data: ')) continue;
       let event: E;
       try {
-        event = JSON.parse(line.slice(6));
+        event = worded(JSON.parse(line.slice(6)));
       } catch {
         continue;
       }
@@ -138,7 +145,8 @@ export function followEvents<E>(path: string, followed: Followed<E>): AbortContr
     const connection = getEvents<E>(
       path,
       (event, id) => {
-        if (controller.signal.aborted) return;
+        // Nothing follows a last event. What comes all the same would hide how it ended.
+        if (controller.signal.aborted || over) return;
         attempts = 0;
         if (id) cursor = id;
         over = isLast(event);
