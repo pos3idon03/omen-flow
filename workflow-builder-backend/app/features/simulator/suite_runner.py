@@ -27,6 +27,7 @@ from app.features.tracing.tracing_projects import (
 )
 from app.features.workflow.agent_text import NO_RESPONSE
 from app.features.workflow.human_message import build_human_message
+from app.features.workflow.workflow_executor import extract_agent_response
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -112,17 +113,7 @@ async def _invoke_workflow_dry_run(
             })
 
     latency = time.monotonic() - t0
-    response = ""
-    for output in reversed(node_outputs):
-        if "response" in output:
-            text = output["response"]
-            if isinstance(text, str) and text.strip():
-                response = text.strip()
-                break
-    if not response:
-        response = NO_RESPONSE
-
-    return response, latency, trace_collector.get_traces()
+    return extract_agent_response(node_outputs) or NO_RESPONSE, latency, trace_collector.get_traces()
 
 
 async def _invoke_agent_dry_run(

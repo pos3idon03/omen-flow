@@ -54,8 +54,7 @@ async def test_the_tools_are_mocks(team, simulate, kind, mode):
     team.says(asks(MAIL), "All sent.")
     result = await simulate(kind, mode=mode)
     assert team.ran == [] and not team.model.script
-    if kind == "agent":
-        assert result["actual_output"] == "All sent."
+    assert result["actual_output"] == "All sent."
     assert json.loads(team.told()[0])["status"] == "success"
 
 
@@ -115,8 +114,7 @@ async def test_a_mock_needs_no_reviewer(team, simulate, fake_db, kind, mode, con
     result = await simulate(kind, mode=mode, **config)
     assert team.ran == [] and fake_db.rows("approvals") == []
     assert json.loads(team.told()[0])["status"] == "success"
-    if kind == "agent":
-        assert result["actual_output"] == "All sent."
+    assert result["actual_output"] == "All sent."
 
 
 @pytest.mark.parametrize("kind", ["agent", "workflow"])
