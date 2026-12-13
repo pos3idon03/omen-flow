@@ -143,7 +143,7 @@ app really has, so a new route without a decision fails there.
 | Without a good `ENCRYPTION_KEY` nothing is stored in the clear | `what_the_server_setup_promises`: `without_a_good_key_nothing_is_stored_in_the_clear`, `another_key_does_not_open_it` |
 | The history of a tool holds no key and no address | `versions_of_prompts`: `the_history_of_a_tool_holds_no_key_and_no_address` |
 | The key of an MCP server goes only to the address that it was saved for | `key_of_an_mcp_server`: `a_new_address_does_not_get_the_saved_key` |
-| The text of an unexpected error is in no answer of a route. What the MCP server of a builder says is, without keys | `texts_of_errors`: `the_text_of_an_unexpected_error_is_in_no_answer` |
+| The text of an unexpected error is in no answer of a route. What the MCP server of a builder says is, without keys | `texts_of_errors`: `the_text_of_an_unexpected_error_is_in_no_answer`; `versions_of_prompts`: `another_name_is_not_found_and_changes_nothing` |
 
 ## Addresses
 
@@ -196,6 +196,7 @@ app really has, so a new route without a decision fails there.
 | A container has no rights, no way to the app and no key | sandbox `what_a_sandbox_may`: `a_container_has_no_rights_and_no_way_out`, `it_cannot_gain_rights`; sandbox `routes`: `right_key_starts_a_container_that_never_sees_it` |
 | Each conversation has a container of its own, which goes after its time | `sandbox_sessions`: `a_conversation_does_not_see_the_files_of_another`; sandbox `what_a_sandbox_may`: `an_unused_sandbox_is_removed_after_its_time` |
 | A long output is cut and says so, and never fills the memory of the service. A file that is too large is refused, not cut | sandbox `what_a_sandbox_may`: `a_long_output_is_cut_and_says_so`, `an_endless_output_does_not_fill_the_memory_of_the_service`, `a_file_that_is_too_large_is_refused_and_never_cut` |
+| Only a file is read from a sandbox, never a pipe. Reading and writing end after a time, whatever its code does | sandbox `what_a_sandbox_may`: `only_a_file_is_read`, `reading_a_file_ends_after_its_time`, `writing_to_a_pipe_ends_after_its_time` |
 | A sandbox that cannot be removed is in the log | sandbox `what_a_sandbox_may`: `one_that_cannot_be_stopped_is_told_in_the_log` |
 | A command that ran out of time is ended with all that it started. If that fails its sandbox goes | sandbox `what_a_sandbox_may`: `a_command_that_ran_out_of_time_is_ended_with_all_it_started`, `another_command_at_the_same_time_goes_on`, `commands_that_never_end_do_not_block_each_other`, `a_command_that_cannot_be_ended_takes_its_sandbox_with_it` |
 | A command with a NUL, or one that is too long, is refused as a bad request | sandbox `routes`: `a_command_that_cannot_be_is_a_bad_request` |
@@ -204,7 +205,7 @@ app really has, so a new route without a decision fails there.
 | Files are written and read in the workspace only | sandbox `paths`: `path_outside_the_workspace_is_refused` |
 | A bundled MCP server asks for the key. All five have the same check | mcp `key`: `every_server_has_the_same_check_and_uses_it`, `without_the_key_nothing_comes_through`, `the_host_header_cannot_pretend_to_be_the_health_check` |
 | It starts at once, and ends when its program does not answer | mcp `start`: `a_server_that_answers_is_used`, `a_server_that_never_answers_ends_the_proxy` |
-| The agent is told when its sandbox was replaced and its files are gone, when an output was cut, and what is too large | `sandbox_sessions`: `a_sandbox_that_has_expired_is_replaced`, `the_file_that_went_with_the_sandbox_is_not_just_missing`, `the_agent_sees_that_an_output_was_cut`, `a_file_that_is_too_large_is_told_with_the_limit` |
+| The agent is told when its sandbox is a new one and earlier files are gone, also after a restart of the worker, when an output was cut, and what is too large | `sandbox_sessions`: `a_sandbox_that_has_expired_is_replaced`, `after_a_restart_of_the_worker_the_agent_is_told_too`, `the_file_that_went_with_the_sandbox_is_not_just_missing`, `the_agent_sees_that_an_output_was_cut`, `a_file_that_is_too_large_is_told_with_the_limit` |
 | The agent knows what its sandbox has, if it can load more, and which package could not be installed | `sandbox_sessions`: `the_agent_knows_what_is_there_and_if_it_can_load_more`, `a_package_that_cannot_be_installed_is_told_to_the_agent` |
 | The start of one sandbox holds up no other conversation | `sandbox_sessions`: `a_slow_start_holds_up_no_other_conversation` |
 
@@ -235,17 +236,19 @@ app really has, so a new route without a decision fails there.
 | A wrong password and an unknown person get the same answer | gateway `sign_in`: `a_wrong_password_and_an_unknown_person_get_the_same_answer` |
 | The password alone is not enough with a second factor | gateway `two_factor`: `the_password_alone_gives_no_token`; `which_token_signs_in`: `the_password_alone_is_not_enough_with_a_second_factor` |
 | The same for the gateway's own routes, and for a token of any other purpose | gateway `two_factor`: `the_challenge_cannot_be_exchanged_for_an_access_token`, `the_challenge_is_no_access_token`, `a_token_for_any_other_purpose_is_no_access_token` |
-| A new setup changes nothing while a second factor is on. It is turned off with the password first | gateway `two_factor`: `a_new_setup_does_not_switch_it_off`, `it_is_switched_off_only_with_the_password` |
+| A second factor is turned on and off only with the password, and a new setup changes nothing while one is on | gateway `two_factor`: `it_is_switched_on_only_with_the_password`, `a_new_setup_does_not_switch_it_off`, `it_is_switched_off_only_with_the_password` |
 | A number of the authenticator counts once, also that of the setup, and none from before it counts later | gateway `two_factor`: `a_number_counts_once`, `the_number_of_the_setup_does_not_sign_in`, `a_number_from_before_the_last_one_does_not_count` |
 | Two requests at once with one number or one recovery code: one is let in | gateway `two_factor`: `two_at_once_count_once` |
 | A recovery code counts once, and only for its owner | gateway `two_factor`: `a_recovery_code_counts_once`, `a_recovery_code_of_somebody_else_does_not_count` |
 | A link for a new password works once, for fifteen minutes, and nobody learns who has an account | gateway `password_reset`: `a_link_works_once`, `a_link_lasts_fifteen_minutes`, `the_answer_does_not_say_who_has_an_account` |
 | A sign-in ends seven days after the password, however often its token is renewed | gateway `a_sign_in_ends`: `renewing_does_not_make_it_longer`, `it_ends_after_the_days_that_are_set` |
 | A new password, second factor or role, and a deletion, end every sign-in of this person. Who changed it themselves stays signed in there | gateway `a_sign_in_ends`: `a_new_password_ends_the_others_and_this_device_goes_on`, `a_reset_by_mail_ends_all`, `the_second_factor_ends_the_others_when_it_goes_on_and_off`, `another_role_ends_them`, `who_was_deleted_is_signed_out_everywhere` |
+| No sign-in with the old password is left when the database fails while a new one is set | gateway `a_sign_in_ends`: `no_old_sign_in_is_left_when_the_database_fails_on_the_way` |
 | A sign-in that began before such a change does not count, also when it ends after it | gateway `a_sign_in_ends`: `a_sign_in_with_the_old_password_at_the_same_moment_does_not_count`, `a_step_between_password_and_code_from_before_a_change_lets_nobody_in` |
 | The backend trusts a token for its minutes only, and none that does not say when the person signed in | `which_token_signs_in`: `one_that_lasts_for_days_is_refused` |
 | Five wrong codes end the sign-in, ten in an hour are all that a person has. Only who knows the password can use them up | gateway `two_factor`: `five_wrong_codes_end_the_challenge`, `ten_wrong_codes_within_an_hour_are_all_that_a_person_has`, `many_wrong_codes_at_once_are_no_more_than_allowed`, `without_the_password_nobody_is_locked_out` |
 | Only a SuperAdmin appoints, changes or removes a SuperAdmin, and the last one stays | gateway `super_admins`: `an_admin_appoints_none`, `an_admin_changes_and_removes_none`, `an_admin_resets_nothing_of_one`, `one_changes_another_but_the_last_one_stays` |
+| A person who could not be deleted keeps their role, also when Supabase is down | gateway `super_admins`: `who_could_not_be_deleted_keeps_their_role` |
 | Asking for a new password takes as long for an address without an account | gateway `password_reset`: `the_answer_takes_as_long_for_an_unknown_address` |
 | Tries are limited: sign-in, codes, links | gateway `password_reset`: `each_has_its_limit`; gateway `two_factor`: `codes_cannot_be_tried_out`; gateway `server_setup`: `a_visitor_has_one_limit` |
 | People and roles are for administrators, and a changed role counts from the next look on | gateway `sign_in`: `people_and_roles_are_for_administrators`, `a_role_counts_from_the_next_look_on` |
@@ -275,7 +278,8 @@ app really has, so a new route without a decision fails there.
 | On a server nothing is open, except for its own proxy | `what_the_server_setup_promises`: `a_server_publishes_the_four_for_its_proxy_and_nothing_else` |
 | A server does not start with a public secret, or without one | `what_the_server_setup_promises`: `a_server_does_not_start_with_a_public_secret`; gateway `first_accounts`: `a_known_secret_is_refused_with_real_accounts`, `what_is_missing_is_named` |
 | A server has no mock people, and the first administrator has a password of their own | `what_the_server_setup_promises`: `a_server_has_no_mock_people_and_asks_everybody_to_sign_in`; gateway `first_accounts`: `without_a_password_of_your_own_there_is_no_account` |
-| Only the listed sites may call the API with a sign-in | `cors`; gateway `server_setup`: `credentials_are_never_allowed_for_every_site` |
+| No other website may call the gateway or the backend from a browser, unless `CORS_ORIGINS` names it | `cors`: `without_a_list_no_other_site`, `only_the_listed_sites`, `a_listed_site_may_ask_before_it_signs_in`; gateway `server_setup`: `without_a_list_no_other_site_may_call`, `listed_sites_may_send_credentials` |
+| With `*` every website may, but never with credentials | `cors`: `every_site_but_without_credentials`; gateway `server_setup`: `credentials_are_never_allowed_for_every_site` |
 | Redis may come later than the backend, and asks for a password | `redis_comes_later`: `the_queue_turns_on_when_redis_answers`; `redis_settings`: `password_comes_from_its_own_variable` |
 
 The migrations have tests of their own, which need Postgres: `workflow-builder-backend/tests/migrations/`.
