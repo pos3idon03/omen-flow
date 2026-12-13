@@ -26,13 +26,22 @@ logger = get_logger(__name__)
 STATE_ATTACHMENT = "awaiting_attachment_summary"
 STATE_CONFIRM = "awaiting_confirm"
 STATE_PICK = "awaiting_pick"
-def _format_confirm_message(primary: dict[str, str], alts: list[dict[str, str]]) -> str:
+
+
+def _format_confirm_message(primary: dict[str, str], alts: list[dict[str, str]], code: str = "") -> str:
+    """``code`` names the proposal when something else waits for the sender too."""
+    replies = (
+        f'Reply "yes {code}" to run this one, "no {code}" to see other options, or "{code} CLARIFY:" followed by '
+        "what you need (we will suggest workflows again)."
+    ) if code else (
+        "Reply YES to run this workflow, NO to see other options, or send "
+        "CLARIFY: followed by what you need (we will suggest workflows again)."
+    )
     lines = [
         f"Suggested workflow: {primary['name']}",
         primary.get("description", "") or "",
         "",
-        "Reply YES to run this workflow, NO to see other options, or send "
-        "CLARIFY: followed by what you need (we will suggest workflows again).",
+        replies,
     ]
     if alts:
         lines.append("")
@@ -40,15 +49,30 @@ def _format_confirm_message(primary: dict[str, str], alts: list[dict[str, str]])
     return "\n".join(line for line in lines if line is not None)
 
 
-def _format_pick_message(alternatives: list[dict[str, str]]) -> str:
+def _format_pick_message(alternatives: list[dict[str, str]], code: str = "") -> str:
     lines = ["Pick a workflow by number:"]
     for i, a in enumerate(alternatives[:3], start=1):
         desc = (a.get("description") or "").strip()
         short = (desc[:120] + "…") if len(desc) > 120 else desc
         lines.append(f"{i}) {a['name']}" + (f" — {short}" if short else ""))
     lines.append("")
-    lines.append("Send 1, 2, or 3 (or the workflow UUID).")
+    lines.append(f'Reply "{code}" followed by 1, 2 or 3.' if code else "Send 1, 2, or 3 (or the workflow UUID).")
     return "\n".join(lines)
+
+
+def describe_pending(pending: dict[str, Any], code: str) -> str:
+    """What a pending row asks the sender, when they have to name it with ``code``."""
+    payload = pending.get("payload") or {}
+    if pending["state"] == STATE_ATTACHMENT:
+        return f'{_ask_for_summary(payload.get("attachments"))}\n\nReply "{code}" followed by the description.'
+    if pending["state"] == STATE_PICK:
+        return _format_pick_message(payload.get("alternatives") or [], code)
+    return _format_confirm_message({"name": "", **(payload.get("primary") or {})}, payload.get("alternatives") or [], code)
+
+
+def _ask_for_summary(attachments: list[dict[str, Any]] | None) -> str:
+    gate = needs_attachment_summary(attachments, None)
+    return gate.prompt_for_user or "Please briefly describe what the attached file(s) contain."
 
 
 def _normalize_reply(text: str) -> str:
@@ -201,23 +225,16 @@ async def propose_route_and_persist(
     }
 
 
-async def try_handle_pending_selection(
+async def handle_pending_selection(
     channel: dict[str, Any],
     channel_id: str,
     channel_type: str,
     sender_key: str,
+    pending: dict[str, Any],
     message: str,
-    sender_info: dict[str, Any],
     event_payload: dict[str, Any],
 ) -> dict[str, Any] | None:
-    """If sender has a pending liaison row, consume or advance it. None = no pending."""
-    if not sender_key:
-        return None
-
-    pending = await pending_route_selection_dal.get_active_for_sender(channel_id, sender_key)
-    if not pending:
-        return None
-
+    """Consume or advance this liaison row of the sender with their ``message``. None for an unknown state."""
     state = pending["state"]
     payload = pending.get("payload") or {}
 
@@ -388,11 +405,7 @@ async def start_attachment_summary_gate(
         },
         "resolved": False,
     })
-    gate = needs_attachment_summary(attachments, None)
-    prompt = gate.prompt_for_user or (
-        "Please briefly describe what the attached file(s) contain."
-    )
     await channel_replier.send_channel_message(
-        channel, channel_type, sender_key, prompt, event_payload,
+        channel, channel_type, sender_key, _ask_for_summary(attachments), event_payload,
     )
     return {"status": "awaiting_attachment_summary", "pending_id": row["id"]}

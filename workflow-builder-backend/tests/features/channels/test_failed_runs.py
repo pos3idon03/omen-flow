@@ -186,13 +186,8 @@ async def test_no_on_a_row_taken_meanwhile_changes_nothing(slack_channel, slack_
     fake_db.seed("pending_route_selections", row)
     stale = dict(row)
     fake_db.tables["pending_route_selections"][0]["resolved"] = True  # taken after the read
-
-    async def same_row(channel_id, sender_key):
-        return stale
-
-    monkeypatch.setattr(pending_route_selection_dal, "get_active_for_sender", same_row)
-    result = await channel_liaison_flow.try_handle_pending_selection(
-        slack_channel, slack_channel["id"], "slack", "C1:1.0:U9", "no", {}, PAYLOAD,
+    result = await channel_liaison_flow.handle_pending_selection(
+        slack_channel, slack_channel["id"], "slack", "C1:1.0:U9", stale, "no", PAYLOAD,
     )
     assert result["status"] == "already_handled"
     assert fake_db.tables["pending_route_selections"][0]["state"] == "awaiting_confirm"
@@ -203,8 +198,8 @@ async def test_no_moves_an_open_row_to_the_pick_state(slack_channel, slack_api, 
     row = pending_row(slack_channel["id"], "C1:1.0:U9")
     row["payload"] = {"primary": {"id": "wf-1", "name": "A"}, "alternatives": [{"id": "wf-2", "name": "B"}], "event_payload": PAYLOAD}
     fake_db.seed("pending_route_selections", row)
-    result = await channel_liaison_flow.try_handle_pending_selection(
-        slack_channel, slack_channel["id"], "slack", "C1:1.0:U9", "no", {}, PAYLOAD,
+    result = await channel_liaison_flow.handle_pending_selection(
+        slack_channel, slack_channel["id"], "slack", "C1:1.0:U9", row, "no", PAYLOAD,
     )
     assert result["status"] == "awaiting_pick"
     assert fake_db.tables["pending_route_selections"][0]["state"] == "awaiting_pick"

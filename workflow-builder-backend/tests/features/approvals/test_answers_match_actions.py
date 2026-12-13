@@ -202,7 +202,7 @@ async def test_a_run_resumed_by_a_personal_bot_belongs_to_its_owner(monkeypatch,
     monkeypatch.setattr(workflow_executor, "resume_workflow", resume)
     sender_question(sender_key="C7:1.0:U9")
     payload = {"slack_channel": "C7", "thread_ts": "1.0", "ts": "1.0", "slack_user_id": "U9", "is_dm": False}
-    result = await routing_agent._try_resume_interrupt(
+    result = await routing_agent._answer_what_waits(
         {**slack_channel, "user_id": owner}, "chan-sl-1", "slack", "C7:1.0:U9", "yes", {}, payload,
     )
     assert result["status"] == "resumed" and seen == [owner]

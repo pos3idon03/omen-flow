@@ -16,10 +16,8 @@ async def create_interrupt(data: dict[str, Any]) -> Optional[dict[str, Any]]:
     return result.data[0] if result.data else None
 
 
-async def get_pending_for_sender(
-    channel_id: str, sender_key: str,
-) -> Optional[dict[str, Any]]:
-    """Find the oldest unresolved interrupt for a sender on a channel."""
+async def list_open_for_sender(channel_id: str, sender_key: str) -> list[dict[str, Any]]:
+    """The unresolved interrupts of a sender on a channel, oldest first."""
     result = (
         db_manager.table(TABLE)
         .select("*")
@@ -27,10 +25,9 @@ async def get_pending_for_sender(
         .eq("sender_key", sender_key)
         .eq("resolved", False)
         .order("created_at", desc=False)
-        .limit(1)
         .execute()
     )
-    return result.data[0] if result.data else None
+    return result.data or []
 
 
 async def is_open(interrupt_id: str) -> bool:

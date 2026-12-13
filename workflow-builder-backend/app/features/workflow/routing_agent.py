@@ -1,10 +1,10 @@
 """RoutingAgent: dispatcher for global trigger channels via workflows liaison.
 
-1. Pending workflow interrupt resume (same sender).
-2. Pending route selection / attachment summary (liaison HITL).
-3. Attachment summary gate when files are present.
-4. Liaison LLM proposes one workflow; user confirms on-channel before execute.
-5. Routing log entry.
+1. What waits for the sender: a question of a workflow (resume), or a pending route
+   selection / attachment summary (liaison HITL). With more than one the sender says which.
+2. Attachment summary gate when files are present.
+3. Liaison LLM proposes one workflow; user confirms on-channel before execute.
+4. Routing log entry.
 """
 
 import asyncio
@@ -12,15 +12,16 @@ import uuid
 from typing import Any
 
 from app.dal import trigger_channel_dal, routing_log_dal, pending_interrupt_dal
-from app.features.workflow import run_origin, workflow_executor
+from app.features.workflow import run_origin, sender_answers, workflow_executor
 from app.features.workflow.agent_text import NOTHING_TO_SHOW
 from app.features.workflow.channel_liaison_flow import (
     _execute_selected,
+    describe_pending,
+    handle_pending_selection,
     propose_route_and_persist,
     start_attachment_summary_gate,
-    try_handle_pending_selection,
 )
-from app.features.workflow.interrupt_notify import show_action, store_and_notify_trigger_interrupt
+from app.features.workflow.interrupt_notify import ask, show_action, store_and_notify_trigger_interrupt
 from app.features.workflow.workflows_liaison_internal import (
     fetch_candidate_workflows,
     liaison_result_to_matches,
@@ -77,27 +78,11 @@ async def route_incoming_message(
     sender_key = channel_replier.extract_sender_key(channel_type, event_payload)
 
     if sender_key:
-        resume_result = await _try_resume_interrupt(
-            channel, channel_id, channel_type, sender_key,
-            message, sender_info, event_payload,
+        answered = await _answer_what_waits(
+            channel, channel_id, channel_type, sender_key, message, sender_info, event_payload,
         )
-        if resume_result is not None:
-            return resume_result
-
-    if sender_key:
-        hitl = await try_handle_pending_selection(
-            channel, channel_id, channel_type, sender_key,
-            message, sender_info, event_payload,
-        )
-        if hitl is not None:
-            if hitl.get("status") == "routed":
-                await _maybe_log_hitl(
-                    channel_id, channel_type, message, sender_info, hitl,
-                )
-            await _tell_no_route(
-                channel, channel_type, sender_key, event_payload, hitl,
-            )
-            return hitl
+        if answered is not None:
+            return answered
 
     if expects_pending:
         # Accepted only for an open question, and neither check found one.
@@ -244,22 +229,7 @@ async def _maybe_log_hitl(
 # ---------------------------------------------------------------------------
 
 
-async def _open_question(channel_id: str, sender_key: str) -> dict[str, Any] | None:
-    """The oldest question of the sender that its run still waits with.
-
-    Any other one is closed here: it was answered or ended in another way, and
-    the thread may wait for somebody else by now.
-    """
-    while pending := await pending_interrupt_dal.get_pending_for_sender(channel_id, sender_key):
-        if await run_origin.still_asked(pending):
-            return pending
-        logger.info("Question is not open any more, closed: thread=%s", pending["thread_id"])
-        if not await pending_interrupt_dal.claim_interrupt(pending["id"]):
-            break  # another message of the sender is being worked on
-    return None
-
-
-async def _try_resume_interrupt(
+async def _answer_what_waits(
     channel: dict[str, Any],
     channel_id: str,
     channel_type: str,
@@ -268,22 +238,61 @@ async def _try_resume_interrupt(
     sender_info: dict[str, Any],
     event_payload: dict[str, Any],
 ) -> dict[str, Any] | None:
-    """If the sender has a pending interrupt, resume the workflow and return result.
+    """Pass ``message`` on to what waits for the sender. When that could be more than one thing, ask which.
 
-    Returns None when there is no pending interrupt (caller continues to normal routing).
+    Returns None when nothing waits (caller continues to normal routing).
     """
     try:
-        pending = await _open_question(channel_id, sender_key)
+        waiting = await sender_answers.waiting_for(channel_id, sender_key)
     except Exception as exc:
-        # It stays open: the sender can answer again.
+        # All stays open: the sender can answer again.
         logger.error("Question of the sender not checked: channel=%s error=%s", channel_id, type(exc).__name__)
         await channel_replier.send_channel_message(
             channel, channel_type, sender_key, QuestionNotReadError().message, event_payload,
         )
         return {"status": "refused"}
-    if not pending:
+    if not waiting:
         return None
 
+    chosen, answer = sender_answers.choose(message, waiting)
+    if chosen is None:
+        for one in waiting:
+            if one.question:
+                await ask(
+                    channel, channel_type, sender_key, one.row["id"], one.question, event_payload, one.code,
+                )
+            else:
+                await channel_replier.send_channel_message(
+                    channel, channel_type, sender_key, describe_pending(one.row, one.code), event_payload,
+                )
+        return {"status": "asked_which"}
+
+    if chosen.question:
+        record = {**chosen.row, "code": chosen.code if len(waiting) > 1 else ""}
+        return await _resume_interrupt(
+            channel, channel_id, channel_type, sender_key, record, answer, sender_info, event_payload,
+        )
+    hitl = await handle_pending_selection(
+        channel, channel_id, channel_type, sender_key, chosen.row, answer, event_payload,
+    )
+    if hitl is not None:
+        if hitl.get("status") == "routed":
+            await _maybe_log_hitl(channel_id, channel_type, message, sender_info, hitl)
+        await _tell_no_route(channel, channel_type, sender_key, event_payload, hitl)
+    return hitl
+
+
+async def _resume_interrupt(
+    channel: dict[str, Any],
+    channel_id: str,
+    channel_type: str,
+    sender_key: str,
+    pending: dict[str, Any],
+    message: str,
+    sender_info: dict[str, Any],
+    event_payload: dict[str, Any],
+) -> dict[str, Any]:
+    """Resume the workflow that asked the question of this record with the sender's answer, and return the result."""
     # Take the question before acting: a second reply that arrives during the
     # resume finds it already taken and resumes nothing.
     if not await pending_interrupt_dal.claim_interrupt(pending["id"]):
@@ -307,7 +316,7 @@ async def _try_resume_interrupt(
             await pending_interrupt_dal.reopen_interrupt(pending["id"])
         may_tell = await run_origin.flow_may_tell(thread_id) or not has_origin
         if may_tell and isinstance(exc, ActionNotShownError):
-            await show_action(channel, channel_type, sender_key, pending["id"], exc.question, event_payload)
+            await show_action(channel, channel_type, sender_key, pending["id"], exc.question, event_payload, pending["code"])
         elif may_tell:
             await channel_replier.send_channel_message(
                 channel, channel_type, sender_key, exc.message, event_payload,

@@ -26,12 +26,8 @@ async def create_pending(data: dict[str, Any]) -> dict[str, Any]:
     return result.data[0]
 
 
-async def get_active_for_sender(
-    channel_id: str,
-    sender_key: str,
-) -> Optional[dict[str, Any]]:
-    """Oldest unresolved, non-expired pending row for this sender."""
-    now = datetime.now(UTC)
+async def list_active_for_sender(channel_id: str, sender_key: str) -> list[dict[str, Any]]:
+    """The unresolved, non-expired pending rows of this sender, oldest first."""
     result = (
         db_manager.table(TABLE)
         .select("*")
@@ -39,20 +35,16 @@ async def get_active_for_sender(
         .eq("sender_key", sender_key)
         .eq("resolved", False)
         .order("created_at", desc=False)
-        .limit(10)
         .execute()
     )
-    for row in result.data or []:
-        exp = row.get("expires_at")
-        if not exp:
-            return row
-        try:
-            exp_dt = datetime.fromisoformat(str(exp).replace("Z", "+00:00"))
-            if exp_dt > now:
-                return row
-        except (TypeError, ValueError):
-            return row
-    return None
+    return [row for row in result.data or [] if not _is_expired(row)]
+
+
+def _is_expired(row: dict[str, Any]) -> bool:
+    try:
+        return datetime.fromisoformat(str(row.get("expires_at")).replace("Z", "+00:00")) <= datetime.now(UTC)
+    except (TypeError, ValueError):  # it has none, or none that can be read
+        return False
 
 
 async def resolve_pending(pending_id: str) -> Optional[dict[str, Any]]:

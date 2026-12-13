@@ -124,7 +124,7 @@ async def test_a_bot_thread_answers_no_question_of_a_reviewer(run, fake_db, slac
     fake_db.seed("pending_interrupts", {
         "channel_id": "chan-sl-1", "sender_key": "k", "workflow_id": "wf-1", "thread_id": "t-1", "resolved": False,
     })
-    result = await routing_agent._try_resume_interrupt(slack_channel, "chan-sl-1", channel_type, "k", "yes", {}, {})
+    result = await routing_agent._answer_what_waits(slack_channel, "chan-sl-1", channel_type, "k", "yes", {}, {})
     assert result is None and sent == [] and fake_db.rows("pending_interrupts")[0]["resolved"] is True
     assert await run.snapshot() == before and run.ran == []
     assert json.dumps(fake_db.rows("approvals")) == approvals

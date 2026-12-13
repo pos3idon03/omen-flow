@@ -199,11 +199,11 @@ async def test_a_second_reply_during_a_resume_does_not_resume_again(
     stale = dict(interrupt_row)
 
     async def same_row(channel_id, sender_key):
-        return stale
+        return [stale]
 
-    monkeypatch.setattr(pending_interrupt_dal, "get_pending_for_sender", same_row)
+    monkeypatch.setattr(pending_interrupt_dal, "list_open_for_sender", same_row)
     results = await asyncio.gather(*[
-        routing_agent._try_resume_interrupt(
+        routing_agent._answer_what_waits(
             slack_channel, slack_channel["id"], "slack", "C1:1.0:U9", t, {}, PAYLOAD,
         )
         for t in ("first", "second")
@@ -220,7 +220,7 @@ async def test_a_failed_resume_tells_the_sender_and_the_question_stays_closed(
         raise RuntimeError("boom with secret words")
 
     monkeypatch.setattr(routing_agent.workflow_executor, "resume_workflow", resume)
-    result = await routing_agent._try_resume_interrupt(
+    result = await routing_agent._answer_what_waits(
         slack_channel, slack_channel["id"], "slack", "C1:1.0:U9", "answer", {}, PAYLOAD,
     )
     assert result["status"] == "resume_error"
@@ -234,14 +234,9 @@ async def test_confirming_a_route_twice_runs_it_once(slack_channel, slack_api, f
     row["payload"]["event_payload"] = PAYLOAD
     fake_db.seed("pending_route_selections", row)
     stale = dict(row)
-
-    async def same_row(channel_id, sender_key):
-        return stale
-
-    monkeypatch.setattr(pending_route_selection_dal, "get_active_for_sender", same_row)
     results = await asyncio.gather(*[
-        channel_liaison_flow.try_handle_pending_selection(
-            slack_channel, slack_channel["id"], "slack", "C1:1.0:U9", "yes", {}, PAYLOAD,
+        channel_liaison_flow.handle_pending_selection(
+            slack_channel, slack_channel["id"], "slack", "C1:1.0:U9", stale, "yes", PAYLOAD,
         )
         for _ in range(2)
     ])

@@ -182,7 +182,7 @@ async def test_the_sender_in_a_channel_cannot_approve_it_and_can_still_answer(ru
     })
 
     async def says(text: str) -> dict:
-        return await routing_agent._try_resume_interrupt(
+        return await routing_agent._answer_what_waits(
             fake_db.rows("trigger_channels")[0], "chan-sl-1", "slack", sender, text, {}, payload,
         )
 

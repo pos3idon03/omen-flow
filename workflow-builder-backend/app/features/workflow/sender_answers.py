@@ -1,0 +1,102 @@
+"""Which of the things that wait for a sender in Slack or Telegram their message answers.
+
+With one of them the message is its answer. With more, the answer names one with a
+short code from its id, so that a yes never approves another action than was meant.
+"""
+
+import re
+from dataclasses import dataclass
+from typing import Any
+
+from app.dal import pending_interrupt_dal, pending_route_selection_dal
+from app.features.channels.sender_question import is_action
+from app.features.workflow import run_origin
+from app.utils.logger import get_logger
+
+logger = get_logger(__name__)
+
+_SHORTEST = 3
+# A code always has a digit, so that no word is taken for one.
+_CODED = re.compile(
+    r"(?:(?P<verb>yes|approve|approved|true|no|reject|rejected)[\s,:]+)?"
+    r"(?P<code>(?=[0-9a-f]*\d)[0-9a-f]{3,32})(?P<rest>(?!\w).*)",
+    re.IGNORECASE | re.DOTALL,
+)
+_NOES = ("no", "reject", "rejected")
+
+
+@dataclass(frozen=True)
+class Waiting:
+    row: dict[str, Any]  # as stored
+    question: dict[str, Any] | None  # what its run asks. None for a workflow that was proposed
+    code: str
+
+    def has_code(self, code: str) -> bool:
+        return _hex(self.row["id"]).startswith(code.upper())
+
+
+def _hex(row_id: str) -> str:
+    return str(row_id).replace("-", "").upper()
+
+
+def codes(ids: list[str]) -> dict[str, str]:
+    """For each id the shortest beginning that has a digit and that no other one of ``ids`` shares."""
+    def code_of(row_id: str) -> str:
+        whole, others = _hex(row_id), [_hex(other) for other in ids if other != row_id]
+        for length in range(_SHORTEST, len(whole)):
+            code = whole[:length]
+            if re.search(r"\d", code) and not any(other.startswith(code) for other in others):
+                return code
+        return whole
+
+    return {row_id: code_of(row_id) for row_id in ids}
+
+
+async def waiting_for(channel_id: str, sender_key: str) -> list[Waiting]:
+    """All that waits for an answer of the sender, oldest first, proposals last. Raises when nobody can tell.
+
+    A question that its run does not wait with any more is closed here: it was
+    answered or ended in another way, and the thread may wait for somebody else by now.
+    """
+    found: list[tuple[dict[str, Any], dict[str, Any] | None]] = []
+    for row in await pending_interrupt_dal.list_open_for_sender(channel_id, sender_key):
+        if question := await run_origin.question_of(row):
+            found.append((row, question))
+        else:
+            logger.info("Question is not open any more, closed: thread=%s", row["thread_id"])
+            await pending_interrupt_dal.claim_interrupt(row["id"])
+    found += [(row, None) for row in await pending_route_selection_dal.list_active_for_sender(channel_id, sender_key)]
+    code = codes([row["id"] for row, _ in found])
+    return [Waiting(row, question, code[row["id"]]) for row, question in found]
+
+
+async def code_beside_others(channel_id: str, sender_key: str, record_id: str) -> str:
+    """The code for a question that is asked now. Empty when nothing else waits for the sender, or nobody can tell."""
+    try:
+        others = [
+            row["id"] for row in await pending_interrupt_dal.list_open_for_sender(channel_id, sender_key)
+            if row["id"] != record_id and await run_origin.question_of(row)
+        ]
+        others += [r["id"] for r in await pending_route_selection_dal.list_active_for_sender(channel_id, sender_key)]
+    except Exception as exc:  # the answer is checked anyway
+        logger.warning("Other questions of the sender not read: error=%s", type(exc).__name__)
+        return ""
+    return codes([record_id, *others])[record_id] if others else ""
+
+
+def choose(message: str, waiting: list[Waiting]) -> tuple[Waiting | None, str]:
+    """The one that ``message`` answers, and the answer without the code. None when the sender has to say which."""
+    named = _CODED.fullmatch(message.strip())
+    verb, rest = ((named["verb"] or "").lower(), named["rest"]) if named else ("", "")
+    has_more = bool(rest.strip(" \t\n.!,"))
+    fitting = [one for one in waiting if named and one.has_code(named["code"])]
+    if len(fitting) == 1:
+        if verb in _NOES:
+            return fitting[0], f"no{rest}" if has_more else "no"
+        if verb and not has_more:
+            return fitting[0], "yes"
+        if not verb and has_more:
+            return fitting[0], rest.strip().lstrip(":,").strip()
+    if len(waiting) == 1 and not (verb and not has_more and waiting[0].question and is_action(waiting[0].question)):
+        return waiting[0], message
+    return None, ""

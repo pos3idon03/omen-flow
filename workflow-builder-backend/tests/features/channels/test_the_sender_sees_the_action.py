@@ -80,7 +80,7 @@ async def test_nothing_in_it_is_hidden(talk):
     seen = r"@u202e|@u200b|@u2028|@udb40@udc41|@u00a0|@u3164|@ufe0f|@u2800|@u0007".replace("@", chr(92))
     assert seen in text
     if talk.kind == "slack":
-        assert "*x* &lt;@U1&gt;" in text and text.count("```") == 2 and text.endswith("```")
+        assert "*x* &lt;@U1&gt;" in text and text.count("```") == 2
         assert all(b["text"]["verbatim"] is True for b in talk.posts[-1]["blocks"])
     else:
         assert "*x* <@U1> ``` &" in text and "parse_mode" not in talk.posts[-1]

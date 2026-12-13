@@ -221,7 +221,7 @@ async def test_a_bot_question_stays_open_while_the_run_works(run, fake_db, store
     monkeypatch.setattr(routing_agent.channel_replier, "send_channel_message", send)
     sender_question(sender_key="k")
     other_process(store)
-    result = await routing_agent._try_resume_interrupt(slack_channel, "chan-sl-1", "slack", "k", "yes", {}, {})
+    result = await routing_agent._answer_what_waits(slack_channel, "chan-sl-1", "slack", "k", "yes", {}, {})
     assert sent == [BUSY] and result["status"] == "refused"
     assert fake_db.rows("pending_interrupts")[0]["resolved"] is False
 

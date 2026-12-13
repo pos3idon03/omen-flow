@@ -19,6 +19,7 @@ from app.utils.errors import ActionTooLongError, HiddenInChannelError, TooLongFo
 
 # Telegram refuses a text above 4096 characters. An emoji can count as two, as it does here.
 _TELEGRAM_LENGTH = 4000
+_REPLY_ROOM = 130  # of that for what to reply, always the same, so that a code does not decide what fits
 _CUT = f"\n{SHORTENED}"
 
 
@@ -35,8 +36,11 @@ def is_action(question: dict[str, Any]) -> bool:
     return question.get("interrupt_type") == "guard" and bool(question.get("tool_name"))
 
 
-def render(channel_type: str, question: dict[str, Any], note: str = "") -> ActionMessage:
-    """The message that asks about ``question``. ``note`` comes first, so it is never cut."""
+def render(channel_type: str, question: dict[str, Any], note: str = "", code: str = "") -> ActionMessage:
+    """The message that asks about ``question``. ``note`` comes first, so it is never cut.
+
+    ``code`` names the question when more than one waits for the sender. It does not decide what fits.
+    """
     content = slack_content(question)
     arguments = content.text or "No arguments."
     title = (question.get("interrupt_prompt") or "", f"Tool: {question['tool_name']}", content.hidden_line)
@@ -45,24 +49,31 @@ def render(channel_type: str, question: dict[str, Any], note: str = "") -> Actio
     action = f"{prompt}\n\n{arguments}"
     if channel_type == "slack":
         shown, was_cut = content_section(arguments, _CUT)
-        refusal = _refusal(content, fits_in_section(head) and not was_cut)
+        refusal = _refusal(content, fits_in_section(head) and not was_cut, code)
         text = shorten(head, MAX_SECTION_LENGTH, _CUT)
-        blocks = [section(text), shown, *([section(refusal.message)] if refusal else [])]
-        return ActionMessage(action, refusal, text, blocks)
+        return ActionMessage(action, refusal, text, [section(text), shown, section(_reply(refusal, code))])
     text = f"{head}\n\n{arguments}"
-    refusal = _refusal(content, _length(text) <= _TELEGRAM_LENGTH)
-    if refusal:
-        end = f"\n\n{refusal.message}"
-        if _length(text + end) > _TELEGRAM_LENGTH:
-            end = _CUT + end
-        text = _first(text, _TELEGRAM_LENGTH - _length(end)) + end
-    return ActionMessage(action, refusal, text)
+    refusal = _refusal(content, _length(text) <= _TELEGRAM_LENGTH - _REPLY_ROOM, code)
+    end = f"\n\n{_reply(refusal, code)}"
+    if _length(text + end) > _TELEGRAM_LENGTH:
+        end = _CUT + end
+    return ActionMessage(action, refusal, _first(text, _TELEGRAM_LENGTH - _length(end)) + end)
 
 
-def _refusal(content: ChannelContent, fits: bool) -> ActionTooLongError | None:
+def _refusal(content: ChannelContent, fits: bool, code: str) -> ActionTooLongError | None:
+    no = f"no {code}".strip()
     if content.is_cut or not fits:
-        return TooLongForChannelError()
-    return HiddenInChannelError() if content.hides_group else None
+        return TooLongForChannelError(no)
+    return HiddenInChannelError(no) if content.hides_group else None
+
+
+def _reply(refusal: ActionTooLongError | None, code: str) -> str:
+    """What the sender can answer. ``reviewed_calls`` decides what counts as a yes."""
+    if refusal:
+        return refusal.message
+    if code:
+        return f'Reply "yes {code}" to approve this one. Reply "no {code}" to reject it.'
+    return 'Reply "yes" to approve. Any other answer rejects it.'
 
 
 def _length(text: str) -> int:

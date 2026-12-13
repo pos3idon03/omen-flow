@@ -122,21 +122,24 @@ class HiddenInSlackError(ActionTooLongError):
 
 
 class HiddenInChannelError(ActionTooLongError):
-    """The message to the sender masks an object or a list, which could say anything."""
+    """The message to the sender masks an object or a list, which could say anything. ``no`` is the reply that rejects."""
 
-    def __init__(self) -> None:
+    def __init__(self, no: str = "no") -> None:
         super().__init__(
-            'A part of this action is hidden here, so it cannot be approved here. Reply "no" to reject it.',
+            f'A part of this action is hidden here, so it cannot be approved here. Reply "{no}" to reject it.',
         )
 
 
 class TooLongForChannelError(ActionTooLongError):
-    """The message in Slack or Telegram had no room for all of the action that its sender answers."""
+    """The message in Slack or Telegram had no room for all of the action that its sender answers.
 
-    def __init__(self) -> None:
+    ``no`` is the reply that rejects.
+    """
+
+    def __init__(self, no: str = "no") -> None:
         super().__init__(
             "This action is too long to be shown here in full, so it cannot be approved here. "
-            'Reply "no" to reject it.',
+            f'Reply "{no}" to reject it.',
         )
 
 

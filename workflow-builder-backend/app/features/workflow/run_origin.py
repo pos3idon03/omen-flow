@@ -159,7 +159,7 @@ async def hand_over_to_app(thread_id: str) -> None:
 
 
 async def _close_questions(thread_id: str) -> None:
-    """One that stays open does no harm: ``still_asked`` finds no pause for it."""
+    """One that stays open does no harm: ``question_of`` finds no pause for it."""
     try:
         await pending_interrupt_dal.resolve_for_thread(thread_id)
     except Exception as exc:
@@ -171,10 +171,15 @@ async def _close_questions(thread_id: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-async def still_asked(question: dict[str, Any]) -> bool:
-    """Whether the run still waits with the question that this record was made for. Raises when nobody can tell."""
-    thread_id = question["thread_id"]
-    return question["id"] in {question_id(thread_id, pause.id) for pause in await pause_gate.open_pauses(thread_id)}
+async def question_of(record: dict[str, Any]) -> dict[str, Any] | None:
+    """The question that this record was made for. None when the run waits with it no more. Raises when nobody can tell."""
+    from app.features.workflow import workflow_executor
+
+    thread_id = record["thread_id"]
+    for pause in await pause_gate.open_pauses(thread_id):
+        if question_id(thread_id, pause.id) == record["id"]:
+            return workflow_executor.describe_pause(pause.id, pause.value)
+    return None
 
 
 async def begin_channel_answer(thread_id: str) -> bool:

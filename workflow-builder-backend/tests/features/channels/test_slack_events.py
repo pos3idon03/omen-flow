@@ -295,8 +295,8 @@ async def test_the_same_person_in_two_threads_has_two_pending_questions(slack, f
         pending_row(slack_channel["id"], "C1:1.1:U9"),
         pending_row(slack_channel["id"], "C1:2.1:U9"),
     )
-    first = await pending_route_selection_dal.get_active_for_sender(slack_channel["id"], "C1:1.1:U9")
-    second = await pending_route_selection_dal.get_active_for_sender(slack_channel["id"], "C1:2.1:U9")
+    [first] = await pending_route_selection_dal.list_active_for_sender(slack_channel["id"], "C1:1.1:U9")
+    [second] = await pending_route_selection_dal.list_active_for_sender(slack_channel["id"], "C1:2.1:U9")
     assert first["id"] != second["id"]
     await slack.event(type="message", channel="C1", ts="2.2", thread_ts="2.1", user="U9", text="yes")
     await slack.event(type="message", channel="C1", ts="3.2", thread_ts="3.1", user="U9", text="yes")

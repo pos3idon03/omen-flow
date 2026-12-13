@@ -87,9 +87,9 @@ def refuse(call: dict[str, Any]) -> ToolMessage:
 
 
 def _decision(answer: Any) -> tuple[bool, str]:
-    """``(approved, feedback)``. Whatever is not clearly an approval is a rejection."""
+    """``(approved, feedback)``. Whatever is not one of these words, alone or with a "." or "!", is a rejection."""
     text = str(answer).strip()
-    return text.lower() in _APPROVALS, text.partition(":")[2].strip()
+    return text.rstrip(" .!,").lower() in _APPROVALS, text.partition(":")[2].strip()
 
 
 async def answer_call(
