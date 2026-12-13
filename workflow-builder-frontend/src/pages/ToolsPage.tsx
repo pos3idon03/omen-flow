@@ -397,7 +397,7 @@ export default function ToolsPage() {
             />
           </div>
 
-          <div className="flex flex-col flex-1 min-h-0">
+          <div className="flex flex-col flex-1 min-h-[120px]">
             <TextArea
               label="Instructions"
               placeholder="Usage instructions for the LLM agent"

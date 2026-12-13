@@ -1395,7 +1395,7 @@ export default function WorkflowNodeConfigTabs({
           )}
         </div>
 
-        <div className="shrink-0 pt-2 empty:hidden"><SaveError text={saveError} /></div>
+        <div className="shrink-0 max-h-24 overflow-y-auto pt-2 empty:hidden"><SaveError text={saveError} /></div>
 
         {/* Save footer */}
         <div className="flex justify-end gap-3 pt-4 border-t border-spotify-gray mt-4 shrink-0">
