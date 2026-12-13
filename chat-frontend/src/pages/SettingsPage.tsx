@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { useUIStore } from '../stores/uiStore';
 import SettingsSidebar, { MobileSettingsTabs, type SettingsSection } from '../components/settings/SettingsSidebar';
 import ProfileSection from '../components/settings/ProfileSection';
@@ -15,37 +15,10 @@ const SECTION_TITLES: Record<SettingsSection, string> = {
 
 const SECTION_DESCRIPTIONS: Record<SettingsSection, string> = {
   profile: 'Change your display name, choose an avatar, or upload a photo',
-  accounts: 'Manage your OAuth connections for workflow tools',
+  accounts: 'Write to your workflows from Telegram or Slack, through a bot of your own',
   password: 'Update your account password',
   '2fa': 'Secure your account with an authenticator app',
 };
-
-function useOAuthReturnHandler() {
-  const addToast = useUIStore((s) => s.addToast);
-
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const checks: [string, string][] = [
-      ['gmail_auth', 'Gmail'],
-      ['gcal_auth', 'Google Calendar'],
-      ['o365_auth', 'Microsoft 365'],
-      ['github_auth', 'GitHub'],
-    ];
-    for (const [param, label] of checks) {
-      const val = params.get(param);
-      if (val === 'success') {
-        addToast(`${label} connected successfully`, 'success');
-      } else if (val === 'error') {
-        addToast(`${label} authorization failed`, 'error');
-      }
-    }
-    if ([...params.keys()].some((k) => k.endsWith('_auth'))) {
-      const url = new URL(window.location.href);
-      checks.forEach(([p]) => url.searchParams.delete(p));
-      window.history.replaceState({}, '', url.pathname);
-    }
-  }, [addToast]);
-}
 
 function SectionContent({ section }: { section: SettingsSection }) {
   switch (section) {
@@ -64,7 +37,6 @@ export default function SettingsPage() {
   const [activeSection, setActiveSection] = useState<SettingsSection>('profile');
   const [collapsed, setCollapsed] = useState(false);
   const isMobile = useUIStore((s) => s.isMobile);
-  useOAuthReturnHandler();
 
   return (
     <div className="h-full flex flex-col md:flex-row overflow-hidden">
@@ -88,9 +60,7 @@ export default function SettingsPage() {
             {SECTION_DESCRIPTIONS[activeSection]}
           </p>
         </div>
-        <div className={`flex-1 overflow-y-auto px-4 md:px-6 pb-6 ${
-          activeSection === 'accounts' ? '' : 'max-w-2xl'
-        }`}>
+        <div className="flex-1 overflow-y-auto px-4 md:px-6 pb-6 max-w-2xl">
           <SectionContent section={activeSection} />
         </div>
       </main>

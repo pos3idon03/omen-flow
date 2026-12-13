@@ -5,6 +5,7 @@ import { useAuthStore } from '../stores/authStore';
 import Button from '../components/shared/Button';
 import Input from '../components/shared/Input';
 import AuthLayout from '../components/auth/AuthLayout';
+import { isSignupOpen } from '../utils/runtimeConfig';
 
 export default function SignUpPage() {
   const navigate = useNavigate();
@@ -29,6 +30,20 @@ export default function SignUpPage() {
       setLoading(false);
     }
   };
+
+  if (!isSignupOpen()) {
+    return (
+      <AuthLayout title="Join OMEN" subtitle="Accounts here are added by an administrator.">
+        <h1 className="text-2xl font-semibold text-spotify-white mb-1">Create Account</h1>
+        <p className="text-sm text-spotify-silver mb-6">
+          Sign-up is closed. Ask an administrator to add you.
+        </p>
+        <Link to="/signin" className="text-sm text-spotify-green hover:underline">
+          Sign in
+        </Link>
+      </AuthLayout>
+    );
+  }
 
   return (
     <AuthLayout
@@ -62,7 +77,7 @@ export default function SignUpPage() {
           minLength={8}
           required
         />
-        {error && <p className="text-sm text-spotify-red">{error}</p>}
+        {error && <p role="alert" className="text-sm text-spotify-red">{error}</p>}
         <Button type="submit" className="w-full" disabled={loading}>
           {loading ? 'Creating…' : 'Sign up'}
         </Button>

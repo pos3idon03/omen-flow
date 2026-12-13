@@ -1,331 +1,212 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-
-const mockGetNangoStatus = vi.fn();
-const mockNangoAuthStart = vi.fn();
-const mockNangoSaveConnection = vi.fn();
-const mockNangoDisconnect = vi.fn();
-
-vi.mock('../../../api/userOAuth', () => ({
-  getNangoStatus: (...args: unknown[]) => mockGetNangoStatus(...args),
-  nangoAuthStart: (...args: unknown[]) => mockNangoAuthStart(...args),
-  nangoSaveConnection: (...args: unknown[]) => mockNangoSaveConnection(...args),
-  nangoDisconnect: (...args: unknown[]) => mockNangoDisconnect(...args),
-}));
-
-const mockGetTriggerStatus = vi.fn();
-const mockActivateTrigger = vi.fn();
-const mockDeactivateTrigger = vi.fn();
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import ConnectedAccounts from '../ConnectedAccounts';
+import {
+  activateTrigger, deactivateTrigger, deleteTrigger, getTriggerStatus, type UserTriggerStatusItem,
+} from '../../../api/userTriggers';
 
 vi.mock('../../../api/userTriggers', () => ({
-  getTriggerStatus: (...args: unknown[]) => mockGetTriggerStatus(...args),
-  activateTrigger: (...args: unknown[]) => mockActivateTrigger(...args),
-  deactivateTrigger: (...args: unknown[]) => mockDeactivateTrigger(...args),
+  getTriggerStatus: vi.fn(), activateTrigger: vi.fn(), deactivateTrigger: vi.fn(), deleteTrigger: vi.fn(),
 }));
 
-import ConnectedAccounts from '../ConnectedAccounts';
-
-const MOCK_CONNECTIONS = [
-  {
-    source_tool: 'nango_linkedin_toolkit',
-    label: 'LinkedIn',
-    integration_id: 'linkedin',
-    connected: true,
-    connected_at: '2026-04-15',
-  },
-  {
-    source_tool: 'nango_github_toolkit',
-    label: 'GitHub',
-    integration_id: 'github',
-    connected: false,
-  },
-  {
-    source_tool: 'nango_gmail_toolkit',
-    label: 'Gmail',
-    integration_id: 'google-mail',
-    connected: false,
-  },
-  {
-    source_tool: 'nango_slack_toolkit',
-    label: 'Slack',
-    integration_id: 'slack-mcp',
-    connected: true,
-    connected_at: '2026-04-10',
-  },
-];
-
-const MOCK_TRIGGER_STATUS = {
-  triggers: [
-    { service: 'gmail', is_active: false, channel_id: null, connected: false },
-    { service: 'outlook', is_active: false, channel_id: null, connected: false },
-    { service: 'telegram', is_active: false, channel_id: null, connected: true },
-    { service: 'whatsapp', is_active: false, channel_id: null, connected: false },
-    { service: 'google_calendar', is_active: false, channel_id: null, connected: false },
-  ],
+/** The fields of `UserTriggerStatusItem` in the backend's `user_trigger_dto.py`, for a service without a bot. */
+const none = (service: string): UserTriggerStatusItem => ({
+  service, is_active: false, channel_id: null, connected: false, bot_name: null, team_name: null, setup_urls: null,
+});
+const URLS = {
+  events: 'https://omen.example/webhooks/slack/k1/events',
+  interactivity: 'https://omen.example/webhooks/slack/k1/interactivity',
 };
+const SLACK: UserTriggerStatusItem = {
+  service: 'slack', is_active: true, channel_id: 'c1', connected: true, bot_name: 'omen', team_name: 'Acme', setup_urls: URLS,
+};
+const TELEGRAM: UserTriggerStatusItem = { ...none('telegram'), is_active: true, channel_id: 'c2', connected: true };
+
+const status = (...triggers: UserTriggerStatusItem[]) =>
+  vi.mocked(getTriggerStatus).mockResolvedValue({ triggers });
+
+async function show() {
+  const user = userEvent.setup();
+  const view = render(<ConnectedAccounts />);
+  await screen.findByRole('region', { name: 'Telegram' });
+  return { user, ...view };
+}
+const slack = () => within(screen.getByRole('region', { name: 'Slack' }));
+const telegram = () => within(screen.getByRole('region', { name: 'Telegram' }));
 
 describe('ConnectedAccounts', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockGetNangoStatus.mockResolvedValue(MOCK_CONNECTIONS);
-    mockGetTriggerStatus.mockResolvedValue(MOCK_TRIGGER_STATUS);
+    localStorage.clear();
+    status(none('telegram'), none('slack'));
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it('lists Telegram and Slack and nothing else', async () => {
+    await show();
+    expect(screen.getAllByRole('heading').map((h) => h.textContent)).toEqual(['Telegram', 'Slack']);
+    expect(screen.queryByPlaceholderText(/search/i)).not.toBeInTheDocument();
+    expect(screen.queryByTestId('category-sidebar')).not.toBeInTheDocument();
+    expect(slack().getByText("Personal bots can't send approvals.")).toBeInTheDocument();
+    expect(telegram().queryByText(/approvals/)).not.toBeInTheDocument();
   });
 
-  it('renders category sidebar with correct categories', async () => {
-    render(<ConnectedAccounts />);
+  it('connects Slack with a bot token and a signing secret, and shows both addresses', async () => {
+    vi.mocked(activateTrigger).mockResolvedValue({ ...SLACK, channel_id: 'c1' });
+    const { user } = await show();
+    await user.click(slack().getByRole('button', { name: 'Connect' }));
+    const connect = slack().getByRole('button', { name: 'Connect' });
+    expect(connect).toBeDisabled();
+    expect(slack().getByLabelText('Bot token')).toHaveAttribute('type', 'password');
+    expect(slack().getByLabelText('Bot token')).toHaveFocus();
+    await user.type(slack().getByLabelText('Bot token'), ' xoxb-1 ');
+    expect(connect).toBeDisabled();
+    await user.type(slack().getByLabelText('Signing secret'), 's3cret');
+    await user.click(connect);
 
-    await waitFor(() => {
-      expect(screen.getByTestId('category-sidebar')).toBeInTheDocument();
-    });
-
-    expect(screen.getByTestId('category-social')).toBeInTheDocument();
-    expect(screen.getByTestId('category-coding')).toBeInTheDocument();
-    expect(screen.getByTestId('category-email')).toBeInTheDocument();
-    expect(screen.getByTestId('category-messaging')).toBeInTheDocument();
+    expect(activateTrigger).toHaveBeenCalledWith('slack', { bot_token: 'xoxb-1', signing_secret: 's3cret' });
+    expect(await slack().findByText('Connected as @omen in Acme')).toBeInTheDocument();
+    expect(slack().getByLabelText('Event Subscriptions URL')).toHaveValue(URLS.events);
+    expect(slack().getByLabelText('Interactivity URL')).toHaveValue(URLS.interactivity);
+    expect(slack().getByRole('button', { name: 'Copy Event Subscriptions URL' })).toBeInTheDocument();
+    expect(slack().getByRole('button', { name: 'Copy Interactivity URL' })).toBeInTheDocument();
+    expect(document.body.innerHTML).not.toMatch(/xoxb-1|s3cret/);
+    expect(JSON.stringify(localStorage)).not.toMatch(/xoxb-1|s3cret/);
   });
 
-  it('shows first category selected by default', async () => {
-    render(<ConnectedAccounts />);
-
-    await waitFor(() => {
-      expect(screen.getByTestId('category-sidebar')).toBeInTheDocument();
-    });
-
-    const firstCategory = screen.getByTestId('category-email');
-    expect(firstCategory).toBeInTheDocument();
-    expect(screen.getByText('Gmail')).toBeInTheDocument();
+  it('still shows the addresses after a reload, also while the bot is off', async () => {
+    status(none('telegram'), { ...SLACK, is_active: false });
+    await show();
+    expect(slack().getByText('Switched off. It was connected as @omen in Acme.')).toBeInTheDocument();
+    expect(slack().getByLabelText('Event Subscriptions URL')).toHaveValue(URLS.events);
   });
 
-  it('switches categories when sidebar button is clicked', async () => {
-    render(<ConnectedAccounts />);
-
-    await waitFor(() => {
-      expect(screen.getByTestId('category-sidebar')).toBeInTheDocument();
-    });
-
-    fireEvent.click(screen.getByTestId('category-social'));
-
-    await waitFor(() => {
-      expect(screen.getByText('LinkedIn')).toBeInTheDocument();
-    });
+  it('copies an address', async () => {
+    status(none('telegram'), SLACK);
+    const { user } = await show();
+    const write = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+    await user.click(slack().getByRole('button', { name: 'Copy Interactivity URL' }));
+    expect(write).toHaveBeenCalledWith(URLS.interactivity);
+    expect(await slack().findByText('Copied')).toBeInTheDocument();
   });
 
-  it('shows Connected indicator for connected services', async () => {
-    render(<ConnectedAccounts />);
-
-    await waitFor(() => {
-      expect(screen.getByTestId('category-sidebar')).toBeInTheDocument();
-    });
-
-    fireEvent.click(screen.getByTestId('category-social'));
-
-    await waitFor(() => {
-      const connectedLabels = screen.getAllByText('Connected');
-      expect(connectedLabels.length).toBeGreaterThanOrEqual(1);
-    });
+  it('connects Telegram with a token only', async () => {
+    vi.mocked(activateTrigger).mockResolvedValue({ ...TELEGRAM, channel_id: 'c2' });
+    const { user } = await show();
+    await user.click(telegram().getByRole('button', { name: 'Connect' }));
+    expect(telegram().queryByLabelText('Signing secret')).not.toBeInTheDocument();
+    await user.type(telegram().getByLabelText('Bot token'), '123:abc{Enter}');
+    expect(activateTrigger).toHaveBeenCalledWith('telegram', { bot_token: '123:abc' });
+    expect(await telegram().findByText('Connected')).toBeInTheDocument();
+    expect(telegram().getByRole('switch')).toHaveFocus();
   });
 
-  it('shows Connect buttons for disconnected services', async () => {
-    render(<ConnectedAccounts />);
-
-    await waitFor(() => {
-      expect(screen.getByTestId('category-sidebar')).toBeInTheDocument();
-    });
-
-    fireEvent.click(screen.getByTestId('category-coding'));
-
-    await waitFor(() => {
-      const connectButtons = screen.getAllByRole('button', { name: /^Connect$/i });
-      expect(connectButtons.length).toBeGreaterThanOrEqual(1);
-    });
+  it("shows the server's sentence when the bot is refused, and keeps the form", async () => {
+    const said = 'Trigger activation failed: Slack rejected the bot token: invalid_auth';
+    vi.mocked(activateTrigger).mockRejectedValue(new Error(said));
+    const { user } = await show();
+    await user.click(slack().getByRole('button', { name: 'Connect' }));
+    await user.type(slack().getByLabelText('Bot token'), 'xoxb-1');
+    await user.type(slack().getByLabelText('Signing secret'), 's');
+    await user.click(slack().getByRole('button', { name: 'Connect' }));
+    expect(await slack().findByRole('alert')).toHaveTextContent(said);
+    expect(slack().getByLabelText('Bot token')).toHaveValue('xoxb-1');
   });
 
-  it('shows Disconnect and Re-authorize buttons for connected services', async () => {
-    render(<ConnectedAccounts />);
-
-    await waitFor(() => {
-      expect(screen.getByTestId('category-sidebar')).toBeInTheDocument();
-    });
-
-    fireEvent.click(screen.getByTestId('category-social'));
-
-    await waitFor(() => {
-      const disconnectButtons = screen.getAllByRole('button', { name: /Disconnect/i });
-      expect(disconnectButtons.length).toBeGreaterThanOrEqual(1);
-      const reAuthButtons = screen.getAllByRole('button', { name: /Re-authorize/i });
-      expect(reAuthButtons.length).toBeGreaterThanOrEqual(1);
-    });
+  it('switches a bot off and on', async () => {
+    status(TELEGRAM, none('slack'));
+    vi.mocked(deactivateTrigger).mockResolvedValue({ channel_id: 'c2', service: 'telegram', is_active: false });
+    vi.mocked(activateTrigger).mockResolvedValue({ ...TELEGRAM, channel_id: 'c2' });
+    const { user } = await show();
+    const onOff = telegram().getByRole('switch', { name: 'Telegram bot' });
+    expect(onOff).toHaveAttribute('aria-checked', 'true');
+    await user.click(onOff);
+    expect(deactivateTrigger).toHaveBeenCalledWith('telegram');
+    await waitFor(() => expect(onOff).toHaveAttribute('aria-checked', 'false'));
+    await user.click(onOff);
+    expect(activateTrigger).toHaveBeenCalledWith('telegram', {});
+    await waitFor(() => expect(onOff).toHaveAttribute('aria-checked', 'true'));
   });
 
-  it('calls nangoDisconnect and updates UI on Disconnect click', async () => {
-    mockNangoDisconnect.mockResolvedValue(undefined);
-
-    render(<ConnectedAccounts />);
-
-    await waitFor(() => {
-      expect(screen.getByTestId('category-sidebar')).toBeInTheDocument();
-    });
-
-    fireEvent.click(screen.getByTestId('category-social'));
-
-    await waitFor(() => screen.getByText('LinkedIn'));
-
-    const disconnectButtons = screen.getAllByRole('button', { name: /Disconnect/i });
-    fireEvent.click(disconnectButtons[0]);
-
-    await waitFor(() => {
-      expect(mockNangoDisconnect).toHaveBeenCalledWith('nango_linkedin_toolkit');
-    });
+  it('replaces a token and leaves the signing secret as it is', async () => {
+    status(none('telegram'), SLACK);
+    vi.mocked(activateTrigger).mockResolvedValue({ ...SLACK, channel_id: 'c1' });
+    const { user } = await show();
+    await user.click(slack().getByRole('button', { name: 'Replace token' }));
+    expect(slack().getByLabelText('Bot token')).toHaveValue('');
+    expect(slack().getByText(/Leave it empty to keep the saved one/)).toBeInTheDocument();
+    await user.type(slack().getByLabelText('Bot token'), 'xoxb-2');
+    await user.click(slack().getByRole('button', { name: 'Save' }));
+    expect(activateTrigger).toHaveBeenCalledWith('slack', { bot_token: 'xoxb-2' });
+    await waitFor(() => expect(slack().queryByLabelText('Bot token')).not.toBeInTheDocument());
   });
 
-  it('shows error when status fetch fails', async () => {
-    mockGetNangoStatus.mockRejectedValue(new Error('Network error'));
-
-    render(<ConnectedAccounts />);
-
-    await waitFor(() => {
-      expect(screen.getByText('Failed to load connection status')).toBeInTheDocument();
-    });
+  it('forgets what was typed when the form is cancelled', async () => {
+    const { user } = await show();
+    await user.click(telegram().getByRole('button', { name: 'Connect' }));
+    await user.type(telegram().getByLabelText('Bot token'), '123:abc');
+    await user.click(telegram().getByRole('button', { name: 'Cancel' }));
+    expect(telegram().getByRole('button', { name: 'Connect' })).toHaveFocus();
+    await user.click(telegram().getByRole('button', { name: 'Connect' }));
+    expect(telegram().getByLabelText('Bot token')).toHaveValue('');
+    expect(activateTrigger).not.toHaveBeenCalled();
   });
 
-  it('filters connections by search input', async () => {
-    render(<ConnectedAccounts />);
-
-    await waitFor(() => {
-      expect(screen.getByTestId('category-sidebar')).toBeInTheDocument();
-    });
-
-    const searchInput = screen.getByPlaceholderText('Search...');
-    fireEvent.change(searchInput, { target: { value: 'github' } });
-
-    await waitFor(() => {
-      expect(screen.getByText('Search Results')).toBeInTheDocument();
-      expect(screen.getByText('GitHub')).toBeInTheDocument();
-    });
+  it('disconnects after a second click, which says what is lost', async () => {
+    status(none('telegram'), SLACK);
+    vi.mocked(deleteTrigger).mockResolvedValue();
+    const { user } = await show();
+    await user.click(slack().getByRole('button', { name: 'Disconnect' }));
+    expect(deleteTrigger).not.toHaveBeenCalled();
+    expect(slack().getByText(/needs new addresses/)).toBeInTheDocument();
+    await user.click(slack().getByRole('button', { name: 'Yes, disconnect' }));
+    expect(deleteTrigger).toHaveBeenCalledWith('slack');
+    expect(await slack().findByText('Not connected')).toBeInTheDocument();
+    expect(slack().queryByLabelText('Interactivity URL')).not.toBeInTheDocument();
   });
 
-  it('shows summary with connected count', async () => {
-    render(<ConnectedAccounts />);
-
-    await waitFor(() => {
-      expect(screen.getByText('2')).toBeInTheDocument();
-      expect(screen.getByText(/of 4 connected/i)).toBeInTheDocument();
-    });
+  it('asks for the token again when the saved one cannot be read', async () => {
+    status({ ...TELEGRAM, connected: false, is_active: false }, none('slack'));
+    await show();
+    expect(telegram().getByText('Not connected')).toBeInTheDocument();
+    expect(telegram().queryByRole('switch')).not.toBeInTheDocument();
+    expect(telegram().getByRole('button', { name: 'Connect' })).toBeInTheDocument();
   });
 
-  it('shows OAuth badge for all accounts', async () => {
-    render(<ConnectedAccounts />);
-
-    await waitFor(() => {
-      expect(screen.getByTestId('category-sidebar')).toBeInTheDocument();
-    });
-
-    const oauthBadges = screen.getAllByText('OAuth');
-    expect(oauthBadges.length).toBeGreaterThanOrEqual(1);
+  it('reads the state again when the person comes back, and keeps what was typed', async () => {
+    const { user } = await show();
+    await user.click(slack().getByRole('button', { name: 'Connect' }));
+    await user.type(slack().getByLabelText('Bot token'), 'xoxb-1');
+    status(TELEGRAM, none('slack'));
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    expect(await telegram().findByText('Connected')).toBeInTheDocument();
+    expect(slack().getByLabelText('Bot token')).toHaveValue('xoxb-1');
   });
 
-  it('displays table headers in the content area', async () => {
-    render(<ConnectedAccounts />);
-
-    await waitFor(() => {
-      expect(screen.getByText('Account')).toBeInTheDocument();
-      expect(screen.getByText('Auth')).toBeInTheDocument();
-      expect(screen.getByText('Status')).toBeInTheDocument();
-      expect(screen.getByText('Trigger')).toBeInTheDocument();
-      expect(screen.getByText('Actions')).toBeInTheDocument();
-    });
+  it('ignores a list that was asked for before a change', async () => {
+    status(TELEGRAM, none('slack'));
+    const { user } = await show();
+    let late!: (v: { triggers: UserTriggerStatusItem[] }) => void;
+    vi.mocked(getTriggerStatus).mockReturnValueOnce(new Promise((r) => { late = r; }));
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    vi.mocked(deactivateTrigger).mockResolvedValue({ channel_id: 'c2', service: 'telegram', is_active: false });
+    await user.click(telegram().getByRole('switch'));
+    await waitFor(() => expect(telegram().getByRole('switch')).toHaveAttribute('aria-checked', 'false'));
+    await act(async () => late({ triggers: [TELEGRAM, none('slack')] }));
+    expect(telegram().getByRole('switch')).toHaveAttribute('aria-checked', 'false');
   });
 
-  it('fetches trigger status on mount', async () => {
+  it('says why the list cannot be shown, and tries again', async () => {
+    vi.mocked(getTriggerStatus).mockRejectedValueOnce(
+      new Error('Platform role required — assign a platform role in auth-gateway'),
+    );
+    const user = userEvent.setup();
     render(<ConnectedAccounts />);
-
-    await waitFor(() => {
-      expect(mockGetTriggerStatus).toHaveBeenCalledTimes(1);
-    });
-  });
-
-  it('shows trigger toggle for eligible accounts (gmail)', async () => {
-    const connectionsWithGmail = [
-      {
-        source_tool: 'nango_gmail_toolkit',
-        label: 'Gmail',
-        integration_id: 'google-mail',
-        connected: true,
-        connected_at: '2026-05-01',
-      },
-    ];
-    mockGetNangoStatus.mockResolvedValue(connectionsWithGmail);
-    mockGetTriggerStatus.mockResolvedValue({
-      triggers: [
-        { service: 'gmail', is_active: false, channel_id: null, connected: true },
-        { service: 'outlook', is_active: false, channel_id: null, connected: false },
-        { service: 'telegram', is_active: false, channel_id: null, connected: true },
-        { service: 'whatsapp', is_active: false, channel_id: null, connected: false },
-        { service: 'google_calendar', is_active: false, channel_id: null, connected: false },
-      ],
-    });
-
-    render(<ConnectedAccounts />);
-
-    await waitFor(() => {
-      expect(screen.getByText('Gmail')).toBeInTheDocument();
-    });
-
-    const toggleButtons = screen.getAllByTitle(/activate trigger|deactivate trigger/i);
-    expect(toggleButtons.length).toBeGreaterThanOrEqual(1);
-  });
-
-  it('shows -- for non-trigger-eligible accounts', async () => {
-    render(<ConnectedAccounts />);
-
-    await waitFor(() => {
-      expect(screen.getByTestId('category-sidebar')).toBeInTheDocument();
-    });
-
-    fireEvent.click(screen.getByTestId('category-coding'));
-
-    await waitFor(() => {
-      const dashes = screen.getAllByText('--');
-      expect(dashes.length).toBeGreaterThanOrEqual(1);
-    });
-  });
-
-  it('calls activateTrigger when toggle is clicked for inactive trigger', async () => {
-    const connectionsWithGmail = [
-      {
-        source_tool: 'nango_gmail_toolkit',
-        label: 'Gmail',
-        integration_id: 'google-mail',
-        connected: true,
-        connected_at: '2026-05-01',
-      },
-    ];
-    mockGetNangoStatus.mockResolvedValue(connectionsWithGmail);
-    mockGetTriggerStatus.mockResolvedValue({
-      triggers: [
-        { service: 'gmail', is_active: false, channel_id: null, connected: true },
-        { service: 'outlook', is_active: false, channel_id: null, connected: false },
-        { service: 'telegram', is_active: false, channel_id: null, connected: true },
-        { service: 'whatsapp', is_active: false, channel_id: null, connected: false },
-        { service: 'google_calendar', is_active: false, channel_id: null, connected: false },
-      ],
-    });
-    mockActivateTrigger.mockResolvedValue({
-      channel_id: 'ch_1',
-      service: 'gmail',
-      is_active: true,
-    });
-
-    render(<ConnectedAccounts />);
-
-    await waitFor(() => {
-      expect(screen.getByText('Gmail')).toBeInTheDocument();
-    });
-
-    const toggle = screen.getByTitle('Activate trigger');
-    fireEvent.click(toggle);
-
-    await waitFor(() => {
-      expect(mockActivateTrigger).toHaveBeenCalledWith('gmail');
-    });
+    expect(screen.getByRole('status')).toHaveTextContent('Loading');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Platform role required');
+    expect(screen.queryByRole('button', { name: 'Connect' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('region', { name: 'Slack' })).toBeInTheDocument();
   });
 });

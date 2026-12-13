@@ -1,56 +1,46 @@
 import apiClient from './client';
 
+export type BotService = 'telegram' | 'slack';
+
 export interface UserTriggerStatusItem {
   service: string;
   is_active: boolean;
   channel_id: string | null;
+  /** A bot is stored and its secrets can be read. It can still be switched off. */
   connected: boolean;
+  /** Slack only, once Slack has confirmed the bot. */
+  bot_name: string | null;
+  team_name: string | null;
+  /** Slack only: the addresses that its owner pastes into the Slack app. */
+  setup_urls: { events: string; interactivity: string } | null;
 }
 
-export interface UserTriggerStatusResponse {
-  triggers: UserTriggerStatusItem[];
-}
-
-export interface ActivateUserTriggerRequest {
+export interface BotSecrets {
   bot_token?: string;
-  llm_config_id?: string;
+  signing_secret?: string;
 }
 
-export interface ActivateUserTriggerResponse {
-  channel_id: string;
-  service: string;
-  is_active: boolean;
-}
-
-export interface DeactivateUserTriggerResponse {
-  channel_id: string;
-  service: string;
-  is_active: boolean;
-}
-
-export async function getTriggerStatus(): Promise<UserTriggerStatusResponse> {
-  const { data } = await apiClient.get<UserTriggerStatusResponse>(
-    '/user-triggers/status',
-  );
+export async function getTriggerStatus(): Promise<{ triggers: UserTriggerStatusItem[] }> {
+  const { data } = await apiClient.get<{ triggers: UserTriggerStatusItem[] }>('/user-triggers/status');
   return data;
 }
 
+/** Connects a bot, gives it new secrets, or switches a stored one on when none are sent. */
 export async function activateTrigger(
-  service: string,
-  body?: ActivateUserTriggerRequest,
-): Promise<ActivateUserTriggerResponse> {
-  const { data } = await apiClient.post<ActivateUserTriggerResponse>(
-    `/user-triggers/${encodeURIComponent(service)}/activate`,
-    body ?? {},
-  );
+  service: BotService,
+  secrets: BotSecrets,
+): Promise<UserTriggerStatusItem> {
+  const { data } = await apiClient.post<UserTriggerStatusItem>(`/user-triggers/${service}/activate`, secrets);
   return data;
 }
 
 export async function deactivateTrigger(
-  service: string,
-): Promise<DeactivateUserTriggerResponse> {
-  const { data } = await apiClient.post<DeactivateUserTriggerResponse>(
-    `/user-triggers/${encodeURIComponent(service)}/deactivate`,
-  );
+  service: BotService,
+): Promise<Pick<UserTriggerStatusItem, 'channel_id' | 'service' | 'is_active'>> {
+  const { data } = await apiClient.post(`/user-triggers/${service}/deactivate`);
   return data;
+}
+
+export async function deleteTrigger(service: BotService): Promise<void> {
+  await apiClient.delete(`/user-triggers/${service}`);
 }

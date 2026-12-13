@@ -5,6 +5,7 @@ import { useAuthStore } from '../stores/authStore';
 import Button from '../components/shared/Button';
 import Input from '../components/shared/Input';
 import AuthLayout from '../components/auth/AuthLayout';
+import { isSignupOpen } from '../utils/runtimeConfig';
 import { sanitizeRedirectPath } from '../utils/sanitizeRedirect';
 
 export default function SignInPage() {
@@ -80,7 +81,7 @@ export default function SignInPage() {
             placeholder="000000"
             required
           />
-          {error && <p className="text-sm text-spotify-red">{error}</p>}
+          {error && <p role="alert" className="text-sm text-spotify-red">{error}</p>}
           <Button type="submit" className="w-full" disabled={loading || otpCode.length !== 6}>
             {loading ? 'Verifying…' : 'Verify'}
           </Button>
@@ -124,7 +125,7 @@ export default function SignInPage() {
           autoComplete="current-password"
           required
         />
-        {error && <p className="text-sm text-spotify-red">{error}</p>}
+        {error && <p role="alert" className="text-sm text-spotify-red">{error}</p>}
         <Button type="submit" className="w-full" disabled={loading}>
           {loading ? 'Signing in…' : 'Sign in'}
         </Button>
@@ -134,12 +135,14 @@ export default function SignInPage() {
           Forgot password?
         </Link>
       </div>
-      <p className="mt-4 text-center text-sm text-spotify-silver">
-        No account?{' '}
-        <Link to="/signup" className="text-spotify-green hover:underline">
-          Sign up
-        </Link>
-      </p>
+      {isSignupOpen() && (
+        <p className="mt-4 text-center text-sm text-spotify-silver">
+          No account?{' '}
+          <Link to="/signup" className="text-spotify-green hover:underline">
+            Sign up
+          </Link>
+        </p>
+      )}
     </AuthLayout>
   );
 }

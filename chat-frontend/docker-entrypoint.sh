@@ -33,8 +33,7 @@ sed -i 's|include /etc/nginx/conf.d/\*\.conf;|include /tmp/default.conf;|' /etc/
 # Generate runtime config so Vite env vars can be overridden at container start.
 cat > /usr/share/nginx/html/runtime-config.js <<JSEOF
 window.__RUNTIME_CONFIG__ = {
-  VITE_NANGO_PUBLIC_URL: "${VITE_NANGO_PUBLIC_URL:-}",
-  VITE_NANGO_CONNECT_URL: "${VITE_NANGO_CONNECT_URL:-}"
+  VITE_SIGNUP_ENABLED: "${VITE_SIGNUP_ENABLED:-}"
 };
 JSEOF
 
