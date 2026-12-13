@@ -110,6 +110,7 @@ app really has, so a new route without a decision fails there.
 | A stopped plan stays stopped, and takes no answer | `a_stopped_plan_stays_stopped`: `a_stop_while_the_step_asks_ends_the_plan`, `an_answer_to_a_stopped_plan_is_refused` |
 | A job that goes on with a plan is repeated only when nothing of it had begun | `plan_resume_tries`: `cut_off_before_it_began_it_runs_again`, `cut_off_after_it_began_it_is_only_recorded` |
 | Every request begins a plan of its own | `follow_up_requests`: `a_follow_up_request_does_all_its_steps` |
+| The planner of agents knows a tool by its name and by its source, so a tool that was ticked is in the prompt | `the_planner_knows_a_tool_by_both_names`: `what_the_model_recommends_gets_the_name_of_the_app`, `the_tool_that_was_ticked_is_in_the_prompt` |
 
 ## Slack, Telegram and pairing
 

@@ -14,9 +14,11 @@ from app.features.agents.agent_planner_prompt import (
     SYNTHESIS_SYSTEM_PROMPT,
 )
 from app.features.agents.tool_catalogue import (
+    app_name,
     build_tool_catalogue,
     filter_catalogue_by_names,
     format_catalogue_for_prompt,
+    with_app_names,
 )
 from app.features.settings.settings_manager import get_system_llm_config
 from app.features.tracing.tracing_projects import (
@@ -167,7 +169,6 @@ async def stream_agent_planner(
         return
 
     history_text = _build_history_text(conversation_history)
-    names_set = set(selected_tool_names or [])
 
     try:
         llm_config = await get_system_llm_config("primary")
@@ -177,6 +178,9 @@ async def stream_agent_planner(
             # --- Synthesis-only leg (after user tool selection) ---
             if planner_analysis is not None:
                 catalogue = await build_tool_catalogue()
+                # A page that was open before can still send the other name of a tool.
+                planner_analysis = with_app_names(planner_analysis, catalogue)
+                names_set = {app_name(name, catalogue) for name in selected_tool_names or []}
                 filtered = filter_catalogue_by_names(catalogue, names_set)
                 catalogue_text = format_catalogue_for_prompt(filtered)
                 analysis_for_llm = _filter_analysis_for_synthesis(
@@ -225,7 +229,7 @@ async def stream_agent_planner(
                 analysis_raw = await _invoke_llm(llm, analysis_system, analysis_user)
 
                 try:
-                    analysis = _parse_analysis_json(analysis_raw)
+                    analysis = with_app_names(_parse_analysis_json(analysis_raw), catalogue)
                 except (json.JSONDecodeError, ValueError) as exc:
                     logger.warning(
                         "Analysis phase returned non-JSON, attempting recovery: %s",

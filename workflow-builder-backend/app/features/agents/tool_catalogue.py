@@ -6,6 +6,7 @@ planner LLM can recommend appropriate tools without connecting to MCP servers.
 
 from __future__ import annotations
 
+from typing import Any
 
 from app.dal import tool_dal
 
@@ -54,6 +55,37 @@ def filter_catalogue_by_names(
     if not names:
         return []
     return [t for t in catalogue if t.get("name") in names]
+
+
+def app_name(said: str, catalogue: list[CatalogueEntry]) -> str:
+    """The name of the tool that *said* names, by its name or its source: the prompt shows both.
+
+    *said* itself when it names none, or a source that several tools have.
+    """
+    key = said.strip().lower()
+    for field in ("name", "source_tool"):
+        found = {t["name"] for t in catalogue if key and (t[field] or "").strip().lower() == key}
+        if found:
+            return found.pop() if len(found) == 1 else said
+    return said
+
+
+def with_app_names(analysis: dict[str, Any], catalogue: list[CatalogueEntry]) -> dict[str, Any]:
+    """*analysis* with the app's names for the recommended tools, each once. What is no tool stays as it is."""
+    recommended = analysis.get("recommended_tools")
+    if not isinstance(recommended, list):
+        return analysis
+    tools: list[Any] = []
+    names: set[str] = set()
+    for tool in recommended:
+        if isinstance(tool, dict) and isinstance(tool.get("name"), str):
+            name = app_name(tool["name"], catalogue)
+            if name in names:
+                continue
+            names.add(name)
+            tool = {**tool, "name": name}
+        tools.append(tool)
+    return {**analysis, "recommended_tools": tools}
 
 
 async def build_tool_catalogue() -> list[dict[str, str]]:
