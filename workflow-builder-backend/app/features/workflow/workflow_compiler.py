@@ -10,6 +10,7 @@ from langgraph.types import RetryPolicy
 from app.features.governance.agent_identity import build_agent_identity
 from app.features.tracing.tracing_projects import get_workflow_project_name
 from app.features.workflow.checkpoint_pool import get_async_postgres_saver
+from app.features.workflow.llm_provider import model_in_use
 from app.features.workflow.node_factory import create_node_callable
 from app.features.workflow.pause_gate import DEFAULT_CHANNEL
 from app.features.workflow.workflow_manager import get_manifest
@@ -296,9 +297,7 @@ async def _register_nodes(
                 for s in (cfg.get("skills") or [])
                 if (s if isinstance(s, str) else s.get("name") or s.get("skill_name"))
             ],
-            "llm_model": (
-                ((cfg.get("llm_config") or {}).get("llm") or {}).get("name", "")
-            ),
+            "llm_model": (await model_in_use(cfg.get("llm_config"), may_make_images=True)).get("name") or "",
             "templates": [
                 template_name_map.get(tid, tid)
                 for tid in (cfg.get("template_ids") or [])

@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.features.channels.long_documents import Room
+from app.features.guardrails.pii_guardrails import holds_back_images
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -112,13 +113,32 @@ async def resolve_llm_for_ocr() -> ResolvedOcrLlm | None:
     return None
 
 
-async def reading_options(mode: str | None) -> dict[str, Any]:
+def resolve_guard_from_manifest(manifest: dict[str, Any]) -> dict[str, Any] | None:
+    """The guard for the files of a message: that of the workflow, as in ``compile_workflow``.
+
+    Without one it is that of an agent. All of them get the files, so one that holds back images is enough.
+    """
+    if manifest.get("pii_guard_config") is not None:
+        return manifest["pii_guard_config"]
+    guards = [
+        (node.get("config") or {}).get("pii_guard_config")
+        for node in manifest.get("nodes", []) if node.get("node_type") == "agent"
+    ]
+    return next(filter(holds_back_images, guards), guards[0] if guards else None)
+
+
+async def reading_options(mode: str | None, pii_guard_config: dict[str, Any] | None = None) -> dict[str, Any]:
     """How ``process_raw_attachment`` reads the files of one message to an agent with this mode, as its arguments.
 
     Without a model ``llm_ocr`` becomes the default mode. ``auto`` stays: only what is scanned remains unread.
+    Where images are held back there is no model, and ``auto`` is also the default: it says what it did not read.
     """
     mode = normalize_pdf_ocr_mode(mode)
     options: dict[str, Any] = {"pdf_ocr_mode": mode, "room": Room()}
+    if pii_guard_config is not None:
+        options["pii_guard_config"] = pii_guard_config
+    if holds_back_images(pii_guard_config):
+        return options | ({} if mode in ("paddleocr", "markitdown") else {"pdf_ocr_mode": "auto"})
     if mode not in ("llm_ocr", "auto"):
         return options
     resolved = await resolve_llm_for_ocr()

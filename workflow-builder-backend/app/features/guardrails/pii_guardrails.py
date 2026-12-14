@@ -9,12 +9,13 @@ from __future__ import annotations
 
 import hashlib
 import re
-from typing import Any, Sequence
+from typing import Any, AsyncIterator, Sequence
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage, HumanMessage, AIMessage
 
 from app.models.pii import PIIGuardConfig, PIIMatch, PIIStrategy, PIIType
+from app.utils.config import get_pii_guard_config
 from app.utils.errors import PIIDetectedError
 from app.utils.logger import get_logger
 
@@ -246,12 +247,40 @@ def _scan_message(msg: BaseMessage, config: PIIGuardConfig) -> BaseMessage:
     return msg if cleaned == msg.content else msg.model_copy(update={"content": cleaned})
 
 
+_IMAGE_PARTS = {"image_url", "image", "input_image"}
+# What ``GeminiNormalizer.flatten_multimodal_for_tools`` makes of an image.
+_IMAGE_ADDRESS = re.compile(r"\[Attached image URL: .*\]")
+_IMAGE_NOT_SENT = (
+    "[An image is attached here, but it was not sent to you, because the guard for personal data cannot check images. "
+    "Tell the user so when the answer needs the image.]"
+)
+
+
+def _without_image(part: Any, note: str) -> Any:
+    """This text or part of a message, or a note in the place of an image: nobody can tell what it shows."""
+    if isinstance(part, str):
+        return _IMAGE_ADDRESS.sub(note, part)
+    if part.get("type") in _IMAGE_PARTS:
+        return {"type": "text", "text": note}
+    return {**part, "text": _without_image(part["text"], note)} if isinstance(part.get("text"), str) else part
+
+
 def _sanitize_input_messages(
     messages: list[BaseMessage],
     config: PIIGuardConfig,
+    note: str,
 ) -> list[BaseMessage]:
-    """Return a copy of *messages* with PII removed from human messages."""
-    return [_scan_message(msg, config) if isinstance(msg, HumanMessage) else msg for msg in messages]
+    """Return a copy of *messages* with PII, and images that are held back, removed from human messages."""
+    def clean(msg: HumanMessage) -> BaseMessage:
+        if config.hold_back_images:
+            content = msg.content
+            content = (
+                _without_image(content, note) if isinstance(content, str) else [_without_image(part, note) for part in content]
+            )
+            msg = msg.model_copy(update={"content": content})
+        return _scan_message(msg, config)
+
+    return [clean(msg) if isinstance(msg, HumanMessage) else msg for msg in messages]
 
 
 def _sanitize_output(
@@ -268,8 +297,8 @@ def _sanitize_output(
 
 
 class PIIGuardedChatModel:
-    """Transparent wrapper that intercepts ``invoke`` / ``ainvoke`` to scan
-    for PII while delegating everything else to the underlying model.
+    """Transparent wrapper that intercepts ``invoke``, ``ainvoke`` and ``astream``
+    to scan for PII while delegating everything else to the underlying model.
 
     This uses composition rather than inheritance so it works with any
     ``BaseChatModel`` subclass (``ChatLiteLLM``, ``ChatGoogleGenerativeAI``,
@@ -298,23 +327,30 @@ class PIIGuardedChatModel:
         structured = self._llm.with_structured_output(*args, **kwargs)
         return PIIGuardedChatModel(structured, self._config)
 
-    # -- invoke / ainvoke with PII scanning --------------------------------
+    # -- What goes to the model and what comes back ------------------------
+
+    def clean_input(self, messages: Any) -> Any:
+        if self._config.apply_to_input and isinstance(messages, list):
+            # All that a model gets that only draws is what to draw, so a note would be in the picture.
+            note = "" if getattr(self._llm, "only_draws", False) else _IMAGE_NOT_SENT
+            return _sanitize_input_messages(messages, self._config, note)
+        return messages
+
+    def clean_output(self, response: Any) -> Any:
+        if self._config.apply_to_output and isinstance(response, BaseMessage):
+            return _sanitize_output(response, self._config)
+        return response
 
     def invoke(self, messages: Any, **kwargs: Any) -> Any:
-        if self._config.apply_to_input and isinstance(messages, list):
-            messages = _sanitize_input_messages(messages, self._config)
-        response = self._llm.invoke(messages, **kwargs)
-        if self._config.apply_to_output and isinstance(response, BaseMessage):
-            response = _sanitize_output(response, self._config)
-        return response
+        return self.clean_output(self._llm.invoke(self.clean_input(messages), **kwargs))
 
     async def ainvoke(self, messages: Any, **kwargs: Any) -> Any:
-        if self._config.apply_to_input and isinstance(messages, list):
-            messages = _sanitize_input_messages(messages, self._config)
-        response = await self._llm.ainvoke(messages, **kwargs)
-        if self._config.apply_to_output and isinstance(response, BaseMessage):
-            response = _sanitize_output(response, self._config)
-        return response
+        return self.clean_output(await self._llm.ainvoke(self.clean_input(messages), **kwargs))
+
+    async def astream(self, messages: Any, **kwargs: Any) -> AsyncIterator[Any]:
+        # shortcut: the answer is not scanned, as a value can be in two chunks; collect it once an agent streams this way
+        async for chunk in self._llm.astream(self.clean_input(messages), **kwargs):
+            yield chunk
 
     # -- Pass-through for any other attribute ------------------------------
 
@@ -325,6 +361,17 @@ class PIIGuardedChatModel:
 # ---------------------------------------------------------------------------
 # Public factory
 # ---------------------------------------------------------------------------
+
+
+def guard_in_use(config: dict[str, Any] | None) -> dict[str, Any]:
+    """The guard of a workflow or an agent. Without one it is that of the server."""
+    return get_pii_guard_config() if config is None else config
+
+
+def holds_back_images(config: dict[str, Any] | None) -> bool:
+    """Whether no model may get an image: not the one of the agent, and none that reads files for it."""
+    guard = guard_in_use(config)
+    return bool(guard.get("enabled") and guard.get("apply_to_input", True) and guard.get("hold_back_images"))
 
 
 def wrap_with_pii_guard(llm: Any, config: dict[str, Any]) -> Any:

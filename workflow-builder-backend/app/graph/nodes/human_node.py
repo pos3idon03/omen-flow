@@ -15,7 +15,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from app.features.approvals.approval_formatter import SHORTENED, clip_for_review
 from app.features.observability import activity_manager
 from app.features.workflow.agent_text import ANSWER, WRITTEN, said_by_agent
-from app.features.workflow.llm_provider import init_chat_llm_from_db
+from app.features.workflow.llm_provider import build_llm_from_config_row
 from app.features.workflow.pause_gate import DEFAULT_CHANNEL
 from app.graph.state import WorkflowState
 from app.utils.llm_content import extract_text_content
@@ -183,9 +183,7 @@ async def create_human_node(config: dict[str, Any]) -> Callable:
     format_llm = None
     if llm_config:
         try:
-            from app.features.workflow.llm_provider import resolve_llm_config
-            llm_config = await resolve_llm_config(llm_config)
-            format_llm = init_chat_llm_from_db(llm_config)
+            format_llm = await build_llm_from_config_row(llm_config, pii_guard_config=config.get("pii_guard_config"))
         except Exception as exc:
             logger.warning(
                 "Human node '%s': failed to init formatting LLM, "

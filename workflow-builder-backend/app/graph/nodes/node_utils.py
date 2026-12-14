@@ -193,37 +193,6 @@ def _filter_messages_flat(
     return filtered
 
 
-async def build_base_llm(
-    llm_config: dict[str, Any],
-    pii_guard_config: dict[str, Any] | None = None,
-) -> Any:
-    """Resolve LLM config and return a chat LLM from DB or env default.
-
-    Shared base path used by both supervisor and agent nodes.  Non-chat
-    model types (OCR, embedding, etc.) are silently replaced with the
-    system primary LLM.
-    """
-    from app.features.settings.settings_manager import NON_CHAT_TYPES
-    from app.features.workflow.llm_provider import resolve_llm_config, init_chat_llm_from_db
-
-    llm_config = await resolve_llm_config(llm_config)
-
-    if llm_config and (llm_config.get("type") or "") in NON_CHAT_TYPES:
-        name = llm_config.get("name") or "unknown"
-        logger.warning(
-            "build_base_llm: '%s' (type: %s) is not a chat model; "
-            "falling back to system primary LLM",
-            name, llm_config.get("type"),
-        )
-        llm_config = None
-
-    if not llm_config:
-        from app.features.settings.settings_manager import get_system_llm_config
-        system_row = await get_system_llm_config("primary")
-        return init_chat_llm_from_db(system_row, pii_guard_config=pii_guard_config)
-    return init_chat_llm_from_db(llm_config, pii_guard_config=pii_guard_config)
-
-
 async def resolve_fallback_llm_rows(
     *,
     exclude_vendor: str,

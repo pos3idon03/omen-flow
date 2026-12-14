@@ -289,4 +289,53 @@ describe('AgentConfigTabs – Guardrails tab', () => {
       }),
     );
   });
+
+  const SAVED_CONFIG = {
+    enabled: true,
+    strategy: 'redact',
+    pii_types: ['email'],
+    apply_to_input: true,
+    apply_to_output: false,
+    whitelisted_emails: [],
+  };
+
+  it('holds images back only after the switch is turned on', async () => {
+    const onConfigChange = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <AgentConfigTabs
+        {...DEFAULT_PROPS}
+        onConfigChange={onConfigChange}
+        config={{ pii_guard_config: SAVED_CONFIG }}
+      />,
+    );
+
+    await user.click(screen.getByText('Guardrails'));
+
+    const toggle = screen.getByRole('switch', { name: 'Hold back images' });
+    expect(toggle).not.toBeChecked();
+    expect(toggle).toHaveAccessibleDescription(/can't be checked for personal data/);
+    await user.click(toggle);
+
+    expect(onConfigChange).toHaveBeenCalledWith({
+      pii_guard_config: { ...SAVED_CONFIG, hold_back_images: true },
+    });
+  });
+
+  it('cannot hold images back without input scanning', async () => {
+    const user = userEvent.setup();
+    render(
+      <AgentConfigTabs
+        {...DEFAULT_PROPS}
+        config={{ pii_guard_config: { ...SAVED_CONFIG, apply_to_input: false, hold_back_images: true } }}
+      />,
+    );
+
+    await user.click(screen.getByText('Guardrails'));
+
+    const toggle = screen.getByRole('switch', { name: 'Hold back images' });
+    expect(toggle).toBeDisabled();
+    expect(toggle).not.toBeChecked();
+    expect(screen.getByText(/Images can't be checked/)).toBeVisible();
+  });
 });

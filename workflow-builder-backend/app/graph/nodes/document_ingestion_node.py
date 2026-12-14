@@ -18,6 +18,7 @@ from app.dal import rag_dal, storage_dal, vector_dal
 from app.features.channels import long_documents
 from app.features.channels.file_processor import TEXT_MIMES
 from app.features.channels.office_text import NotReadableError, read_text_file
+from app.features.guardrails.pii_guardrails import holds_back_images
 from app.features.rag.document_processor import (
     chunk_text,
     chunk_text_sheet_aware,
@@ -73,13 +74,20 @@ async def create_document_ingestion_node(config: dict[str, Any]) -> Callable:
 
     embedding_model = await resolve_rag_embedding_model(embedding_model_cfg)
 
-    def ingested(store_id: str, thread_id: str, documents: int, chunks: int) -> dict[str, Any]:
+    pii_guard_config: dict[str, Any] | None = config.get("pii_guard_config")
+
+    def ingested(store_id: str, thread_id: str, documents: int, chunks: int, held_back: int = 0) -> dict[str, Any]:
         summary = (
             f"Ingested {documents} document(s) into knowledge store "
             f"({chunks} chunks indexed, thread={thread_id}). "
             f"Downstream agents can query this store using the "
             f"query_workflow_documents tool."
         )
+        if held_back:
+            summary += (
+                f" {held_back} image{'s' if held_back > 1 else ''} could not be read. "
+                "Tell the user so, because you do not know what is on it."
+            )
         return {
             "messages": [note(summary, agent=node_name)],
             "agent_data": {
@@ -127,6 +135,7 @@ async def create_document_ingestion_node(config: dict[str, Any]) -> Callable:
 
         total_chunks = 0
         processed_docs = 0
+        held_back = 0
 
         for att in attachments:
             filename = att.get("original_name", att.get("filename", "unknown"))
@@ -156,8 +165,9 @@ async def create_document_ingestion_node(config: dict[str, Any]) -> Callable:
                     )
                     continue
 
-                raw_text = raw_text or await _extract(file_bytes_raw, filename, content_type)
+                raw_text = raw_text or await _extract(file_bytes_raw, filename, content_type, pii_guard_config)
                 if not raw_text.strip():
+                    held_back += content_type.startswith("image/") and holds_back_images(pii_guard_config)
                     logger.warning(
                         "DocumentIngestion '%s': no text extracted from a file",
                         node_name,
@@ -217,7 +227,7 @@ async def create_document_ingestion_node(config: dict[str, Any]) -> Callable:
             "document_count": processed_docs,
         })
 
-        return ingested(store_id, thread_id, processed_docs, total_chunks)
+        return ingested(store_id, thread_id, processed_docs, total_chunks, held_back)
 
     return document_ingestion_node
 
@@ -341,9 +351,9 @@ async def _kept_text(att: dict[str, Any], content_type: str, state: WorkflowStat
     return (long_documents.numbered(pages) if has_pages else "".join(pages)).replace("\0", "")  # Postgres takes none
 
 
-async def _extract(data: bytes, filename: str, content_type: str) -> str:
+async def _extract(data: bytes, filename: str, content_type: str, pii_guard_config: dict[str, Any] | None) -> str:
     if content_type not in TEXT_MIMES:
-        return extract_text(data, filename, content_type)
+        return extract_text(data, filename, content_type, pii_guard_config)
     try:
         return (await read_text_file(data, content_type))[0]
     except NotReadableError:

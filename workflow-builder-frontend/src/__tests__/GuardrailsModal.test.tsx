@@ -242,4 +242,42 @@ describe('GuardrailsModal', () => {
     const savedConfig = onSave.mock.calls[0][0] as PIIGuardConfig;
     expect(savedConfig.whitelisted_emails).toEqual(['safe@company.com']);
   });
+
+  it('holds images back only after the switch is turned on', async () => {
+    const user = userEvent.setup();
+    render(
+      <GuardrailsModal open={true} onClose={onClose} onSave={onSave} currentConfig={ENABLED_CONFIG} />
+    );
+
+    const toggle = screen.getByRole('switch', { name: 'Hold back images' });
+    expect(toggle).not.toBeChecked();
+    expect(toggle).toHaveAccessibleDescription(/can't be checked for personal data/);
+
+    toggle.focus();
+    await user.keyboard(' ');
+    expect(toggle).toBeChecked();
+
+    await user.click(screen.getByText('Save'));
+    expect(onSave).toHaveBeenCalledWith({ ...ENABLED_CONFIG, hold_back_images: true });
+  });
+
+  it('cannot hold images back without input scanning', async () => {
+    const user = userEvent.setup();
+    render(
+      <GuardrailsModal
+        open={true}
+        onClose={onClose}
+        onSave={onSave}
+        currentConfig={{ ...ENABLED_CONFIG, hold_back_images: true }}
+      />
+    );
+
+    const toggle = screen.getByRole('switch', { name: 'Hold back images' });
+    expect(toggle).toBeChecked();
+
+    await user.click(screen.getByRole('switch', { name: 'Scan user input' }));
+    expect(toggle).toBeDisabled();
+    expect(toggle).not.toBeChecked();
+    expect(screen.getByText(/Images can't be checked/)).toBeVisible();
+  });
 });

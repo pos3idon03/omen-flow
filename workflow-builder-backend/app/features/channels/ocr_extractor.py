@@ -7,7 +7,9 @@ documents-reader call fails or is unavailable.
 
 import base64
 import os
+from typing import Any
 
+from app.features.guardrails.pii_guardrails import holds_back_images
 from app.utils.config import get_documents_reader_url
 from app.utils.logger import get_logger
 
@@ -25,18 +27,20 @@ _EXT_TO_MIME = {
 }
 
 
-async def extract_text_from_image(file_bytes: bytes, filename: str) -> str | None:
+async def extract_text_from_image(
+    file_bytes: bytes, filename: str, pii_guard_config: dict[str, Any] | None = None,
+) -> str | None:
     """Run OCR on an image and return the extracted text.
 
     Calls the documents-reader ``/ocr/image`` endpoint first; falls back to
-    a vision-capable LLM if that fails.  Returns ``None`` when OCR is
-    disabled or both methods fail.
+    a vision-capable LLM if that fails, unless the guard holds back images.
+    Returns ``None`` when OCR is disabled or both methods fail.
     """
     if not OCR_ENABLED:
         return None
 
     text = await _ocr_via_documents_reader(file_bytes, filename)
-    if text:
+    if text or holds_back_images(pii_guard_config):
         return text
 
     return await _ocr_with_llm_fallback(file_bytes, filename)

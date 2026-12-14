@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useRef } from 'react';
+import { useId, useState, useMemo, useEffect, useRef } from 'react';
 import Input from '../shared/Input';
 import TextArea from '../shared/TextArea';
 import Select from '../shared/Select';
@@ -90,6 +90,7 @@ const DEFAULT_PII_CONFIG: PIIGuardConfig = {
   strategy: 'redact',
   pii_types: ['email', 'credit_card', 'phone', 'ssn', 'ip', 'api_key'],
   apply_to_input: true,
+  hold_back_images: false,
   apply_to_output: false,
   whitelisted_emails: [],
 };
@@ -99,32 +100,33 @@ function PIIToggle({
   onChange,
   label,
   description,
+  disabled,
 }: {
   checked: boolean;
   onChange: (v: boolean) => void;
   label: string;
   description?: string;
+  disabled?: boolean;
 }) {
+  const id = useId();
   return (
-    <label className="flex items-center justify-between gap-3 cursor-pointer group">
+    <label className={`flex items-center justify-between gap-3 group ${disabled ? 'cursor-not-allowed' : 'cursor-pointer'}`}>
       <div className="flex-1 min-w-0">
-        <span className="text-sm text-spotify-white font-medium">{label}</span>
+        <span id={`${id}-label`} className="text-sm text-spotify-white font-medium">{label}</span>
         {description && (
-          <p className="text-xs text-spotify-silver mt-0.5">{description}</p>
+          <p id={`${id}-help`} className="text-xs text-spotify-silver mt-0.5">{description}</p>
         )}
       </div>
-      <div
+      <button
+        type="button"
         role="switch"
         aria-checked={checked}
-        tabIndex={0}
-        onKeyDown={(e) => {
-          if (e.key === ' ' || e.key === 'Enter') {
-            e.preventDefault();
-            onChange(!checked);
-          }
-        }}
+        aria-labelledby={`${id}-label`}
+        aria-describedby={description ? `${id}-help` : undefined}
+        disabled={disabled}
         onClick={() => onChange(!checked)}
         className={`relative inline-flex h-5 w-9 shrink-0 rounded-full transition-colors duration-200
+          disabled:opacity-50 disabled:cursor-not-allowed
           ${checked ? 'bg-spotify-green' : 'bg-spotify-gray'}`}
       >
         <span
@@ -132,7 +134,7 @@ function PIIToggle({
             transform transition-transform duration-200 mt-0.5
             ${checked ? 'translate-x-4 ml-0.5' : 'translate-x-0.5'}`}
         />
-      </div>
+      </button>
     </label>
   );
 }
@@ -627,6 +629,13 @@ export default function AgentConfigTabs({
                         onChange={(v) => patchPii({ apply_to_input: v })}
                         label="Scan user input"
                         description="Check messages sent to the LLM"
+                      />
+                      <PIIToggle
+                        checked={piiCfg.apply_to_input && !!piiCfg.hold_back_images}
+                        onChange={(v) => patchPii({ hold_back_images: v })}
+                        label="Hold back images"
+                        description="Images can't be checked for personal data. When on, they are not sent to the model, and scans are read only on this server, which can be less accurate."
+                        disabled={!piiCfg.apply_to_input}
                       />
                       <PIIToggle
                         checked={piiCfg.apply_to_output}

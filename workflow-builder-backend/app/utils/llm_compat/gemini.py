@@ -247,6 +247,16 @@ def _is_malformed_function_call(response: AIMessage) -> bool:
     return meta.get("finish_reason") in _RETRYABLE_FINISH_REASONS
 
 
+def _joined(first: str | list, second: str | list) -> str | list:
+    """The contents of two messages as one. An image stays one, as its address in the text is of no use to a model."""
+    parts = []
+    for content in filter(None, (first, second)):
+        parts += content if isinstance(content, list) else [{"type": "text", "text": content}]
+    if any(isinstance(part, dict) and part.get("type") != "text" for part in parts):
+        return parts
+    return f"{extract_text_content(first)}\n\n{extract_text_content(second)}"
+
+
 class GeminiNormalizer(MessageNormalizer):
     """Handle Gemini's content format and role-alternation requirements."""
 
@@ -448,7 +458,7 @@ class GeminiNormalizer(MessageNormalizer):
             prev = merged[-1]
 
             if isinstance(msg, HumanMessage) and isinstance(prev, HumanMessage):
-                merged[-1] = prev.model_copy(update={"content": f"{prev.content}\n\n{msg.content}"})
+                merged[-1] = prev.model_copy(update={"content": _joined(prev.content, msg.content)})
                 continue
 
             if (
@@ -534,7 +544,7 @@ async def _retry_gemini_model(
                             undeclared, available_tool_names,
                         )
                         if messages and isinstance(messages[-1], HumanMessage):
-                            merged = f"{messages[-1].content}\n\n{nudge_text}"
+                            merged = _joined(messages[-1].content, nudge_text)
                             messages = [*messages[:-1], HumanMessage(content=merged)]
                         else:
                             messages = [*messages, HumanMessage(content=nudge_text)]
@@ -546,7 +556,7 @@ async def _retry_gemini_model(
                 elif finish == "MALFORMED_FUNCTION_CALL":
                     nudge_text = _MALFORMED_FC_NUDGE
                     if messages and isinstance(messages[-1], HumanMessage):
-                        merged = f"{messages[-1].content}\n\n{nudge_text}"
+                        merged = _joined(messages[-1].content, nudge_text)
                         messages = [*messages[:-1], HumanMessage(content=merged)]
                     else:
                         messages = [*messages, HumanMessage(content=nudge_text)]

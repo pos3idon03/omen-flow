@@ -234,19 +234,13 @@ async def _build_llm(
     llm_config: dict[str, Any] | None,
     pii_guard_config: dict[str, Any] | None = None,
 ) -> Any:
-    """Build the LLM for synthesis, preferring the supervisor's config."""
-    if llm_config:
-        from app.features.workflow.llm_provider import resolve_llm_config, init_chat_llm_from_db
-        resolved = await resolve_llm_config(llm_config)
-        if resolved:
-            return init_chat_llm_from_db(resolved, pii_guard_config=pii_guard_config)
+    """The LLM for synthesis: the one of the supervisor."""
+    from app.features.workflow.llm_provider import build_llm_from_config_row, init_chat_llm
 
     try:
-        from app.features.settings.settings_manager import get_system_llm_config
-        from app.features.workflow.llm_provider import init_chat_llm_from_db as init_db
-        system_config = await get_system_llm_config("primary")
-        return init_db(system_config, pii_guard_config=pii_guard_config)
+        return await build_llm_from_config_row(llm_config, pii_guard_config=pii_guard_config)
     except Exception:
-        from app.features.workflow.llm_provider import init_chat_llm
+        if llm_config:
+            raise
         from app.utils.config import get_llm_config
         return init_chat_llm(get_llm_config(), pii_guard_config=pii_guard_config)

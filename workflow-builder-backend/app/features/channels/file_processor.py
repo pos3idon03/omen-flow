@@ -16,10 +16,12 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import aclosing
 from functools import partial
 from itertools import groupby
+from typing import Any
 
 from app.dal import storage_dal
 from app.dtos.attachment_dto import AttachmentPayload
 from app.features.channels import long_documents, office_text, pdf_pages
+from app.features.guardrails.pii_guardrails import holds_back_images
 from app.features.shared_files import names
 from app.utils.config import get_documents_reader_url, get_pdf_ocr_max_pages
 from app.utils.logger import get_logger
@@ -115,10 +117,10 @@ async def process_file(
     return AttachmentPayload(**await _read(stored.model_dump(), file_bytes))
 
 
-async def _process_image_ocr(file_bytes: bytes, filename: str) -> str | None:
+async def _process_image_ocr(file_bytes: bytes, filename: str, pii_guard_config: dict[str, Any] | None) -> str | None:
     from app.features.channels.ocr_extractor import extract_text_from_image
 
-    return await extract_text_from_image(file_bytes, filename)
+    return await extract_text_from_image(file_bytes, filename, pii_guard_config)
 
 
 async def _process_image_llm_ocr(
@@ -494,12 +496,14 @@ async def process_raw_attachment(
     llm_model_type: str = "",
     llm_api_base: str = "",
     room: long_documents.Room | None = None,
+    pii_guard_config: dict[str, Any] | None = None,
 ) -> dict:
     """Enrich a previously uploaded raw attachment with extracted content.
 
     Downloads file bytes from the storage, runs the appropriate
     processing, and returns an updated attachment dict.  ``room`` is the
-    same for all files of a message.
+    same for all files of a message.  ``pii_guard_config`` is that of the
+    agent or the workflow.
     """
     file_bytes = await _get_file_bytes(attachment.get("storage_path", ""))
     if file_bytes is None:
@@ -508,6 +512,7 @@ async def process_raw_attachment(
     return await _read(
         attachment, file_bytes, pdf_ocr_mode=pdf_ocr_mode, llm_model=llm_model, llm_api_key=llm_api_key,
         llm_model_type=llm_model_type, llm_api_base=llm_api_base, room=room,
+        pii_guard_config=pii_guard_config,
     )
 
 
@@ -527,6 +532,7 @@ async def _read(
     llm_model_type: str = "",
     llm_api_base: str = "",
     room: long_documents.Room | None = None,
+    pii_guard_config: dict[str, Any] | None = None,
 ) -> dict:
     """``attachment`` with what its file holds. The file tools find the file too."""
     filename = sanitize_filename(attachment.get("original_name", "file"))
@@ -550,7 +556,9 @@ async def _read(
                 model_type=llm_model_type, api_base=llm_api_base,
             )
         else:
-            updated["extracted_text"] = await _process_image_ocr(file_bytes, filename)
+            updated["extracted_text"] = await _process_image_ocr(file_bytes, filename, pii_guard_config)
+        if not updated["extracted_text"] and holds_back_images(pii_guard_config):
+            updated["unread"] = True
 
     elif file_type == "voice":
         updated["extracted_text"] = await _process_voice(file_bytes, filename)

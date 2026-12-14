@@ -17,6 +17,7 @@ export interface PIIGuardConfig {
   strategy: PIIStrategy;
   pii_types: PIITypeKey[];
   apply_to_input: boolean;
+  hold_back_images?: boolean;
   apply_to_output: boolean;
   whitelisted_emails: string[];
 }

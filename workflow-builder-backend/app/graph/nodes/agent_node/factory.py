@@ -23,7 +23,6 @@ from langgraph.errors import GraphBubbleUp
 
 from app.features.observability import activity_manager
 from app.features.rag.conversation_stores import may_be_read_here
-from app.features.settings import settings_manager
 from app.features.simulator.mock_tool_provider import wrap_tools_for_dry_run
 from app.features.workflow.agent_text import limit_note
 from app.features.workflow.memory_retriever import memories_for
@@ -78,7 +77,7 @@ from .documents import (
     tools_for_attached_documents,
     whole_documents,
 )
-from app.features.workflow.llm_provider import is_image_generation_model, resolve_llm_config
+from app.features.workflow.llm_provider import is_image_generation_model, model_in_use
 from .llm_setup import build_fallback_factories, build_llm, load_tools_and_instructions
 from .rag import load_rag_config, prepend_rag_context
 from .schema_utils import (
@@ -116,7 +115,7 @@ _WITHOUT_TOOLS = ("debate", "code_exec")
 
 async def create_agent_node(config: dict[str, Any]) -> Callable:
     """Factory: returns a callable that executes an agent within the graph."""
-    llm_config = await resolve_llm_config(config.get("llm_config", {}))
+    llm_config = await model_in_use(config.get("llm_config"), may_make_images=True)
     prompt_data = prompt_of(config)
     skills_config = config.get("skills", [])
     tool_configs = config.get("tool_configs", {})
@@ -166,21 +165,12 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
     status_workflow_id: str = config.get("_workflow_id", "")
     status_department_id: str = config.get("_department_id", "")
     workflow_name: str = config.get("_workflow_name", "")
-    configured_vendor_name = (
-        (((llm_config or {}).get("llm") or {}).get("vendor_name"))
-        if isinstance(llm_config, dict)
-        else ""
-    ) or ""
-    configured_model_name = (
-        (((llm_config or {}).get("llm") or {}).get("name"))
-        if isinstance(llm_config, dict)
-        else ""
-    ) or ""
+    configured_vendor_name = llm_config.get("vendor_name") or ""
+    configured_model_name = llm_config.get("name") or ""
 
     _is_image_model = is_image_generation_model(configured_model_name)
 
-    # Without a model of its own the agent uses the one of the settings, see ``build_llm``.
-    vendor = detect_vendor(llm_config or await settings_manager.get_system_llm_config("primary"))
+    vendor = detect_vendor(llm_config)
     normalizer = get_normalizer(vendor)
     invoker = get_invoke_strategy(vendor)
 

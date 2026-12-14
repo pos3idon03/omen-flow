@@ -251,8 +251,7 @@ async def get_fallback_llm_configs(
     if not settings:
         return []
 
-    exclude_vendor_lower = (exclude_vendor or "").strip().lower()
-    exclude_name_lower = (exclude_name or "").strip().lower()
+    excluded = _model_string_from_row({"vendor_name": exclude_vendor, "name": exclude_name}).lower()
 
     rows: list[dict[str, Any]] = []
     for field in _PRIORITY_FIELDS:
@@ -273,9 +272,7 @@ async def get_fallback_llm_configs(
                 config_id, row.get("type"),
             )
             continue
-        row_vendor = (row.get("vendor_name") or "").strip().lower()
-        row_name = (row.get("name") or "").strip().lower()
-        if row_vendor == exclude_vendor_lower and row_name == exclude_name_lower:
+        if _model_string_from_row(row).lower() == excluded:
             continue
         rows.append(row)
 

@@ -182,7 +182,11 @@ async def _ensure_attachments_processed(
         return attachments
 
     from app.features.channels.file_processor import needs_processing, process_raw_attachment
-    from app.features.workflow.pdf_policy import reading_options, resolve_pdf_ocr_mode_from_manifest
+    from app.features.workflow.pdf_policy import (
+        reading_options,
+        resolve_guard_from_manifest,
+        resolve_pdf_ocr_mode_from_manifest,
+    )
 
     raw_indices = [i for i, a in enumerate(attachments) if needs_processing(a)]
     if not raw_indices:
@@ -190,13 +194,15 @@ async def _ensure_attachments_processed(
     whose.check_read(attachments, requester_user_id)
 
     pdf_ocr_mode = None
+    guard = {"enabled": True, "hold_back_images": True}  # while it is not known
     try:
         from app.features.workflow.workflow_manager import get_manifest
         manifest = await get_manifest(workflow_id)
         pdf_ocr_mode = resolve_pdf_ocr_mode_from_manifest(manifest)
+        guard = resolve_guard_from_manifest(manifest)
     except Exception:
         pass
-    options = await reading_options(pdf_ocr_mode)
+    options = await reading_options(pdf_ocr_mode, guard)
 
     processed = list(attachments)
     for idx in raw_indices:
