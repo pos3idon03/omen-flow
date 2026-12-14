@@ -61,7 +61,7 @@ from app.utils.errors import (
     code_of,
     text_for_people,
 )
-from app.utils.image_upload import extract_and_upload_images
+from app.utils.image_upload import extract_and_upload_images, keep_notice
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
 from app.utils.model_errors import name_for_logs
@@ -386,7 +386,7 @@ async def _agent_events(
 
     joined_parts = "".join(full_response_parts)
     if joined_parts:
-        final_text = joined_parts
+        final_text = keep_notice(joined_parts, [extract_text_content(authoritative_output.content)] if authoritative_output else [])
     elif authoritative_output and getattr(authoritative_output, "content", None):
         final_text = extract_text_content(authoritative_output.content)
 

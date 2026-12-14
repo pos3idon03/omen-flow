@@ -24,7 +24,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, Tool
 
 from app.features.workflow.agent_text import failed_text, note
 from app.graph.nodes.agent_node.tool_recovery_middleware import ToolRecoveryMiddleware
-from app.utils.image_upload import extract_and_upload_images
+from app.utils.image_upload import extract_and_upload_images, keep_notice
 from app.utils.llm_compat.shared import extract_last_ai_text
 from app.utils.logger import get_logger
 from app.utils.model_errors import name_for_logs
@@ -463,6 +463,7 @@ async def _synthesize(
 
     try:
         response = await llm.ainvoke(synth_context)
+        response.content = keep_notice(response.content, step_results)
         return [synthesis_instruction, response]
     except Exception as e:
         logger.error("Synthesis phase failed: %s", name_for_logs(e))

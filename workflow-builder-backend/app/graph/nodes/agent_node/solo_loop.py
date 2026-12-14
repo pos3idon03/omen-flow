@@ -7,7 +7,7 @@ from typing import Any
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
 from app.features.workflow.agent_text import failed_text, note
-from app.utils.image_upload import MARKDOWN_IMAGE_RE, extract_and_upload_images
+from app.utils.image_upload import MARKDOWN_IMAGE_RE, NOT_STORED, extract_and_upload_images
 from app.utils.llm_content import extract_text_content
 from app.utils.llm_compat.gemini import (
     MalformedFunctionCallError,
@@ -90,6 +90,11 @@ def _is_empty_response(response: AIMessage) -> bool:
             for block in content
         )
     return not content
+
+
+def _made_an_image(response: AIMessage) -> bool:
+    """Whether the model did its part, also when the image could not be stored: asking again would pay for it twice."""
+    return _has_real_uploaded_image(response) or NOT_STORED in extract_text_content(response.content)
 
 
 def _has_real_uploaded_image(response: AIMessage) -> bool:
@@ -454,7 +459,7 @@ async def run_solo(
         response = normalizer.normalize_ai_message(response)
         response = await extract_and_upload_images(response)
 
-        if is_image_model and not _has_real_uploaded_image(response):
+        if is_image_model and not _made_an_image(response):
             for _img_retry in range(_MAX_IMAGE_GEN_RETRIES):
                 logger.warning(
                     "Agent '%s' image-generation model produced no image "
@@ -475,10 +480,10 @@ async def run_solo(
                 )
                 response = normalizer.normalize_ai_message(response)
                 response = await extract_and_upload_images(response)
-                if _has_real_uploaded_image(response):
+                if _made_an_image(response):
                     break
             else:
-                if not _has_real_uploaded_image(response):
+                if not _made_an_image(response):
                     logger.error(
                         "Agent '%s' image-generation model failed to produce "
                         "an image after %d retries",

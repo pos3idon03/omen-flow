@@ -20,6 +20,7 @@ from app.utils.agent_summary import (
     append_agent_feedback_if_links_missing,
     format_agent_feedback_block,
 )
+from app.utils.image_upload import keep_notice
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
 from app.utils.url_preservation import (
@@ -137,7 +138,7 @@ async def create_final_response_node(config: dict[str, Any]) -> Callable:
             text, fb if isinstance(fb, dict) else None,
         )
 
-        return _end_with(text, f"{node_name}:complete")
+        return _end_with(keep_notice(text, _agent_outputs(messages)), f"{node_name}:complete")
 
     return final_response_node
 

@@ -8,7 +8,7 @@ from urllib.parse import quote, unquote
 import httpx
 import jwt
 import pytest
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, HumanMessage
 from storage3 import SyncStorageClient
 
 from app.dal import local_files, storage_dal
@@ -16,9 +16,13 @@ from app.features.export import export_service
 from app.features.queue.tasks import rag_extraction_task
 from app.features.shared_files import names, whose
 from app.features.tools import file_download_tool
+from app.graph.nodes import crew_agent, evaluator_node, final_response_node, plan_execute_agent, sequential_evaluator_node
+from app.graph.nodes.agent_node import solo_loop, validation
+from app.utils import image_upload
 from app.utils.errors import FileNotStoredError
 from app.utils.log_masking import MaskWebhookPathFilter, mask_path
 from app.utils.url_preservation import expand_url_placeholders, extract_signed_urls_from_messages, replace_signed_urls_with_placeholders, restore_signed_urls
+from tests.features.approvals.agent_kit import ScriptedModel
 
 SECRET = "s" * 32
 ROUTE = "/storage/v1/object/sign/attachments/"
@@ -89,6 +93,109 @@ async def test_nothing_outside_the_folder_is_touched(folder, tmp_path, path):
     assert sorted(os.listdir(tmp_path)) == ["files", "secret.txt"] and os.listdir(folder) == ["link"]
 
 
+def almost_full(monkeypatch):
+    monkeypatch.setattr(local_files, "_KEEP_FREE", 1 << 62)
+
+
+def not_writable(monkeypatch):
+    def refuse(*args, **kwargs):
+        raise PermissionError(13, "Permission denied")
+    monkeypatch.setattr(local_files.tempfile, "mkstemp", refuse)
+
+
+def picture(text: str = "", count: int = 1) -> AIMessage:
+    """What a model gives that makes pictures."""
+    images = [{"type": "image_url", "image_url": {"url": "data:image/png;base64,eA=="}}] * count
+    return AIMessage(content=text, additional_kwargs={"images": images})
+
+
+def no_link(monkeypatch):
+    monkeypatch.setenv("JWT_SECRET", "")
+
+
+def breaks(monkeypatch):
+    async def upload(*args, **kwargs):
+        raise ConnectionError("secret detail")
+    monkeypatch.setattr(storage_dal, "upload_file", upload)
+
+
+@pytest.mark.parametrize("fault,why", [(almost_full, FileNotStoredError().message), (no_link, ""), (breaks, "")])
+async def test_a_picture_that_could_not_be_stored_is_told_and_not_paid_for_again(monkeypatch, fault, why):
+    fault(monkeypatch)
+    model = ScriptedModel(script=[picture("Here it is.")], seen=[])  # it fails when it is asked twice
+    messages, status, _ = await solo_loop.run_solo(
+        messages=[HumanMessage(content="Draw a cat")], llm_with_tools=model, llm_followup=model, tool_map={},
+        node_name="painter", guard_configs={}, is_image_model=True,
+    )
+    said = messages[-1].content
+    assert (status, len(model.seen)) == ("success", 1)
+    assert said == f"Here it is.\n\n{image_upload.NOT_STORED} {why}".strip() and "images" not in messages[-1].additional_kwargs
+    for passes in (validation._is_image_generation_output, evaluator_node._is_image_generation_output, sequential_evaluator_node._is_image_output):
+        assert passes(said), "a check that rejects it has it made again"
+
+
+def draws(*script) -> ScriptedModel:
+    return ScriptedModel(script=list(script), seen=[])
+
+
+async def test_who_sums_up_cannot_leave_out_that_a_picture_was_not_stored(monkeypatch):
+    lost = f"{image_upload.NOT_STORED} The disk is full."
+    said = {"messages": [], "system_prompt": "", "llm": draws("All done.", "All done.")}
+    plan = await plan_execute_agent._synthesize(**said, step_results=["Step 1: a text", f"Step 2: {lost}\n\nMore"])
+    crew = await crew_agent._synthesize_crew(**said, member_results=[f"[painter] {lost}"])
+    assert plan[-1].content == crew[-1].content == f"All done.\n\n{lost}"
+
+    async def writer(*args):
+        return draws("All done.")
+
+    monkeypatch.setattr(final_response_node, "_build_llm", writer)
+    node = await final_response_node.create_final_response_node({})
+    agents = [AIMessage(content=text, additional_kwargs={"agent": who}) for who, text in (("painter", lost), ("author", "A text."))]
+    answer = (await node({"messages": [HumanMessage(content="Draw and write"), *agents]}))["messages"][-1].content
+    assert answer == f"All done.\n\n{lost}"
+    assert image_upload.keep_notice(answer, [lost]) == answer and image_upload.keep_notice("Fine.", ["A text."]) == "Fine."
+
+
+@pytest.mark.parametrize("sent", ["data:image/png;base64,e", "https://127.0.0.1/a.png"])
+async def test_a_picture_that_the_provider_sent_and_nobody_can_read_is_told_too(sent):
+    message = AIMessage(content="", additional_kwargs={"images": [{"image_url": {"url": sent}}]})
+    assert (await image_upload.extract_and_upload_images(message)).content == image_upload.NOT_STORED
+
+
+async def test_so_is_one_that_is_only_linked_in_the_text(monkeypatch):
+    async def fetched(url, label):
+        return await image_upload._do_upload(b"x", "image/png", label)
+
+    monkeypatch.setattr(image_upload, "_upload_from_http", fetched)
+    almost_full(monkeypatch)
+    text = "![cat](https://dalleprodsec.blob.core.windows.net/a.png)"
+    said = (await image_upload.extract_and_upload_images(AIMessage(content=text))).content
+    assert said == f"{text}\n\n{image_upload.NOT_STORED} {FileNotStoredError().message}"
+
+
+async def test_a_picture_that_was_stored_stays_when_the_next_is_not(monkeypatch):
+    real, left = storage_dal.upload_file, [1]
+
+    async def upload(*args, **kwargs):
+        if not left:
+            raise FileNotStoredError
+        left.pop()
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(storage_dal, "upload_file", upload)
+    said = (await image_upload.extract_and_upload_images(picture(count=3))).content
+    assert said.count("![Generated Image](") == 1 and said.count(image_upload.NOT_STORED) == 1
+
+
+async def test_a_model_that_made_no_picture_is_still_asked_again():
+    model = ScriptedModel(script=["I drew a cat.", picture()], seen=[])
+    messages, status, _ = await solo_loop.run_solo(
+        messages=[HumanMessage(content="Draw a cat")], llm_with_tools=model, llm_followup=model, tool_map={},
+        node_name="painter", guard_configs={}, is_image_model=True,
+    )
+    assert (status, len(model.seen)) == ("success", 2) and "![Generated Image](" in messages[-1].content
+
+
 @pytest.mark.parametrize("original,shown", [
     ("Αναφορά 2026.pdf", "Αναφορά_2026.pdf"), ("Αναφορά.pdf", "Αναφορά.pdf"),  # the second as a Mac writes it
     ('a";\r\nb).pdf', "a_b.pdf"), ("a.p]f", "a.p_f"),
@@ -140,16 +247,6 @@ SENDS = {
     }),
     "a document": ("/rag/s-1/documents", {"files": {"file": ("a.pdf", b"%PDF-1.4", "application/pdf")}}),
 }
-
-
-def almost_full(monkeypatch):
-    monkeypatch.setattr(local_files, "_KEEP_FREE", 1 << 62)
-
-
-def not_writable(monkeypatch):
-    def refuse(*args, **kwargs):
-        raise PermissionError(13, "Permission denied")
-    monkeypatch.setattr(local_files.tempfile, "mkstemp", refuse)
 
 
 @pytest.mark.parametrize("disk", [almost_full, not_writable])

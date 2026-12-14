@@ -17,7 +17,7 @@ from app.graph.nodes.plan_execute_agent import run_plan_execute
 from app.features.workflow.deep_agent_runner import run_deep_agent
 from app.models.agent_feedback import AgentFeedback, _HANDOFF_MAX_LEN, _SUMMARY_MAX_LEN
 from app.utils.agent_summary import sanitize_internal_urls, truncate_preserving_links
-from app.utils.image_upload import MARKDOWN_IMAGE_RE
+from app.utils.image_upload import MARKDOWN_IMAGE_RE, NOT_STORED
 from app.utils.llm_compat.shared import has_tool_calls as _has_tool_calls
 from app.utils.logger import get_logger
 from app.utils.tool_classifier import is_write_tool
@@ -145,9 +145,14 @@ def _is_image_generation_output(text: str) -> bool:
     Requires at least one real ``![…](url)`` markdown image link to be
     present — short text without any image links (e.g. a placeholder like
     ``[Image URL]``) is NOT treated as successful image output.
+
+    An image that was generated but not stored counts too: another try would
+    pay for it again.
     """
     if not text:
         return False
+    if NOT_STORED in text:
+        return True
     if not MARKDOWN_IMAGE_RE.search(text):
         return False
     stripped = MARKDOWN_IMAGE_RE.sub("", text)
