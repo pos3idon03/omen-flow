@@ -101,6 +101,21 @@ async def test_a_node_is_built_for_the_model_of_the_configuration(config, monkey
     assert seen.value.args == (("openai/gpt", HOME, "sk-saved"),)
 
 
+@pytest.mark.parametrize("create", [agent_factory.create_agent_node, supervisor_factory.create_supervisor_node])
+async def test_a_node_without_a_model_is_built_for_the_one_of_the_settings(fake_db, monkeypatch, create):
+    """It was taken for Gemini, whose settings no other provider accepts."""
+    class Seen(Exception):
+        pass
+
+    def stop(vendor):
+        raise Seen(vendor)
+
+    monkeypatch.setenv("LLM_MODEL", "openrouter/some-model")
+    monkeypatch.setitem(create.__globals__, "get_normalizer", stop)
+    with pytest.raises(Seen, match="openrouter"):
+        await create({})
+
+
 async def test_the_deep_mode_asks_the_same_address(config, monkeypatch):
     asked = {}
     monkeypatch.setattr("langchain.chat_models.init_chat_model", lambda model, **kwargs: asked.update(kwargs, model=model))

@@ -109,7 +109,7 @@ async def test_the_documents_of_one_message_share_its_room(chat, files):  # noqa
     """Ten files of 39,000 characters are 390,000 in one message when each has the limit for itself."""
     sent = [await files(f"file {n}. ".encode() * 3_900, f"{n}.txt", "text/plain") for n in range(10)]
     await chat.say("Go", "Done.", attachments=sent)
-    given = str(chat.model.calls[0][-1].content)
+    given = chat.given()
     assert len(given) < 90_000 and "file 0. " * 3_900 in given
     assert all(f"The document '{n}.txt' has 11 pages" in given and f"file {n}." in given for n in range(1, 10))
 
@@ -152,7 +152,7 @@ async def test_a_long_pdf_names_the_pages_that_were_not_read(chat, files, monkey
     sent = await files(document.tobytes(), "a.pdf", "application/pdf")
     read = asks(call(READ, "c1", document=sent["storage_path"], start_page=150))
     await chat.say("Go", read, "Done.", attachments=[sent])
-    first = str(chat.model.calls[0][-1].content)
+    first = chat.given()
     assert "has 303 pages" in first and "Of the 303 pages of this PDF, these were not read: 150, 290-291. Tell the user" in first
     assert "--- Page 150 ---\n(this page was not read)" in told(chat.model)[0].replace("\n\n(", "\n(")
 
