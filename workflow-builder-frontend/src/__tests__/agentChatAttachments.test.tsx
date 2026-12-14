@@ -80,6 +80,28 @@ describe('AgentChatPanel attachment display', () => {
     expect(mockGetChatHistory).not.toHaveBeenCalled();
   });
 
+  it('names the file that is being read until something else happens', async () => {
+    const user = userEvent.setup();
+    render(<AgentChatPanel agentId="a1" />);
+    const ask = async () => {
+      await user.type(screen.getByPlaceholderText('Type a message...'), 'Read it');
+      await user.click(screen.getByRole('button', { name: /send/i }));
+    };
+    const say = (event: AgentChatEvent) => act(() => capturedOnEvent?.(event));
+    await ask();
+    say({ type: 'thread_id', thread_id: 'new-thread-123' });
+    say({ type: 'doc_progress', filename: 'report.pdf' });
+    expect(screen.getByText('Reading report.pdf...')).toBeInTheDocument();
+    say({ type: 'doc_done', filename: 'report.pdf' });
+    expect(screen.queryByText(/^Reading/)).not.toBeInTheDocument();
+
+    say({ type: 'doc_progress', filename: 'report.pdf' });
+    say({ type: 'error', message: 'No.' });
+    expect(screen.queryByText(/^Reading/)).not.toBeInTheDocument();
+    await ask();
+    expect(screen.queryByText(/^Reading/)).not.toBeInTheDocument();
+  });
+
   it('preserves attachment on user message throughout streaming lifecycle', async () => {
     const user = userEvent.setup();
     render(<AgentChatPanel agentId="a1" />);

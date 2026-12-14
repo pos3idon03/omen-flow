@@ -4,7 +4,8 @@ import uuid
 from datetime import datetime
 from typing import Any, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+from pydantic_core import PydanticCustomError
 
 from app.dtos.answer_dto import AnswerRequest
 from app.dtos.attachment_dto import AttachmentPayload
@@ -90,6 +91,9 @@ class AgentListResponse(BaseModel):
     total: int = Field(..., description="Total number of agents matching the query")
 
 
+MAX_ATTACHMENTS = 10  # each can be a PDF with many pages that a model reads
+
+
 class AgentChatRequest(AnswerRequest):
     """Send a message to an agent's chat thread."""
 
@@ -105,8 +109,20 @@ class AgentChatRequest(AnswerRequest):
     )
     attachments: list[AttachmentPayload] = Field(
         default_factory=list,
-        description="File attachments to include with the message",
+        description=f"File attachments to include with the message, at most {MAX_ATTACHMENTS}",
     )
+
+    @field_validator("attachments")
+    @classmethod
+    def _not_too_many(cls, attachments: list[AttachmentPayload]) -> list[AttachmentPayload]:
+        if len(attachments) > MAX_ATTACHMENTS:
+            # The text of a ValueError would not reach the user.
+            raise PydanticCustomError(
+                "too_many_attachments",
+                "You can attach at most {most} files to one message. {count} are attached.",
+                {"most": MAX_ATTACHMENTS, "count": len(attachments)},
+            )
+        return attachments
 
 
 class AgentResumeRequest(AnswerRequest):

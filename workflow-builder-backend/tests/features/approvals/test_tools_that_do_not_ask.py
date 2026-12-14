@@ -150,7 +150,7 @@ def reader(team, monkeypatch):
 
 
 READ = "markitdown_convert_to_markdown"
-A_FILE = "Read it. [Document: a.docx, shared_filename: a.docx]"
+A_FILE = "Read it.\n\n[Word document 'a.docx' uploaded for MarkItDown processing, shared_filename: a.docx, uri: \"file:///workdir/a.docx\"]"
 
 
 @pytest.mark.parametrize("mode,settings,read", [

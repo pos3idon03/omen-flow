@@ -182,41 +182,21 @@ async def _ensure_attachments_processed(
         return attachments
 
     from app.features.channels.file_processor import needs_processing, process_raw_attachment
-    from app.features.workflow.pdf_policy import (
-        normalize_pdf_ocr_mode,
-        resolve_llm_for_ocr,
-        resolve_pdf_ocr_mode_from_manifest,
-    )
+    from app.features.workflow.pdf_policy import reading_options, resolve_pdf_ocr_mode_from_manifest
 
     raw_indices = [i for i, a in enumerate(attachments) if needs_processing(a)]
     if not raw_indices:
         return attachments
     whose.check_read(attachments, requester_user_id)
 
-    pdf_ocr_mode = normalize_pdf_ocr_mode(None)
+    pdf_ocr_mode = None
     try:
         from app.features.workflow.workflow_manager import get_manifest
         manifest = await get_manifest(workflow_id)
         pdf_ocr_mode = resolve_pdf_ocr_mode_from_manifest(manifest)
     except Exception:
         pass
-
-    llm_model: str | None = None
-    llm_api_key: str | None = None
-    llm_model_type: str = ""
-    llm_api_base: str = ""
-    if pdf_ocr_mode == "llm_ocr":
-        try:
-            resolved = await resolve_llm_for_ocr()
-            if resolved:
-                llm_model = resolved.model
-                llm_api_key = resolved.api_key
-                llm_model_type = resolved.model_type
-                llm_api_base = resolved.api_base
-            else:
-                pdf_ocr_mode = "pymupdf"
-        except Exception:
-            pdf_ocr_mode = "pymupdf"
+    options = await reading_options(pdf_ocr_mode)
 
     processed = list(attachments)
     for idx in raw_indices:
@@ -229,19 +209,11 @@ async def _ensure_attachments_processed(
                 "filename": filename,
                 "step": "processing",
                 "progress": 0,
-                "method": pdf_ocr_mode,
+                "method": options["pdf_ocr_mode"],
             })
 
         try:
-            enriched = await process_raw_attachment(
-                att,
-                pdf_ocr_mode=pdf_ocr_mode,
-                llm_model=llm_model,
-                llm_api_key=llm_api_key,
-                llm_model_type=llm_model_type,
-                llm_api_base=llm_api_base,
-            )
-            processed[idx] = enriched
+            processed[idx] = await process_raw_attachment(att, **options)
         except Exception as exc:
             logger.warning("Failed to process an attachment: %s", type(exc).__name__)
 

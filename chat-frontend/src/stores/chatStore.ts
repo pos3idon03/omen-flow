@@ -137,7 +137,8 @@ export interface ChatStore {
   runningConversationId: string | null;
 
   hydrate: () => Promise<void>;
-  createConversation: () => Promise<string>;
+  /** With an agent, it is of that agent whatever is selected, and fails when the server does not make it. */
+  createConversation: (agentId?: string) => Promise<string>;
   switchConversation: (id: string) => Promise<void>;
   deleteConversation: (id: string) => Promise<void>;
   loadMoreMessages: () => Promise<void>;
@@ -152,7 +153,12 @@ export interface ChatStore {
   sendMessage: (
     text: string,
     files?: File[],
-    options?: { documentContext?: string; preUploadedAttachments?: Attachment[] },
+    options?: {
+      documentContext?: string;
+      preUploadedAttachments?: Attachment[];
+      /** Begins a new thread with this agent, whatever is open or selected. Fails when there is no thread. */
+      newThreadAgentId?: string;
+    },
   ) => Promise<void>;
   confirmWorkflow: () => Promise<void>;
   rejectWorkflow: (reason: string) => void;
@@ -566,13 +572,18 @@ export const useChatStore = create<ChatStore>((set, get) => {
     for (const run of getPersistedRuns().reverse()) await pickUp(run);
   },
 
-  createConversation: async () => {
-    const { mode, selectedWorkflowId, selectedJobPositionId, positionMode, selectedAgentId, activeConversationId } = get();
+  createConversation: async (agentId) => {
+    const { activeConversationId } = get();
+    const { mode, selectedWorkflowId, selectedJobPositionId, positionMode, selectedAgentId } = agentId
+      ? { mode: 'manual' as const, selectedWorkflowId: null, selectedJobPositionId: null, positionMode: 'agents', selectedAgentId: agentId }
+      : get();
+    const page = _navigate;
     const isMine = sameSession();
     /** Opens it, unless the person has opened another one in the meantime. */
     const open = (local: Conversation) => {
       if (!isMine()) return local.id;
-      const stays = get().activeConversationId !== activeConversationId;
+      // Behind a new thread with an agent, an older run can be picked up: only who has left the page stays there.
+      const stays = agentId ? _navigate !== page : get().activeConversationId !== activeConversationId;
       set({
         conversations: [local, ...get().conversations],
         // It is new, so there is nothing to load.
@@ -606,7 +617,8 @@ export const useChatStore = create<ChatStore>((set, get) => {
         agentId: conv.agent_id ?? undefined,
         conversationType: (conv.conversation_type as 'workflow' | 'agent' | 'free_planning') ?? undefined,
       });
-    } catch {
+    } catch (err) {
+      if (agentId) throw err;
       return open({
         id: `local-${Date.now()}`,
         title: 'New Chat',
@@ -714,19 +726,21 @@ export const useChatStore = create<ChatStore>((set, get) => {
   },
 
   sendMessage: async (text, files, options) => {
-    const question = openQuestionIn(get().getActiveMessages());
+    const newThreadAgentId = options?.newThreadAgentId;
+    const question = !newThreadAgentId && openQuestionIn(get().getActiveMessages());
     if (question) return get().resumeInterrupt(text, options?.preUploadedAttachments);
 
     const state = get();
     const { mode, selectedLlmConfigId } = state;
     const isMine = sameSession();
-    const convId = state.activeConversationId ?? await get().createConversation();
+    const convId = (newThreadAgentId ? null : state.activeConversationId) ?? await get().createConversation(newThreadAgentId);
     /** Not after the person has signed out or deleted the conversation. */
     const isHere = () => isMine() && !!find(convId);
     if (!isHere()) return;
 
     const existingConv = get().conversations.find((c) => c.id === convId);
-    const isFollowUp = existingConv && existingConv.messages.length > 0;
+    // A thread with an agent stays with it, also when it is new or its only message went back into the box.
+    const isFollowUp = existingConv && (existingConv.messages.length > 0 || existingConv.conversationType === 'agent');
 
     const selectedWorkflowId = isFollowUp
       ? existingConv.workflowId ?? state.selectedWorkflowId

@@ -1,27 +1,20 @@
 import { useRef, useState, useCallback } from 'react';
 import { Paperclip, X, Image, FileSpreadsheet, Presentation, Mic, FileText } from 'lucide-react';
+import { classifyFile } from '../../utils/attachmentDisplay';
 
+/** Text only by name, like the server: 'text/plain' would also offer a .log. */
 const ACCEPTED_TYPES =
-  '.jpg,.jpeg,.png,.gif,.webp,.xlsx,.xls,.pptx,.ppt,.mp3,.wav,.ogg,.webm,.pdf,.docx,.doc';
+  '.jpg,.jpeg,.png,.gif,.webp,.xlsx,.xls,.pptx,.ppt,.mp3,.wav,.ogg,.webm,.pdf,.docx,.doc,'
+  + '.txt,.md,.csv,.html,.htm';
 
-const TYPE_ICONS: Record<string, React.ElementType> = {
+export const TYPE_ICONS: Record<string, React.ElementType> = {
   image: Image,
   voice: Mic,
   excel: FileSpreadsheet,
   powerpoint: Presentation,
   pdf: FileText,
+  text: FileText,
 };
-
-function classifyFile(file: File): string {
-  const mime = file.type;
-  if (mime.startsWith('image/')) return 'image';
-  if (mime.startsWith('audio/')) return 'voice';
-  const name = file.name.toLowerCase();
-  if (name.endsWith('.xlsx') || name.endsWith('.xls')) return 'excel';
-  if (name.endsWith('.pptx') || name.endsWith('.ppt')) return 'powerpoint';
-  if (mime === 'application/pdf' || name.endsWith('.pdf')) return 'pdf';
-  return 'unknown';
-}
 
 interface AttachmentBarProps {
   files: File[];
@@ -31,8 +24,6 @@ interface AttachmentBarProps {
   /** When true, only render the attach button — file chips are rendered externally. */
   hideFiles?: boolean;
 }
-
-export { classifyFile, TYPE_ICONS };
 
 export default function AttachmentBar({ files, onAdd, onRemove, disabled, hideFiles }: AttachmentBarProps) {
   const inputRef = useRef<HTMLInputElement>(null);

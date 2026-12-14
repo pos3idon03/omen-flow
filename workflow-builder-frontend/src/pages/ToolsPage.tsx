@@ -6,6 +6,7 @@ import { useToolStore } from '../stores/toolStore';
 import { useUIStore } from '../stores/uiStore';
 import { runToolPlayground } from '../api/tools';
 import { uploadAttachment } from '../api/execution';
+import { ACCEPTED_DOCUMENTS, fileTypeLabel } from '../utils/attachments';
 import TopBar from '../components/layout/TopBar';
 import Button from '../components/shared/Button';
 import SaveError from '../components/shared/SaveError';
@@ -683,27 +684,6 @@ function TestConnectionModal({
   );
 }
 
-const PLAYGROUND_ACCEPTED_TYPES = [
-  'image/jpeg', 'image/png', 'image/gif', 'image/webp',
-  'application/pdf',
-  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  'application/vnd.ms-excel',
-  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-  'application/vnd.ms-powerpoint',
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  'application/msword',
-];
-const PLAYGROUND_ACCEPT_STRING = PLAYGROUND_ACCEPTED_TYPES.join(',');
-
-function fileTypeLabel(mime: string): string {
-  if (mime.startsWith('image/')) return 'Image';
-  if (mime.includes('pdf')) return 'PDF';
-  if (mime.includes('spreadsheet') || mime.includes('excel')) return 'Excel';
-  if (mime.includes('presentation') || mime.includes('powerpoint')) return 'PowerPoint';
-  if (mime.includes('wordprocessingml') || mime === 'application/msword') return 'Word';
-  return 'File';
-}
-
 type PlaygroundStatus = 'idle' | 'running' | 'done' | 'error';
 
 function ToolPlaygroundModal({
@@ -795,7 +775,7 @@ function ToolPlaygroundModal({
             <input
               ref={fileInputRef}
               type="file"
-              accept={PLAYGROUND_ACCEPT_STRING}
+              accept={ACCEPTED_DOCUMENTS}
               multiple
               className="hidden"
               onChange={(e) => handleUpload(e.target.files)}
@@ -820,7 +800,7 @@ function ToolPlaygroundModal({
                 key={att.file_url}
                 className="inline-flex items-center gap-1.5 px-2 py-1 rounded-full text-[11px] bg-spotify-gray text-spotify-silver border border-spotify-gray"
               >
-                {fileTypeLabel(att.mime_type)}: {att.original_name}
+                {fileTypeLabel(att)}: {att.original_name}
                 <button type="button" onClick={() => removeAttachment(idx)} className="hover:text-spotify-white">
                   <X size={10} />
                 </button>

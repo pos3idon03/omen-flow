@@ -82,6 +82,15 @@ describe('ToolPlaygroundModal – attachments', () => {
     expect(screen.getByText('Attach')).toBeInTheDocument();
   });
 
+  it('offers no text files, which the playground does not read', async () => {
+    await openPlayground();
+    const offered = document.querySelector<HTMLInputElement>('input[type=file]')!.accept;
+    expect(offered).toContain('application/pdf');
+    expect(offered).toContain('application/msword');
+    expect(offered).not.toMatch(/text\/|\.(txt|md|csv|html?)\b/);
+    expect(screen.getByTitle('Attach files (PDF, images, Excel, Word, PowerPoint)')).toBeInTheDocument();
+  });
+
   it('uploads a file and shows an attachment chip', async () => {
     await openPlayground();
 

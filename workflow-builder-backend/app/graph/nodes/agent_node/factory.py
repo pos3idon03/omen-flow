@@ -25,6 +25,7 @@ from app.features.observability import activity_manager
 from app.features.rag.conversation_stores import may_be_read_here
 from app.features.simulator.mock_tool_provider import wrap_tools_for_dry_run
 from app.features.workflow.agent_text import limit_note
+from app.features.workflow.memory_retriever import memories_for
 from app.features.workflow.prompt_builder import (
     build_date_context,
     construct_prompt_with_strategy,
@@ -61,8 +62,10 @@ from app.utils.logger import get_logger
 
 from .context import build_scoped_context, strip_orchestration_messages
 from .documents import (
+    append_attached_documents,
     append_document_reading_instructions,
     append_markitdown_instructions,
+    attached_documents,
     cleanup_document_resources,
     clear_scratchpad_only,
     create_document_tools,
@@ -71,6 +74,8 @@ from .documents import (
     extract_shared_filenames,
     extract_total_page_count,
     notes_owner,
+    tools_for_attached_documents,
+    whole_documents,
 )
 from app.features.workflow.llm_provider import is_image_generation_model, resolve_llm_config
 from .llm_setup import build_fallback_factories, build_llm, load_tools_and_instructions
@@ -104,6 +109,8 @@ _GO_ON = {
         "request, then give the complete final answer to it."
     ),
 }
+
+_WITHOUT_TOOLS = ("debate", "code_exec")
 
 
 async def create_agent_node(config: dict[str, Any]) -> Callable:
@@ -142,7 +149,9 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
     capability: str = config.get("capability", "read_only")
     template_ids: list[str] = config.get("template_ids") or []
     max_context_messages: int = config.get("max_context_messages", 10)
-    task_validation_enabled: bool = get_env_bool("TASK_VALIDATION_ENABLED", True)
+    # The agent may answer without a tool: nothing forces, plans or checks the use of one.
+    tools_optional = bool(config.get("tools_optional"))
+    task_validation_enabled: bool = get_env_bool("TASK_VALIDATION_ENABLED", True) and not tools_optional
     max_task_retries: int = get_env_int("TASK_VALIDATION_MAX_RETRIES", 1)
     agent_task_description: str = (
         (prompt_data.get("task") or prompt_data.get("role") or node_name)
@@ -298,7 +307,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
         system_prompt = f"{system_prompt.rstrip()}\n\n{tool_protocol}" if system_prompt else tool_protocol
 
     force_tool_use = has_explicit_recipients(tool_configs)
-    force_first_tool_call: bool = get_env_bool("FORCE_FIRST_TOOL_CALL", True)
+    force_first_tool_call: bool = get_env_bool("FORCE_FIRST_TOOL_CALL", True) and not tools_optional
 
     def _build_tool_bindings(tools: list[Any]) -> tuple[Any, Any, dict[str, Any]]:
         """Build LLM bindings and tool map from the provided tools.
@@ -373,7 +382,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
         templates = template_ids and await build_template_context(
             template_ids, node_name, available_tool_names=all_tool_names,
         )
-        with once_for_its_approval():
+        with once_for_its_approval(), memories_for(state.get("agent_id")):
             return await run_in_steps(functools.partial(work, state, templates or ""), run_call, node_name)
 
     async def work(
@@ -474,7 +483,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
             agent_data=agent_data_payload,
             max_context_messages=max_context_messages,
             input_mode=effective_input_mode,
-            available_tool_names=sorted(bound_tool_names) if bound_tool_names else None,
+            available_tool_names=sorted(bound_tool_names) if bound_tool_names and not tools_optional else None,
         )
 
         effective_prompt = append_relevant_company_context(
@@ -669,6 +678,16 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                         node_name,
                     )
 
+        long_documents = attached_documents(state)
+        if long_documents and execution_mode in _WITHOUT_TOOLS:
+            messages = [*messages[:-1], await whole_documents(long_documents, state), *messages[-1:]]
+        elif long_documents:
+            for lt in usable(tools_for_attached_documents(long_documents, state)):
+                run_tool_map[lt.name] = lt
+            run_llm_with_tools, run_llm_followup, _ = _build_tool_bindings(list(run_tool_map.values()))
+            effective_prompt = append_attached_documents(effective_prompt, long_documents)
+            logger.info("Agent '%s': can open %d long document(s)", node_name, len(long_documents))
+
         if asked:
             missing = {ask.get("tool_name") for ask, _ in asked} - run_tool_map.keys()
             if missing and failed_tool_sources and execution_mode == "deep_agent":
@@ -819,7 +838,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                     messages[-1].content if messages else "",
                 )
                 _plan_steps: list[str] | None = None
-                if run_tool_map and not _is_image_model and not transcript:
+                if run_tool_map and not _is_image_model and not transcript and not tools_optional:
                     try:
                         _plan_steps = await maybe_plan(
                             user_message=_user_msg_text,
@@ -844,6 +863,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
 
                 new_messages, status, pending_guard = await run_solo(
                     messages=messages,
+                    llm=llm,
                     llm_with_tools=run_llm_with_tools,
                     llm_followup=run_llm_followup,
                     tool_map=run_tool_map,
@@ -868,6 +888,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                     status == "success"
                     and not pending_guard
                     and run_tool_map
+                    and not tools_optional
                     and not _is_image_model
                     and not any(is_rejected(m) for m in new_messages)
                 ):

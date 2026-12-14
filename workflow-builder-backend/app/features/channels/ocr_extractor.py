@@ -93,6 +93,7 @@ async def extract_text_with_llm_vision(
     Unlike ``_ocr_with_llm_fallback`` (which reads model from env vars),
     this accepts an explicit ``model``, ``api_key`` and ``api_base`` so the
     caller can route to whichever LLM the agent has configured.
+    ``None`` when it failed, and empty when the image has no text.
     """
     try:
         import litellm
@@ -127,7 +128,7 @@ async def extract_text_with_llm_vision(
             logger.info(
                 "LLM vision OCR (%s) extracted %d chars", model, len(text),
             )
-        return text or None
+        return text
 
     except Exception as exc:
         logger.warning("LLM vision OCR failed (%s): %s", model, type(exc).__name__)
@@ -155,6 +156,7 @@ async def extract_text_with_ocr_api(
     Unlike ``extract_text_with_llm_vision`` which calls the chat completions
     API, this function calls the vendor's native OCR route directly via
     ``httpx``.  The image is sent as a base64 data-URI.
+    ``None`` when it failed, and empty when the image has no text.
     """
     import httpx
 
@@ -204,7 +206,7 @@ async def extract_text_with_ocr_api(
             logger.info(
                 "OCR API (%s) extracted %d chars", model, len(text),
             )
-        return text or None
+        return text
 
     except Exception as exc:
         logger.warning("OCR API extraction failed (%s): %s", model, type(exc).__name__)
@@ -224,4 +226,4 @@ async def _ocr_with_llm_fallback(file_bytes: bytes, filename: str) -> str | None
         logger.info("No OCR fallback model configured; skipping LLM OCR")
         return None
 
-    return await extract_text_with_llm_vision(file_bytes, filename, model, api_key="")
+    return await extract_text_with_llm_vision(file_bytes, filename, model, api_key="") or None

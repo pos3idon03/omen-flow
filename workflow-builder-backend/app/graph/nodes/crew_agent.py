@@ -29,6 +29,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
+from app.features.tools.attached_document_tool import READ, SEARCH
 from app.features.workflow.agent_text import failed_text, note
 from app.graph.nodes.agent_node.tool_recovery_middleware import ToolRecoveryMiddleware
 from app.utils.image_upload import extract_and_upload_images, keep_notice
@@ -108,7 +109,10 @@ def _build_member_tool_map(
     full_tool_map: dict[str, Any],
     tool_name_to_skill_id: dict[str, str],
 ) -> dict[str, Any]:
-    """Filter the parent agent's tool map to only tools belonging to this member."""
+    """Filter the parent agent's tool map to only tools belonging to this member.
+
+    What opens an attached document belongs to no skill, and everybody may use it.
+    """
     if not member_tool_ids:
         return dict(full_tool_map)
 
@@ -116,7 +120,7 @@ def _build_member_tool_map(
     return {
         name: tool
         for name, tool in full_tool_map.items()
-        if tool_name_to_skill_id.get(name, "") in allowed_ids
+        if tool_name_to_skill_id.get(name, "") in allowed_ids or name in (READ, SEARCH)
     }
 
 

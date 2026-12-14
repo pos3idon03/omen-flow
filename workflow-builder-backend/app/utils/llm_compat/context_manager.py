@@ -201,7 +201,9 @@ async def _summarize_messages(messages: list, llm: Any) -> str:
     ]
 
     try:
-        result = await llm.ainvoke(summary_prompt)
+        # Without the callbacks of the run: an agent's chat shows every answer that they report.
+        # A model with tools bound takes them all the same, so agents give the one without.
+        result = await llm.ainvoke(summary_prompt, config={"callbacks": []})
         content = extract_text_content(result.content)
         return content.strip()
     except Exception as e:

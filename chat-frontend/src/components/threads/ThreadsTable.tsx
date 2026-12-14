@@ -108,7 +108,7 @@ export default function ThreadsTable({ threads, onSelect, onDelete }: ThreadsTab
       <div className="flex flex-col items-center justify-center py-16 text-center px-4">
         <p className="text-sm text-spotify-silver">No threads found</p>
         <p className="text-xs text-spotify-lightgray mt-1">
-          Start a conversation by selecting a position from the sidebar.
+          Start one with "New thread", or select a position from the sidebar.
         </p>
       </div>
     );

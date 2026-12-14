@@ -4,6 +4,7 @@ import pytest
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from app.features.guardrails.pii_guardrails import wrap_with_pii_guard
+from app.graph.nodes.agent_node.llm_setup import build_fallback_factories
 from app.utils.errors import PIIDetectedError
 
 ALL = ["email", "credit_card", "phone", "ssn", "ip", "api_key"]
@@ -22,6 +23,8 @@ class Model:
 
     def bind_tools(self, *args, **kwargs):
         return self
+
+    bind = bind_tools
 
     async def ainvoke(self, messages, **kwargs):
         self.got = messages
@@ -62,6 +65,20 @@ async def test_also_with_a_picture_and_after_tools_were_bound():
     [message] = model.got
     assert message.content == [{"type": "text", "text": "Mail [REDACTED_EMAIL]"}, picture, "or [REDACTED_EMAIL]"]
     assert message.id == "m-1"
+
+
+async def test_also_for_the_fallback_model_of_google(monkeypatch):
+    """Its setting for tool calls is bound after the tools."""
+    model = Model()
+
+    async def built(row, **kwargs):
+        return guarded(model)
+
+    monkeypatch.setattr("app.graph.nodes.agent_node.llm_setup.build_llm_from_config_row", built)
+    row = {"vendor_name": "gemini", "name": "gemini-2.5-flash"}
+    [make] = build_fallback_factories([row], run_tool_map={"t": object()})
+    await (await make()).ainvoke([HumanMessage("ann@example.com")])
+    assert model.got[0].content == "[REDACTED_EMAIL]"
 
 
 def test_also_without_await():

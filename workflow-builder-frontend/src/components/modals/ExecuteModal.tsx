@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { useState, useRef, useEffect, useCallback, useId } from 'react';
 import Modal from '../shared/Modal';
 import Input from '../shared/Input';
 import Button from '../shared/Button';
@@ -55,6 +55,7 @@ interface PendingFile {
   file: File;
   status: UploadStatus;
   attachment?: Attachment;
+  error?: Error;
 }
 
 export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModalProps) {
@@ -70,6 +71,7 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
   const controllerRef = useRef<AbortController | null>(null);
   const outputRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
+  const heldId = useId();
   const runIdRef = useRef<string | null>(null);
   /** The run that is being started, and whether to stop it at once. */
   const startRef = useRef<{ stop: boolean } | null>(null);
@@ -109,7 +111,9 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
   };
 
   const anyUploading = pendingFiles.some((p) => p.status === 'uploading');
-  const canRun = (!!message.trim() || pendingFiles.some((p) => p.status === 'uploaded')) && !anyUploading;
+  const failedCount = pendingFiles.filter((p) => p.status === 'error').length;
+  // Nothing runs without a file that the person attached to it.
+  const canRun = (!!message.trim() || pendingFiles.length > 0) && !anyUploading && failedCount === 0;
 
   useEffect(() => {
     if (outputRef.current) {
@@ -138,9 +142,9 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
         setPendingFiles((prev) =>
           prev.map((p) => (p.file === file ? { ...p, status: 'uploaded' as const, attachment: res.attachment } : p)),
         );
-      } catch {
+      } catch (err) {
         setPendingFiles((prev) =>
-          prev.map((p) => (p.file === file ? { ...p, status: 'error' as const } : p)),
+          prev.map((p) => (p.file === file ? { ...p, status: 'error' as const, error: err as Error } : p)),
         );
       }
     },
@@ -316,12 +320,6 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
   const busy = running;
   const listed = question?.listed && <ActionArguments args={question.listed} />;
 
-  const StatusIcon = ({ status }: { status: UploadStatus }) => {
-    if (status === 'uploading') return <Loader2 size={10} className="animate-spin text-spotify-green" />;
-    if (status === 'uploaded') return <Check size={10} className="text-spotify-green" />;
-    return <AlertCircle size={10} className="text-spotify-red" />;
-  };
-
   return (
     <Modal open={open} onClose={handleClose} title="Execute Workflow" wide>
       <div className="space-y-4">
@@ -365,6 +363,7 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
               value={message}
               onChange={(e) => setMessage(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter' && !busy && canRun) handleRun(); }}
+              aria-describedby={failedCount > 0 ? heldId : undefined}
             />
 
             <AttachmentBar
@@ -380,20 +379,35 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
 
         {pendingFiles.length > 0 && (
           <div className="flex flex-wrap gap-1.5">
-            {pendingFiles.map((p, idx) => (
+            {pendingFiles.map((p, idx) => (p.status === 'error' ? (
+              <div
+                key={`${p.file.name}-${idx}`}
+                className="flex w-full items-start gap-2 rounded-lg border border-red-500/20 bg-red-500/10 px-3 py-2 text-xs text-spotify-silver"
+              >
+                <AlertCircle size={14} className="mt-0.5 shrink-0 text-spotify-red" aria-hidden />
+                <p role="alert" className="min-w-0 [overflow-wrap:anywhere]">
+                  <span className="font-medium text-spotify-red">{p.file.name} was not attached.</span> {p.error?.message}
+                </p>
+              </div>
+            ) : (
               <span
                 key={`${p.file.name}-${idx}`}
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] ${
-                  p.status === 'error'
-                    ? 'bg-red-500/10 text-red-400'
-                    : 'bg-spotify-gray/50 text-spotify-silver'
-                }`}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] bg-spotify-gray/50 text-spotify-silver"
               >
                 {p.file.name}
-                <StatusIcon status={p.status} />
+                {p.status === 'uploading'
+                  ? <Loader2 size={10} className="animate-spin text-spotify-green" />
+                  : <Check size={10} className="text-spotify-green" />}
               </span>
-            ))}
+            )))}
           </div>
+        )}
+
+        {failedCount > 0 && (
+          <p id={heldId} className="text-xs text-spotify-silver">
+            To {question ? 'send your answer' : 'run the workflow'}, remove the{' '}
+            {failedCount > 1 ? 'files that were' : 'file that was'} not attached.
+          </p>
         )}
 
         {threadId && (
@@ -405,7 +419,7 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
         {!waiting && (
           <div className="flex items-center gap-2">
             {!running ? !deciding && (
-              <Button onClick={handleRun} disabled={!canRun}>
+              <Button onClick={handleRun} disabled={!canRun} aria-describedby={failedCount > 0 ? heldId : undefined}>
                 <Play size={14} /> {anyUploading ? 'Uploading...' : question ? 'Send answer' : 'Run'}
               </Button>
             ) : (

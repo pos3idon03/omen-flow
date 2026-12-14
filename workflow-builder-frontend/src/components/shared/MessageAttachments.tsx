@@ -8,6 +8,7 @@ const TYPE_ICONS: Record<string, LucideIcon> = {
   powerpoint: Presentation,
   pdf: FileText,
   document: FileText,
+  text: FileText,
 };
 
 function truncateName(name: string, max = 20): string {

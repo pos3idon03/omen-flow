@@ -10,6 +10,7 @@ from postgrest.exceptions import APIError
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.dal.database import db_manager
+from app.features.agents.general_agent import seed_general_agent
 from app.features.auth.middleware import AuthContextMiddleware
 from app.features.governance.governance_service import boot_governance, shutdown_governance
 from app.features.tracing.tracing_integration import init_tracing
@@ -38,6 +39,7 @@ async def lifespan(app: FastAPI):
     init_tracing()
     await boot_governance()
     await seed_builtin_tools()
+    await seed_general_agent()
     await run_dev_seed()
     redis_task = None
     try:

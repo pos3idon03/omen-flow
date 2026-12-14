@@ -1,22 +1,36 @@
-import { useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Briefcase, MessageSquare, ClipboardCheck } from 'lucide-react';
 import { useAuthStore } from '../stores/authStore';
 import { useChatStore, setChatNavigate, clearChatNavigate } from '../stores/chatStore';
 import { useDeepAgentStore } from '../stores/deepAgentStore';
+import ChatInput from '../components/chat/ChatInput';
 import DeepAgentInput from '../components/deepAgent/DeepAgentInput';
 import DeepAgentChat from '../components/deepAgent/DeepAgentChat';
+import { GENERAL_ASSISTANT_ID } from '../constants/agents';
+
+const ANSWERERS = ['Assistant', 'Deep Agent'] as const;
 
 export default function HomePage() {
   const user = useAuthStore((s) => s.user);
   const navigate = useNavigate();
   const hydrate = useChatStore((s) => s.hydrate);
   const planStatus = useDeepAgentStore((s) => s.planStatus);
+  const planId = useDeepAgentStore((s) => s.conversationId);
+  const location = useLocation();
+  /** Set when the person came for a new thread. The plan that was open then does not take the page. */
+  const [newThread] = useState(() => (location.state?.newThread ? { besidePlan: planId } : null));
+  const [answerer, setAnswerer] = useState<(typeof ANSWERERS)[number]>('Assistant');
 
   useEffect(() => {
     setChatNavigate(navigate);
     return () => clearChatNavigate();
   }, [navigate]);
+
+  useEffect(() => {
+    // Only once: a reload and the way back are ordinary visits.
+    if (newThread) navigate('/', { replace: true });
+  }, [newThread, navigate]);
 
   useEffect(() => {
     if (user?.platform_role) {
@@ -36,8 +50,9 @@ export default function HomePage() {
   }
 
   const isDeepAgentActive = planStatus !== 'idle';
+  const isPlanBeside = isDeepAgentActive && !!planId && newThread?.besidePlan === planId;
 
-  if (isDeepAgentActive) {
+  if (isDeepAgentActive && !isPlanBeside) {
     return (
       <div className="flex h-full overflow-hidden">
         <div className="flex-1 min-w-0 flex flex-col">
@@ -52,49 +67,87 @@ export default function HomePage() {
   return (
     <div className="h-full overflow-y-auto">
       <div className="flex min-h-full flex-col items-center justify-center px-4 py-6 md:px-8">
-        <div className="animate-fadeIn text-center max-w-lg">
+        <div className="animate-fadeIn text-center w-full max-w-2xl">
           {displayName && (
             <h1 className="text-2xl font-semibold text-spotify-white mb-2">
               Welcome back, {displayName}
             </h1>
           )}
-          <p className="text-spotify-silver mb-8">
-            Select a position from the sidebar to start a new workflow, or browse your past threads.
-          </p>
+          <p className="text-spotify-silver mb-4 low:mb-2">What can I help you with?</p>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div
+            role="radiogroup"
+            aria-label="Who answers"
+            className="inline-flex gap-1 mb-2 p-1 rounded-full border border-spotify-gray bg-spotify-darkgray"
+          >
+            {ANSWERERS.map((name) => (
+              <label key={name} className="relative cursor-pointer">
+                <input
+                  type="radio"
+                  name="answerer"
+                  checked={answerer === name}
+                  onChange={() => setAnswerer(name)}
+                  className="peer sr-only"
+                />
+                <span
+                  className="flex min-h-[44px] items-center rounded-full px-4 text-sm font-medium text-spotify-silver
+                    hover:text-spotify-white transition-colors peer-checked:bg-spotify-green peer-checked:text-white
+                    peer-focus-visible:ring-2 peer-focus-visible:ring-spotify-green peer-focus-visible:ring-offset-2"
+                >
+                  {name}
+                </span>
+              </label>
+            ))}
+          </div>
+
+          {/* Only hidden, so that what was typed and uploaded is still there after a look at the other one. */}
+          <div hidden={answerer !== 'Assistant'} className="-mx-4 text-left">
+            <ChatInput newThreadAgentId={GENERAL_ASSISTANT_ID} autoFocus={!!newThread} />
+          </div>
+          {answerer === 'Deep Agent' && (isPlanBeside ? (
+            <p role="status" className="py-4 text-sm text-spotify-silver">
+              The Deep Agent still has a plan that is not over.{' '}
+              <Link
+                to={`/deep-agent/${planId}`}
+                className="inline-flex min-h-[44px] md:min-h-0 items-center font-medium text-spotify-green underline rounded
+                  focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green"
+              >
+                Open the plan
+              </Link>
+            </p>
+          ) : <DeepAgentInput />)}
+
+          <div className="mx-auto mt-6 grid max-w-lg grid-cols-1 sm:grid-cols-3 gap-3">
             <button
               onClick={() => navigate('/threads')}
-              className="flex flex-col items-center gap-2 p-5 rounded-xl border border-spotify-gray
+              className="flex flex-col items-center gap-1 p-3 rounded-xl border border-spotify-gray
                 hover:border-spotify-green hover:bg-spotify-lavender transition-all group"
             >
-              <MessageSquare size={24} className="text-spotify-lightgray group-hover:text-spotify-green transition-colors" />
+              <MessageSquare size={20} className="text-spotify-lightgray group-hover:text-spotify-green transition-colors" />
               <span className="text-sm font-medium text-spotify-white">Threads</span>
               <span className="text-[11px] text-spotify-lightgray">View past conversations</span>
             </button>
 
             <button
               onClick={() => navigate('/approvals')}
-              className="flex flex-col items-center gap-2 p-5 rounded-xl border border-spotify-gray
+              className="flex flex-col items-center gap-1 p-3 rounded-xl border border-spotify-gray
                 hover:border-spotify-green hover:bg-spotify-lavender transition-all group"
             >
-              <ClipboardCheck size={24} className="text-spotify-lightgray group-hover:text-spotify-green transition-colors" />
+              <ClipboardCheck size={20} className="text-spotify-lightgray group-hover:text-spotify-green transition-colors" />
               <span className="text-sm font-medium text-spotify-white">Approvals</span>
               <span className="text-[11px] text-spotify-lightgray">Review pending items</span>
             </button>
 
             <button
               onClick={() => {}}
-              className="flex flex-col items-center gap-2 p-5 rounded-xl border border-spotify-gray
+              className="flex flex-col items-center gap-1 p-3 rounded-xl border border-spotify-gray
                 bg-spotify-darkgray cursor-default"
             >
-              <Briefcase size={24} className="text-spotify-lightgray" />
+              <Briefcase size={20} className="text-spotify-lightgray" />
               <span className="text-sm font-medium text-spotify-white">Positions</span>
               <span className="text-[11px] text-spotify-lightgray">Select from sidebar</span>
             </button>
           </div>
-
-          <DeepAgentInput />
         </div>
       </div>
     </div>

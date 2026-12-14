@@ -35,6 +35,7 @@ from app.features.workflow.run_event_stream import (
     KEEPALIVE_EVENT_TYPE,
     mark_begun,
     publish_event,
+    run_until_stopped,
     set_run_ttl,
     was_stopped,
 )
@@ -46,7 +47,7 @@ from app.features.workflow.workflow_executor import (
     _with_note,
     new_graph_run_id,
 )
-from app.features.workflow.memory_retriever import retrieve_relevant_memories
+from app.features.workflow.memory_retriever import memories_for, retrieve_relevant_memories
 from app.features.workflow.soul_rag import retrieve_soul_context
 from app.graph.nodes.agent_node import create_agent_node
 from app.graph.nodes.agent_node.reviewed_calls import is_approval
@@ -517,12 +518,13 @@ async def _retrieve_agent_memories_safe(
 ) -> str:
     """Retrieve cross-run memories for a standalone agent, swallowing errors."""
     try:
-        return await retrieve_relevant_memories(
-            workflow_id=agent_id,
-            org_id="default",
-            user_message=message,
-            tool_ids=tool_ids or [],
-        )
+        with memories_for(agent_id):
+            return await retrieve_relevant_memories(
+                workflow_id=agent_id,
+                org_id="default",
+                user_message=message,
+                tool_ids=tool_ids or [],
+            )
     except Exception as exc:
         logger.warning("Agent memory retrieval failed (non-fatal): %s", type(exc).__name__)
         return ""
@@ -605,6 +607,7 @@ async def run_standalone_agent_stream(
     agent_row = await agent_dal.get_agent(agent_id)
     if not agent_row:
         raise WorkflowBuilderError(f"Standalone agent '{agent_id}' not found", status_code=404)
+    agent_id = agent_row["id"]  # Postgres also accepts other spellings of a UUID
     if not thread_id:
         thread_id = new_chat_id(agent_id)
         await ownership.record(thread_id, requester_user_id)
@@ -624,6 +627,13 @@ async def run_standalone_agent_stream(
             yield event
 
 
+async def _read(attachment: dict[str, Any], options: dict[str, Any], run_id: str) -> AsyncIterator[dict[str, Any]]:
+    """The attachment with what its file holds, as the only item. ``RunStoppedError`` when the user stops the run."""
+    from app.features.channels.file_processor import process_raw_attachment
+
+    yield await run_until_stopped(run_id, process_raw_attachment(attachment, **options))
+
+
 async def _run_agent_stream(
     agent_row: dict[str, Any],
     agent_id: str,
@@ -638,31 +648,38 @@ async def _run_agent_stream(
     waits_for: dict[str, Any] | None,
     app: pause_gate.AppAnswer,
 ) -> AsyncIterator[str]:
-    from app.features.channels.file_processor import needs_processing, process_raw_attachment
-    if attachments and any(needs_processing(a) for a in attachments):
+    from app.features.channels.file_processor import needs_processing
+    to_read = [index for index, attachment in enumerate(attachments or []) if needs_processing(attachment)]
+    if to_read:
         whose.check_read(attachments, requester_user_id)
-        agent_config = agent_row.get("config", {}) or {}
-        from app.features.workflow.pdf_policy import normalize_pdf_ocr_mode, resolve_llm_for_ocr
-        ocr_mode = normalize_pdf_ocr_mode(agent_config.get("pdf_ocr_mode"))
-        llm_kw: dict[str, Any] = {}
-        if ocr_mode == "llm_ocr":
-            try:
-                resolved = await resolve_llm_for_ocr()
-                if resolved:
-                    llm_kw.update(llm_model=resolved.model, llm_api_key=resolved.api_key,
-                                  llm_model_type=resolved.model_type, llm_api_base=resolved.api_base)
-                else:
-                    ocr_mode = "pymupdf"
-            except Exception:
-                ocr_mode = "pymupdf"
-        enriched: list[dict[str, Any]] = []
-        for att in attachments:
-            if needs_processing(att):
-                att = await process_raw_attachment(att, pdf_ocr_mode=ocr_mode, **llm_kw)
-            enriched.append(att)
-        attachments = enriched
 
     yield _sse_event({"type": "thread_id", "thread_id": thread_id})
+
+    if to_read:
+        from app.features.workflow.pdf_policy import reading_options
+        options = await reading_options((agent_row.get("config") or {}).get("pdf_ocr_mode"))
+        attachments = list(attachments)
+        held = thread_lock.current(thread_id)
+        for index in to_read:
+            filename = attachments[index].get("original_name", "file")
+            yield _sse_event({
+                "type": "doc_progress", "filename": filename, "step": "processing", "progress": 0,
+                "method": options["pdf_ocr_mode"],
+            })
+            reads = _iter_with_heartbeat(_read(attachments[index], options, held.run_id), _HEARTBEAT_INTERVAL_S)
+            try:
+                async with aclosing(reads) as reading:
+                    async for read in reading:
+                        if read is _KEEPALIVE_SENTINEL:
+                            yield ": keepalive\n\n"
+                        else:
+                            attachments[index] = read
+            except RunStoppedError:
+                await _save_message(agent_id, thread_id, "user", message, attachments=attachments)
+                await held.release()
+                yield _sse_event({"type": "terminated", "message": "This was stopped."})
+                return
+            yield _sse_event({"type": "doc_done", "filename": filename})
 
     config = agent_row.get("config", {}) or {}
     agent_name = agent_row.get("name", "standalone_agent")

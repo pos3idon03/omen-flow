@@ -379,10 +379,27 @@ async def download_file(path: str) -> bytes:
     return await _in_turn(lambda: db_manager.client.storage.from_(BUCKET_NAME).download(path))
 
 
+def pages_path(path: str) -> str:
+    """Where the pages of a long document are: beside it, so they have the same owner. Its random part is enough as a name."""
+    name = path.rpartition("/")[2]
+    return f"{path.removesuffix(name)}{name[:32]}.pages.json"
+
+
+async def keep_pages(path: str, pages: bytes) -> None:
+    """Store the pages of the document at ``path``, instead of those that it may have already."""
+    beside = pages_path(path)
+    if keeps_files_itself():
+        await local_files.write(beside, pages)
+    else:
+        await _in_turn(lambda: db_manager.client.storage.from_(BUCKET_NAME).remove([beside]))
+        await _upload_with_retry(beside, pages, "application/json", "")
+
+
 async def delete_file(path: str) -> None:
-    """Remove a file from the storage. It is no error when there is none."""
+    """Remove a file from the storage, and the pages that were kept of it. It is no error when there is none."""
     if keeps_files_itself():
         await local_files.delete(path)
+        await local_files.delete(pages_path(path))
     else:
-        await _in_turn(lambda: db_manager.client.storage.from_(BUCKET_NAME).remove([path]))
+        await _in_turn(lambda: db_manager.client.storage.from_(BUCKET_NAME).remove([path, pages_path(path)]))
     logger.info("Deleted a file of %s", BUCKET_NAME)

@@ -17,7 +17,7 @@ LINK = ("[", "a", "](", *SIGNED, ")")
 GEMINI = ("[", "a", "](", "https://generativelanguage.googleapis.com/", "b", ")")
 FILE = ("storage_path='", "a", "', filename='", "b", "', mime_type=")
 STORED = {"b.pdf": "https://a.co/storage/v1/object/sign/b.pdf?token=c"}
-TEXT = ("[", "PDF content", " ", "-", " a", "]:\n", "b", "\n[")
+TEXT = ("[", "PDF content", " ", "-", " a", "]:\n", "b", "\n[Attachment info: ")
 
 
 def said(read):

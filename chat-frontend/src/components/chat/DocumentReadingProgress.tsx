@@ -23,7 +23,9 @@ export default function DocumentReadingProgress({
       ? 'PaddleOCR'
       : progress.method === 'pymupdf'
         ? 'PyMuPDF'
-        : null;
+        : progress.method === 'auto'
+          ? 'Automatic'
+          : null;
 
   return (
     <div className="space-y-1.5">

@@ -492,6 +492,7 @@ async def validate_and_retry(
                 solo_msgs = [SystemMessage(content=effective_prompt)] + retry_messages if effective_prompt else retry_messages
                 current_messages, current_status, waiting = await run_solo(
                     messages=solo_msgs,
+                    llm=llm,
                     llm_with_tools=llm_with_tools,
                     llm_followup=llm_followup,
                     tool_map=tool_map,

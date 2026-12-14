@@ -138,4 +138,29 @@ describe('ExecuteModal deferred upload', () => {
     await user.type(screen.getByLabelText('Message'), '{Enter}');
     expect(mockStartRun).not.toHaveBeenCalled();
   });
+
+  it('does not run without a file that was refused, and says why', async () => {
+    mockUploadAttachment.mockImplementation(async (file: File) => {
+      if (file.name === 'a.exe') throw new Error('Unsupported file type.');
+      return { attachment: { original_name: file.name, storage_path: file.name } };
+    });
+    const user = userEvent.setup({ applyAccept: false });
+    render(<ExecuteModal open workflowId="wf-1" onClose={vi.fn()} />);
+    await user.upload(
+      document.querySelector<HTMLInputElement>('input[type="file"]')!, ['a.exe', 'report.pdf'].map((name) => new File(['x'], name)),
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent('a.exe was not attached. Unsupported file type.');
+    const box = screen.getByLabelText('Message');
+    const run = screen.getByRole('button', { name: 'Run' });
+    await user.type(box, 'Read both{Enter}');
+    expect(mockStartRun).not.toHaveBeenCalled();
+    expect(run).toBeDisabled();
+    expect(run).toHaveAccessibleDescription('To run the workflow, remove the file that was not attached.');
+    expect(box).toHaveAccessibleDescription('To run the workflow, remove the file that was not attached.');
+
+    await user.click(screen.getByRole('button', { name: 'Remove a.exe' }));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await user.click(run);
+    expect(mockStartRun.mock.calls[0][3].map((a: { storage_path: string }) => a.storage_path)).toEqual(['report.pdf']);
+  });
 });

@@ -141,17 +141,17 @@ STORED = "Retrieved context from knowledge graph 'x' (0 graph triples)."  # the 
 
 @contextmanager
 def quick():
-    """Fails after half a second, also in the middle of a search."""
+    """Fails after half a second of its own work, also in the middle of a search. Other programs do not count."""
     def late(*args):
         raise AssertionError("it takes too long")
 
-    before = signal.signal(signal.SIGALRM, late)
-    signal.setitimer(signal.ITIMER_REAL, 0.5)
+    before = signal.signal(signal.SIGVTALRM, late)
+    signal.setitimer(signal.ITIMER_VIRTUAL, 0.5)
     try:
         yield
     finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
-        signal.signal(signal.SIGALRM, before)
+        signal.setitimer(signal.ITIMER_VIRTUAL, 0)
+        signal.signal(signal.SIGVTALRM, before)
 
 
 @pytest.mark.parametrize("part", ["']\n\n", "\n\n[Original Query: ", HEAD, "[Original Query: y]", "'", " "])

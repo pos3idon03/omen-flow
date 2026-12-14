@@ -181,7 +181,8 @@ async def _llm_validate(
         "or left the task half-done."
     )
     try:
-        response = await llm.ainvoke([HumanMessage(content=prompt)])
+        # Without the callbacks of the run: an agent's chat shows every answer that they report.
+        response = await llm.ainvoke([HumanMessage(content=prompt)], config={"callbacks": []})
         content = (
             response.content
             if isinstance(response.content, str)
