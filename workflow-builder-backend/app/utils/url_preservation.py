@@ -16,7 +16,7 @@ reactive ``restore_signed_urls`` remains as a fallback.
 """
 
 import re
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import parse_qs, unquote, urlparse
 
 from langchain_core.messages import AIMessage
 
@@ -38,10 +38,9 @@ def _is_signed_storage_url(url: str) -> bool:
 
 
 def _storage_path(url: str) -> str | None:
-    """Extract the storage object path from a Supabase signed URL."""
+    """Extract the storage object path from a signed URL. A model may write its letters as they are, or as %XX."""
     try:
-        parsed = urlparse(url)
-        path = parsed.path
+        path = unquote(urlparse(url).path)
         idx = path.find(_SIGNED_URL_MARKER)
         if idx == -1:
             return None
@@ -57,7 +56,9 @@ def _filename_from_url(url: str) -> str | None:
         path = parsed.path.rstrip("/")
         if not path:
             return None
-        return path.rsplit("/", 1)[-1].lower()
+        name = path.rsplit("/", 1)[-1]
+        plain = unquote(name)
+        return (plain if re.fullmatch(r"[\w.-]+", plain) else name).lower()
     except Exception:
         return None
 
@@ -242,10 +243,7 @@ def restore_signed_urls(
         if sp and sp in original_urls:
             if url == original_urls[sp]:
                 return match.group(0)
-            logger.info(
-                "Restored corrupted signed URL (path match): %s",
-                sp,
-            )
+            logger.info("Restored a corrupted signed URL (path match)")
             return f"[{label}]({original_urls[sp]})"
 
         fname = _filename_from_url(url)
@@ -270,7 +268,7 @@ def restore_signed_urls(
         if fname in result.lower():
             md_link = f"[{fname}]({original_url})"
             if md_link not in result:
-                has_link_with_name = any(fname in m.group(2) for m in _ANY_MD_LINK_RE.finditer(result))
+                has_link_with_name = any(fname in unquote(m.group(2)).lower() for m in _ANY_MD_LINK_RE.finditer(result))
                 if not has_link_with_name:
                     logger.info(
                         "Appending a missing signed URL",

@@ -406,8 +406,16 @@ class DatabaseConnectionError(WorkflowBuilderError):
         super().__init__(f"Database connection failed: {detail}", status_code=503)
 
 
-class NoFileStorageError(WorkflowBuilderError):
-    """Nothing answers at the address of the file storage, as with the local database (deploy/db/gateway.conf)."""
+class FileStorageError(WorkflowBuilderError):
+    """The storage takes no file, and another try does not help. ``for_agent`` is what a tool says then."""
+
+    def __init__(self, message: str, *, status_code: int) -> None:
+        super().__init__(message, status_code=status_code)
+        self.for_agent = f"{self.message} There is no link to this file: tell the person so."
+
+
+class NoFileStorageError(FileStorageError):
+    """Nothing answers at the address of the file storage, as behind a gateway that only has the database."""
 
     def __init__(self) -> None:
         super().__init__(
@@ -415,7 +423,17 @@ class NoFileStorageError(WorkflowBuilderError):
             "Whoever runs the app finds more about it in deploy/README.md.",
             status_code=503,
         )
-        self.for_agent = f"{self.message} There is no link to this file: tell the person so."
+
+
+class FileNotStoredError(FileStorageError):
+    """The disk with the files is almost full, or does not let itself be written."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "The server could not store this file: its disk is full or cannot be written. "
+            "Whoever runs the app finds more about it in deploy/README.md.",
+            status_code=507,
+        )
 
 
 class TriggerActivationError(WorkflowBuilderError):

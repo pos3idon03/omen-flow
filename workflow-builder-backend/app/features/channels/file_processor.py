@@ -292,7 +292,7 @@ async def upload_file_only(
 ) -> AttachmentPayload:
     """Fast upload path: store the file and return minimal metadata.
 
-    Uploads to Supabase Storage below ``folder``, which says whose the file is
+    Uploads to the storage below ``folder``, which says whose the file is
     (see ``shared_files.whose``), copies to the shared volume, and returns an
     ``AttachmentPayload`` with only identity fields populated.
     No OCR, text extraction, or documents-reader calls are made.
@@ -302,6 +302,7 @@ async def upload_file_only(
     upload_result = await storage_dal.upload_file(
         file_bytes, filename, content_type, folder=f"{folder}/{file_type}",
     )
+    # An absolute address, because it also goes to a model. An app that opens it later asks for a new one.
     signed_url = upload_result["signed_url"]
     storage_path = upload_result["path"]
 
@@ -350,7 +351,7 @@ async def process_raw_attachment(
 ) -> dict:
     """Enrich a previously uploaded raw attachment with extracted content.
 
-    Downloads file bytes from Supabase Storage, runs the appropriate
+    Downloads file bytes from the storage, runs the appropriate
     processing, and returns an updated attachment dict.
     """
     file_bytes = await _get_file_bytes(attachment.get("storage_path", ""))

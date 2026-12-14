@@ -54,6 +54,7 @@ agent does outside is counted by a stand-in, so "nothing happens" means that no 
 | A kind of file that cannot be read is refused at once | `test_documents`: `a_kind_of_file_that_the_app_cannot_read_is_refused_at_once` |
 | An agent makes Word, Excel, PowerPoint and PDF files and reads them again | `test_documents`: `an_agent_makes_office_files_and_reads_them_again` |
 | An answer is exported as a Word, PowerPoint, PDF and HTML file that opens | `test_documents`: `an_answer_is_exported_in_each_format` |
+| A document of a knowledge base is stored by the backend and read in by the worker | `test_documents`: `a_document_of_a_knowledge_base_is_read_in` |
 | A web search gives the agent what was found | `test_tools`: `the_agent_searches_the_web_and_gets_what_is_found` |
 | Each conversation has a sandbox of its own | `test_tools`: `the_sandbox_runs_code_and_keeps_its_files_for_itself` |
 | One more conversation than there are sandboxes still gets one | `test_tools`: `one_more_conversation_than_there_are_sandboxes_still_gets_one` |

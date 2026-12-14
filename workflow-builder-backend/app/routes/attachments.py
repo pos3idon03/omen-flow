@@ -60,8 +60,8 @@ async def refresh_signed_url(
 
     Accepts either a ``storage_path`` directly or a previously issued
     ``signed_url`` from which the path is extracted.  This allows the
-    frontend to recover from expired Supabase JWT tokens without
-    re-uploading the file.  A file that the caller may not read does not
+    frontend to recover from expired links without re-uploading the
+    file.  A file that the caller may not read does not
     exist for them (see ``shared_files.whose``).
     """
     path = body.storage_path
@@ -88,4 +88,4 @@ async def refresh_signed_url(
     if not fresh_url:
         raise HTTPException(status_code=502, detail="Storage returned an empty signed URL.")
 
-    return RefreshUrlResponse(signed_url=fresh_url)
+    return RefreshUrlResponse(signed_url=storage_dal.for_browser(fresh_url))

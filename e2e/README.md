@@ -1,8 +1,8 @@
 # End-to-end tests
 
 They start the whole app with Docker Compose, use it like a person in a browser, over the API and from the bots, and
-remove it again. Nothing leaves the computer: the model, Slack, Telegram, an MCP server of somebody else and the file
-storage are stand-ins (`fakes/`). Which test proves which rule: [docs/testing/rules-e2e.md](../docs/testing/rules-e2e.md).
+remove it again. Nothing leaves the computer: the model, Slack, Telegram and an MCP server of somebody else
+are stand-ins (`fakes/`). Which test proves which rule: [docs/testing/rules-e2e.md](../docs/testing/rules-e2e.md).
 
 ## Run them
 

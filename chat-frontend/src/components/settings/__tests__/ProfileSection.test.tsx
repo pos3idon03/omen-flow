@@ -209,7 +209,7 @@ describe('ProfileSection', () => {
     mockUser.display_name = 'Alice Smith';
     URL.createObjectURL = () => 'blob:photo';
     URL.revokeObjectURL = () => {};
-    const load = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(new Blob(['x'])));
+    const load = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(new Blob(['x'], { type: 'image/png' })));
     const { unmount } = render(<ProfileSection />);
     expect(await screen.findByRole('img', { name: 'Alice Smith' })).toHaveAttribute('src', 'blob:photo');
     expect(load.mock.calls[0][0]).toBe(mockUser.avatar_url);

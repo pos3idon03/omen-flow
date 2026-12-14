@@ -11,7 +11,7 @@ import asyncio
 import time
 from typing import Any
 
-from app.dal import neo4j_dal, rag_dal, vector_dal
+from app.dal import neo4j_dal, rag_dal, storage_dal, vector_dal
 from app.dal.neo4j_dal import get_database_name
 from app.features.rag.document_processor import (
     chunk_text,
@@ -389,12 +389,9 @@ async def _check_cancelled(store_id: str, t_start: float) -> None:
 
 
 async def _download_document(storage_path: str) -> bytes | None:
-    """Download a document from Supabase Storage."""
+    """Download a document from the storage."""
     try:
-        from app.dal.database import db_manager
-        bucket = db_manager.client.storage.from_("attachments")
-        data = bucket.download(storage_path)
-        return data
+        return await storage_dal.download_file(storage_path)
     except Exception as e:
         logger.error("Failed to download a document: %s", type(e).__name__)
         return None

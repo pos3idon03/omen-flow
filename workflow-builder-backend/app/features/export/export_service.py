@@ -170,7 +170,7 @@ async def export_and_upload(
     *,
     ctx: AuthContext,
 ) -> dict[str, str]:
-    """Convert markdown and upload the result for this person, returning signed URL + filename."""
+    """Convert markdown and upload the result for this person, returning signed URL (for the browser) + filename."""
     folder = f"{whose.folder_of_person(ctx.user_id)}/exports/{_STORAGE_FOLDERS[fmt]}"
     safe_name = _sanitize_filename(filename, fmt)
     file_bytes = await convert_markdown(markdown, fmt, reference_doc, ctx=ctx)
@@ -184,4 +184,4 @@ async def export_and_upload(
         raise RuntimeError("Storage returned no signed URL after upload")
 
     logger.info("Exported a text as %s (%d bytes) and uploaded it to the storage", fmt, len(file_bytes))
-    return {"signed_url": signed_url, "filename": safe_name}
+    return {"signed_url": storage_dal.for_browser(signed_url), "filename": safe_name}

@@ -1,4 +1,7 @@
-"""Supabase Storage operations for file attachments.
+"""The storage of files: Supabase Storage, or a folder of this server.
+
+With the local database, whose gateway has no file storage, ``local_files`` keeps
+them (see ``keeps_files_itself``). The rest of this text is about Supabase.
 
 All synchronous Supabase SDK calls are wrapped in ``asyncio.to_thread``
 to avoid blocking the event loop and to prevent connection-reuse issues
@@ -22,11 +25,13 @@ from urllib.parse import quote, unquote, urlparse
 import httpx
 from storage3.exceptions import StorageApiError
 
+from app.dal import local_files
 from app.dal.database import db_manager
-from app.utils.errors import NoFileStorageError
+from app.utils.config import get_env, keeps_files_itself
+from app.utils.errors import FileNotStoredError, NoFileStorageError
 from app.utils.logger import get_logger
 from app.utils.run_thread import path_part, thread_of_files
-from app.utils.safe_filename import sanitize_for_mcp
+from app.utils.safe_filename import MAX_FILENAME_LENGTH, fit, sanitize_for_mcp
 
 logger = get_logger(__name__)
 
@@ -219,20 +224,26 @@ def _ascii(text: str) -> str:
 
 
 def _build_storage_path(original_name: str, folder: str = "") -> str:
-    """A path of its own for every file: ``<folder>/<random>_<name>``, in letters that any storage takes.
+    """A path of its own for every file: ``<folder>/<random>_<name>``, in letters that the storage takes.
+
+    Supabase takes only plain ones. A folder of this server takes those of every alphabet.
 
     The folder says whose the file is (see ``shared_files.whose``). What a run makes
     goes into the one of its conversation, whichever tool made it.
     """
     try:
-        stem, ext = os.path.splitext(sanitize_for_mcp(original_name))
+        # A Mac writes an accent as a letter of its own, which would be lost below.
+        stem, ext = os.path.splitext(sanitize_for_mcp(unicodedata.normalize("NFC", original_name)))
     except ValueError:
         stem, ext = "", ""
-    name = re.sub(r"[^A-Za-z0-9._-]", "_", (_ascii(stem).strip("_.-") or "file") + _ascii(ext))
+    if not keeps_files_itself():
+        stem, ext = _ascii(stem), _ascii(ext)
+    name = re.sub(r"[^\w.-]", "_", (stem.strip("_.-") or "file") + ext)
     first, _, rest = folder.partition("/")
     if first == MADE_BY_RUNS:
         folder = "/".join(part for part in (first, path_part(thread_of_files()), rest) if part)
-    unique_name = f"{uuid.uuid4().hex}_{name}"
+    start = f"{uuid.uuid4().hex}_"
+    unique_name = start + fit(name, MAX_FILENAME_LENGTH - len(start))
     return f"{folder}/{unique_name}" if folder else unique_name
 
 
@@ -283,13 +294,30 @@ async def _upload_with_retry(
     raise last_exc  # type: ignore[misc]
 
 
+def _own_links() -> str:
+    """How every link to a file begins that this server keeps itself. A text can go anywhere, so it is a full address."""
+    base = get_env("WEBHOOK_BASE_URL").strip().rstrip("/") or "http://127.0.0.1:3000/api"
+    return f"{base}/storage/v1/object/sign/{BUCKET_NAME}/"
+
+
+def for_browser(url: str) -> str:
+    """A link as an app opens it. One of this server begins with ``/api/``, which each app passes on from its own address.
+
+    Any other link stays as it is.
+    """
+    start = _own_links()
+    if not (keeps_files_itself() and url.startswith(start)):
+        return url
+    return f"/api/storage/v1/object/sign/{BUCKET_NAME}/{url.removeprefix(start)}"
+
+
 async def upload_file(
     file_bytes: bytes,
     original_name: str,
     content_type: str,
     folder: str = "",
 ) -> dict[str, Any]:
-    """Upload a file to Supabase Storage and return its metadata.
+    """Store a file and return its metadata.
 
     Returns dict with ``path`` (storage key) and ``signed_url``.
     The original filename is preserved in the storage path so that
@@ -298,21 +326,34 @@ async def upload_file(
     """
     storage_path = _build_storage_path(original_name, folder)
 
-    await _upload_with_retry(storage_path, file_bytes, content_type, original_name)
+    if keeps_files_itself():
+        try:
+            await local_files.write(storage_path, file_bytes)
+        except OSError as exc:
+            logger.error("A file could not be stored: %s", exc.strerror or type(exc).__name__)
+            raise FileNotStoredError() from None
+    else:
+        await _upload_with_retry(storage_path, file_bytes, content_type, original_name)
     logger.info("Uploaded a file to %s", BUCKET_NAME)
 
-    signed_url = await _create_signed_url_with_retry(storage_path)
+    signed_url = await get_signed_url(storage_path)
 
     return {"path": storage_path, "signed_url": signed_url}
 
 
 async def get_signed_url(path: str, expiry: int = SIGNED_URL_EXPIRY) -> str:
-    """Generate a fresh signed URL for an existing file."""
+    """Generate a fresh signed URL for an existing file. Empty when this server has no secret to sign its own with."""
+    if keeps_files_itself():
+        token = local_files.sign(path, expiry)
+        if not token:
+            logger.error("JWT_SECRET is empty, so no link to a file can be made")
+            return ""
+        return f"{_own_links()}{quote(path)}?token={token}"
     return await _create_signed_url_with_retry(path, expiry)
 
 
 def extract_storage_path_from_signed_url(signed_url: str) -> str | None:
-    """Extract the storage path from a Supabase signed URL.
+    """Extract the storage path from a signed URL, of Supabase or of this server.
 
     Expected format:
         https://<host>/storage/v1/object/sign/<bucket>/<storage_path>?token=...
@@ -331,26 +372,17 @@ def extract_storage_path_from_signed_url(signed_url: str) -> str | None:
         return None
 
 
-async def list_files(folder: str) -> list[dict[str, Any]]:
-    """List file entries in a Supabase Storage folder.
-
-    Returns a list of dicts with at least a ``name`` key for each object.
-    Empty list if the folder does not exist or has no files.
-    """
-    try:
-        result = await _in_turn(lambda: db_manager.client.storage.from_(BUCKET_NAME).list(folder))
-        return result if isinstance(result, list) else []
-    except Exception as exc:
-        logger.debug("list_files failed: %s", type(exc).__name__)
-        return []
-
-
 async def download_file(path: str) -> bytes:
-    """Download raw file bytes from Supabase Storage."""
+    """The bytes of a stored file. Raises when there is none."""
+    if keeps_files_itself():
+        return await local_files.read(path)
     return await _in_turn(lambda: db_manager.client.storage.from_(BUCKET_NAME).download(path))
 
 
 async def delete_file(path: str) -> None:
-    """Remove a file from Supabase Storage."""
-    await _in_turn(lambda: db_manager.client.storage.from_(BUCKET_NAME).remove([path]))
+    """Remove a file from the storage. It is no error when there is none."""
+    if keeps_files_itself():
+        await local_files.delete(path)
+    else:
+        await _in_turn(lambda: db_manager.client.storage.from_(BUCKET_NAME).remove([path]))
     logger.info("Deleted a file of %s", BUCKET_NAME)

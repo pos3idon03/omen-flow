@@ -199,12 +199,21 @@ wrote, can then also send your data anywhere and reach your computer and your lo
   also the gateway, backend and frontends, but not those on `127.0.0.1`.
 - **Both:** the other devices in your network, such as the router, a NAS or a printer.
 
-## Limitations of the local database
+## The local database and files
 
-- **No file storage.** The backend stores attachments and uploaded images in
-  Supabase Storage, which the local gateway does not provide. Chat/RAG file
-  uploads need a hosted Supabase: set `SUPABASE_URL`, `SUPABASE_KEY`,
-  `SUPABASE_SERVICE_ROLE_KEY` in `workflow-builder-backend/.env`.
+- **Files.** Attachments, documents of knowledge bases, templates, exports and files that agents made lie in the
+  `file-storage` volume. A link to a file works for one hour, for whoever has it. In texts,
+  also those of bots, it begins with `WEBHOOK_BASE_URL`, and without one with
+  `http://127.0.0.1:3000/api`. A model is given no private address, so without a public
+  `WEBHOOK_BASE_URL` it does not see an attached picture. With the `ocr` profile it gets
+  the text in it.
+- **Space.** The app never deletes attachments, exports and files that agents made, so `file-storage` grows. With less than
+  1 GB free on its disk the app refuses new files and says that the disk is full. The log of
+  the backend has the reason. To see the size of each volume: `docker system df -v`.
+- **Another storage.** The backend keeps files itself only while the host in `SUPABASE_URL` is
+  `supabase-gateway`, so do not rename that service. With a hosted Supabase there, files go to
+  its storage, but so does all other data of the backend: what is in `app-db` and
+  `file-storage` does not move there.
 - **No Supabase Auth.** Identity comes from the auth-gateway. Foreign keys to
   `auth.users` are dropped by `deploy/db/migrate.sh` so mock-user ids can be
   stored.
@@ -406,14 +415,15 @@ docker ps -aq --filter label=sandbox.session | xargs -r docker rm -f
 | `app-db` | Workflows, channels, conversations |
 | `checkpoint-db` | Paused runs, waiting plans and approvals |
 | `redis` volume | The job queue, and waiting plans |
-| `shared-files` volume | Files and the version history of workflows |
+| `shared-files` volume | Files that tools work on, and the version history of workflows |
+| `file-storage` volume | Attachments, documents of knowledge bases, templates, exports and files that agents made |
 | `documents-reader-data` volume | Files that waiting runs still have to read, for up to 7 days, with the `ocr` profile |
 | `neo4j` volume | Graph RAG, with the `graph` profile |
 | The Supabase project | Accounts and roles. See its own backup settings |
 
 The app deletes its internal record of a finished plan from `checkpoint-db` after 30 days without activity; those of plans that wait, were stopped or asked the user a question stay.
 
-`app-db`, `checkpoint-db` and Redis belong together, so stop the app while you copy
+`app-db`, `checkpoint-db`, `file-storage` and Redis belong together, so stop the app while you copy
 them:
 
 ```bash
@@ -427,6 +437,8 @@ docker run --rm --volumes-from redis -v "$B:/backup" alpine \
   tar czf /backup/redis.tar.gz -C /data .
 docker run --rm --volumes-from workflow-worker -v "$B:/backup" alpine \
   tar czf /backup/shared-files.tar.gz -C /app/data/shared .
+docker run --rm --volumes-from workflow-worker -v "$B:/backup" alpine \
+  tar czf /backup/file-storage.tar.gz -C /app/data/files .
 
 # Only with the ocr profile:
 docker run --rm --volumes-from documents-reader -v "$B:/backup" alpine \
@@ -441,6 +453,9 @@ docker compose start neo4j
 docker compose start workflow-builder-backend workflow-worker
 ```
 
+Leave out the command for `file-storage` when the running version does not have that volume yet,
+and when you restore such a backup.
+
 The folder now holds every password. Copy it to another machine, encrypted, and try
 a restore before you need one.
 
@@ -452,7 +467,7 @@ same version of the code as the backup, and run this in the repository.
 > [!WARNING]
 > This overwrites the `.env` files in the repository, with every key and password
 > in them, and replaces both databases. Do not run it over data you still need: the
-> Redis, shared, document and Neo4j files would be mixed with those of the backup. The first
+> Redis, shared, stored, document and Neo4j files would be mixed with those of the backup. The first
 > command keeps a copy of the present `.env` files in your home folder.
 
 ```bash
@@ -467,6 +482,8 @@ docker run --rm --volumes-from redis -v "$B:/backup" alpine \
   tar xzf /backup/redis.tar.gz -C /data
 docker run --rm --volumes-from workflow-worker -v "$B:/backup" alpine \
   tar xzf /backup/shared-files.tar.gz -C /app/data/shared
+docker run --rm --volumes-from workflow-worker -v "$B:/backup" alpine \
+  tar xzf /backup/file-storage.tar.gz -C /app/data/files
 # Only with the ocr profile:
 docker run --rm --volumes-from documents-reader -v "$B:/backup" alpine \
   tar xzf /backup/documents.tar.gz -C /app/data/documents

@@ -48,7 +48,7 @@ describe('an image in the text of a model', () => {
   const sign = vi.fn();
 
   beforeEach(() => {
-    load.mockReset().mockResolvedValue(new Response(new Blob(['x'], { type: 'image/png' })));
+    load.mockReset().mockResolvedValue(new Response('x', { headers: { 'Content-Type': 'image/png' } }));
     sign.mockReset().mockResolvedValue({ data: { signed_url: FRESH } });
     vi.stubGlobal('fetch', load);
     vi.spyOn(apiClient, 'post').mockImplementation(sign);
@@ -97,6 +97,13 @@ describe('an image in the text of a model', () => {
     load.mockResolvedValue(new Response('gone', { status: 404 }));
     const { container } = render(<ChatMarkdown text={`![chart](${STORED})`} />);
     await waitFor(() => expect(container).toHaveTextContent(`Image, not loaded: chart (${STORED})`));
+  });
+
+  it.each(['image/svg+xml', 'text/html', ''])('becomes a link when the file could run in the app: %s', async (type) => {
+    load.mockResolvedValue(new Response('<svg/>', { headers: { 'Content-Type': type } }));
+    const { container } = render(<ChatMarkdown text={`![chart](${STORED})`} />);
+    await waitFor(() => expect(container).toHaveTextContent(`Image, not loaded: chart (${STORED})`));
+    expect(container.querySelector('img')).toBeNull();
   });
 
   it('is shown at once when it is in the text itself', () => {

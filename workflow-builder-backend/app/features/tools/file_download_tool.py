@@ -1,4 +1,4 @@
-"""LangChain tools that upload agent-created files from the shared volume to Supabase Storage
+"""LangChain tools that upload agent-created files from the shared volume to the file storage
 and return signed download URLs as markdown links."""
 
 import asyncio
@@ -14,7 +14,7 @@ from app.utils.config import (
     get_download_file_wait_base_seconds,
     get_download_file_wait_retries,
 )
-from app.utils.errors import NoFileStorageError
+from app.utils.errors import FileStorageError
 from app.utils.logger import get_logger
 from app.utils.safe_filename import sanitize_for_mcp
 
@@ -95,7 +95,7 @@ async def _wait_for_file(path: str, safe_name: str) -> None:
 
 
 async def _upload_and_get_link(filename: str, category: str) -> str:
-    """Read a file of this run from the shared volume, upload to Supabase, return a markdown link.
+    """Read a file of this run from the shared volume, upload to the storage, return a markdown link.
 
     The file stays: the next step or message may go on with it. ``shared_files.cleanup``
     deletes it when nobody has changed it for a while.
@@ -117,11 +117,11 @@ async def _upload_and_get_link(filename: str, category: str) -> str:
         result = await storage_dal.upload_file(
             file_bytes, safe_name, content_type, folder=folder,
         )
-    except NoFileStorageError as exc:
+    except FileStorageError as exc:
         return exc.for_agent
     signed_url = result.get("signed_url", "")
     if not signed_url:
-        raise RuntimeError(f"Supabase returned no signed URL for '{safe_name}'")
+        raise RuntimeError(f"The storage returned no link to '{safe_name}'")
 
     logger.info("Uploaded agent output → %s", folder)
 

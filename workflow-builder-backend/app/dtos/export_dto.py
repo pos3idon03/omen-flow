@@ -25,5 +25,5 @@ class ExportConversationRequest(BaseModel):
 
 
 class ExportResponse(BaseModel):
-    signed_url: str
+    signed_url: str  # begins with /api/ when the server keeps the files itself
     filename: str

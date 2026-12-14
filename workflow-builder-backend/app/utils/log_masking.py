@@ -1,8 +1,9 @@
-"""Keep webhook secrets out of request logs.
+"""Keep the secrets of webhooks and of links to files out of request logs.
 
 The last segment of ``/webhooks/telegram/<secret>`` is the only check on
 inbound Telegram updates, and the key in ``/webhooks/slack/<key>/...`` is the
-address of one Slack channel, so neither may reach a log line.
+address of one Slack channel, so neither may reach a log line. Nor may a link
+to a stored file: its token opens the file, and its path holds the name of it.
 """
 
 import logging
@@ -11,6 +12,7 @@ from typing import Any
 
 _PREFIX = "/webhooks/telegram/"
 _SLACK_PREFIX = "/webhooks/slack/"
+_STORED_FILES = "/storage/v1/object/sign/"
 
 
 _SLACK_ROUTES = ("events", "interactivity")
@@ -35,7 +37,7 @@ def _safe_query(query: str) -> str:
 
 
 def mask_path(path: str) -> str:
-    """Mask the secret in a webhook path.
+    """Mask the secret in a webhook path, and which file a link to a stored one opens.
 
     The decoded path is used only to recognise a webhook path, so
     /webhooks/%74elegram/<key> is masked too. Nothing decoded is ever
@@ -54,11 +56,13 @@ def mask_path(path: str) -> str:
         _key, _, route = decoded[len(_SLACK_PREFIX):].partition("/")
         suffix = f"/{route}" if route in _SLACK_ROUTES else ""
         return f"{_SLACK_PREFIX}***{suffix}{query}"
+    if _STORED_FILES in decoded:
+        return f"{_STORED_FILES}***"
     return _plain(path)
 
 
 class MaskWebhookPathFilter(logging.Filter):
-    """Mask webhook paths in uvicorn access records (path is ``args[2]``)."""
+    """Mask the paths in uvicorn access records (path is ``args[2]``)."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         args: Any = record.args
