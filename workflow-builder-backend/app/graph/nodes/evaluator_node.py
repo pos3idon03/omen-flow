@@ -27,7 +27,7 @@ from app.graph.state import (
     make_active_steps,
     make_completed_steps,
 )
-from app.utils.image_upload import MARKDOWN_IMAGE_RE
+from app.utils.image_upload import MARKDOWN_IMAGE_RE, NOT_STORED
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
 
@@ -64,9 +64,14 @@ def _is_image_generation_output(text: str) -> bool:
     Requires at least one real ``![…](url)`` markdown image link to be
     present — short text without any image links (e.g. a placeholder like
     ``[Image URL]``) is NOT treated as successful image output.
+
+    An image that was generated but not stored counts too: another try would
+    pay for it again.
     """
     if not text:
         return False
+    if NOT_STORED in text:
+        return True
     if not MARKDOWN_IMAGE_RE.search(text):
         return False
     stripped = MARKDOWN_IMAGE_RE.sub("", text)

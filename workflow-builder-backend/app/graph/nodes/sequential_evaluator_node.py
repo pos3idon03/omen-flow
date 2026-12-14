@@ -16,7 +16,7 @@ from langchain_core.messages import AIMessage, ToolMessage
 from app.features.evaluation.task_judge import validate_agent_task
 from app.graph.nodes.node_utils import normalize_node_name
 from app.graph.state import WorkflowState
-from app.utils.image_upload import MARKDOWN_IMAGE_RE
+from app.utils.image_upload import MARKDOWN_IMAGE_RE, NOT_STORED
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
 
@@ -227,6 +227,8 @@ def _extract_original_query(messages: list) -> str:
 
 
 def _is_image_output(text: str) -> bool:
+    if NOT_STORED in (text or ""):  # another try would pay for the image again
+        return True
     if not text or not MARKDOWN_IMAGE_RE.search(text):
         return False
     stripped = MARKDOWN_IMAGE_RE.sub("", text).strip()

@@ -21,6 +21,7 @@ provider URLs.
 import base64
 import os
 import re
+from collections.abc import Iterable
 from typing import Any
 from urllib.parse import urlparse
 
@@ -29,6 +30,7 @@ from langchain_core.messages import AIMessage
 
 from app.dal import storage_dal
 from app.features.shared_files import names
+from app.utils.errors import FileStorageError
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
 from app.utils.safe_filename import sanitize_filename
@@ -61,9 +63,23 @@ _MIME_TO_EXT: dict[str, str] = {
 
 _EXT_TO_MIME: dict[str, str] = {v: k for k, v in _MIME_TO_EXT.items()}
 
+# What stands in the answer instead of such an image. Who reads it must not have the image made again: it would
+# be paid for once more.
+NOT_STORED = "The image was generated, but it could not be stored."
 _UPLOAD_FOLDER = "agent-outputs/image"
 _FILE_UPLOAD_FOLDER = "agent-outputs/file"
 _DOWNLOAD_TIMEOUT = 30.0
+
+
+class _NotStoredError(Exception):
+    """There is an image, but the storage did not take it. The text is why, when people may read that."""
+
+
+def keep_notice(answer: Any, sources: Iterable[str]) -> Any:
+    """The content of an answer, with ``NOT_STORED`` when one of its sources says so: a model that sums up can leave it out."""
+    notice = next((s[s.index(NOT_STORED):].split("\n", 1)[0] for s in sources if NOT_STORED in s), "")
+    text = extract_text_content(answer)
+    return answer if not notice or NOT_STORED in text else f"{text}\n\n{notice}".strip()
 
 
 async def extract_and_upload_images(msg: AIMessage) -> AIMessage:
@@ -82,7 +98,8 @@ async def extract_and_upload_images(msg: AIMessage) -> AIMessage:
        Supabase.
 
     On upload failure the error is logged and that particular file is
-    skipped (the agent still returns whatever text it produced).
+    skipped (the agent still returns whatever text it produced). For an image
+    the text says ``NOT_STORED``.
     """
     msg = await _upload_image_blocks(msg)
     msg = await _rehost_content_image_urls(msg)
@@ -103,6 +120,7 @@ async def _upload_image_blocks(msg: AIMessage) -> AIMessage:
 
     markdown_parts: list[str] = []
     uploaded_urls: list[str] = []
+    lost = ""
 
     for idx, img_block in enumerate(images):
         url = _extract_image_url(img_block)
@@ -110,17 +128,22 @@ async def _upload_image_blocks(msg: AIMessage) -> AIMessage:
             logger.warning("Image block %d has no usable URL; skipping", idx)
             continue
 
-        signed_url = await _resolve_and_upload(url, idx)
+        try:
+            signed_url = await _resolve_and_upload(url, idx)
+        except _NotStoredError as exc:
+            lost = f"{NOT_STORED} {exc}".strip()
+            continue
         if signed_url:
             markdown_parts.append(f"![Generated Image]({signed_url})")
             uploaded_urls.append(signed_url)
+        else:  # the provider sent one, so it was generated, but it could not be read or fetched
+            lost = lost or NOT_STORED
 
-    if markdown_parts:
-        image_md = "\n\n".join(markdown_parts)
+    if markdown_parts or lost:
         url_section = "\n".join(
             f"Generated Image URL: {u}" for u in uploaded_urls
         )
-        image_md = f"{image_md}\n\n{url_section}"
+        image_md = "\n\n".join(filter(None, [*markdown_parts, url_section, lost]))
         existing = extract_text_content(msg.content or "")
         existing = existing.strip().strip("\u200b").strip()
         msg.content = f"{existing}\n\n{image_md}" if existing else image_md
@@ -136,12 +159,17 @@ async def _rehost_content_image_urls(msg: AIMessage) -> AIMessage:
         return msg
 
     replacements: list[tuple[str, str]] = []
+    lost = ""
 
     for match in MARKDOWN_IMAGE_RE.finditer(content):
         url = match.group(1)
         if not _is_ephemeral_url(url):
             continue
-        signed_url = await _resolve_and_upload(url, label="content")
+        try:
+            signed_url = await _resolve_and_upload(url, label="content")
+        except _NotStoredError as exc:  # its first address stays, and works for a while
+            lost = f"{NOT_STORED} {exc}".strip()
+            continue
         if signed_url:
             replacements.append((url, signed_url))
 
@@ -153,14 +181,16 @@ async def _rehost_content_image_urls(msg: AIMessage) -> AIMessage:
         logger.info(
             "Replaced %d ephemeral image URL(s) in message content", len(replacements),
         )
+    msg.content = keep_notice(msg.content, [lost])
 
     return msg
 
 
 async def _resolve_and_upload(url: str, label: Any = 0) -> str | None:
-    """Download (if HTTP) or decode (if data URI) and upload to Supabase.
+    """Download (if HTTP) or decode (if data URI) and upload to the storage.
 
-    Returns the signed Supabase URL on success, ``None`` on failure.
+    Returns the signed URL, or ``None`` when there is no image at this address.
+    Raises ``_NotStoredError`` when there is one and the storage does not take it.
     """
     data_match = _DATA_URI_RE.match(url)
     if data_match:
@@ -219,8 +249,8 @@ async def _upload_from_http(url: str, label: Any) -> str | None:
     return await _do_upload(resp.content, content_type, label)
 
 
-async def _do_upload(file_bytes: bytes, mime: str, label: Any) -> str | None:
-    """Upload raw bytes to the storage and return the signed URL."""
+async def _do_upload(file_bytes: bytes, mime: str, label: Any) -> str:
+    """Upload raw bytes to the storage and return the signed URL. ``_NotStoredError`` when there is none."""
     ext = _MIME_TO_EXT.get(mime, "png")
     filename = f"generated_image.{ext}"
 
@@ -231,14 +261,15 @@ async def _do_upload(file_bytes: bytes, mime: str, label: Any) -> str | None:
         signed_url = result.get("signed_url", "")
     except Exception as exc:
         logger.error("Image block %s: upload to storage failed; skipping: %s", label, type(exc).__name__)
-        return None
+        raise _NotStoredError(exc.message if isinstance(exc, FileStorageError) else "") from None
 
-    if signed_url:
-        logger.info(
-            "Uploaded generated image %s (%s, %d bytes)",
-            label, mime, len(file_bytes),
-        )
-    return signed_url or None
+    if not signed_url:
+        raise _NotStoredError
+    logger.info(
+        "Uploaded generated image %s (%s, %d bytes)",
+        label, mime, len(file_bytes),
+    )
+    return signed_url
 
 
 def _extract_image_url(img_block: Any) -> str | None:
