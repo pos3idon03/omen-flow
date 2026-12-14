@@ -4,12 +4,14 @@ import json
 
 import langchain_mcp_adapters.client
 import pytest
+from langchain_core.language_models import FakeListChatModel
 from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.tools import StructuredTool
 
 from app.dal.database import db_manager
 from app.features.llm_compare import llm_compare_manager
 from app.features.tools import tool_playground
+from app.features.tools.loaders.google_maps import NO_KEY
 from tests.fakes import FakeQuery
 
 MAIL, TWIN, OTHER, EXCEL = (f"00000000-0000-0000-0000-00000000000{i}" for i in range(1, 5))
@@ -248,3 +250,18 @@ async def test_agents_learn_nothing_from_a_playground_that_refused_a_tool(use, f
         fake_db.seed("standalone_agents", {"id": "a-1", "name": "Agent", "config": guard})
     await use("playground", MAIL, "send")
     assert len(learned) == kept
+
+
+async def test_the_comparison_says_which_tool_was_not_used(client, fake_db, monkeypatch):
+    """After the answer, as an error: the page shows that beside what the model said."""
+    fake_db.seed("tools", {"id": MAIL, "name": "Google Maps", "source_tool": "google_maps_toolkit", "url": "", "api_key": ""})
+
+    async def row(*_args):
+        return {"id": "m", "vendor_name": "openai", "name": "gpt"}
+
+    monkeypatch.setattr(llm_compare_manager.llm_dal, "get_llm_config", row)
+    monkeypatch.setattr(llm_compare_manager, "init_chat_llm_from_db", lambda *_: FakeListChatModel(responses=["Hi"]))
+    answer = await client.post("/llm/configs/compare/stream", json={"llm_config_id": "m", "message": "go", "tool_ids": [MAIL]})
+    *tokens, error, done = [json.loads(line[6:]) for line in answer.text.splitlines() if line.startswith("data: ")]
+    assert "".join(t["content"] for t in tokens) == "Hi" and done == {"type": "done"}
+    assert error == {"type": "error", "message": f"Google Maps was not used. {NO_KEY}"}

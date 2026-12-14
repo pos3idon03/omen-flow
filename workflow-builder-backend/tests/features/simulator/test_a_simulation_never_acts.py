@@ -64,20 +64,6 @@ async def test_a_tool_gets_the_mock_of_its_kind(team, simulate):
     assert team.ran == [] and "Mock search result" in team.told()[0]
 
 
-async def test_tools_of_the_models_provider_are_mocks_too(team, simulate, monkeypatch):
-    async def load(*args, **kwargs):
-        metadata = [{"tool_id": "t", "name": "Code", "source_tool": "code_execution", "tool_names": ["code_execution"]}]
-        return [{"code_execution": {}}], [], metadata, {"code_execution": "t"}, []
-
-    monkeypatch.setattr(factory, "load_tools_and_instructions", load)
-    team.says(asks(call("code_execution", "c1", query="1+1")), "2")
-    bound = []
-    monkeypatch.setattr(type(team.model), "bind_tools", lambda self, tools, **_: bound.append(tools) or self)
-    await simulate("agent")
-    assert bound and not [t for tools in bound for t in tools if isinstance(t, dict)]
-    assert "Mock execution output" in team.told()[0]
-
-
 async def test_code_is_not_run(team, simulate, monkeypatch):
     def started():
         raise AssertionError("a sandbox was started")
@@ -86,7 +72,7 @@ async def test_code_is_not_run(team, simulate, monkeypatch):
     team.says("```python\nprint(1)\n```", "One.")
     result = await simulate("agent", mode="code_exec")
     assert result["actual_output"] == "One."
-    assert "Mock execution output" in team.model.seen[-1][-1].content
+    assert "Mock sandbox output" in team.model.seen[-1][-1].content
 
 
 async def test_tools_for_attached_files_are_mocks_and_the_file_stays(team, simulate, monkeypatch):

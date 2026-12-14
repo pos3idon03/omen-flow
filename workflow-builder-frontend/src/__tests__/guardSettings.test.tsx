@@ -20,7 +20,7 @@ const tool = (id: string, name: string, source_tool: string): ToolResponse => ({
   id, name, source_tool, description: '', instructions: '', url: '', transport: 'http',
   has_api_key: false, tool_type: 'mcp', is_builtin: true, auth_method: 'none',
 });
-const TOOLS = [tool('w', 'Word', 'word_toolkit'), tool('g', 'Google Search', 'google_search')];
+const TOOLS = [tool('w', 'Word', 'word_toolkit'), tool('s', 'Web Search', 'searxng_search')];
 
 const onConfigChange = vi.fn();
 const FIELDS = {
@@ -52,37 +52,28 @@ describe.each(['agent', 'node'] as const)('guards of the %s form', (form) => {
     return user;
   }
 
-  it('offers no guard for a tool that runs at Google', async () => {
-    const user = await open('Skills', { skills: ['w', 'g'] });
+  it('offers a guard for every selected tool', async () => {
+    const user = await open('Skills', { skills: ['w', 's'] });
     for (const section of screen.getAllByRole('button', { name: /Enabled: / })) await user.click(section);
     expect(screen.getByRole('button', { name: 'Guard settings of Word' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Google Search/ })).not.toBeInTheDocument();
-  });
-
-  it('can turn off a saved guard on such a tool', async () => {
-    const user = await open('Skills', {
-      skills: ['w', 'g'], skill_approval_configs: { g: { enabled: true }, w: { enabled: true } },
-    });
-    for (const section of screen.getAllByRole('button', { name: /Enabled: / })) await user.click(section);
-    await user.click(screen.getByRole('button', { name: 'Turn off the guard of Google Search' }));
-    expect(onConfigChange.mock.calls.at(-1)![0].skill_approval_configs).toEqual({ w: { enabled: true } });
+    expect(screen.getByRole('button', { name: 'Guard settings of Web Search' })).toBeInTheDocument();
   });
 
   it('lists the selected tools of a deep agent for approval', async () => {
-    const user = await open('Config', { execution_mode: 'deep_agent', skills: ['w', 'g'] });
+    const user = await open('Config', { execution_mode: 'deep_agent', skills: ['w', 's'] });
     const group = screen.getByRole('group', { name: 'Tools Requiring Approval' });
-    expect(within(group).queryByText('Google Search')).not.toBeInTheDocument();
+    expect(within(group).getByRole('button', { name: 'Web Search', pressed: false })).toBeInTheDocument();
     await user.click(within(group).getByRole('button', { name: 'Word', pressed: false }));
     expect(onConfigChange.mock.calls.at(-1)![0].deep_agent_config.interrupt_tools).toEqual(['w']);
   });
 
   it('can take a stored tool off that list', async () => {
     const user = await open('Config', {
-      execution_mode: 'deep_agent', skills: ['w'], deep_agent_config: { interrupt_tools: ['g', 'gone'] },
+      execution_mode: 'deep_agent', skills: ['w'], deep_agent_config: { interrupt_tools: ['s', 'gone'] },
     });
     const group = screen.getByRole('group', { name: 'Tools Requiring Approval' });
     expect(within(group).getByRole('button', { name: 'gone', pressed: true })).toBeInTheDocument();
-    await user.click(within(group).getByRole('button', { name: 'Google Search', pressed: true }));
+    await user.click(within(group).getByRole('button', { name: 'Web Search', pressed: true }));
     expect(onConfigChange.mock.calls.at(-1)![0].deep_agent_config.interrupt_tools).toEqual(['gone']);
   });
 

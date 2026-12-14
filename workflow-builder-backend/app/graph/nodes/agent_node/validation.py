@@ -29,8 +29,6 @@ logger = get_logger(__name__)
 
 from app.features.evaluation.task_judge import TaskValidationResult
 
-_GROUNDING_METADATA_KEYS = ("grounding_metadata", "groundingMetadata")
-
 
 def _override_failopen_result(
     result: TaskValidationResult,
@@ -62,27 +60,6 @@ def second_attempt(kind: str, text: str) -> HumanMessage:
 def retries_in(transcript: list[Any], kind: str) -> int:
     """How often this check has already sent the agent back, so that a pause gives no further attempts."""
     return sum(isinstance(m, HumanMessage) and m.additional_kwargs.get("retry") == kind for m in transcript)
-
-
-def extract_native_tools_used(messages: list[Any]) -> list[str]:
-    """Detect Gemini native tool usage from ``response_metadata`` grounding info.
-
-    Gemini-native tools (e.g. Google Search) execute server-side and never
-    produce ``tool_calls`` on the ``AIMessage``.  Instead, the Gemini API
-    populates grounding metadata in ``response_metadata``.  This helper
-    checks for that metadata so native tool invocations are not invisible
-    to the evaluator / task judge.
-    """
-    native_tools: list[str] = []
-    for msg in messages:
-        if not isinstance(msg, AIMessage):
-            continue
-        meta = getattr(msg, "response_metadata", None) or {}
-        for key in _GROUNDING_METADATA_KEYS:
-            if meta.get(key) and "google_search" not in native_tools:
-                native_tools.append("google_search")
-                break
-    return native_tools
 
 
 _GENERATED_IMAGE_URL_LINE_RE = re.compile(
@@ -179,9 +156,6 @@ async def build_agent_feedback(
                 name = tc.get("name", "")
                 if name and name not in tools_used:
                     tools_used.append(name)
-    for nt in extract_native_tools_used(new_messages):
-        if nt not in tools_used:
-            tools_used.append(nt)
 
     final_content = ""
     for msg in reversed(new_messages):
@@ -267,7 +241,6 @@ async def validate_and_retry(
     log_event: Any,
     fallback_llm_factories: list[Any] | None = None,
     plan_config: dict[str, Any],
-    library_tool_names: list[str] | None = None,
 ) -> tuple[bool, str, list[Any], str, str, list[dict[str, Any]]]:
     """Run the task-validation judge and optionally re-execute the agent.
 
@@ -281,9 +254,7 @@ async def validate_and_retry(
     workflow_id = ctx.get("workflow_id", "")
     workflow_name = ctx.get("workflow_name", "")
 
-    tools_available = sorted(
-        set(tool_map.keys()) | set(library_tool_names or [])
-    )
+    tools_available = sorted(tool_map)
 
     first_human_text = ""
     for msg in original_messages:
@@ -338,9 +309,6 @@ async def validate_and_retry(
                     name = tc.get("name", "")
                     if name and name not in tools_used:
                         tools_used.append(name)
-        for nt in extract_native_tools_used(current_messages):
-            if nt not in tools_used:
-                tools_used.append(nt)
 
         from app.features.evaluation.eval_utils import (
             build_plan_context,

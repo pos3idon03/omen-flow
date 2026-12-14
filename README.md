@@ -13,7 +13,7 @@ The application is **dockerized** and runs as a set of microservices.
 | **workflow-builder-frontend** | React (Vite) UI for editing workflows, managing tools, RAG, prompts, LLM configs, usage, settings |
 | **chat-frontend** | React UI for chatting with workflows (route messages, resume threads, manage conversations) |
 | **sandbox-service** | Isolated code execution for workflow nodes (Docker-based sandbox) |
-| **MCP servers** | Excel, Word, PowerPoint, PDF, MarkItDown, Draw.io, web search (SearXNG) — used as tools by workflows |
+| **MCP servers** | Excel, Word, PowerPoint, PDF, MarkItDown, Draw.io, web search (SearXNG), web pages (Crawl4AI) — used as tools by workflows |
 | **Infrastructure** | Neo4j (graph DB), Redis (queue + cache), Ollama (local LLM), ARQ UI (queue dashboard) |
 
 ---

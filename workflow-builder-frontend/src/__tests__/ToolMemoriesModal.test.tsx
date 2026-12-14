@@ -63,21 +63,21 @@ describe('ToolMemoriesModal', () => {
     mockListMemories.mockResolvedValue(SAMPLE_MEMORIES);
 
     render(
-      <ToolMemoriesModal open={true} onClose={vi.fn()} toolId="tool-1" toolName="Google Search" />,
+      <ToolMemoriesModal open={true} onClose={vi.fn()} toolId="tool-1" toolName="Web Search" />,
     );
 
     await waitFor(() => {
       expect(screen.getByText('Always pass the API key as a header.')).toBeInTheDocument();
     });
     expect(screen.getByText('Retry failed requests with exponential backoff.')).toBeInTheDocument();
-    expect(screen.getByText(/Google Search/)).toBeInTheDocument();
+    expect(screen.getByText(/Web Search/)).toBeInTheDocument();
   });
 
   it('shows empty state when no memories exist', async () => {
     mockListMemories.mockResolvedValue([]);
 
     render(
-      <ToolMemoriesModal open={true} onClose={vi.fn()} toolId="tool-1" toolName="Google Search" />,
+      <ToolMemoriesModal open={true} onClose={vi.fn()} toolId="tool-1" toolName="Web Search" />,
     );
 
     await waitFor(() => {
@@ -89,7 +89,7 @@ describe('ToolMemoriesModal', () => {
 
   it('does not render content when closed', () => {
     render(
-      <ToolMemoriesModal open={false} onClose={vi.fn()} toolId="tool-1" toolName="Google Search" />,
+      <ToolMemoriesModal open={false} onClose={vi.fn()} toolId="tool-1" toolName="Web Search" />,
     );
 
     expect(screen.queryByText('Memories')).not.toBeInTheDocument();
@@ -102,7 +102,7 @@ describe('ToolMemoriesModal', () => {
 
     const user = userEvent.setup();
     render(
-      <ToolMemoriesModal open={true} onClose={vi.fn()} toolId="tool-1" toolName="Google Search" />,
+      <ToolMemoriesModal open={true} onClose={vi.fn()} toolId="tool-1" toolName="Web Search" />,
     );
 
     await waitFor(() => {
@@ -126,7 +126,7 @@ describe('ToolMemoriesModal', () => {
     mockListMemories.mockResolvedValue(SAMPLE_MEMORIES);
 
     render(
-      <ToolMemoriesModal open={true} onClose={vi.fn()} toolId="tool-1" toolName="Google Search" />,
+      <ToolMemoriesModal open={true} onClose={vi.fn()} toolId="tool-1" toolName="Web Search" />,
     );
 
     await waitFor(() => {
@@ -145,7 +145,7 @@ describe('ToolMemoriesModal', () => {
 
     const user = userEvent.setup();
     render(
-      <ToolMemoriesModal open={true} onClose={vi.fn()} toolId="tool-1" toolName="Google Search" />,
+      <ToolMemoriesModal open={true} onClose={vi.fn()} toolId="tool-1" toolName="Web Search" />,
     );
 
     await waitFor(() => {
@@ -169,7 +169,7 @@ describe('ToolMemoriesModal', () => {
 
     const user = userEvent.setup();
     render(
-      <ToolMemoriesModal open={true} onClose={vi.fn()} toolId="tool-1" toolName="Google Search" />,
+      <ToolMemoriesModal open={true} onClose={vi.fn()} toolId="tool-1" toolName="Web Search" />,
     );
 
     await waitFor(() => {
@@ -214,7 +214,7 @@ describe('ToolMemoriesModal', () => {
 
     const user = userEvent.setup();
     render(
-      <ToolMemoriesModal open={true} onClose={vi.fn()} toolId="tool-1" toolName="Google Search" />,
+      <ToolMemoriesModal open={true} onClose={vi.fn()} toolId="tool-1" toolName="Web Search" />,
     );
 
     await waitFor(() => {
@@ -243,7 +243,7 @@ describe('ToolMemoriesModal', () => {
     mockListMemories.mockResolvedValue(SAMPLE_MEMORIES);
 
     render(
-      <ToolMemoriesModal open={true} onClose={vi.fn()} toolId="tool-1" toolName="Google Search" />,
+      <ToolMemoriesModal open={true} onClose={vi.fn()} toolId="tool-1" toolName="Web Search" />,
     );
 
     await waitFor(() => {
@@ -263,7 +263,7 @@ describe('ToolMemoriesModal', () => {
 
     const user = userEvent.setup();
     render(
-      <ToolMemoriesModal open={true} onClose={vi.fn()} toolId="tool-1" toolName="Google Search" />,
+      <ToolMemoriesModal open={true} onClose={vi.fn()} toolId="tool-1" toolName="Web Search" />,
     );
 
     await waitFor(() => {
@@ -281,7 +281,7 @@ describe('ToolMemoriesModal', () => {
     mockListMemories.mockResolvedValue(SAMPLE_MEMORIES);
 
     render(
-      <ToolMemoriesModal open={true} onClose={vi.fn()} toolId="tool-1" toolName="Google Search" />,
+      <ToolMemoriesModal open={true} onClose={vi.fn()} toolId="tool-1" toolName="Web Search" />,
     );
 
     await waitFor(() => {

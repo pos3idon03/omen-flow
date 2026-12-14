@@ -27,14 +27,6 @@ const makeTool = (overrides: Partial<ToolResponse> = {}): ToolResponse => ({
   ...overrides,
 });
 
-const makeLibraryTool = (): ToolResponse =>
-  makeTool({
-    id: 'tool-lib',
-    name: 'google_search',
-    source_tool: 'google_search',
-    tool_type: 'library',
-  });
-
 describe('TestConnectionModal', () => {
   const mockFetchTools = vi.fn().mockResolvedValue(undefined);
   const mockTestConnection = vi.fn();
@@ -73,17 +65,9 @@ describe('TestConnectionModal', () => {
     });
   });
 
-  it('renders "Test Connection" button in table row for non-library tools', () => {
+  it('renders "Test Connection" button in table row', () => {
     render(<MemoryRouter><ToolsPage /></MemoryRouter>);
     expect(screen.getByText('Test Connection')).toBeInTheDocument();
-  });
-
-  it('does not render "Test Connection" button for library tools', () => {
-    useToolStore.setState({
-      tools: [makeLibraryTool()],
-    });
-    render(<MemoryRouter><ToolsPage /></MemoryRouter>);
-    expect(screen.queryByText('Test Connection')).not.toBeInTheDocument();
   });
 
   it('opens modal when "Test Connection" button is clicked', async () => {

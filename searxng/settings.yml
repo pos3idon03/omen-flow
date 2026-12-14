@@ -1,22 +1,25 @@
+# Google, Google News, Google Scholar, Startpage, DuckDuckGo News and Reddit refuse a server that asks
+# for them, so they are not here: each only adds waiting. Wikipedia only loads with a
+# contact address in general.contact_url. Tested in December 2026.
 use_default_settings:
   engines:
     keep_only:
-      - google
-      - google scholar
-      - google news
-      - google images
-      - bing
-      - bing news
-      - bing images
+      - brave
       - duckduckgo
-      - duckduckgo images
+      - mojeek
+      - qwant  # stays off, but the two below use its connection
+      - bing news
+      - brave.news
+      - qwant news
+      - yahoo news
+      - brave.images
+      - bing images
+      - qwant images
       - arxiv
       - pubmed
       - semantic scholar
       - crossref
-      - reddit
-      - stackexchange
-      - wikipedia
+      - stackoverflow
 
 search:
   formats:
@@ -27,80 +30,39 @@ server:
   secret_key: "searxng-secret-change-in-prod"
   limiter: false
 
+# Only what differs from the defaults: several engines are off there.
 engines:
-  # --- Science / Academic ---
-  - name: google scholar
-    engine: google_scholar
-    shortcut: gsc
+  - name: brave
     disabled: false
-
+    inactive: false
+  - name: mojeek
+    disabled: false
+    inactive: false
+  - name: brave.news
+    disabled: false
+    inactive: false
+  - name: qwant news
+    disabled: false
+    inactive: false
+  - name: yahoo news
+    disabled: false
+    inactive: false
+  - name: brave.images
+    disabled: false
+    inactive: false
+  - name: qwant images
+    disabled: false
+    inactive: false
   - name: arxiv
-    engine: arxiv
-    shortcut: arx
     disabled: false
+    inactive: false
     timeout: 15.0
-
   - name: pubmed
-    engine: pubmed
-    shortcut: pm
     disabled: false
-
+    inactive: false
   - name: semantic scholar
-    engine: semantic_scholar
-    shortcut: se
     disabled: false
-
+    inactive: false
   - name: crossref
-    engine: crossref
-    shortcut: cr
     disabled: false
-
-  # --- News ---
-  - name: google news
-    engine: google_news
-    shortcut: gn
-    disabled: false
-
-  - name: bing news
-    engine: bing_news
-    shortcut: bin
-    disabled: false
-
-  - name: duckduckgo
-    engine: duckduckgo
-    shortcut: ddg
-    disabled: false
-
-  # --- Discussions / Q&A ---
-  - name: reddit
-    engine: reddit
-    shortcut: re
-    disabled: false
-
-  - name: stackexchange
-    engine: stackexchange
-    shortcut: st
-    disabled: false
-
-  # --- Images ---
-  - name: google images
-    engine: google_images
-    shortcut: goi
-    disabled: false
-
-  - name: bing images
-    engine: bing_images
-    shortcut: bii
-    disabled: false
-
-  - name: duckduckgo images
-    engine: duckduckgo_extra
-    shortcut: ddi
-    disabled: false
-    ddg_category: images
-
-  # --- Knowledge / Computation ---
-  - name: wikipedia
-    engine: wikipedia
-    shortcut: wp
-    disabled: false
+    inactive: false

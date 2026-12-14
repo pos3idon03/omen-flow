@@ -138,6 +138,8 @@ def _evaluate_local_policy(
                 )
             if has_caps and action == "allow":
                 return True, "capability match"
+            if has_caps:
+                continue  # what is denied without them is not denied to this agent
 
         if action == "deny":
             return False, rule.get("reason", f"Denied by policy for tool '{tool_name}'")

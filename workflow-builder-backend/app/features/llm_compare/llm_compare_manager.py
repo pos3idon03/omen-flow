@@ -125,8 +125,10 @@ def _build_human_message(
 # Tool loading helpers
 # ---------------------------------------------------------------------------
 
-async def _load_tools(tool_ids: list[str]) -> tuple[list[Any], dict[str, Any], Callable[[str], str | None]]:
-    """Load tools by their IDs and return ``(tool_list, tool_map, refused)``, the last from ``why_not_run``.
+async def _load_tools(tool_ids: list[str]) -> tuple[list[Any], dict[str, Any], Callable[[str], str | None], list[str]]:
+    """Load tools by their IDs and return ``(tool_list, tool_map, refused, not_used)``.
+
+    ``refused`` is from ``why_not_run``. ``not_used`` has a sentence for each tool that is not configured.
 
     Uses the same resolution pipeline as the agent factory.
     """
@@ -146,7 +148,8 @@ async def _load_tools(tool_ids: list[str]) -> tuple[list[Any], dict[str, Any], C
         if name:
             tool_map[name] = t
 
-    return tools, tool_map, await why_not_run(metadata)
+    not_used = [f"{m['name']} was not used. {m['not_configured']}" for m in metadata if m.get("not_configured")]
+    return tools, tool_map, await why_not_run(metadata), not_used
 
 
 async def _execute_tool_calls_simple(
@@ -187,7 +190,8 @@ async def stream_llm_compare(
         ``{"type": "tool_call", "name": "...", "args": {...}}`` on tool invocations,
         ``{"type": "tool_result", "name": "...", "content": "..."}`` after tool execution,
         ``{"type": "done"}`` when the response is complete, or
-        ``{"type": "error", "message": "..."}`` on failure.
+        ``{"type": "error", "message": "..."}`` on failure, and after an answer
+        that was given without a chosen tool, because that is not configured.
     """
     try:
         row = await llm_dal.get_llm_config(llm_config_id)
@@ -200,8 +204,9 @@ async def stream_llm_compare(
 
         tools: list[Any] = []
         tool_map: dict[str, Any] = {}
+        not_used: list[str] = []
         if tool_ids:
-            tools, tool_map, refused = await _load_tools(tool_ids)
+            tools, tool_map, refused, not_used = await _load_tools(tool_ids)
             if tools:
                 llm = llm.bind_tools(tools)
 
@@ -263,6 +268,9 @@ async def stream_llm_compare(
                         ),
                     })
                     messages.append(tr)
+
+        if not_used:  # last, because the page takes an error for the end
+            yield _sse_event({"type": "error", "message": " ".join(not_used)})
 
     except Exception as exc:
         logger.error(

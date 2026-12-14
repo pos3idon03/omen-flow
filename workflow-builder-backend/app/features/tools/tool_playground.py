@@ -19,19 +19,15 @@ from app.features.approvals.without_reviewer import why_not_run
 from app.features.tracing.tracing_projects import get_playground_project_name, project_scope
 from app.features.observability import activity_manager
 from app.features.shared_files import names
-from app.features.settings.settings_manager import NON_CHAT_TYPES, get_fallback_llm_configs, get_system_llm_config
+from app.features.settings.settings_manager import get_fallback_llm_configs, get_system_llm_config
 from app.features.tools.tool_instructions import _get_tool_config
 from app.features.tools.tool_manager import (
     _load_tool_from_config,
     flatten_tools,
-    partition_tools,
 )
 from app.features.workflow.llm_provider import (
     build_llm_from_config_row,
     init_chat_llm_from_db,
-    init_google_chat_llm,
-    init_google_chat_llm_default,
-    is_gemini_model,
 )
 from app.utils.errors import ToolNotFoundError
 from app.utils.llm_compat import detect_vendor
@@ -103,19 +99,11 @@ by calling the available tools.
 
 
 def _build_tools_summary(tools: list[Any]) -> str:
-    """Produce a concise summary of each tool for the system prompt.
-
-    Handles both regular LangChain tools (with .name / .description) and
-    library config dicts (e.g. {"google_search": {}}).
-    """
+    """Produce a concise summary of each tool for the system prompt."""
     if not tools:
         return "(no tools available)"
     lines: list[str] = []
     for t in tools:
-        if isinstance(t, dict):
-            for key in t:
-                lines.append(f"- **{key}** (Gemini-native tool)")
-            continue
         schema = {}
         if hasattr(t, "args_schema") and t.args_schema is not None:
             raw = t.args_schema
@@ -248,39 +236,13 @@ def _is_premature_stop(response: AIMessage) -> bool:
     return bool(_PREMATURE_STOP_RE.search(content))
 
 
-def _bind_tools_for_playground(
-    llm: Any,
-    tools: list[Any],
-    *,
-    use_library: bool = False,
-) -> Any:
-    """Bind tools to the LLM, disabling AFC for Gemini-native models.
-
-    When *use_library* is True the LLM is always ``ChatGoogleGenerativeAI``.
-    The google-genai SDK enables Automatic Function Calling by default which
-    silently intercepts tool responses and attempts local execution.  Since
-    LangChain tools are not plain callables, AFC fails and the model returns
-    text instead of tool calls.
-    """
-    if not tools:
-        return llm
-    bound = llm.bind_tools(tools)
-    if use_library:
-        try:
-            from google.genai.types import AutomaticFunctionCallingConfig
-            bound = bound.bind(
-                automatic_function_calling=AutomaticFunctionCallingConfig(disable=True),
-            )
-        except ImportError:
-            pass
-    return bound
+def _bind_tools_for_playground(llm: Any, tools: list[Any]) -> Any:
+    return llm.bind_tools(tools) if tools else llm
 
 
 async def _build_playground_fallback_factories(
     llm_row: dict[str, Any],
-    bind_list: list[Any],
-    *,
-    use_library: bool = False,
+    tools: list[Any],
 ) -> list[Any]:
     """Build lazy async factories for fallback LLMs in the playground.
 
@@ -301,13 +263,8 @@ async def _build_playground_fallback_factories(
     factories = []
     for row in rows:
         async def _factory(r: dict[str, Any] = row) -> Any:
-            base = await build_llm_from_config_row(
-                r, use_library=use_library,
-                pii_guard_config={"enabled": False},
-            )
-            return _bind_tools_for_playground(
-                base, bind_list, use_library=use_library,
-            )
+            base = await build_llm_from_config_row(r, pii_guard_config={"enabled": False})
+            return _bind_tools_for_playground(base, tools)
         factories.append(_factory)
 
     if factories:
@@ -357,20 +314,7 @@ async def _generate_plan(
     return extract_text_content(response.content).strip()
 
 
-def _build_playground_llm(
-    llm_row: dict[str, Any],
-    *,
-    use_library: bool = False,
-) -> Any:
-    """Select the right LLM for the playground session.
-
-    Library tools (Google Search, Maps, URL Context, Code Execution) require
-    a Gemini-native model.  Everything else uses the standard LiteLLM path.
-    """
-    if use_library:
-        if llm_row and is_gemini_model(llm_row):
-            return init_google_chat_llm(llm_row, pii_guard_config={"enabled": False})
-        return init_google_chat_llm_default(pii_guard_config={"enabled": False})
+def _build_playground_llm(llm_row: dict[str, Any]) -> Any:
     return init_chat_llm_from_db(llm_row, pii_guard_config={"enabled": False})
 
 
@@ -382,7 +326,7 @@ async def run_playground(
 ) -> dict[str, Any]:
     """Execute a playground session: CoT planning + tool execution.
 
-    Supports all tool types: MCP, Langchain and Library (Gemini-native).
+    Supports all tool types.
 
     When *attachments* is provided the user message is built with the same
     multimodal logic used by agent testing (images inline, PDFs via
@@ -406,7 +350,7 @@ async def run_playground(
 
     try:
         raw = await _load_tool_from_config(cfg)
-        all_tools = flatten_tools([raw] if raw is not None else [])
+        tools = flatten_tools([raw] if raw is not None else [])
     except Exception as exc:
         logger.error("Failed to load tools for %s: %s", tool_id, type(exc).__name__)
         return {
@@ -418,18 +362,14 @@ async def run_playground(
             "error": f"Failed to load tools: {exc}",
         }
 
-    regular_tools, library_tools = partition_tools(all_tools)
-
-    tool_map = {t.name: t for t in regular_tools}
+    tool_map = {t.name: t for t in tools}
     refused = await why_not_run([{
         "tool_id": str(cfg["id"]), "source_tool": cfg.get("source_tool") or "", "tool_names": list(tool_map),
     }])
 
-    tools_summary = _build_tools_summary(all_tools)
+    tools_summary = _build_tools_summary(tools)
 
-    llm = _build_playground_llm(llm_row, use_library=bool(library_tools))
-
-    use_library = bool(library_tools)
+    llm = _build_playground_llm(llm_row)
 
     steps: list[dict[str, Any]] = []
     thread_id = f"playground-{tool_id}-{uuid.uuid4().hex[:8]}"
@@ -456,25 +396,11 @@ async def run_playground(
         plan=plan_text,
     )
 
-    if regular_tools and library_tools:
-        logger.warning(
-            "Playground '%s': mixing regular and library tools — "
-            "binding only library tools",
-            tool_name,
-        )
-        bind_list: list[Any] = library_tools
-    else:
-        bind_list = regular_tools + library_tools
-
-    llm_with_tools = _bind_tools_for_playground(
-        llm, bind_list, use_library=use_library,
-    )
+    llm_with_tools = _bind_tools_for_playground(llm, tools)
 
     invoker = GeminiInvokeStrategy()
     normalizer = GeminiNormalizer()
-    fallback_factories = await _build_playground_fallback_factories(
-        llm_row, bind_list, use_library=use_library,
-    )
+    fallback_factories = await _build_playground_fallback_factories(llm_row, tools)
     node_label = f"playground-{tool_name}"
 
     execution_human_msg = build_human_message(prompt, attachments)

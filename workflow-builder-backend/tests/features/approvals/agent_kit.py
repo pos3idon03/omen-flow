@@ -108,7 +108,7 @@ class Team:
         monkeypatch.setenv("TASK_VALIDATION_ENABLED", "false")
         monkeypatch.setattr(factory, "build_llm", llm)
         monkeypatch.setattr(factory, "resolve_llm_config", as_it_is)
-        monkeypatch.setattr(factory, "resolve_fallback_rows", none)
+        monkeypatch.setattr(factory, "resolve_fallback_llm_rows", none)
         monkeypatch.setattr(factory, "load_tools_and_instructions", load)
         monkeypatch.setattr(factory, "maybe_plan", none)
         monkeypatch.setattr(factory, "validate_output", complete)

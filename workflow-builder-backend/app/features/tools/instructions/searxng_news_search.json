@@ -1,24 +1,17 @@
 {
   "name": "SearxNG News Search",
   "source_tool": "searxng_news_search",
-  "summary": "Search recent news articles and current events across Google News, Bing News, and other news aggregators.",
-  "description": "Search recent news articles and current events across Google News, Bing News, and other news aggregators. Returns headlines, summaries, publication dates, and source URLs.",
+  "summary": "Search news articles and current events. Returns headlines, snippets, dates and links, the newest first.",
+  "description": "Search news articles and current events with several news engines at once. Returns headlines, snippets, publication dates when known, and source URLs, the newest first.",
   "tool_type": "langchain",
   "transport": "http",
   "instructions": [
     "Use this tool to search for recent news articles and current events.",
     "Provide a news query as input — can be a topic, event, person, or organization.",
-    "Results come from news-specific engines: Google News, Bing News, and DuckDuckGo.",
-    "Each result includes the headline, snippet, publication date when available, and a direct source URL.",
-    "For time-sensitive queries, include date references in your query (e.g. 'AI regulation 2026' or 'latest developments in quantum computing').",
-    "You MUST preserve ALL source URLs from the results. Include each URL as an inline Markdown link [Title](url) next to the relevant information, or list them in a Sources section. NEVER omit or summarize away the URLs."
-  ],
-  "reference": [
-    "Use this tool to search for recent news articles and current events.",
-    "Provide a news query as input — can be a topic, event, person, or organization.",
-    "Results come from news-specific engines: Google News, Bing News, and DuckDuckGo.",
-    "Each result includes the headline, snippet, publication date when available, and a direct source URL.",
-    "For time-sensitive queries, include date references in your query (e.g. 'AI regulation 2026' or 'latest developments in quantum computing').",
+    "Each result includes the headline, a snippet, the publication date or 'date unknown', and a direct source URL. The newest come first.",
+    "Snippets are short and can be cut or out of date. When you have the tool read_web_pages, read the best links with it before you answer.",
+    "For current topics set time_range to day, week, month or year. Articles without a date are kept, so check their date before you call them recent.",
+    "A last line names engines that did not answer. When no engine answered, say that the search did not work, not that there is no news.",
     "You MUST preserve ALL source URLs from the results. Include each URL as an inline Markdown link [Title](url) next to the relevant information, or list them in a Sources section. NEVER omit or summarize away the URLs."
   ],
   "recipes": []

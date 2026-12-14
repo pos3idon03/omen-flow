@@ -18,26 +18,18 @@ import {
   Plus, Edit2, Trash2, Loader2, Zap,
   CheckCircle2, XCircle, Shield,
   ChevronDown, RefreshCw, BookOpen, FlaskConical, History, Brain,
-  Paperclip, X,
+  Paperclip, X, KeyRound,
 } from 'lucide-react';
 import type { Attachment } from '../types/execution';
 import VersionHistoryPanel from '../components/versioning/VersionHistoryPanel';
 import ToolMemoriesModal from '../components/tools/ToolMemoriesModal';
 import BrandIcon from '../components/shared/BrandIcon';
 import type { ToolResponse, TestToolResponse, AuthMethod, PlaygroundResponse } from '../types/tool';
-import { TOOL_CATEGORIES, ALL_CATEGORIZED_TOOLS, isToolAuthorized } from '../types/tool';
+import { TOOL_CATEGORIES, ALL_CATEGORIZED_TOOLS, isGoogleMaps, isToolAuthorized } from '../types/tool';
 
 type TestStatus = 'idle' | 'testing' | 'success' | 'error';
 
-function isLibraryTool(tool: ToolResponse | null): boolean {
-  return !!tool && tool.tool_type === 'library';
-}
-
 const DISPLAY_NAME_OVERRIDES: Record<string, string> = {
-  google_search: 'Google Search',
-  google_maps: 'Google Maps',
-  url_context: 'URL Context',
-  code_execution: 'Code Execution',
   draw_io: 'Draw.io',
   excel_toolkit: 'Excel',
   word_toolkit: 'Word',
@@ -61,6 +53,22 @@ function toolTypeBadge(tool: ToolResponse) {
   return { label: 'External', classes: 'bg-purple-500/15 text-purple-400 border border-purple-500/30' };
 }
 
+function authBadge(tool: ToolResponse) {
+  const classes = 'bg-spotify-gray text-spotify-silver';
+  if (isGoogleMaps(tool)) {
+    return tool.has_api_key
+      ? { label: 'Key set', classes }
+      : { label: 'Needs a key', classes: 'bg-amber-500/15 text-amber-400 border border-amber-500/30' };
+  }
+  if (tool.is_builtin) return { label: 'No Auth', classes };
+  if (tool.auth_method === 'bearer') return { label: 'Bearer', classes };
+  if (tool.auth_method === 'api_key_query') return { label: 'API Key', classes };
+  return { label: 'No Auth', classes };
+}
+
+const REMOVE_KEY = 'Remove the saved key? Agents cannot use Google Maps until a new key is saved. '
+  + 'The key itself stays valid at Google until you revoke it there.';
+
 export default function ToolsPage() {
   const navigate = useNavigate();
   const tools = useToolStore((s) => s.tools);
@@ -83,6 +91,7 @@ export default function ToolsPage() {
   const [apiKey, setApiKey] = useState('');
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
+  const keyFieldRef = useRef<HTMLDivElement>(null);
   const [testModalTool, setTestModalTool] = useState<ToolResponse | null>(null);
   const [playgroundTool, setPlaygroundTool] = useState<ToolResponse | null>(null);
   const [historyTool, setHistoryTool] = useState<ToolResponse | null>(null);
@@ -138,7 +147,8 @@ export default function ToolsPage() {
   }, [isSearching, groupedTools, selectedCategory]);
 
   const isBuiltin = editing?.is_builtin ?? false;
-  const isLibrary = isLibraryTool(editing);
+  const googleMaps = !!editing && isGoogleMaps(editing);
+  const isBearer = !isBuiltin && authMethod === 'bearer';
   /** A saved key is for the address that it was typed for. */
   const keyStaysBehind = !isBuiltin && !!editing?.has_api_key && asAddress(url) !== asAddress(editing.url);
   const needsKey = keyStaysBehind && authMethod !== 'none' && !apiKey.trim();
@@ -173,10 +183,12 @@ export default function ToolsPage() {
     try {
       if (editing) {
         const summaryField = changeSummary ? { change_summary: changeSummary } : {};
+        // The server refuses a change of the address, source or auth method of a built-in tool.
         const payload = isBuiltin
           ? {
               description,
               instructions,
+              ...(googleMaps && apiKey.trim() ? { api_key: apiKey.trim() } : {}),
               ...summaryField,
             }
           : {
@@ -197,6 +209,24 @@ export default function ToolsPage() {
         addToast('Tool created', 'success');
       }
       setModalOpen(false);
+    } catch (err) {
+      setSaveError((err as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  /** The form stays open, so that nothing typed is lost and a new key can be entered. */
+  const handleRemoveKey = async (tool: ToolResponse) => {
+    if (!confirm(REMOVE_KEY)) return;
+    setSaving(true);
+    setSaveError('');
+    try {
+      await updateTool(tool.id, { api_key: '' });
+      setEditing((open) => (open?.id === tool.id ? { ...open, has_api_key: false } : open));
+      addToast('Key removed', 'success');
+      // The button that had the focus goes away.
+      keyFieldRef.current?.querySelector('input')?.focus();
     } catch (err) {
       setSaveError((err as Error).message);
     } finally {
@@ -310,12 +340,9 @@ export default function ToolsPage() {
                         </td>
                         <td className="py-3 px-4 text-spotify-silver max-w-[200px] truncate">{t.description}</td>
                         <td className="py-3 px-4">
-                          <span className="px-2 py-0.5 rounded-full text-xs bg-spotify-gray text-spotify-silver">
-                            {t.is_builtin ? 'No Auth'
-                              : t.auth_method === 'bearer' ? 'Bearer'
-                              : t.auth_method === 'api_key_query' ? 'API Key'
-                              : 'No Auth'}
-                          </span>
+                          {(() => { const b = authBadge(t); return (
+                            <span className={`px-2 py-0.5 rounded-full text-xs whitespace-nowrap ${b.classes}`}>{b.label}</span>
+                          ); })()}
                         </td>
                         <td className="py-3 px-4">
                           <span className={`text-xs ${
@@ -326,12 +353,12 @@ export default function ToolsPage() {
                         </td>
                         <td className="py-3 px-4">
                           <div className="flex gap-2">
-                            {canBuild && !isLibraryTool(t) && (
+                            {canBuild && (
                               <Button size="sm" variant="ghost" onClick={() => setTestModalTool(t)}>
                                 <Zap size={12} /> Test Connection
                               </Button>
                             )}
-                            {canBuild && !isLibraryTool(t) && (
+                            {canBuild && (
                               <Button size="sm" variant="ghost" onClick={() => navigate(`/tools/${t.id}/instructions`)} title="Instructions Creator">
                                 <BookOpen size={12} />
                               </Button>
@@ -380,17 +407,20 @@ export default function ToolsPage() {
       }
     >
         <div className="flex flex-col flex-1 min-h-0 gap-4">
-          {isBuiltin && (
-            <div className={`flex items-center gap-2 p-3 rounded-lg shrink-0 ${
-              isLibrary
-                ? 'bg-blue-500/10 border border-blue-500/20'
-                : 'bg-spotify-green/10 border border-spotify-green/20'
-            }`}>
-              <Shield size={14} className={isLibrary ? 'text-blue-400 shrink-0' : 'text-spotify-green shrink-0'} />
-              <p className={`text-xs ${isLibrary ? 'text-blue-400' : 'text-spotify-green'}`}>
-                {isLibrary
-                  ? 'Gemini-native tool. No additional credentials required — uses your configured Gemini API key. Only works with Gemini models.'
-                  : 'This is a built-in tool. It needs no key. You can edit the description and instructions.'}
+          {googleMaps && (
+            <div className="flex items-center gap-2 p-3 rounded-lg shrink-0 bg-amber-500/10 border border-amber-500/20">
+              <KeyRound size={14} className="text-amber-400 shrink-0" />
+              <p id="tool-key-reason" className="text-xs text-amber-400 break-words">
+                Needs a Google Maps Platform key with the &ldquo;Maps Experience agent tools&rdquo; API
+                (mapstools.googleapis.com) enabled. Google bills requests after the monthly free ones, so set a daily quota.
+              </p>
+            </div>
+          )}
+          {isBuiltin && !googleMaps && (
+            <div className="flex items-center gap-2 p-3 rounded-lg shrink-0 bg-spotify-green/10 border border-spotify-green/20">
+              <Shield size={14} className="text-spotify-green shrink-0" />
+              <p className="text-xs text-spotify-green">
+                This is a built-in tool. It needs no key. You can edit the description and instructions.
               </p>
             </div>
           )}
@@ -435,12 +465,12 @@ export default function ToolsPage() {
             </div>
           )}
 
-          {!isBuiltin && authMethod !== 'none' && (
-            <div className="shrink-0 space-y-2">
+          {(googleMaps || (!isBuiltin && authMethod !== 'none')) && (
+            <div ref={keyFieldRef} className="shrink-0 space-y-2">
               <Input
-                label={authMethod === 'bearer' ? 'Bearer Token' : 'API Key'}
+                label={isBearer ? 'Bearer Token' : 'API Key'}
                 type="password"
-                placeholder={editing?.has_api_key && !needsKey ? '********' : authMethod === 'bearer' ? 'Enter bearer token' : 'Enter API key'}
+                placeholder={editing?.has_api_key && !needsKey ? '********' : isBearer ? 'Enter bearer token' : 'Enter API key'}
                 value={apiKey}
                 onChange={(e) => setApiKey(e.target.value)}
                 aria-describedby="tool-key-reason"
@@ -450,6 +480,11 @@ export default function ToolsPage() {
                   The saved key belongs to {editing?.url}, so it is not sent to another address. Enter the key for the
                   new one, or choose the auth method None.
                 </p>
+              )}
+              {googleMaps && editing?.has_api_key && (
+                <Button size="sm" variant="secondary" onClick={() => handleRemoveKey(editing)} disabled={saving}>
+                  <Trash2 size={12} /> Remove key
+                </Button>
               )}
             </div>
           )}

@@ -65,7 +65,7 @@ async def test_agent_node_runs_when_its_only_tool_is_gone(fake_db, monkeypatch, 
 
     monkeypatch.setattr(factory, "build_llm", _build_llm)
     monkeypatch.setattr(factory, "resolve_llm_config", _resolve_llm_config)
-    monkeypatch.setattr(factory, "resolve_fallback_rows", _no_fallbacks)
+    monkeypatch.setattr(factory, "resolve_fallback_llm_rows", _no_fallbacks)
 
     node = await factory.create_agent_node({
         "node_name": "Writer",

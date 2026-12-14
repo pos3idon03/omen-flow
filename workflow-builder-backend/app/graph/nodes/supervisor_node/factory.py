@@ -76,7 +76,6 @@ async def _build_supervisor_fallback_factories(
         exclude_vendor=configured_vendor_name,
         exclude_name=configured_model_name,
         node_name=node_name,
-        enabled=True,
     )
     if not rows:
         return None

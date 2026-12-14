@@ -348,6 +348,13 @@ class ToolNotFoundError(WorkflowBuilderError):
         super().__init__(f"Tool '{tool_id}' not found", status_code=404)
 
 
+class ToolNotConfiguredError(WorkflowBuilderError):
+    """A built-in tool lacks what somebody has to enter first. The text says what."""
+
+    def __init__(self, message: str):
+        super().__init__(message, status_code=400)
+
+
 class PromptNotFoundError(WorkflowBuilderError):
     def __init__(self, prompt_id: str):
         super().__init__(f"Prompt '{prompt_id}' not found", status_code=404)

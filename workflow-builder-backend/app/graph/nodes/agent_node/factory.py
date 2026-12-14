@@ -24,11 +24,6 @@ from langgraph.errors import GraphBubbleUp
 from app.features.observability import activity_manager
 from app.features.rag.conversation_stores import may_be_read_here
 from app.features.simulator.mock_tool_provider import wrap_tools_for_dry_run
-from app.features.tools.tool_manager import (
-    get_library_tool_names,
-    LIBRARY_TOOL_KEYS,
-    partition_tools,
-)
 from app.features.workflow.agent_text import limit_note
 from app.features.workflow.prompt_builder import (
     build_date_context,
@@ -47,7 +42,7 @@ from app.graph.nodes.crew_agent import run_crew
 from app.graph.nodes.debate_agent import run_debate
 from app.graph.nodes.plan_execute_agent import run_plan_execute
 from app.features.workflow.deep_agent_runner import run_deep_agent
-from app.graph.nodes.node_utils import normalize_node_name, steps_at_work
+from app.graph.nodes.node_utils import normalize_node_name, resolve_fallback_llm_rows, steps_at_work
 from app.graph.state import WorkflowState
 from app.models.agent_feedback import AgentFeedback, _SUMMARY_MAX_LEN
 from app.models.prompt import prompt_of
@@ -78,7 +73,7 @@ from .documents import (
     notes_owner,
 )
 from app.features.workflow.llm_provider import is_image_generation_model, resolve_llm_config
-from .llm_setup import build_fallback_factories, build_llm, load_tools_and_instructions, resolve_fallback_rows
+from .llm_setup import build_fallback_factories, build_llm, load_tools_and_instructions
 from .rag import load_rag_config, prepend_rag_context
 from .schema_utils import (
     GuardApprovalRequired,
@@ -247,17 +242,6 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
         skill_approval_configs, tool_name_to_skill_id, tool_metadata,
     )
 
-    regular_tools, library_tools = partition_tools(all_tools)
-    guarded_at_provider = [n for n in get_library_tool_names(library_tools) if n in guard_configs]
-    if guarded_at_provider:
-        # The model's provider runs these, so no call of them could wait. Saving such a guard is refused today.
-        logger.warning(
-            "Agent '%s': %s needs an approval but runs at the model's provider, not offered to the model",
-            node_name, ", ".join(guarded_at_provider),
-        )
-        library_tools = [t for t in library_tools if not t.keys() & set(guarded_at_provider)]
-        all_tools = [*regular_tools, *library_tools]
-        tool_metadata = [m for m in tool_metadata if m.get("source_tool") not in guarded_at_provider]
     all_tool_names: set[str] = {
         getattr(t, "name", "") for t in all_tools if hasattr(t, "name")
     }
@@ -265,17 +249,11 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
     pii_guard_config = config.get("pii_guard_config")
     llm = await build_llm(
         llm_config,
-        use_library=bool(library_tools),
         pii_guard_config=pii_guard_config,
         is_image_model=_is_image_model,
     )
 
-    _library_tools_will_bind = bool(library_tools) and not (
-        vendor.lower() in ("gemini", "vertex_ai") and regular_tools and library_tools
-    )
-    disable_cross_model_fallback = _library_tools_will_bind
-    _fallback_rows = await resolve_fallback_rows(
-        disable_cross_model_fallback=disable_cross_model_fallback,
+    _fallback_rows = await resolve_fallback_llm_rows(
         node_name=node_name,
         exclude_vendor=configured_vendor_name,
         exclude_name=configured_model_name,
@@ -322,18 +300,8 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
     force_tool_use = has_explicit_recipients(tool_configs)
     force_first_tool_call: bool = get_env_bool("FORCE_FIRST_TOOL_CALL", True)
 
-    def _build_tool_bindings(
-        regular: list[Any], library: list[Any],
-    ) -> tuple[Any, Any, dict[str, Any], list[Any]]:
-        """Build LLM bindings and tool map from the provided tool lists.
-
-        The Gemini API forbids mixing built-in tools (``google_search``,
-        ``google_maps``, etc.) with function-calling tools in the same
-        request (returns 400 INVALID_ARGUMENT).  When both types are
-        present on a Gemini vendor we bind **only** regular tools so
-        that function-calling integrations always work.  Library tools
-        are still forwarded to the deep-agent path where research
-        subagents can use them in isolation.
+    def _build_tool_bindings(tools: list[Any]) -> tuple[Any, Any, dict[str, Any]]:
+        """Build LLM bindings and tool map from the provided tools.
 
         For Gemini models, AFC (Automatic Function Calling) is disabled.
         The google-genai SDK enables AFC by default, causing it to intercept
@@ -341,18 +309,15 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
         process them.  Since LangChain tools aren't plain Python functions,
         AFC silently fails and the model returns text with no tool calls.
         """
-        effective: list[Any] = regular
-        is_gemini = vendor.lower() in ("gemini", "vertex_ai")
-
         _afc_disabled: Any = None
-        if is_gemini:
+        if vendor.lower() in ("gemini", "vertex_ai"):
             try:
                 from google.genai.types import AutomaticFunctionCallingConfig
                 _afc_disabled = AutomaticFunctionCallingConfig(disable=True)
             except ImportError:
                 pass
 
-        def _do_bind(tools: list[Any], choice: Any = None) -> Any:
+        def _do_bind(choice: Any = None) -> Any:
             if choice is not None:
                 bound = llm.bind_tools(tools, tool_choice=choice)
             else:
@@ -361,78 +326,20 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                 bound = bound.bind(automatic_function_calling=_afc_disabled)
             return bound
 
-        if not (regular or library) or llm is None:
-            return llm, llm, {}, effective
-
-        if is_gemini and regular and library:
-            logger.warning(
-                "Agent '%s': Gemini API forbids mixing built-in tools with "
-                "function calling — binding %d regular tools only (skipping "
-                "%d library tools).  Library tools are forwarded to deep-agent "
-                "research subagents where they can run in isolation.",
-                node_name, len(regular), len(library),
-            )
-            bind_list = regular
-        else:
-            bind_list = regular + library
+        if not tools or llm is None:
+            return llm, llm, {}
 
         if force_tool_use or (force_first_tool_call and not _is_image_model):
-            with_tools = _do_bind(bind_list, forced_tool_bind_choice(vendor))
-            followup = _do_bind(bind_list)
+            with_tools = _do_bind(forced_tool_bind_choice(vendor))
+            followup = _do_bind()
         else:
-            with_tools = _do_bind(bind_list)
+            with_tools = _do_bind()
             followup = with_tools
 
-        tmap: dict[str, Any] = {t.name: t for t in effective} if effective else {}
-        return with_tools, followup, tmap, effective
+        return with_tools, followup, {t.name: t for t in tools}
 
-    llm_with_tools, llm_followup, tool_map, effective_regular_tools = (
-        _build_tool_bindings(regular_tools, library_tools)
-    )
-
-    is_gemini = vendor.lower() in ("gemini", "vertex_ai")
-    if is_gemini and regular_tools and library_tools:
-        skipped_sources = {
-            k for lt in library_tools for k in lt if k in LIBRARY_TOOL_KEYS
-        }
-        filtered_metadata = [
-            m for m in tool_metadata
-            if m.get("source_tool") not in skipped_sources
-        ]
-        if len(filtered_metadata) != len(tool_metadata):
-            logger.info(
-                "Agent '%s': removing %d skipped library tool(s) from system prompt",
-                node_name, len(tool_metadata) - len(filtered_metadata),
-            )
-            # Rebuild with filtered registry + instructions (no library tools)
-            base_prompt = (
-                construct_prompt_with_strategy(
-                    prompt_data,
-                    section_labels=AGENT_SECTION_LABELS, strategy=strategy,
-                )
-                if prompt_data
-                else construct_prompt_with_strategy(
-                    {},
-                    section_labels=AGENT_SECTION_LABELS, strategy=strategy,
-                )
-            )
-            filtered_registry = build_tool_registry(filtered_metadata)
-            if filtered_registry:
-                base_prompt = f"{base_prompt.rstrip()}\n\n{filtered_registry}"
-            filtered_relevant = score_tool_relevance(sop_text, filtered_metadata)
-            filtered_instr = build_tool_instructions(filtered_metadata, filtered_relevant)
-            if filtered_instr:
-                base_prompt = f"{base_prompt.rstrip()}\n\n{filtered_instr}"
-            system_prompt = base_prompt
-            if config_directives:
-                system_prompt = f"{system_prompt.rstrip()}\n\n{config_directives}" if system_prompt else config_directives
-
-    library_tool_names = get_library_tool_names(library_tools)
-    bound_tool_names = set(tool_map.keys()) | {
-        getattr(t, "name", "")
-        for t in effective_regular_tools
-        if hasattr(t, "name")
-    } | set(library_tool_names)
+    llm_with_tools, llm_followup, tool_map = _build_tool_bindings(all_tools)
+    bound_tool_names = set(tool_map)
 
     # The deep agent's own list holds tool names or skill ids. A skill in it is guarded like any other.
     interrupt_tools = (not dry_run and (config.get("deep_agent_config") or {}).get("interrupt_tools")) or []
@@ -622,7 +529,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
         # Only a deep agent asks in the middle of its work. Others ask in ``run_in_steps`` and have a transcript.
         asked = [] if transcript else await questions_of_this_step()
 
-        if failed_tool_sources and not run_tool_map and not library_tools and not asked:
+        if failed_tool_sources and not run_tool_map and not asked:
             failed_labels = ", ".join(
                 s.replace("_toolkit", "").replace("_", " ").title()
                 for s in failed_tool_sources
@@ -662,9 +569,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
             [ks_tool] = usable([create_knowledge_store_query_tool(knowledge)])
             run_tool_map[ks_tool.name] = ks_tool
             all_run_tools = list(run_tool_map.values())
-            run_llm_with_tools, run_llm_followup, _, _ = _build_tool_bindings(
-                all_run_tools, library_tools,
-            )
+            run_llm_with_tools, run_llm_followup, _ = _build_tool_bindings(all_run_tools)
             effective_prompt = (
                 f"{effective_prompt}\n\n{KNOWLEDGE_STORE_QUERY_INSTRUCTIONS}"
                 if effective_prompt
@@ -691,9 +596,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                 )])
                 run_tool_map[wdq_tool.name] = wdq_tool
                 all_run_tools = list(run_tool_map.values())
-                run_llm_with_tools, run_llm_followup, _, _ = (
-                    _build_tool_bindings(all_run_tools, library_tools)
-                )
+                run_llm_with_tools, run_llm_followup, _ = _build_tool_bindings(all_run_tools)
                 effective_prompt = (
                     f"{effective_prompt}\n\n{WORKFLOW_DOC_QUERY_INSTRUCTIONS}"
                     if effective_prompt
@@ -717,9 +620,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                 for dt in doc_tools:
                     run_tool_map[dt.name] = dt
                 all_run_tools = list(run_tool_map.values())
-                run_llm_with_tools, run_llm_followup, _, _ = _build_tool_bindings(
-                    all_run_tools, library_tools,
-                )
+                run_llm_with_tools, run_llm_followup, _ = _build_tool_bindings(all_run_tools)
                 effective_prompt = append_document_reading_instructions(effective_prompt)
                 total_pages = extract_total_page_count(messages)
                 if total_pages:
@@ -748,9 +649,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                             for mt in md_tools:
                                 run_tool_map[mt.name] = mt
                             all_run_tools = list(run_tool_map.values())
-                            run_llm_with_tools, run_llm_followup, _, _ = (
-                                _build_tool_bindings(all_run_tools, library_tools)
-                            )
+                            run_llm_with_tools, run_llm_followup, _ = _build_tool_bindings(all_run_tools)
                             has_markitdown = True
                             logger.info(
                                 "Agent '%s': auto-injected markitdown toolkit for %d shared file(s)",
@@ -784,11 +683,9 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
             build_fallback_factories(
                 _fallback_rows,
                 run_tool_map=run_tool_map,
-                library_tools=library_tools,
-                use_library=bool(library_tools),
                 pii_guard_config=pii_guard_config,
             )
-            if _fallback_rows and not disable_cross_model_fallback
+            if _fallback_rows
             else None
         )
 
@@ -902,7 +799,6 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                     system_prompt=effective_prompt or "",
                     llm=llm,
                     tool_map=run_tool_map,
-                    library_tools=library_tools,
                     node_name=node_name,
                     deep_config=config.get("deep_agent_config") or {},
                     llm_config=llm_config,
@@ -1119,7 +1015,6 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                                 deep_review, can_wait=False, reviews=Reviews([]), max_rejections=0,
                             ),
                         },
-                        library_tool_names=library_tool_names,
                     )
                 )
                 if pending_guard:
@@ -1130,9 +1025,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                 if isinstance(msg, AIMessage) and not (msg.additional_kwargs or {}).get("agent"):
                     msg.additional_kwargs["agent"] = node_name
 
-            available_tool_names = sorted(
-                set(run_tool_map.keys()) | set(library_tool_names)
-            )
+            available_tool_names = sorted(run_tool_map)
             try:
                 feedback = await build_agent_feedback(
                     new_messages, status,

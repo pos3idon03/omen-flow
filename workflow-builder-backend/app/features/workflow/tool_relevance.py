@@ -29,9 +29,11 @@ logger = get_logger(__name__)
 _KEYWORD_TO_SOURCES: list[tuple[re.Pattern[str], list[str]]] = [
     # Search
     (re.compile(r"\b(?:search|look\s*up|find\s+(?:information|data|articles|results))\b", re.I),
-     ["searxng_search", "google_search"]),
-    (re.compile(r"\burl\s+context\b", re.I),
-     ["url_context"]),
+     ["searxng_search", "crawl4ai"]),
+    (re.compile(r"\b(?:web\s?pages?|web\s?sites?|links?|urls?|articles?)\b", re.I),
+     ["crawl4ai"]),
+    (re.compile(r"\b(?:maps?|locations?|directions|routes?|places?|nearby|opening\s+hours|weather|geocod\w*)\b", re.I),
+     ["google_maps_toolkit"]),
 
     # Documents -- Word
     (re.compile(r"\b(?:word|docx|document\s+creat|create\s+(?:a\s+)?document|report\s+creat|write\s+(?:a\s+)?report)\b", re.I),
@@ -63,11 +65,7 @@ _KEYWORD_TO_SOURCES: list[tuple[re.Pattern[str], list[str]]] = [
 
     # Dev / code
     (re.compile(r"\b(?:code\s+exec|run\s+(?:python|code|script)|execute\s+code)\b", re.I),
-     ["code_execution"]),
-
-    # Maps
-    (re.compile(r"\b(?:map|location|directions|places?|geocod)\b", re.I),
-     ["google_maps"]),
+     ["sandbox_toolkit"]),
 ]
 
 

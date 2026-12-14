@@ -35,6 +35,7 @@ const SEED_TOOLS: ToolResponse[] = [
   makeTool({ id: '3', name: 'Server with a key', source_tool: '', is_builtin: false, has_api_key: true }),
   makeTool({ id: '4', name: 'Server without its key', source_tool: '', is_builtin: false, auth_method: 'bearer' }),
   makeTool({ id: '5', name: 'Open server', source_tool: '', is_builtin: false, auth_method: 'none' }),
+  makeTool({ id: '6', name: 'Google Maps', source_tool: 'google_maps_toolkit' }),
 ];
 
 const mockOnSave = vi.fn().mockResolvedValue(undefined);
@@ -131,7 +132,8 @@ describe('Skills tab – Active and Enabled counts in section headers', () => {
   it('shows Active count reflecting authorization status per section', async () => {
     await navigateToSkillsTab();
 
-    // Built-in tools need no key.
+    // Office tools need no key, Google Maps does.
+    expect(screen.getByTestId('skill-section-header-search')).toHaveTextContent('Active: 0/1');
     expect(screen.getByTestId('skill-section-header-office')).toHaveTextContent('Active: 2/2');
     // One custom server has no key yet.
     expect(screen.getByTestId('skill-section-header-custom')).toHaveTextContent('Active: 2/3');

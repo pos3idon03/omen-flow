@@ -12,6 +12,7 @@ from langchain_core.messages import ToolMessage
 from app.features.governance.audit_logger import record_policy_decision, record_tool_invocation
 from app.features.governance.governance_service import evaluate_action as _governance_eval
 from app.features.observability import activity_manager
+from app.features.tools.web_tools import limited_to
 from app.features.workflow.pause_gate import DEFAULT_CHANNEL
 from app.utils.logger import get_logger
 from app.utils.tool_classifier import READ_ONLY_TOOLS
@@ -270,7 +271,8 @@ async def execute_single_tool(
                 started_at=tool_started_at,
             )
 
-        result = await asyncio.wait_for(tool.ainvoke(tool_args), timeout=tool_timeout)
+        with limited_to(tool_timeout, max_result_chars):
+            result = await asyncio.wait_for(tool.ainvoke(tool_args), timeout=tool_timeout)
         elapsed = time.monotonic() - t0
         content = result if isinstance(result, str) else str(result)
 

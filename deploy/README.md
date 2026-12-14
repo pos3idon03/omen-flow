@@ -36,6 +36,7 @@ Enable with `--profile <name>` or `COMPOSE_PROFILES=a,b`:
 |---|---|
 | `ollama` | Local LLM (`ollama`) and a model puller (`ollama-pull`) |
 | `mcp` | MCP tool servers, Gotenberg, SearXNG |
+| `crawl` | Crawl4AI: agents read whole web pages with the Web Page Reader tool (up to 3 GB RAM) |
 | `ocr` | `documents-reader` (PaddleOCR, up to 8 GB RAM) |
 | `graph` | Neo4j for graph RAG |
 | `sandbox` | Code-execution sandbox (build `sandbox-base` first, see compose comments) |
@@ -65,6 +66,22 @@ automatically). To change it:
 
 The backend also reads models configured in the UI (stored in the database),
 which take precedence over `LLM_MODEL`.
+
+## Web search for agents
+
+- **SearXNG** (`mcp` profile) needs no key. Google, Startpage and others block it, so
+  `searxng/settings.yml` lists engines that answered when it was last tested. When searches
+  find little, the answer of the tool names the engines that refused.
+- **Web Page Reader** (`crawl` profile) reads the pages behind the links of a search. Add it to
+  an agent next to its search tools. A page can try to make an agent send data away in an
+  address, so switch on the approval of this tool for agents that see private data.
+  `CRAWL4AI_URL` names another Crawl4AI server than the one of this profile.
+- **Google Maps** finds places, companies, addresses and routes worldwide. It asks Google's
+  server, so no profile is needed, but a key is: in Google Cloud, enable billing and the API
+  "Maps Experience agent tools" (`mapstools.googleapis.com`), make a key that may use only this
+  API, and set a daily quota, because Google bills the requests after the free ones of each
+  month. Enter the key in the builder under Tools. Google's terms ask for its links next to the
+  results, and limit how long results are stored and what models may learn from them.
 
 ## Overriding configuration
 
@@ -363,6 +380,18 @@ Code in the sandbox has no network. If you give it the internet with
 credentials of the virtual machine (`169.254.169.254`). Then give the machine no
 managed identity or IAM role. On AWS, also require IMDSv2 with a hop limit of 1.
 
+The same holds for the `crawl` profile: its browser opens pages of strangers and needs the
+internet. Crawl4AI refuses private addresses itself. Let the server refuse them too, so that a
+flaw there opens nothing. The rules only stop connections that the browser begins, and are
+gone after a restart unless you save them, for example with `iptables-persistent`:
+
+```bash
+for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16; do
+  sudo iptables -I DOCKER-USER -i omen-crawl -d $net -m conntrack --ctstate NEW -j DROP
+done
+sudo iptables -I INPUT -i omen-crawl -m conntrack --ctstate NEW -j DROP
+```
+
 ### 6. Redis services
 
 Keep the Redis that comes with the stack, or use a single Redis. The app runs a
@@ -386,6 +415,16 @@ If `.env` misses another value that the new version needs, the start stops and n
 Update the backend, the worker and both frontends together, as this command does:
 an older page cannot answer the approvals of a newer backend. People who have the
 builder or the chat open must reload the page.
+
+From a version with Google Search, Google Maps, URL Context and Code Execution:
+
+- These four tools worked only with Gemini models and are gone. Agents that had one run without
+  it. Give them SearXNG search, Web Page Reader, the sandbox or the new Google Maps tool, which
+  works with every model and needs a key (see "Web search for agents").
+- Web Page Reader needs `crawl` in `COMPOSE_PROFILES` and a `CRAWL4AI_API_TOKEN` in `.env`.
+- Migration `083` deletes the four tools and takes them out of saved agents and workflows. Stop
+  the old backend and worker before it runs: an old backend that starts after it adds the tools
+  again, and the migration does not run twice.
 
 From a version before sign-ins had an end (gateway migration `007`):
 

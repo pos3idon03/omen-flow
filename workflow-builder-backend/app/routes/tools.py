@@ -15,6 +15,7 @@ from app.dtos.tool_dto import (
 )
 from app.features.auth import AuthContext
 from app.features.auth.dependencies import require_builder_dep
+from app.features.tools.tool_seeder import BUILTIN_BY_SOURCE
 from app.features.tools.tool_tester import test_tool_connection
 from app.features.versioning import version_service
 from app.utils.errors import WorkflowBuilderError, ToolNotFoundError
@@ -24,6 +25,8 @@ from app.utils.url_validator import check_service_url
 logger = get_logger(__name__)
 router = APIRouter()
 
+_NO_AUTH_METHOD = "api_key_query"  # what a row without one counts as
+
 
 def _ensure_key_stays(existing: dict, url: str, api_key: str | None) -> None:
     """Refuse a new address for a saved key, unless an ``api_key`` is sent too, or ``""`` to remove it."""
@@ -32,6 +35,21 @@ def _ensure_key_stays(existing: dict, url: str, api_key: str | None) -> None:
     if api_key != "" and not (api_key or "").strip():
         raise WorkflowBuilderError(
             "The URL was changed, so the saved API key was not used for it. Please enter the API key for the new one.",
+            status_code=422,
+        )
+
+
+def _ensure_server_stays(existing: dict, updates: dict) -> None:
+    """Refuse what would lead the key of a built-in tool elsewhere, or make a built-in tool of another one or the reverse."""
+    old, new = existing.get("source_tool") or "", updates.get("source_tool", existing.get("source_tool")) or ""
+    refused = new != old and (old in BUILTIN_BY_SOURCE or new in BUILTIN_BY_SOURCE)
+    if old in BUILTIN_BY_SOURCE and not _address(existing.get("url")):
+        auth_method = existing.get("auth_method") or _NO_AUTH_METHOD
+        refused |= bool(_address(updates.get("url"))) or updates.get("auth_method", auth_method) != auth_method
+    if refused:
+        raise WorkflowBuilderError(
+            "The address, the source and the authentication of a built-in tool cannot be changed, "
+            "and another tool cannot become a built-in one.",
             status_code=422,
         )
 
@@ -48,6 +66,8 @@ async def create_tool(
     """Register a new MCP or external tool integration."""
     try:
         if request.url:
+            if request.source_tool in BUILTIN_BY_SOURCE:
+                raise WorkflowBuilderError("A built-in tool cannot have an address of its own.", status_code=422)
             check_service_url(request.url)
         data = {
             "id": str(uuid.uuid4()),
@@ -97,6 +117,7 @@ async def update_tool(
         existing = await tool_dal.get_tool(tool_id)
         if not existing:
             raise ToolNotFoundError(tool_id)
+        _ensure_server_stays(existing, updates)
         if "url" in updates:
             _ensure_key_stays(existing, updates["url"], updates.get("api_key"))
         row = await tool_dal.update_tool(tool_id, updates)
@@ -152,7 +173,9 @@ async def delete_tool(
 
 def _to_response(row: dict) -> ToolResponse:
     tool_type = row.get("tool_type", "mcp")
-    auth_method = row.get("auth_method") or "api_key_query"
+    if tool_type == "library":  # of old rows and of restored versions
+        tool_type = "langchain"
+    auth_method = row.get("auth_method") or _NO_AUTH_METHOD
     return ToolResponse(
         id=row["id"],
         name=row.get("name", ""),

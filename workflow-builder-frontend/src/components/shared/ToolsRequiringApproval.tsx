@@ -1,5 +1,5 @@
 import { useId } from 'react';
-import { LIBRARY_SOURCES, type ToolResponse } from '../../types/tool';
+import type { ToolResponse } from '../../types/tool';
 
 interface ToolsRequiringApprovalProps {
   tools: ToolResponse[];
@@ -13,9 +13,8 @@ interface ToolsRequiringApprovalProps {
 export default function ToolsRequiringApproval({ tools, skills, selected, onChange }: ToolsRequiringApprovalProps) {
   const titleId = useId();
   const byId = new Map(tools.map((t) => [t.id, t]));
-  const offered = skills.filter((id) => !LIBRARY_SOURCES.has(byId.get(id)?.source_tool ?? ''));
   // What is stored stays visible, so that it can be taken off.
-  const ids = [...new Set([...offered, ...selected])];
+  const ids = [...new Set([...skills, ...selected])];
   if (ids.length === 0) return null;
 
   return (

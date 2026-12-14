@@ -27,15 +27,13 @@ const makeTool = (overrides: Partial<ToolResponse> = {}): ToolResponse => ({
 
 // Every tool that the backend seeds.
 const BUILTIN = [
-  'google_search',
-  'google_maps',
-  'url_context',
+  'crawl4ai',
   'searxng_search',
   'searxng_news_search',
   'searxng_academic_search',
   'searxng_image_search',
   'searxng_discussion_search',
-  'code_execution',
+  'google_maps_toolkit',
   'sandbox_toolkit',
   'drawio_toolkit',
   'excel_toolkit',
@@ -71,18 +69,18 @@ describe('ToolsPage – category sidebar', () => {
   it('places every built-in tool in a category and only those', () => {
     open();
 
-    // Each button reads: label, tools ready / all, all.
+    // Each button reads: label, tools ready / all, all. Google Maps has no key yet.
     const shown = within(screen.getByTestId('category-sidebar'))
       .getAllByRole('button')
       .map((el) => el.textContent);
-    expect(shown).toEqual(['Search8/88', 'Coding2/22', 'Design1/11', 'Office6/66', 'Custom0/11']);
+    expect(shown).toEqual(['Search6/77', 'Coding1/11', 'Design1/11', 'Office6/66', 'Custom0/11']);
   });
 
   it('opens the first category that has tools', () => {
     open();
 
     expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('Search');
-    expect(screen.getByText('Google Maps')).toBeInTheDocument();
+    expect(screen.getByText('Searxng News Search')).toBeInTheDocument();
     expect(screen.queryByText('Excel')).not.toBeInTheDocument();
   });
 
@@ -103,7 +101,7 @@ describe('ToolsPage – category sidebar', () => {
     expect(screen.getByText('6 tools')).toBeInTheDocument();
     expect(screen.getByText('Excel')).toBeInTheDocument();
     expect(screen.getByText('PowerPoint')).toBeInTheDocument();
-    expect(screen.queryByText('Google Maps')).not.toBeInTheDocument();
+    expect(screen.queryByText('Searxng News Search')).not.toBeInTheDocument();
     expect(screen.queryByText('My Custom Mcp')).not.toBeInTheDocument();
   });
 
