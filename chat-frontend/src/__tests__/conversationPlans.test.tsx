@@ -202,8 +202,12 @@ describe('a plan that is on the screen', () => {
         <Routes><Route path={path} element={page} /></Routes>
       </MemoryRouter>,
     );
-    vi.mocked(api.getDeepAgentConversation).mockRejectedValueOnce(new Error('offline'));
+    const first = later<DeepAgentConversation>();
+    vi.mocked(api.getDeepAgentConversation).mockReturnValueOnce(first.promise);
     const { unmount } = openIt();
+    await waitFor(() => expect(api.getDeepAgentConversation).toHaveBeenCalled());
+    await act(flush); // A chat that appears after the failure rightly asks again.
+    await act(async () => first.refuse(new Error('offline')));
     await screen.findByText('Failed to load conversation');
     await act(flush);
     expect(api.getDeepAgentConversation).toHaveBeenCalledTimes(1);
