@@ -17,8 +17,11 @@ GUARDED = {"enabled": True, "notification_channel": "approvals_page"}
 
 
 def tag() -> str:
-    """A word that no other test uses. It ties messages, rules of the model and records together."""
-    return f"tag{uuid.uuid4().hex[:10]}"
+    """A word that no other test uses. It ties messages, rules of the model and records together.
+
+    Without the letter f: a PDF may draw "ff" as one character, and then the word is not found in its text.
+    """
+    return f"tag{uuid.uuid4().hex[:10].replace('f', 'x')}"
 
 
 class Api:

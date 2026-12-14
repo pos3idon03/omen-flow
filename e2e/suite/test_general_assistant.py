@@ -17,6 +17,11 @@ GENERAL_ASSISTANT = "00000000-0000-4000-8000-000000000001"
 THREAD = re.compile(r"/threads/[0-9a-f-]{36}$")
 
 
+def given(asked: dict) -> str:
+    """What the model got after the system prompt. Only for Gemini is it all in one message."""
+    return "\n".join(message["text"] for message in asked["messages"][1:])
+
+
 def test_a_person_without_any_grant_asks_with_a_file_and_goes_on(workshop, screen):
     first, second, secret = tag(), tag(), tag()
     model_says(first, text(f"Read {first}."))
@@ -108,7 +113,7 @@ def test_the_model_is_paid_only_for_the_scanned_pages_of_a_pdf(workshop, screen)
 
     assert scans_read() - before == 1
     [asked] = records("model", "agent", f"What does it say? {note}")
-    said = asked["messages"][-1]["text"]
+    said = given(asked)
     assert greek in said and f"--- Page 2 ---\nScan {note}" in said and f"Last {note}" in said
 
 
@@ -123,7 +128,7 @@ def test_of_many_scanned_pages_only_the_first_are_read_and_it_is_told_so(worksho
         {"name": f"{note}.pdf", "mimeType": TYPES["pdf"][1], "buffer": document.tobytes(garbage=3, deflate=True)})
     assert scans_read() - before == 50
     [asked] = records("model", "agent", f"What does it say? {note}")
-    assert "51" in asked["messages"][-1]["text"] and "not read" in asked["messages"][-1]["text"]
+    assert "51" in given(asked) and "not read" in given(asked)
 
 
 def test_a_long_pdf_is_opened_where_the_question_needs_it_also_after_a_reload(workshop, screen):
@@ -194,7 +199,7 @@ def test_a_stamped_scan_and_a_small_receipt_are_read_by_the_model(workshop, scre
 
     assert scans_read() - before == 2
     [asked] = records("model", "agent", f"What does it say? {note}")
-    assert asked["messages"][-1]["text"].count(f"Scan {note}") == 2
+    assert given(asked).count(f"Scan {note}") == 2
 
 
 def test_the_chat_says_that_it_reads_a_file_before_the_answer_comes(workshop, screen):
