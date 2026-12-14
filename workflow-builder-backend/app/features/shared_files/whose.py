@@ -9,6 +9,7 @@ an administrator everything. Any other path has no owner, so only administrators
 The server writes these paths; whoever sends one only proves with it which file they mean.
 """
 
+import re
 from collections.abc import Collection
 from typing import Any
 
@@ -18,6 +19,7 @@ from app.features.auth.context import AuthContext
 from app.utils.errors import ConversationNotFoundError, WorkflowBuilderError
 from app.utils.run_thread import is_path_part
 
+_NAME = re.compile(r"(?!\.+$)[\w.-]{1,300}")  # of a file, in any alphabet. Ids and folders have plain letters
 _SENT_BY_CLIENTS = ("attachments", "input_attachments")
 
 
@@ -51,8 +53,8 @@ def folder_of_channel(channel: dict[str, Any]) -> str:
 
 def is_in(path: str, folder: str) -> bool:
     """Whether a path leads to a file in this folder, and not out of it again."""
-    parts = path.split("/")
-    return all(is_path_part(part) for part in parts) and path.startswith(f"{folder}/")
+    *folders, name = path.split("/")
+    return all(map(is_path_part, folders)) and bool(_NAME.fullmatch(name)) and path.startswith(f"{folder}/")
 
 
 def may_be_read_by_run(path: str, user_id: str | None, channel_id: str | None) -> bool:

@@ -90,7 +90,7 @@ async def upload_template(
         "tags": tags or [],
         "markdown_content": markdown_content,
     })
-    row["signed_url"] = storage_result.get("signed_url", "")
+    row["signed_url"] = storage_dal.for_browser(storage_result.get("signed_url", ""))
     logger.info("Uploaded template '%s' (%s, %s)", row.get("id"), cat.value, ext)
     return row
 
@@ -100,7 +100,7 @@ async def list_templates(category: Optional[str] = None) -> list[dict[str, Any]]
     rows = await templates_dal.list_templates(category)
     for row in rows:
         try:
-            row["signed_url"] = await storage_dal.get_signed_url(row["storage_path"])
+            row["signed_url"] = storage_dal.for_browser(await storage_dal.get_signed_url(row["storage_path"]))
         except Exception:
             row["signed_url"] = ""
     return rows
@@ -112,7 +112,7 @@ async def get_template(template_id: str) -> dict[str, Any]:
     if not row:
         raise WorkflowBuilderError(f"Template '{template_id}' not found", status_code=404)
     try:
-        row["signed_url"] = await storage_dal.get_signed_url(row["storage_path"])
+        row["signed_url"] = storage_dal.for_browser(await storage_dal.get_signed_url(row["storage_path"]))
     except Exception:
         row["signed_url"] = ""
     return row
@@ -129,7 +129,7 @@ async def update_template(template_id: str, data: dict[str, Any]) -> dict[str, A
 
     row = await templates_dal.update_template(template_id, data)
     try:
-        row["signed_url"] = await storage_dal.get_signed_url(row["storage_path"])
+        row["signed_url"] = storage_dal.for_browser(await storage_dal.get_signed_url(row["storage_path"]))
     except Exception:
         row["signed_url"] = ""
     return row

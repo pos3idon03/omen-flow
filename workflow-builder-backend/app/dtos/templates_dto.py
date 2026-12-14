@@ -32,12 +32,12 @@ class TemplateResponse(BaseModel):
     )
     storage_path: str = Field(
         default="",
-        description="Internal storage path in Supabase Storage.",
+        description="Internal path in the file storage.",
         examples=["templates/org_abc/monthly_report.pdf"],
     )
     signed_url: str = Field(
         default="",
-        description="Pre-signed download URL (time-limited).",
+        description="Pre-signed download URL (time-limited). Begins with /api/ when the server keeps the files itself.",
     )
     description: str = Field(
         default="",

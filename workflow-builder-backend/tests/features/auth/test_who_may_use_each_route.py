@@ -23,6 +23,8 @@ TABLE = {
         POST /webhooks/slack/{event_key}/events
         POST /webhooks/slack/{event_key}/interactivity
         GET /metrics
+        GET /storage/v1/object/sign/{bucket}/{path:path}
+        HEAD /storage/v1/object/sign/{bucket}/{path:path}
     """,
     "anyone": """
         GET /workflows

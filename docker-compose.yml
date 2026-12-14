@@ -104,6 +104,7 @@ services:
       <<: *backend-env
     volumes:
       - shared-files:/app/data/shared
+      - file-storage:/app/data/files
       - ./workflow-builder-backend/app:/app/app
       - ./workflow-builder-backend/tests:/app/tests
     depends_on:
@@ -135,6 +136,7 @@ services:
       <<: *backend-env
     volumes:
       - shared-files:/app/data/shared
+      - file-storage:/app/data/files
       - ./workflow-builder-backend/app:/app/app
     depends_on:
       redis:
@@ -239,9 +241,8 @@ services:
   # Core: local application database
   #
   # Postgres + pgvector, served to the backend's Supabase client through
-  # PostgREST and a tiny gateway. Replaces a hosted Supabase project. Auth and
-  # file storage are NOT provided, so attachment/image uploads need a hosted
-  # Supabase (set SUPABASE_* in workflow-builder-backend/.env).
+  # PostgREST and a tiny gateway. Replaces a hosted Supabase project. With it the
+  # backend keeps files itself, in the volume file-storage. Auth is NOT provided.
   # ===========================================================================
 
   app-db:
@@ -781,6 +782,8 @@ networks:
 volumes:
   app-db-data:
   shared-files:
+  # What people upload and download. Only the backend and worker mount it.
+  file-storage:
   documents-reader-data:
   neo4j-data:
   ollama-data:

@@ -1,5 +1,5 @@
-"""The outside world of the end-to-end tests: a model, Slack, Telegram, an MCP server, a
-search engine and a file storage.
+"""The outside world of the end-to-end tests: a model, Slack, Telegram, an MCP server and a
+search engine.
 
 Everything that the app sends is recorded. Tests read it with ``GET /control/records`` and tell the model
 what to answer with ``POST /control/rules`` (see ``model.py``).
@@ -15,7 +15,6 @@ from starlette.routing import Mount, Route
 import bank
 import channels
 import model
-import storage
 from records import records
 
 
@@ -56,8 +55,6 @@ app = Starlette(lifespan=lifespan, routes=[
     Route("/slack/{method}", channels.slack, methods=["POST"]),
     Route("/telegram/bot{token}/{method}", channels.telegram, methods=["GET", "POST"]),
     Route("/telegram/file/bot{token}/{path:path}", channels.telegram_file),
-    Route("/storage/object/sign/{path:path}", storage.sign, methods=["GET", "POST"]),
-    Route("/storage/object/{path:path}", storage.objects, methods=["GET", "POST"]),
     Route("/search", search),
     Mount("/bank", bank.app),
 ])

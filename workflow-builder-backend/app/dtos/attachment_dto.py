@@ -10,7 +10,7 @@ class AttachmentPayload(BaseModel):
 
     file_url: str = Field(
         ...,
-        description="Signed URL for the uploaded file in Supabase Storage",
+        description="Absolute signed URL for the uploaded file in the storage",
         examples=["https://xyz.supabase.co/storage/v1/object/sign/attachments/org_abc/report.pdf?token=..."],
     )
     file_type: str = Field(
@@ -97,6 +97,6 @@ class RefreshUrlResponse(BaseModel):
     """Fresh signed URL returned by the refresh endpoint."""
 
     signed_url: str = Field(
-        description="Newly generated signed URL with a fresh expiry.",
+        description="New signed URL with a fresh expiry. Begins with /api/ when the server keeps the files itself.",
         examples=["https://xyz.supabase.co/storage/v1/object/sign/attachments/org_abc/report.pdf?token=new"],
     )

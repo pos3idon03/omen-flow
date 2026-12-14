@@ -31,6 +31,20 @@ describe('the policy that nginx sends with the page', () => {
   });
 });
 
+describe('the log of nginx', () => {
+  const secret = new RegExp(/map "\$uri \$request_uri" \$logged \{\s+"~([^"]+)" 0;/.exec(nginx)?.[1] ?? 'nothing');
+
+  it.each([
+    ['/index.html /webhooks/telegram/secret', true], ['/api/storage/v1/object/sign/attachments/a.pdf', true], ['/storage/v1/object/sign/attachments/a.pdf', true],
+    ['/api/webhooks/telegram/secret', true], ['/webhooks/slack/key/events', true],
+    ['/api/templates', false], ['/index.html', false],
+  ])('leaves out the addresses that are keys: %s', (address, left) => {
+    expect(secret.test(address)).toBe(left);
+    expect(nginx.match(/access_log .*/g)).toEqual(['access_log /var/log/nginx/access.log main if=$logged;']);
+    expect(nginx).toMatch(/location ~ \^\/api\/\(storage\/v1\/object\/sign\|webhooks\)\/ \{\s+error_log \S+ crit;/);
+  });
+});
+
 describe('the places that could load something a model named', () => {
   it('are the known ones: a new one has to decide what it loads', () => {
     // ModelImage decides; the two others show the QR code of a second factor and the photo of the person.

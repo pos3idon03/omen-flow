@@ -92,6 +92,8 @@ Run the tests of an app with `npm test` in its folder.
 | A list that could not be loaded says so and can be asked for again, and is not called empty | `historyLoad`, `ThreadsPage` | `ApprovalsPage`, `RolesManagement` |
 | HTML and scripts in the text of a model, a tool or a person do nothing | `textFromOutside`, `typedText`, `ActionArguments` | `textFromOutside`, `ChatMarkdown` |
 | An image in the text of a model is loaded only when it is in the text itself (`data:`) or in the storage of the app; that address comes from the own server. Any other is a link that shows its whole address, and nothing is asked before a click | `textFromOutside` | `textFromOutside` |
+| A file of the storage that could run in the app, such as an SVG or HTML file, is never shown as a picture | `textFromOutside` | `textFromOutside` |
+| nginx logs no address that is a key: links to files and those of bots (`nginx.conf`) | `pagePolicy` | `pagePolicy` |
 | The page itself loads pictures only from its own address, is in no frame of another page, and looks up no names of links ahead (`nginx.conf`) | `pagePolicy` | `pagePolicy` |
 | A finished prompt of the planner is divided only at its numbered headings, also when its document has headings of its own; any other answer offers no "Use this prompt" | - | `parsePlannedPrompt`, `usePlannedPrompt` |
 | "Use this prompt" fills the prompt and adds the ticked tools, names those it did not find, asks before it replaces what the person wrote, drops the link to the library, and saves nothing | - | `usePlannedPrompt` |

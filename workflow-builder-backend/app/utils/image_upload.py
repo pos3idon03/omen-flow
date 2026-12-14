@@ -12,7 +12,7 @@ When image-generation models produce images, the response may contain:
    tools.  The actual files live on the shared Docker volume; this module
    looks them up there, uploads to Supabase, and replaces the broken link.
 
-In all cases this module uploads file bytes to Supabase Storage and injects
+In all cases this module uploads file bytes to the file storage and injects
 stable signed URLs into the message content so the rest of the pipeline can
 display them without worrying about expiring, auth-gated, or non-existent
 provider URLs.
@@ -220,7 +220,7 @@ async def _upload_from_http(url: str, label: Any) -> str | None:
 
 
 async def _do_upload(file_bytes: bytes, mime: str, label: Any) -> str | None:
-    """Upload raw bytes to Supabase Storage and return the signed URL."""
+    """Upload raw bytes to the storage and return the signed URL."""
     ext = _MIME_TO_EXT.get(mime, "png")
     filename = f"generated_image.{ext}"
 

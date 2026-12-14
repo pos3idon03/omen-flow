@@ -26,6 +26,7 @@ from app.routes.departments import router as departments_router
 from app.routes.office import router as office_router
 from app.routes.schedules import router as schedules_router
 from app.routes.settings import router as settings_router
+from app.routes.stored_files import router as stored_files_router
 from app.routes.templates import router as templates_router
 from app.routes.agents import router as agents_router
 from app.routes.deep_agent import router as deep_agent_router
@@ -51,6 +52,7 @@ def register_routers(app: FastAPI) -> None:
     _p = [Depends(require_platform_user_dep), Depends(own_attachments)]
 
     app.include_router(health_router, tags=["Health"])
+    app.include_router(stored_files_router, tags=["Stored Files"])
     app.include_router(workflow_router, prefix="/workflows", tags=["Workflows"], dependencies=_p)
     app.include_router(node_router, prefix="/workflows", tags=["Nodes"], dependencies=_p)
     app.include_router(edge_router, prefix="/workflows", tags=["Edges"], dependencies=_p)

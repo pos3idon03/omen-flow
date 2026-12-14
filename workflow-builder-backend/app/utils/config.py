@@ -2,6 +2,7 @@
 
 import os
 from typing import Any
+from urllib.parse import urlsplit
 
 
 def get_env(key: str, default: str = "") -> str:
@@ -166,6 +167,16 @@ def get_shared_files_dir() -> str:
     never hardcode the path themselves.
     """
     return get_env("SHARED_FILES_DIR", "/app/data/shared")
+
+
+def keeps_files_itself() -> bool:
+    """Whether the backend stores files itself: with the local database, whose gateway has no file storage."""
+    return urlsplit(get_env("SUPABASE_URL")).hostname == "supabase-gateway"
+
+
+def get_file_storage_dir() -> str:
+    """Absolute path to the volume where the backend and the worker keep files, see ``keeps_files_itself``."""
+    return get_env("FILE_STORAGE_DIR", "/app/data/files")
 
 
 def get_documents_reader_url() -> str:

@@ -24,6 +24,7 @@ _PUBLIC_PREFIXES = (
     "/openapi.json",
     "/redoc",
     "/webhooks/",
+    "/storage/v1/object/sign/",  # the token in the link is the right to read the file
 )
 
 

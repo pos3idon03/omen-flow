@@ -17,13 +17,13 @@ MAX_FILENAME_LENGTH = 255  # bytes, as file systems count: a Greek letter is two
 _MAX_EXTENSION_LENGTH = 32
 
 
-def _fit(name: str) -> str:
-    """``name``, shortened before its ending when a file system would refuse it."""
-    if len(name.encode("utf-8", "ignore")) <= MAX_FILENAME_LENGTH:
+def fit(name: str, most: int = MAX_FILENAME_LENGTH) -> str:
+    """``name``, shortened before its ending to at most so many bytes: a file system refuses a longer one."""
+    if len(name.encode("utf-8", "ignore")) <= most:
         return name
     stem, ext = os.path.splitext(name)
     ending = ext.encode("utf-8", "ignore")[:_MAX_EXTENSION_LENGTH]
-    short = stem.encode("utf-8", "ignore")[:MAX_FILENAME_LENGTH - len(ending)]
+    short = stem.encode("utf-8", "ignore")[:most - len(ending)]
     return short.decode("utf-8", "ignore") + ending.decode("utf-8", "ignore")
 
 
@@ -63,7 +63,7 @@ def sanitize_filename(filename: str, *, strict: bool = False) -> str:
             f"Filename '{cleaned}' contains disallowed characters (strict mode)"
         )
 
-    return _fit(cleaned)
+    return fit(cleaned)
 
 
 def sanitize_for_mcp(filename: str) -> str:
@@ -93,4 +93,4 @@ def sanitize_for_mcp(filename: str) -> str:
     if not stem:
         raise ValueError("Filename contains no usable characters after sanitization")
 
-    return _fit(f"{stem}{ext}")
+    return fit(f"{stem}{ext}")

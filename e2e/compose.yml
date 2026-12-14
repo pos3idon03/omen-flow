@@ -25,14 +25,14 @@ services:
     container_name: !reset null
     env_file: !override [./deploy/env/backend.env]
     ports: !reset []
-    volumes: !override [shared-files:/app/data/shared]
+    volumes: !override [shared-files:/app/data/shared, file-storage:/app/data/files]
     environment: *app-env
 
   workflow-worker:
     container_name: !reset null
     env_file: !override [./deploy/env/backend.env]
     ports: !reset []
-    volumes: !override [shared-files:/app/data/shared]
+    volumes: !override [shared-files:/app/data/shared, file-storage:/app/data/files]
     environment: *app-env
 
   auth-gateway:
@@ -86,7 +86,6 @@ services:
 
   supabase-gateway:
     container_name: !reset null
-    volumes: !override ["${E2E_DIR}/gateway.conf:/etc/nginx/conf.d/default.conf:ro"]
 
   redis: {container_name: !reset null}
   checkpoint-db: {container_name: !reset null}

@@ -13,7 +13,7 @@ from playwright.sync_api import Page, expect
 from app import Api, tag
 from outside import call, model_says, records, text, transfers
 from people import someone
-from stack import CHAT, FAKES, python_in, wait_until
+from stack import BUILDER, CHAT, sql, wait_until
 
 SLOW = 60_000
 
@@ -145,7 +145,27 @@ def test_an_answer_is_exported_in_each_format(workshop, as_user):
     for kind in ("docx", "pptx", "pdf", "html"):
         made = as_user.post("/export/message", {"markdown": run.answer(), "format": kind, "filename": note})
         assert made["filename"] == f"{note}.{kind}"
-        path = made["signed_url"].partition("/storage/v1/")[2]  # its host answers only inside the app
-        file = httpx.get(f"{FAKES}/storage/{path}").raise_for_status().content
+        file = httpx.get(f"{BUILDER}{made['signed_url']}").raise_for_status().content  # as a browser: without a sign-in
         said = shown_in(file, kind)
         assert "Report" in said and note in said, f"The {kind} file does not hold the answer"
+
+
+def test_a_document_of_a_knowledge_base_is_read_in(workshop):
+    """The backend stores the file and the worker reads it. Without Neo4j, which this stack does not have."""
+    said = tag()
+    store = workshop.api.post("/rag", {
+        "name": said, "mode": "vector", "config": {"embedding_model": f"openai/{workshop.model['name']}"},
+    })
+    workshop.api.http.post(
+        f"/rag/{store['id']}/documents", files={"file": ("manual.docx", word(said), TYPES["docx"][1])},
+    ).raise_for_status()
+    workshop.api.post(f"/rag/{store['id']}/extract")
+
+    def read_in() -> bool:
+        now = workshop.api.get(f"/rag/{store['id']}/status")
+        assert now["status"] != "error", now
+        return now["status"] not in ("processing", "draft")
+
+    wait_until(read_in, "the document is read in")
+    found = sql(f"SELECT count(*) FROM rag_embeddings WHERE rag_store_id = '{store['id']}' AND chunk_text LIKE '%{said}%'")
+    assert found == "1"

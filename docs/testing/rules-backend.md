@@ -202,6 +202,17 @@ app really has, so a new route without a decision fails there.
 | Reading in always ends, and can be started again after a fault | `knowledge_bases`: `cutting_into_parts_always_ends`, `when_it_could_not_be_queued_it_can_be_tried_again`, `a_fault_ends_it_and_it_can_be_tried_again` |
 | A file that an agent made stays until the storage has it | `files_of_people`: `a_file_stays_until_it_is_in_the_storage` |
 | An installation without a file storage says so at once, to the person and to the agent, which gets no link. A file that a real storage does not have is something else | `no_file_storage`: `the_person_reads_that_there_is_none`, `the_agent_is_told_and_gets_no_link`, `so_is_the_one_that_exports_from_its_sandbox`, `a_file_that_a_real_storage_does_not_have_is_none_of_that` |
+| Without a hosted Supabase the app keeps files itself, whole or not at all, and the worker reads what the backend stored | `files_kept_here`: `a_file_comes_back_as_it_was`, `nobody_sees_half_a_file`, `a_document_of_a_knowledge_base_reaches_the_worker` |
+| Any other storage is asked as before | `files_kept_here`: `any_other_storage_is_asked_as_before`, `any_other_link_stays_as_it_is` |
+| Nothing outside the folder of the files is read, written or deleted | `files_kept_here`: `nothing_outside_the_folder_is_touched` |
+| A file keeps its name in any alphabet, also in a link that a model hands on | `files_kept_here`: `a_file_keeps_its_name_in_any_alphabet`, `a_very_long_name_is_cut_before_its_ending`, `an_upload_stays_that_of_its_owner_in_any_alphabet`, `a_model_hands_on_a_link_in_any_alphabet` |
+| A disk that is almost full, or cannot be written, takes no file. Who uploads or exports is told, and so is an agent that makes a link | `files_kept_here`: `the_person_reads_that_the_disk_takes_no_file`, `the_agent_is_told_that_the_disk_takes_no_file` |
+| A large file is sent from the disk and never held whole | `files_kept_here`: `a_file_is_sent_from_the_disk_and_never_held_whole` |
+| A link opens one file for an hour, without a sign-in. Every other link gets the same answer | `files_kept_here`: `a_link_needs_no_sign_in_and_everything_else_does`, `every_other_link_gets_the_same_answer`, `a_link_lasts_an_hour` |
+| Nobody signs in with a link, opens a file with a sign-in, or gets a link without a secret | `files_kept_here`: `a_link_is_no_sign_in_and_a_sign_in_is_no_link`, `without_a_secret_nothing_is_signed` |
+| A browser gets a link at the address it is at, a text an absolute one | `files_kept_here`: `a_browser_gets_a_link_of_its_own_address_that_opens`, `a_link_in_a_text_is_absolute` |
+| A stored file is saved by the browser and never runs in the app, whatever it is and is called | `files_kept_here`: `a_file_is_saved_and_never_runs`, `a_name_says_nothing_else_to_the_browser` |
+| The backend logs neither the token of a link nor its file | `files_kept_here`: `the_access_log_says_neither_the_token_nor_the_file`, `no_other_log_says_them` |
 | Every change of a prompt is kept. The name of a version is no option of git | `versions_of_prompts`: `a_change_is_taken_back_and_that_is_a_version_too`, `another_name_is_not_found_and_changes_nothing` |
 | What the sandbox exports lies below its conversation, and never in the shared folder | `sandbox_sessions`: `an_export_goes_to_its_conversation_and_not_into_the_shared_folder` |
 
