@@ -8,9 +8,13 @@ string that agents and supervisors can consume.
 from __future__ import annotations
 
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 
 from app.dal import memory_dal
+from app.features.agents.general_agent import GENERAL_AGENT_ID
 from app.features.rag.embedding_manager import get_query_embedding
 from app.features.settings.settings_manager import get_system_embedding_model_string
 from app.utils.logger import get_logger
@@ -23,6 +27,19 @@ _MAX_MEMORY_CHARS = 500
 _DEFAULT_EMBEDDING_MODEL = os.getenv(
     "MEMORY_EMBEDDING_MODEL", "text-embedding-3-small",
 )
+
+
+_withheld: ContextVar[bool] = ContextVar("memories_withheld", default=False)
+
+
+@contextmanager
+def memories_for(agent_id: str | None) -> Iterator[None]:
+    """Around the work of an agent. The general one gets no memories: everybody may use it, and they come from all runs."""
+    token = _withheld.set(agent_id == GENERAL_AGENT_ID)
+    try:
+        yield
+    finally:
+        _withheld.reset(token)
 
 
 async def retrieve_relevant_memories(
@@ -42,6 +59,8 @@ async def retrieve_relevant_memories(
     Returns a markdown-formatted string suitable for injection into a
     system prompt.  Returns empty string when no relevant memories exist.
     """
+    if _withheld.get():
+        return ""
     tool_ids = tool_ids or []
 
     pinned = await _fetch_pinned_memories(workflow_id, org_id)
@@ -100,7 +119,7 @@ async def fetch_recovery_memories(
     Returns a formatted string of relevant memories, or empty string on
     any failure (non-fatal).
     """
-    if not tool_ids or not error_content.strip():
+    if _withheld.get() or not tool_ids or not error_content.strip():
         return ""
 
     try:

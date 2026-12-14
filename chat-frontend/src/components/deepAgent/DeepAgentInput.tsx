@@ -34,7 +34,7 @@ export default function DeepAgentInput() {
   };
 
   return (
-    <div className="w-full max-w-2xl mx-auto mt-8">
+    <div className="w-full max-w-2xl mx-auto">
       <div className="flex items-center gap-2 mb-2 px-1">
         <Sparkles size={14} className="text-spotify-green" />
         <span className="text-xs text-spotify-silver">

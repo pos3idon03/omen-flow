@@ -15,6 +15,12 @@ async def create_agent(data: dict[str, Any]) -> dict[str, Any]:
     return result.data[0]
 
 
+async def create_agent_if_missing(data: dict[str, Any]) -> bool:
+    """Insert an agent unless its id exists, in one step. False when it did, and then nothing changes."""
+    result = db_manager.table(TABLE).upsert(data, on_conflict="id", ignore_duplicates=True).execute()
+    return bool(result.data)
+
+
 async def get_agent(agent_id: str) -> Optional[dict[str, Any]]:
     result = (
         db_manager.table(TABLE)

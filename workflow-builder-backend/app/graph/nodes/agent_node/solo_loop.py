@@ -395,6 +395,7 @@ async def run_solo(
     tool_metadata: list[dict[str, str]] | None = None,
     injected_sources: set[str] | None = None,
     transcript: list[Any] | None = None,
+    llm: Any = None,
 ) -> tuple[list[Any], str, list[dict[str, Any]]]:
     """Standard ReAct loop: call LLM, execute tools, repeat.
 
@@ -416,6 +417,8 @@ async def run_solo(
     With ``transcript`` the agent goes on after a pause: that is what it and its
     tools have said so far. It is part of the returned messages, and its tool
     rounds count, so rejected calls cannot be repeated beyond ``max_tool_rounds``.
+
+    ``llm``, the model without tools, sums up a long conversation.
     """
     if invoker is None:
         from app.utils.llm_compat.gemini import GeminiInvokeStrategy
@@ -425,7 +428,7 @@ async def run_solo(
         normalizer = GeminiNormalizer()
 
     from app.utils.llm_compat.context_manager import manage_context
-    messages = await manage_context(messages, llm_followup)
+    messages = await manage_context(messages, llm or llm_followup)
 
     _available_tool_names = list(tool_map.keys()) if tool_map else None
 

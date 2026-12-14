@@ -24,15 +24,22 @@ interface ChatInputProps {
   disabled?: boolean;
   /** The question that is open, which a text answers unless only buttons do. */
   question?: ChatMessage | null;
+  /** Each message begins a new thread with this agent. The conversation that is open in the store has no part in it. */
+  newThreadAgentId?: string;
+  autoFocus?: boolean;
 }
 
-export default function ChatInput({ disabled = false, question }: ChatInputProps) {
+export default function ChatInput({ disabled = false, question, newThreadAgentId, autoFocus }: ChatInputProps) {
   const [text, setText] = useState('');
   useKeptText(text, setText);
   const [pendingFiles, setPendingFiles] = useState<PendingFile[]>([]);
+  /** A new thread is being made. */
+  const [starting, setStarting] = useState(false);
+  const [failure, setFailure] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
-  const running = useChatStore(isRunningHere);
+  const isRunShown = useChatStore(isRunningHere);
+  const running = isRunShown && !newThreadAgentId;
   const stopping = useChatStore((s) => !!s.activeConversationId && s.stopping.has(s.activeConversationId));
   const sendMessage = useChatStore((s) => s.sendMessage);
   const stopExecution = useChatStore((s) => s.stopExecution);
@@ -45,7 +52,7 @@ export default function ChatInput({ disabled = false, question }: ChatInputProps
   const allUploaded = pendingFiles.every((p) => p.status === 'uploaded');
   const anyUploading = pendingFiles.some((p) => p.status === 'uploading');
   const hasContent = text.trim().length > 0 || pendingFiles.some((p) => p.status !== 'error');
-  const busy = running || disabled || onlyButtons;
+  const busy = running || starting || disabled || onlyButtons;
   const canSend = hasContent && !busy && !anyUploading;
 
   const uploadFile = useCallback(async (file: File) => {
@@ -75,13 +82,13 @@ export default function ChatInput({ disabled = false, question }: ChatInputProps
 
   // What the server did not take can be sent again, or not.
   useEffect(() => {
-    if (!returned || returned.conversationId !== activeId) return;
+    if (newThreadAgentId || !returned || returned.conversationId !== activeId) return;
     setText((prev) => prev || returned.text);
     setPendingFiles((prev) => (prev.length > 0 ? prev : returned.attachments.map((attachment) => ({
       file: new File([], attachment.original_name, { type: attachment.mime_type }), status: 'uploaded', attachment,
     }))));
     takeReturned();
-  }, [returned, activeId, takeReturned]);
+  }, [returned, activeId, takeReturned, newThreadAgentId]);
 
   const handleRemoveFile = useCallback((index: number) => {
     setPendingFiles((prev) => prev.filter((_, i) => i !== index));
@@ -102,14 +109,27 @@ export default function ChatInput({ disabled = false, question }: ChatInputProps
       .filter((p) => p.status === 'uploaded' && p.attachment)
       .map((p) => p.attachment!);
 
-    sendMessage(trimmed, undefined, {
-      preUploadedAttachments: uploadedAttachments.length > 0 ? uploadedAttachments : undefined,
-    });
+    const options = { preUploadedAttachments: uploadedAttachments.length > 0 ? uploadedAttachments : undefined };
+    const focus = () => setTimeout(() => textareaRef.current?.focus(), 0);
+
+    if (newThreadAgentId) {
+      // Nothing is cleared: the new thread takes the place of this box, and without one all is still here.
+      setStarting(true);
+      setFailure('');
+      sendMessage(trimmed, undefined, { ...options, newThreadAgentId })
+        .catch((err: Error) => {
+          setFailure(err.message);
+          focus();
+        })
+        .finally(() => setStarting(false));
+      return;
+    }
+
+    sendMessage(trimmed, undefined, options);
     setText('');
     setPendingFiles([]);
-
-    setTimeout(() => textareaRef.current?.focus(), 0);
-  }, [canSend, text, pendingFiles, sendMessage]);
+    focus();
+  }, [canSend, text, pendingFiles, sendMessage, newThreadAgentId]);
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -125,7 +145,7 @@ export default function ChatInput({ disabled = false, question }: ChatInputProps
     el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
   };
 
-  let placeholder = 'Type a message...';
+  let placeholder = newThreadAgentId ? 'Ask anything, or attach a file...' : 'Type a message...';
   if (disabled) placeholder = 'Select a job position to start chatting...';
   else if (onlyButtons) placeholder = 'A question is waiting for an answer...';
   else if (question) placeholder = 'Type your answer...';
@@ -138,6 +158,11 @@ export default function ChatInput({ disabled = false, question }: ChatInputProps
 
   return (
     <div className="px-4 pb-4 pt-2 low:pb-2 bg-spotify-black">
+      {failure && (
+        <p role="alert" className="px-1 pb-2 text-sm text-spotify-red break-words">
+          This was not sent. {failure} Your message is still here, so you can try again.
+        </p>
+      )}
       <div className="rounded-2xl border border-spotify-gray bg-spotify-darkgray shadow-lg px-4 py-3 low:py-1
         flat:flex flat:flex-wrap flat:items-center flat:gap-3
         has-[textarea:focus-visible]:ring-2 has-[textarea:focus-visible]:ring-spotify-green">
@@ -187,6 +212,7 @@ export default function ChatInput({ disabled = false, question }: ChatInputProps
           onKeyDown={handleKeyDown}
           placeholder={placeholder}
           aria-label="Message"
+          autoFocus={autoFocus}
           rows={1}
           disabled={busy}
           className="w-full flat:w-0 flat:flex-1 resize-none min-h-[40px] max-h-[min(160px,25dvh)] py-2 px-1
@@ -223,7 +249,7 @@ export default function ChatInput({ disabled = false, question }: ChatInputProps
             ) : (hasContent && (
               <button
                 type="button"
-                aria-label="Send"
+                aria-label={starting ? 'Sending' : 'Send'}
                 onClick={handleSend}
                 disabled={!canSend}
                 className="shrink-0 w-11 h-11 md:w-9 md:h-9 flex items-center justify-center rounded-full
@@ -232,7 +258,7 @@ export default function ChatInput({ disabled = false, question }: ChatInputProps
                   disabled:opacity-50 disabled:pointer-events-none
                   transition-opacity duration-200"
               >
-                {anyUploading ? (
+                {anyUploading || starting ? (
                   <Loader2 size={16} className="animate-spin" />
                 ) : (
                   <Send size={16} />

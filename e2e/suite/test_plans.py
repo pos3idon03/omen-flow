@@ -35,7 +35,8 @@ class Plan:
         model_says(f"{self.word}-2", call("send_money", to="Anna", amount=50, note=self.word), text(f"Paid {self.word}."))
         model_says(f"{self.word}-3", text(f"Checked {self.word}."))
         self.page: Page = screen(person, CHAT, "/")
-        self.page.get_by_label("Message").fill(f"Pay for {self.word}")
+        self.page.get_by_text("Deep Agent", exact=True).click()
+        self.page.get_by_role("textbox", name="Message").fill(f"Pay for {self.word}")
         self.page.keyboard.press("Enter")
         expect(self.approve).to_be_visible(timeout=SLOW)
 

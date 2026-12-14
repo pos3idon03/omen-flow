@@ -67,6 +67,10 @@ automatically). To change it:
 The backend also reads models configured in the UI (stored in the database),
 which take precedence over `LLM_MODEL`.
 
+An agent whose PDF mode is `llm_ocr`, such as the General Assistant, lets a model read each page
+of an attached PDF, with one call per page. `PDF_OCR_MAX_PAGES` (default 50) limits the pages of
+one PDF. The agent is told when it got only the first ones.
+
 ## Web search for agents
 
 - **SearXNG** (`mcp` profile) needs no key. Google, Startpage and others block it, so

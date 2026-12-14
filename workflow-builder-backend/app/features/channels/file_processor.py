@@ -13,7 +13,7 @@ import asyncio
 from app.dal import storage_dal
 from app.dtos.attachment_dto import AttachmentPayload
 from app.features.shared_files import names
-from app.utils.config import get_documents_reader_url
+from app.utils.config import get_documents_reader_url, get_pdf_ocr_max_pages
 from app.utils.logger import get_logger
 from app.utils.safe_filename import sanitize_filename
 
@@ -124,45 +124,44 @@ async def _process_pdf_llm_ocr(
 ) -> str | None:
     """Render each PDF page as an image and extract text via LLM.
 
-    Uses PyMuPDF to render pages at 150 DPI, then sends each page image
-    to the appropriate extractor based on ``model_type``.  Returns
-    concatenated text from all pages with ``--- Page N ---`` separators.
-    """
-    import fitz
+    Renders pages at 150 DPI, then sends each page image to the appropriate
+    extractor based on ``model_type``.  Returns concatenated text from the
+    pages with ``--- Page N ---`` separators.
 
+    Each page is a call of a model, so only the first ``PDF_OCR_MAX_PAGES``
+    are read.  The text then begins with a line that says so.
+    """
+    from app.features.channels.pdf_pages import open_pdf
+
+    page_texts: list[str] = []
     try:
-        doc = fitz.open(stream=file_bytes, filetype="pdf")
+        async with open_pdf(file_bytes) as (total, draw):
+            count = min(total, get_pdf_ocr_max_pages())
+            for number in range(1, count + 1):
+                try:
+                    text = await _extract_single_image(
+                        await draw(number - 1), f"{filename}_page{number}.png", model, api_key,
+                        model_type=model_type, api_base=api_base,
+                    )
+                except Exception as exc:
+                    logger.warning("LLM OCR failed on page %d of a PDF: %s", number, type(exc).__name__)
+                    text = "(extraction failed)"
+                page_texts.append(f"--- Page {number} ---\n{text or '(no text extracted)'}")
     except Exception as exc:
         logger.error("PyMuPDF failed to open a PDF: %s", type(exc).__name__)
         return None
 
-    page_texts: list[str] = []
-    for page_idx in range(len(doc)):
-        try:
-            page = doc[page_idx]
-            pix = page.get_pixmap(dpi=150)
-            img_bytes = pix.tobytes("png")
-            page_filename = f"{filename}_page{page_idx + 1}.png"
-            text = await _extract_single_image(
-                img_bytes, page_filename, model, api_key,
-                model_type=model_type, api_base=api_base,
-            )
-            if text:
-                page_texts.append(f"--- Page {page_idx + 1} ---\n{text}")
-            else:
-                page_texts.append(f"--- Page {page_idx + 1} ---\n(no text extracted)")
-        except Exception as exc:
-            logger.warning("LLM OCR failed on page %d of a PDF: %s", page_idx + 1, type(exc).__name__)
-            page_texts.append(f"--- Page {page_idx + 1} ---\n(extraction failed)")
-
-    doc.close()
-
     if not page_texts:
         return None
 
+    if count < total:
+        page_texts.insert(0, (
+            f"[Only the first {count} of the {total} pages of this PDF were read. "
+            "Tell the user that the other pages were not read, so you do not know what they say.]"
+        ))
     result = "\n\n".join(page_texts)
     logger.info(
-        "LLM vision OCR extracted %d chars from %d pages", len(result), len(page_texts),
+        "LLM vision OCR extracted %d chars from %d of %d pages", len(result), count, total,
     )
     return result
 

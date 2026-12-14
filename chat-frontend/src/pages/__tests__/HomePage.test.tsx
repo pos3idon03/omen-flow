@@ -83,12 +83,14 @@ describe('HomePage', () => {
     expect(container.querySelector('aside')).not.toBeInTheDocument();
   });
 
-  it('shows instruction text about positions sidebar', () => {
+  it('asks for a question first, before the cards', () => {
     render(
       <MemoryRouter>
         <HomePage />
       </MemoryRouter>,
     );
-    expect(screen.getByText(/Select a position from the sidebar/)).toBeInTheDocument();
+    const box = screen.getByPlaceholderText('Ask anything, or attach a file...');
+    expect(box.compareDocumentPosition(screen.getByText('Threads'))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(screen.queryByText(/Select a position from the sidebar/)).not.toBeInTheDocument();
   });
 });

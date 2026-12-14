@@ -285,6 +285,10 @@ class PIIGuardedChatModel:
         return self._llm
 
     # -- Delegated interface methods that nodes rely on --------------------
+    # Each returns a new model. Through ``__getattr__`` that would be one without the guard.
+
+    def bind(self, **kwargs: Any) -> "PIIGuardedChatModel":
+        return PIIGuardedChatModel(self._llm.bind(**kwargs), self._config)
 
     def bind_tools(self, *args: Any, **kwargs: Any) -> "PIIGuardedChatModel":
         bound = self._llm.bind_tools(*args, **kwargs)

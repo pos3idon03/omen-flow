@@ -130,6 +130,11 @@ def get_max_tool_result_chars() -> int:
     return max(1000, get_env_int("MAX_TOOL_RESULT_CHARS", 50_000))
 
 
+def get_pdf_ocr_max_pages() -> int:
+    """How many pages of one PDF a model reads, each with a call. Default 50; set PDF_OCR_MAX_PAGES to override."""
+    return max(1, get_env_int("PDF_OCR_MAX_PAGES", 50))
+
+
 def get_download_file_wait_retries() -> int:
     """Retries when the shared-volume file is not yet visible. Default 3."""
     return max(0, get_env_int("DOWNLOAD_FILE_WAIT_RETRIES", 3))

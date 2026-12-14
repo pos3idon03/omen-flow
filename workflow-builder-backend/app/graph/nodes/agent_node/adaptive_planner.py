@@ -143,10 +143,11 @@ async def maybe_plan(
     )
 
     try:
-        response = await llm.ainvoke([
-            SystemMessage(content=planning_prompt),
-            HumanMessage(content=user_message),
-        ])
+        response = await llm.ainvoke(
+            [SystemMessage(content=planning_prompt), HumanMessage(content=user_message)],
+            # Without the callbacks of the run: an agent's chat shows every answer that they report.
+            config={"callbacks": []},
+        )
         content = (
             response.content
             if isinstance(response.content, str)

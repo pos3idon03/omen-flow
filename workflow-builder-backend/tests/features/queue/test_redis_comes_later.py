@@ -56,7 +56,7 @@ def server(monkeypatch):
         await asyncio.Event().wait()
 
     for where, names in {
-        main: ("boot_governance", "shutdown_governance", "seed_builtin_tools", "run_dev_seed"),
+        main: ("boot_governance", "shutdown_governance", "seed_builtin_tools", "seed_general_agent", "run_dev_seed"),
         main.db_manager: ("connect", "disconnect"),
     }.items():
         for name in names:

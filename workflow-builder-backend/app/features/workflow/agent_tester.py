@@ -46,7 +46,7 @@ from app.features.workflow.workflow_executor import (
     _with_note,
     new_graph_run_id,
 )
-from app.features.workflow.memory_retriever import retrieve_relevant_memories
+from app.features.workflow.memory_retriever import memories_for, retrieve_relevant_memories
 from app.features.workflow.soul_rag import retrieve_soul_context
 from app.graph.nodes.agent_node import create_agent_node
 from app.graph.nodes.agent_node.reviewed_calls import is_approval
@@ -517,12 +517,13 @@ async def _retrieve_agent_memories_safe(
 ) -> str:
     """Retrieve cross-run memories for a standalone agent, swallowing errors."""
     try:
-        return await retrieve_relevant_memories(
-            workflow_id=agent_id,
-            org_id="default",
-            user_message=message,
-            tool_ids=tool_ids or [],
-        )
+        with memories_for(agent_id):
+            return await retrieve_relevant_memories(
+                workflow_id=agent_id,
+                org_id="default",
+                user_message=message,
+                tool_ids=tool_ids or [],
+            )
     except Exception as exc:
         logger.warning("Agent memory retrieval failed (non-fatal): %s", type(exc).__name__)
         return ""
@@ -605,6 +606,7 @@ async def run_standalone_agent_stream(
     agent_row = await agent_dal.get_agent(agent_id)
     if not agent_row:
         raise WorkflowBuilderError(f"Standalone agent '{agent_id}' not found", status_code=404)
+    agent_id = agent_row["id"]  # Postgres also accepts other spellings of a UUID
     if not thread_id:
         thread_id = new_chat_id(agent_id)
         await ownership.record(thread_id, requester_user_id)
