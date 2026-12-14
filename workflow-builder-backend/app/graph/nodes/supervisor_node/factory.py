@@ -8,6 +8,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from pydantic import BaseModel
 
 from app.features.observability import activity_manager
+from app.features.settings import settings_manager
 from app.features.workflow.agent_text import CLOSING, NOT_PLANNED, failed_text, limit_note, note
 from app.features.workflow.llm_provider import build_llm_from_config_row, resolve_llm_config
 from app.features.workflow.prompt_builder import build_date_context
@@ -117,7 +118,8 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
     input_node_names = set(config.get("input_node_names", []))
     clarifier_names = set(config.get("_clarifier_names", []))
 
-    vendor = detect_vendor(llm_config)
+    # Without a model of its own the supervisor uses the one of the settings, see ``build_base_llm``.
+    vendor = detect_vendor(llm_config or await settings_manager.get_system_llm_config("primary"))
     normalizer = get_normalizer(vendor)
     invoker = get_invoke_strategy(vendor)
 

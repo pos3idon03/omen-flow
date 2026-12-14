@@ -56,7 +56,7 @@ async def test_the_thread_comes_first_and_then_each_file(chat, reading):  # noqa
         {"type": "doc_progress", "filename": "b.pdf", "step": "processing", "progress": 0, "method": "auto"},
         {"type": "doc_done", "filename": "b.pdf"},
     ]
-    given = str(chat.model.calls[0][-1].content)
+    given = chat.given()
     assert given.index("text of a.pdf") < given.index("text of b.pdf") < given.index("read\n")
 
 

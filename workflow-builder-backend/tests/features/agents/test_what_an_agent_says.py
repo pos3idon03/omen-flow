@@ -65,6 +65,10 @@ class Chat:
         assert response.status_code == 200, response.text
         return [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
 
+    def given(self) -> str:
+        """All that the first call was given after the system prompt. Only for Gemini is it one message."""
+        return "\n".join(str(m.content) for m in self.model.calls[0][1:])
+
     def without_the_key(self) -> None:
         del self.db.rows("standalone_agents")[0]["config"]["tools_optional"]
 
@@ -121,6 +125,26 @@ async def test_a_greeting_is_answered_with_one_call(chat):
     assert len(chat.model.calls) == 1 and chat.judged == 0 and said(events, "tool_call") == []
     assert said(events, "chunk") == said(events, "done") == [chat.saved()] == ["Hello!"]
     assert "You MUST use these tools" not in str(chat.model.calls)
+
+
+@pytest.mark.parametrize(("vendor", "gets_it"), [("openrouter", False), ("gemini", True)])
+async def test_only_gemini_gets_the_setting_of_gemini_also_where_the_agent_has_no_model_of_its_own(
+    chat, monkeypatch, vendor, gets_it,
+):
+    """Another provider cannot send it, so each call failed and was tried again for most of a minute."""
+    given = []
+
+    async def primary(priority="primary"):
+        return {"vendor_name": vendor, "name": "some-model"}
+
+    def generate(self, messages, stop=None, run_manager=None, **kwargs):
+        given.append("automatic_function_calling" in kwargs)
+        return ChatResult(generations=[ChatGeneration(message=AIMessage(content="Hello!"))])
+
+    monkeypatch.setattr(settings_manager, "get_system_llm_config", primary)
+    monkeypatch.setattr(Model, "_generate", generate)
+    assert said(await chat.say("hi"), "done") == ["Hello!"]
+    assert given == [gets_it]
 
 
 async def test_it_searches_when_it_chooses_to(chat):

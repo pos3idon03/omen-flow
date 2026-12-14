@@ -23,6 +23,7 @@ from langgraph.errors import GraphBubbleUp
 
 from app.features.observability import activity_manager
 from app.features.rag.conversation_stores import may_be_read_here
+from app.features.settings import settings_manager
 from app.features.simulator.mock_tool_provider import wrap_tools_for_dry_run
 from app.features.workflow.agent_text import limit_note
 from app.features.workflow.memory_retriever import memories_for
@@ -178,7 +179,8 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
 
     _is_image_model = is_image_generation_model(configured_model_name)
 
-    vendor = detect_vendor(llm_config)
+    # Without a model of its own the agent uses the one of the settings, see ``build_llm``.
+    vendor = detect_vendor(llm_config or await settings_manager.get_system_llm_config("primary"))
     normalizer = get_normalizer(vendor)
     invoker = get_invoke_strategy(vendor)
 
