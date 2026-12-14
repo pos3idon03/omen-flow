@@ -90,6 +90,12 @@ describe('NodeTestPanel', () => {
     expect(screen.getByText('Response will appear here...')).toBeInTheDocument();
   });
 
+  it('offers text files too', () => {
+    render(<NodeTestPanel nodeId="n1" workflowId="w1" />);
+    const offered = document.querySelector<HTMLInputElement>('input[type=file]')!.accept.split(',');
+    expect(offered).toEqual(expect.arrayContaining(['.pdf', '.docx', '.txt', '.md', '.csv', '.html', '.htm']));
+  });
+
   it('shows description text', () => {
     render(<NodeTestPanel nodeId="n1" workflowId="w1" />);
 

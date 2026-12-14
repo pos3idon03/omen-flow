@@ -348,6 +348,16 @@ describe('WorkflowNodeConfigTabs', () => {
     expect(options).toContain('markitdown');
   });
 
+  it('offers Automatic first for PDFs, and explains it', async () => {
+    const user = userEvent.setup();
+    renderTabs('agent', 'edit', { pdf_ocr_mode: 'auto' });
+    await user.click(screen.getByRole('button', { name: 'Config' }));
+    const select = screen.getByLabelText('PDF Processing') as HTMLSelectElement;
+    expect(select.options[0]).toHaveTextContent('Automatic');
+    expect(select).toHaveDisplayValue('Automatic');
+    expect(screen.getByText(/reads the text of the file directly.*vision model only for scanned pages/i)).toBeInTheDocument();
+  });
+
   it('shows MarkItDown description when markitdown is selected', async () => {
     const user = userEvent.setup();
     renderTabs('agent', 'edit', { pdf_ocr_mode: 'markitdown' });

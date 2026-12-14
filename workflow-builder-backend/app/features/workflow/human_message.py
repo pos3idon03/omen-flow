@@ -2,13 +2,18 @@
 
 What is known about a file comes with the request of the client. So an image is only
 passed on when its address is no private one, and the name of a shared file is only a name.
+
+Other nodes find the files by the lines that are written here (``SERVER_LINE``). A file can hold such
+a line too, and there it gets a backslash, so that it does not end its text or begin another one.
 """
 
+import re
 from typing import Any
 
 from langchain_core.messages import HumanMessage
 
 from app.features.shared_files.names import upload_name
+from app.features.tools.attached_document_tool import READ, SEARCH
 from app.features.workflow.agent_text import written
 from app.utils.config import get_markitdown_shared_dir
 from app.utils.logger import get_logger
@@ -16,6 +21,13 @@ from app.utils.safe_filename import sanitize_filename
 from app.utils.url_validator import is_safe_url
 
 logger = get_logger(__name__)
+
+SERVER_LINE = (
+    r"(?:\[(?:Attachment info: |OCR text extracted from |Voice message transcription from |Excel file content |PowerPoint content |"
+    r"PDF |Word document |Text file content |The tools for |The file '|The document '|Beginning of '|The rest of ')|The Excel file ')"
+)
+_SERVER_LINE_RE = re.compile(f"^{SERVER_LINE}", re.MULTILINE)
+_NOT_IN_A_NAME = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]+")  # with a line break a name could begin such a line
 
 
 def image_block(url: str) -> list[dict[str, Any]]:
@@ -32,9 +44,33 @@ def _known_to_tools(attachment: dict[str, Any]) -> str:
     """The line that says what the file tools call a file. It has a name of its own in the folder they share."""
     name = attachment.get("original_name", "file")
     known = upload_name(attachment.get("storage_path"), name)
-    if not known or attachment.get("file_type") == "voice" or attachment.get("shared_filename"):
+    if not known or attachment.get("file_type") in ("voice", "text") or attachment.get("shared_filename"):
         return ""
     return f"\n[The tools for Word, Excel, PowerPoint and PDF files know '{name}' under the filename {known}]"
+
+
+def _info(attachment: dict[str, Any]) -> str:
+    """The line that leads other nodes to the file itself."""
+    return (
+        f"[Attachment info: storage_path='{attachment.get('storage_path')}', "
+        f"filename='{attachment.get('original_name', 'file')}', mime_type='{attachment.get('mime_type', '')}']"
+    )
+
+
+def _not_in_full(attachment: dict[str, Any]) -> str:
+    """What an agent is told of a file that could not be read, or is too long to stand in the message."""
+    name, path = attachment.get("original_name", "file"), attachment.get("storage_path")
+    if attachment.get("unread"):
+        return (
+            f"\n[The file '{name}' could not be read. "
+            f"Tell the user that it could not be read, so you do not know what it says.]\n{_info(attachment)}"
+        )
+    return (
+        f"\n[The document '{name}' has {attachment.get('total_pages')} pages and is too long for this message: only its "
+        f"beginning is below. Open more of it with {READ}(document='{path}', start_page=2), "
+        f"and find words in it with {SEARCH}(document='{path}', words='...').]\n{_info(attachment)}\n"
+        f"[Beginning of '{name}']\n{attachment.get('extracted_text')}\n[The rest of '{name}' is not in this message]"
+    )
 
 
 def build_human_message(
@@ -52,6 +88,10 @@ def build_human_message(
     """
     if not attachments:
         return HumanMessage(content=message)
+    attachments = [
+        {**att, **{key: _NOT_IN_A_NAME.sub(" ", att[key]) for key in ("original_name", "shared_filename") if att.get(key)}}
+        for att in attachments
+    ]
 
     text_parts: list[str] = [message]
     image_blocks: list[dict[str, Any]] = []
@@ -72,10 +112,21 @@ def build_human_message(
         text_parts.append("\n".join(manifest_lines))
 
     for att in attachments:
+        if text := att.get("extracted_text"):
+            att = {**att, "extracted_text": _SERVER_LINE_RE.sub(r"\\\g<0>", text)}
         if line := _known_to_tools(att):
             text_parts.append(line)
         file_type = att.get("file_type", "")
         name = att.get("original_name", "file")
+
+        if file_type == "text" and not att.get("extracted_text"):  # also where nobody reads files, as in an answer to a question
+            att = {**att, "unread": True}
+
+        if att.get("unread") or att.get("long_document"):
+            text_parts.append(_not_in_full(att))
+            if file_type != "excel":  # the tools for Excel can open all of it
+                continue
+            att = {**att, "extracted_text": None}
 
         if file_type == "image":
             url = att.get("image_url") or att.get("file_url", "")
@@ -104,6 +155,9 @@ def build_human_message(
             extracted = att.get("extracted_text", "")
             if extracted:
                 text_parts.append(f"\n[PowerPoint content – {name}]:\n{extracted}")
+
+        elif file_type == "text":
+            text_parts.append(f"\n[Text file content – {name}]:\n{att['extracted_text']}\n{_info(att)}")
 
         elif file_type == "pdf":
             shared_fname = att.get("shared_filename")

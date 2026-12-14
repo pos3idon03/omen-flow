@@ -9,6 +9,7 @@ import { streamNodeTest, type NodeTestEvent } from '../../api/nodes';
 import { NO_LAST_EVENT } from '../../utils/failedRequest';
 import type { Attachment } from '../../types/execution';
 import { firstPress } from '../../utils/firstPress';
+import { ACCEPTED_FILES, fileTypeLabel } from '../../utils/attachments';
 
 interface ThinkingEntry {
   kind: 'reasoning';
@@ -18,25 +19,6 @@ interface ThinkingEntry {
 interface NodeTestPanelProps {
   nodeId: string;
   workflowId: string;
-}
-
-const ACCEPTED_TYPES = [
-  'image/jpeg', 'image/png', 'image/gif', 'image/webp',
-  'application/pdf',
-  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  'application/vnd.ms-excel',
-  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-  'application/vnd.ms-powerpoint',
-];
-
-const ACCEPT_STRING = ACCEPTED_TYPES.join(',');
-
-function fileTypeLabel(mime: string): string {
-  if (mime.startsWith('image/')) return 'Image';
-  if (mime.includes('pdf')) return 'PDF';
-  if (mime.includes('spreadsheet') || mime.includes('excel')) return 'Excel';
-  if (mime.includes('presentation') || mime.includes('powerpoint')) return 'PowerPoint';
-  return 'File';
 }
 
 function ThinkingBlock({ entries, streaming = false }: { entries: ThinkingEntry[]; streaming?: boolean }) {
@@ -224,7 +206,7 @@ export default function NodeTestPanel({
               key={att.file_url}
               className="inline-flex items-center gap-1.5 px-2 py-1 rounded-full text-[11px] bg-spotify-gray text-spotify-silver border border-spotify-gray"
             >
-              {fileTypeLabel(att.mime_type)}: {att.original_name}
+              {fileTypeLabel(att)}: {att.original_name}
               <button
                 type="button"
                 onClick={() => removeAttachment(attachments.indexOf(att))}
@@ -252,7 +234,7 @@ export default function NodeTestPanel({
           <input
             ref={fileInputRef}
             type="file"
-            accept={ACCEPT_STRING}
+            accept={ACCEPTED_FILES}
             multiple
             className="hidden"
             onChange={(e) => handleUpload(e.target.files)}

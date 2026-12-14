@@ -80,23 +80,12 @@ async def run_agent_node_test_stream(
     from app.features.channels.file_processor import needs_processing, process_raw_attachment
     if attachments and any(needs_processing(a) for a in attachments):
         whose.check_read(attachments, requester_user_id)
-        from app.features.workflow.pdf_policy import normalize_pdf_ocr_mode, resolve_llm_for_ocr
-        ocr_mode = normalize_pdf_ocr_mode(config.get("pdf_ocr_mode"))
-        llm_kw: dict[str, Any] = {}
-        if ocr_mode == "llm_ocr":
-            try:
-                resolved = await resolve_llm_for_ocr()
-                if resolved:
-                    llm_kw.update(llm_model=resolved.model, llm_api_key=resolved.api_key,
-                                  llm_model_type=resolved.model_type, llm_api_base=resolved.api_base)
-                else:
-                    ocr_mode = "pymupdf"
-            except Exception:
-                ocr_mode = "pymupdf"
+        from app.features.workflow.pdf_policy import reading_options
+        options = await reading_options(config.get("pdf_ocr_mode"))
         enriched: list[dict[str, Any]] = []
         for att in attachments:
             if needs_processing(att):
-                att = await process_raw_attachment(att, pdf_ocr_mode=ocr_mode, **llm_kw)
+                att = await process_raw_attachment(att, **options)
             enriched.append(att)
         attachments = enriched
 

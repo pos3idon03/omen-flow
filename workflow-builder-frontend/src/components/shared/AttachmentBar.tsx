@@ -1,8 +1,6 @@
 import { useRef, useState, useCallback } from 'react';
 import { Paperclip, X, Image, FileSpreadsheet, Presentation, Mic, FileText, type LucideIcon } from 'lucide-react';
-
-const ACCEPTED_TYPES =
-  '.jpg,.jpeg,.png,.gif,.webp,.xlsx,.xls,.pptx,.ppt,.mp3,.wav,.ogg,.webm,.pdf,.docx,.doc';
+import { ACCEPTED_FILES } from '../../utils/attachments';
 
 const TYPE_ICONS: Record<string, LucideIcon> = {
   image: Image,
@@ -10,6 +8,7 @@ const TYPE_ICONS: Record<string, LucideIcon> = {
   excel: FileSpreadsheet,
   powerpoint: Presentation,
   pdf: FileText,
+  text: FileText,
 };
 
 function classifyFile(file: File): string {
@@ -20,6 +19,7 @@ function classifyFile(file: File): string {
   if (name.endsWith('.xlsx') || name.endsWith('.xls')) return 'excel';
   if (name.endsWith('.pptx') || name.endsWith('.ppt')) return 'powerpoint';
   if (mime === 'application/pdf' || name.endsWith('.pdf')) return 'pdf';
+  if (/\.(txt|md|csv|html?)$/.test(name)) return 'text';
   return 'unknown';
 }
 
@@ -67,12 +67,12 @@ export default function AttachmentBar({ files, onAdd, onRemove, disabled }: Atta
       >
         <Paperclip size={14} className="text-spotify-lightgray shrink-0" />
         <span className="text-xs text-spotify-lightgray select-none">
-          Attach files (images, PDF, Excel, PowerPoint, audio) or drag &amp; drop
+          Attach files (images, PDF, Word, Excel, PowerPoint, text, audio) or drag &amp; drop
         </span>
         <input
           ref={inputRef}
           type="file"
-          accept={ACCEPTED_TYPES}
+          accept={`${ACCEPTED_FILES},.mp3,.wav,.ogg,.webm`}
           multiple
           className="hidden"
           onChange={(e) => {

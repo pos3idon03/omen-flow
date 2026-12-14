@@ -10,7 +10,7 @@ from typing import Any
 
 import httpx
 
-from app.features.channels.file_processor import ALLOWED_MIMES, process_file
+from app.features.channels.file_processor import ALLOWED_MIMES, process_file, type_of
 from app.utils.config import get_telegram_api_url
 from app.utils.logger import get_logger
 
@@ -92,11 +92,11 @@ async def fetch_telegram_attachments(
     async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT) as client:
         for info in file_infos:
             filename = info["filename"]
-            mime_type = info["mime_type"]
+            mime_type = type_of(filename, info["mime_type"])
 
             if mime_type not in ALLOWED_MIMES:
-                guessed, _ = mimetypes.guess_type(filename)
-                if guessed and guessed in ALLOWED_MIMES:
+                guessed = type_of(filename, mimetypes.guess_type(filename)[0] or "")
+                if guessed in ALLOWED_MIMES:
                     mime_type = guessed
                 else:
                     logger.debug("Skipping unsupported Telegram attachment: %s", mime_type)

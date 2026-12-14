@@ -130,6 +130,7 @@ async def test_it_searches_when_it_chooses_to(chat):
 
 
 async def test_it_reads_a_document_when_it_chooses_to(chat, reader, monkeypatch):
+    """With a mode that leaves documents to the documents-reader."""
     async def stored(path):
         return b"a Word file"
 
@@ -142,16 +143,19 @@ async def test_it_reads_a_document_when_it_chooses_to(chat, reader, monkeypatch)
         "file_url": "https://x.example/a.docx", "file_type": "document", "mime_type": "application/msword",
         "original_name": "a.docx", "storage_path": f"{folder_of_person('dev-local-user')}/document/a.docx",
     }
+    chat.db.rows("standalone_agents")[0]["config"]["pdf_ocr_mode"] = "pymupdf"
     read = asks(call("read_document_pages", "c1", document_id="doc-new", start_page=1, count=1))
     events = await chat.say("What does it say?", read, "It says: read.", attachments=[attached])
     assert said(events, "tool_call") == ["read_document_pages"] and "GET /pdf/doc-new/pages" in reader.asked
     assert said(events, "done") == [chat.saved()] == ["It says: read."] and len(chat.model.calls) == 2
 
 
-async def test_it_is_told_that_a_long_pdf_was_not_read_whole(chat, monkeypatch):
+async def test_it_is_told_which_scanned_pages_were_not_read(chat, monkeypatch):
+    scan = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 60, 84))
     document = fitz.open()
     for _ in range(3):
-        document.new_page()
+        page = document.new_page()
+        page.insert_image(page.rect, pixmap=scan)
 
     async def stored(path):
         return document.tobytes()
@@ -175,7 +179,7 @@ async def test_it_is_told_that_a_long_pdf_was_not_read_whole(chat, monkeypatch):
     }
     await chat.say("What does it say?", "Lions, on the first 2 of 3 pages.", attachments=[attached])
     [given] = map(str, chat.model.calls)
-    assert "Only the first 2 of the 3 pages of this PDF were read. Tell the user" in given and "Lions." in given
+    assert "Of the 3 pages of this PDF, these were not read: 3. Tell the user" in given and "Lions." in given
 
 
 async def test_more_than_ten_files_are_refused(chat):

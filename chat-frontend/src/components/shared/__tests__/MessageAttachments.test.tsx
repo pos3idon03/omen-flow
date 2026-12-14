@@ -64,6 +64,12 @@ describe('MessageAttachments', () => {
     expect(screen.getByText('c.png')).toBeInTheDocument();
   });
 
+  it('shows a text file as a document', () => {
+    const { container } = render(<MessageAttachments attachments={[makeAttachment({ original_name: 'a.csv', file_type: 'text' })]} />);
+    expect(screen.getByText('a.csv')).toBeInTheDocument();
+    expect(container.querySelector('.lucide-file-text')).toBeInTheDocument();
+  });
+
   it('truncates long attachment names to 20 chars', () => {
     const att = makeAttachment({
       original_name: 'quarterly_financial_report_2026.pdf',

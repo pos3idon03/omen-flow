@@ -55,8 +55,11 @@ export interface AgentThreadSummary {
 }
 
 export interface AgentChatEvent {
-  type: 'thread_id' | 'chunk' | 'tool_call' | 'tool_result' | 'thinking' | 'done' | 'error' | 'guard_pending' | 'interrupt' | 'terminated';
+  type: 'thread_id' | 'chunk' | 'tool_call' | 'tool_result' | 'thinking' | 'done' | 'error' | 'guard_pending' | 'interrupt' | 'terminated'
+    | 'doc_progress' | 'doc_done';
   thread_id?: string;
+  /** Of 'doc_progress' and 'doc_done'. */
+  filename?: string;
   content?: string;
   name?: string;
   response?: string;

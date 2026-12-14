@@ -62,8 +62,10 @@ from app.utils.logger import get_logger
 
 from .context import build_scoped_context, strip_orchestration_messages
 from .documents import (
+    append_attached_documents,
     append_document_reading_instructions,
     append_markitdown_instructions,
+    attached_documents,
     cleanup_document_resources,
     clear_scratchpad_only,
     create_document_tools,
@@ -72,6 +74,8 @@ from .documents import (
     extract_shared_filenames,
     extract_total_page_count,
     notes_owner,
+    tools_for_attached_documents,
+    whole_documents,
 )
 from app.features.workflow.llm_provider import is_image_generation_model, resolve_llm_config
 from .llm_setup import build_fallback_factories, build_llm, load_tools_and_instructions
@@ -105,6 +109,8 @@ _GO_ON = {
         "request, then give the complete final answer to it."
     ),
 }
+
+_WITHOUT_TOOLS = ("debate", "code_exec")
 
 
 async def create_agent_node(config: dict[str, Any]) -> Callable:
@@ -671,6 +677,16 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                         "skipping markitdown instructions",
                         node_name,
                     )
+
+        long_documents = attached_documents(state)
+        if long_documents and execution_mode in _WITHOUT_TOOLS:
+            messages = [*messages[:-1], await whole_documents(long_documents, state), *messages[-1:]]
+        elif long_documents:
+            for lt in usable(tools_for_attached_documents(long_documents, state)):
+                run_tool_map[lt.name] = lt
+            run_llm_with_tools, run_llm_followup, _ = _build_tool_bindings(list(run_tool_map.values()))
+            effective_prompt = append_attached_documents(effective_prompt, long_documents)
+            logger.info("Agent '%s': can open %d long document(s)", node_name, len(long_documents))
 
         if asked:
             missing = {ask.get("tool_name") for ask, _ in asked} - run_tool_map.keys()

@@ -3,12 +3,13 @@
 from dataclasses import dataclass
 from typing import Any
 
+from app.features.channels.long_documents import Room
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
 _DEFAULT_PDF_OCR_MODE = "pymupdf"
-_VALID_MODES = {"pymupdf", "paddleocr", "markitdown", "llm_ocr"}
+_VALID_MODES = {"pymupdf", "paddleocr", "markitdown", "llm_ocr", "auto"}
 
 
 def normalize_pdf_ocr_mode(mode: str | None) -> str:
@@ -109,3 +110,21 @@ async def resolve_llm_for_ocr() -> ResolvedOcrLlm | None:
         logger.warning("Failed to resolve system LLM for OCR: %s", type(exc).__name__)
 
     return None
+
+
+async def reading_options(mode: str | None) -> dict[str, Any]:
+    """How ``process_raw_attachment`` reads the files of one message to an agent with this mode, as its arguments.
+
+    Without a model ``llm_ocr`` becomes the default mode. ``auto`` stays: only what is scanned remains unread.
+    """
+    mode = normalize_pdf_ocr_mode(mode)
+    options: dict[str, Any] = {"pdf_ocr_mode": mode, "room": Room()}
+    if mode not in ("llm_ocr", "auto"):
+        return options
+    resolved = await resolve_llm_for_ocr()
+    if not resolved:
+        return options | {"pdf_ocr_mode": "auto" if mode == "auto" else _DEFAULT_PDF_OCR_MODE}
+    return options | {
+        "llm_model": resolved.model, "llm_api_key": resolved.api_key,
+        "llm_model_type": resolved.model_type, "llm_api_base": resolved.api_base,
+    }

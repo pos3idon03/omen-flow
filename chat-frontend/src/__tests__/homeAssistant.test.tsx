@@ -3,7 +3,7 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { streamAgentChat } from '../api/agents';
-import { uploadAttachment } from '../api/chat';
+import { terminateThread, uploadAttachment } from '../api/chat';
 import { createDeepAgentConversation, getDeepAgentConversation, streamDeepAgentPlan, terminateDeepAgentRun } from '../api/deepAgent';
 import { listThreads } from '../api/history';
 import { getRunStatus, subscribeRunEvents } from '../api/runs';
@@ -150,6 +150,41 @@ describe('a question on the home page', () => {
     expect(sent()[1]).toMatchObject({ agent: ASSISTANT, text: 'Hello' });
   });
 
+  it('comes back with all its files and the reason when they are too many', async () => {
+    vi.mocked(uploadAttachment).mockImplementation(async (file) => ({ attachment: { ...FILE, original_name: file.name } }) as never);
+    const { container } = await visit();
+    const names = Array.from({ length: 11 }, (_, i) => `${i}.pdf`);
+    await userEvent.upload(container.querySelector<HTMLInputElement>('input[type=file]')!, names.map((name) => new File(['x'], name)));
+    await userEvent.type(box(), 'Read these{Enter}');
+    await waitFor(() => expect(streams).toHaveLength(1));
+    const reason = 'You can attach at most 10 files to one message. 11 are attached.';
+    act(() => last().fail(Object.assign(new Error(reason), { status: 422 })));
+    await flush();
+    expect(screen.getByRole('alert')).toHaveTextContent(reason);
+    expect(box()).toHaveValue('Read these');
+    expect(contents('new-1')).toEqual([]);
+    await userEvent.click(screen.getByRole('button', { name: 'Remove 10.pdf' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(sent()).toHaveLength(2));
+    expect(sent()[1].files?.map((f) => f.original_name)).toEqual(names.slice(0, 10));
+  });
+
+  it('is sent again without what only the server may say about a file', async () => {
+    vi.mocked(uploadAttachment).mockResolvedValue({ attachment: { ...FILE, long_document: false, unread: false } } as never);
+    const { container } = await visit();
+    await userEvent.upload(container.querySelector<HTMLInputElement>('input[type=file]')!, new File(['x'], 'doc.pdf'));
+    await userEvent.type(box(), 'Read this{Enter}');
+    await waitFor(() => expect(streams).toHaveLength(1));
+    act(() => last().fail(Object.assign(new Error('Not now.'), { status: 503 })));
+    await flush();
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(sent()).toHaveLength(2));
+    const [file] = sent()[1].files as unknown as Record<string, unknown>[];
+    expect(file).toMatchObject({ storage_path: 'p', original_name: 'doc.pdf' });
+    expect(file.long_document).not.toBe(true);
+    expect(file.unread).not.toBe(true);
+  });
+
   it('stays in the box with the reason when no thread could be made', async () => {
     history.createConversation.mockRejectedValueOnce(new Error('The server cannot be reached.'));
     await visit();
@@ -173,6 +208,68 @@ describe('a question on the home page', () => {
     await act(async () => reply({ ...NEW, thread_id: null }));
     await waitFor(() => expect(sent()).toHaveLength(1));
     expect(history.createConversation).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('while the assistant reads the attached files', () => {
+  const READING = { type: 'doc_progress', filename: 'doc.pdf', step: 'processing', progress: 0, method: 'auto' } as never;
+  const progress = () => screen.queryByText('Processing document…');
+
+  async function reading() {
+    const page = await visit();
+    await userEvent.type(box(), 'Read this{Enter}');
+    await waitFor(() => expect(streams).toHaveLength(1));
+    act(() => {
+      last().send({ type: 'thread_id', thread_id: 'thread-new' } as never);
+      last().send(READING);
+    });
+    expect(progress()).toBeInTheDocument();
+    expect(screen.getByText('doc.pdf')).toBeInTheDocument();
+    return page;
+  }
+
+  it.each([
+    ['the file is read', { type: 'doc_done', filename: 'doc.pdf' }],
+    ['the answer begins', { type: 'chunk', content: 'It' }],
+    ['the answer is there', { type: 'done', response: 'It says no.' }],
+    ['it fails', { type: 'error', message: 'No.' }],
+    ['it was stopped', { type: 'terminated' }],
+  ])('shows which one until %s', async (_when, event) => {
+    await reading();
+    act(() => last().send(event as never));
+    expect(progress()).not.toBeInTheDocument();
+  });
+
+  it('can be stopped', async () => {
+    vi.mocked(terminateThread).mockResolvedValue({ status: 'stopping' } as never);
+    await reading();
+    await userEvent.click(screen.getByRole('button', { name: 'Stop' }));
+    expect(terminateThread).toHaveBeenCalledWith('thread-new');
+    act(() => last().send({ type: 'terminated' }));
+    expect(box()).toBeEnabled();
+  });
+
+  it('can be left and opened again', async () => {
+    await reading();
+    await userEvent.click(screen.getByText('Go home'));
+    act(() => last().send({ type: 'doc_done', filename: 'doc.pdf' } as never));
+    act(() => last().send({ type: 'done', response: 'It says no.' }));
+    await userEvent.click(screen.getByText('Go to the thread'));
+    expect(await screen.findByText('It says no.')).toBeInTheDocument();
+    expect(progress()).not.toBeInTheDocument();
+  });
+
+  it('has the text and can go on after a reload', async () => {
+    const page = await reading();
+    page.unmount();
+    emptyPage();
+    history.listConversations.mockResolvedValue([NEW]);
+    await visit('/threads/new-1');
+    expect(await screen.findByText('Read this')).toBeInTheDocument();
+    expect(progress()).not.toBeInTheDocument();
+    await userEvent.type(box(), 'And now?{Enter}');
+    await waitFor(() => expect(sent()).toHaveLength(2));
+    expect(sent()[1]).toMatchObject({ text: 'And now?', thread: 'thread-new' });
   });
 });
 

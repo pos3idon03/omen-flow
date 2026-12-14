@@ -47,9 +47,9 @@ const TURNED_AWAY = new Set([
   'conversation_not_found', 'conversation_owner_unknown', 'agent_not_allowed', 'rights_not_checked',
 ]);
 
-/** Whether the server cannot do this now, or not for this person: what was sent can be sent again. */
+/** Whether the server cannot do this now, not for this person or not in this form: what was sent can be sent again. */
 export function isTurnedAway(err: unknown): boolean {
-  return [401, 403, 503].includes(statusOf(err)) || TURNED_AWAY.has(codeOf(err));
+  return [401, 403, 422, 503].includes(statusOf(err)) || TURNED_AWAY.has(codeOf(err));
 }
 
 export const NO_LAST_EVENT =

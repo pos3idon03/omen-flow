@@ -34,7 +34,7 @@ _CONFIG: dict[str, Any] = {
     "capability": "actionable",  # "read_only" tells the model to create nothing, not even a text
     "execution_mode": "solo",
     "tools_optional": True,  # "hi" needs no search
-    "pdf_ocr_mode": "llm_ocr",  # the only mode that needs no optional service
+    "pdf_ocr_mode": "auto",  # needs no optional service, and a model only for what is scanned
 }
 
 

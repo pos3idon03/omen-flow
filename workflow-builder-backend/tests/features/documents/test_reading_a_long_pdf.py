@@ -71,7 +71,7 @@ async def test_the_limit_is_fifty(read, monkeypatch, value):
 async def test_a_huge_page_becomes_an_image_of_a_safe_size(read):
     _, [image] = await read(pdf(1, size=(14400, 7200)))
     image = fitz.Pixmap(image)
-    assert (image.width, image.height) == (4000, 2000)
+    assert (image.width, image.height) == (2000, 1000)
 
 
 async def test_others_are_served_while_a_page_is_drawn(read):
@@ -93,3 +93,26 @@ async def test_others_are_served_while_a_page_is_drawn(read):
 
 async def test_one_that_is_broken_gives_no_text(read):
     assert await read(b"no pdf") == (None, [])
+
+
+async def test_the_model_is_asked_about_one_page_at_a_time_and_a_failure_is_no_empty_page(read, monkeypatch):
+    at_work, most = 0, 0
+    answers = iter(["words", None, "", RuntimeError("no")])
+
+    async def sees(*args, **kwargs):
+        nonlocal at_work, most
+        at_work += 1
+        most = max(most, at_work)
+        await asyncio.sleep(0.01)
+        at_work -= 1
+        answer = next(answers)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(file_processor, "_extract_single_image", sees)
+    text, _ = await read(pdf(4))
+    assert most == 1
+    assert [page.split("\n")[1] for page in text.split("\n\n")] == [
+        "words", "(extraction failed)", "(no text extracted)", "(extraction failed)",
+    ]

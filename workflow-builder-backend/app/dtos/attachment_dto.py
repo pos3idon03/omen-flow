@@ -15,7 +15,7 @@ class AttachmentPayload(BaseModel):
     )
     file_type: str = Field(
         ...,
-        description="Category: image, voice, excel, powerpoint, pdf, document",
+        description="Category: image, voice, excel, powerpoint, pdf, document, text",
         examples=["pdf"],
     )
     mime_type: str = Field(
@@ -62,6 +62,16 @@ class AttachmentPayload(BaseModel):
         None,
         description="Filename on the shared volume for MarkItDown-based document processing",
         examples=["0f3a..._report.pdf"],
+    )
+    long_document: bool = Field(
+        False,
+        description="Set by the server: ``extracted_text`` is only the beginning, and an agent opens the pages",
+        examples=[False],
+    )
+    unread: bool = Field(
+        False,
+        description="Set by the server: the file could not be read, which the agent is told",
+        examples=[False],
     )
 
 

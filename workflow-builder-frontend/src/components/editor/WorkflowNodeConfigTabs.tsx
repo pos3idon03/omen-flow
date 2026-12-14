@@ -1076,6 +1076,7 @@ export default function WorkflowNodeConfigTabs({
                         value={String(config.pdf_ocr_mode || 'paddleocr')}
                         onChange={(e) => updateConfig('pdf_ocr_mode', e.target.value)}
                         options={[
+                          { value: 'auto', label: 'Automatic' },
                           { value: 'paddleocr', label: 'PaddleOCR' },
                           { value: 'pymupdf', label: 'PyMuPDF' },
                           { value: 'markitdown', label: 'MarkItDown' },
@@ -1085,6 +1086,8 @@ export default function WorkflowNodeConfigTabs({
                       <p className="text-[10px] text-spotify-lightgray mt-1">
                         {String(config.pdf_ocr_mode || 'paddleocr') === 'paddleocr'
                           ? 'PaddleOCR reads the visual layout of the PDF. Best for invoices, scanned documents, and complex layouts.'
+                          : String(config.pdf_ocr_mode) === 'auto'
+                            ? 'Automatic reads the text of the file directly and uses the vision model only for scanned pages.'
                           : String(config.pdf_ocr_mode) === 'markitdown'
                             ? 'MarkItDown converts the entire PDF to Markdown in a single call. Best for text-rich documents where full content is needed at once.'
                             : String(config.pdf_ocr_mode) === 'llm_ocr'

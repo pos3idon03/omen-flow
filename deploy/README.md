@@ -67,9 +67,15 @@ automatically). To change it:
 The backend also reads models configured in the UI (stored in the database),
 which take precedence over `LLM_MODEL`.
 
-An agent whose PDF mode is `llm_ocr`, such as the General Assistant, lets a model read each page
-of an attached PDF, with one call per page. `PDF_OCR_MAX_PAGES` (default 50) limits the pages of
-one PDF. The agent is told when it got only the first ones.
+An agent whose PDF mode is `auto`, such as the General Assistant, reads attached files in the backend:
+PDF, Word, Excel, PowerPoint, HTML and text files, without another service. Only the scanned pages of
+a PDF go to a model, with one call per page. `PDF_OCR_MAX_PAGES` (default 50) limits those pages for
+one PDF; pages with text are always read. With `llm_ocr` a model reads every page of a PDF, and the
+limit is for all of them. The agent is told which pages were not read. Files are read in short
+processes, at most 3 at once in the backend and 3 in the worker. A normal Word file needs 200 MB and a
+PDF 60 MB. Each process may reserve 900 MB of addresses, which is at most about 620 MB of memory. One
+file gets 180 seconds of work and about 10 million characters of text. The agent is told when there
+was more.
 
 ## Web search for agents
 
