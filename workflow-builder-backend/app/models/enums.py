@@ -57,7 +57,6 @@ class AuthMethod(str, Enum):
 class ToolType(str, Enum):
     MCP = "mcp"
     LANGCHAIN = "langchain"
-    LIBRARY = "library"
 
 
 class TriggerService(str, Enum):

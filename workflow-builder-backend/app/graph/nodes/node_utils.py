@@ -199,9 +199,9 @@ async def build_base_llm(
 ) -> Any:
     """Resolve LLM config and return a chat LLM from DB or env default.
 
-    Shared base path used by both supervisor and agent nodes (when no
-    library-tool overrides are needed).  Non-chat model types (OCR,
-    embedding, etc.) are silently replaced with the system primary LLM.
+    Shared base path used by both supervisor and agent nodes.  Non-chat
+    model types (OCR, embedding, etc.) are silently replaced with the
+    system primary LLM.
     """
     from app.features.settings.settings_manager import NON_CHAT_TYPES
     from app.features.workflow.llm_provider import resolve_llm_config, init_chat_llm_from_db
@@ -229,19 +229,11 @@ async def resolve_fallback_llm_rows(
     exclude_vendor: str,
     exclude_name: str,
     node_name: str,
-    enabled: bool = True,
-    disable_reason: str = "",
 ) -> list[dict[str, Any]]:
     """Fetch ordered fallback LLM config rows from system settings.
 
-    Returns an empty list when fallback is disabled.  Logs the candidate
-    list when rows are found.
+    Logs the candidate list when rows are found.
     """
-    if not enabled:
-        reason = disable_reason or "disabled by configuration"
-        logger.info("Node '%s': cross-model fallback %s", node_name, reason)
-        return []
-
     from app.features.settings.settings_manager import get_fallback_llm_configs
 
     rows = await get_fallback_llm_configs(

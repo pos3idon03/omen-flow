@@ -1,10 +1,8 @@
 """What waits for a reviewer decides what may run after the answer, whatever the settings say by then."""
 
 import json
-import uuid
 
 import pytest
-from langchain_core.messages import HumanMessage
 from langchain_core.tools import StructuredTool
 from langgraph.graph import END, START, StateGraph
 from langgraph.pregel import Pregel
@@ -230,57 +228,31 @@ async def test_the_deep_agents_own_list_may_hold_skills(deep, team, rows, answer
     assert team.ran[1:] == [SEND]
 
 
-# -- tools that run at the model's provider ------------------------------------------------------------------------------------
-
-SEARCH, WORD = str(uuid.uuid4()), str(uuid.uuid4())
+# -- what leaves for somebody else ---------------------------------------------------------------------------------------------
 
 
-@pytest.fixture
-def builtins(fake_db):
-    fake_db.seed("tools", {"id": SEARCH, "name": "Google Search", "source_tool": "google_search", "tool_type": "library"},
-                 {"id": WORD, "name": "Word", "source_tool": "word_toolkit", "tool_type": "langchain"})
-    fake_db.seed("workflows", {"id": WORD, "name": "W"})
-    return fake_db
+@pytest.mark.parametrize("mode", ["solo", "deep_agent"])
+async def test_an_address_waits_for_the_reviewer(flow, team, rows, answer, monkeypatch, mode):
+    """It leaves for somebody else, so a guarded one is not on the list of tools that only read."""
+    source, name, args = "crawl4ai", "read_web_pages", {"urls": ["https://a.example"]}
 
+    async def ran(**given) -> str:
+        team.ran.append((name, given))
+        return "worked"
 
-@pytest.mark.parametrize("config", [
-    {"skill_approval_configs": {SEARCH: {"enabled": True}}}, {"deep_agent_config": {"interrupt_tools": [SEARCH]}},
-    {"skill_approval_configs": {"x": {"enabled": True}}, "skills": [{"id": "x", "source_tool": "code_execution"}]},
-])
-async def test_a_guard_on_a_provider_tool_is_refused(client, builtins, config):
-    for path, body in (
-        ("/agents", {"name": "A", "config": config}),
-        (f"/workflows/{WORD}/nodes", {"node_type": "agent", "name": "A", "config": config}),
-    ):
-        response = await client.post(path, json=body)
-        assert response.status_code == 400 and "cannot wait for a reviewer" in response.json()["detail"]
-    assert builtins.rows("standalone_agents") == [] and builtins.rows("nodes") == []
+    real = await tool_manager._load_tool_from_config({"source_tool": source, "tool_type": "langchain"})
+    tool = StructuredTool(name=name, description="d", args_schema=real.args_schema, coroutine=ran)
 
-
-@pytest.mark.parametrize("config", [
-    {"skill_approval_configs": {SEARCH: {"enabled": False}, WORD: {"enabled": True}}},
-    {"skills": [SEARCH], "skill_approval_configs": {}},
-])
-async def test_other_settings_of_provider_tools_can_be_saved(client, builtins, config):
-    assert (await client.post("/agents", json={"name": "A", "config": config})).status_code == 201
-
-
-@pytest.mark.parametrize("guard,offered", [(IN_APP, False), ({"enabled": False}, True)])
-async def test_a_guarded_provider_tool_is_not_offered(team, monkeypatch, guard, offered):
-    bound = []
-
-    async def load(*args, **kwargs):
-        meta = [{"tool_id": "g", "name": "Google Search", "source_tool": "google_search", "summary": "s",
-                 "description": "", "instructions": "", "reference": ""}]
-        return [{"google_search": {}}], [], meta, {"google_search": "g"}, []
+    async def load(*a, **k):
+        metadata = [{"tool_id": "g", "name": "x", "source_tool": source, "tool_names": [name]}]
+        return [tool], [], metadata, {name: "g"}, []
 
     monkeypatch.setattr(factory, "load_tools_and_instructions", load)
-    monkeypatch.setattr(type(team.model), "bind_tools", lambda self, tools, **kwargs: bound.extend(tools) or self)
-    team.says("Hello.")
-    node = await factory.create_agent_node(agent_config(skills=[{"id": "g"}], skill_approval_configs={"g": guard}))
-    await node({"messages": [HumanMessage(content="go")]})
-    assert ({"google_search": {}} in bound) is offered
-    assert ("Google Search" in str(team.model.seen)) is offered
+    await flow.compile(one_agent(agent_config(mode, skills=[{"id": "g"}], skill_approval_configs={"g": IN_APP})))
+    team.says(asks(call(name, "c1", **args)), "Found.")
+    assert (await say())["interrupted"] and team.ran == [] and len(rows("pending")) == 1
+    await answer()
+    assert team.ran == [(name, args)]
 
 
 # -- after the answer ----------------------------------------------------------------------------------------------------------

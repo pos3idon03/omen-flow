@@ -43,10 +43,10 @@ import { useTemplateStore } from '../../stores/templateStore';
 import { useLLMStore } from '../../stores/llmStore';
 import { useUIStore } from '../../stores/uiStore';
 import {
-  Cpu, Wrench, BookOpen, Shield, AlertTriangle,
+  Cpu, Wrench, BookOpen, Shield,
   Plus, Trash2, Users, FileSpreadsheet, ChevronDown, Save, Database,
 } from 'lucide-react';
-import { TOOL_CATEGORIES, ALL_CATEGORIZED_TOOLS, LIBRARY_SOURCES, isToolAuthorized } from '../../types/tool';
+import { TOOL_CATEGORIES, ALL_CATEGORIZED_TOOLS, isToolAuthorized } from '../../types/tool';
 import type { ToolResponse } from '../../types/tool';
 import BrandIcon from '../shared/BrandIcon';
 
@@ -424,28 +424,6 @@ export default function WorkflowNodeConfigTabs({
                 <Wrench size={14} className="text-spotify-silver" />
                 <p className="text-sm text-spotify-silver">Select tools for this agent</p>
               </div>
-              {(() => {
-                const skills = (config.skills as string[]) || [];
-                const hasLibraryTool = tools.some(
-                  (t) => skills.includes(t.id) && LIBRARY_SOURCES.has(t.source_tool),
-                );
-                return hasLibraryTool ? (
-                  <>
-                    <div className="flex items-center gap-2 p-2 rounded-lg bg-blue-500/10 border border-blue-500/20">
-                      <Cpu size={13} className="text-blue-400 shrink-0" />
-                      <p className="text-[11px] text-blue-400">
-                        Library tools require a Gemini model. The agent will automatically use ChatGoogleGenerativeAI at runtime.
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2 p-2 rounded-lg bg-orange-500/10 border border-orange-500/20">
-                      <AlertTriangle size={13} className="text-orange-400 shrink-0" />
-                      <p className="text-[11px] text-orange-400">
-                        Library tools (e.g. Google Search) cannot be combined with function-calling tools in the same request. If both are configured, only function-calling tools will be used.
-                      </p>
-                    </div>
-                  </>
-                ) : null;
-              })()}
               {tools.length === 0 ? (
                 <p className="text-sm text-spotify-lightgray">No tools registered. Create tools in the Tools page.</p>
               ) : (
@@ -491,7 +469,6 @@ export default function WorkflowNodeConfigTabs({
                               const skills = (config.skills as string[]) || [];
                               const checked = skills.includes(tool.id);
                               const toolConfigs = (config.tool_configs as Record<string, ToolInstanceConfig>) || {};
-                              const isLibrary = LIBRARY_SOURCES.has(tool.source_tool);
                               const approvalConfigs = (config.skill_approval_configs as Record<string, SkillApprovalConfig>) || {};
                               const hasGuard = approvalConfigs[tool.id]?.enabled;
 
@@ -526,11 +503,6 @@ export default function WorkflowNodeConfigTabs({
                                       <div className="flex items-center gap-2">
                                         <BrandIcon name={tool.source_tool || tool.name} size={14} className="shrink-0 opacity-80" />
                                         <p className="text-sm text-spotify-white">{tool.name}</p>
-                                        {isLibrary && (
-                                          <span className="px-1.5 py-0.5 rounded text-[9px] font-medium bg-blue-500/15 text-blue-400 border border-blue-500/30">
-                                            Gemini
-                                          </span>
-                                        )}
                                         {hasGuard && (
                                           <span className="px-1.5 py-0.5 rounded text-[9px] font-medium bg-amber-500/15 text-amber-400 border border-amber-500/30">
                                             Guard
@@ -544,11 +516,6 @@ export default function WorkflowNodeConfigTabs({
                                         tool={tool}
                                         guarded={!!hasGuard}
                                         onConfigure={() => setSkillApprovalToolId(tool.id)}
-                                        onTurnOff={() => {
-                                          const next = { ...approvalConfigs };
-                                          delete next[tool.id];
-                                          updateConfig('skill_approval_configs', next);
-                                        }}
                                       />
                                     )}
                                   </label>

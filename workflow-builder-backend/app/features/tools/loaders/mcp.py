@@ -137,7 +137,7 @@ def build_mcp_url(base_url: str, api_key: str = "") -> str:
     return base_url
 
 
-def _checked_client(
+def checked_client(
     headers: dict[str, str] | None = None, timeout: httpx.Timeout | None = None, auth: httpx.Auth | None = None,
 ) -> httpx.AsyncClient:
     """The client for a custom server. It connects only to an address that was checked."""
@@ -152,7 +152,7 @@ def build_mcp_connection(
     Raises ``AddressNotAllowedError`` for an address in the app's own network.
     """
     check_service_url(url)
-    conn: dict[str, Any] = {"url": url, "transport": "streamable_http", "httpx_client_factory": _checked_client}
+    conn: dict[str, Any] = {"url": url, "transport": "streamable_http", "httpx_client_factory": checked_client}
     if auth_method == "bearer" and api_key:
         conn["headers"] = {"Authorization": f"Bearer {api_key}"}
     elif auth_method == "api_key_query" and api_key:
@@ -168,14 +168,18 @@ def _told(exc: BaseException) -> str:
 
 
 async def get_custom_tools(name: str, url: str, api_key: str = "", auth_method: str = "api_key_query") -> list[Any]:
-    """The tools of a custom MCP server.
+    """The tools of a custom MCP server."""
+    return await tools_of(name, build_mcp_connection(url, api_key, auth_method), api_key)
+
+
+async def tools_of(name: str, conn: dict[str, Any], api_key: str) -> list[Any]:
+    """The tools of the MCP server at this connection.
 
     Errors of the HTTP client quote the address, and the key can stand in it. So the
     errors that come from here, and later from the tools, are without it.
     """
     from langchain_mcp_adapters.client import MultiServerMCPClient
 
-    conn = build_mcp_connection(url, api_key, auth_method)
     sent = httpx.URL(conn["url"])  # as the errors quote it
     secrets = (
         api_key, quote(api_key), quote(api_key, safe=""), sent.password, sent.userinfo.decode(),

@@ -40,21 +40,6 @@ def _is_vertex_model(model_string: str) -> bool:
     return model_string.lower().startswith("vertex_ai/")
 
 
-def _extract_vendor(data: dict[str, Any]) -> str:
-    """Extract a normalised vendor name from a config dict."""
-    llm_ref = data.get("llm", {})
-    if isinstance(llm_ref, dict) and llm_ref:
-        return (llm_ref.get("vendor_name") or "").strip().lower()
-    return (data.get("vendor_name") or "").strip().lower()
-
-
-def _is_vertex_config(llm_config: dict[str, Any]) -> bool:
-    """Check if a config dict is for Vertex AI (by vendor or model string)."""
-    if _extract_vendor(llm_config) in _VERTEX_VENDORS:
-        return True
-    return _is_vertex_model(_extract_model_string(llm_config))
-
-
 _GCP_LOCATION_RE = re.compile(r"^[a-z][a-z0-9-]+$")
 
 
@@ -478,49 +463,6 @@ def is_openai_image_api_model(model_name: str) -> bool:
     return any(base.startswith(p) for p in _OPENAI_IMAGE_API_PREFIXES)
 
 
-def init_google_chat_llm(
-    llm_config: dict[str, Any],
-    pii_guard_config: dict[str, Any] | None = None,
-) -> Any:
-    """Create a native Google chat model from a DB-style llm_config.
-
-    Uses ``ChatGoogleGenerativeAI`` with the Vertex backend when the
-    config targets Vertex AI, and falls back to Google AI Studio otherwise.
-
-    Used when an agent node requires Gemini-native tools (Google Search,
-    Google Maps, URL Context, Code Execution).
-    """
-    check_model_key(llm_config.get("api_key"))
-    model_string = _extract_model_string(llm_config)
-    gemini_model = _strip_litellm_vendor_prefix(model_string)
-
-    if _is_vertex_config(llm_config):
-        return _init_vertex_chat_llm(
-            gemini_model, llm_config, pii_guard_config=pii_guard_config,
-        )
-
-    from langchain_google_genai import ChatGoogleGenerativeAI
-
-    kwargs: dict[str, Any] = {}
-    if llm_config.get("api_key"):
-        kwargs["google_api_key"] = llm_config["api_key"]
-
-    max_tokens = llm_config.get("max_tokens", 16384)
-    thinking_kw = _thinking_kwargs(gemini_model)
-    if thinking_kw:
-        max_tokens = max(max_tokens, _THINKING_MODEL_MAX_TOKENS)
-
-    llm = ChatGoogleGenerativeAI(
-        model=gemini_model,
-        temperature=llm_config.get("temperature", 0.0),
-        max_tokens=max_tokens,
-        timeout=_GOOGLE_NATIVE_TIMEOUT,
-        **thinking_kw,
-        **kwargs,
-    )
-    return _maybe_wrap_pii(llm, pii_override=pii_guard_config)
-
-
 def _init_vertex_chat_llm(
     model_name: str,
     llm_config: dict[str, Any],
@@ -658,53 +600,12 @@ def _build_vertex_rest_llm(
     )
 
 
-def init_google_chat_llm_default(
-    pii_guard_config: dict[str, Any] | None = None,
-) -> Any:
-    """Create a native Google chat model with env-default settings.
-
-    Uses ``ChatGoogleGenerativeAI`` with the Vertex backend when
-    ``VERTEXAI_PROJECT`` is set, otherwise uses Google AI Studio.
-    """
-    from langchain_google_genai import ChatGoogleGenerativeAI
-
-    if os.environ.get("VERTEXAI_PROJECT"):
-        kwargs: dict[str, Any] = {
-            "project": os.environ["VERTEXAI_PROJECT"],
-            "location": os.environ.get("VERTEXAI_LOCATION", "global"),
-            "vertexai": True,
-        }
-        llm = ChatGoogleGenerativeAI(
-            model="gemini-2.5-flash",
-            temperature=0.0,
-            max_tokens=_THINKING_MODEL_MAX_TOKENS,
-            timeout=_GOOGLE_NATIVE_TIMEOUT,
-            thinking_budget=_DEFAULT_THINKING_BUDGET,
-            **kwargs,
-        )
-        return _maybe_wrap_pii(llm, pii_override=pii_guard_config)
-
-    llm = ChatGoogleGenerativeAI(
-        model="gemini-2.5-flash",
-        temperature=0.3,
-        max_tokens=_THINKING_MODEL_MAX_TOKENS,
-        timeout=_GOOGLE_NATIVE_TIMEOUT,
-        thinking_budget=_DEFAULT_THINKING_BUDGET,
-    )
-    return _maybe_wrap_pii(llm, pii_override=pii_guard_config)
-
-
 async def build_llm_from_config_row(
     row: dict[str, Any],
     *,
-    use_library: bool = False,
     pii_guard_config: dict[str, Any] | None = None,
 ) -> Any:
     """Build a fully-resolved LLM from a DB config row.
-
-    Centralises the library-tool / Gemini detection so that callers
-    (e.g. fallback factories) do not need to duplicate the decision logic
-    in ``_build_llm`` helpers scattered across node modules.
 
     Non-chat model types (OCR, embedding, etc.) are silently replaced
     with the system primary LLM.
@@ -719,17 +620,6 @@ async def build_llm_from_config_row(
             name, row.get("type"),
         )
         row = None
-
-    if use_library:
-        if row and is_gemini_model(row):
-            return init_google_chat_llm(row, pii_guard_config=pii_guard_config)
-        if not row:
-            return init_google_chat_llm_default(pii_guard_config=pii_guard_config)
-        logger.warning(
-            "Library tools require a Gemini model; "
-            "falling back to ChatGoogleGenerativeAI with default model"
-        )
-        return init_google_chat_llm_default(pii_guard_config=pii_guard_config)
 
     if not row:
         from app.features.settings.settings_manager import get_system_llm_config

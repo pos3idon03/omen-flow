@@ -4,7 +4,7 @@ import BrandIcon from '../components/shared/BrandIcon';
 
 describe('BrandIcon', () => {
   it('renders an icon for a known tool name', () => {
-    const { container } = render(<BrandIcon name="google_search" />);
+    const { container } = render(<BrandIcon name="word_toolkit" />);
     const svg = container.querySelector('svg');
     expect(svg).toBeTruthy();
   });
@@ -52,13 +52,11 @@ describe('BrandIcon', () => {
 
   it('renders icons for the tools that have a brand', () => {
     const tools = [
-      'google_search',
-      'google_maps',
+      'google_maps_toolkit',
       'excel_toolkit',
       'word_toolkit',
       'powerpoint_toolkit',
       'pdf_toolkit',
-      'code_execution',
     ];
     tools.forEach((tool) => {
       const { container, unmount } = render(<BrandIcon name={tool} />);

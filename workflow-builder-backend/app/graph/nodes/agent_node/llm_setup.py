@@ -11,13 +11,10 @@ from app.features.workflow.llm_provider import (
     build_llm_from_config_row,
     check_model_address,
     init_chat_llm_from_db,
-    init_google_chat_llm,
-    init_google_chat_llm_default,
     is_gemini_model,
     is_openai_image_api_model,
     key_for,
 )
-from app.graph.nodes.node_utils import resolve_fallback_llm_rows
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -32,7 +29,6 @@ def _is_non_chat_config(llm_config: dict[str, Any]) -> bool:
 async def build_llm(
     llm_config: dict[str, Any],
     *,
-    use_library: bool = False,
     pii_guard_config: dict[str, Any] | None = None,
     is_image_model: bool = False,
 ) -> Any:
@@ -83,19 +79,6 @@ async def build_llm(
                 model=cfg_name, api_key=key_for(api_base, api_key), api_base=api_base,
             )
 
-    if use_library:
-        if llm_config and is_gemini_model(llm_config):
-            logger.info("Using ChatGoogleGenerativeAI for library tools")
-            return init_google_chat_llm(llm_config, pii_guard_config=pii_guard_config)
-        if not llm_config:
-            logger.info("Using default ChatGoogleGenerativeAI for library tools")
-            return init_google_chat_llm_default(pii_guard_config=pii_guard_config)
-        logger.warning(
-            "Library tools require a Gemini model; "
-            "falling back to ChatGoogleGenerativeAI with default model"
-        )
-        return init_google_chat_llm_default(pii_guard_config=pii_guard_config)
-
     _skip_type_check = is_image_model and llm_config and _is_non_chat_config(llm_config)
 
     if not llm_config:
@@ -112,8 +95,6 @@ def build_fallback_factories(
     fallback_rows: list[dict[str, Any]],
     *,
     run_tool_map: dict[str, Any],
-    library_tools: list[Any],
-    use_library: bool = False,
     pii_guard_config: dict[str, Any] | None = None,
 ) -> list[Any]:
     """Create lazy async factories that produce tool-bound fallback LLMs.
@@ -127,13 +108,11 @@ def build_fallback_factories(
     """
     from app.utils.llm_compat.base import FallbackLLMFactory
 
-    effective_tools: list[Any] = list(run_tool_map.values()) + library_tools
+    effective_tools: list[Any] = list(run_tool_map.values())
     factories: list[FallbackLLMFactory] = []
     for row in fallback_rows:
         async def _factory(r: dict[str, Any] = row) -> Any:
-            base = await build_llm_from_config_row(
-                r, use_library=use_library, pii_guard_config=pii_guard_config,
-            )
+            base = await build_llm_from_config_row(r, pii_guard_config=pii_guard_config)
             if effective_tools:
                 bound = base.bind_tools(effective_tools)
                 if is_gemini_model(r):
@@ -159,27 +138,6 @@ def _disable_afc(bound_model: Any) -> Any:
         )
     except ImportError:
         return bound_model
-
-
-async def resolve_fallback_rows(
-    *,
-    disable_cross_model_fallback: bool,
-    node_name: str,
-    exclude_vendor: str,
-    exclude_name: str,
-) -> list[dict[str, Any]]:
-    """Resolve ordered fallback rows unless cross-model fallback is disabled."""
-    return await resolve_fallback_llm_rows(
-        exclude_vendor=exclude_vendor,
-        exclude_name=exclude_name,
-        node_name=node_name,
-        enabled=not disable_cross_model_fallback,
-        disable_reason=(
-            "because Gemini-native library tools are enabled"
-            if disable_cross_model_fallback
-            else ""
-        ),
-    )
 
 
 async def load_tools_and_instructions(

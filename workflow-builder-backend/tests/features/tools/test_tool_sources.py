@@ -11,7 +11,7 @@ from app.features.tools.loaders import mcp
 KEPT = {
     "searxng_search", "searxng_news_search", "searxng_image_search",
     "searxng_academic_search", "searxng_discussion_search",
-    "google_search", "google_maps", "url_context", "code_execution",
+    "crawl4ai", "google_maps_toolkit",
     "word_toolkit", "excel_toolkit", "powerpoint_toolkit", "pdf_toolkit",
     "drawio_toolkit", "markitdown_toolkit", "file_download_toolkit", "sandbox_toolkit",
 }

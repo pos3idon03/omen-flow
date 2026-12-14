@@ -59,10 +59,12 @@ services:
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?see deploy/server.env.example}
       MCP_INTERNAL_API_KEY: ${MCP_INTERNAL_API_KEY:?see deploy/server.env.example}
       SANDBOX_API_KEY: ${SANDBOX_API_KEY:?see deploy/server.env.example}
+      CRAWL4AI_API_TOKEN: ${CRAWL4AI_API_TOKEN:-}
 
   workflow-worker:
     environment:
       <<: *app-env
+      CRAWL4AI_API_TOKEN: ${CRAWL4AI_API_TOKEN:-}
 
   workflow-builder-frontend:
     build:
@@ -99,6 +101,11 @@ services:
       AUTHENTICATOR_PASSWORD: ${APP_DB_AUTHENTICATOR_PASSWORD:?see deploy/server.env.example}
 
   # Optional profiles
+
+  # No default here: without a token it does not listen, so a forgotten one opens nothing.
+  crawl4ai:
+    environment:
+      CRAWL4AI_API_TOKEN: ${CRAWL4AI_API_TOKEN:-}
 
   ollama:
     ports: !reset []
@@ -137,3 +144,9 @@ services:
 
   redis-exporter:
     ports: !reset []
+
+networks:
+  # A fixed name, so that a firewall rule can name it: "Firewall" in deploy/README.md.
+  crawl:
+    driver_opts:
+      com.docker.network.bridge.name: omen-crawl

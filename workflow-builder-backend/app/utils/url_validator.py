@@ -12,6 +12,7 @@ inside LiteLLM and the SDKs of the vendors, and for what another service fetches
 import asyncio
 import functools
 import ipaddress
+import re
 import socket
 from typing import Any
 from urllib.parse import urlparse
@@ -27,7 +28,7 @@ logger = get_logger(__name__)
 
 # The services of docker-compose.yml. ``ALLOWED_PRIVATE_HOSTS`` cannot name them. A model server is not among them.
 APP_SERVICES = frozenset({
-    "app-db", "arq-ui", "auth-gateway", "cadvisor", "chat-frontend", "checkpoint-db", "db-migrate",
+    "app-db", "arq-ui", "auth-gateway", "cadvisor", "chat-frontend", "checkpoint-db", "crawl4ai", "db-migrate",
     "documents-reader", "gotenberg", "grafana", "loki", "mcp-drawio", "mcp-excel", "mcp-markitdown", "mcp-pdf",
     "mcp-powerpoint", "mcp-word", "neo4j", "phoenix", "phoenix-db", "postgrest", "prometheus", "promtail", "redis",
     "redis-exporter", "sandbox-service", "searxng", "supabase-gateway", "workflow-builder-backend",
@@ -35,6 +36,7 @@ APP_SERVICES = frozenset({
 })
 
 _ALLOWED_SCHEMES = {"http", "https"}
+_READ_DIFFERENTLY = re.compile(r"[\s\\\x00-\x1f\x7f]")  # by browsers than by Python
 
 
 def _is_blocked_ip(ip_str: str) -> bool:
@@ -94,13 +96,27 @@ def is_safe_url(url: str, *, allow_localhost: bool = False) -> bool:
 
     for ip_str in resolved_ips:
         if _is_blocked_ip(ip_str):
-            logger.warning(
-                "SSRF blocked: hostname '%s' resolves to private IP %s",
-                hostname, ip_str,
-            )
+            logger.warning("SSRF blocked: a name that leads to a private address")
             return False
 
     return True
+
+
+def is_public_page(url: str) -> bool:
+    """Whether another service may fetch this page for us. Stricter than ``is_safe_url``.
+
+    That service reads the address once more, in its own way. So it must be written
+    plainly up to the path, and its name must be known here: for a name that is not,
+    ``is_safe_url`` says yes.
+    """
+    try:
+        parsed = urlparse(url)
+        place, name = parsed.netloc, parsed.hostname or ""
+    except (ValueError, AttributeError, TypeError):
+        return False
+    if _READ_DIFFERENTLY.search(url) or "%" in place or not place.isascii():
+        return False
+    return is_safe_url(url) and bool(_resolve_host(name))
 
 
 def _named_hosts() -> set[str]:

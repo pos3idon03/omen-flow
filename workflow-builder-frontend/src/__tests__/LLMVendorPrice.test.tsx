@@ -154,6 +154,30 @@ describe('the price in the LLM vendor form', () => {
     expect(screen.getByLabelText('Model')).toHaveAttribute('placeholder', 'openai/gpt-4o');
   });
 
+  it('warns that OpenRouter may pass data to providers that keep it or train on it, and only for OpenRouter', async () => {
+    const user = await openNew('gpt-4o');
+    const vendor = screen.getByLabelText('Vendor');
+    expect(screen.queryByText(/train on it/)).not.toBeInTheDocument();
+
+    await user.selectOptions(vendor, 'openrouter');
+    expect(vendor).toHaveAccessibleDescription(/providers that store it or train on it/);
+    expect(screen.getByRole('link', { name: /privacy settings/ })).toHaveAttribute(
+      'href', 'https://openrouter.ai/settings/privacy',
+    );
+
+    await user.selectOptions(vendor, 'openai');
+    expect(screen.queryByText(/train on it/)).not.toBeInTheDocument();
+    expect(vendor).not.toHaveAttribute('aria-describedby');
+  });
+
+  it('warns about OpenRouter in a saved entry too', async () => {
+    useLLMVendorsStore.setState({ vendors: [{ ...SAVED, vendor_name: 'openrouter' }] });
+    const user = userEvent.setup();
+    render(<MemoryRouter><LLMVendorsPage /></MemoryRouter>);
+    await user.click(screen.getByLabelText('Edit openrouter gpt-4o'));
+    expect(screen.getByText(/train on it/)).toBeInTheDocument();
+  });
+
   it('fills both costs of a new entry, with one request for the typed model', async () => {
     const user = await openNew('gpt-4o');
     await hintSays(/^List price, in USD\. You can change it\./);

@@ -77,6 +77,12 @@ Run the tests of an app with `npm test` in its folder.
 | A shared bot says that it answers everybody who can write to it | - | `saveRefused` |
 | The saved key of a model is not sent to another address | - | `modelKey` |
 | The saved key of an MCP server is asked for again when its address changes | - | `ToolsPageAuthMethod` |
+| The list says whether the built-in Google Maps tool has its key or needs one; the form says what the key must allow and that Google bills for it | - | `builtinToolKey` |
+| The key of Google Maps is replaced when a new one is typed, and kept when the field is left empty | - | `builtinToolKey` |
+| The key of Google Maps is removed only after a question that says what follows; the form stays open with what was typed | - | `builtinToolKey` |
+| The saved key of Google Maps is never shown, only that there is one | - | `builtinToolKey` |
+| A built-in tool is saved without its address, source or auth method, and a refused save is told at its form | - | `builtinToolKey` |
+| Who chooses OpenRouter, or opens a saved entry of it, reads that it may pass data to providers that store it or train on it, with a link to where that is restricted | - | `LLMVendorPrice` |
 | Only a SuperAdmin gets the controls for SuperAdmins; others read who may change them | - | `superAdmins` |
 | There are only Telegram and Slack bots | `components/settings/__tests__/ConnectedAccounts` | `AddChannelModal` |
 

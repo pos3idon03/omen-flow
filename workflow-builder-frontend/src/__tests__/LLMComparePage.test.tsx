@@ -87,10 +87,10 @@ const PROMPTS = [
 const TOOLS: ToolResponse[] = [
   {
     id: 'tool-1',
-    name: 'Google Search',
+    name: 'Web Search',
     description: 'Search the web',
     instructions: '',
-    source_tool: 'google_search',
+    source_tool: 'searxng_search',
     url: '',
     transport: 'http',
     has_api_key: true,
@@ -299,7 +299,7 @@ describe('LLMComparePage', () => {
 
     await user.click(screen.getByText('Tools'));
 
-    expect(screen.getByText('Google Search')).toBeInTheDocument();
+    expect(screen.getByText('Web Search')).toBeInTheDocument();
     expect(screen.getByText('GitHub')).toBeInTheDocument();
   });
 
@@ -308,11 +308,11 @@ describe('LLMComparePage', () => {
     render(<LLMComparePage />);
 
     await user.click(screen.getByText('Tools'));
-    await user.click(screen.getByText('Google Search'));
+    await user.click(screen.getByText('Web Search'));
 
     expect(useLLMCompareStore.getState().toolIds).toContain('tool-1');
 
-    await user.click(screen.getByText('Google Search'));
+    await user.click(screen.getByText('Web Search'));
     expect(useLLMCompareStore.getState().toolIds).not.toContain('tool-1');
   });
 

@@ -14,23 +14,19 @@ CatalogueEntry = dict[str, str]
 
 _CATEGORY_PATTERNS: dict[str, list[str]] = {
     "search": [
-        "google_search", "searxng_search",
-        "searxng_academic_search", "searxng_news_search",
+        "searxng_search", "searxng_academic_search", "searxng_news_search",
         "searxng_image_search", "searxng_discussion_search",
-        "url_context",
+        "crawl4ai", "google_maps_toolkit",
     ],
     "file_management": [
         "excel_toolkit", "word_toolkit", "powerpoint_toolkit", "pdf_toolkit",
         "markitdown_toolkit", "file_download_toolkit",
     ],
     "development": [
-        "code_execution", "sandbox_toolkit",
+        "sandbox_toolkit",
     ],
     "design": [
         "drawio_toolkit",
-    ],
-    "maps": [
-        "google_maps",
     ],
 }
 

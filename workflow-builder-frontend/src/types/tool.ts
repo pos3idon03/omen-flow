@@ -1,5 +1,5 @@
 export type TransportType = 'http' | 'grpc';
-export type ToolType = 'mcp' | 'langchain' | 'library';
+export type ToolType = 'mcp' | 'langchain';
 export type AuthMethod = 'none' | 'bearer' | 'api_key_query';
 
 export interface ToolResponse {
@@ -95,11 +95,12 @@ export const TOOL_CATEGORIES: ToolCategory[] = [
     key: 'search',
     label: 'Search',
     tools: [
-      'google_search', 'google_maps', 'url_context', 'searxng_search', 'searxng_news_search',
+      'crawl4ai', 'searxng_search', 'searxng_news_search',
       'searxng_academic_search', 'searxng_image_search', 'searxng_discussion_search',
+      'google_maps_toolkit',
     ],
   },
-  { key: 'coding', label: 'Coding', tools: ['code_execution', 'sandbox_toolkit'] },
+  { key: 'coding', label: 'Coding', tools: ['sandbox_toolkit'] },
   { key: 'design', label: 'Design', tools: ['drawio_toolkit'] },
   {
     key: 'office',
@@ -113,13 +114,14 @@ export const TOOL_CATEGORIES: ToolCategory[] = [
 
 export const ALL_CATEGORIZED_TOOLS = new Set(TOOL_CATEGORIES.flatMap((c) => c.tools));
 
-/** Gemini tools that run at Google. Nothing there can wait for a reviewer. */
-export const LIBRARY_SOURCES: ReadonlySet<string> = new Set([
-  'google_search', 'google_maps', 'url_context', 'code_execution',
-]);
+/** The built-in Google Maps tool, the only built-in tool that needs a key. */
+export function isGoogleMaps(tool: ToolResponse): boolean {
+  return tool.is_builtin && tool.source_tool === 'google_maps_toolkit';
+}
 
-/** Whether the tool has what it needs to run. Only custom servers need a key. */
+/** Whether the tool has what it needs to run. */
 export function isToolAuthorized(tool: ToolResponse): boolean {
+  if (isGoogleMaps(tool)) return tool.has_api_key;
   return tool.is_builtin || tool.auth_method === 'none' || tool.has_api_key;
 }
 

@@ -47,7 +47,7 @@ class CreateToolRequest(BaseModel):
     )
     tool_type: ToolType = Field(
         ToolType.MCP,
-        description="Tool integration type. Allowed values: 'mcp', 'langchain', 'library'",
+        description="Tool integration type. Allowed values: 'mcp', 'langchain'",
     )
     auth_method: AuthMethod = Field(
         AuthMethod.BEARER,
@@ -92,7 +92,7 @@ class UpdateToolRequest(BaseModel):
     )
     tool_type: Optional[ToolType] = Field(
         None,
-        description="Tool integration type. Allowed values: 'mcp', 'langchain', 'library'",
+        description="Tool integration type. Allowed values: 'mcp', 'langchain'",
     )
     auth_method: Optional[AuthMethod] = Field(
         None,
@@ -134,7 +134,7 @@ class ToolResponse(BaseModel):
     )
     tool_type: ToolType = Field(
         ...,
-        description="Tool integration type. Allowed values: 'mcp', 'langchain', 'library'",
+        description="Tool integration type. Allowed values: 'mcp', 'langchain'",
     )
     is_builtin: bool = Field(
         ...,

@@ -5,7 +5,7 @@
 > [`deploy/README.md`](../deploy/README.md). Here, Redis has no password, the
 > backend gets no `SANDBOX_API_KEY`, and `schema_backend.sql` lacks tables that
 > the app needs: compare it with `workflow-builder-backend/migrations/`. An
-> existing database also needs migrations 078 and 079, applied by hand.
+> existing database also needs migrations 078, 079, 082 and 083, applied by hand.
 
 This folder contains everything needed to deploy the Omen Flow platform to
 [Koyeb](https://www.koyeb.com) as **separate services spread across four Koyeb
@@ -282,7 +282,7 @@ deployment/
 **Total: 12 services across 4 Koyeb apps**
 
 > **Local-only services:** `mcp-word` (8025), `mcp-powerpoint` (8026),
-> `mcp-pdf` (8027), and `gotenberg` are defined in `docker-compose.yml` for
+> `mcp-pdf` (8027), `gotenberg`, `searxng` and `crawl4ai` are defined in `docker-compose.yml` for
 > local development but are **not deployed to Koyeb** in the current
 > production configuration.
 

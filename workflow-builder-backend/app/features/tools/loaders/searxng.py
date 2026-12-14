@@ -1,232 +1,186 @@
-"""SearxNG search tools."""
+"""SearXNG search tools."""
 
 import os
-from collections.abc import Callable
-from functools import wraps
-from typing import Any
+from datetime import UTC, datetime, timedelta
+from typing import Annotated, Any, Literal
 
+import httpx
+from langchain_core.tools import BaseTool, StructuredTool
+from pydantic import Field
+
+from app.features.tools.web_tools import FROM_THE_WEB
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
 SEARXNG_URL = os.environ.get("SEARXNG_URL", "http://searxng:8080")
 
+_TIMEOUT_SECONDS = 20
+_MAX_WEB_RESULTS = 15
+_MAX_RESULTS = 10
+_DAYS = {"day": 1, "week": 7, "month": 31, "year": 366}
+_UNDATED = datetime.min.replace(tzinfo=UTC)
 
-def _refuse_redirects(search: Callable[[str], str]) -> Callable[[str], str]:
-    """``search``, but not for a query with "!!".
+# What each tool asks SearXNG for. Without one: the general engines.
+PLACES: dict[str, dict[str, str]] = {
+    "searxng_search": {},
+    "searxng_academic_search": {"categories": "science"},
+    "searxng_news_search": {"categories": "news"},
+    "searxng_image_search": {"categories": "images"},
+    "searxng_discussion_search": {"engines": "stackoverflow"},
+}
 
-    SearXNG answers that with a redirect to another site, and the wrapper's
-    request follows it, so the query would be sent there.
-    """
-
-    @wraps(search)
-    def checked(query: str) -> str:
-        if "!!" in query:
-            return (
-                'Error: the search was not run, because "!!" in a query sends it to another site. '
-                'Search again without "!!".'
-            )
-        return search(query)
-
-    return checked
+Query = Annotated[str, Field(description="What to search for")]
+TimeRange = Annotated[
+    Literal["day", "week", "month", "year"] | None,
+    Field(description="Only results of the last day, week, month or year. Use it for current topics."),
+]
 
 
-def _format_searxng_results(results: list[dict[str, Any]]) -> str:
-    """Format structured SearxNG results into a readable string with source links."""
-    if not results:
+class SearxngUnavailableError(Exception):
+    """SearXNG gave no list of results. The text is ours and holds no address."""
+
+
+def _client() -> httpx.AsyncClient:
+    return httpx.AsyncClient(timeout=_TIMEOUT_SECONDS, follow_redirects=False)
+
+
+async def ask(name: str, query: str, time_range: str | None = None) -> tuple[list[dict[str, Any]], str]:
+    """The results for the tool ``name``, and the engines that did not answer, as a text."""
+    params = {"q": query, "format": "json", "language": "en", **PLACES[name]}
+    if time_range:
+        params["time_range"] = time_range
+    try:
+        async with _client() as client:
+            response = await client.get(f"{SEARXNG_URL.rstrip('/')}/search", params=params)
+        if response.status_code != 200:
+            raise SearxngUnavailableError(f"it answered with status {response.status_code}")
+        data = response.json()
+        blocked = ", ".join(f"{engine} ({reason})" for engine, reason in data.get("unresponsive_engines") or [])
+        return list(data.get("results") or []), blocked
+    except httpx.HTTPError as exc:
+        raise SearxngUnavailableError(type(exc).__name__) from None
+    except (ValueError, AttributeError, TypeError):
+        raise SearxngUnavailableError("its answer was no list of results") from None
+
+
+def _published(result: dict[str, Any]) -> datetime | None:
+    """When a result was published. SearXNG gives an ISO date, with or without a timezone, or nothing."""
+    try:
+        date = datetime.fromisoformat(result.get("publishedDate") or "")
+    except (ValueError, TypeError):
+        return None
+    return date if date.tzinfo else date.replace(tzinfo=UTC)
+
+
+def _recent(results: list[dict[str, Any]], time_range: str | None) -> list[dict[str, Any]]:
+    """The results of this time, and those without a date."""
+    if not time_range:
+        return results
+    since = datetime.now(UTC) - timedelta(days=_DAYS[time_range])
+    return [r for r in results if (_published(r) or since) >= since]
+
+
+def _format(results: list[dict[str, Any]], *, always_dated: bool) -> str:
+    parts: list[str] = []
+    for i, result in enumerate(results, 1):
+        date = _published(result)
+        lines = [f"[{i}] {result.get('title') or 'Untitled'}", result.get("content") or ""]
+        if date or always_dated:
+            lines.append(f"Published: {date.date() if date else 'date unknown'}")
+        if image := result.get("img_src"):
+            lines.append(f"Image: {image}")
+        if link := result.get("url"):
+            lines.append(f"Source: {link}")
+        parts.append("\n".join(line for line in lines if line))
+    return "\n\n".join(parts)
+
+
+async def _search(name: str, query: str, time_range: str | None = None) -> str:
+    """What the agent reads. A failure is a text too, so that it can go on without the search."""
+    if "!!" in query:  # SearXNG answers that with a redirect to another site, which would get the query
+        return (
+            'Error: the search was not run, because "!!" in a query sends it to another site. '
+            'Search again without "!!".'
+        )
+    news = name == "searxng_news_search"
+    try:
+        # The news engines return nothing when they are asked for a time, so it is applied here.
+        found, blocked = await ask(name, query, None if news else time_range)
+    except SearxngUnavailableError as exc:
+        logger.warning("%s: SearXNG could not be reached (%s)", name, exc)
+        return f"Error: the search engine SearXNG could not be reached ({exc}). Nothing was searched."
+    results = _recent(found, time_range) if news else found
+    results = results[:_MAX_WEB_RESULTS if name == "searxng_search" else _MAX_RESULTS]
+    if news:
+        results.sort(key=lambda r: _published(r) or _UNDATED, reverse=True)
+
+    if not found and blocked:
+        return (
+            f"Error: no search engine gave a result, and these did not answer: {blocked}. "
+            "This does not mean that there is nothing to find."
+        )
+    if not found:
         return "No search results found."
-
-    if len(results) == 1 and "Result" in results[0]:
-        return results[0]["Result"]
-
-    parts: list[str] = []
-    for i, r in enumerate(results, 1):
-        title = r.get("title", "Untitled")
-        snippet = r.get("snippet", "")
-        link = r.get("link", "")
-        lines = [f"[{i}] {title}"]
-        if snippet:
-            lines.append(snippet)
-        if link:
-            lines.append(f"Source: {link}")
-        parts.append("\n".join(lines))
-
-    return "\n\n".join(parts)
+    if results:
+        text = f"{FROM_THE_WEB}\n\n{_format(results, always_dated=news)}"
+    else:
+        text = f"No search results found: {len(found)} results, but none of the last {time_range}."
+    return f"{text}\n\nDid not answer: {blocked}" if blocked else text
 
 
-_SEARXNG_NUM_RESULTS = 15
+def _tool(name: str, description: str, *, timed: bool = False) -> BaseTool:
+    async def search(query: Query) -> str:
+        return await _search(name, query)
+
+    async def search_of_a_time(query: Query, time_range: TimeRange = None) -> str:
+        return await _search(name, query, time_range)
+
+    logger.info("Loaded %s (host=%s)", name, SEARXNG_URL)
+    return StructuredTool.from_function(
+        coroutine=search_of_a_time if timed else search, name=name, description=description,
+    )
 
 
-async def load_searxng_search(_cfg: dict[str, Any]) -> Any | None:
-    """Load the SearxNG general web search tool."""
-    try:
-        from langchain_community.utilities import SearxSearchWrapper
-        from langchain_core.tools import Tool
-
-        wrapper = SearxSearchWrapper(searx_host=SEARXNG_URL)
-
-        def _search_with_sources(query: str) -> str:
-            raw = wrapper.results(query, num_results=_SEARXNG_NUM_RESULTS)
-            return _format_searxng_results(raw)
-
-        tool = Tool(
-            name="searxng_search",
-            description=(
-                "Search the web using SearxNG, a privacy-respecting meta-search engine. "
-                "Returns results with titles, snippets, and source URLs. "
-                "Input should be a search query string."
-            ),
-            func=_refuse_redirects(_search_with_sources),
-        )
-        logger.info("Loaded SearxNG search tool (host=%s)", SEARXNG_URL)
-        return tool
-    except Exception as e:
-        logger.error("Failed to load SearxNG search tool: %s", e)
-        return None
+async def load_searxng_search(_cfg: dict[str, Any]) -> BaseTool:
+    """Load the general web search tool."""
+    return _tool(
+        "searxng_search",
+        "Search the web. Returns titles, short snippets, dates when known, and source URLs.",
+        timed=True,
+    )
 
 
-def _format_searxng_image_results(results: list[dict[str, Any]]) -> str:
-    """Format SearxNG image results with image URLs and source pages."""
-    if not results:
-        return "No image results found."
-
-    parts: list[str] = []
-    for i, r in enumerate(results, 1):
-        title = r.get("title", "Untitled")
-        img_src = r.get("img_src", r.get("thumbnail", ""))
-        link = r.get("link", r.get("url", ""))
-        lines = [f"[{i}] {title}"]
-        if img_src:
-            lines.append(f"Image: {img_src}")
-        if link:
-            lines.append(f"Source: {link}")
-        parts.append("\n".join(lines))
-
-    return "\n\n".join(parts)
+async def load_searxng_academic_search(_cfg: dict[str, Any]) -> BaseTool:
+    """Load the academic search tool."""
+    return _tool(
+        "searxng_academic_search",
+        "Search academic papers and scientific literature on arXiv, PubMed, Semantic Scholar and Crossref. "
+        "Returns titles, abstracts, dates when known, and source URLs.",
+    )
 
 
-_SEARXNG_CATEGORY_NUM_RESULTS = 10
+async def load_searxng_news_search(_cfg: dict[str, Any]) -> BaseTool:
+    """Load the news search tool."""
+    return _tool(
+        "searxng_news_search",
+        "Search news articles and current events. "
+        "Returns headlines, short snippets, dates and source URLs, the newest first.",
+        timed=True,
+    )
 
 
-async def load_searxng_academic_search(_cfg: dict[str, Any]) -> Any | None:
-    """Load the SearxNG academic/science search tool."""
-    try:
-        from langchain_community.utilities import SearxSearchWrapper
-        from langchain_core.tools import Tool
-
-        wrapper = SearxSearchWrapper(
-            searx_host=SEARXNG_URL,
-            categories=["science"],
-        )
-
-        def _academic_search(query: str) -> str:
-            raw = wrapper.results(query, num_results=_SEARXNG_CATEGORY_NUM_RESULTS)
-            return _format_searxng_results(raw)
-
-        tool = Tool(
-            name="searxng_academic_search",
-            description=(
-                "Search academic papers and scientific literature using SearxNG. "
-                "Sources include Google Scholar, arXiv, PubMed, Semantic Scholar, and Crossref. "
-                "Input should be an academic or research query string."
-            ),
-            func=_refuse_redirects(_academic_search),
-        )
-        logger.info("Loaded SearxNG academic search tool (host=%s)", SEARXNG_URL)
-        return tool
-    except Exception as e:
-        logger.error("Failed to load SearxNG academic search tool: %s", e)
-        return None
+async def load_searxng_image_search(_cfg: dict[str, Any]) -> BaseTool:
+    """Load the image search tool."""
+    return _tool(
+        "searxng_image_search", "Search for images. Returns titles, image URLs and the pages that the images are on.",
+    )
 
 
-async def load_searxng_news_search(_cfg: dict[str, Any]) -> Any | None:
-    """Load the SearxNG news search tool."""
-    try:
-        from langchain_community.utilities import SearxSearchWrapper
-        from langchain_core.tools import Tool
-
-        wrapper = SearxSearchWrapper(
-            searx_host=SEARXNG_URL,
-            categories=["news"],
-        )
-
-        def _news_search(query: str) -> str:
-            raw = wrapper.results(query, num_results=_SEARXNG_CATEGORY_NUM_RESULTS)
-            return _format_searxng_results(raw)
-
-        tool = Tool(
-            name="searxng_news_search",
-            description=(
-                "Search recent news articles and current events using SearxNG. "
-                "Sources include Google News, Bing News, and DuckDuckGo. "
-                "Input should be a news-related query string."
-            ),
-            func=_refuse_redirects(_news_search),
-        )
-        logger.info("Loaded SearxNG news search tool (host=%s)", SEARXNG_URL)
-        return tool
-    except Exception as e:
-        logger.error("Failed to load SearxNG news search tool: %s", e)
-        return None
-
-
-async def load_searxng_image_search(_cfg: dict[str, Any]) -> Any | None:
-    """Load the SearxNG image search tool."""
-    try:
-        from langchain_community.utilities import SearxSearchWrapper
-        from langchain_core.tools import Tool
-
-        wrapper = SearxSearchWrapper(
-            searx_host=SEARXNG_URL,
-            categories=["images"],
-        )
-
-        def _image_search(query: str) -> str:
-            raw = wrapper.results(query, num_results=_SEARXNG_CATEGORY_NUM_RESULTS)
-            return _format_searxng_image_results(raw)
-
-        tool = Tool(
-            name="searxng_image_search",
-            description=(
-                "Search for images using SearxNG across Google Images, Bing Images, "
-                "and DuckDuckGo Images. Returns image URLs, titles, and source pages. "
-                "Input should be a descriptive image search query string."
-            ),
-            func=_refuse_redirects(_image_search),
-        )
-        logger.info("Loaded SearxNG image search tool (host=%s)", SEARXNG_URL)
-        return tool
-    except Exception as e:
-        logger.error("Failed to load SearxNG image search tool: %s", e)
-        return None
-
-
-async def load_searxng_discussion_search(_cfg: dict[str, Any]) -> Any | None:
-    """Load the SearxNG discussion/Q&A search tool."""
-    try:
-        from langchain_community.utilities import SearxSearchWrapper
-        from langchain_core.tools import Tool
-
-        wrapper = SearxSearchWrapper(
-            searx_host=SEARXNG_URL,
-            engines=["reddit", "stackoverflow"],
-        )
-
-        def _discussion_search(query: str) -> str:
-            raw = wrapper.results(query, num_results=_SEARXNG_CATEGORY_NUM_RESULTS)
-            return _format_searxng_results(raw)
-
-        tool = Tool(
-            name="searxng_discussion_search",
-            description=(
-                "Search community discussions and Q&A threads using SearxNG. "
-                "Sources include Reddit and StackOverflow. "
-                "Input should be a question or topic for community discussion."
-            ),
-            func=_refuse_redirects(_discussion_search),
-        )
-        logger.info("Loaded SearxNG discussion search tool (host=%s)", SEARXNG_URL)
-        return tool
-    except Exception as e:
-        logger.error("Failed to load SearxNG discussion search tool: %s", e)
-        return None
+async def load_searxng_discussion_search(_cfg: dict[str, Any]) -> BaseTool:
+    """Load the Q&A search tool."""
+    return _tool(
+        "searxng_discussion_search",
+        "Search questions and answers about programming on Stack Overflow. "
+        "Returns titles, short snippets, dates when known, and source URLs.",
+    )

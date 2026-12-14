@@ -1,10 +1,7 @@
 """SearXNG sends a query with "!!" to another site, so such a query never leaves the backend."""
 
-import json
-from types import SimpleNamespace
-
+import httpx
 import pytest
-from langchain_community.utilities import searx_search
 
 from app.features.tools.loaders import searxng
 
@@ -15,13 +12,11 @@ NAMES = ("search", "academic_search", "news_search", "image_search", "discussion
 def sent(monkeypatch):
     queries = []
 
-    def get(url, params, **kwargs):
-        queries.append(params["q"])
-        return SimpleNamespace(ok=True, text=json.dumps({"results": [
-            {"title": "T", "url": "https://a.example", "content": "c", "engines": ["x"], "category": "general"},
-        ]}))
+    def answer(request):
+        queries.append(request.url.params["q"])
+        return httpx.Response(200, json={"results": [{"title": "T", "url": "https://a.example", "content": "c"}]})
 
-    monkeypatch.setattr(searx_search.requests, "get", get)
+    monkeypatch.setattr(searxng, "_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(answer)))
     return queries
 
 
@@ -41,3 +36,7 @@ async def test_a_query_that_leads_elsewhere_is_refused(sent, name, query):
 async def test_other_queries_are_searched(sent, name):
     assert "https://a.example" in await _search(name, "what! is !wp this")
     assert sent == ["what! is !wp this"]
+
+
+def test_a_redirect_is_not_followed():
+    assert searxng._client().follow_redirects is False

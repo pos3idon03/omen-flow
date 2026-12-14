@@ -10,6 +10,7 @@ from langchain_core.tools import ToolException
 from app.dal import tool_dal
 from app.features.approvals.without_reviewer import why_not_run
 from app.features.shared_files import names
+from app.features.tools.loaders import google_maps
 from app.features.tools.loaders.mcp import (
     REMOTE_MCP_SERVERS,
     get_custom_tools,
@@ -46,6 +47,11 @@ def _bundled_service(cfg: dict[str, Any]) -> str | None:
 async def _get_mcp_tools(cfg: dict[str, Any]) -> list[Any]:
     """Connect to the bundled MCP service or the custom server of a tool, and return the list of LangChain tools."""
     name = cfg.get("name", "mcp_tool")
+    if cfg.get("source_tool") == google_maps.SOURCE:  # never at the address of the row: the key is for Google only
+        tools = await google_maps.load_google_maps_toolkit(cfg)
+        if tools is None:
+            raise WorkflowBuilderError(google_maps.UNREACHABLE, status_code=502)
+        return tools
     if service := _bundled_service(cfg):
         from langchain_mcp_adapters.client import MultiServerMCPClient
 
@@ -95,9 +101,9 @@ async def get_tool_schema(
 async def _refused(cfg: dict[str, Any], tool_name: str) -> str | None:
     """Why this tool is not run here, or None. Agents know a tool of a bundled service with the service in its name."""
     source, service = cfg.get("source_tool") or "", _bundled_service(cfg)
-    if not service:
+    if not service and source != google_maps.SOURCE:
         source = ""  # ``_get_mcp_tools`` takes the address of the entry, whatever source it names
-    elif not tool_name.startswith(f"{service}_"):
+    elif service and not tool_name.startswith(f"{service}_"):
         tool_name = f"{service}_{tool_name}"
     return (await why_not_run([
         {"tool_id": str(cfg["id"]), "source_tool": source, "tool_names": [tool_name]},

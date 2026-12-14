@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import { TriangleAlert } from 'lucide-react';
 import Modal from '../shared/Modal';
 import Input from '../shared/Input';
 import Select from '../shared/Select';
@@ -64,10 +65,12 @@ export default function LLMVendorModal({
 }: LLMVendorModalProps) {
   const [form, setForm] = useState<VendorForm>(EMPTY_FORM);
   const hintId = useId();
+  const privacyId = useId();
   const hintRef = useRef<HTMLParagraphElement>(null);
 
   const vendorName = form.vendor_name.trim();
   const modelName = form.model_name.trim();
+  const isOpenRouter = vendorName === 'openrouter';
   const hasModel = !!vendorName && !!modelName;
   const price = useLLMVendorPrice(open, vendorName, modelName);
   const listedInput = price?.input_cost_per_million_tokens ?? null;
@@ -162,15 +165,34 @@ export default function LLMVendorModal({
           label="Vendor"
           tooltip="LiteLLM provider. Requests are sent as <vendor>/<model>."
           value={form.vendor_name}
+          aria-describedby={isOpenRouter ? privacyId : undefined}
           onChange={(e) => changeModel({ vendor_name: e.target.value })}
           options={[
             { value: '', label: '-- Select provider --' },
             ...getLiteLLMProviderOptions(vendor?.vendor_name),
           ]}
         />
+        {isOpenRouter && (
+          <div className="flex items-start gap-2 p-3 rounded-lg bg-amber-500/10 border border-amber-500/20">
+            <TriangleAlert size={14} className="mt-0.5 text-amber-400 shrink-0" aria-hidden="true" />
+            <p id={privacyId} className="min-w-0 break-words text-xs text-amber-400">
+              OpenRouter passes your data on to other providers. Unless you restrict it, that can include
+              providers that store it or train on it. This app does not restrict it for you. Choose which
+              providers are allowed in your{' '}
+              <a
+                href="https://openrouter.ai/settings/privacy"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline hover:text-amber-300"
+              >
+                OpenRouter privacy settings
+              </a>.
+            </p>
+          </div>
+        )}
         <Input
           label="Model"
-          placeholder={form.vendor_name === 'openrouter' ? 'openai/gpt-4o' : 'gpt-4o'}
+          placeholder={isOpenRouter ? 'openai/gpt-4o' : 'gpt-4o'}
           value={form.model_name}
           onChange={(e) => changeModel({ model_name: e.target.value.toLowerCase() })}
         />

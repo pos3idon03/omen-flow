@@ -15,10 +15,10 @@ default_action: allow
 
 rules:
   # --- Dangerous operations require explicit capabilities ---
-  - tools: ["code_execution", "sandbox_execute"]
+  - tools: ["sandbox_run_command", "sandbox_write_file"]
     action: deny
     requires_capabilities: ["tool:code_execution"]
-    reason: "Code execution requires explicit 'tool:code_execution' capability"
+    reason: "Running code in the sandbox requires explicit 'tool:code_execution' capability"
 
   # --- Write-heavy SaaS tools need explicit grant ---
   # Uncomment and customise as you tighten policies:

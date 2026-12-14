@@ -1,16 +1,16 @@
 """Live connection testing for tools."""
 
-import os
 from typing import Any
 
 from app.dal import tool_dal
+from app.features.tools.loaders import crawl4ai, google_maps, searxng
 from app.features.tools.loaders.mcp import (
     REMOTE_MCP_SERVERS,
     get_custom_tools,
     internal_mcp_headers,
 )
 from app.features.tracing.tracing_projects import get_playground_project_name, project_scope
-from app.utils.errors import ToolNotFoundError
+from app.utils.errors import ToolNotConfiguredError, ToolNotFoundError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -28,25 +28,20 @@ async def test_tool_connection(
         raise ToolNotFoundError(tool_id)
 
     effective_key = api_key_override or tool.get("api_key") or ""
-    tool_type = tool.get("tool_type", "mcp")
     source = tool.get("source_tool", "")
 
     with project_scope(get_playground_project_name()):
-        if tool_type == "library":
-            return _success(
-                "Library tool — no connection test needed. "
-                "Uses your configured Gemini API key at runtime.",
-                {"library": True},
-            )
         if source:
-            return await _dispatch_builtin_test(source, effective_key)
+            if source == google_maps.SOURCE:
+                return await _test_google_maps(effective_key)
+            return await _dispatch_builtin_test(source)
         auth_method = tool.get("auth_method") or "api_key_query"
         return await _test_mcp(
             tool.get("url", ""), tool.get("name", ""), effective_key, auth_method,
         )
 
 
-async def _dispatch_builtin_test(source_tool: str, api_key: str) -> dict[str, Any]:
+async def _dispatch_builtin_test(source_tool: str) -> dict[str, Any]:
     key = source_tool.removesuffix("_toolkit")
     if key in REMOTE_MCP_SERVERS:
         return await _test_bundled_mcp(key)
@@ -55,7 +50,7 @@ async def _dispatch_builtin_test(source_tool: str, api_key: str) -> dict[str, An
     tester = _BUILTIN_TESTERS.get(source_tool)
     if not tester:
         return _fail(f"No test handler for built-in tool '{source_tool}'")
-    return await tester(api_key)
+    return await tester(source_tool)
 
 
 async def _test_bundled_mcp(key: str) -> dict[str, Any]:
@@ -80,30 +75,37 @@ async def _test_bundled_mcp(key: str) -> dict[str, Any]:
         return _fail(f"MCP connection failed: {e}")
 
 
-async def _test_searxng(_api_key: str) -> dict[str, Any]:
-    """Verify SearxNG connectivity by running a simple search query."""
-    searxng_url = os.environ.get("SEARXNG_URL", "http://searxng:8080")
+async def _test_searxng(source: str) -> dict[str, Any]:
+    """Run a search of this tool. Passes only with a result: engines that are blocked give an empty list."""
     try:
-        from langchain_community.utilities import SearxSearchWrapper
+        results, blocked = await searxng.ask(source, "python")
+    except searxng.SearxngUnavailableError as exc:
+        return _fail(f"SearXNG could not be reached ({exc})")
+    silent = f" These engines did not answer: {blocked}." if blocked else ""
+    if not results:
+        return _fail(f"SearXNG answers, but this search gave no results.{silent}")
+    return _success(f"The search gave {len(results)} result(s).{silent}", {"result_count": len(results)})
 
-        wrapper = SearxSearchWrapper(searx_host=searxng_url)
-        raw = wrapper.results("test", num_results=1)
-        result_count = len(raw) if raw else 0
-        return _success(
-            f"SearxNG connected ({result_count} result(s) from probe query)",
-            {"host": searxng_url, "result_count": result_count},
-        )
-    except Exception as e:
-        logger.warning("SearxNG test failed: %s", e)
-        return _fail(f"SearxNG connection failed: {e}")
+
+async def _test_crawl4ai(_source: str) -> dict[str, Any]:
+    try:
+        await crawl4ai.check_service()
+    except crawl4ai.ReaderUnavailableError as exc:
+        return _fail(str(exc))
+    return _success("The service that reads web pages runs and takes the token.")
+
+
+async def _test_google_maps(key: str) -> dict[str, Any]:
+    try:
+        await google_maps.check_key(key)
+    except (ToolNotConfiguredError, ConnectionError) as exc:
+        return _fail(str(exc))
+    return _success("Google Maps takes the key and found a place.")
 
 
 _BUILTIN_TESTERS: dict[str, Any] = {
-    "searxng_search": _test_searxng,
-    "searxng_academic_search": _test_searxng,
-    "searxng_news_search": _test_searxng,
-    "searxng_image_search": _test_searxng,
-    "searxng_discussion_search": _test_searxng,
+    **dict.fromkeys(searxng.PLACES, _test_searxng),
+    "crawl4ai": _test_crawl4ai,
 }
 
 

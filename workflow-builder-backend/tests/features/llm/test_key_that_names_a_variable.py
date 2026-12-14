@@ -95,12 +95,6 @@ async def test_an_agent_with_such_a_key_is_not_run(fake_db, sent, key):
             assert_refused(refused.value)
 
 
-async def test_gemini_with_its_own_tools_gets_no_such_key():
-    with pytest.raises(WorkflowBuilderError) as refused:
-        llm_provider.init_google_chat_llm({"vendor_name": "gemini", "name": "gemini-2.5-flash", "api_key": REFERENCE})
-    assert_refused(refused.value)
-
-
 async def test_the_deep_mode_gets_no_such_key():
     with pytest.raises(WorkflowBuilderError) as refused:
         deep_agent_runner._ensure_compatible_model(object(), inline(REFERENCE, "openai")[0])

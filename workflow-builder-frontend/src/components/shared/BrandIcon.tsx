@@ -1,15 +1,13 @@
 import type { IconType } from 'react-icons';
-import { SiGoogle, SiPython, SiOpenai, SiAnthropic, SiMistralai, SiOllama } from 'react-icons/si';
+import { SiGoogle, SiGooglemaps, SiOpenai, SiAnthropic, SiMistralai, SiOllama } from 'react-icons/si';
 import { FaFilePdf, FaMicrosoft } from 'react-icons/fa6';
 
 const TOOL_ICONS: Record<string, IconType> = {
-  google_search: SiGoogle,
-  google_maps: SiGoogle,
+  google_maps_toolkit: SiGooglemaps,
   excel_toolkit: FaMicrosoft,
   word_toolkit: FaMicrosoft,
   powerpoint_toolkit: FaMicrosoft,
   pdf_toolkit: FaFilePdf,
-  code_execution: SiPython,
 };
 
 const VENDOR_ICONS: Record<string, IconType> = {

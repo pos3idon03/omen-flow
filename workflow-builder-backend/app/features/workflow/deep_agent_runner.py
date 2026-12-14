@@ -296,7 +296,6 @@ async def run_deep_agent(
     system_prompt: str,
     llm: Any,
     tool_map: dict[str, Any],
-    library_tools: list[dict[str, Any]] | None = None,
     node_name: str,
     deep_config: dict[str, Any],
     llm_config: dict[str, Any] | None = None,
@@ -312,14 +311,6 @@ async def run_deep_agent(
     the current conversation messages, and extracts the new messages
     produced by the agent.
 
-    *library_tools* are Gemini-native tool dicts (e.g.
-    ``{"google_search": {}}``) forwarded from the factory.  The Gemini
-    API forbids mixing built-in tools with function calling in the same
-    request, and the deep-agent SDK always injects its own function
-    tools (write_todos, task, filesystem, etc.), so library tools
-    cannot be used here.  They are accepted but **not merged** into the
-    tool list to avoid a 400 INVALID_ARGUMENT error.
-
     *review_tool* puts a reviewer in front of the tools that need one. Their
     pause leaves this function as LangGraph's own exception. After the answer it
     is called again, and the graphs go on from their checkpoints.
@@ -329,14 +320,6 @@ async def run_deep_agent(
     """
     user_tools = list(tool_map.values())
     all_tools = [review_tool(tool) for tool in _wrap_tools_with_compression(user_tools)]
-
-    if library_tools:
-        logger.warning(
-            "Agent '%s': %d library tool(s) skipped — the deep-agent SDK "
-            "injects its own function tools, and the Gemini API forbids "
-            "mixing built-in tools with function calling.",
-            node_name, len(library_tools),
-        )
 
     tool_ids = list(tool_map.keys())
     memory_paths, memory_files = await _build_memory_files(

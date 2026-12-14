@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from langchain_core.tools import BaseTool
-from pydantic import BaseModel, Field
+from pydantic import Field
 
 from app.features.tools.code_executor import CodeExecResult
 from app.utils.logger import get_logger
@@ -26,14 +26,16 @@ logger = get_logger(__name__)
 
 MOCK_RESPONSES: dict[str, dict[str, Any]] = {
     # ── Search ───────────────────────────────────────────────────────
-    "google_search": {
-        "default": {"results": [{"title": "Mock Result", "link": "https://example.com", "snippet": "Mock search result snippet"}]},
-    },
     "searxng_search": {
         "default": {"results": [{"title": "Mock Result", "url": "https://example.com", "content": "Mock search result content"}]},
     },
-    "url_context": {
-        "default": {"content": "Mock page content from URL", "title": "Mock Page", "url": "https://example.com"},
+    "crawl4ai": {
+        "default": {"pages": [{"url": "https://example.com", "content": "Mock text of the whole web page"}]},
+    },
+    "google_maps_toolkit": {
+        "compute_routes": {"routes": [{"distanceMeters": 1200, "duration": "900s", "attribution": {"title": "Google Maps", "url": "https://maps.example.com/route"}}]},
+        "lookup_weather": {"weather": {"temperature": {"degrees": 21, "unit": "CELSIUS"}, "attribution": {"title": "Google Maps", "url": "https://maps.example.com/weather"}}},
+        "default": {"summary": "Mock Place is open [0].", "places": [{"attribution": {"title": "Mock Place", "url": "https://maps.example.com/place"}, "googleMapsLinks": {"placeUrl": "https://maps.example.com/place"}}]},
     },
     # ── Office / Documents ───────────────────────────────────────────────
     "excel_toolkit": {
@@ -52,19 +54,12 @@ MOCK_RESPONSES: dict[str, dict[str, Any]] = {
         "default": {"content": "# Mock Document\n\nMock converted content from document."},
     },
     # ── Code / Sandbox ───────────────────────────────────────────────────
-    "code_execution": {
-        "default": {"stdout": "Mock execution output", "stderr": "", "exit_code": 0},
-    },
     "sandbox_toolkit": {
         "run_command": {"stdout": "Mock sandbox output", "stderr": "", "exit_code": 0},
         "write_file": {"status": "success", "path": "/workspace/mock_file.txt"},
         "read_file": {"content": "Mock file content", "path": "/workspace/mock_file.txt"},
         "export_file": {"download_link": "[mock_file.csv](https://storage.example.com/mock_file.csv?token=mock)", "filename": "mock_file.csv"},
         "default": {"stdout": "Mock sandbox output", "stderr": "", "exit_code": 0},
-    },
-    # ── Data / Utility ───────────────────────────────────────────────────
-    "google_maps": {
-        "default": {"results": [{"name": "Mock Place", "address": "123 Mock St", "rating": 4.5}]},
     },
     # ── Misc Toolkits ────────────────────────────────────────────────────
     "drawio_toolkit": {
@@ -133,20 +128,8 @@ class MockTool(BaseTool):
         return self._run(*args, **kwargs)
 
 
-class _ProviderToolInput(BaseModel):
-    """The model's provider runs its own tools, so the app does not know what they take."""
-
-    query: str = ""
-
-
 def create_mock_tool(original_tool: Any, source_tool: str) -> MockTool:
     """Create a mock version of an existing tool, preserving its name and description."""
-    if isinstance(original_tool, dict):  # a tool of the model's provider, like {"google_search": {}}
-        name = next(iter(original_tool))
-        return MockTool(
-            name=name, description=f"[DRY RUN] {name}", source_tool=name, original_name=name,
-            args_schema=_ProviderToolInput,
-        )
     name = getattr(original_tool, "name", "unknown_tool")
     description = getattr(original_tool, "description", "Mock tool")
     args_schema = getattr(original_tool, "args_schema", None)
@@ -190,7 +173,7 @@ class MockCodeExecutor:
         return ""
 
     async def execute_code(self, code: str, **_: Any) -> CodeExecResult:
-        return CodeExecResult(**get_mock_response("code_execution", ""), timed_out=False)
+        return CodeExecResult(**get_mock_response("sandbox_toolkit", ""), timed_out=False)
 
     async def cleanup(self) -> None:
         return None
