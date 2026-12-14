@@ -379,7 +379,7 @@ async def _evaluate_language(
     try:
         from app.features.evaluation.judge_model import answer_text, ask_judge
 
-        answer = await ask_judge(
+        answer, _ = await ask_judge(
             "You are a language detection expert. Respond ONLY with valid JSON.",
             f"Is the following text primarily written in {expected_name}? "
             f"Respond with JSON: {{\"is_correct_language\": true/false, \"detected_language\": \"...\", \"confidence\": 0.0-1.0}}\n\n"
