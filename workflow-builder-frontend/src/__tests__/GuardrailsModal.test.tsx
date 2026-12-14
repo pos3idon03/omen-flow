@@ -252,6 +252,8 @@ describe('GuardrailsModal', () => {
     const toggle = screen.getByRole('switch', { name: 'Hold back images' });
     expect(toggle).not.toBeChecked();
     expect(toggle).toHaveAccessibleDescription(/can't be checked for personal data/);
+    expect(toggle).toHaveAccessibleDescription(/applies to the whole workflow/);
+    expect(toggle).toHaveAccessibleDescription(/administrator can turn this on for everyone/);
 
     toggle.focus();
     await user.keyboard(' ');

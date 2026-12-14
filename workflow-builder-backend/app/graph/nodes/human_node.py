@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from app.features.approvals.approval_formatter import SHORTENED, clip_for_review
+from app.features.guardrails.pii_guardrails import PIIGuardedChatModel
 from app.features.observability import activity_manager
 from app.features.workflow.agent_text import ANSWER, WRITTEN, said_by_agent
 from app.features.workflow.llm_provider import build_llm_from_config_row
@@ -142,10 +143,13 @@ async def _format_content_for_review(llm: Any, raw_content: str) -> str:
 
     Image markdown is shielded from the LLM to prevent URL truncation,
     then restored after formatting.  Returns *raw_content* unchanged
-    if the LLM call fails for any reason.
+    if the LLM call fails for any reason, or if its guard would change the
+    text: the reviewer must see what is really there, e.g. a recipient.
     """
     protected, image_map = _protect_image_urls(raw_content)
     try:
+        if isinstance(llm, PIIGuardedChatModel) and llm.changes(protected):
+            return raw_content
         result = await llm.ainvoke([
             SystemMessage(content=_FORMAT_SYSTEM_PROMPT),
             HumanMessage(content=protected),

@@ -273,14 +273,12 @@ def guarded(
     """Conditionally wrap an LLM with PII guardrails.
 
     When *pii_override* (per-workflow config from the DB) is provided it
-    takes precedence over the global env-var config.
+    takes precedence over the global env-var config, except that it cannot
+    allow images which that one holds back.
     """
     from app.features.guardrails.pii_guardrails import guard_in_use, wrap_with_pii_guard
 
-    cfg = guard_in_use(pii_override)
-    if not cfg.get("enabled"):
-        return llm
-    return wrap_with_pii_guard(llm, cfg)
+    return wrap_with_pii_guard(llm, guard_in_use(pii_override))
 
 
 def init_chat_llm(

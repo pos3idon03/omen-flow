@@ -43,7 +43,12 @@ async def extract_text_from_image(
     if text or holds_back_images(pii_guard_config):
         return text
 
-    return await _ocr_with_llm_fallback(file_bytes, filename)
+    return await extract_text_with_fallback_model(file_bytes, filename)
+
+
+async def extract_text_with_fallback_model(file_bytes: bytes, filename: str) -> str | None:
+    """Only the second step of ``extract_text_from_image``. Its caller has asked the guard."""
+    return await _ocr_with_llm_fallback(file_bytes, filename) if OCR_ENABLED else None
 
 
 async def _ocr_via_documents_reader(file_bytes: bytes, filename: str) -> str | None:

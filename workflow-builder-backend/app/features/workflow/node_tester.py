@@ -12,6 +12,7 @@ from langgraph.graph import END, START, StateGraph
 from app.dal import node_dal, workflow_dal
 from app.utils.llm_compat import detect_vendor
 from app.features.tracing.tracing_projects import get_testing_project_name, project_scope
+from app.features.guardrails.pii_guardrails import guard_in_run
 from app.features.observability import activity_manager
 from app.features.shared_files import names, whose
 from app.features.workflow.agent_text import NO_RESPONSE
@@ -77,10 +78,10 @@ async def run_agent_node_test_stream(
     config = node_row.get("config", {}) or {}
     config["node_name"] = node_row.get("name", "test_agent")
     max_iterations: int = config.get("max_iterations", 10)
-    # As in ``compile_workflow``: the guard of the workflow comes before one of the node.
-    workflow = await workflow_dal.get_workflow(node_row["workflow_id"]) if node_row.get("workflow_id") else None
-    if workflow and workflow.get("pii_guard_config") is not None:
-        config["pii_guard_config"] = workflow["pii_guard_config"]
+    if workflow_id := node_row.get("workflow_id"):  # as in ``compile_workflow``
+        workflow = await workflow_dal.get_workflow(workflow_id) or {}
+        nodes = await node_dal.list_nodes_by_workflow(workflow_id)
+        config["pii_guard_config"] = guard_in_run(workflow.get("pii_guard_config"), nodes, config.get("pii_guard_config"))
 
     from app.features.channels.file_processor import needs_processing, process_raw_attachment
     if attachments and any(needs_processing(a) for a in attachments):

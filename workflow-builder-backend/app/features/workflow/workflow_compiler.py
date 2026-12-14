@@ -8,6 +8,7 @@ from langgraph.graph import StateGraph, START, END
 from langgraph.types import RetryPolicy
 
 from app.features.governance.agent_identity import build_agent_identity
+from app.features.guardrails.pii_guardrails import guard_in_run
 from app.features.tracing.tracing_projects import get_workflow_project_name
 from app.features.workflow.checkpoint_pool import get_async_postgres_saver
 from app.features.workflow.llm_provider import model_in_use
@@ -121,7 +122,7 @@ async def compile_workflow(
     orchestrated_supervisors = await _inject_all_orchestration(
         builder, nodes, edges, node_id_to_name, node_id_to_type,
         deferred_plan_routers=deferred_plan_routers,
-        pii_guard_config=pii_guard_config,
+        pii_guard_config=guard_in_run(pii_guard_config, nodes),
     )
 
     intercepted_edges = await _inject_sequential_evaluators(
@@ -194,7 +195,7 @@ async def _register_nodes(
         graph_name = _safe_graph_name(node_name, node_id)
         node_id_to_name[node_id] = graph_name
 
-        config = node_data.get("config", {})
+        config = node_data.setdefault("config", {})
         config["node_type"] = node_type
         config["node_name"] = node_name
         config["graph_name"] = graph_name
@@ -208,8 +209,9 @@ async def _register_nodes(
             prompt_of(config)
         except PromptShapeError as exc:
             raise WorkflowCompilationError(f"'{node_name}': {exc.message}") from None
-        if pii_guard_config is not None:
-            config["pii_guard_config"] = pii_guard_config
+        guard = guard_in_run(pii_guard_config, nodes, config.get("pii_guard_config"))
+        if guard is not None:
+            config["pii_guard_config"] = guard
 
         tool_names = [
             (s if isinstance(s, str) else s.get("name", "") or s.get("skill_name", ""))
@@ -489,6 +491,12 @@ async def _inject_all_orchestration(
         first_cfg = deferred_plan_routers[0][2]
         fallback_template_map = first_cfg.get("agent_template_map") or {}
 
+    # The evaluator judges the text of each agent under the guard of that agent.
+    agent_guards = {
+        node_id_to_name[node["id"]]: node["config"].get("pii_guard_config")
+        for node in nodes if node_id_to_type.get(node["id"]) == "agent"
+    }
+
     orchestrated: set[str] = set()
 
     for sup_id in supervisor_ids:
@@ -530,6 +538,7 @@ async def _inject_all_orchestration(
                 builder, sup_name, agent_targets,
                 supervisor_llm_config=sup_llm_config,
                 pii_guard_config=pii_guard_config,
+                agent_guards=agent_guards,
                 agent_template_map=fallback_template_map,
             )
             orchestrated.add(sup_name)
@@ -562,6 +571,7 @@ async def _inject_all_orchestration(
             agent_targets_via_router,
             supervisor_llm_config=sup_llm_config,
             pii_guard_config=pii_guard_config,
+            agent_guards=agent_guards,
         )
         orchestrated.add(sup_name)
 
@@ -582,6 +592,7 @@ async def _inject_orchestration_with_visible_router(
     *,
     supervisor_llm_config: dict[str, Any] | None = None,
     pii_guard_config: dict[str, Any] | None = None,
+    agent_guards: dict[str, dict[str, Any] | None],
 ) -> None:
     """Register the user-visible plan router and inject evaluator / final_response.
 
@@ -604,6 +615,7 @@ async def _inject_orchestration_with_visible_router(
         "node_type": "evaluator",
         "node_name": _EVALUATOR_GRAPH_NAME,
         "graph_name": _EVALUATOR_GRAPH_NAME,
+        "agent_guards": agent_guards,
     }
     final_response_config = {
         "node_type": "final_response",
@@ -674,6 +686,7 @@ async def _inject_orchestration_nodes_hidden(
     *,
     supervisor_llm_config: dict[str, Any] | None = None,
     pii_guard_config: dict[str, Any] | None = None,
+    agent_guards: dict[str, dict[str, Any] | None],
     agent_template_map: dict[str, list[dict[str, str]]] | None = None,
 ) -> None:
     """Fallback: auto-inject a hidden plan router when no user-placed router exists.
@@ -705,6 +718,7 @@ async def _inject_orchestration_nodes_hidden(
         "node_type": "evaluator",
         "node_name": _EVALUATOR_GRAPH_NAME,
         "graph_name": _EVALUATOR_GRAPH_NAME,
+        "agent_guards": agent_guards,
     }
     final_response_config = {
         "node_type": "final_response",
@@ -870,6 +884,7 @@ async def _inject_sequential_evaluators(
             "agent_graph_name": agent_graph_name,
             "task_description": task_description,
             "max_retries": max_retries,
+            "pii_guard_config": config.get("pii_guard_config"),
         }
 
         eval_fn = await create_node_callable("sequential_evaluator", eval_config)

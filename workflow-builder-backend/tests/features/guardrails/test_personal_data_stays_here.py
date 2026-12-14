@@ -305,24 +305,43 @@ def test_switched_off_it_is_the_model_itself():
     assert wrap_with_pii_guard(model, {"enabled": False}) is model
 
 
-async def test_the_guard_of_the_workflow_also_holds_where_a_person_is_shown_the_work(fake_db, monkeypatch):
-    """A model puts that in order first."""
-    model = Model("In order")
+@pytest.fixture
+def shown(fake_db, monkeypatch):
+    """What a person is shown of this work of an agent, and what the model that puts it in order was given."""
+    async def shown(work: str, **guard) -> tuple[str, list[str]]:
+        model = Model("In order")
 
-    async def saver():
-        return MemorySaver()
+        async def saver():
+            return MemorySaver()
 
-    async def no_log(*args, **kwargs):
-        return None
+        async def no_log(*args, **kwargs):
+            return None
 
-    monkeypatch.setattr(llm_provider, "ChatLiteLLM", lambda **kwargs: model)
-    monkeypatch.setattr(workflow_compiler, "_create_checkpointer", saver)
-    monkeypatch.setattr(human_node.activity_manager, "log_event", no_log)
-    person = {"id": "p", "node_type": "human", "name": "Boss", "config": {"llm_config": {"llm": {"vendor_name": "openai", "name": "gpt"}}}}
-    compiled, _ = await workflow_compiler.compile_workflow("wf-1", {
-        "name": "A", "nodes": [{"id": "s", "node_type": "start", "name": "s"}, person],
-        "edges": [{"id": "e", "source_id": "s", "target_id": "p"}], "pii_guard_config": {"enabled": True, "pii_types": ALL},
-    })
-    state = {"messages": [AIMessage("Write to ann@example.com", additional_kwargs={"agent": "a"})]}
-    stopped = await compiled.ainvoke(state, {"configurable": {"thread_id": "t"}})
-    assert stopped["__interrupt__"] and model.got[-1].content == "Write to [REDACTED_EMAIL]"
+        monkeypatch.setattr(llm_provider, "ChatLiteLLM", lambda **kwargs: model)
+        monkeypatch.setattr(workflow_compiler, "_create_checkpointer", saver)
+        monkeypatch.setattr(human_node.activity_manager, "log_event", no_log)
+        llm = {"llm": {"vendor_name": "openai", "name": "gpt"}}
+        compiled, _ = await workflow_compiler.compile_workflow("wf-1", {
+            "name": "A", "pii_guard_config": {"enabled": True, "pii_types": ALL, **guard},
+            "nodes": [{"id": "s", "node_type": "start", "name": "s"}, {"id": "p", "node_type": "human", "name": "Boss", "config": {"llm_config": llm}}],
+            "edges": [{"id": "e", "source_id": "s", "target_id": "p"}],
+        })
+        state = {"messages": [AIMessage(work, additional_kwargs={"agent": "a"})]}
+        stopped = await compiled.ainvoke(state, {"configurable": {"thread_id": "t"}})
+        return stopped["__interrupt__"][0].value["content"], [str(m.content) for m in model.got or []]
+
+    return shown
+
+
+@pytest.mark.parametrize("guard", [
+    {}, {"strategy": "mask"}, {"strategy": "block"}, {"apply_to_input": False, "apply_to_output": True},
+    {"apply_to_input": False, "apply_to_output": True, "strategy": "block"},
+])
+async def test_a_person_is_shown_the_work_as_it_is_and_no_model_the_personal_data(shown, guard):
+    """Whoever approves a mail must see to whom it goes. So it is not put in order by the model."""
+    assert await shown("Write to ann@example.com", **guard) == ("Write to ann@example.com", [])
+
+
+async def test_work_without_personal_data_is_put_in_order_for_a_person(shown):
+    content, given = await shown("Write to the team")
+    assert content == "In order" and given[-1] == "Write to the team"

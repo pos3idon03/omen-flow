@@ -2,6 +2,7 @@
 
 from typing import Any
 
+from app.features.guardrails.pii_guardrails import text_to_search_with
 from app.features.rag.conversation_stores import thread_of
 from app.features.workflow.agent_text import last_request, retrieved
 from app.utils.logger import get_logger
@@ -82,9 +83,10 @@ async def prepend_rag_context(
     messages: list,
     rag_rt: dict[str, Any],
     node_name: str,
+    pii_guard_config: dict[str, Any] | None,
 ) -> list:
     """Query the RAG store and prepend retrieved context to messages."""
-    query = extract_rag_query(messages)
+    query = text_to_search_with(extract_rag_query(messages), pii_guard_config)
     if not query:
         logger.warning("Agent '%s': no query found for RAG lookup", node_name)
         return messages

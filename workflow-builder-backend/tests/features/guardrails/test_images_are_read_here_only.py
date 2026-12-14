@@ -3,12 +3,13 @@
 from types import SimpleNamespace
 
 import fitz
+import httpx
 import pytest
 from langchain_core.messages import HumanMessage
 
 from app.features.channels import attachment_fetcher, file_processor, ocr_extractor
 from app.features.rag.document_processor import extract_text
-from app.features.workflow import agent_tester, node_tester, pdf_policy, workflow_executor, workflow_manager
+from app.features.workflow import agent_tester, node_tester, pdf_policy, workflow_compiler, workflow_executor, workflow_manager
 from app.features.workflow.human_message import build_human_message
 from app.graph.nodes import document_ingestion_node
 from tests.features.approvals.agent_kit import agent_config, one_agent
@@ -117,7 +118,7 @@ async def test_no_model_reads_it_and_the_agent_is_told(ask, send, asked, kind, m
 async def test_otherwise_a_model_reads_it_as_before(ask, send, asked, kind, mode, model, guard):
     given = await ask(await send(kind), mode, guard)
     assert set(asked) == {f"openai/{model}"} and "Seen by a model" in given and "not be read" not in given
-    assert ("image_url" in given) is (kind == "image")
+    assert ("[Attached image URL: " in given) is (kind == "image")  # this agent is of Gemini and has tools
 
 
 async def test_what_this_server_reads_in_an_image_is_given(ask, send, asked, monkeypatch):
@@ -139,8 +140,27 @@ async def test_without_a_guard_of_its_own_that_of_the_server_counts(ask, send, a
     assert "could not be read" in await ask(await send("image"), "llm_ocr", None) and asked == []
 
 
-async def test_a_guard_of_its_own_wins_over_that_of_the_server(ask, send, asked, server_holds_back):
-    assert "Seen by a model" in await ask(await send("image"), None, {"enabled": False}) and asked == ["openai/fallback"]
+@pytest.mark.parametrize("guard", NOT_HELD[1:])
+async def test_no_guard_of_its_own_allows_what_the_server_holds_back(ask, send, asked, server_holds_back, guard):
+    """The builder saves the switch with every agent, also when nobody has touched it."""
+    given = await ask(await send("image"), None, guard)
+    assert asked == [] and "could not be read" in given and "image_url" not in given
+
+
+async def test_one_agent_that_holds_back_images_is_enough_for_the_files_of_a_run(send, asked, monkeypatch):
+    """All agents of a workflow share its messages."""
+    async def get_manifest(workflow_id):
+        nodes = [{"node_type": "agent", "config": {"pii_guard_config": guard, "pdf_ocr_mode": "llm_ocr"}} for guard in guards]
+        return {"nodes": nodes, "pii_guard_config": shared}
+
+    monkeypatch.setattr(workflow_manager, "get_manifest", get_manifest)
+    for shared in (None, NOT_HELD[1]):
+        guards = [{"enabled": False}, HELD]
+        [read] = await workflow_executor._ensure_attachments_processed([await send("image")], "wf-1", ME)
+        assert asked == [] and read["unread"]
+    shared, guards = None, [{"enabled": False}, NOT_HELD[1]]
+    [read] = await workflow_executor._ensure_attachments_processed([await send("image")], "wf-1", ME)
+    assert asked == ["openai/reader"] and read["extracted_text"] == "Seen by a model"
 
 
 async def test_the_test_of_a_node_has_the_guard_of_its_workflow(fake_db, monkeypatch):
@@ -155,7 +175,16 @@ async def test_the_test_of_a_node_has_the_guard_of_its_workflow(fake_db, monkeyp
     monkeypatch.setattr(node_tester, "create_agent_node", node)
     with pytest.raises(Exception, match="could not be started"):
         _ = [e async for e in node_tester.run_agent_node_test_stream(NODE, "Go")]
-    assert built["pii_guard_config"] == HELD
+    assert HELD.items() <= built["pii_guard_config"].items()
+
+
+async def test_one_agent_that_holds_back_images_is_enough_for_the_test_of_another_node(send, asked, team, fake_db):  # noqa: F811
+    team.says("Done.")
+    fake_db.seed("workflows", {"id": WORKFLOW, "name": "A", "pii_guard_config": None})
+    for id, config in ((NODE, agent_config(guard={}, pdf_ocr_mode="llm_ocr")), (NODE[:-1] + "2", {"pii_guard_config": HELD})):
+        fake_db.seed("nodes", {"id": id, "workflow_id": WORKFLOW, "name": "A", "node_type": "agent", "config": config})
+    _ = [e async for e in node_tester.run_agent_node_test_stream(NODE, "Go", [await send("image")], ME)]
+    assert asked == [] and "could not be read" in str(team.model.seen[0])
 
 
 async def test_while_the_guard_of_a_workflow_is_not_known_no_model_is_asked(send, asked, monkeypatch):
@@ -175,6 +204,73 @@ async def test_a_bot_reads_a_file_before_the_workflow_is_chosen(send, asked, ser
     got = (await attachment_fetcher.process_file(data, name, mime, folder="channels/c-1")).model_dump()
     assert asked == [] and got["unread"]
     assert "could not be read" in build_human_message("Go", [got]).content
+
+
+@pytest.fixture
+def by_telegram(send, flow, team, monkeypatch):  # noqa: F811
+    """Send the card to a Telegram bot, whose channel starts this workflow. Returns what the first agent is given."""
+    real = httpx.AsyncClient
+
+    def answer(request):
+        if "getFile" in request.url.path:
+            return httpx.Response(200, json={"result": {"file_path": "d/1"}})
+        return httpx.Response(200, content=FILES["image"][0])
+
+    async def by_telegram(manifest: dict, after_reading=lambda: None) -> str:
+        async def compiled(workflow_id):
+            return await workflow_compiler.compile_workflow(workflow_id, manifest)
+
+        team.says("Done.")
+        monkeypatch.setattr(workflow_executor, "_get_or_compile", compiled)
+        with monkeypatch.context() as patched:
+            patched.setattr(httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(answer)))
+            sent = await attachment_fetcher.fetch_telegram_attachments("1:a", {"photo": [{"file_id": "f"}]}, folder="channels/c-1")
+        after_reading()
+        await workflow_executor.execute_from_trigger("wf-1", "telegram", {"text": "Go"}, attachments=sent, thread_id="t-1")
+        return str(team.model.seen[0])
+
+    return by_telegram
+
+
+@pytest.mark.parametrize("by", ["workflow", "agent"])
+async def test_a_bot_leaves_an_image_to_the_rule_of_the_workflow_that_is_chosen(by_telegram, asked, by):
+    """The file comes before anybody knows which one that is."""
+    given = await by_telegram(
+        {**one_agent(agent_config(guard={})), "pii_guard_config": HELD} if by == "workflow"
+        else one_agent(agent_config(guard={}, pii_guard_config=HELD)),
+    )
+    assert asked == [] and "could not be read. Tell the user" in given and "Attached image URL" not in given
+
+
+@pytest.mark.parametrize("guard", NOT_HELD)
+async def test_a_model_reads_the_image_of_a_bot_once_the_workflow_allows_it(by_telegram, asked, guard):
+    def not_yet():
+        assert asked == []
+
+    given = await by_telegram({**one_agent(agent_config(guard={})), "pii_guard_config": guard}, not_yet)
+    assert asked == ["openai/fallback"] and "Seen by a model" in given and "not be read" not in given
+
+
+@pytest.mark.parametrize("held", [True, False])
+async def test_an_image_of_a_bot_that_cannot_be_opened_again_still_goes_to_the_agent_if_it_may(by_telegram, asked, monkeypatch, held):
+    """Only its text is missing then. The agent can look at the image itself."""
+    async def gone(path):
+        raise ConnectionError
+
+    given = await by_telegram(
+        one_agent(agent_config(guard={}, pii_guard_config={**HELD, "hold_back_images": held})),
+        lambda: monkeypatch.setattr(file_processor.storage_dal, "download_file", gone),
+    )
+    assert asked == [] and ("could not be read. Tell the user" in given) is held
+    assert ("[Attached image URL: " in given) is not held and "image_url" not in given
+
+
+async def test_what_this_server_reads_in_an_image_of_a_bot_is_not_read_again(by_telegram, asked, monkeypatch):
+    async def reads(*args):
+        return "Text on the card"
+
+    monkeypatch.setattr(ocr_extractor, "_ocr_via_documents_reader", reads)
+    assert "Text on the card" in await by_telegram(one_agent(agent_config(guard={}))) and asked == []
 
 
 @pytest.mark.parametrize("held", [True, False])
@@ -201,3 +297,25 @@ async def test_the_node_for_documents_does_the_same(send, asked, monkeypatch, gu
     said = done["messages"][0].content
     held = guard["hold_back_images"]
     assert bool(asked) is not held and ("1 image could not be read" in said) is held
+
+
+@pytest.mark.parametrize("held", [True, False])
+async def test_it_does_so_too_for_an_agent_after_it(send, asked, flow, team, monkeypatch, held):  # noqa: F811
+    async def embedded(chunks, *args, **kwargs):
+        return len(chunks)
+
+    monkeypatch.setattr(document_ingestion_node, "embed_and_store_chunks", embedded)
+    team.says("Done.")
+    manifest = one_agent(agent_config(guard={}, pii_guard_config={**HELD, "hold_back_images": held}))
+    manifest["nodes"].append({"id": "d", "node_type": "document_ingestion", "name": "Docs", "config": {"embedding_model": "ollama/e"}})
+    manifest["edges"] = [
+        {"id": "e1", "source_id": "s", "target_id": "d"}, {"id": "e2", "source_id": "d", "target_id": "n1"},
+        {"id": "e3", "source_id": "n1", "target_id": "e"},
+    ]
+    await flow.compile(manifest)
+    path = (await send("image"))["storage_path"]
+    line = f"[Attachment info: storage_path='{path}', filename='card.png', mime_type='image/png']"
+    await flow.compiled.ainvoke(
+        {"messages": [HumanMessage(line)], "thread_id": "t-9", "requester_user_id": ME}, {"configurable": {"thread_id": "t-9"}},
+    )
+    assert bool(asked) is not held

@@ -103,8 +103,6 @@ Rules:
 - Respond ONLY with a numbered list, nothing else.
 
 Available tools: {tool_names}
-
-User request: {user_request}
 """
 
 
@@ -139,11 +137,11 @@ async def maybe_plan(
     planning_prompt = _PLANNING_PROMPT.format(
         max_steps=_MAX_PLAN_STEPS,
         tool_names=tool_names,
-        user_request=user_message[:2000],
     )
 
     try:
         response = await llm.ainvoke(
+            # The request stands only in the second message: the guard for personal data does not clean the first.
             [SystemMessage(content=planning_prompt), HumanMessage(content=user_message)],
             # Without the callbacks of the run: an agent's chat shows every answer that they report.
             config={"callbacks": []},

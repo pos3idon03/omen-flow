@@ -24,6 +24,7 @@ from app.features.tracing.tracing_projects import (
     project_scope,
 )
 from app.features.auth import ownership
+from app.features.guardrails.pii_guardrails import text_to_search_with
 from app.features.observability import activity_manager
 from app.features.shared_files import names, whose
 from app.features.templates.template_manager import begin_with_templates
@@ -716,7 +717,9 @@ async def _run_agent_stream(
     elif has_checkpointer:
         skill_ids = _extract_skill_ids_from_config(config)
         memory_context, soul_summary = await asyncio.gather(
-            _retrieve_agent_memories_safe(agent_id, message, tool_ids=skill_ids),
+            _retrieve_agent_memories_safe(
+                agent_id, text_to_search_with(message, config.get("pii_guard_config")), tool_ids=skill_ids,
+            ),
             _retrieve_soul_context_safe(agent_row),
         )
         query = _build_initial_state(
@@ -734,7 +737,9 @@ async def _run_agent_stream(
         history = await _load_chat_history(agent_id, thread_id)
         skill_ids = _extract_skill_ids_from_config(config)
         memory_context, soul_summary = await asyncio.gather(
-            _retrieve_agent_memories_safe(agent_id, message, tool_ids=skill_ids),
+            _retrieve_agent_memories_safe(
+                agent_id, text_to_search_with(message, config.get("pii_guard_config")), tool_ids=skill_ids,
+            ),
             _retrieve_soul_context_safe(agent_row),
         )
         query = _build_initial_state(

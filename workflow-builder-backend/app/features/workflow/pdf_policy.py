@@ -4,7 +4,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.features.channels.long_documents import Room
-from app.features.guardrails.pii_guardrails import holds_back_images
+from app.features.guardrails.pii_guardrails import guard_in_run, holds_back_images, strictest_guard
+from app.models.pii import PIIType
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -114,17 +115,27 @@ async def resolve_llm_for_ocr() -> ResolvedOcrLlm | None:
 
 
 def resolve_guard_from_manifest(manifest: dict[str, Any]) -> dict[str, Any] | None:
-    """The guard for the files of a message: that of the workflow, as in ``compile_workflow``.
+    """The guard for the files of a message: that of the workflow, or of its first agent, as in ``compile_workflow``."""
+    nodes = manifest.get("nodes", [])
+    guards = ((node.get("config") or {}).get("pii_guard_config") for node in nodes if node.get("node_type") == "agent")
+    return guard_in_run(manifest.get("pii_guard_config"), nodes, next(guards, None))
 
-    Without one it is that of an agent. All of them get the files, so one that holds back images is enough.
-    """
-    if manifest.get("pii_guard_config") is not None:
-        return manifest["pii_guard_config"]
-    guards = [
-        (node.get("config") or {}).get("pii_guard_config")
-        for node in manifest.get("nodes", []) if node.get("node_type") == "agent"
-    ]
-    return next(filter(holds_back_images, guards), guards[0] if guards else None)
+
+def guard_of_whole_run(manifest: dict[str, Any]) -> dict[str, Any]:
+    """The guard for a model that sees what all nodes of a workflow have said, see ``strictest_guard``."""
+    nodes = manifest.get("nodes", [])
+    return strictest_guard([manifest.get("pii_guard_config"), *((n.get("config") or {}).get("pii_guard_config") for n in nodes)])
+
+
+async def guard_of_workflow(workflow_id: str) -> dict[str, Any]:
+    """``guard_of_whole_run`` of a saved workflow. While it is not known, nothing personal goes out."""
+    from app.features.workflow.workflow_manager import get_manifest
+
+    try:
+        return guard_of_whole_run(await get_manifest(workflow_id))
+    except Exception as exc:
+        logger.warning("The guard of a workflow is not known: %s", type(exc).__name__)
+        return strictest_guard([{"enabled": True, "pii_types": list(PIIType), "hold_back_images": True}])
 
 
 async def reading_options(mode: str | None, pii_guard_config: dict[str, Any] | None = None) -> dict[str, Any]:

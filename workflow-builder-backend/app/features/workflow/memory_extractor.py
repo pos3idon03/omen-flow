@@ -74,12 +74,14 @@ async def extract_and_store_memories(
     plan: list[dict[str, Any]] | None = None,
     agent_feedback: dict[str, Any] | None = None,
     tool_map: dict[str, str] | None = None,
+    pii_guard_config: dict[str, Any] | None = None,
 ) -> int:
     """Analyse a completed run and store extracted memories.
 
     *tool_map* is an optional ``{tool_id: tool_name}`` dict for tools
     that were active during the run.  When provided the LLM can tag
     memories with specific tool IDs so they become tool-scoped.
+    ``pii_guard_config`` is that of the whole run.
 
     Returns the number of memories stored.
     """
@@ -94,7 +96,7 @@ async def extract_and_store_memories(
     )
 
     try:
-        raw_memories = await _extract_memories_via_llm(run_summary)
+        raw_memories = await _extract_memories_via_llm(run_summary, pii_guard_config)
     except Exception as exc:
         logger.warning("Memory extraction LLM call failed (non-fatal): %s", type(exc).__name__)
         return 0
@@ -164,10 +166,10 @@ async def extract_and_store_memories(
     return inserted
 
 
-async def _extract_memories_via_llm(run_summary: str) -> list[dict[str, str]]:
+async def _extract_memories_via_llm(run_summary: str, pii_guard_config: dict[str, Any] | None) -> list[dict[str, str]]:
     """Call the system LLM to extract structured memories from a run summary."""
     llm_config = await get_system_llm_config("primary")
-    llm = init_chat_llm_from_db(llm_config)
+    llm = init_chat_llm_from_db(llm_config, pii_guard_config)
 
     response = await llm.ainvoke([
         SystemMessage(content=_EXTRACTION_SYSTEM_PROMPT),

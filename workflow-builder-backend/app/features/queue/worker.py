@@ -673,6 +673,7 @@ async def run_memory_extraction(
 ) -> dict[str, Any]:
     """Extract and store long-term memories from a completed workflow run."""
     from app.features.workflow.memory_extractor import extract_and_store_memories
+    from app.features.workflow.pdf_policy import guard_of_workflow
 
     try:
         messages_raw: list[dict[str, Any]] = []
@@ -701,6 +702,7 @@ async def run_memory_extraction(
             plan=[],
             agent_feedback={},
             tool_map=tool_map or {},
+            pii_guard_config=await guard_of_workflow(workflow_id),
         )
         logger.info("Memory extraction complete: workflow=%s stored=%d", workflow_id, stored)
         return {"status": "completed", "memories_stored": stored}

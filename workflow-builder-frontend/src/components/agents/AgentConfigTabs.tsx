@@ -1,7 +1,8 @@
-import { useId, useState, useMemo, useEffect, useRef } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import Input from '../shared/Input';
 import TextArea from '../shared/TextArea';
 import Select from '../shared/Select';
+import Toggle from '../shared/Toggle';
 import Button from '../shared/Button';
 import ModelSummary from '../shared/ModelSummary';
 import SaveError from '../shared/SaveError';
@@ -32,6 +33,7 @@ import { useTemplateStore } from '../../stores/templateStore';
 import { useRAGStore } from '../../stores/ragStore';
 import { useUIStore } from '../../stores/uiStore';
 import type { PIIGuardConfig, PIIStrategy, PIITypeKey } from '../../types/workflow';
+import { HOLD_BACK_IMAGES_HELP } from '../../types/workflow';
 import {
   Cpu, Wrench, BookOpen, Shield,
   Plus, Trash2, Users, FileSpreadsheet, ChevronDown, Save, Database, X,
@@ -94,50 +96,6 @@ const DEFAULT_PII_CONFIG: PIIGuardConfig = {
   apply_to_output: false,
   whitelisted_emails: [],
 };
-
-function PIIToggle({
-  checked,
-  onChange,
-  label,
-  description,
-  disabled,
-}: {
-  checked: boolean;
-  onChange: (v: boolean) => void;
-  label: string;
-  description?: string;
-  disabled?: boolean;
-}) {
-  const id = useId();
-  return (
-    <label className={`flex items-center justify-between gap-3 group ${disabled ? 'cursor-not-allowed' : 'cursor-pointer'}`}>
-      <div className="flex-1 min-w-0">
-        <span id={`${id}-label`} className="text-sm text-spotify-white font-medium">{label}</span>
-        {description && (
-          <p id={`${id}-help`} className="text-xs text-spotify-silver mt-0.5">{description}</p>
-        )}
-      </div>
-      <button
-        type="button"
-        role="switch"
-        aria-checked={checked}
-        aria-labelledby={`${id}-label`}
-        aria-describedby={description ? `${id}-help` : undefined}
-        disabled={disabled}
-        onClick={() => onChange(!checked)}
-        className={`relative inline-flex h-5 w-9 shrink-0 rounded-full transition-colors duration-200
-          disabled:opacity-50 disabled:cursor-not-allowed
-          ${checked ? 'bg-spotify-green' : 'bg-spotify-gray'}`}
-      >
-        <span
-          className={`pointer-events-none inline-block h-4 w-4 rounded-full bg-white shadow
-            transform transition-transform duration-200 mt-0.5
-            ${checked ? 'translate-x-4 ml-0.5' : 'translate-x-0.5'}`}
-        />
-      </button>
-    </label>
-  );
-}
 
 export default function AgentConfigTabs({
   name,
@@ -584,7 +542,7 @@ export default function AgentConfigTabs({
                   <p className="text-sm text-spotify-silver">PII Guardrails</p>
                 </div>
 
-                <PIIToggle
+                <Toggle
                   checked={piiCfg.enabled}
                   onChange={(v) => patchPii({ enabled: v })}
                   label="Enable PII guardrails"
@@ -610,7 +568,7 @@ export default function AgentConfigTabs({
                       </p>
                       <div className="grid grid-cols-2 gap-2">
                         {ALL_PII_TYPES.map(({ key, label }) => (
-                          <PIIToggle
+                          <Toggle
                             key={key}
                             checked={piiCfg.pii_types.includes(key)}
                             onChange={() => togglePiiType(key)}
@@ -624,20 +582,20 @@ export default function AgentConfigTabs({
                       <p className="text-sm text-spotify-silver font-medium mb-3">
                         Scan direction
                       </p>
-                      <PIIToggle
+                      <Toggle
                         checked={piiCfg.apply_to_input}
                         onChange={(v) => patchPii({ apply_to_input: v })}
                         label="Scan user input"
                         description="Check messages sent to the LLM"
                       />
-                      <PIIToggle
+                      <Toggle
                         checked={piiCfg.apply_to_input && !!piiCfg.hold_back_images}
                         onChange={(v) => patchPii({ hold_back_images: v })}
                         label="Hold back images"
-                        description="Images can't be checked for personal data. When on, they are not sent to the model, and scans are read only on this server, which can be less accurate."
+                        description={HOLD_BACK_IMAGES_HELP}
                         disabled={!piiCfg.apply_to_input}
                       />
-                      <PIIToggle
+                      <Toggle
                         checked={piiCfg.apply_to_output}
                         onChange={(v) => patchPii({ apply_to_output: v })}
                         label="Scan LLM output"
