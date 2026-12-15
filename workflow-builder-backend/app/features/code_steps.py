@@ -14,6 +14,7 @@ from typing import Any
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from app.features.tools.code_executor import CodeExecResult, CodeExecutor
+from app.features.tools.sandbox_tool import SandboxBusyError
 from app.utils.errors import WorkflowBuilderError
 from app.utils.llm_content import extract_text_content
 
@@ -98,8 +99,11 @@ def _script(code: str, value: Any) -> str:
 
 
 async def _execute(script: str, timeout: int) -> CodeExecResult:
-    """Run in a sandbox of its own, which is removed afterwards: no step sees the files of another."""
-    executor = CodeExecutor()
+    """Run in a sandbox of its own, from the steps' pool, which is removed afterwards.
+
+    No step sees the files of another, and none ends the sandbox of a conversation to get one.
+    """
+    executor = CodeExecutor(kind="step")
     try:
         return await executor.execute_code(script, timeout=timeout)
     finally:
@@ -107,7 +111,10 @@ async def _execute(script: str, timeout: int) -> CodeExecResult:
 
 
 async def run_code(code: str, value: Any, timeout: int = 30) -> StepResult:
-    result = await _execute(_script(code, value), timeout)
+    try:
+        result = await _execute(_script(code, value), timeout)
+    except SandboxBusyError as exc:
+        return StepResult(False, None, "", exc.message)
     if result.timed_out:
         return StepResult(False, None, result.stdout, f"The step took longer than {timeout} seconds.")
     printed, found, answer = result.stdout.rpartition(MARKER)

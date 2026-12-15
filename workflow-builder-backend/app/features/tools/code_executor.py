@@ -49,8 +49,8 @@ class CodeExecutor:
         await executor.cleanup()
     """
 
-    def __init__(self) -> None:
-        self._session = SandboxSession()
+    def __init__(self, kind: str = "conversation") -> None:
+        self._session = SandboxSession(kind)
         self._exec_counter = 0
 
     async def setup(self, allowed_packages: list[str] | None = None) -> str:
