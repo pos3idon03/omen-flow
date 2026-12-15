@@ -389,8 +389,9 @@ async def _enqueue_consolidation(workflow_id: str, org_id: str) -> None:
         from app.features.queue.redis_pool import redis_manager
 
         pool = redis_manager.arq_pool
-        await pool.enqueue_job("run_memory_consolidation", workflow_id, org_id)
-        logger.info("Enqueued memory consolidation for workflow=%s", workflow_id)
+        # None while this job waits, runs, or has ended within the hour that arq keeps its result.
+        if await pool.enqueue_job("run_memory_consolidation", workflow_id, org_id, _job_id=f"memory_consolidation:{workflow_id}"):
+            logger.info("Enqueued memory consolidation for workflow=%s", workflow_id)
     except Exception as exc:
         logger.warning("Failed to enqueue memory consolidation (non-fatal): %s", type(exc).__name__)
 
@@ -401,7 +402,8 @@ async def _enqueue_tool_consolidation(tool_id: str, org_id: str) -> None:
         from app.features.queue.redis_pool import redis_manager
 
         pool = redis_manager.arq_pool
-        await pool.enqueue_job("run_tool_memory_consolidation", tool_id, org_id)
-        logger.info("Enqueued tool memory consolidation for tool=%s", tool_id)
+        # None while this job waits, runs, or has ended within the hour that arq keeps its result.
+        if await pool.enqueue_job("run_tool_memory_consolidation", tool_id, org_id, _job_id=f"tool_memory_consolidation:{tool_id}"):
+            logger.info("Enqueued tool memory consolidation for tool=%s", tool_id)
     except Exception as exc:
         logger.warning("Failed to enqueue tool memory consolidation (non-fatal): %s", type(exc).__name__)

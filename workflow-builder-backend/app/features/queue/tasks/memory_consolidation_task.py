@@ -2,7 +2,8 @@
 
 When a workflow accumulates more than the consolidation threshold (default 50),
 this task groups memories by type, asks the system LLM to produce condensed
-summaries, deletes the originals, and inserts the consolidated replacements.
+summaries, inserts them, and deletes the originals once all of them are stored.
+A failure on the way leaves duplicates, which the next time merges, and loses none.
 
 Tool-scoped memories are consolidated per (memory_type, tool_id) so that
 tool-level learnings remain correctly attributed after compression.
@@ -194,9 +195,6 @@ async def _consolidate_and_replace(
         logger.warning("Consolidation embedding failed: %s", type(exc).__name__)
         return 0, 0
 
-    old_ids = [str(m["id"]) for m in memories]
-    deleted = await memory_dal.delete_memories(old_ids)
-
     rows = []
     for item, emb in zip(consolidated, embeddings):
         row: dict[str, Any] = {
@@ -214,6 +212,13 @@ async def _consolidate_and_replace(
         rows.append(row)
 
     inserted = await memory_dal.insert_memories(rows)
+    if inserted < len(consolidated):
+        logger.warning(
+            "Only %d of %d consolidated memories stored, the old ones stay (type=%s, %s)",
+            inserted, len(consolidated), memory_type, label,
+        )
+        return 0, inserted
+    deleted = await memory_dal.delete_memories([str(m["id"]) for m in memories])
 
     logger.info(
         "Consolidated %d -> %d memories (type=%s, %s)",
