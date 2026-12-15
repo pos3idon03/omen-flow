@@ -5,10 +5,9 @@ from langchain_core.messages import AIMessage, ToolMessage
 
 from app.features.workflow import workflow_executor
 from app.graph.nodes import crew_agent, plan_execute_agent
-from app.graph.nodes.agent_node import factory
 from app.graph.nodes.agent_node.schema_utils import GuardApprovalRequired
 from app.graph.nodes.agent_node.tool_execution import execute_tool_calls
-from tests.features.approvals.agent_kit import IN_APP, IN_SLACK, agent_config, asks, call, one_agent
+from tests.features.approvals.agent_kit import IN_APP, IN_SLACK, agent_config, asks, call, in_agent_node, one_agent
 
 MAIL = call("send_mail", "c1", to="a@example.com")
 SEND = ("send_mail", {"to": "a@example.com"})
@@ -117,7 +116,7 @@ def stored(monkeypatch):
                 e.results = [r for r in e.results if r.tool_call_id not in {q["call"]["id"] for q in queued}]
                 raise
 
-        monkeypatch.setattr(factory, "execute_tool_calls", keep)
+        in_agent_node(monkeypatch, execute_tool_calls=keep)
 
     return store
 

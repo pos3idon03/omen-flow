@@ -16,7 +16,8 @@ from app.features.simulator import suite_runner
 from app.features.tools import tool_playground
 from app.features.workflow import agent_tester, chat_title_generator, memory_retriever, node_tester, workflow_compiler, workflow_executor
 from app.graph.nodes import code_exec_agent, human_node
-from app.graph.nodes.agent_node import adaptive_planner, factory
+from app.graph.nodes.agent_node import adaptive_planner
+from tests.features.approvals.agent_kit import in_agent_node
 from tests.features.simulator.suites import run_suite
 
 HELD = {"enabled": True, "pii_types": ["email"], "hold_back_images": True}
@@ -116,8 +117,7 @@ def with_a_tool(monkeypatch):
         return None
 
     monkeypatch.setenv("FORCE_FIRST_TOOL_CALL", "false")
-    monkeypatch.setattr(factory, "load_tools_and_instructions", load)
-    monkeypatch.setattr(factory, "maybe_plan", none)
+    in_agent_node(monkeypatch, load_tools_and_instructions=load, maybe_plan=none)
 
 
 IN_STEPS = [{"type": "text", "text": "First read the card of ann@example.com, then write a report"}, ASKED[1]]
@@ -126,7 +126,7 @@ IN_STEPS = [{"type": "text", "text": "First read the card of ann@example.com, th
 @pytest.mark.parametrize("guard", [HELD, SENT])
 async def test_the_model_that_plans_the_work_gets_what_the_agent_gets(hosted, with_a_tool, monkeypatch, guard):
     """With a tool, an agent of Gemini has the address of the image in its text."""
-    monkeypatch.setattr(factory, "maybe_plan", adaptive_planner.maybe_plan)
+    in_agent_node(monkeypatch, maybe_plan=adaptive_planner.maybe_plan)
     await go(in_a_row(node("a", "gemini-a", guard, skills=["s"])), IN_STEPS)
     [plans, *_] = hosted.given("gemini-a")
     assert "You are a task planner" in plans and "First read the card of [REDACTED_EMAIL], then" in plans

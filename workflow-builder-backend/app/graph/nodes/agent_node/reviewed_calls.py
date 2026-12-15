@@ -25,6 +25,7 @@ from langgraph.types import interrupt
 
 from app.utils.answer_words import approves, clearly_rejects
 from app.utils.errors import ActionCutOffError, ApprovalOutOfDateError, text_for_people
+from app.utils.llm_compat.shared import is_unknown_tool_answer
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -78,10 +79,15 @@ def is_clear_rejection(answer: Any) -> bool:
     return clearly_rejects(str(answer))
 
 
+def did_not_run(message: ToolMessage) -> bool:
+    """Whether this call certainly did nothing. One that failed while it ran may have done its work before."""
+    return is_rejected(message) or is_unknown_tool_answer(message) or bool(message.additional_kwargs.get("did_not_run"))
+
+
 def not_run(call: dict[str, Any], reason: str, **extra: Any) -> ToolMessage:
     return ToolMessage(
         content=f"Error: {reason}", tool_call_id=call.get("id") or "", name=call.get("name", ""),
-        additional_kwargs=extra,
+        additional_kwargs={"did_not_run": True, **extra},
     )
 
 

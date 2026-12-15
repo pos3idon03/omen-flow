@@ -64,19 +64,22 @@ async def invoke_model(
     node_name: str = "",
     fallbacks: Sequence[FallbackModel] | None = None,
     available_tool_names: Collection[str] | None = None,
+    broken_call_attempts: int = _BROKEN_CALL_MAX_ATTEMPTS,
 ) -> AIMessage:
     """The normalised reply of ``llm``, or of the first of ``fallbacks`` that gives one, when it fails for any reason.
 
     ``messages`` are the original ones: each model gets them as its own adapter prepares them. ``available_tool_names``
     are the tools bound to the models. A tool that the reply calls is not run here, and its name is never changed: it
     may not exist, and whoever carries out the calls tells the model so (``unknown_tool_answer``).
+    ``broken_call_attempts`` is how often each model is asked while its calls cannot be read.
 
-    When all models fail, the last error is raised. One that says why is preferred to that of an empty reply.
+    When all models fail, the last error is raised. One that says why is preferred to that of an empty reply. But when the
+    calls of ``llm`` could not be read, that is raised: whoever asks can help it to go on, whatever the others fail with.
     """
     try:
         return await _ask(
             llm, adapter.prepare_messages(messages, available_tool_names), adapter, node_name, "primary",
-            available_tool_names,
+            available_tool_names, broken_call_attempts,
         )
     except Exception as exc:
         failures = [exc]
@@ -97,7 +100,7 @@ async def invoke_model(
         try:
             reply = await _ask(
                 fallback_llm, its_adapter.prepare_messages(messages, available_tool_names), its_adapter, node_name, tier,
-                available_tool_names,
+                available_tool_names, broken_call_attempts,
             )
             reply.additional_kwargs["fallback_model"] = tier
             return reply
@@ -105,6 +108,8 @@ async def invoke_model(
             logger.warning("Agent '%s': %s fallback LLM also failed: %s", node_name, tier, type(exc).__name__)
             failures.append(exc)
 
+    if isinstance(failures[0], MalformedFunctionCallError):
+        raise failures[0]
     raise next((failure for failure in reversed(failures) if not isinstance(failure, IndexError)), failures[-1])
 
 
@@ -115,6 +120,7 @@ async def _ask(
     node_name: str,
     model_label: str,
     available_tool_names: Collection[str] | None,
+    broken_call_attempts: int,
 ) -> AIMessage:
     """Ask one model until it gives a reply that can be used. Raises when it does not, at once when the error will stay.
 
@@ -170,7 +176,7 @@ async def _ask(
             return adapter.normalize_reply(reply)
 
         broken_calls += 1
-        if broken_calls >= _BROKEN_CALL_MAX_ATTEMPTS:
+        if broken_calls >= broken_call_attempts:
             logger.warning(
                 "Agent '%s' [%s]: %s persisted after %d attempts", node_name, model_label, problem, broken_calls,
             )
@@ -187,7 +193,7 @@ async def _ask(
             messages = _shorten_tool_results(messages, node_name)
         logger.warning(
             "Agent '%s' [%s]: %s (attempt %d/%d), retrying…",
-            node_name, model_label, problem, broken_calls, _BROKEN_CALL_MAX_ATTEMPTS,
+            node_name, model_label, problem, broken_calls, broken_call_attempts,
         )
         await asyncio.sleep(_RETRY_BASE_DELAY * broken_calls)
 

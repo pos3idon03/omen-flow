@@ -4,11 +4,13 @@ import pytest
 from langgraph.types import RetryPolicy
 
 from app.features.queue import worker
+from app.features.tools import scratchpad_tool
 from app.features.workflow import pause_gate, workflow_compiler, workflow_executor
 from app.features.workflow.agent_tester import run_standalone_agent_stream
+from app.features.workflow.human_message import build_human_message
 from app.graph.nodes.agent_node import factory
 from app.utils.errors import WorkflowExecutionError
-from tests.features.approvals.agent_kit import agent_config, asks, call, one_agent
+from tests.features.approvals.agent_kit import agent_config, asks, call, in_agent_node, one_agent
 from tests.features.approvals.conftest import agents, answer, flow, rows, run, team, work  # noqa: F401
 
 READ = call("read_document_pages", "r1", document_id="doc-1")
@@ -93,7 +95,7 @@ async def breaks(flow, monkeypatch):  # noqa: F811
     async def fail(*args, **kwargs):
         raise RuntimeError("purple elephant")
 
-    return lambda: monkeypatch.setattr(factory, "build_agent_feedback", fail)
+    return lambda: in_agent_node(monkeypatch, build_agent_feedback=fail)
 
 
 async def test_a_failed_run_deletes_the_file(files, team, breaks):  # noqa: F811
@@ -141,3 +143,39 @@ async def test_the_chat_of_an_agent_deletes_it_at_the_end_of_its_turn(reader, ag
     assert reader.deleted == []
     await answer()
     assert "the first text" in team.told()[-1] and reader.deleted == ["doc-1"]
+
+
+@pytest.mark.parametrize("state,config,breaks,deleted,notes", [
+    ({"workflow_id": "wf-1"}, {}, False, [], False),
+    ({"agent_id": "a-1"}, {}, False, ["doc-1"], False),
+    ({"agent_id": "a-1", "workflow_id": "wf-1"}, {}, False, ["doc-1"], False),
+    ({"agent_id": "a-1"}, {}, True, ["doc-1"], False),
+    ({"agent_id": "a-1"}, {"_simulator_dry_run": True}, False, [], True),
+])
+async def test_an_agent_deletes_its_notes_and_only_outside_a_workflow_the_files(reader, team, monkeypatch, state, config, breaks, deleted, notes):  # noqa: F811
+    """Also when it fails. In a workflow the next agent still reads the files, and a simulation runs again with them."""
+    pads: dict = {}
+    monkeypatch.setattr(scratchpad_tool, "_scratchpads", pads)
+    reader.documents["doc-1"] = "the first text"
+    node = await factory.create_agent_node(agent_config(skill_approval_configs={}, **config))
+
+    async def wrote():
+        pads["t-1"] = ["a note"]
+
+    if not config:
+        team.during["create_note"] = wrote
+    else:
+        await wrote()
+    if breaks:
+        async def broken(*args, **kwargs):
+            raise RuntimeError("down")
+
+        in_agent_node(monkeypatch, build_agent_feedback=broken)
+    team.says(asks(call("create_note", "n1")), "Done.")
+    given = {"messages": [build_human_message("go", [file()])], "thread_id": "t-1", **state}
+    if breaks:
+        with pytest.raises(RuntimeError):
+            await node(given)
+    else:
+        await node(given)
+    assert (reader.deleted, bool(pads)) == (deleted, notes)

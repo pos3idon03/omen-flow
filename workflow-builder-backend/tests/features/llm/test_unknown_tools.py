@@ -10,11 +10,11 @@ from app.features.guardrails.pii_guardrails import wrap_with_pii_guard
 from app.features.tools import tool_playground
 from app.features.workflow.agent_text import FAILED
 from app.graph.nodes import crew_agent, plan_execute_agent
-from app.graph.nodes.agent_node import factory, solo_loop, validation
+from app.graph.nodes.agent_node import factory, solo_loop
 from app.graph.nodes.supervisor_node.state_inspection import build_iteration_status
 from app.utils.llm_compat import FallbackModel, adapter_for, invoke, invoke_model
 from tests.features.approvals import agent_kit
-from tests.features.approvals.agent_kit import IN_APP, agent_config, asks, call
+from tests.features.approvals.agent_kit import IN_APP, agent_config, asks, call, in_agent_node
 from tests.features.approvals.conftest import team  # noqa: F401
 
 GEMINI, OPENAI = {"vendor_name": "gemini", "name": "m"}, {"vendor_name": "openai", "name": "m"}
@@ -304,8 +304,10 @@ async def test_a_call_that_broke_off_is_answered_too(work, team, monkeypatch, br
     async def broken(*args, **kwargs):
         raise RuntimeError("down")
 
-    target = factory if breaks == "execute_tool_calls" else solo_loop.ToolRecoveryMiddleware
-    monkeypatch.setattr(target, breaks, broken)
+    if breaks == "execute_tool_calls":
+        in_agent_node(monkeypatch, execute_tool_calls=broken)
+    else:
+        monkeypatch.setattr(solo_loop.ToolRecoveryMiddleware, breaks, broken)
     team.says(asks(call("create_note", "c1", text="x")))
     result = await work("solo", OPENAI)
     assert status(result) == "failure" and result["messages"][-1].content == FAILED
@@ -325,7 +327,7 @@ async def test_a_second_attempt_that_fails_forgets_no_tool_of_either(work, team,
 
     monkeypatch.setenv("TASK_VALIDATION_MAX_RETRIES", "1")
     monkeypatch.setenv("TASK_VALIDATION_ENABLED", "true")
-    monkeypatch.setattr(validation, "validate_agent_task", judge)
+    in_agent_node(monkeypatch, validate_agent_task=judge)
     team.says(asks(call("searxng_search", "c1", text="y")), "Nothing.", *second)
     result = await work("solo", OPENAI)
     [feedback] = result["agent_feedback"].values()
@@ -334,20 +336,20 @@ async def test_a_second_attempt_that_fails_forgets_no_tool_of_either(work, team,
 
 
 async def test_nor_when_the_third_breaks_off(work, team, monkeypatch):  # noqa: F811
-    attempts = [solo_loop.run_solo]
+    attempts = [solo_loop.run_solo] * 2  # the first and the second
 
     async def judge(**kwargs):
         return TaskValidationResult(satisfied=False, reason="no", confidence=1.0, retry_instruction="Look")
 
-    async def second_only(**kwargs):
+    async def two_only(**kwargs):
         if not attempts:
             raise RuntimeError("down")
         return await attempts.pop()(**kwargs)
 
     monkeypatch.setenv("TASK_VALIDATION_MAX_RETRIES", "2")
     monkeypatch.setenv("TASK_VALIDATION_ENABLED", "true")
-    monkeypatch.setattr(validation, "validate_agent_task", judge)
-    monkeypatch.setattr(validation, "run_solo", second_only)
+    in_agent_node(monkeypatch, validate_agent_task=judge)
+    in_agent_node(monkeypatch, run_solo=two_only)
     team.says(asks(call("searxng_search", "c1", text="y")), "Nothing.", "Nothing again.")
     result = await work("solo", OPENAI)
     [feedback] = result["agent_feedback"].values()
@@ -379,7 +381,7 @@ async def test_a_second_attempt_that_breaks_off_after_a_tool_has_failed_too(work
     async def incomplete(*args, **kwargs):
         return SimpleNamespace(is_complete=False, missing_actions=["note"], retry_prompt="Write the note")
 
-    monkeypatch.setattr(factory, "validate_output", incomplete)
+    in_agent_node(monkeypatch, validate_output=incomplete)
     team.says("Here it is.", asks(call("create_note", "c1", text="x")), *[silent] * 3)
     result = await work("solo", OPENAI)
     assert result["messages"][-1].content == FAILED and status(result).startswith("failure")

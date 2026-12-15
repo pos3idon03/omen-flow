@@ -8,10 +8,9 @@ from langchain_core.tools import StructuredTool
 
 from app.features.tools import file_download_tool, sandbox_tool
 from app.features.tools.loaders import searxng
-from app.graph.nodes.agent_node import factory
 from app.graph.nodes.agent_node.tool_execution import build_guard_lookup
 from app.utils.tool_classifier import READ_ONLY_TOOLS
-from tests.features.approvals.agent_kit import IN_APP, agent_config, asks, call, one_agent
+from tests.features.approvals.agent_kit import IN_APP, agent_config, asks, call, in_agent_node, one_agent
 from tests.features.approvals.test_waiting_question_decides import say
 
 REPOSITORY = Path(__file__).resolve().parents[4]
@@ -106,7 +105,7 @@ def files(team, monkeypatch):
                      "tool_names": ["get_excel_download_link"]}]
         return tools, [], metadata, {"excel_create_workbook": "excel", "get_excel_download_link": "links"}, []
 
-    monkeypatch.setattr(factory, "load_tools_and_instructions", load)
+    in_agent_node(monkeypatch, load_tools_and_instructions=load)
 
 
 @pytest.mark.parametrize("guard,made", [(IN_APP, []), ({"enabled": False}, ["a.xlsx"])])
@@ -145,7 +144,7 @@ def reader(team, monkeypatch):
     async def back(_cfg):
         return [StructuredTool.from_function(coroutine=read, name=READ, description="reads a file")]
 
-    monkeypatch.setattr(factory, "load_tools_and_instructions", load)
+    in_agent_node(monkeypatch, load_tools_and_instructions=load)
     monkeypatch.setattr("app.features.tools.loaders.mcp.load_markitdown_toolkit", back)
 
 

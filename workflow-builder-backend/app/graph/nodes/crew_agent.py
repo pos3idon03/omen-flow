@@ -31,6 +31,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, Tool
 
 from app.features.tools.attached_document_tool import READ, SEARCH
 from app.features.workflow.agent_text import failed_text, note
+from app.graph.nodes.agent_node.manuals import Manuals
 from app.graph.nodes.agent_node.tool_recovery_middleware import ToolRecoveryMiddleware
 from app.utils.image_upload import extract_and_upload_images, keep_notice
 from app.utils.llm_compat import FallbackModel, VendorAdapter, extract_last_ai_text, invoke_model
@@ -140,6 +141,7 @@ async def run_crew(
     adapter: VendorAdapter,
     fallbacks: list[FallbackModel] | None = None,
     GuardApprovalRequired: type[Exception] | None = None,
+    manuals: Manuals | None = None,
 ) -> tuple[list[Any], str, list[dict[str, Any]]]:
     """Run the Team (Crew) loop.
 
@@ -241,6 +243,7 @@ async def run_crew(
             fallbacks=fallbacks,
             GuardApprovalRequired=GuardApprovalRequired,
             tool_name_to_skill_id=tool_name_to_skill_id,
+            manuals=manuals,
         )
         all_new_messages.extend(step_msgs)
 
@@ -296,6 +299,7 @@ async def _run_member_step(
     fallbacks: list[FallbackModel] | None = None,
     GuardApprovalRequired: type[Exception] | None = None,
     tool_name_to_skill_id: dict[str, str] | None = None,
+    manuals: Manuals | None = None,
 ) -> tuple[list[Any], str, list[dict[str, Any]]]:
     """Execute a single crew member's task via a mini ReAct loop.
 
@@ -304,6 +308,8 @@ async def _run_member_step(
     Returns ``(step_messages, status, pending_guard)``.
     """
     async def ask(model: Any, given: list[Any]) -> AIMessage:
+        if manuals:
+            given = manuals.added_to(given, new_messages, tool_map)
         return await invoke_model(
             model, given, adapter=adapter, node_name=node_name, fallbacks=fallbacks, available_tool_names=offered,
         )

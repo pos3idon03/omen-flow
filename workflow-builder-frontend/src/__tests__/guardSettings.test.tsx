@@ -82,6 +82,11 @@ describe.each(['agent', 'node'] as const)('guards of the %s form', (form) => {
     expect(screen.getByText('Not used when a supervisor plans the steps.')).toBeInTheDocument();
   });
 
+  it('says what the retries are for', async () => {
+    await open('Config', { execution_mode: 'solo' });
+    expect(screen.getByText(/when the model's tool calls cannot be read\. The first try asks the model three times\./)).toBeInTheDocument();
+  });
+
   it('cannot be saved without the Builder role', async () => {
     asRole('Viewer');
     await open('Config', {});

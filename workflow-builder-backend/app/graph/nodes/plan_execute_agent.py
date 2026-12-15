@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
 from app.features.workflow.agent_text import failed_text, note
+from app.graph.nodes.agent_node.manuals import Manuals
 from app.graph.nodes.agent_node.tool_recovery_middleware import ToolRecoveryMiddleware
 from app.utils.image_upload import extract_and_upload_images, keep_notice
 from app.utils.llm_compat import FallbackModel, VendorAdapter, extract_last_ai_text, invoke_model
@@ -99,7 +100,7 @@ async def run_plan_execute(
     fallbacks: list[FallbackModel] | None = None,
     GuardApprovalRequired: type[Exception] | None = None,
     tool_name_to_skill_id: dict[str, str] | None = None,
-    tool_metadata: list[dict[str, str]] | None = None,
+    manuals: Manuals | None = None,
 ) -> tuple[list[Any], str, list[dict[str, Any]]]:
     """Run the Plan & Execute loop.
 
@@ -156,7 +157,7 @@ async def run_plan_execute(
             prior_step_summaries=prior_step_summaries,
             completed_tools_across_steps=completed_tools_across_steps,
             tool_name_to_skill_id=tool_name_to_skill_id,
-            tool_metadata=tool_metadata,
+            manuals=manuals,
         )
         all_new_messages.extend(step_msgs)
 
@@ -276,12 +277,12 @@ async def _execute_step(
     prior_step_summaries: list[str] | None = None,
     completed_tools_across_steps: list[str] | None = None,
     tool_name_to_skill_id: dict[str, str] | None = None,
-    tool_metadata: list[dict[str, str]] | None = None,
+    manuals: Manuals | None = None,
 ) -> tuple[list[Any], str, list[dict[str, Any]]]:
     """Execute a single plan step via a mini ReAct loop.
 
     When *prior_step_summaries* is provided, the results of earlier plan
-    steps are injected as a ``SystemMessage`` so the LLM can reuse data
+    steps are added to the system prompt so the LLM can reuse data
     (e.g. document content) obtained in previous steps instead of
     redundantly calling tools again.
 
@@ -292,6 +293,8 @@ async def _execute_step(
     Returns ``(step_messages, status, pending_guard)``.
     """
     async def ask(model: Any, given: list[Any]) -> AIMessage:
+        if manuals:
+            given = manuals.added_to(given, new_messages, tool_map, step)
         return await invoke_model(
             model, given, adapter=adapter, node_name=node_name, fallbacks=fallbacks, available_tool_names=list(tool_map),
         )
@@ -300,12 +303,7 @@ async def _execute_step(
         content=f"Execute step {step_index}: {step}"
     )
 
-    step_context = []
-    if system_prompt:
-        step_context.append(SystemMessage(content=system_prompt))
-    step_context.extend(
-        m for m in base_messages if not isinstance(m, SystemMessage)
-    )
+    step_prompt = system_prompt
     if prior_step_summaries:
         summary_block = "\n\n".join(prior_step_summaries)
         if len(summary_block) > _MAX_PRIOR_STEP_SUMMARY_CHARS:
@@ -326,27 +324,18 @@ async def _execute_step(
                     f"The files they produced already exist."
                 )
 
-        step_context.append(SystemMessage(
-            content=(
-                f"[Results from prior plan steps — use this data instead of "
-                f"re-calling tools that were already executed]\n\n{summary_block}"
-                f"{tools_warning}"
-            ),
-        ))
-    # Inject step-specific tool instructions based on step text
-    if tool_metadata:
-        from app.features.workflow.tool_relevance import score_tool_relevance
-        from app.features.workflow.prompt_builder import build_tool_instructions
-        step_sources = score_tool_relevance(step, tool_metadata)
-        if step_sources:
-            step_tool_ref = build_tool_instructions(tool_metadata, step_sources)
-            if step_tool_ref:
-                step_context.append(SystemMessage(content=step_tool_ref))
-                logger.info(
-                    "Agent '%s' step %d: injected instructions for %s",
-                    node_name, step_index, ", ".join(sorted(step_sources)),
-                )
+        step_prompt = (
+            f"{step_prompt}\n\n"
+            f"[Results from prior plan steps — use this data instead of "
+            f"re-calling tools that were already executed]\n\n{summary_block}"
+            f"{tools_warning}"
+        ).lstrip()
 
+    # One system message, as not every vendor takes a second one.
+    step_context: list[Any] = [SystemMessage(content=step_prompt)] if step_prompt else []
+    step_context.extend(
+        m for m in base_messages if not isinstance(m, SystemMessage)
+    )
     step_context.append(step_instruction)
 
     new_messages: list[Any] = [step_instruction]

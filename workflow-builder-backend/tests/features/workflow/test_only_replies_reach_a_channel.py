@@ -18,7 +18,7 @@ from app.graph.nodes import (
     plan_execute_agent,
     rag_node,
 )
-from app.graph.nodes.agent_node import tool_recovery_middleware, validation
+from app.graph.nodes.agent_node import reporting, tool_recovery_middleware
 from app.graph.nodes.transformer_node import create_transformer_node
 from app.utils.errors import LLMConnectionError, NoQuestionError
 from app.utils.llm_compat import VendorAdapter
@@ -188,12 +188,12 @@ async def test_the_supervisor_still_reads_what_is_next():
         AIMessage(content="[NEXT: 4 tools done]", additional_kwargs={"node_type": "note"}),
         AIMessage(content="It may be incomplete."),
     ]
-    feedback = await validation.build_agent_feedback(said, "success:partial")
+    feedback = await reporting.build_agent_feedback(said, "success:partial")
     assert feedback.next_step_hint == "4 tools done" and feedback.result_summary == "It may be incomplete."
 
 
 async def test_a_note_is_not_the_summary_of_an_agent():
-    feedback = await validation.build_agent_feedback([reply("The draft"), note("[Crew round 2] Finishing")], "success")
+    feedback = await reporting.build_agent_feedback([reply("The draft"), note("[Crew round 2] Finishing")], "success")
     assert feedback.result_summary == "The draft"
 
 
@@ -278,6 +278,7 @@ async def test_an_agent_says_why_the_provider_refused(
 async def test_a_perspective_that_fails_does_not_give_its_reason_to_the_others(team, breaks):  # noqa: F811
     team.says("one")
     messages, arguments = await debate_agent._run_perspective_round(
+        system_prompt="",
         perspectives=DEBATE["perspectives"], messages=[], llm=team.model, round_idx=1, prior_arguments=[], node_name="n",
     )
     assert SECRET not in str(messages) + str(arguments) and [agent_text.is_note(m) for m in messages] == [False, True]

@@ -19,7 +19,7 @@ from app.graph.nodes.supervisor_node import factory as supervisor_factory
 from app.utils.llm_compat import (
     FallbackModel, MalformedFunctionCallError, adapter_for, invoke, invoke_model, langchain_model,
 )
-from tests.features.approvals.agent_kit import ScriptedModel, agent_config
+from tests.features.approvals.agent_kit import ScriptedModel, agent_config, in_agent_node
 from tests.features.approvals.conftest import team  # noqa: F401
 
 GEMINI, OPENAI, ANTHROPIC = [
@@ -122,7 +122,7 @@ async def test_in_an_agent_each_model_gets_the_stored_messages_in_its_own_form(t
     async def build(row, **kwargs):
         return other
 
-    monkeypatch.setattr(agent_factory, "resolve_fallback_llm_rows", rows)
+    in_agent_node(monkeypatch, resolve_fallback_llm_rows=rows)
     monkeypatch.setattr(llm_provider, "build_llm_from_config_row", build)
     node = await agent_factory.create_agent_node(agent_config(llm_config=OPENAI))
 
@@ -147,7 +147,7 @@ async def test_the_deep_mode_gets_the_messages_in_the_form_of_its_model(team, mo
         got.extend(messages)
         return [AIMessage("A cat.")], "success", []
 
-    monkeypatch.setattr(agent_factory, "run_deep_agent", run)
+    in_agent_node(monkeypatch, run_deep_agent=run)
     team.tools.clear()
     node = await agent_factory.create_agent_node(agent_config("deep_agent", llm_config=config))
     stored = about_a_picture()

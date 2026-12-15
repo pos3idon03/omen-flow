@@ -1,0 +1,148 @@
+"""What an agent works on in one run: its task, what it sees of the conversation, and its prompt."""
+
+from dataclasses import dataclass
+from typing import Any
+
+from langchain_core.messages import HumanMessage
+
+from app.features.workflow.prompt_builder import build_date_context
+from app.features.workflow.soul_context import append_memory_context, append_relevant_company_context
+from app.graph.nodes.node_utils import normalize_node_name
+from app.graph.state import WorkflowState
+from app.utils.llm_compat import VendorAdapter
+from app.utils.llm_content import extract_text_content
+from app.utils.logger import get_logger
+
+from .base_prompt import with_section
+from .context import build_scoped_context, strip_orchestration_messages, unanswered
+from .documents import attached_documents, whole_documents
+from .schema_utils import format_generated_files_as_data, format_generated_files_block
+from .settings import AgentSettings
+from .triggers import build_trigger_reply_instructions
+
+logger = get_logger(__name__)
+
+
+@dataclass(frozen=True)
+class RunInput:
+    count: int  # how often the agent has worked on this request
+    instruction: str
+    messages: list[Any]
+    prompt: str
+
+
+def read_input(
+    state: WorkflowState, settings: AgentSettings, base_prompt: str, templates: str, tool_names: list[str],
+) -> RunInput:
+    count = _count_in_this_turn(state, settings)
+    messages = strip_orchestration_messages(list(state.get("messages", [])))
+    instruction, input_mode = _task_and_input_mode(state, messages, settings)
+    messages = build_scoped_context(
+        messages,
+        instruction=instruction,
+        node_name=settings.node_name,
+        agent_feedback=state.get("agent_feedback"),
+        current_agent=settings.node_name,
+        invocation_count=count,
+        agent_data=_agent_data(state, settings),
+        max_context_messages=settings.max_context_messages,
+        input_mode=input_mode,
+        available_tool_names=sorted(tool_names) if tool_names and not settings.tools_optional else None,
+    )
+    return RunInput(count, instruction, messages, _prompt(state, base_prompt, templates))
+
+
+def _count_in_this_turn(state: WorkflowState, settings: AgentSettings) -> int:
+    count = state.get("invocations", {}).get(settings.graph_name, 0)
+    if state.get("current_turn", 0) == 0 and count > 0:
+        logger.info(
+            "Agent '%s': new conversation turn detected — resetting "
+            "invocation count from %d to 0",
+            settings.node_name, count,
+        )
+        return 0
+    return count
+
+
+def _of_this_agent(by_name: dict[str, Any], settings: AgentSettings) -> Any:
+    return by_name.get(settings.graph_name) or by_name.get(settings.node_name)
+
+
+def _task_and_input_mode(state: WorkflowState, messages: list[Any], settings: AgentSettings) -> tuple[str, str]:
+    instruction = _of_this_agent(state.get("agent_instructions", {}), settings) or settings.task_description
+    input_mode = _of_this_agent(state.get("agent_input_mode", {}), settings)
+    if not input_mode:
+        sees_the_source = state.get("include_source_context", {})
+        legacy = sees_the_source.get(settings.graph_name, sees_the_source.get(settings.node_name, None))
+        input_mode = "full" if legacy is None or legacy else "scoped"
+
+    if not settings.is_image_model or input_mode != "full":
+        return instruction, input_mode
+
+    logger.info(
+        "Agent '%s': image-generation model detected — overriding "
+        "input_mode from 'full' to 'scoped' to prevent full "
+        "conversation history from being used as the image prompt",
+        settings.node_name,
+    )
+    last_user_query = next(
+        (extract_text_content(m.content)
+         for m in reversed(messages) if isinstance(m, HumanMessage)),
+        None,
+    )
+    # The request itself is the prompt, unless the plan has divided it into several steps of this agent.
+    own_steps = [
+        s for s in state.get("plan") or [] if normalize_node_name(s.get("agent_name", "")) == settings.graph_name
+    ]
+    if last_user_query and len(own_steps) < 2:
+        instruction = last_user_query
+    return instruction, "scoped"
+
+
+def _agent_data(state: WorkflowState, settings: AgentSettings) -> dict[str, Any] | None:
+    """What the supervisor sends with the task, and the files of earlier agents unless it already names files."""
+    data = _of_this_agent(state.get("agent_data", {}), settings)
+    files = state.get("generated_files") or []
+    if not files or (data and any(k.startswith("attachment_") for k in data)):
+        return data
+    file_data = format_generated_files_as_data(files)
+    if not file_data:
+        return data
+    logger.info(
+        "Agent '%s': injected %d generated-file reference(s) "
+        "from prior nodes into agent_data",
+        settings.node_name,
+        len(files),
+    )
+    return {**(data or {}), **file_data}
+
+
+def _prompt(state: WorkflowState, base_prompt: str, templates: str) -> str:
+    prompt = append_relevant_company_context(
+        f"{base_prompt.rstrip()}\n\n{templates}".strip() if templates else base_prompt,
+        state.get("soul_summary"),
+    )
+    prompt = append_memory_context(prompt, state.get("memory_context"))
+    if files := state.get("generated_files"):
+        prompt = with_section(prompt, format_generated_files_block(files))
+    if trigger := state.get("trigger_context"):
+        prompt = with_section(prompt, build_trigger_reply_instructions(trigger))
+    return with_section(prompt, build_date_context())
+
+
+async def with_whole_documents(messages: list[Any], state: WorkflowState) -> list[Any]:
+    """These messages with the long documents of the conversation before the task, for an agent that can open none."""
+    documents = attached_documents(state)
+    if not documents:
+        return messages
+    return [*messages[:-1], await whole_documents(documents, state), *messages[-1:]]
+
+
+def request_of(messages: list[Any], adapter: VendorAdapter, tool_names: list[str]) -> str:
+    """The text that the agent has to answer.
+
+    In the form of the model, so that it plans with the address of an image when that is what it gets.
+    """
+    return "\n\n".join(
+        extract_text_content(m.content) for m in unanswered(adapter.prepare_messages(messages, tool_names))
+    )
