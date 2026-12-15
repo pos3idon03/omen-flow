@@ -140,6 +140,22 @@ app really has, so a new route without a decision fails there.
 | Every request begins a plan of its own | `follow_up_requests`: `a_follow_up_request_does_all_its_steps` |
 | The planner of agents knows a tool by its name and by its source, so a tool that was ticked is in the prompt | `the_planner_knows_a_tool_by_both_names`: `what_the_model_recommends_gets_the_name_of_the_app`, `the_tool_that_was_ticked_is_in_the_prompt` |
 
+## What an agent is given, and what it reports
+
+| Rule | Test |
+| --- | --- |
+| The parts of an agent's prompt have one order, and each is there once | `what_an_agent_is_given`: `the_parts_of_the_prompt_have_this_order_and_each_is_there_once`, `an_agent_that_only_reads_is_told_so_and_none_gets_an_empty_part` |
+| An agent works on the task of its node, then of its name, then its own, and sees of the conversation what its input mode says | `what_an_agent_is_given`: `the_task_is_that_of_its_node_then_of_its_name_then_its_own`, `what_it_sees_of_the_conversation`, `files_of_earlier_agents_come_with_the_task_unless_it_already_names_files` |
+| A model for images gets the request alone, unless the plan gives it several pictures | `what_an_agent_is_given`: `an_image_model_gets_the_request_alone_unless_the_plan_gives_it_several_pictures` |
+| The limit of an agent counts within one request, and not for the steps of a plan | `what_an_agent_is_given`: `the_limit_of_an_agent_counts_within_one_request_and_not_for_the_steps_of_a_plan` |
+| An agent that has none of its tools does not begin | `what_an_agent_is_given`: `an_agent_without_any_of_its_tools_does_not_begin` |
+| Tools for the files and knowledge of one run are there for that run alone, and are mocks in a simulation | `what_an_agent_is_given`: `each_call_of_the_model_knows_the_tools_of_this_run_and_only_the_first_is_made_to_use_one`, `in_a_simulation_they_are_mocks_and_nothing_is_searched_or_read`, `a_tool_of_a_new_kind_is_a_mock_in_a_simulation_too`, `markitdown_does_not_come_back_past_its_reviewer` |
+| What is kept of an agent shows neither its key nor its prompt when it is printed | `what_an_agent_is_given`: `what_is_kept_of_an_agent_does_not_show_its_key_or_its_prompt` |
+| In each mode a second attempt gets the same prompt, messages and settings, and what to do better | `both_attempts_in_each_mode`: `the_second_attempt_gets_the_same_prompt_and_messages_and_what_to_do_better`, `gemini_gets_both_attempts_in_its_own_form`, `what_only_the_first_attempt_has` |
+| An agent is sent back only so often, also over a pause, and never after a rejection | `both_attempts_in_each_mode`: `as_many_attempts_as_the_server_allows`, `a_pause_gives_no_further_attempts`, `an_agent_whose_action_was_rejected_is_not_sent_back` |
+| The second attempt of a deep agent asks no reviewer and does not act | `both_attempts_in_each_mode`: `the_second_attempt_of_a_deep_agent_asks_no_reviewer_and_does_not_act` |
+| An agent reports its status, its lines in the activity log and its costs in order, also when it waits | `what_an_agent_reports`: `an_agent_that_is_done_says_so_step_by_step_and_what_it_cost`, `an_agent_that_waits_for_a_reviewer_rests_and_is_not_logged_as_done`, `a_run_that_is_stopped_while_the_agent_sums_up_keeps_the_short_form` |
+
 ## Slack, Telegram and pairing
 
 | Rule | Test |
@@ -210,6 +226,7 @@ app really has, so a new route without a decision fails there.
 | An empty, broken or locked file is refused and not kept | reader `files_people_send`: `what_cannot_be_read_is_refused_and_not_kept` |
 | A name never leaves its folder, and any script can be stored | `messages_files_addresses`: `a_file_name_stays_in_its_folder_and_can_be_written`; `files_of_people`: `any_name_is_stored_in_the_folder_and_nowhere_else`, `nothing_outside_the_shared_folder_is_given`; `attached_files`: `a_shared_file_stays_in_the_shared_folder` |
 | The files of a message stay until its run ends, also while it waits, then they go | `files_stay_until_the_end`: `a_file_is_readable_after_the_answer`, `a_stop_while_it_waits_deletes_the_file`; reader `documents_are_kept`: `a_file_is_readable_after_a_restart` |
+| An agent deletes its notes when it is done or fails, and the files only outside a workflow. A simulation keeps both | `files_stay_until_the_end`: `an_agent_deletes_its_notes_and_only_outside_a_workflow_the_files` |
 | What an agent notes about a file stays in its chat | `notes_stay_in_their_chat`: `another_chat_does_not_read_them` |
 | Two uploads with one name never meet, and what is read comes from the storage | `whose_file_it_is`: `two_uploads_with_one_name_never_meet`, `what_is_read_comes_from_the_storage`, `the_model_is_told_the_name_that_the_tools_know`, `a_file_of_a_bot_has_an_owner_and_a_name_of_its_own` |
 | A request attaches only the caller's own uploads, on every route, also for administrators | `whose_file_it_is`: `no_route_takes_a_file_of_somebody_else`, `no_way_to_name_it_is_taken`, `a_run_reads_no_file_of_somebody_else` |

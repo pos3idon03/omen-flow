@@ -18,8 +18,8 @@ from app.features.shared_files.whose import folder_of_person
 from app.features.tools.loaders import searxng
 from app.features.tools.tool_seeder import seed_builtin_tools
 from app.features.workflow import agent_tester, checkpoint_pool, pause_gate, pdf_policy
-from app.graph.nodes.agent_node import factory, llm_setup, validation
-from tests.features.approvals.agent_kit import asks, call
+from app.graph.nodes.agent_node import llm_setup
+from tests.features.approvals.agent_kit import asks, call, in_agent_node
 
 INTERNAL = {  # how the prompt of each call of the app begins, and what the model replies
     "You are a task planner": "1. Search the web for lions\n2. Write the poem about them",
@@ -108,9 +108,8 @@ async def chat(client, fake_db, fake_redis, monkeypatch):
         raise httpx.ConnectError("no such host")
 
     monkeypatch.setattr(searxng, "_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(unreachable)))
-    monkeypatch.setattr(factory, "build_llm", model)
-    monkeypatch.setattr(factory, "resolve_fallback_llm_rows", none)
-    monkeypatch.setattr(validation, "validate_agent_task", judge)
+    in_agent_node(monkeypatch, build_llm=model, resolve_fallback_llm_rows=none)
+    in_agent_node(monkeypatch, validate_agent_task=judge)
     for module in (checkpoint_pool, pause_gate, agent_tester):
         monkeypatch.setattr(module, "get_async_postgres_saver", give)
     for name in ("_retrieve_agent_memories_safe", "_retrieve_soul_context_safe"):
@@ -250,7 +249,7 @@ async def test_with_the_guard_the_model_gets_no_personal_data(chat, monkeypatch)
     monkeypatch.setenv("PII_GUARD_ENABLED", "true")
     monkeypatch.setattr(settings_manager, "get_system_llm_config", primary)
     monkeypatch.setattr("app.utils.llm_compat.base.ChatLiteLLM", lambda **kwargs: chat.model)
-    monkeypatch.setattr(factory, "build_llm", llm_setup.build_llm)
+    in_agent_node(monkeypatch, build_llm=llm_setup.build_llm)
     events = await chat.say("Who is ann@example.com?", SEARCH, "Nobody knows.")
     first, after_the_tool = map(str, chat.model.calls)
     for given in (first, after_the_tool):

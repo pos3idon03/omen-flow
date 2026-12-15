@@ -13,7 +13,7 @@ from app.features.tools.loaders import crawl4ai
 from app.features.tools.web_tools import FROM_THE_WEB, limited_to
 from app.graph.nodes.agent_node import factory
 from app.utils import url_validator
-from tests.features.approvals.agent_kit import Team, agent_config, asks, call
+from tests.features.approvals.agent_kit import Team, agent_config, asks, call, in_agent_node
 
 A, B = "https://a.example/one?q=hidden", "https://b.example/two"
 
@@ -178,7 +178,7 @@ def agent_reads(reader, monkeypatch, fake_db):
             metadata = [{"tool_id": "r", "name": "R", "source_tool": "crawl4ai", "tool_names": [tool.name]}]
             return [tool], [], metadata, {tool.name: "r"}, []
 
-        monkeypatch.setattr(factory, "load_tools_and_instructions", load)
+        in_agent_node(monkeypatch, load_tools_and_instructions=load)
         team.says(asks(call(tool.name, "c1", urls=list(urls))), "Read.")
         node = await factory.create_agent_node(agent_config(skills=[{"id": "r"}], skill_approval_configs={}, **settings))
         await node({"messages": [HumanMessage(content="go")], "thread_id": "t-1"})

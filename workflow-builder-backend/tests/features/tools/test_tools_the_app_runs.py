@@ -11,7 +11,7 @@ from app.features.tools import tool_manager, tool_seeder
 from app.features.workflow.tool_relevance import score_tool_relevance
 from app.graph.nodes.agent_node import factory, llm_setup
 from app.utils.tool_classifier import is_read_tool
-from tests.features.approvals.agent_kit import IN_APP, Team, agent_config
+from tests.features.approvals.agent_kit import IN_APP, Team, agent_config, in_agent_node
 
 GONE = ["google_search", "never_known"]
 ID = "11111111-1111-4111-8111-111111111111"
@@ -57,7 +57,7 @@ def named(how, source, fake_db):
 async def test_an_agent_works_without_a_tool_that_is_gone(fake_db, monkeypatch, caplog, source, how, mode):
     team = Team()
     team.install(monkeypatch)
-    monkeypatch.setattr(factory, "load_tools_and_instructions", llm_setup.load_tools_and_instructions)
+    in_agent_node(monkeypatch, load_tools_and_instructions=llm_setup.load_tools_and_instructions)
     team.says("Hello.")
     with caplog.at_level(logging.WARNING):
         node = await factory.create_agent_node(agent_config(
@@ -80,7 +80,7 @@ async def test_a_server_with_an_address_is_not_taken_for_one(tool_type):
 async def test_a_tool_that_is_written_wrongly_does_not_break_the_agent(fake_db, monkeypatch, broken):
     team = Team()
     team.install(monkeypatch)
-    monkeypatch.setattr(factory, "load_tools_and_instructions", llm_setup.load_tools_and_instructions)
+    in_agent_node(monkeypatch, load_tools_and_instructions=llm_setup.load_tools_and_instructions)
     team.says("Hello.")
     node = await factory.create_agent_node(agent_config(skills=[{"id": "b", "name": "B", **broken}], skill_approval_configs={}))
     result = await node({"messages": [HumanMessage(content="go")], "workflow_id": "wf-1", "thread_id": "t-1"})

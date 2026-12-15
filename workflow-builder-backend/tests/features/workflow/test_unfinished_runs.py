@@ -17,7 +17,7 @@ from app.features.workflow.run_event_stream import request_cancellation
 from app.graph.nodes import (
     code_exec_agent, document_ingestion_node, evaluator_node, final_response_node, human_node, rag_node,
 )
-from app.graph.nodes.agent_node import rag, validation
+from app.graph.nodes.agent_node import rag, reporting
 from app.graph.nodes.supervisor_node import synthesis
 from app.graph.nodes.transformer_node import create_transformer_node
 from app.utils.llm_compat import adapter_for
@@ -173,7 +173,7 @@ def test_so_is_an_evaluation():
 async def test_the_hint_of_a_note_is_read_at_once():
     notes = [AIMessage(content="[NEXT:" + " " * LONG + "x", additional_kwargs={"node_type": "note"})]
     with quick():
-        await validation.build_agent_feedback(notes, "success:partial")
+        await reporting.build_agent_feedback(notes, "success:partial")
 
 
 def _kept(evaluation: str) -> int:

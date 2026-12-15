@@ -11,10 +11,10 @@ from langgraph.types import interrupt
 from app.features.evaluation.task_judge import TaskValidationResult
 from app.features.tools import tool_manager
 from app.features.workflow import agent_tester, pause_gate, reviewer_questions, workflow_executor
-from app.graph.nodes.agent_node import factory, llm_setup, reviewed_calls, tool_execution, validation
+from app.graph.nodes.agent_node import llm_setup, reviewed_calls, tool_execution
 from app.graph.state import WorkflowState
 from app.utils.errors import ApprovalOutOfDateError, ReviewerRequiredError
-from tests.features.approvals.agent_kit import IN_APP, agent_config, asks, call, one_agent
+from tests.features.approvals.agent_kit import IN_APP, agent_config, asks, call, in_agent_node, one_agent
 from tests.features.approvals.test_agent_approvals import USER, asks_then, chat  # noqa: F401
 
 SEND = ("send_mail", {"to": "a@example.com"})
@@ -108,12 +108,14 @@ async def test_an_agent_after_the_one_that_was_answered_has_no_question(deep, te
     assert (await answer())[0]["status"] == "completed" and team.ran == [SEND] and team.model.script == []
 
 
-async def test_a_tool_that_could_not_be_loaded_keeps_the_question(deep, team, rows, answer):
+@pytest.mark.parametrize("others", [True, False])
+async def test_a_tool_that_could_not_be_loaded_keeps_the_question(deep, team, rows, answer, others):
     team.says(asks(call("send_mail", "c1", **MAIL)))
     await say()
     tools = team.tools
     team.failed = ["mail_toolkit"]
     remove(team, "send_mail")
+    team.tools = team.tools if others else []
     await deep.use()
     result, _ = await answer()
     assert result["status"] == "error" and team.ran == [] and len(rows("pending")) == 1
@@ -201,7 +203,7 @@ async def test_a_name_from_two_skills_is_guarded_when_one_of_them_is(flow, team,
         return [StructuredTool.from_function(coroutine=run, name="send_message", description="x")]
 
     monkeypatch.setattr(tool_manager, "_load_tool_from_config", tools_of)
-    monkeypatch.setattr(factory, "load_tools_and_instructions", llm_setup.load_tools_and_instructions)
+    in_agent_node(monkeypatch, load_tools_and_instructions=llm_setup.load_tools_and_instructions)
     await flow.compile(one_agent(agent_config(
         skills=[{"id": "first", "name": "a"}, {"id": "second", "name": "b"}], skill_approval_configs={guarded: IN_APP},
     )))
@@ -247,7 +249,7 @@ async def test_an_address_waits_for_the_reviewer(flow, team, rows, answer, monke
         metadata = [{"tool_id": "g", "name": "x", "source_tool": source, "tool_names": [name]}]
         return [tool], [], metadata, {name: "g"}, []
 
-    monkeypatch.setattr(factory, "load_tools_and_instructions", load)
+    in_agent_node(monkeypatch, load_tools_and_instructions=load)
     await flow.compile(one_agent(agent_config(mode, skills=[{"id": "g"}], skill_approval_configs={"g": IN_APP})))
     team.says(asks(call(name, "c1", **args)), "Found.")
     assert (await say())["interrupted"] and team.ran == [] and len(rows("pending")) == 1
@@ -267,9 +269,10 @@ async def test_a_queued_call_of_a_tool_made_for_this_run_still_runs(flow, team, 
     async def nothing(*args, **kwargs):
         return None
 
-    monkeypatch.setattr(factory, "extract_document_ids", lambda messages: ["d1"])
-    monkeypatch.setattr(factory, "create_document_tools", lambda thread_id: [pages])
-    monkeypatch.setattr(factory, "cleanup_document_resources", nothing)
+    in_agent_node(
+        monkeypatch, extract_document_ids=lambda messages: ["d1"], create_document_tools=lambda thread_id: [pages],
+        cleanup_document_resources=nothing,
+    )
     await flow.compile(one_agent(agent_config(parallel_tool_calls=False)))
     team.says(asks(
         call("send_mail", "c1", **MAIL), call("read_document_pages", "c2", page="1"), call("delete_record", "c3", id="7"),
@@ -288,7 +291,7 @@ async def never_satisfied(flow, monkeypatch):
         return TaskValidationResult(satisfied=False, reason="no", confidence=1.0, retry_instruction="Send it")
 
     monkeypatch.setenv("TASK_VALIDATION_ENABLED", "true")
-    monkeypatch.setattr(validation, "validate_agent_task", judge)
+    in_agent_node(monkeypatch, validate_agent_task=judge)
     return flow
 
 

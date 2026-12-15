@@ -1,6 +1,7 @@
 """The judges ask a saved model at its own address with its own key. When none answers, nothing counts as checked."""
 
 import uuid
+from dataclasses import fields
 from types import SimpleNamespace
 
 import pytest
@@ -12,6 +13,8 @@ from app.features.evaluation import evaluation_manager, llm_judge, task_judge
 from app.features.simulator.trace_evaluator import evaluate_trace
 from app.graph.nodes import evaluator_node, sequential_evaluator_node
 from app.graph.nodes.agent_node import validation
+from app.graph.nodes.agent_node.modes import AgentWork
+from app.graph.nodes.agent_node.settings import read_settings
 
 HOME, SECOND = "https://models.example/v1", "https://second.example/v1"
 ANSWERS = {
@@ -121,13 +124,11 @@ async def test_the_log_does_not_say_that_the_check_passed(models):
     async def log(_state, event, **_):
         events.append(event)
 
-    kept = dict.fromkeys((
-        "effective_prompt", "llm", "llm_with_tools", "llm_followup", "publish_status", "execute_tool_calls_fn",
-        "adapter"))
+    kept = dict.fromkeys(field.name for field in fields(AgentWork))
+    work = AgentWork(**kept | {"settings": read_settings({"node_name": "writer"}, {}), "tool_map": {}})
     result = await validation.validate_and_retry(
         scoped_instruction="Write", new_messages=[AIMessage(content="Text")], status="success", original_messages=[],
-        execution_mode="solo", node_name="writer", tool_map={}, guard_configs={}, max_retries=0, max_tool_rounds=1,
-        max_llm_retries=0, state={}, log_event=log, plan_config={}, **kept,
+        work=work, max_retries=0, state={}, log_event=log,
     )
     assert (result[0], result[4], events) == (True, "error", ["task_validation_not_checked"])
 

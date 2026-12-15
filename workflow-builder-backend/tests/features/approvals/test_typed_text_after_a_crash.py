@@ -8,9 +8,9 @@ import pytest
 
 from app.features.queue import worker
 from app.features.workflow import pause_gate, workflow_executor
-from app.graph.nodes.agent_node import factory, reviewed_calls
+from app.graph.nodes.agent_node import reviewed_calls
 from app.utils.errors import NoQuestionError
-from tests.features.approvals.agent_kit import agent_config, asks, call
+from tests.features.approvals.agent_kit import agent_config, asks, call, in_agent_node
 from tests.features.approvals.test_a_stopped_run_never_acts import MAIL, PARTLY, SEND, for_the_sender, typed
 from tests.features.approvals.test_agent_approvals import USER, chat  # noqa: F401
 from tests.features.approvals.test_nobody_asked import statuses
@@ -129,7 +129,7 @@ async def test_a_step_that_failed_after_the_agent_was_done_is_not_repeated(
 
     again = cut_off()
     with monkeypatch.context() as broken:
-        broken.setattr(factory, "build_agent_feedback", fail)
+        in_agent_node(broken, build_agent_feedback=fail)
         assert (await answer())[0]["status"] == "error" and team.ran == [SEND]
     again()
     assert (await chat(message="no, stop", thread_id="t-1"))[-1] == "done"
