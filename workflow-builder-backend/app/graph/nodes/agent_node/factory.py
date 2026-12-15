@@ -15,15 +15,16 @@ matching communication tool.
 
 import asyncio
 import functools
+from copy import copy
 from datetime import UTC, datetime
 from typing import Any, Callable
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langgraph.errors import GraphBubbleUp
 
+from app.features.guardrails.pii_guardrails import text_to_search_with
 from app.features.observability import activity_manager
 from app.features.rag.conversation_stores import may_be_read_here
-from app.features.settings import settings_manager
 from app.features.simulator.mock_tool_provider import wrap_tools_for_dry_run
 from app.features.workflow.agent_text import limit_note
 from app.features.workflow.memory_retriever import memories_for
@@ -78,7 +79,7 @@ from .documents import (
     tools_for_attached_documents,
     whole_documents,
 )
-from app.features.workflow.llm_provider import is_image_generation_model, resolve_llm_config
+from app.features.workflow.llm_provider import is_image_generation_model, model_in_use
 from .llm_setup import build_fallback_factories, build_llm, load_tools_and_instructions
 from .rag import load_rag_config, prepend_rag_context
 from .schema_utils import (
@@ -116,7 +117,7 @@ _WITHOUT_TOOLS = ("debate", "code_exec")
 
 async def create_agent_node(config: dict[str, Any]) -> Callable:
     """Factory: returns a callable that executes an agent within the graph."""
-    llm_config = await resolve_llm_config(config.get("llm_config", {}))
+    llm_config = await model_in_use(config.get("llm_config"), may_make_images=True)
     prompt_data = prompt_of(config)
     skills_config = config.get("skills", [])
     tool_configs = config.get("tool_configs", {})
@@ -166,21 +167,12 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
     status_workflow_id: str = config.get("_workflow_id", "")
     status_department_id: str = config.get("_department_id", "")
     workflow_name: str = config.get("_workflow_name", "")
-    configured_vendor_name = (
-        (((llm_config or {}).get("llm") or {}).get("vendor_name"))
-        if isinstance(llm_config, dict)
-        else ""
-    ) or ""
-    configured_model_name = (
-        (((llm_config or {}).get("llm") or {}).get("name"))
-        if isinstance(llm_config, dict)
-        else ""
-    ) or ""
+    configured_vendor_name = llm_config.get("vendor_name") or ""
+    configured_model_name = llm_config.get("name") or ""
 
     _is_image_model = is_image_generation_model(configured_model_name)
 
-    # Without a model of its own the agent uses the one of the settings, see ``build_llm``.
-    vendor = detect_vendor(llm_config or await settings_manager.get_system_llm_config("primary"))
+    vendor = detect_vendor(llm_config)
     normalizer = get_normalizer(vendor)
     invoker = get_invoke_strategy(vendor)
 
@@ -367,6 +359,16 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
     # A toolkit of these that was not loaded has no names, so nothing above guards its tools: it must not come back later.
     reviewed_sources = {m.get("source_tool") for m in tool_metadata if m.get("tool_id") in reviewed | set(interrupt_tools)}
 
+    def for_bound_tools(messages: list[Any], tools: dict[str, Any]) -> list[Any]:
+        """These messages for a model with these tools. Gemini then gets the address of an image in the text.
+
+        The messages are the stored ones, which an agent without tools reads after this one.
+        """
+        bound = execution_mode == "deep_agent" or tools and execution_mode not in _WITHOUT_TOOLS
+        if not bound or not hasattr(normalizer, "flatten_multimodal_for_tools"):
+            return messages
+        return normalizer.flatten_multimodal_for_tools([copy(m) for m in messages])
+
     async def agent_node(state: WorkflowState) -> dict[str, Any]:
         async def run_call(call: dict[str, Any]) -> Any:
             [message] = await execute_tool_calls(
@@ -407,8 +409,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
 
         messages = strip_orchestration_messages(list(state.get("messages", [])))
         normalizer.normalize_all_messages(messages)
-        if tool_configs and hasattr(normalizer, "flatten_multimodal_for_tools"):
-            normalizer.flatten_multimodal_for_tools(messages)
+        messages = for_bound_tools(messages, tool_map)
 
         instructions_map = state.get("agent_instructions", {})
         scoped_instruction = (
@@ -690,6 +691,8 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
             effective_prompt = append_attached_documents(effective_prompt, long_documents)
             logger.info("Agent '%s': can open %d long document(s)", node_name, len(long_documents))
 
+        messages = for_bound_tools(messages, run_tool_map)
+
         if asked:
             missing = {ask.get("tool_name") for ask, _ in asked} - run_tool_map.keys()
             if missing and failed_tool_sources and execution_mode == "deep_agent":
@@ -745,7 +748,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                 return {"transcript": [*transcript, said]}
 
             if knowledge:
-                messages = await prepend_rag_context(messages, knowledge, node_name)
+                messages = await prepend_rag_context(messages, knowledge, node_name, pii_guard_config)
 
             await _log_agent_event(state, "node_started")
             await _log_agent_event(
@@ -829,8 +832,8 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                     ),
                     workflow_id=state.get("workflow_id", ""),
                     org_id="default",
-                    user_message=extract_text_content(
-                        messages[-1].content if messages else "",
+                    user_message=text_to_search_with(
+                        extract_text_content(messages[-1].content if messages else ""), pii_guard_config,
                     ),
                     tool_instructions=_tool_instructions,
                 )
@@ -1026,6 +1029,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                         state=state,
                         log_event=_log_agent_event,
                         fallback_llm_factories=fallback_fns,
+                        pii_guard_config=pii_guard_config,
                         plan_config={
                             "max_plan_steps": max_plan_steps,
                             "crew_config": crew_config,

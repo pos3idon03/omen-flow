@@ -6,7 +6,6 @@ from app.utils.llm_compat.base import InvokeStrategy, MessageNormalizer
 from app.utils.llm_compat.default import DefaultInvokeStrategy, DefaultNormalizer
 from app.utils.llm_compat.gemini import GeminiInvokeStrategy, GeminiNormalizer
 
-_GEMINI_PREFIXES = ("gemini/", "gemini-", "vertex_ai/")
 _GEMINI_VENDORS = {"gemini", "vertex_ai"}
 
 _normalizer_cache: dict[str, MessageNormalizer] = {}
@@ -39,31 +38,22 @@ def detect_vendor(llm_config: dict[str, Any] | None) -> str:
     format (``{"vendor_name": ..., "name": ...}``).
 
     Returns a lowercase vendor string: ``"gemini"``, ``"vertex_ai"``,
-    ``"openai"``, ``"anthropic"``, ``"ollama"``, etc.  Falls back to
-    ``"gemini"`` when the config is empty (matching the platform default
-    model).
+    ``"openai"``, ``"anthropic"``, ``"ollama"``, etc.  Without a vendor it
+    is the one that the name begins with (``"openai/gpt-4o"``), ``"gemini"``
+    for ``"gemini-..."``, and ``""`` when nothing tells it: what only Gemini
+    accepts must not go to another vendor.
     """
-    if not llm_config:
-        return "gemini"
+    llm_config = llm_config or {}
+    llm_ref = llm_config.get("llm")
+    model = llm_ref if isinstance(llm_ref, dict) and llm_ref else llm_config
 
-    llm_ref = llm_config.get("llm", {})
-    if isinstance(llm_ref, dict) and llm_ref:
-        vendor = llm_ref.get("vendor_name", "")
-        name = llm_ref.get("name", "")
-    else:
-        vendor = llm_config.get("vendor_name", "")
-        name = llm_config.get("name", "")
-
-    vendor = (vendor or "").strip().lower()
-    if vendor:
+    if vendor := (model.get("vendor_name") or "").strip().lower():
         return vendor
 
-    name_lower = (name or "").strip().lower()
-    for prefix in _GEMINI_PREFIXES:
-        if name_lower.startswith(prefix):
-            return "gemini"
-
-    return "gemini"
+    prefix, slash, _ = (model.get("name") or "").strip().lower().partition("/")
+    if slash:
+        return prefix
+    return "gemini" if prefix.startswith("gemini-") else ""
 
 
 def get_normalizer(vendor: str) -> MessageNormalizer:

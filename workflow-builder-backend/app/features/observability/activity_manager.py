@@ -98,6 +98,8 @@ async def extract_usage_details(
     configured_model_name: str = "",
     fallback_vendor_name: str = "",
 ) -> dict[str, Any]:
+    from app.features.workflow.llm_provider import vendor_of
+
     effective_vendor = configured_vendor_name or fallback_vendor_name
 
     if message is None:
@@ -142,7 +144,8 @@ async def extract_usage_details(
         or configured_model_name
     )
     pricing = await pricing_manager.calculate_usage_cost(
-        vendor_name=effective_vendor,
+        # Without a vendor no price is found.
+        vendor_name=effective_vendor or vendor_of(str(runtime_model_name or "")),
         model_name=configured_model_name,
         runtime_model_name=str(runtime_model_name or ""),
         prompt_tokens=prompt_tokens,

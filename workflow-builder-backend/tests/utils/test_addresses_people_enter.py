@@ -204,7 +204,8 @@ async def test_watsonx_that_was_saved_before_is_not_asked(client, config, token,
 async def test_a_picture_is_not_made_by_watsonx_at_a_typed_address(token):
     for model in ({"name": "watsonx/gpt-image-1"}, {"llm": {"name": "watsonx/gpt-image-1"}}):
         with pytest.raises(AddressNotAllowedError):
-            await build_llm({**model, "base_url": TYPED, "api_key": "k"}, is_image_model=True)
+            used = await llm_provider.model_in_use({**model, "base_url": TYPED, "api_key": "k"}, may_make_images=True)
+            await build_llm(used, is_image_model=True)
 
 
 async def test_watsonx_at_the_address_of_the_server_is_used(client, monkeypatch, fake_db, token):

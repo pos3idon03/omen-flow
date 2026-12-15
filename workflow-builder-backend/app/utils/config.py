@@ -234,4 +234,5 @@ def get_pii_guard_config() -> dict[str, Any]:
         pii_types=pii_types,
         apply_to_input=get_env_bool("PII_GUARD_INPUT", True),
         apply_to_output=get_env_bool("PII_GUARD_OUTPUT", False),
+        hold_back_images=get_env_bool("PII_GUARD_HOLD_BACK_IMAGES", False),
     ).model_dump()

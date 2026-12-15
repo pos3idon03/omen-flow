@@ -44,6 +44,8 @@ class OpenAIImageChatWrapper:
     anywhere the agent pipeline expects a LangChain-style chat model.
     """
 
+    only_draws = True
+
     def __init__(
         self,
         model: str,

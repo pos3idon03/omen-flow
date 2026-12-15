@@ -8,13 +8,11 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from pydantic import BaseModel
 
 from app.features.observability import activity_manager
-from app.features.settings import settings_manager
 from app.features.workflow.agent_text import CLOSING, NOT_PLANNED, failed_text, limit_note, note
-from app.features.workflow.llm_provider import build_llm_from_config_row, resolve_llm_config
+from app.features.workflow.llm_provider import build_llm_from_config_row, init_chat_llm_from_db, model_in_use
 from app.features.workflow.prompt_builder import build_date_context
 from app.features.workflow.soul_context import append_memory_context, append_relevant_company_context
 from app.graph.nodes.node_utils import (
-    build_base_llm,
     normalize_node_name,
     resolve_fallback_llm_rows,
     task_of,
@@ -93,7 +91,7 @@ async def _build_supervisor_fallback_factories(
 
 async def create_supervisor_node(config: dict[str, Any]) -> Callable:
     """Factory: returns a callable that routes to agents based on LLM decision."""
-    llm_config = await resolve_llm_config(config.get("llm_config", {}))
+    llm_config = await model_in_use(config.get("llm_config"))
     prompt_data = prompt_of(config)
     agent_list = config.get("agent_list", [])
     agent_manifest = config.get("agent_manifest", [])
@@ -103,28 +101,19 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
     strategy: str | None = config.get("strategy")
     node_id: str = config.get("_node_id", "")
     workflow_name: str = config.get("_workflow_name", "")
-    configured_vendor_name = (
-        (((llm_config or {}).get("llm") or {}).get("vendor_name"))
-        if isinstance(llm_config, dict)
-        else ""
-    ) or ""
-    configured_model_name = (
-        (((llm_config or {}).get("llm") or {}).get("name"))
-        if isinstance(llm_config, dict)
-        else ""
-    ) or ""
+    configured_vendor_name = llm_config.get("vendor_name") or ""
+    configured_model_name = llm_config.get("name") or ""
 
     sequential: bool = config.get("sequential", True)
     input_node_names = set(config.get("input_node_names", []))
     clarifier_names = set(config.get("_clarifier_names", []))
 
-    # Without a model of its own the supervisor uses the one of the settings, see ``build_base_llm``.
-    vendor = detect_vendor(llm_config or await settings_manager.get_system_llm_config("primary"))
+    vendor = detect_vendor(llm_config)
     normalizer = get_normalizer(vendor)
     invoker = get_invoke_strategy(vendor)
 
     pii_guard_config = config.get("pii_guard_config")
-    llm = await build_base_llm(llm_config, pii_guard_config=pii_guard_config)
+    llm = init_chat_llm_from_db(llm_config, pii_guard_config=pii_guard_config)
 
     _fallback_fns = await _build_supervisor_fallback_factories(
         configured_vendor_name=configured_vendor_name,

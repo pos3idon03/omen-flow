@@ -32,6 +32,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage
 from langgraph.errors import GraphBubbleUp
 
+from app.features.guardrails.pii_guardrails import PIIGuardedChatModel
 from app.features.workflow.agent_text import failed_text
 from app.utils.logger import get_logger
 from app.utils.model_errors import name_for_logs
@@ -84,8 +85,6 @@ def _unwrap_llm(llm: Any) -> Any:
     ``__getattr__`` but do not inherit from ``BaseChatModel``, which
     causes the SDK's ``resolve_model`` to treat them as string specs.
     """
-    from app.features.guardrails.pii_guardrails import PIIGuardedChatModel
-
     if isinstance(llm, PIIGuardedChatModel):
         return llm.underlying
     if hasattr(llm, "underlying") and not isinstance(llm, BaseChatModel):
@@ -358,11 +357,16 @@ async def run_deep_agent(
             [],
         )
 
-    input_payload: dict[str, Any] = {"messages": messages}
-    if initial_files:
-        input_payload["files"] = initial_files
+    # The library gets the model without its guard (``_unwrap_llm``), so the guard works on what goes in and comes out.
+    guard = llm if isinstance(llm, PIIGuardedChatModel) else None
 
     try:
+        if guard:
+            messages = guard.clean_input(messages)
+        input_payload: dict[str, Any] = {"messages": messages}
+        if initial_files:
+            input_payload["files"] = initial_files
+
         new_messages = await _invoke_and_extract(compiled, input_payload, node_name)
 
         if not new_messages or not _extract_last_ai_text(new_messages):
@@ -384,6 +388,8 @@ async def run_deep_agent(
 
         if not new_messages or not _extract_last_ai_text(new_messages):
             new_messages = [AIMessage(content=FALLBACK_MESSAGE)]
+        if guard:
+            new_messages = [guard.clean_output(message) for message in new_messages]
 
         logger.info(
             "Agent '%s' deep agent completed: %d new messages",

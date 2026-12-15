@@ -117,12 +117,13 @@ async def resolve_llm_config(llm_config: dict[str, Any]) -> dict[str, Any]:
         resolved["llm"] = {"vendor_name": saved["vendor_name"], "name": saved["name"]}
         return resolved | {k: saved[k] for k in ("type", "base_url", "api_key") if saved.get(k)}
 
-    if llm_config.get("api_key"):
+    llm_ref = llm_config.get("llm", {})
+    # A key of its own goes to the address of its own, so nothing of a saved one is added.
+    if llm_config.get("api_key") or (isinstance(llm_ref, dict) and llm_ref.get("api_key")):
         return llm_config
 
     row = None
     base_url = _extract_base_url(llm_config)
-    llm_ref = llm_config.get("llm", {})
     if isinstance(llm_ref, dict) and llm_ref:
         vendor = llm_ref.get("vendor_name", "")
         name = llm_ref.get("name", "")
@@ -143,13 +144,44 @@ async def resolve_llm_config(llm_config: dict[str, Any]) -> dict[str, Any]:
             if not key_fits(row, vendor, base_url or row.get("base_url")):
                 raise KeyForAnotherAddressError()
             enriched["api_key"] = row["api_key"]
-        if row.get("base_url") and not enriched.get("base_url"):
+        if row.get("base_url") and not base_url:
             enriched["base_url"] = row["base_url"]
         if row.get("type") and not enriched.get("type"):
             enriched["type"] = row["type"]
         return enriched
 
     return llm_config
+
+
+async def model_in_use(llm_config: dict[str, Any] | None, *, may_make_images: bool = False) -> dict[str, Any]:
+    """The config of the model that is really asked, with its key: the one place that decides this.
+
+    Without a model, or with one that cannot chat, it is the primary one of the settings. An agent may be
+    there to make images (``may_make_images``), and then keeps a model for that. Whatever shape came in,
+    the vendor, the name, the address and the key are at the top of what is returned.
+    """
+    config = _at_the_top(await resolve_llm_config(llm_config or {}))
+    name, kind = config.get("name") or "", (config.get("type") or "").strip()
+    if name and (kind not in NON_CHAT_TYPES or (may_make_images and is_image_generation_model(name))):
+        return config
+    if name:
+        logger.warning("'%s' (type: %s) is not a chat model; using the system primary LLM", name, kind)
+
+    from app.features.settings.settings_manager import get_system_llm_config
+
+    return _at_the_top(await get_system_llm_config("primary"))
+
+
+def _at_the_top(config: dict[str, Any]) -> dict[str, Any]:
+    """An inline config in the shape of a row."""
+    model = config.get("llm")
+    if not isinstance(model, dict) or not model:
+        return config
+    return {
+        **{key: value for key, value in config.items() if key != "llm"},
+        "vendor_name": model.get("vendor_name") or "", "name": model.get("name") or "",
+        **{key: config.get(key) or model.get(key) for key in ("base_url", "api_key") if config.get(key) or model.get(key)},
+    }
 
 
 def check_model_address(model: str | None, base_url: str | None) -> None:
@@ -161,7 +193,7 @@ def check_model_address(model: str | None, base_url: str | None) -> None:
     address = (base_url or "").strip()
     if not address:
         return
-    vendor = _vendor_of(model or "")
+    vendor = vendor_of(model or "")
     if (vendor in _VERTEX_VENDORS and _GCP_LOCATION_RE.fullmatch(address)) or _is_our_model_server(address):
         return
     if vendor in _VERTEX_VENDORS:
@@ -181,7 +213,7 @@ def check_model_address(model: str | None, base_url: str | None) -> None:
     check_service_url(address)
 
 
-def _vendor_of(model: str) -> str:
+def vendor_of(model: str) -> str:
     """The vendor that LiteLLM asks for this model. It knows some names without one, like those of Vertex AI."""
     vendor, slash, _ = model.partition("/")
     if not slash:
@@ -234,28 +266,19 @@ async def validate_model_address(config: dict[str, Any]) -> None:
         check_model_address(_extract_model_string(resolved), _extract_base_url(resolved))
 
 
-def _maybe_wrap_pii(
+def guarded(
     llm: Any,
     pii_override: dict[str, Any] | None = None,
 ) -> Any:
     """Conditionally wrap an LLM with PII guardrails.
 
     When *pii_override* (per-workflow config from the DB) is provided it
-    takes precedence over the global env-var config.
+    takes precedence over the global env-var config, except that it cannot
+    allow images which that one holds back.
     """
-    from app.features.guardrails.pii_guardrails import wrap_with_pii_guard
+    from app.features.guardrails.pii_guardrails import guard_in_use, wrap_with_pii_guard
 
-    if pii_override is not None:
-        if not pii_override.get("enabled"):
-            return llm
-        return wrap_with_pii_guard(llm, pii_override)
-
-    from app.utils.config import get_pii_guard_config
-
-    cfg = get_pii_guard_config()
-    if not cfg.get("enabled"):
-        return llm
-    return wrap_with_pii_guard(llm, cfg)
+    return wrap_with_pii_guard(llm, guard_in_use(pii_override))
 
 
 def init_chat_llm(
@@ -298,7 +321,7 @@ def init_chat_llm(
         model_kwargs=model_kwargs,
         **kwargs,
     )
-    return _maybe_wrap_pii(llm, pii_override=pii_guard_config)
+    return guarded(llm, pii_override=pii_guard_config)
 
 
 def _extract_model_string(data: dict[str, Any]) -> str:
@@ -398,7 +421,7 @@ def init_chat_llm_from_db(
         model_kwargs=model_kwargs or None,
         **kwargs,
     )
-    return _maybe_wrap_pii(llm, pii_override=pii_guard_config)
+    return guarded(llm, pii_override=pii_guard_config)
 
 
 def _strip_litellm_vendor_prefix(model_string: str) -> str:
@@ -477,7 +500,7 @@ def _init_vertex_chat_llm(
     """
     try:
         llm = _build_vertex_native_llm(model_name, llm_config)
-        return _maybe_wrap_pii(llm, pii_override=pii_guard_config)
+        return guarded(llm, pii_override=pii_guard_config)
     except Exception as exc:
         logger.warning(
             "ChatGoogleGenerativeAI (Vertex) init failed for %s; "
@@ -486,7 +509,7 @@ def _init_vertex_chat_llm(
         )
 
     llm = _build_vertex_rest_llm(model_name, llm_config)
-    return _maybe_wrap_pii(llm, pii_override=pii_guard_config)
+    return guarded(llm, pii_override=pii_guard_config)
 
 
 def _extract_max_tokens(llm_config: dict[str, Any]) -> int:
@@ -601,31 +624,12 @@ def _build_vertex_rest_llm(
 
 
 async def build_llm_from_config_row(
-    row: dict[str, Any],
+    row: dict[str, Any] | None,
     *,
     pii_guard_config: dict[str, Any] | None = None,
 ) -> Any:
-    """Build a fully-resolved LLM from a DB config row.
-
-    Non-chat model types (OCR, embedding, etc.) are silently replaced
-    with the system primary LLM.
-    """
-    row = await resolve_llm_config(row)
-
-    if row and (row.get("type") or "") in NON_CHAT_TYPES:
-        name = row.get("name") or _extract_model_string(row)
-        logger.warning(
-            "build_llm_from_config_row: '%s' (type: %s) is not a chat model; "
-            "falling back to system primary LLM",
-            name, row.get("type"),
-        )
-        row = None
-
-    if not row:
-        from app.features.settings.settings_manager import get_system_llm_config
-        system_row = await get_system_llm_config("primary")
-        return init_chat_llm_from_db(system_row, pii_guard_config=pii_guard_config)
-    return init_chat_llm_from_db(row, pii_guard_config=pii_guard_config)
+    """The chat model of this config, or what stands in for it (``model_in_use``)."""
+    return init_chat_llm_from_db(await model_in_use(row), pii_guard_config=pii_guard_config)
 
 
 async def test_connection(config: dict[str, Any]) -> dict[str, Any]:

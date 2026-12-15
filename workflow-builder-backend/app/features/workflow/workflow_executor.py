@@ -17,6 +17,7 @@ from app.dal import llm_dal
 from app.features.observability import activity_manager
 from app.features.observability.activity_manager import STEP_LIMIT
 from app.features.shared_files import names, whose
+from app.features.guardrails.pii_guardrails import text_to_search_with
 from app.features.templates.template_manager import begin_with_templates
 from app.features.tracing.tracing_integration import flush_traces
 from app.features.tracing.tracing_projects import get_workflow_project_name, project_scope
@@ -182,7 +183,11 @@ async def _ensure_attachments_processed(
         return attachments
 
     from app.features.channels.file_processor import needs_processing, process_raw_attachment
-    from app.features.workflow.pdf_policy import reading_options, resolve_pdf_ocr_mode_from_manifest
+    from app.features.workflow.pdf_policy import (
+        reading_options,
+        resolve_guard_from_manifest,
+        resolve_pdf_ocr_mode_from_manifest,
+    )
 
     raw_indices = [i for i, a in enumerate(attachments) if needs_processing(a)]
     if not raw_indices:
@@ -190,13 +195,15 @@ async def _ensure_attachments_processed(
     whose.check_read(attachments, requester_user_id)
 
     pdf_ocr_mode = None
+    guard = {"enabled": True, "hold_back_images": True}  # while it is not known
     try:
         from app.features.workflow.workflow_manager import get_manifest
         manifest = await get_manifest(workflow_id)
         pdf_ocr_mode = resolve_pdf_ocr_mode_from_manifest(manifest)
+        guard = resolve_guard_from_manifest(manifest)
     except Exception:
         pass
-    options = await reading_options(pdf_ocr_mode)
+    options = await reading_options(pdf_ocr_mode, guard)
 
     processed = list(attachments)
     for idx in raw_indices:
@@ -312,10 +319,12 @@ async def _load(
 
 async def _context_of(run: _Run) -> dict[str, Any]:
     """What a new request gets besides its message."""
+    from app.features.workflow.pdf_policy import guard_of_whole_run
+
     return {
         "soul_context": await retrieve_soul_context(run.manifest),
         "memory_context": await _retrieve_memories_safe(
-            run.workflow_id, run.message, tool_ids=list(run.tool_map),
+            run.workflow_id, text_to_search_with(run.message, guard_of_whole_run(run.manifest)), tool_ids=list(run.tool_map),
         ),
     }
 
@@ -770,14 +779,18 @@ async def execute_from_trigger(
     that must recognise the run later. ``agent_response`` in the result is for
     the channel: ``response`` can be a note of the app.
     """
+    from app.features.channels.file_processor import read_images_left
+    from app.features.workflow.pdf_policy import resolve_guard_from_manifest
+
     message = _build_trigger_message(trigger_service, event_payload)
     thread_id = thread_id or new_trigger_thread_id()
     run = await _load(workflow_id, thread_id, message, attachments, requester_user_id, source="trigger")
+    run.attachments = await read_images_left(attachments, resolve_guard_from_manifest(run.manifest))
     run.query = _build_trigger_query(
         message,
         event_payload,
         run.manifest,
-        attachments,
+        run.attachments,
         channel_meta=channel_meta,
         thread_id=thread_id,
         workflow_id=workflow_id,

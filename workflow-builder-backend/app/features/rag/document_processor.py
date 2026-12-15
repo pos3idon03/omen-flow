@@ -60,8 +60,10 @@ def validate_rag_file(content_type: str, file_size: int) -> str | None:
     return None
 
 
-def extract_text(file_bytes: bytes, filename: str, content_type: str) -> str:
-    """Extract plain text from the uploaded file.
+def extract_text(
+    file_bytes: bytes, filename: str, content_type: str, pii_guard_config: dict[str, Any] | None = None,
+) -> str:
+    """Extract plain text from the uploaded file. Without a guard of a workflow that of the server counts.
 
     Null bytes (``\\x00``) are stripped because PostgreSQL text columns
     reject them (error 22P05).  PDF extractors like PyMuPDF occasionally
@@ -98,7 +100,7 @@ def extract_text(file_bytes: bytes, filename: str, content_type: str) -> str:
             "Extracted text from a document (Word, %d chars)", len(text),
         )
     elif content_type in _IMAGE_MIMES:
-        text = _extract_image_ocr(file_bytes, filename)
+        text = _extract_image_ocr(file_bytes, filename, pii_guard_config)
         logger.info(
             "Extracted text from a document (Image OCR, %d chars)", len(text),
         )
@@ -529,7 +531,7 @@ def _extract_docx(file_bytes: bytes, filename: str) -> str:
     return extract_docx_text(file_bytes, filename)
 
 
-def _extract_image_ocr(file_bytes: bytes, filename: str) -> str:
+def _extract_image_ocr(file_bytes: bytes, filename: str, pii_guard_config: dict[str, Any] | None) -> str:
     """Synchronous wrapper for image OCR used during RAG ingestion."""
     import asyncio
 
@@ -539,6 +541,7 @@ def _extract_image_ocr(file_bytes: bytes, filename: str) -> str:
         logger.warning("ocr_extractor not available; cannot OCR an image")
         return ""
 
+    reading = extract_text_from_image(file_bytes, filename, pii_guard_config)
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
@@ -547,9 +550,9 @@ def _extract_image_ocr(file_bytes: bytes, filename: str) -> str:
     if loop and loop.is_running():
         import concurrent.futures
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-            result = pool.submit(asyncio.run, extract_text_from_image(file_bytes, filename)).result()
+            result = pool.submit(asyncio.run, reading).result()
     else:
-        result = asyncio.run(extract_text_from_image(file_bytes, filename))
+        result = asyncio.run(reading)
 
     return result or ""
 

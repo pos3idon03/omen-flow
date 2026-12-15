@@ -89,6 +89,7 @@ async def create_evaluator_node(config: dict[str, Any]) -> Callable:
     """
     node_name = config.get("node_name", "_evaluator")
     graph_name = config.get("graph_name", node_name)
+    agent_guards = config.get("agent_guards") or {}
 
     async def evaluator_node(state: WorkflowState) -> dict[str, Any]:
         plan = state.get("plan") or []
@@ -213,6 +214,7 @@ async def create_evaluator_node(config: dict[str, Any]) -> Callable:
                 workflow_id=state.get("workflow_id", ""),
                 workflow_name=state.get("workflow_name", ""),
                 plan_context=plan_context,
+                pii_guard_config=agent_guards.get(normalize_node_name(expected_agent)),
             )
 
             if validation.satisfied:

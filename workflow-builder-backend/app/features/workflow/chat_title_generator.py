@@ -84,13 +84,14 @@ async def _resolve_names(
     return job_position_name, workflow_name
 
 
-async def _get_title_llm():
-    """Resolve the primary system LLM for title generation."""
+async def _get_title_llm(workflow_id: Optional[str]):
+    """Resolve the primary system LLM for title generation, under the guard of the workflow that the chat is with."""
     from app.features.settings.settings_manager import get_system_llm_config
     from app.features.workflow.llm_provider import init_chat_llm_from_db
+    from app.features.workflow.pdf_policy import guard_of_workflow
 
     llm_config = await get_system_llm_config("primary")
-    return init_chat_llm_from_db(llm_config)
+    return init_chat_llm_from_db(llm_config, await guard_of_workflow(workflow_id) if workflow_id else None)
 
 
 async def generate_chat_title(
@@ -112,7 +113,7 @@ async def generate_chat_title(
     )
 
     try:
-        llm = await _get_title_llm()
+        llm = await _get_title_llm(workflow_id)
         user_prompt = _build_user_prompt(query.strip(), job_position_name, workflow_name)
         result = await llm.ainvoke([
             SystemMessage(content=_SYSTEM_PROMPT),

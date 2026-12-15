@@ -6,10 +6,10 @@ from app.features.tools.tool_manager import (
     get_tools_and_instructions_for_node,
     flatten_tools,
 )
-from app.features.settings.settings_manager import NON_CHAT_TYPES
 from app.features.workflow.llm_provider import (
     build_llm_from_config_row,
     check_model_address,
+    guarded,
     init_chat_llm_from_db,
     is_gemini_model,
     is_openai_image_api_model,
@@ -20,74 +20,32 @@ from app.utils.logger import get_logger
 logger = get_logger(__name__)
 
 
-def _is_non_chat_config(llm_config: dict[str, Any]) -> bool:
-    """Return True when the resolved config is a non-chat model type."""
-    model_type = (llm_config.get("type") or "").strip()
-    return model_type in NON_CHAT_TYPES
-
-
 async def build_llm(
     llm_config: dict[str, Any],
     *,
     pii_guard_config: dict[str, Any] | None = None,
     is_image_model: bool = False,
 ) -> Any:
-    from app.features.workflow.llm_provider import resolve_llm_config
+    """The model of a config that comes from ``model_in_use``."""
+    name, api_base = llm_config.get("name") or "", llm_config.get("base_url")
+    vendor = (llm_config.get("vendor_name") or "").strip().lower()
+    # Without an address the key goes to OpenAI. At one, such as that of Azure, others draw in the same way, but not OpenRouter.
+    draws_like_openai = vendor in ("", "openai") or (api_base and vendor != "openrouter")
+    if is_image_model and is_openai_image_api_model(name) and draws_like_openai:
+        from app.utils.llm_compat.openai_image import OpenAIImageChatWrapper
 
-    llm_config = await resolve_llm_config(llm_config)
-
-    if llm_config and _is_non_chat_config(llm_config) and not is_image_model:
-        model_name = llm_config.get("name") or llm_config.get("llm", {}).get("name", "unknown")
-        model_type = llm_config.get("type", "unknown")
-        logger.warning(
-            "Agent LLM '%s' (type: %s) is not a chat model; "
-            "falling back to system primary LLM",
-            model_name, model_type,
-        )
-        llm_config = None
-    elif llm_config and _is_non_chat_config(llm_config) and is_image_model:
-        model_name = llm_config.get("name") or llm_config.get("llm", {}).get("name", "unknown")
+        check_model_address(name, api_base)
         logger.info(
-            "Agent LLM '%s' is an image-generation model — bypassing "
-            "non-chat guard (agent is configured for image generation)",
-            model_name,
+            "Agent LLM '%s' is an OpenAI image model — using "
+            "OpenAIImageChatWrapper (Images API) instead of chat completions",
+            name,
         )
-
-    if is_image_model and llm_config:
-        cfg_name = (
-            llm_config.get("name")
-            or (llm_config.get("llm") or {}).get("name", "")
+        llm = OpenAIImageChatWrapper(
+            model=name, api_key=key_for(api_base, llm_config.get("api_key")), api_base=api_base,
         )
-        if is_openai_image_api_model(cfg_name):
-            from app.utils.llm_compat.openai_image import OpenAIImageChatWrapper
-
-            api_key = (
-                llm_config.get("api_key")
-                or (llm_config.get("llm") or {}).get("api_key")
-            )
-            api_base = (
-                llm_config.get("base_url")
-                or (llm_config.get("llm") or {}).get("base_url")
-            )
-            check_model_address(cfg_name, api_base)
-            logger.info(
-                "Agent LLM '%s' is an OpenAI image model — using "
-                "OpenAIImageChatWrapper (Images API) instead of chat completions",
-                cfg_name,
-            )
-            return OpenAIImageChatWrapper(
-                model=cfg_name, api_key=key_for(api_base, api_key), api_base=api_base,
-            )
-
-    _skip_type_check = is_image_model and llm_config and _is_non_chat_config(llm_config)
-
-    if not llm_config:
-        from app.features.settings.settings_manager import get_system_llm_config
-        system_row = await get_system_llm_config("primary")
-        return init_chat_llm_from_db(system_row, pii_guard_config=pii_guard_config)
+        return guarded(llm, pii_guard_config)
     return init_chat_llm_from_db(
-        llm_config, pii_guard_config=pii_guard_config,
-        skip_type_check=_skip_type_check,
+        llm_config, pii_guard_config=pii_guard_config, skip_type_check=is_image_model,
     )
 
 

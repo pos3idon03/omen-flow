@@ -80,6 +80,7 @@ class Team:
         return [m.content for m in self.model.seen[-1] if isinstance(m, ToolMessage)]
 
     def install(self, monkeypatch) -> None:
+        from app.features.settings import settings_manager
         from app.graph.nodes.agent_node import factory, solo_loop
 
         async def llm(*args: Any, **kwargs: Any) -> Any:
@@ -105,13 +106,9 @@ class Team:
         async def primary(*args: Any, **kwargs: Any) -> dict[str, Any]:
             return {"vendor_name": "gemini", "name": "gemini-2.5-flash"}
 
-        async def as_it_is(llm_config: Any) -> Any:
-            return llm_config
-
         monkeypatch.setenv("TASK_VALIDATION_ENABLED", "false")
         monkeypatch.setattr(factory, "build_llm", llm)
-        monkeypatch.setattr(factory.settings_manager, "get_system_llm_config", primary)
-        monkeypatch.setattr(factory, "resolve_llm_config", as_it_is)
+        monkeypatch.setattr(settings_manager, "get_system_llm_config", primary)
         monkeypatch.setattr(factory, "resolve_fallback_llm_rows", none)
         monkeypatch.setattr(factory, "load_tools_and_instructions", load)
         monkeypatch.setattr(factory, "maybe_plan", none)

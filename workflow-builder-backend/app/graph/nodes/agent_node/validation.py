@@ -18,6 +18,7 @@ from app.features.workflow.deep_agent_runner import run_deep_agent
 from app.models.agent_feedback import AgentFeedback, _HANDOFF_MAX_LEN, _SUMMARY_MAX_LEN
 from app.utils.agent_summary import sanitize_internal_urls, truncate_preserving_links
 from app.utils.image_upload import MARKDOWN_IMAGE_RE, NOT_STORED
+from app.utils.llm_content import extract_text_content
 from app.utils.llm_compat.shared import has_tool_calls as _has_tool_calls
 from app.utils.logger import get_logger
 from app.utils.tool_classifier import is_write_tool
@@ -160,9 +161,7 @@ async def build_agent_feedback(
     final_content = ""
     for msg in reversed(new_messages):
         if isinstance(msg, AIMessage) and getattr(msg, "content", None) and not is_note(msg):
-            raw = msg.content
-            text = raw if isinstance(raw, str) else str(raw)
-            text = text.strip().strip("\u200b").strip()
+            text = plain(msg.content)
             if text:
                 final_content = text
                 break
@@ -241,6 +240,7 @@ async def validate_and_retry(
     log_event: Any,
     fallback_llm_factories: list[Any] | None = None,
     plan_config: dict[str, Any],
+    pii_guard_config: dict[str, Any] | None = None,
 ) -> tuple[bool, str, list[Any], str, str, list[dict[str, Any]]]:
     """Run the task-validation judge and optionally re-execute the agent.
 
@@ -259,8 +259,7 @@ async def validate_and_retry(
     first_human_text = ""
     for msg in original_messages:
         if isinstance(msg, HumanMessage):
-            raw = msg.content
-            first_human_text = raw if isinstance(raw, str) else str(raw)
+            first_human_text = extract_text_content(msg.content)
             break
 
     current_messages = all_messages = new_messages
@@ -270,8 +269,7 @@ async def validate_and_retry(
         agent_output = ""
         for msg in reversed(current_messages):
             if isinstance(msg, AIMessage) and getattr(msg, "content", None):
-                raw = msg.content
-                agent_output = raw if isinstance(raw, str) else str(raw)
+                agent_output = extract_text_content(msg.content)
                 break
 
         if _is_image_generation_output(agent_output):
@@ -337,9 +335,10 @@ async def validate_and_retry(
             workflow_id=workflow_id,
             workflow_name=workflow_name,
             plan_context=plan_ctx,
+            pii_guard_config=pii_guard_config,
         )
 
-        if not result.checked and agent_output and tools_available and not tools_used:
+        if not result.checked and not result.blocked and agent_output and tools_available and not tools_used:
             logger.warning(
                 "Agent '%s' was not checked but tools were "
                 "available and unused — treating as unsatisfied",

@@ -78,7 +78,7 @@ def assert_refused(error: WorkflowBuilderError) -> None:
 @pytest.mark.parametrize("vendor", VENDORS)
 async def test_a_saved_model_with_such_a_key_is_not_asked(config, sent, vendor):
     with pytest.raises(WorkflowBuilderError) as refused:
-        llm = await build_llm({"config_id": await config(vendor)})
+        llm = await build_llm(await llm_provider.model_in_use({"config_id": await config(vendor)}))
         await llm.ainvoke("hi")
     assert sent == []
     assert_refused(refused.value)
@@ -89,7 +89,7 @@ async def test_an_agent_with_such_a_key_is_not_run(fake_db, sent, key):
     for vendor in VENDORS:
         for llm_config in inline(key, vendor):
             with pytest.raises(WorkflowBuilderError) as refused:
-                llm = await build_llm(llm_config)
+                llm = await build_llm(await llm_provider.model_in_use(llm_config))
                 await llm.ainvoke("hi")
             assert sent == []
             assert_refused(refused.value)
@@ -104,7 +104,8 @@ async def test_the_deep_mode_gets_no_such_key():
 async def test_a_picture_is_not_made_with_such_a_key(sent):
     for llm_config in ({"api_key": REFERENCE}, {"llm": {"name": "databricks_agent/gpt-image-1", "api_key": REFERENCE}}):
         with pytest.raises(WorkflowBuilderError) as refused:
-            await build_llm({"name": "databricks_agent/gpt-image-1", "base_url": SERVER} | llm_config, is_image_model=True)
+            model = {"name": "databricks_agent/gpt-image-1", "base_url": SERVER} | llm_config
+            await build_llm(await llm_provider.model_in_use(model, may_make_images=True), is_image_model=True)
         assert_refused(refused.value)
 
 
@@ -133,7 +134,7 @@ async def test_an_ordinary_key_is_used(config, sent):
     for llm_config in ({"config_id": await config("openai", api_key="sk-os.environ/mine")}, inline("sk-mine", "openai")[0]):
         sent.clear()
         with pytest.raises(Exception, match="(?i)connect"):
-            await (await build_llm(llm_config)).ainvoke("hi")
+            await (await build_llm(await llm_provider.model_in_use(llm_config))).ainvoke("hi")
         assert sent and "mine" in sent[0] and SERVER in sent[0]
 
 

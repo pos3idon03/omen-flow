@@ -57,14 +57,10 @@ async def test_agent_node_runs_when_its_only_tool_is_gone(fake_db, monkeypatch, 
     async def _build_llm(*_args, **_kwargs):
         return _StubLLM()
 
-    async def _resolve_llm_config(_cfg):
-        return {}
-
     async def _no_fallbacks(**_kwargs):
         return []
 
     monkeypatch.setattr(factory, "build_llm", _build_llm)
-    monkeypatch.setattr(factory, "resolve_llm_config", _resolve_llm_config)
     monkeypatch.setattr(factory, "resolve_fallback_llm_rows", _no_fallbacks)
 
     node = await factory.create_agent_node({

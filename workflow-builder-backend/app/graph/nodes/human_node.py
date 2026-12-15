@@ -13,9 +13,10 @@ from datetime import UTC, datetime
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from app.features.approvals.approval_formatter import SHORTENED, clip_for_review
+from app.features.guardrails.pii_guardrails import PIIGuardedChatModel
 from app.features.observability import activity_manager
 from app.features.workflow.agent_text import ANSWER, WRITTEN, said_by_agent
-from app.features.workflow.llm_provider import init_chat_llm_from_db
+from app.features.workflow.llm_provider import build_llm_from_config_row
 from app.features.workflow.pause_gate import DEFAULT_CHANNEL
 from app.graph.state import WorkflowState
 from app.utils.llm_content import extract_text_content
@@ -142,10 +143,13 @@ async def _format_content_for_review(llm: Any, raw_content: str) -> str:
 
     Image markdown is shielded from the LLM to prevent URL truncation,
     then restored after formatting.  Returns *raw_content* unchanged
-    if the LLM call fails for any reason.
+    if the LLM call fails for any reason, or if its guard would change the
+    text: the reviewer must see what is really there, e.g. a recipient.
     """
     protected, image_map = _protect_image_urls(raw_content)
     try:
+        if isinstance(llm, PIIGuardedChatModel) and llm.changes(protected):
+            return raw_content
         result = await llm.ainvoke([
             SystemMessage(content=_FORMAT_SYSTEM_PROMPT),
             HumanMessage(content=protected),
@@ -183,9 +187,7 @@ async def create_human_node(config: dict[str, Any]) -> Callable:
     format_llm = None
     if llm_config:
         try:
-            from app.features.workflow.llm_provider import resolve_llm_config
-            llm_config = await resolve_llm_config(llm_config)
-            format_llm = init_chat_llm_from_db(llm_config)
+            format_llm = await build_llm_from_config_row(llm_config, pii_guard_config=config.get("pii_guard_config"))
         except Exception as exc:
             logger.warning(
                 "Human node '%s': failed to init formatting LLM, "

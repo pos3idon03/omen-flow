@@ -273,6 +273,14 @@ async def run_suite_stream(
         except Exception as exc:
             logger.warning("Static analysis failed (non-fatal): %s", type(exc).__name__)
 
+    if entity_type == "workflow":
+        from app.features.workflow.pdf_policy import guard_of_workflow
+        guard = await guard_of_workflow(entity_id)
+    else:
+        from app.dal import agent_dal
+        from app.features.guardrails.pii_guardrails import strictest_guard
+        guard = strictest_guard([((await agent_dal.get_agent(entity_id) or {}).get("config") or {}).get("pii_guard_config")])
+
     scenario_results: list[dict[str, Any]] = []
 
     for idx, scenario in enumerate(scenarios):
@@ -305,7 +313,7 @@ async def run_suite_stream(
         trace_eval = None
         if evaluators:
             try:
-                trace_eval = await evaluate_trace(traces, evaluators, actual_output)
+                trace_eval = await evaluate_trace(traces, evaluators, actual_output, guard)
             except Exception as exc:
                 logger.warning("Trace evaluation failed for scenario %d: %s", idx, type(exc).__name__)
 

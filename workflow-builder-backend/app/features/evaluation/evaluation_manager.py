@@ -112,6 +112,7 @@ async def run_evaluation_inline(
 ) -> dict[str, Any]:
     """Execute the LLM judge and persist results (can run inline or via worker)."""
     from app.features.evaluation.llm_judge import evaluate_trace
+    from app.features.workflow.pdf_policy import guard_of_workflow
 
     try:
         result = await evaluate_trace(
@@ -121,6 +122,7 @@ async def run_evaluation_inline(
             workflow_name=workflow_name,
             phoenix_project=phoenix_project,
             node_outputs=node_outputs,
+            pii_guard_config=await guard_of_workflow(workflow_id),
         )
         dimensions = [
             {"name": d.name, "score": d.score, "explanation": d.explanation}

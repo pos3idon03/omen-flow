@@ -352,6 +352,7 @@ def _evaluate_output_check(
 async def _evaluate_language(
     rule: dict[str, Any],
     final_output: str = "",
+    pii_guard_config: dict[str, Any] | None = None,
 ) -> EvalResult:
     """Use LLM-as-judge to verify output language."""
     expected_lang = rule.get("expected", "en")
@@ -384,7 +385,7 @@ async def _evaluate_language(
             f"Is the following text primarily written in {expected_name}? "
             f"Respond with JSON: {{\"is_correct_language\": true/false, \"detected_language\": \"...\", \"confidence\": 0.0-1.0}}\n\n"
             f"Text (first 500 chars):\n{text_to_check[:500]}",
-            max_tokens=100, caller="language check",
+            max_tokens=100, caller="language check", pii_guard_config=pii_guard_config,
         )
         result = json.loads(answer_text(answer))
         is_correct = result.get("is_correct_language", False)
@@ -416,6 +417,7 @@ async def evaluate_trace(
     traces: list[dict[str, Any]],
     evaluators: list[dict[str, Any]],
     final_output: str = "",
+    pii_guard_config: dict[str, Any] | None = None,
 ) -> TraceEvaluation:
     """Run all configured evaluators against the execution trace.
 
@@ -423,6 +425,7 @@ async def evaluate_trace(
         traces: List of tool call trace records
         evaluators: List of evaluator rule dicts (type + config)
         final_output: The final text output from the agent/workflow
+        pii_guard_config: The guard of the agent/workflow
 
     Returns:
         TraceEvaluation with per-evaluator results and aggregate score
@@ -445,7 +448,7 @@ async def evaluate_trace(
             elif eval_type == "output_check":
                 result = _evaluate_output_check(rule, final_output)
             elif eval_type == "language":
-                result = await _evaluate_language(rule, final_output)
+                result = await _evaluate_language(rule, final_output, pii_guard_config)
             else:
                 result = EvalResult(
                     evaluator_type=eval_type,

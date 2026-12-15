@@ -73,6 +73,10 @@ class UpdateGuardrailsRequest(BaseModel):
         None,
         description="Whether to apply PII guardrails to assistant output messages",
     )
+    hold_back_images: Optional[bool] = Field(
+        None,
+        description="Images cannot be checked for personal data, so they are not sent to a model. Needs apply_to_input",
+    )
     whitelisted_emails: Optional[list[str]] = Field(
         None,
         description="Email addresses exempt from PII redaction",
@@ -106,7 +110,7 @@ class WorkflowSummaryResponse(BaseModel):
     )
     pii_guard_config: Optional[dict[str, Any]] = Field(
         None,
-        description="PII guardrail settings if configured. Keys: enabled, strategy, pii_types",
+        description="PII guardrail settings if configured. Keys: enabled, strategy, pii_types, hold_back_images",
     )
     schedule_config: Optional[dict[str, Any]] = Field(
         None,

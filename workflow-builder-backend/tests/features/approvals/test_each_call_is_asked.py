@@ -249,7 +249,7 @@ def boss(monkeypatch):
     async def none(*args, **kwargs):
         return None
 
-    monkeypatch.setattr(factory, "build_base_llm", build)
+    monkeypatch.setattr(factory, "init_chat_llm_from_db", lambda *args, **kwargs: Planner())
     monkeypatch.setattr(factory, "_build_supervisor_fallback_factories", none)
     monkeypatch.setattr(final_response_node, "_build_llm", build)
     return Planner
