@@ -118,6 +118,11 @@ class RouterNode(BaseNode):
 class TransformerNode(BaseNode):
     node_type: Literal["transformer"] = "transformer"
     transform_type: str = "json"
+    # transform_type "code": an AI-generated step, which runs only while its code has the approved hash
+    description_of_step: str = ""
+    code: str = ""
+    sample_input: str = ""
+    approved_code_hash: Optional[str] = None
 
 
 class StartNode(BaseNode):

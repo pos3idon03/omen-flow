@@ -122,6 +122,7 @@ async def _import_single_workflow(
 
         config = node.get("config") or {}
         await _check_llm_reference(config, node.get("name", ""), warnings)
+        _forget_approval_of_code(config, node.get("name", ""), warnings)
 
         await node_dal.create_node({
             "id": new_node_id,
@@ -195,6 +196,18 @@ async def _import_single_agent(
         new_id=new_id,
         name=name,
     )
+
+
+def _forget_approval_of_code(config: dict[str, Any], node_name: str, warnings: list[ImportWarning]) -> None:
+    """The code of a step was approved where the file was made, or written into the file: here nobody tried it yet."""
+    if config.get("approved_code_hash"):
+        config["approved_code_hash"] = None
+        warnings.append(ImportWarning(
+            entity_type="node",
+            entity_name=node_name,
+            field="config.approved_code_hash",
+            message="The step does not run until somebody here tests and approves its code",
+        ))
 
 
 def _deduplicate_name(name: str, existing: set[str]) -> str:

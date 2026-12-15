@@ -14,6 +14,7 @@ from app.routes.llm_vendors import router as llm_vendors_router
 from app.routes.tools import router as tool_router
 from app.routes.tool_instructions import router as tool_instructions_router
 from app.routes.tool_playground import router as tool_playground_router
+from app.routes.code_steps import router as code_steps_router
 from app.routes.slack_webhooks import router as slack_webhooks_router
 from app.routes.webhooks import router as webhooks_router
 from app.routes.channels import router as channels_router
@@ -60,6 +61,7 @@ def register_routers(app: FastAPI) -> None:
     app.include_router(llm_router, prefix="/llm", tags=["LLM"], dependencies=_p)
     app.include_router(llm_vendors_router, prefix="/llm", tags=["LLM Vendors"], dependencies=_p)
     app.include_router(tool_router, prefix="/tools", tags=["Tools"], dependencies=_p)
+    app.include_router(code_steps_router, prefix="/code-steps", tags=["Code Steps"], dependencies=_p)
     app.include_router(
         tool_instructions_router,
         prefix="/tools",

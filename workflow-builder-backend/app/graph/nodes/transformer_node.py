@@ -5,6 +5,7 @@ from typing import Any, Callable
 
 from langchain_core.messages import AIMessage
 
+from app.features import code_steps
 from app.features.workflow.agent_text import is_note, retrieved_text
 from app.graph.state import WorkflowState
 from app.utils.logger import get_logger
@@ -21,6 +22,12 @@ async def create_transformer_node(config: dict[str, Any]) -> Callable:
         messages = state.get("messages", [])
         last_content = _get_last_content(messages)
 
+        if transform_type == "code":
+            transformed, outcome = await _run_code_step(config, node_name, last_content)
+            return {
+                "messages": [AIMessage(content=transformed, additional_kwargs={"agent": node_name})],
+                "actions": [f"{node_name}:{outcome}:code"],
+            }
         if transform_type == "json":
             transformed = transform_to_json(last_content)
         elif transform_type == "list":
@@ -36,6 +43,21 @@ async def create_transformer_node(config: dict[str, Any]) -> Callable:
         }
 
     return transformer_node
+
+
+async def _run_code_step(config: dict[str, Any], node_name: str, content: str) -> tuple[str, str]:
+    """Run the approved code on what the step before said. Returns the text for the flow and what happened."""
+    code = config.get("code") or ""
+    if not code or code_steps.code_hash(code) != config.get("approved_code_hash"):
+        return (
+            f"Step '{node_name}' did not run: its code changed since it was last approved. "
+            "Test and approve it in the workflow editor."
+        ), "not_approved"
+    result = await code_steps.run_code(code, code_steps.parse_input(content))
+    if not result.ok:
+        logger.info("Code step '%s' failed: %s", node_name, result.error)
+        return f"Step '{node_name}' could not run: {result.error}", "failed"
+    return code_steps.format_output(result.output), "transformed"
 
 
 def _get_last_content(messages: list) -> str:

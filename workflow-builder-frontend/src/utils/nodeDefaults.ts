@@ -162,7 +162,7 @@ export const NODE_TYPE_DESCRIPTIONS: Record<NodeType, string> = {
   supervisor: 'Multi-agent orchestration and routing',
   router: 'Conditional branching (rule/semantic/classifier/plan)',
   human: 'Human-in-the-loop clarifier for missing information',
-  transformer: 'Data format transformation (JSON, list, Markdown)',
+  transformer: 'Data format transformation (JSON, list, Markdown) or an AI-generated step',
   start: 'Workflow entry point (LangGraph START)',
   end: 'Workflow terminal point (LangGraph END)',
   trigger: 'External event trigger (Chat, Telegram, Slack)',
