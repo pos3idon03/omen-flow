@@ -3,7 +3,7 @@
 import re
 from typing import Any
 
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from app.features.evaluation.task_judge import validate_agent_task
 from app.features.observability import activity_manager
@@ -15,7 +15,7 @@ from app.utils.logger import get_logger
 from app.utils.tool_classifier import is_write_tool
 
 from .attempts import second_attempt, tools_called
-from .modes import AgentWork, Outcome, is_solo, run_mode
+from .modes import AgentWork, run_mode
 
 logger = get_logger(__name__)
 
@@ -192,7 +192,11 @@ async def validate_and_retry(
             await work.publish_status("thinking")
 
         try:
-            current_messages, current_status, waiting = await _attempt_the_task_again([*original_messages, retry], work)
+            current_messages, current_status, waiting = await run_mode(
+                # In the agent's own mode, also when it has gone on as a solo agent after a pause. With the prompt of a
+                # solo agent at the beginning, as in the first attempt: the other modes leave it out.
+                work.settings.execution_mode, [*original_messages, retry], work, first=None,
+            )
 
             # All of it, so that tool rounds, rejections and attempts are counted on after a pause.
             all_messages = [*all_messages, retry, *current_messages]
@@ -212,15 +216,6 @@ async def validate_and_retry(
             return False, f"retry error: {reason}", all_messages, f"failure:retry_error:{reason}", "error", []
 
     return True, "", current_messages, current_status, "evaluated", []
-
-
-async def _attempt_the_task_again(messages: list[Any], work: AgentWork) -> Outcome:
-    """The second attempt, in the agent's own mode also when it has gone on as a solo agent after a pause."""
-    mode = work.settings.execution_mode
-    if is_solo(mode) and work.prompt:
-        # ``messages`` begins with the prompt already, from the first attempt. So the model gets it twice.
-        messages = [SystemMessage(content=work.prompt), *messages]
-    return await run_mode(mode, messages, work, first=None)
 
 
 def _last_text(messages: list[Any]) -> str:

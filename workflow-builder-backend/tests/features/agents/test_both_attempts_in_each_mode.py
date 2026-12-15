@@ -1,7 +1,7 @@
 """In each mode: what the model gets in the first attempt, and in the second one after the judge has sent the agent back.
 
 The second attempt is given less. That a deep agent asks no reviewer in it is intended. The rest is only kept as it always
-was, and nobody has decided it: no manual for a tool that is used, no notes of earlier runs and no skills.
+was, and nobody has decided it: no notes of earlier runs and no skills.
 """
 
 from typing import Any
@@ -12,12 +12,13 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, Tool
 from app.features.evaluation.task_judge import TaskValidationResult
 from app.features.simulator.mock_tool_provider import MockCodeExecutor
 from app.features.workflow import deep_agent_runner, memory_retriever
+from app.features.workflow.llm_provider import guarded
 from app.graph.nodes import code_exec_agent
 from app.graph.nodes.agent_node import create_agent_node
 from app.graph.nodes.agent_node.output_validator import ValidationResult, validate_output
 from app.utils.image_upload import NOT_STORED
-from app.utils.llm_compat import invoke
-from tests.features.approvals.agent_kit import IN_APP, Watched, agent_config, asks, call, fills_in_forms, in_agent_node, one_agent
+from app.utils.llm_compat import FallbackModel, invoke
+from tests.features.approvals.agent_kit import IN_APP, ScriptedModel, Watched, agent_config, asks, call, fills_in_forms, in_agent_node, one_agent
 from tests.features.approvals.conftest import answer, flow, rows, run, team, work  # noqa: F401
 
 GEMINI, OPENAI = {"vendor_name": "gemini", "name": "gemini-2.5-flash"}, {"vendor_name": "openai", "name": "gpt-4o"}
@@ -88,8 +89,9 @@ async def test_the_second_attempt_gets_the_same_prompt_and_messages_and_what_to_
     team.says(*["Bad."] * CALLS[mode], *["Good."] * CALLS[mode])
     result = await agent(mode)
     first, second = attempts(team, mode)
-    last = CALLS[mode] - 1  # in a debate only who sums it up gets the prompt
+    last = CALLS[mode] - 1
     prompt, same = team.model.seen[last][0].content, team.model.seen[last - CALLS[mode]][0].content
+    assert str(first).count("## Current Date/Time") == str(second).count("## Current Date/Time") == 1, "the prompt is there once"
     assert "# ROLE\nMailer\n" in prompt and "## Current Date/Time" in prompt and prompt == same
     told = next(i for i, m in enumerate(second) if str(m.content).startswith(AGAIN))
     said = [m for m in second if not isinstance(m, SystemMessage) and not str(m.content).startswith(AGAIN)]
@@ -147,6 +149,27 @@ async def test_a_debate_keeps_its_people_its_rounds_and_how_it_decides(agent, te
     ann, ben, end = team.model.seen[-3:]
     assert "You are 'Ann'" in ann[0].content and "You are 'Ben'" in ben[0].content and "**Ann**: Hm." not in ann[0].content
     assert "the majority of perspectives" in end[-1].content and "Mailer" in end[0].content
+
+
+async def test_each_side_of_a_debate_knows_what_the_agent_is_for_in_each_round(agent, team, judged):  # noqa: F811
+    """In one message of the system, as some vendors take no second one."""
+    team.says(*["Hm."] * 5)
+    await agent("debate", debate_config={**DEBATE, "max_rounds": 2})
+    *sides, _ = team.model.seen
+    for given, (name, stance) in zip(sides, [("Ann", "for"), ("Ben", "against")] * 2, strict=True):
+        [system] = [m.content for m in given if isinstance(m, SystemMessage)]
+        assert system.startswith("# ROLE\nMailer\n") and f"You are '{name}'" in system and f"Your assigned stance: {stance}" in system
+    assert all(("**Ann**: Hm." in str(given), "**Ben**: Hm." in str(given)) == (n > 1,) * 2 for n, given in enumerate(sides))
+
+
+async def test_what_one_side_says_gets_to_the_other_through_the_guard(agent, team, judged, monkeypatch):  # noqa: F811
+    async def model(*args, **kwargs):
+        return guarded(team.model, {"enabled": True, "pii_types": ["email"], "apply_to_input": True, "apply_to_output": False})
+
+    in_agent_node(monkeypatch, build_llm=model)
+    team.says("Ask ann@example.com.", *["Hm."] * 4)
+    await agent("debate", debate_config={**DEBATE, "max_rounds": 2})
+    assert all("**Ann**: Ask " in str(given) for given in team.model.seen[2:]) and "ann@example.com" not in str(team.model.seen)
 
 
 @pytest.mark.parametrize("attempt", [1, 2])
@@ -218,7 +241,7 @@ def with_a_manual(monkeypatch, team) -> None:  # noqa: F811
 
 
 async def test_what_only_the_first_attempt_has(agent, team, judged, monkeypatch):  # noqa: F811
-    """The manual of a tool for the step that needs it, and the notes and skills of a deep agent."""
+    """The notes and skills of a deep agent."""
     asked = []
 
     async def notes(*, user_message, workflow_id, org_id, tool_ids):
@@ -228,7 +251,7 @@ async def test_what_only_the_first_attempt_has(agent, team, judged, monkeypatch)
     monkeypatch.setattr(memory_retriever, "retrieve_relevant_memories", notes)
     with_a_manual(monkeypatch, team)
     agent.form["steps"] = ["Search the web"]
-    for mode, sign in (("plan_execute", "Give it words."), ("deep_agent", "Ann prefers tea."), ("deep_agent", "A skill for lamps")):
+    for mode, sign in (("deep_agent", "Ann prefers tea."), ("deep_agent", "A skill for lamps")):
         judged.append(False)
         team.model.seen.clear()
         team.says(*["Bad."] * CALLS[mode], *["Good."] * CALLS[mode])
@@ -240,16 +263,16 @@ async def test_what_only_the_first_attempt_has(agent, team, judged, monkeypatch)
     assert seen[2].startswith("What is this?") and "[Supervisor Task] Fill the spreadsheet" in seen[2], "the request, not the whole chat"
 
 
-async def test_a_manual_comes_with_the_first_call_of_its_tool_in_the_first_attempt_only(agent, team, judged, monkeypatch):  # noqa: F811
+async def test_a_manual_comes_with_the_first_call_of_its_tool_in_each_attempt(agent, team, judged, monkeypatch):  # noqa: F811
     """Unless it was in the prompt from the beginning."""
     with_a_manual(monkeypatch, team)
     use = asks(call("searxng_search", "c1", text="x"))
-    for job, times in (("Fill the spreadsheet", [0, 1, 0, 0]), ("Search the web", [0, 0, 0, 0])):
+    for job, times in (("Fill the spreadsheet", [0, 1, 0, 1]), ("Search the web", [0, 0, 0, 0])):
         judged.append(False)
         team.model.seen.clear()
         team.says(use, "Bad.", use.model_copy(deep=True), "Good.")
         await agent("solo", prompt={"role": "Clerk", "task": job})
-        assert [str(given).count("Reference for tools you just used") for given in team.model.seen] == times, job
+        assert [str(given).count("## Manuals of your toolkits") for given in team.model.seen] == times, job
 
 
 async def test_a_plan_of_the_app_holds_for_both_attempts_and_one_that_fails_stops_nobody(agent, team, judged, monkeypatch):  # noqa: F811
@@ -451,14 +474,65 @@ async def test_who_may_answer_without_a_tool_is_not_sent_back(agent, team, judge
     assert len(never_complete) == (0 if config else 2) and team.model.script == []
 
 
-async def test_an_agent_that_may_not_try_again_after_a_broken_call_ends_sooner(agent, team, judged, monkeypatch):  # noqa: F811
+BROKEN = AIMessage("", response_metadata={"finish_reason": "MALFORMED_FUNCTION_CALL"})
+
+
+@pytest.fixture
+def broken_calls(agent, team, judged, monkeypatch):  # noqa: F811
+    """Let an agent use a tool and then go on with this script. Returns how it ended and how often the model was then asked."""
     monkeypatch.setattr(invoke, "_RETRY_BASE_DELAY", 0)
-    broken = AIMessage("", response_metadata={"finish_reason": "MALFORMED_FUNCTION_CALL"})
-    calls = []
-    for config in ({"max_llm_retries": 1}, {}):
-        team.model.seen.clear()
-        team.model.script.clear()
-        team.says(asks(NOTE), *[broken] * 20)
-        assert (await agent("solo", GEMINI, **config))["actions"] == ["Mailer:failure:MalformedFunctionCallError"]
-        calls.append(len(team.model.seen))
-    assert calls[0] < calls[1]
+
+    async def go(*script, **config):
+        team.says(asks(NOTE), *script)
+        result = await agent("solo", GEMINI, **config)
+        assert team.ran == [("create_note", {"text": "x"})], "what is done is not done again"
+        return result["actions"], len(team.model.seen) - 1
+
+    return go
+
+
+@pytest.mark.parametrize("config,asked", [({"max_llm_retries": n}, n + 2) for n in (1, 2, 3, 5)] + [({}, 5)])
+async def test_an_agent_tries_as_often_as_it_is_set_to_after_broken_calls(broken_calls, config, asked):
+    """The model itself is asked three times in the first attempt, and once in each further one."""
+    assert await broken_calls(*[BROKEN] * 20, **config) == (["Mailer:failure:MalformedFunctionCallError"], asked)
+
+
+async def test_the_last_attempt_counts_and_each_is_told_what_is_done(broken_calls, team):  # noqa: F811
+    assert await broken_calls(*[BROKEN] * 6, "Done.", max_llm_retries=5) == (["Mailer:success"], 7)
+    assert "Tools already completed successfully: create_note" in team.model.seen[4][-1].content
+
+
+async def test_pages_that_were_put_away_do_not_come_back_in_a_further_attempt(agent, team, reader, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(invoke, "_RETRY_BASE_DELAY", 0)
+    reader.documents |= {"doc-1": "the first text", "doc-2": "the second text"}
+    team.says(
+        asks(call("read_document_pages", "c1", document_id="doc-1")), asks(call("read_document_pages", "c2", document_id="doc-2")),
+        *[BROKEN] * 3, "Done.",
+    )
+    given = [HumanMessage("[PDF document 'a.pdf' uploaded — 1 pages, document_id: doc-1]")]
+    result = await agent("solo", GEMINI, state={"messages": given})
+    before, again = (str(team.model.seen[n]) for n in (2, 5))
+    assert result["actions"] == ["Mailer:success"] and "the first text" in str(team.model.seen[1])
+    assert ["the first text" in given for given in (before, again)] == [False, False]
+    assert ["the second text" in given for given in (before, again)] == [True, True]
+
+
+async def test_a_fallback_model_that_fails_otherwise_does_not_end_the_attempts(broken_calls, team, monkeypatch, caplog):  # noqa: F811
+    def refuses(_messages):
+        raise ValueError("the key sk-1 is wrong")
+
+    other = ScriptedModel(script=[refuses] * 20, seen=[])
+
+    async def build():
+        return other
+
+    in_agent_node(monkeypatch, fallback_models=lambda *args, **kwargs: [FallbackModel(OPENAI, build)])
+    assert await broken_calls(*[BROKEN] * 20, max_llm_retries=5) == (["Mailer:failure:MalformedFunctionCallError"], 7)
+    assert len(other.seen) == 5 and "fallback LLM also failed: ValueError" in caplog.text and "sk-1" not in caplog.text
+
+
+async def test_another_error_in_a_further_attempt_ends_the_work(broken_calls):
+    def down(_messages):
+        raise ValueError("down")
+
+    assert await broken_calls(*[BROKEN] * 3, down, "Done.") == (["Mailer:failure:ValueError"], 4)

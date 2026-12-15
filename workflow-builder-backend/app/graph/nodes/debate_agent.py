@@ -38,7 +38,6 @@ def _build_perspective_prompt(
     base_system_prompt: str,
     perspective: dict[str, str],
     round_idx: int,
-    prior_arguments: list[dict[str, str]],
 ) -> str:
     """Build the system prompt for a single perspective in a debate round.
 
@@ -50,23 +49,9 @@ def _build_perspective_prompt(
         ``{"name": ..., "stance": ...}`` for this perspective.
     round_idx:
         1-based round number.
-    prior_arguments:
-        List of ``{"perspective": name, "argument": text}`` dicts from all
-        previous rounds (every perspective, chronological order).
     """
     name = perspective["name"]
     stance = perspective["stance"]
-
-    history_block = ""
-    if prior_arguments:
-        lines = []
-        for entry in prior_arguments:
-            lines.append(f"  - **{entry['perspective']}**: {entry['argument']}")
-        history_block = (
-            "\n\n### Debate History\n"
-            "Here are the arguments made so far:\n"
-            + "\n".join(lines)
-        )
 
     debate_section = (
         f"\n\n## Debate — Round {round_idx}\n"
@@ -77,7 +62,6 @@ def _build_perspective_prompt(
         f"- Reference and respond to other perspectives' arguments when available.\n"
         f"- Be concise but thorough — focus on the strongest points.\n"
         f"- Do NOT break character or argue against your own stance."
-        f"{history_block}"
     )
 
     if base_system_prompt:
@@ -85,8 +69,17 @@ def _build_perspective_prompt(
     return debate_section.lstrip()
 
 
+def _debate_history(prior_arguments: list[dict[str, str]]) -> str:
+    """What every perspective has said in all previous rounds, in order."""
+    if not prior_arguments:
+        return ""
+    lines = [f"  - **{entry['perspective']}**: {entry['argument']}" for entry in prior_arguments]
+    return "### Debate History\nHere are the arguments made so far:\n" + "\n".join(lines) + "\n\n"
+
+
 async def _run_perspective_round(
     *,
+    system_prompt: str,
     perspectives: list[dict[str, str]],
     messages: list[Any],
     llm: Any,
@@ -96,29 +89,26 @@ async def _run_perspective_round(
 ) -> tuple[list[Any], list[dict[str, str]]]:
     """Run one debate round: invoke the LLM once per perspective.
 
+    Each gets one system message, as some vendors take no second one.
+
     Returns ``(round_messages, new_arguments)`` where *new_arguments*
     contains ``{"perspective": name, "argument": text}`` for each
     perspective this round.
     """
     round_messages: list[Any] = []
     new_arguments: list[dict[str, str]] = []
-    base_system = ""
     non_system = [m for m in messages if not isinstance(m, SystemMessage)]
-    for m in messages:
-        if isinstance(m, SystemMessage):
-            base_system = extract_text_content(m.content)
-            break
 
     for perspective in perspectives:
-        prompt = _build_perspective_prompt(
-            base_system, perspective, round_idx, prior_arguments,
-        )
+        prompt = _build_perspective_prompt(system_prompt, perspective, round_idx)
 
         context: list[Any] = [SystemMessage(content=prompt)]
         context.extend(non_system)
         context.append(
+            # With the history: the guard for personal data looks at no system message.
             HumanMessage(
                 content=(
+                    f"{_debate_history(prior_arguments)}"
                     f"[Debate round {round_idx}] Present your argument as '{perspective['name']}' "
                     f"with stance: {perspective['stance']}"
                 ),
@@ -261,6 +251,7 @@ async def run_debate(
         )
 
         round_msgs, new_args = await _run_perspective_round(
+            system_prompt=system_prompt,
             perspectives=perspectives,
             messages=messages,
             llm=llm,

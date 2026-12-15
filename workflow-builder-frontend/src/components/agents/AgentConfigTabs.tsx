@@ -1048,7 +1048,10 @@ export default function AgentConfigTabs({
                 <Input label="Max Tool Result Chars" type="number" placeholder="50000" value={String(config.max_tool_result_chars ?? 50000)} onChange={(e) => updateConfig('max_tool_result_chars', Math.max(1000, parseInt(e.target.value) || 50000))} />
               )}
               {isFieldVisible(currentMode, 'max_llm_retries') && (
-                <Input label="Max LLM Retries" type="number" placeholder="3" value={String(config.max_llm_retries ?? 3)} onChange={(e) => updateConfig('max_llm_retries', Math.max(1, parseInt(e.target.value) || 3))} />
+                <div>
+                  <Input label="Max LLM Retries" type="number" placeholder="3" value={String(config.max_llm_retries ?? 3)} onChange={(e) => updateConfig('max_llm_retries', Math.max(1, parseInt(e.target.value) || 3))} />
+                  <p className="text-xs text-spotify-silver mt-1">How often the agent tries to go on when the model's tool calls cannot be read. The first try asks the model three times.</p>
+                </div>
               )}
               {isFieldVisible(currentMode, 'summary_max_len') && (
                 <Input label="Summary Max Length" type="number" placeholder="500" value={String(config.summary_max_len ?? 500)} onChange={(e) => updateConfig('summary_max_len', Math.max(100, parseInt(e.target.value) || 500))} />

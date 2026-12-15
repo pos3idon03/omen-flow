@@ -42,6 +42,7 @@ from .attempts import retries_in
 from .base_prompt import build_base_prompt
 from .documents import cleanup_document_resources, clear_scratchpad_only, notes_owner
 from .llm_setup import build_llm
+from .manuals import Manuals, manuals_of
 from .modes import (
     WITHOUT_TOOLS,
     AgentWork,
@@ -66,7 +67,7 @@ from .reporting import (
     usage_of,
 )
 from .reviewed_calls import AgentRun, is_rejected, not_run, once_for_its_approval, run_in_steps
-from .run_input import read_input, request_of, with_whole_documents
+from .run_input import RunInput, read_input, request_of, with_whole_documents
 from .run_tools import approved_call, tool_caller, tools_for_run
 from .schema_utils import GuardApprovalRequired
 from .settings import AgentSettings, read_settings
@@ -88,7 +89,7 @@ class _Agent:
     bound: BoundModel  # the model with the agent's own tools
     fallback_rows: list[dict[str, Any]] = field(repr=False)  # hold the keys of other models
     prompt: str = field(repr=False)
-    relevant_sources: set[str]
+    manuals: Manuals
     rag_runtime: dict[str, Any] | None
     vendor: str
 
@@ -106,9 +107,15 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
             settings.template_ids, settings.node_name, available_tool_names=tool_names,
         )
         with once_for_its_approval(), memories_for(state.get("agent_id")):
-            return await run_in_steps(
-                functools.partial(_work, agent, state, templates or ""), run_call, settings.node_name,
-            )
+            try:
+                return await run_in_steps(
+                    functools.partial(_work, agent, state, templates or ""), run_call, settings.node_name,
+                )
+            except GraphBubbleUp:  # it waits for a reviewer, and has said so
+                raise
+            except BaseException:  # also when the run is stopped
+                await agent.reporter.status("idle")
+                raise
 
     return agent_node
 
@@ -147,7 +154,7 @@ async def _build(config: dict[str, Any]) -> _Agent:
         bound=model.bind(tools.tools),
         fallback_rows=fallback_rows or [],
         prompt=build_base_prompt(settings, tools.metadata, relevant_sources),
-        relevant_sources=relevant_sources,
+        manuals=manuals_of(tools.metadata, tools.skill_ids, relevant_sources),
         rag_runtime=rag_runtime,
         vendor=vendor,
     )
@@ -156,30 +163,48 @@ async def _build(config: dict[str, Any]) -> _Agent:
 async def _work(
     agent: _Agent, state: WorkflowState, templates: str, transcript: list[Any], queued: dict[str, Any] | None = None,
 ) -> AgentRun:
-    """Let the agent go on after ``transcript``, until it is done or needs a reviewer.
+    """Let the agent go on after ``transcript``, until it is done or needs a reviewer. Then it says so.
 
     With ``queued`` it only makes this call, which had to wait for another one. Meanwhile its tool may have got
     a guard, and the agent other tools than whoever made the call: then it is asked about, or not made.
     """
-    settings, own_tools = agent.settings, agent.bound.tool_map
-    started_at = datetime.now(UTC)
-    given = read_input(state, settings, agent.prompt, templates, list(own_tools))
+    settings = agent.settings
+    given = read_input(state, settings, agent.prompt, templates, list(agent.bound.tool_map))
 
     # The steps of a plan are no loop of this agent: the supervisor and the graph limit them.
     if given.count >= settings.max_iterations and settings.graph_name not in steps_at_work(state):
         return {"result": limit_result(given.count, settings)}
 
+    try:
+        done = await _work_on(agent, state, given, transcript, queued)
+    except GraphBubbleUp:  # a deep agent's tool asks a reviewer
+        await agent.reporter.waits()
+        raise
+    if done.get("waiting"):
+        await agent.reporter.waits()
+    elif "result" in done:
+        await agent.reporter.status("idle")
+    return done
+
+
+async def _work_on(
+    agent: _Agent, state: WorkflowState, given: RunInput, transcript: list[Any], queued: dict[str, Any] | None,
+) -> AgentRun:
+    """What ``_work`` does when the agent may still work."""
+    settings = agent.settings
+    started_at = datetime.now(UTC)
     # Only a deep agent asks in the middle of its work. Others ask in ``run_in_steps`` and have a transcript.
     asked = [] if transcript else await questions_of_this_step()
-    if agent.tools.failed_sources and not own_tools and not asked:
-        return {"result": no_tools_result(agent.tools.failed_sources, transcript, given.count, settings)}
-
     tools = await tools_for_run(
-        state, given.messages, given.prompt,
+        state, given.messages, given.prompt, transcript=transcript,
         settings=settings, own=agent.tools, model=agent.model, bound=agent.bound, rag_runtime=agent.rag_runtime,
     )
+    needs_tools = settings.execution_mode not in WITHOUT_TOOLS
+    if agent.tools.missing and needs_tools and not tools.tool_map and not asked:
+        return {"result": no_tools_result([name for _, name in agent.tools.missing], transcript, given.count, settings)}
+
     messages = given.messages
-    if settings.execution_mode in WITHOUT_TOOLS:
+    if not needs_tools:
         messages = await with_whole_documents(messages, state)
     request_text = request_of(messages, agent.model.adapter, list(tools.tool_map))
     _check_the_question(asked, tools.tool_map, agent)
@@ -196,6 +221,7 @@ async def _work(
         tool_map=tools.tool_map,
         guard_configs=agent.tools.guard_configs,
         max_tool_rounds=tools.max_tool_rounds,
+        manuals=agent.manuals,
         skill_ids=agent.tools.skill_ids,
         call_tools=tool_caller(state, settings),
         publish_status=agent.reporter.status,
@@ -217,7 +243,6 @@ async def _work(
         )
         if waiting:
             paused = True
-            await agent.reporter.waits()
             return {"transcript": said, "waiting": waiting}
 
         done = await _judge_and_report(
@@ -228,7 +253,6 @@ async def _work(
         return done
     except GraphBubbleUp:  # a deep agent's tool asks a reviewer
         paused = True
-        await agent.reporter.waits()
         raise
     finally:
         # While paused, the rest of the run still reads them. A suite of the simulator runs again with them.
@@ -245,7 +269,7 @@ def _check_the_question(asked: list[Any], tool_map: dict[str, Any], agent: _Agen
         return
     node_name, mode = agent.settings.node_name, agent.settings.execution_mode
     missing = {ask.get("tool_name") for ask, _ in asked} - tool_map.keys()
-    if missing and agent.tools.failed_sources and mode == "deep_agent":
+    if missing and agent.tools.missing and mode == "deep_agent":
         raise WorkflowBuilderError(
             f"The tools of agent '{node_name}' could not be loaded. Please try again.", status_code=503,
         )
@@ -291,8 +315,6 @@ async def _first_attempt(
     first = FirstAttempt(
         request_text=request_text,
         workflow_id=state.get("workflow_id", ""),
-        tool_metadata=agent.tools.metadata,
-        relevant_sources=agent.relevant_sources,
         tool_instructions=agent.tools.instructions,
         transcript=transcript,
         asked=asked,
@@ -329,7 +351,6 @@ async def _judge_and_report(
         final_msg.additional_kwargs["agent"] = settings.node_name
     usage = await usage_of(final_msg, settings, agent.vendor)
     await reporter.log(state, "llm_response", **usage)
-    await reporter.status("idle")
 
     verdict = Verdict()
     task = instruction or settings.task_description

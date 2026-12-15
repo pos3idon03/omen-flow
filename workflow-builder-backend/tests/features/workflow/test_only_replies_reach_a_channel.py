@@ -278,6 +278,7 @@ async def test_an_agent_says_why_the_provider_refused(
 async def test_a_perspective_that_fails_does_not_give_its_reason_to_the_others(team, breaks):  # noqa: F811
     team.says("one")
     messages, arguments = await debate_agent._run_perspective_round(
+        system_prompt="",
         perspectives=DEBATE["perspectives"], messages=[], llm=team.model, round_idx=1, prior_arguments=[], node_name="n",
     )
     assert SECRET not in str(messages) + str(arguments) and [agent_text.is_note(m) for m in messages] == [False, True]

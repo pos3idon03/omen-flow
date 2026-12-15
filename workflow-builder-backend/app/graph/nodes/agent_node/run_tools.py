@@ -1,7 +1,10 @@
 """The tools that an agent has in one run: its own, and those for the files and the knowledge of this run."""
 
+import re
 from dataclasses import dataclass, field
 from typing import Any, Callable
+
+from langchain_core.messages import ToolMessage
 
 from app.features.observability import activity_manager
 from app.features.rag.conversation_stores import may_be_read_here
@@ -25,10 +28,30 @@ from .documents import (
     tools_for_attached_documents,
 )
 from .modes import WITHOUT_TOOLS
+from .reviewed_calls import did_not_run
 from .settings import AgentSettings
 from .tool_execution import execute_tool_calls
 
 logger = get_logger(__name__)
+
+
+_MISSING = (
+    "## Toolkits that are not available now\n"
+    "These toolkits could not be loaded: {names}. You have none of their tools, whatever is said about them above. "
+    "What you found or did with them before stays valid, and you may report it. Do what you can without them now, say "
+    "in your answer what you could not do, and never claim that you use them now."
+)
+# Their calls and results are not given to every model: Gemini takes none of a tool that it does not have.
+_USED_BEFORE = (
+    "You have already used these tools for this task: {names}. You do not have them any more, but what was done with them "
+    "is done: do not deny it, and do not do it again in another way."
+)
+_MAYBE_USED_BEFORE = (
+    "It is not known whether these tools did their work before they broke off or reported an error: {names}. You do not "
+    "have them any more. Say in your answer that it is not known, and do not do it again in another way before you have "
+    "checked what was done."
+)
+_AN_ERROR = re.compile(r"""[\s{\["']*error""", re.IGNORECASE)  # as text, or as the first key of JSON
 
 
 @dataclass
@@ -43,9 +66,11 @@ class RunTools:
     prompt: str = field(repr=False)  # says how the tools are used
     knowledge: dict[str, Any] | None = None
     document_ids: list[str] | None = None
+    sources: set[str] = field(default_factory=set)  # toolkits that were loaded for this run
 
     def add(self, tools: list[Any], source: str = "") -> None:
         """Give these to the model too, in a run of the simulator their mocks."""
+        self.sources |= {source} if source else set()
         self.tool_map |= {t.name: t for t in self.own.usable(tools, source)}
         self.bound = self.model.bind(list(self.tool_map.values()))
 
@@ -55,6 +80,7 @@ async def tools_for_run(
     messages: list[Any],
     prompt: str,
     *,
+    transcript: list[Any],
     settings: AgentSettings,
     own: AgentTools,
     model: AgentModel,
@@ -73,7 +99,24 @@ async def tools_for_run(
         await _add_markitdown(run, messages, node_name)
     if settings.execution_mode not in WITHOUT_TOOLS:
         _add_long_documents(run, state, node_name)
+    if missing := [name for source, name in own.missing if source not in run.sources]:
+        run.prompt = with_section(run.prompt, _MISSING.format(names=", ".join(missing)))
+    for text, used in zip((_USED_BEFORE, _MAYBE_USED_BEFORE), tools_that_ran(transcript)):
+        if gone := [name for name in used if name not in run.tool_map]:
+            run.prompt = with_section(run.prompt, text.format(names=", ".join(gone)))
     return run
+
+
+def tools_that_ran(transcript: list[Any]) -> tuple[list[str], list[str]]:
+    """The names of those that did their work, and of those that may have: they broke off or reported an error."""
+    done: list[str] = []
+    unknown: list[str] = []
+    for message in transcript:
+        if isinstance(message, ToolMessage) and message.name and not did_not_run(message):
+            names = unknown if _AN_ERROR.match(str(message.content)) else done
+            if message.name not in names:
+                names.append(message.name)
+    return done, unknown
 
 
 def _add_knowledge_store(run: RunTools, rag_runtime: dict[str, Any] | None, node_name: str) -> None:

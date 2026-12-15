@@ -77,7 +77,7 @@ async def test_two_calls_in_one_turn_have_their_own_answers(deep, team, rows, an
 
 async def test_a_subagent_asks_too(deep, team, rows, answer):
     team.says(
-        asks(call("task", "t1", description="Send it", subagent_type="research-subtask")),
+        asks(call("task", "t1", description="Send it", subagent_type="general-purpose")),
         asks(call("send_mail", "c1", to="a@example.com")), "I sent it.", "All sent.",
     )
     assert (await say())["interrupted"] and team.ran == []

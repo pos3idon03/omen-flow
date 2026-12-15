@@ -19,6 +19,7 @@ from app.utils.logger import get_logger
 from .adaptive_planner import build_plan_context, maybe_plan
 from .base_prompt import with_section
 from .context import for_deep_agent
+from .manuals import Manuals
 from .reviewed_tool import Reviews
 from .schema_utils import GuardApprovalRequired
 from .settings import AgentSettings
@@ -60,6 +61,7 @@ class AgentWork:
     tool_map: dict[str, Any]
     guard_configs: dict[str, dict[str, Any]]
     max_tool_rounds: int
+    manuals: Manuals
     skill_ids: dict[str, str]  # tool name -> the skill that it belongs to
     call_tools: Callable
     publish_status: Callable
@@ -72,8 +74,6 @@ class FirstAttempt:
 
     request_text: str
     workflow_id: str
-    tool_metadata: list[dict[str, Any]]
-    relevant_sources: set[str]  # their manuals are in the prompt already
     tool_instructions: list[str]
     transcript: list[Any]  # what was said before a pause
     asked: list[Any]  # what a deep agent had asked when it paused, with the answers
@@ -104,7 +104,7 @@ async def with_solo_prompt(messages: list[Any], work: AgentWork, first: FirstAtt
                 system_prompt=work.prompt,
                 llm=work.llm,
                 tool_map=work.tool_map,
-                tool_metadata=first.tool_metadata,
+                tool_metadata=work.manuals.metadata,
             )
         except Exception as exc:
             logger.warning(
@@ -118,11 +118,11 @@ async def with_solo_prompt(messages: list[Any], work: AgentWork, first: FirstAtt
 async def run_mode(mode: str, messages: list[Any], work: AgentWork, first: FirstAttempt | None) -> Outcome:
     """Let the agent make an attempt in this mode. ``first`` is None for a second one, which is given less.
 
-    Intended: as a deep agent it cannot wait for a reviewer, see ``_deep_agent``.
+    Intended: it sees nothing of the first attempt, so it gets the manual of a tool again when it uses it. And as a
+    deep agent it cannot wait for a reviewer, see ``_deep_agent``.
 
     Only kept as it always was, nobody has decided it:
 
-    - as plan_execute or solo it gets no manual of a tool when it needs it (``tool_metadata``),
     - as a solo agent it does not know that its model makes images, nor the skills of its tools, and has no transcript,
     - as a deep agent it has neither the notes of earlier runs nor skill files.
 
@@ -148,7 +148,7 @@ async def _plan_execute(messages: list[Any], work: AgentWork, first: FirstAttemp
         fallbacks=work.fallbacks,
         GuardApprovalRequired=GuardApprovalRequired,
         tool_name_to_skill_id=work.skill_ids,
-        tool_metadata=first.tool_metadata if first else None,
+        manuals=work.manuals,
     )
 
 
@@ -169,6 +169,7 @@ async def _crew(messages: list[Any], work: AgentWork, _first: FirstAttempt | Non
         adapter=work.adapter,
         fallbacks=work.fallbacks,
         GuardApprovalRequired=GuardApprovalRequired,
+        manuals=work.manuals,
     )
 
 
@@ -216,6 +217,7 @@ async def _deep_agent(messages: list[Any], work: AgentWork, first: FirstAttempt 
         deep_config=work.settings.deep_agent_config,
         llm_config=work.settings.llm_config,
         review_tool=review_tool,
+        with_manuals=functools.partial(work.manuals.system_message, tools=work.tool_map),
         **only_first,
     )
 
@@ -224,8 +226,6 @@ async def _solo(messages: list[Any], work: AgentWork, first: FirstAttempt | None
     only_first = {
         "is_image_model": work.settings.is_image_model,
         "tool_name_to_skill_id": work.skill_ids,
-        "tool_metadata": first.tool_metadata,
-        "injected_sources": set(first.relevant_sources),
         "transcript": first.transcript,
     } if first else {}
     return await run_solo(
@@ -242,6 +242,7 @@ async def _solo(messages: list[Any], work: AgentWork, first: FirstAttempt | None
         max_tool_rounds=work.max_tool_rounds,
         max_llm_retries=work.settings.max_llm_retries,
         fallbacks=work.fallbacks,
+        manuals=work.manuals,
         **only_first,
     )
 

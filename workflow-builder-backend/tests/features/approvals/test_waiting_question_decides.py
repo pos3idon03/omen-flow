@@ -14,12 +14,12 @@ from app.features.workflow import agent_tester, pause_gate, reviewer_questions, 
 from app.graph.nodes.agent_node import llm_setup, reviewed_calls, tool_execution
 from app.graph.state import WorkflowState
 from app.utils.errors import ApprovalOutOfDateError, ReviewerRequiredError
-from tests.features.approvals.agent_kit import IN_APP, agent_config, asks, call, in_agent_node, one_agent
+from tests.features.approvals.agent_kit import IN_APP, agent_config, asks, call, in_agent_node, now_in_agent_node, one_agent
 from tests.features.approvals.test_agent_approvals import USER, asks_then, chat  # noqa: F401
 
 SEND = ("send_mail", {"to": "a@example.com"})
 MAIL = {"to": "a@example.com"}
-TASK = asks(call("task", "t1", description="Send it", subagent_type="research-subtask"))
+TASK = asks(call("task", "t1", description="Send it", subagent_type="general-purpose"))
 
 
 async def say(text="go", shown=None):
@@ -124,6 +124,23 @@ async def test_a_tool_that_could_not_be_loaded_keeps_the_question(deep, team, ro
     team.says("Sent.")
     await answer()
     assert team.ran == [SEND]
+
+
+async def test_so_does_one_of_a_server_that_somebody_added(deep, team, rows, answer, monkeypatch):
+    """It has no source, so nothing but its empty list of tools says that it is down."""
+    up = now_in_agent_node("load_tools_and_instructions")
+
+    async def load(*args, **kwargs):
+        tools, texts, metadata, owners, _ = await up()
+        down = [{**meta, "source_tool": "", "tool_names": []} if meta["tool_id"] == "mail" else meta for meta in metadata]
+        return [t for t in tools if t.name != "send_mail"], texts, down, owners, []
+
+    team.says(asks(call("send_mail", "c1", **MAIL)))
+    await say()
+    in_agent_node(monkeypatch, load_tools_and_instructions=load)
+    await deep.use()
+    result, _ = await answer()
+    assert result["status"] == "error" and team.ran == [] and len(rows("pending")) == 1
 
 
 async def test_a_typed_answer_to_a_removed_tool_ends_the_question_too(deep, team, rows):

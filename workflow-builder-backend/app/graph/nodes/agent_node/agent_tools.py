@@ -21,7 +21,7 @@ class AgentTools:
     instructions: list[str]
     metadata: list[dict[str, Any]]
     skill_ids: dict[str, str]  # tool name -> the skill that it belongs to
-    failed_sources: list[str]
+    missing: list[tuple[str, str]]  # the source and the name of each toolkit that could not be loaded
     guard_configs: dict[str, dict[str, Any]]  # tool name -> who must approve its calls
     # A toolkit of these that was not loaded has no names, so nothing above guards its tools: it must not come back later.
     reviewed_sources: set[str | None]
@@ -40,6 +40,20 @@ def _usable(tools: list[Any], metadata: list[dict[str, Any]], dry_run: bool, sou
     return wrap_tools_for_dry_run(tools, {getattr(t, "name", ""): source for t in tools} if source else sources)
 
 
+def _label(source: str) -> str:
+    return source.replace("_toolkit", "").replace("_", " ").title()
+
+
+def _missing(metadata: list[dict[str, Any]], failed_sources: list[str]) -> list[tuple[str, str]]:
+    """Not those that lack a setting: the list of the tools in the prompt says so, and why. Nor those that are only text."""
+    named = [
+        (m.get("source_tool") or "", m.get("name") or _label(m.get("source_tool") or "")) for m in metadata
+        if not m.get("tool_names") and not m.get("not_configured") and not m.get("has_no_loader")
+    ]
+    sources = {source for source, _ in named}
+    return named + [(source, _label(source)) for source in failed_sources if source not in sources]
+
+
 async def load_agent_tools(settings: AgentSettings) -> AgentTools:
     tools, instructions, metadata, skill_ids, failed_sources = await load_tools_and_instructions(
         settings.skills, workflow_id=settings.workflow_id, node_name=settings.node_name,
@@ -56,7 +70,7 @@ async def load_agent_tools(settings: AgentSettings) -> AgentTools:
         instructions=instructions,
         metadata=metadata,
         skill_ids=skill_ids,
-        failed_sources=[] if settings.dry_run else failed_sources,
+        missing=[] if settings.dry_run else _missing(metadata, failed_sources),
         guard_configs=guard_configs,
         reviewed_sources={m.get("source_tool") for m in metadata if m.get("tool_id") in reviewed},
         deep_review=functools.partial(

@@ -9,7 +9,7 @@ from app.utils.config import get_env_bool, get_env_int
 from app.utils.llm_compat import is_image_generation_model
 from app.utils.logger import get_logger
 
-from .solo_loop import MAX_TOOL_ROUNDS, _MAX_CONSECUTIVE_LLM_FAILURES
+from .solo_loop import DEFAULT_ATTEMPTS_TO_GO_ON, MAX_TOOL_ROUNDS
 
 logger = get_logger(__name__)
 
@@ -104,7 +104,7 @@ def read_settings(config: dict[str, Any], llm_config: dict[str, Any]) -> AgentSe
         deep_agent_config=config.get("deep_agent_config") or {},
         max_iterations=config.get("max_iterations", 10),
         max_tool_rounds=config.get("max_tool_rounds", MAX_TOOL_ROUNDS),
-        max_llm_retries=config.get("max_llm_retries", _MAX_CONSECUTIVE_LLM_FAILURES),
+        max_llm_retries=config.get("max_llm_retries", DEFAULT_ATTEMPTS_TO_GO_ON),
         max_context_messages=config.get("max_context_messages", 10),
         tool_timeout=config.get("tool_timeout", 60),
         max_tool_result_chars=config.get("max_tool_result_chars", 50_000),

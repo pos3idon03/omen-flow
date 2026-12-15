@@ -7,6 +7,7 @@ import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.tools import StructuredTool
 from langgraph.checkpoint.memory import MemorySaver
+from langgraph.errors import NodeCancelledError
 from langgraph.graph import END, START, StateGraph
 
 from app.features.evaluation.task_judge import TaskValidationResult
@@ -110,7 +111,7 @@ async def test_the_second_attempt_is_seen_too(agent, team, monkeypatch):  # noqa
     assert types(agent) == [
         "node_started", "llm_request", "llm_response", "task_validation_failed", "task_validation_passed", "node_completed",
     ]
-    assert agent.said[:3] == [THINKS, RESTS, THINKS]
+    assert agent.said == [THINKS, THINKS, RESTS], "it rests when it is really done"
 
 
 async def test_so_is_a_second_attempt_that_waits_for_a_reviewer(agent, team, monkeypatch):  # noqa: F811
@@ -122,6 +123,33 @@ async def test_so_is_a_second_attempt_that_waits_for_a_reviewer(agent, team, mon
     team.says("Bad.", asks(MAIL))
     result = await agent()
     assert "__interrupt__" in result and [t for t in types(agent) if t.startswith("task_")] == ["task_validation_failed", "task_validation_waits"]
+    assert agent.said[:2] == [THINKS, THINKS] and agent.said[-1] == WAITS and RESTS not in agent.said
+
+
+@pytest.mark.parametrize("broken,raised", [(RuntimeError, RuntimeError), (asyncio.CancelledError, NodeCancelledError)])
+async def test_an_agent_that_breaks_off_does_not_seem_to_work_for_ever(agent, team, monkeypatch, broken, raised):  # noqa: F811
+    """Here in its second attempt."""
+    verdicts = [False]
+
+    async def judge(**kwargs):
+        if not verdicts:
+            raise broken
+        return TaskValidationResult(satisfied=verdicts.pop(), reason="thin", retry_instruction="Better", confidence=1.0)
+
+    monkeypatch.setenv("TASK_VALIDATION_ENABLED", "true")
+    in_agent_node(monkeypatch, validate_agent_task=judge)
+    team.says("Bad.", "Good.")
+    with pytest.raises(raised):
+        await agent(skill_approval_configs={})
+    assert agent.said == [THINKS, THINKS, RESTS]
+
+
+async def test_an_agent_that_failed_rests_too(agent, team):  # noqa: F811
+    def down(_messages):
+        raise ValueError("down")
+
+    team.says(down)
+    assert (await agent(skill_approval_configs={}))["actions"] == ["Mailer:failure:ValueError"] and agent.said == [THINKS, RESTS]
 
 
 async def test_an_agent_at_its_limit_does_not_begin_to_report(agent, team):  # noqa: F811

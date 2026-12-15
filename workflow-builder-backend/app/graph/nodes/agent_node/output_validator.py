@@ -262,7 +262,9 @@ async def _complete_once(messages: list[Any], said: list[Any], retry: HumanMessa
         "fallbacks": work.fallbacks,
         "available_tool_names": list(work.tool_map.keys()),
     }
-    reply = await invoke_model(work.llm_with_tools, messages + said + [retry], **how)
+    reply = await invoke_model(
+        work.llm_with_tools, work.manuals.added_to(messages + said + [retry], said, work.tool_map), **how,
+    )
     said.append(retry)
     said.append(reply)
     if not has_tool_calls(reply):
@@ -271,6 +273,6 @@ async def _complete_once(messages: list[Any], said: list[Any], retry: HumanMessa
     said.extend(await work.call_tools(
         reply.tool_calls, work.tool_map, work.settings.node_name, guard_configs=work.guard_configs,
     ))
-    reply = await invoke_model(work.llm_followup, messages + said, **how)
+    reply = await invoke_model(work.llm_followup, work.manuals.added_to(messages + said, said, work.tool_map), **how)
     said.append(reply)
     return extract_text_content(reply.content)

@@ -237,20 +237,20 @@ def limit_result(count: int, settings: AgentSettings) -> dict[str, Any]:
 
 
 def no_tools_result(
-    failed_sources: list[str], transcript: list[Any], count: int, settings: AgentSettings,
+    missing: list[str], transcript: list[Any], count: int, settings: AgentSettings,
 ) -> dict[str, Any]:
-    """What the node returns when none of the agent's tools could be loaded."""
+    """What the node returns when the agent has no tools, as these toolkits could not be loaded."""
     node_name = settings.node_name
-    failed_labels = ", ".join(
-        s.replace("_toolkit", "").replace("_", " ").title()
-        for s in failed_sources
-    )
+    failed_labels = ", ".join(missing)
     logger.error(
         "Agent '%s': all configured tools failed to load (%s); "
         "aborting to avoid running without tools",
         node_name, failed_labels,
     )
     msg = (
+        f"Agent '{node_name}' had already begun this work and could not finish it, because the required tools "
+        f"failed to load: {failed_labels}. Please check what was done before you start it again."
+    ) if transcript else (
         f"Agent '{node_name}' could not start because the required tools "
         f"failed to load: {failed_labels}. This is usually a temporary "
         "connection issue with the tool services. Please try again."

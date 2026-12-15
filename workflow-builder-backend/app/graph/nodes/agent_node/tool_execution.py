@@ -18,7 +18,7 @@ from app.utils.llm_compat import unknown_tool_answer
 from app.utils.logger import get_logger
 from app.utils.tool_classifier import READ_ONLY_TOOLS
 
-from .reviewed_calls import arguments_digest, refuse
+from .reviewed_calls import arguments_digest, not_run, refuse
 from .schema_utils import GuardApprovalRequired, get_required_params
 
 logger = get_logger(__name__)
@@ -219,16 +219,12 @@ async def execute_single_tool(
                 f"{name} ({info.get('type', 'string')}): {info.get('description', 'no description')}"
                 for name, info in required.items()
             )
-            return ToolMessage(
-                content=(
-                    f"Error: tool '{tool_name}' was called with empty arguments. "
-                    f"You MUST provide ALL required parameters.\n"
-                    f"Required parameters:\n{params_desc}\n"
-                    f"Call the tool again with the correct arguments."
-                ),
-                tool_call_id=tool_call_id,
-                name=tool_name,
-            )
+            return not_run(call, (
+                f"tool '{tool_name}' was called with empty arguments. "
+                f"You MUST provide ALL required parameters.\n"
+                f"Required parameters:\n{params_desc}\n"
+                f"Call the tool again with the correct arguments."
+            ))
 
     _gov_agent_id = node_name
     if governed_identity is not None:
@@ -245,11 +241,7 @@ async def execute_single_tool(
                 "Governance DENIED tool '%s' for agent '%s': %s",
                 tool_name, node_name, reason,
             )
-            return ToolMessage(
-                content=f"Error: tool '{tool_name}' denied by governance policy — {reason}",
-                tool_call_id=tool_call_id,
-                name=tool_name,
-            )
+            return not_run(call, f"tool '{tool_name}' denied by governance policy — {reason}")
 
     tool_started_at = datetime.now(UTC)
     t0 = time.monotonic()

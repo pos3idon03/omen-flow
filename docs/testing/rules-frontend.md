@@ -67,6 +67,7 @@ Run the tests of an app with `npm test` in its folder.
 | After a sign-in only an address of this app is opened | `sanitizeRedirect` | `sanitizeRedirect` |
 | Sign-up is offered only where it is open | `signUpClosed` | `signUpClosed` |
 | Each role sees only what it may do; the roles of the server are in `workflow-builder-backend/tests/features/auth/test_who_may_use_each_route.py` | - | `roleGates`, `runRights`, `viewerPages`, `modelKey`, `guardSettings` |
+| The form of an agent says when a limit is not used, and what "Max LLM Retries" counts | - | `guardSettings` |
 | A Viewer reads job positions, vendors, knowledge bases, settings, templates, departments and the instructions of a tool, also at an address typed by hand; one sentence says who may change them, and nothing is sent when a field is left | - | `viewerPages` |
 | What only a Builder may read (the tools of an MCP server, memories) is not offered to a Viewer and not asked for | - | `viewerPages` |
 | The password is asked for before two-factor authentication is turned on or off; a wrong one is told at the field, and it is gone after use and after Cancel | `twoFactorPassword` | `twoFactorPassword` |

@@ -2,27 +2,33 @@
 
 import asyncio
 import json
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import StructuredTool
+from pydantic import BaseModel
 
 from app.dal import storage_dal
 from app.features.rag import model_resolver, rag_query
 from app.features.tools.attached_document_tool import READ, SEARCH
 from app.features.workflow.agent_text import is_note
 from app.features.workflow.human_message import build_human_message
-from app.graph.nodes.agent_node import create_agent_node, factory, llm_setup
+from app.features.simulator.mock_tool_provider import MockCodeExecutor
+from app.graph.nodes import code_exec_agent
+from app.graph.nodes.agent_node import create_agent_node, factory, llm_setup, reviewed_calls, solo_loop, tool_execution
 from app.graph.nodes.agent_node.agent_tools import AgentModel, load_agent_tools
-from app.graph.nodes.agent_node.run_tools import RunTools
+from app.graph.nodes.agent_node.run_tools import RunTools, tools_that_ran
 from app.graph.nodes.agent_node.settings import read_settings
+from app.graph.nodes.agent_node.tool_execution import execute_single_tool
 from app.utils.llm_compat import adapter_for
 from tests.features.approvals import agent_kit
 from tests.features.approvals.agent_kit import IN_APP, Watched, agent_config, asks, call, fills_in_forms, in_agent_node, one_agent
 from tests.features.approvals.conftest import answer, flow, rows, run, team, work  # noqa: F401
 
 OPENAI = {"vendor_name": "openai", "name": "gpt-4o"}
+GEMINI = {"vendor_name": "gemini", "name": "gemini-2.5-flash"}
 PAINTER = {"vendor_name": "openai", "name": "gpt-image-1"}
 TEMPLATE = "11111111-2222-3333-4444-555555555555"
 OWN = ["create_note", "delete_record", "searxng_search", "send_mail"]
@@ -133,7 +139,7 @@ async def test_the_parts_of_the_prompt_have_this_order_and_each_is_there_once(ag
     )
     parts = [
         "# ROLE\nClerk", "# EXECUTION PROTOCOL (SOP)\nSearch the web", "# CONSTRAINTS\nBe short",
-        "## Available Tools\n- **Web**: Finds pages", "## Toolkit Reference\n\n### Web\nGive it words.",
+        "## Available Tools\n- **Web**: Finds pages", "## Toolkit Reference", "<manual>\n### Web\nGive it words.\n</manual>",
         "## Runtime Directives\n- You MUST format your final response as valid JSON.", "## Tool Usage Protocol",
         "## Document Templates", "## Relevant Company Context\nWe sell lamps.", "## Past Experience",
         "[Generated Files — Ready to Attach]", "Your final response is delivered to the Telegram sender",
@@ -295,6 +301,42 @@ async def test_an_agent_without_any_of_its_tools_does_not_begin(agent, team, lef
         assert (feedback["status"], feedback["error_detail"]) == ("failure", "tools_failed_to_load")
 
 
+@pytest.mark.parametrize("mode", ["solo", "deep_agent", "debate", "code_exec"])
+async def test_it_is_told_which_of_its_toolkits_are_missing(agent, team, monkeypatch, mode):  # noqa: F811
+    """An agent of a mode without tools misses nothing that it could have used, so it begins."""
+    monkeypatch.setattr(code_exec_agent, "CodeExecutor", MockCodeExecutor)
+    without_tools = mode in ("debate", "code_exec")
+    team.tools, team.failed = team.tools[:0 if without_tools else 1], ["mail_toolkit", "google_maps_toolkit"]
+    team.says(*["Done."] * (1 + (mode == "debate")))
+    result = await agent(mode=mode, debate_config={"perspectives": [{"name": "Ann", "stance": "for"}], "max_rounds": 1})
+    assert result["actions"] == ["agent:success"] and team.model.script == []
+    for given in team.model.seen:
+        told = str(given[0].content)
+        assert "could not be loaded: Mail, Google Maps." in told and "never claim that you use them now" in told
+
+
+async def test_it_is_not_told_so_when_all_are_there(agent, team):  # noqa: F811
+    team.says("Done.")
+    await agent()
+    assert "could not be loaded" not in prompt(team)
+
+
+async def test_a_missing_toolkit_has_the_name_that_people_gave_it(agent, team, monkeypatch):  # noqa: F811
+    """One that only lacks a setting says so itself, and a server that somebody added has no source."""
+    async def load(*args, **kwargs):
+        return team.tools, [], [
+            {"tool_id": "1", "name": "Our mails", "source_tool": "mail_toolkit", "tool_names": []},
+            {"tool_id": "2", "name": "Our customers", "source_tool": "", "tool_names": []},
+            {"tool_id": "3", "name": "Maps", "source_tool": "google_maps_toolkit", "tool_names": [], "not_configured": "It has no key."},
+            {"tool_id": "4", "name": "Notes", "source_tool": "notes", "tool_names": ["create_note"]},
+        ], {}, ["mail_toolkit"]
+
+    in_agent_node(monkeypatch, load_tools_and_instructions=load)
+    team.says("Done.")
+    await agent()
+    assert "could not be loaded: Our mails, Our customers." in prompt(team)
+
+
 # -- the tools of this run -------------------------------------------------------------------------------------------
 
 
@@ -344,6 +386,102 @@ async def test_in_a_simulation_they_are_mocks_and_nothing_is_searched_or_read(ag
         else {"status": "success", "message": "Mock tool operation completed successfully"}
     )
     assert reader.asked == [] and ("k-1", "hours") not in world and all(used[0] == "k-1" for used in world)
+
+
+@pytest.mark.parametrize("kind", ["knowledge", "ingested", "pages", "markitdown", "long"])
+async def test_with_one_of_them_it_begins_also_when_all_of_its_own_are_missing(agent, team, world, kind):  # noqa: F811
+    """MarkItDown may be one of those: when it can be loaded now, it is not missing."""
+    files, state, config, names, use = OF_THIS_RUN[kind]
+    team.tools, team.failed = [], ["mail_toolkit", "markitdown_toolkit"]
+    team.says(asks(use), "Done.")
+    result = await agent(*files, state=state, **config)
+    assert result["actions"] == ["agent:success"] and team.model.asked[0][0] == sorted(names)
+    missing = "Mail." if kind == "markitdown" else "Mail, Markitdown."
+    assert f"could not be loaded: {missing}" in prompt(team) and "not found" not in team.told()[0]
+
+
+async def test_files_of_the_user_are_kept_when_it_does_not_begin(agent, team, world, monkeypatch, reader):  # noqa: F811
+    async def down(_cfg):
+        raise ConnectionError("https://secret.example")
+
+    monkeypatch.setattr("app.features.tools.loaders.mcp.load_markitdown_toolkit", down)
+    team.tools, team.failed = [], ["mail_toolkit"]
+    result = await agent(SHARED)
+    assert result["actions"] == ["agent:failure:tools_failed_to_load"] and team.model.seen == [] and "doc-1" in reader.documents
+    assert "secret" not in str(result)
+
+
+async def test_one_whose_only_toolkit_is_a_server_that_somebody_added_does_not_begin_without_it(agent, team, monkeypatch):  # noqa: F811
+    async def load(*args, **kwargs):
+        return [], [], [{"tool_id": "2", "name": "Our customers", "source_tool": "", "tool_names": []}], {}, []
+
+    in_agent_node(monkeypatch, load_tools_and_instructions=load)
+    result = await agent()
+    assert result["actions"] == ["agent:failure:tools_failed_to_load"] and team.model.seen == []
+    assert "failed to load: Our customers." in result["messages"][-1].content
+
+
+@pytest.mark.parametrize("vendor", [OPENAI, GEMINI])
+async def test_what_was_done_with_a_toolkit_that_is_missing_now_stays_done(flow, team, answer, vendor):  # noqa: F811
+    """Gemini is not given the result of a tool that it does not have, so it is told that the tool has run."""
+    workflow = one_agent(agent_config(llm_config=vendor, skill_approval_configs={"crm": IN_APP}))
+    await flow.compile(workflow)
+    others = [call("searxng_search", "c3", text="x"), call("no_such_tool", "c4")]  # one is there still, one never was
+    team.says(asks(call("send_mail", "c1", to="a@example.com"), *others), asks(call("delete_record", "c2", id="7")), "Done.")
+    await flow.start()
+    team.tools, team.failed = [t for t in team.tools if t.name != "send_mail"], ["mail_toolkit"]
+    await flow.compile(workflow)
+    await answer("rejected")
+    told = prompt(team, -1)
+    assert "could not be loaded: Mail." in told and "What you found or did with them before stays valid" in told
+    assert "You have already used these tools for this task: send_mail." in told and "It is not known" not in told
+
+
+@pytest.mark.parametrize("trouble", [TimeoutError(), RuntimeError("the key sk-1 is wrong")])
+async def test_a_call_that_broke_off_is_not_taken_for_one_that_never_ran(flow, team, answer, trouble):  # noqa: F811
+    async def breaks_off():
+        raise trouble
+
+    team.during = {"send_mail": breaks_off}
+    workflow = one_agent(agent_config(llm_config=GEMINI, skill_approval_configs={"crm": IN_APP}))
+    await flow.compile(workflow)
+    team.says(asks(call("send_mail", "c1", to="a@example.com")), asks(call("delete_record", "c2", id="7")), "Done.")
+    await flow.start()
+    team.tools, team.failed = [t for t in team.tools if t.name != "send_mail"], ["mail_toolkit"]
+    await flow.compile(workflow)
+    await answer("rejected")
+    told = prompt(team, -1)
+    assert "It is not known whether these tools did their work before they broke off or reported an error: send_mail." in told
+    assert "You have already used" not in told and "sk-1" not in told
+
+
+async def test_only_a_call_that_certainly_did_not_run_is_left_out(team, monkeypatch):  # noqa: F811
+    async def denied(*args, **kwargs):
+        return False, "not allowed"
+
+    class Nothing(BaseModel):
+        text: str
+
+    needy = StructuredTool.from_function(func=lambda text: text, name="needy", description="x", args_schema=Nothing)
+    unanswered = asks(call("cut_off", "c1"))
+    ask = {"tool_name": "other", "tool_call_id": "c2", "args_digest": ""}
+    in_agent = [
+        await execute_single_tool(call("gone", "c3"), {}, "agent"),
+        await execute_single_tool(call("needy", "c4"), {"needy": needy}, "agent"),
+        reviewed_calls.refuse(call("refused", "c5")),
+        (await reviewed_calls.answer_call(call("rejected", "c6"), ask, "rejected", None))[0],
+        (await reviewed_calls.answer_call(call("changed", "c7"), ask, "approved", None))[0],
+    ]
+    monkeypatch.setattr(tool_execution, "_governance_eval", denied)
+    in_agent.append(await execute_single_tool(
+        call("needy", "c8", text="x"), {"needy": needy}, "agent", governed_identity=SimpleNamespace(agent_id="a", capabilities=[]),
+    ))
+    assert tools_that_ran(in_agent) == ([], [])
+    reported = [
+        ToolMessage(text, tool_call_id="c9", name=f"tool_{n}")
+        for n, text in enumerate(["Error: no answer", '{"error": "no answer"}', "Sent"])
+    ]
+    assert tools_that_ran([*solo_loop._unanswered([unanswered]), *reported, *reported]) == (["tool_2"], ["cut_off", "tool_0", "tool_1"])
 
 
 @pytest.mark.parametrize("dry_run", [True, False])

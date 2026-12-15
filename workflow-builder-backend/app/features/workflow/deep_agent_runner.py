@@ -29,7 +29,7 @@ from __future__ import annotations
 from typing import Any, Callable
 
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, SystemMessage
 from langgraph.errors import GraphBubbleUp
 
 from app.features.guardrails.pii_guardrails import PIIGuardedChatModel
@@ -289,6 +289,7 @@ async def run_deep_agent(
     org_id: str = "default",
     user_message: str = "",
     tool_instructions: list[str] | None = None,
+    with_manuals: Callable[[SystemMessage | None, list[Any]], SystemMessage | None] | None = None,
 ) -> tuple[list[Any], str, list[dict[str, Any]]]:
     """Run the Deep Agent execution mode.
 
@@ -299,6 +300,9 @@ async def run_deep_agent(
     *review_tool* puts a reviewer in front of the tools that need one. Their
     pause leaves this function as LangGraph's own exception. After the answer it
     is called again, and the graphs go on from their checkpoints.
+
+    *with_manuals* gives the system message what the model has to know about the
+    tools that it used in the messages. It is asked before each call of the model.
 
     Returns ``(new_messages, status, pending_guard)`` matching the
     contract expected by ``agent_node.py``.
@@ -321,6 +325,7 @@ async def run_deep_agent(
     )
 
     initial_files = {**memory_files, **skill_files}
+    middleware = [_manuals_middleware(with_manuals)] if with_manuals else []
 
     try:
         compiled, _effective_prompt = await _build_deep_agent(
@@ -331,6 +336,7 @@ async def run_deep_agent(
             llm_config=llm_config,
             memory_paths=memory_paths,
             skill_paths=skill_paths,
+            middleware=middleware,
         )
     except Exception as exc:
         logger.error(
@@ -367,6 +373,7 @@ async def run_deep_agent(
                 tools=all_tools,
                 system_prompt=system_prompt,
                 llm_config=llm_config,
+                middleware=middleware,
             )
             new_messages = await _invoke_and_extract(
                 compiled_minimal, {"messages": messages}, node_name,
@@ -477,6 +484,7 @@ async def _build_deep_agent(
     llm_config: dict[str, Any] | None = None,
     memory_paths: list[str] | None = None,
     skill_paths: list[str] | None = None,
+    middleware: list[Any],
 ) -> tuple[Any, str]:
     """Construct a compiled ``deepagents`` graph.
 
@@ -488,7 +496,7 @@ async def _build_deep_agent(
 
     compatible_model = _ensure_compatible_model(llm, llm_config)
 
-    kwargs: dict[str, Any] = {}
+    kwargs: dict[str, Any] = {"middleware": middleware}
     effective_prompt = system_prompt or ""
 
     # -- Backend (virtual filesystem) --
@@ -516,7 +524,7 @@ async def _build_deep_agent(
     max_depth = int(deep_config.get("max_subagent_depth", 2))
     if enable_subagents:
         kwargs["subagents"] = _build_default_subagents(
-            compatible_model, tools, max_depth, effective_prompt,
+            compatible_model, tools, max_depth, middleware, effective_prompt,
         )
     elif max_depth > 0:
         effective_prompt = (
@@ -546,6 +554,7 @@ def _build_minimal_agent(
     tools: list[Any],
     system_prompt: str,
     llm_config: dict[str, Any] | None = None,
+    middleware: list[Any],
 ) -> tuple[Any, str]:
     """Build a ``create_agent`` graph without harness middleware.
 
@@ -563,14 +572,28 @@ def _build_minimal_agent(
         model=compatible_model,
         tools=tools or [],
         system_prompt=effective_prompt or None,
+        middleware=middleware,
     )
     return compiled, effective_prompt
+
+
+def _manuals_middleware(with_manuals: Callable[[SystemMessage | None, list[Any]], SystemMessage | None]) -> Any:
+    from langchain.agents.middleware import AgentMiddleware
+
+    class ManualsOfUsedTools(AgentMiddleware):
+        async def awrap_model_call(self, request: Any, handler: Any) -> Any:
+            # The state holds all messages, also when the library gives the model a summary of them.
+            system = with_manuals(request.system_message, request.state["messages"])
+            return await handler(request.override(system_message=system))
+
+    return ManualsOfUsedTools()
 
 
 def _build_default_subagents(
     llm: Any,
     tools: list[Any],
     max_depth: int,
+    middleware: list[Any],
     parent_system_prompt: str = "",
 ) -> list[dict[str, Any]]:
     """Build the default subagent definitions for the Deep Agent.
@@ -589,7 +612,7 @@ def _build_default_subagents(
 
     return [
         {
-            "name": "research-subtask",
+            "name": "general-purpose",  # in the place of the library's own, which would not get the manuals
             "description": (
                 "Delegate a focused research or analysis subtask. "
                 "Use when the main task can be broken into independent "
@@ -599,6 +622,7 @@ def _build_default_subagents(
             "system_prompt": subagent_prompt,
             "tools": tools,
             "model": llm,
+            "middleware": middleware,
         },
     ]
 

@@ -76,6 +76,22 @@ async def test_a_server_with_an_address_is_not_taken_for_one(tool_type):
     assert await tool_manager._resolve_tool_refs([server]) == [server]
 
 
+async def test_an_agent_does_not_begin_when_its_only_server_is_down(fake_db, monkeypatch):
+    """One that somebody added by its address. A tool without any address is no server that can be down, see below."""
+    async def down(_cfg):
+        return None
+
+    team = Team()
+    team.install(monkeypatch)
+    in_agent_node(monkeypatch, load_tools_and_instructions=llm_setup.load_tools_and_instructions)
+    monkeypatch.setattr(tool_manager.mcp, "load_mcp_tool", down)
+    server = {"id": "s", "name": "Our customers", "url": "https://mcp.example/mcp"}
+    node = await factory.create_agent_node(agent_config(skills=[server], skill_approval_configs={}))
+    result = await node({"messages": [HumanMessage(content="go")], "workflow_id": "wf-1", "thread_id": "t-1"})
+    said = result["messages"][-1].content
+    assert "failed to load: Our customers." in said and "mcp.example" not in said and team.model.seen == []
+
+
 @pytest.mark.parametrize("broken", [{"source_tool": ["x"]}, {"source_tool": 5}, {"source_tool": "google_search", "url": 5}, {"url": {}}])
 async def test_a_tool_that_is_written_wrongly_does_not_break_the_agent(fake_db, monkeypatch, broken):
     team = Team()
