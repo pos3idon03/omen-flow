@@ -9,13 +9,14 @@ from langchain_core.messages import AIMessage, HumanMessage
 
 from app.dal import llm_dal
 from app.features.settings import settings_manager
-from app.features.workflow import agent_tester, llm_provider, node_tester, workflow_compiler
+from app.features.workflow import agent_tester, node_tester, workflow_compiler
 from app.graph.nodes import final_response_node
 from app.graph.nodes.agent_node import factory as agent_factory
 from app.graph.nodes.agent_node import llm_setup
 from app.graph.nodes.supervisor_node import factory as supervisor_factory
-from app.utils.llm_compat import detect_vendor, forced_tool_bind_choice, get_invoke_strategy, get_normalizer
-from app.utils.llm_compat.default import DefaultInvokeStrategy, DefaultNormalizer
+from app.utils.llm_compat import adapter_for, base, detect_vendor
+from app.utils.llm_compat.gemini_adapter import GeminiAdapter
+from app.utils.llm_compat import detect_vendor
 
 NODES = [agent_factory.create_agent_node, supervisor_factory.create_supervisor_node]
 MAIN, SECOND = ("openrouter", "main"), ("mistral", "second")
@@ -53,14 +54,14 @@ async def settings(fake_db, save):
 @pytest.fixture
 def built(monkeypatch):
     """Build a node. Returns the vendor it is written for, the model it asks first, and those it asks when that fails."""
-    real_model = llm_provider.ChatLiteLLM
+    real_model = base.ChatLiteLLM
 
     async def build(create, llm_config) -> tuple:
         names, seen = create.__globals__, {}
 
-        def normalizer(vendor, real=names["get_normalizer"]):
-            seen["vendor"] = vendor
-            return real(vendor)
+        def adapter(llm_config, real=names["adapter_for"]):
+            seen["vendor"] = detect_vendor(llm_config)
+            return real(llm_config)
 
         async def fallbacks(real=names["resolve_fallback_llm_rows"], **kwargs):
             seen["fallbacks"] = await real(**kwargs)
@@ -70,9 +71,9 @@ def built(monkeypatch):
             seen.setdefault("model", kwargs["model"])
             return real_model(**kwargs)
 
-        monkeypatch.setitem(names, "get_normalizer", normalizer)
+        monkeypatch.setitem(names, "adapter_for", adapter)
         monkeypatch.setitem(names, "resolve_fallback_llm_rows", fallbacks)
-        monkeypatch.setattr(llm_provider, "ChatLiteLLM", model)
+        monkeypatch.setattr(base, "ChatLiteLLM", model)
         await create({"llm_config": llm_config})
         return seen["vendor"], seen["model"], [row["name"] for row in seen["fallbacks"]]
 
@@ -191,8 +192,7 @@ def test_only_what_is_gemini_is_taken_for_it(llm_config, vendor):
 
 
 def test_a_model_of_an_unknown_vendor_is_asked_in_the_usual_way():
-    assert type(get_normalizer("")) is DefaultNormalizer and type(get_invoke_strategy("")) is DefaultInvokeStrategy
-    assert forced_tool_bind_choice("") == "required"
+    assert not isinstance(adapter_for({}), GeminiAdapter)
 
 
 @pytest.mark.parametrize("create", NODES)

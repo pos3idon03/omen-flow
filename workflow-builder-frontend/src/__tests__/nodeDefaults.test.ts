@@ -7,7 +7,8 @@ import {
   CLARIFIER_DEFAULT_PROMPT,
   APPROVER_DEFAULT_PROMPT,
 } from '../utils/nodeDefaults';
-import type { NodeResponse } from '../types/node';
+import { NODE_TYPE_LABELS } from '../types/node';
+import type { NodeResponse, NodeType } from '../types/node';
 import type { PromptConfig } from '../types/node';
 
 const PROMPT_KEYS: (keyof PromptConfig)[] = ['role', 'task', 'constraints', 'structure', 'examples'];
@@ -113,6 +114,10 @@ describe('APPROVER_DEFAULT_PROMPT', () => {
 });
 
 describe('getDefaultConfig', () => {
+  it.each(Object.keys(NODE_TYPE_LABELS) as NodeType[])('chooses no model for a new %s', (type) => {
+    expect(getDefaultConfig(type)).not.toHaveProperty('llm_config');
+  });
+
   it('returns agent config with pre-filled prompt', () => {
     const config = getDefaultConfig('agent');
     const prompt = config.prompt as PromptConfig;
@@ -131,11 +136,10 @@ describe('getDefaultConfig', () => {
     expect(prompt.task).toContain('Intent Analysis');
   });
 
-  it('returns human config with clarifier prompt, llm_config, and input mode', () => {
+  it('returns human config with clarifier prompt and input mode', () => {
     const config = getDefaultConfig('human');
     expect(config.requires_approval).toBeUndefined();
     expect(config.approval_mode).toBe('input');
-    expect(config.llm_config).toBeDefined();
     const prompt = config.prompt as PromptConfig;
     expect(prompt.role).toContain('Clarification Liaison');
   });

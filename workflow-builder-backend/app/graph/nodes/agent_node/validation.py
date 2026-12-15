@@ -1,6 +1,5 @@
 """Task validation and agent feedback construction."""
 
-import functools
 import re
 from typing import Any
 
@@ -19,10 +18,11 @@ from app.models.agent_feedback import AgentFeedback, _HANDOFF_MAX_LEN, _SUMMARY_
 from app.utils.agent_summary import sanitize_internal_urls, truncate_preserving_links
 from app.utils.image_upload import MARKDOWN_IMAGE_RE, NOT_STORED
 from app.utils.llm_content import extract_text_content
-from app.utils.llm_compat.shared import has_tool_calls as _has_tool_calls
+from app.utils.llm_compat import FallbackModel, VendorAdapter, has_tool_calls as _has_tool_calls, without_thinking_marks
 from app.utils.logger import get_logger
 from app.utils.tool_classifier import is_write_tool
 
+from .context import for_deep_agent
 from .schema_utils import GuardApprovalRequired
 from .solo_loop import run_solo
 
@@ -65,10 +65,6 @@ def retries_in(transcript: list[Any], kind: str) -> int:
 
 _GENERATED_IMAGE_URL_LINE_RE = re.compile(
     r"Generated Image URL:\s*https?://[^\s]+",
-)
-
-_GEMINI_ARTIFACT_RE = re.compile(
-    r"\{['\"]type['\"]:\s*['\"](?:thinking|reasoning)['\"],\s*['\"](?:thinking|reasoning)['\"]:\s*\w+\}",
 )
 
 
@@ -117,8 +113,7 @@ def _is_image_generation_output(text: str) -> bool:
     generation outputs (produced by ``extract_and_upload_images``) should
     bypass validation to avoid spurious retries.
 
-    Also strips Gemini thinking/reasoning block artifacts that may leak
-    into the content string via normalisation.
+    Also strips blocks of thinking that were written into the text.
 
     Requires at least one real ``![…](url)`` markdown image link to be
     present — short text without any image links (e.g. a placeholder like
@@ -135,7 +130,7 @@ def _is_image_generation_output(text: str) -> bool:
         return False
     stripped = MARKDOWN_IMAGE_RE.sub("", text)
     stripped = _GENERATED_IMAGE_URL_LINE_RE.sub("", stripped)
-    stripped = _GEMINI_ARTIFACT_RE.sub("", stripped).strip()
+    stripped = without_thinking_marks(stripped).strip()
     return len(stripped) < 20
 
 
@@ -234,11 +229,10 @@ async def validate_and_retry(
     max_llm_retries: int,
     publish_status: Any,
     execute_tool_calls_fn: Any,
-    invoker: Any,
-    normalizer: Any,
+    adapter: VendorAdapter,
     state: Any,
     log_event: Any,
-    fallback_llm_factories: list[Any] | None = None,
+    fallbacks: list[FallbackModel] | None = None,
     plan_config: dict[str, Any],
     pii_guard_config: dict[str, Any] | None = None,
 ) -> tuple[bool, str, list[Any], str, str, list[dict[str, Any]]]:
@@ -248,6 +242,7 @@ async def validate_and_retry(
     where *judge_status* is ``"evaluated"``, ``"skipped"``, or ``"error"``. With
     ``waiting`` the retry stopped at calls that a reviewer must see first, and
     *messages* is the conversation to go on from.
+    When a retry has failed, *messages* holds all attempts, as their tools have run.
     """
     ctx = activity_manager.build_state_context(state)
     thread_id = ctx.get("thread_id", "")
@@ -360,7 +355,7 @@ async def validate_and_retry(
                 "Agent '%s' task validation exhausted after %d retries",
                 node_name, max_retries,
             )
-            return False, result.reason, current_messages, "failure:task_unsatisfied", "evaluated", []
+            return False, result.reason, all_messages, "failure:task_unsatisfied", "evaluated", []
 
         succeeded_writes = _has_successful_write_tool_calls(current_messages)
         if succeeded_writes:
@@ -417,11 +412,6 @@ async def validate_and_retry(
         if publish_status:
             await publish_status("thinking")
 
-        invoke_fn_with_fb = functools.partial(
-            invoker.invoke_with_retry,
-            fallback_llm_factories=fallback_llm_factories,
-        ) if fallback_llm_factories else invoker.invoke_with_retry
-
         try:
             if execution_mode == "plan_execute":
                 current_messages, current_status, waiting = await run_plan_execute(
@@ -435,9 +425,9 @@ async def validate_and_retry(
                     max_plan_steps=plan_config.get("max_plan_steps", 10),
                     guard_configs=guard_configs,
                     execute_tool_calls_fn=execute_tool_calls_fn,
-                    normalize_content_fn=normalizer.normalize_ai_message,
                     has_tool_calls_fn=_has_tool_calls,
-                    invoke_fn=invoke_fn_with_fb,
+                    adapter=adapter,
+                    fallbacks=fallbacks,
                     GuardApprovalRequired=GuardApprovalRequired,
                     tool_name_to_skill_id=plan_config.get("tool_name_to_skill_id"),
                 )
@@ -454,14 +444,14 @@ async def validate_and_retry(
                     crew_config=plan_config.get("crew_config", {}),
                     guard_configs=guard_configs,
                     execute_tool_calls_fn=execute_tool_calls_fn,
-                    normalize_content_fn=normalizer.normalize_ai_message,
                     has_tool_calls_fn=_has_tool_calls,
-                    invoke_fn=invoke_fn_with_fb,
+                    adapter=adapter,
+                    fallbacks=fallbacks,
                     GuardApprovalRequired=GuardApprovalRequired,
                 )
             elif execution_mode == "debate":
                 current_messages, current_status, waiting = await run_debate(
-                    messages=retry_messages,
+                    messages=adapter.prepare_messages(retry_messages, []),
                     system_prompt=effective_prompt,
                     llm=llm,
                     node_name=node_name,
@@ -469,7 +459,7 @@ async def validate_and_retry(
                 )
             elif execution_mode == "code_exec":
                 current_messages, current_status, waiting = await run_code_exec(
-                    messages=retry_messages,
+                    messages=adapter.prepare_messages(retry_messages, []),
                     system_prompt=effective_prompt,
                     llm=llm,
                     node_name=node_name,
@@ -477,7 +467,7 @@ async def validate_and_retry(
                 )
             elif execution_mode == "deep_agent":
                 current_messages, current_status, waiting = await run_deep_agent(
-                    messages=retry_messages,
+                    messages=for_deep_agent(retry_messages, adapter, tool_map),
                     system_prompt=effective_prompt,
                     llm=llm,
                     tool_map=tool_map,
@@ -499,11 +489,10 @@ async def validate_and_retry(
                     guard_configs=guard_configs,
                     publish_status=publish_status,
                     execute_tool_calls_fn=execute_tool_calls_fn,
-                    invoker=invoker,
-                    normalizer=normalizer,
+                    adapter=adapter,
                     max_tool_rounds=max_tool_rounds,
                     max_llm_retries=max_llm_retries,
-                    fallback_llm_factories=fallback_llm_factories,
+                    fallbacks=fallbacks,
                 )
 
             # All of it, so that tool rounds, rejections and attempts are counted on after a pause.
@@ -514,13 +503,13 @@ async def validate_and_retry(
 
             if current_status.startswith("failure"):
                 await log_event(state, "task_validation_exhausted")
-                return False, f"retry failed: {current_status}", current_messages, current_status, "evaluated", []
+                return False, f"retry failed: {current_status}", all_messages, current_status, "evaluated", []
 
         except Exception as exc:
             logger.error(
                 "Agent '%s' retry execution failed: %s", node_name, type(exc).__name__,
             )
             reason = type(exc).__name__
-            return False, f"retry error: {reason}", current_messages, f"failure:retry_error:{reason}", "error", []
+            return False, f"retry error: {reason}", all_messages, f"failure:retry_error:{reason}", "error", []
 
     return True, "", current_messages, current_status, "evaluated", []

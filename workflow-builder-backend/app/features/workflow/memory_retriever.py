@@ -16,7 +16,8 @@ from typing import Any
 from app.dal import memory_dal
 from app.features.agents.general_agent import GENERAL_AGENT_ID
 from app.features.rag.embedding_manager import get_query_embedding
-from app.features.settings.settings_manager import get_system_embedding_model_string
+from app.features.workflow.memory_embedding import memory_embedding_model
+from app.utils.errors import NoEmbeddingModelError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -24,9 +25,6 @@ logger = get_logger(__name__)
 _DEFAULT_TOP_K = int(os.getenv("MEMORY_RETRIEVAL_TOP_K", "5"))
 _SIMILARITY_THRESHOLD = float(os.getenv("MEMORY_SIMILARITY_THRESHOLD", "0.3"))
 _MAX_MEMORY_CHARS = 500
-_DEFAULT_EMBEDDING_MODEL = os.getenv(
-    "MEMORY_EMBEDDING_MODEL", "text-embedding-3-small",
-)
 
 
 _withheld: ContextVar[bool] = ContextVar("memories_withheld", default=False)
@@ -53,7 +51,8 @@ async def retrieve_relevant_memories(
     """Retrieve and format relevant memories for a workflow run.
 
     Pinned memories are always included regardless of similarity.
-    Similarity-matched memories fill the remaining slots up to top_k.
+    Similarity-matched memories fill the remaining slots up to top_k. Without an
+    embedding model in the settings there are only the pinned ones.
     When *tool_ids* are provided, tool-scoped memories are fetched and
     merged (deduplicated) into the result.
     Returns a markdown-formatted string suitable for injection into a
@@ -70,9 +69,10 @@ async def retrieve_relevant_memories(
 
     similarity_matched: list[dict[str, Any]] = []
     tool_similarity: list[dict[str, Any]] = []
-    if user_message.strip():
+    query_embedding = await _get_query_embedding_safe(user_message) if user_message.strip() else None
+    if query_embedding is not None:
         similarity_matched = await _fetch_similarity_memories(
-            workflow_id, org_id, user_message, top_k=top_k,
+            workflow_id, org_id, query_embedding, top_k=top_k,
         )
         similarity_matched = [
             m for m in similarity_matched if str(m["id"]) not in pinned_ids
@@ -80,7 +80,7 @@ async def retrieve_relevant_memories(
 
         if tool_ids:
             tool_similarity = await _fetch_tool_similarity_memories(
-                tool_ids, org_id, user_message, top_k=top_k,
+                tool_ids, org_id, query_embedding, top_k=top_k,
             )
             existing_ids = pinned_ids | {str(m["id"]) for m in similarity_matched}
             tool_similarity = [
@@ -189,15 +189,11 @@ async def _fetch_pinned_tool_memories(
 async def _fetch_similarity_memories(
     workflow_id: str,
     org_id: str,
-    user_message: str,
+    query_embedding: list[float],
     *,
     top_k: int,
 ) -> list[dict[str, Any]]:
-    """Embed the user message and find similar workflow-scoped memories."""
-    query_embedding = await _get_query_embedding_safe(user_message)
-    if query_embedding is None:
-        return []
-
+    """Find the workflow-scoped memories that are similar to the user message."""
     try:
         results = await memory_dal.search_memories(
             workflow_id, org_id, query_embedding, top_k=top_k,
@@ -227,16 +223,12 @@ async def _fetch_similarity_memories(
 async def _fetch_tool_similarity_memories(
     tool_ids: list[str],
     org_id: str,
-    user_message: str,
+    query_embedding: list[float],
     *,
     top_k: int,
 ) -> list[dict[str, Any]]:
-    """Embed the user message and find similar tool-scoped memories."""
+    """Find the tool-scoped memories that are similar to the user message."""
     if not tool_ids:
-        return []
-
-    query_embedding = await _get_query_embedding_safe(user_message)
-    if query_embedding is None:
         return []
 
     try:
@@ -347,18 +339,15 @@ def _track_access(memories: list[dict[str, Any]]) -> None:
 
 async def _get_query_embedding_safe(user_message: str) -> list[float] | None:
     """Embed user message for similarity search, returning None on failure."""
-    embedding_model = await _resolve_embedding_model()
     try:
+        embedding_model = await memory_embedding_model()
         return await get_query_embedding(
             user_message[:2000],
             embedding_model=embedding_model,
         )
+    except NoEmbeddingModelError as exc:
+        logger.warning("No similar memories are searched: %s", exc.message)
+        return None
     except Exception as exc:
         logger.warning("Memory retrieval embedding failed (non-fatal): %s", type(exc).__name__)
         return None
-
-
-async def _resolve_embedding_model() -> str:
-    """Resolve the embedding model for memory queries."""
-    model = await get_system_embedding_model_string()
-    return model or _DEFAULT_EMBEDDING_MODEL

@@ -13,7 +13,7 @@ from langchain_core.messages import AIMessage
 from langgraph.errors import GraphRecursionError, UnknownInterruptError
 from langgraph.types import Overwrite
 
-from app.dal import llm_dal
+from app.dal import llm_dal, settings_dal
 from app.features.observability import activity_manager
 from app.features.observability.activity_manager import STEP_LIMIT
 from app.features.shared_files import names, whose
@@ -535,8 +535,8 @@ async def _get_or_compile(workflow_id: str) -> tuple[Any, dict[str, Any]]:
     from app.features.workflow.workflow_manager import get_manifest
 
     manifest = await get_manifest(workflow_id)
-    # With the saved models: a compiled workflow keeps their addresses and keys.
-    parts = [manifest, await llm_dal.list_llm_configs()]
+    # With the saved models and which is the primary one: a compiled workflow keeps them, with their addresses and keys.
+    parts = [manifest, await llm_dal.list_llm_configs(), await settings_dal.get_settings()]
     manifest_hash = hashlib.sha256(
         json.dumps(parts, sort_keys=True, default=str).encode()
     ).hexdigest()[:16]

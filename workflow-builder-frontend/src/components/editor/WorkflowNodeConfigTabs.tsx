@@ -31,9 +31,11 @@ import type {
 import {
   NODE_TYPE_LABELS,
   CONTROL_FLOW_TYPES,
+  NODE_TYPES_WITH_LLM,
   STRATEGY_LABELS,
 } from '../../types/node';
 import { isFieldVisible } from '../../utils/executionModeFields';
+import { hasModel } from '../../utils/savedModel';
 import { getDefaultConfig, getSupervisorDefaultPrompt, CLARIFIER_DEFAULT_PROMPT } from '../../utils/nodeDefaults';
 import { useToolStore } from '../../stores/toolStore';
 import { usePromptStore } from '../../stores/promptStore';
@@ -60,7 +62,6 @@ function getPromptSummaryLabel(nodeType: string, field: string): string {
   return PROMPT_SUMMARY_LABELS[nodeType]?.[field] ?? { role: 'Role', task: 'Execution Protocol (SOP)', constraints: 'Constraints' }[field] ?? field;
 }
 
-const NODE_TYPES_WITH_LLM: NodeType[] = ['agent', 'supervisor', 'human'];
 const NODE_TYPES_WITH_PROMPT: NodeType[] = ['agent', 'supervisor', 'human'];
 const SYSTEM_AUTO_TYPES: ReadonlySet<NodeType> = new Set(['transformer', 'trigger']);
 
@@ -288,14 +289,12 @@ export default function WorkflowNodeConfigTabs({
               <div className="flex items-center justify-between">
                 <p className="text-sm text-spotify-silver">LLM Configuration</p>
                 <Button size="sm" variant="secondary" onClick={() => setLlmModalOpen(true)}>
-                  <Cpu size={12} /> {config.llm_config ? 'Change' : 'Select'}
+                  <Cpu size={12} /> {hasModel(config.llm_config as InlineLLMConfig | undefined) ? 'Change' : 'Select'}
                 </Button>
               </div>
-              {config.llm_config != null && (
-                <div className="bg-spotify-gray rounded-lg p-3 text-sm text-spotify-silver">
-                  <ModelSummary config={config.llm_config as InlineLLMConfig} />
-                </div>
-              )}
+              <div className="bg-spotify-gray rounded-lg p-3 text-sm text-spotify-silver">
+                <ModelSummary config={config.llm_config as InlineLLMConfig | undefined} />
+              </div>
             </div>
           )}
 

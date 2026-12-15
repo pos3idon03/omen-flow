@@ -14,6 +14,7 @@ from app.features.workflow.llm_provider import resolve_llm_config
 from app.graph.nodes.agent_node import factory as agent_factory
 from app.graph.nodes.supervisor_node import factory as supervisor_factory
 from app.utils.errors import WorkflowBuilderError
+from app.utils.llm_compat import detect_vendor
 
 HOME, AWAY = "https://models.example/v1", "https://elsewhere.example/v1"
 MODEL = {"vendor_name": "openai", "name": "gpt"}
@@ -127,11 +128,11 @@ async def test_a_node_without_a_model_is_built_for_the_one_of_the_settings(fake_
     class Seen(Exception):
         pass
 
-    def stop(vendor):
-        raise Seen(vendor)
+    def stop(llm_config):
+        raise Seen(detect_vendor(llm_config))
 
     monkeypatch.setenv("LLM_MODEL", "openrouter/some-model")
-    monkeypatch.setitem(create.__globals__, "get_normalizer", stop)
+    monkeypatch.setitem(create.__globals__, "adapter_for", stop)
     with pytest.raises(Seen, match="openrouter"):
         await create({})
 

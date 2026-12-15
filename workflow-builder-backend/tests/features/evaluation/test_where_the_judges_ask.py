@@ -123,7 +123,7 @@ async def test_the_log_does_not_say_that_the_check_passed(models):
 
     kept = dict.fromkeys((
         "effective_prompt", "llm", "llm_with_tools", "llm_followup", "publish_status", "execute_tool_calls_fn",
-        "invoker", "normalizer"))
+        "adapter"))
     result = await validation.validate_and_retry(
         scoped_instruction="Write", new_messages=[AIMessage(content="Text")], status="success", original_messages=[],
         execution_mode="solo", node_name="writer", tool_map={}, guard_configs={}, max_retries=0, max_tool_rounds=1,

@@ -15,17 +15,14 @@ from typing import Any
 
 from app.dal import memory_dal
 from app.features.rag.embedding_manager import generate_embeddings
-from app.features.settings.settings_manager import (
-    get_system_embedding_model_string,
-    get_system_llm_config,
-)
+from app.features.settings.settings_manager import get_system_llm_config
 from app.features.workflow.llm_provider import init_chat_llm_from_db
+from app.features.workflow.memory_embedding import memory_embedding_model
+from app.utils.errors import NoEmbeddingModelError
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
-
-_DEFAULT_EMBEDDING_MODEL = "text-embedding-3-small"
 
 _CONSOLIDATION_PROMPT = """You consolidate workflow memories into concise summaries.
 
@@ -65,12 +62,15 @@ async def consolidate_memories(
     all_memories = await memory_dal.get_all_memories(workflow_id)
     if not all_memories:
         return {"status": "skipped", "reason": "no_memories"}
+    try:
+        embedding_model = await memory_embedding_model()
+    except NoEmbeddingModelError as exc:
+        return _skipped(exc)
 
     grouped = _group_memories(all_memories)
 
     llm_config = await get_system_llm_config("primary")
     llm = init_chat_llm_from_db(llm_config)
-    embedding_model = await _resolve_embedding_model()
 
     total_deleted = 0
     total_inserted = 0
@@ -106,6 +106,10 @@ async def consolidate_tool_memories(
     all_memories = await memory_dal.get_all_tool_memories(tool_id)
     if not all_memories:
         return {"status": "skipped", "reason": "no_memories"}
+    try:
+        embedding_model = await memory_embedding_model()
+    except NoEmbeddingModelError as exc:
+        return _skipped(exc)
 
     grouped: dict[str, list[dict[str, Any]]] = {}
     for mem in all_memories:
@@ -114,7 +118,6 @@ async def consolidate_tool_memories(
 
     llm_config = await get_system_llm_config("primary")
     llm = init_chat_llm_from_db(llm_config)
-    embedding_model = await _resolve_embedding_model()
 
     total_deleted = 0
     total_inserted = 0
@@ -140,6 +143,11 @@ async def consolidate_tool_memories(
         "deleted": total_deleted,
         "inserted": total_inserted,
     }
+
+
+def _skipped(exc: NoEmbeddingModelError) -> dict[str, Any]:
+    logger.warning("Memories are not consolidated and stay as they are: %s", exc.message)
+    return {"status": "skipped", "reason": "no_embedding_model"}
 
 
 def _group_memories(
@@ -255,8 +263,3 @@ def _parse_consolidated(content: str) -> list[dict[str, str]]:
         if isinstance(item, dict) and item.get("content", "").strip():
             result.append({"content": item["content"].strip()[:500]})
     return result
-
-
-async def _resolve_embedding_model() -> str:
-    model = await get_system_embedding_model_string()
-    return model or _DEFAULT_EMBEDDING_MODEL

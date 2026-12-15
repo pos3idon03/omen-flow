@@ -1291,16 +1291,8 @@ def _find_exit_nodes(
     return exits
 
 
-_DEFAULT_HUMAN_LLM_CONFIG: dict[str, Any] = {
-    "llm": {"vendor_name": "gemini", "name": "gemini-2.5-flash"},
-    "max_tokens": 16384,
-    "temperature": 0.0,
-}
-
-
 def _normalise_human_node_config(config: dict[str, Any]) -> None:
-    """Ensure human nodes always use ``input`` approval mode and have an
-    ``llm_config`` so the node can reformat content for human review.
+    """Ensure human nodes always use ``input`` approval mode.
 
     Old DB records may still store ``"guard"`` or ``"gate"``; silently
     normalise them so the rest of the pipeline sees only ``"input"``.
@@ -1310,7 +1302,6 @@ def _normalise_human_node_config(config: dict[str, Any]) -> None:
         config["approval_mode"] = "input"
     config.pop("requires_approval", None)
     config.setdefault("notification_channel", DEFAULT_CHANNEL)
-    config.setdefault("llm_config", {**_DEFAULT_HUMAN_LLM_CONFIG})
 
 
 def _safe_graph_name(name: str, fallback: str) -> str:

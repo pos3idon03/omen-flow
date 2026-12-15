@@ -37,13 +37,14 @@ _begun: ContextVar[list[str] | None] = ContextVar("begun", default=None)  # the 
 
 class AgentRun(TypedDict, total=False):
     transcript: list[Any]  # what the agent and its tools said in this run
-    waiting: list[dict[str, Any]]  # what must happen before the agent goes on: {"ask", "call"}
+    # What must happen before the agent goes on: {"ask", "call"}, and without "ask" the "tools" of whoever made the call.
+    waiting: list[dict[str, Any]]
     actions: list[str]
     result: dict[str, Any]  # what the node returns
 
 
-# Continues the agent after ``transcript``, first with the call that only had to
-# wait for another one. Returns ``result`` when it is done, else the longer
+# Continues the agent after ``transcript``. With an item of ``waiting`` that has no
+# question it only makes this call, or returns it with one. Returns ``result`` when it is done, else the longer
 # ``transcript`` and what is ``waiting``.
 Work = Callable[[list[Any], dict[str, Any] | None], Awaitable[AgentRun]]
 RunCall = Callable[[dict[str, Any]], Awaitable[ToolMessage]]
@@ -165,7 +166,8 @@ async def run_in_steps(work: Work, run_call: RunCall, node_name: str) -> dict[st
     async def work_step(run: AgentRun) -> AgentRun:
         # Nothing with a question is left here: what is left only had to wait for the one before it.
         queued, *later = run.get("waiting") or [None]
-        return {"waiting": later, **await work(run.get("transcript") or [], queued and queued["call"])}
+        done = await work(run.get("transcript") or [], queued)
+        return {**done, "waiting": [*(done.get("waiting") or []), *later]}
 
     async def review_step(run: AgentRun) -> AgentRun:
         # Runs again from here when the answer arrives: nothing may happen before ``interrupt``.

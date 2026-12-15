@@ -1,6 +1,5 @@
 """Workflow and tool memories endpoints: list, create, update, and delete cross-run memories."""
 
-import os
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -12,14 +11,12 @@ from app.dtos.memory_dto import (
     WorkflowMemoryResponse,
 )
 from app.features.auth.dependencies import require_builder_dep
+from app.features.workflow.memory_embedding import memory_embedding_model
+from app.utils.errors import NoEmbeddingModelError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 router = APIRouter()
-
-_DEFAULT_EMBEDDING_MODEL = os.getenv(
-    "MEMORY_EMBEDDING_MODEL", "text-embedding-3-small",
-)
 
 
 # ---------------------------------------------------------------------------
@@ -252,9 +249,11 @@ def _to_response(row: dict) -> WorkflowMemoryResponse:
 async def _embed_content(content: str) -> list[float]:
     """Generate an embedding for memory content."""
     from app.features.rag.embedding_manager import get_query_embedding
-    from app.features.settings.settings_manager import get_system_embedding_model_string
 
-    model = await get_system_embedding_model_string() or _DEFAULT_EMBEDDING_MODEL
+    try:
+        model = await memory_embedding_model()
+    except NoEmbeddingModelError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from None
     return await get_query_embedding(content[:2000], embedding_model=model)
 
 

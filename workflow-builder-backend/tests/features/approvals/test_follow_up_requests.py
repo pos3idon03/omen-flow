@@ -55,7 +55,7 @@ async def boss(flow, monkeypatch):
         return Writer()
 
     monkeypatch.setattr(factory, "init_chat_llm_from_db", lambda *args, **kwargs: boss)
-    monkeypatch.setattr(factory, "_build_supervisor_fallback_factories", none)
+    monkeypatch.setattr(factory, "_supervisor_fallbacks", none)
     monkeypatch.setattr(final_response_node, "_build_llm", writer)
     await flow.compile({
         "id": "wf-1", "name": "Mailer",

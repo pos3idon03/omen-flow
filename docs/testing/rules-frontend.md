@@ -83,6 +83,9 @@ Run the tests of an app with `npm test` in its folder.
 | The saved key of Google Maps is never shown, only that there is one | - | `builtinToolKey` |
 | A built-in tool is saved without its address, source or auth method, and a refused save is told at its form | - | `builtinToolKey` |
 | Who chooses OpenRouter, or opens a saved entry of it, reads that it may pass data to providers that store it or train on it, with a link to where that is restricted | - | `LLMVendorPrice` |
+| A new node or agent has no model of its own | - | `nodeDefaults` |
+| Where no model was chosen, or the saved one is empty, the form, the panel beside the canvas and the list of agents say that the system default is used | - | `systemDefaultModel` |
+| A person can go back from a chosen model to the system default, also when no configuration is saved; the save then has no `llm_config` | - | `systemDefaultModel` |
 | Only a SuperAdmin gets the controls for SuperAdmins; others read who may change them | - | `superAdmins` |
 | There are only Telegram and Slack bots | `components/settings/__tests__/ConnectedAccounts` | `AddChannelModal` |
 

@@ -1,7 +1,7 @@
 import { useCanBuild } from '../../hooks/useRole';
 import { useFlowStore } from '../../stores/flowStore';
 import { useUIStore } from '../../stores/uiStore';
-import { NODE_TYPE_COLORS, NODE_TYPE_LABELS } from '../../types/node';
+import { NODE_TYPE_COLORS, NODE_TYPE_LABELS, NODE_TYPES_WITH_LLM } from '../../types/node';
 import type { InlineLLMConfig, NodeResponse } from '../../types/node';
 import { TRIGGER_SERVICE_LABELS } from '../../utils/nodeDefaults';
 import Button from '../shared/Button';
@@ -67,7 +67,7 @@ export default function NodeConfigPanel({ onEditNode }: NodeConfigPanelProps) {
           </div>
         )}
 
-        {llmConfig && (
+        {(llmConfig || NODE_TYPES_WITH_LLM.includes(node.node_type)) && (
           <div>
             <p className="text-xs text-spotify-lightgray uppercase tracking-wider mb-1">LLM</p>
             <div className="text-xs text-spotify-silver"><ModelSummary config={llmConfig} /></div>

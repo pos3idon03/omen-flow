@@ -1,9 +1,9 @@
 """HumanNode: input node using LangGraph interrupt.
 
 Human nodes pause the workflow to collect user input — clarification,
-approval decisions, or feedback.  When ``llm_config`` is present the
-node reformats raw agent output into clean Markdown before presenting
-it to the reviewer.
+approval decisions, or feedback.  Raw agent output is reformatted into
+clean Markdown before it is presented to the reviewer, by the model of
+``llm_config`` or else the primary one of the settings.
 """
 
 import re
@@ -183,16 +183,16 @@ async def create_human_node(config: dict[str, Any]) -> Callable:
     configured_channel = config.get("notification_channel") or DEFAULT_CHANNEL
     workflow_name = config.get("_workflow_name", "")
 
-    llm_config = config.get("llm_config")
     format_llm = None
-    if llm_config:
-        try:
-            format_llm = await build_llm_from_config_row(llm_config, pii_guard_config=config.get("pii_guard_config"))
-        except Exception as exc:
-            logger.warning(
-                "Human node '%s': failed to init formatting LLM, "
-                "content will be shown raw: %s", node_name, type(exc).__name__,
-            )
+    try:
+        format_llm = await build_llm_from_config_row(
+            config.get("llm_config"), pii_guard_config=config.get("pii_guard_config"),
+        )
+    except Exception as exc:
+        logger.warning(
+            "Human node '%s': failed to init formatting LLM, "
+            "content will be shown raw: %s", node_name, type(exc).__name__,
+        )
 
     static_notification_channel: str | None = None
     static_channel_config: dict[str, str] | None = None

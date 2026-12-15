@@ -24,6 +24,7 @@ import time
 from typing import Any, Callable, Coroutine, Union
 
 from app.dal import neo4j_dal
+from app.utils.llm_compat import adapter_for
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -69,7 +70,7 @@ async def extract_graph_from_chunks(
     *,
     entity_types: list[str] | None = None,
     relationship_types: list[str] | None = None,
-    llm_model: str = "gpt-4o",
+    llm_model: str,
     embedding_model: str | None = None,
     database: str = "neo4j",
     store_id: str = "",
@@ -390,7 +391,7 @@ async def extract_graph_manual(
     *,
     entity_types: list[str] | None = None,
     relationship_types: list[str] | None = None,
-    llm_model: str = "gpt-4o",
+    llm_model: str,
     database: str = "neo4j",
 ) -> int:
     """Fallback extraction using direct LLM calls and neo4j_dal for storage.
@@ -514,18 +515,6 @@ async def _resolve_model_connection(model_string: str) -> dict[str, Any]:
 _EMBED_BATCH_SIZE = 50
 
 
-def _rewrite_vertex_model_with_key(model: str, api_key: str | None) -> str:
-    """Switch ``vertex_ai/`` to ``gemini/`` when an API key is available.
-
-    ``vertex_ai/`` tells LiteLLM to authenticate via GCP ADC which fails
-    in containers without mounted credentials.  ``gemini/`` routes through
-    Google AI Studio's Generative Language API which accepts API keys.
-    """
-    if api_key and model.lower().startswith("vertex_ai/"):
-        return "gemini/" + model.split("/", 1)[1]
-    return model
-
-
 def _configure_llm(
     model_name: str,
     *,
@@ -547,9 +536,7 @@ def _configure_llm(
         if conn.get(key):
             llm_kwargs[key] = conn[key]
 
-    resolved_model = _rewrite_vertex_model_with_key(
-        model_name, conn.get("api_key"),
-    )
+    resolved_model = adapter_for({"name": model_name}).litellm_model(model_name, conn.get("api_key"))
 
     additional: dict[str, Any] = {
         "timeout": _LLM_CALL_TIMEOUT,

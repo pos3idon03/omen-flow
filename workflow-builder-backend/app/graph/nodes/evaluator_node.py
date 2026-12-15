@@ -28,6 +28,7 @@ from app.graph.state import (
     make_completed_steps,
 )
 from app.utils.image_upload import MARKDOWN_IMAGE_RE, NOT_STORED
+from app.utils.llm_compat import without_thinking_marks
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
 
@@ -37,9 +38,6 @@ _EVALUATOR_AGENT_TAG = "_evaluator"
 
 _GENERATED_IMAGE_URL_LINE_RE = re.compile(
     r"Generated Image URL:\s*https?://[^\s]+",
-)
-_GEMINI_ARTIFACT_RE = re.compile(
-    r"\{['\"]type['\"]:\s*['\"](?:thinking|reasoning)['\"],\s*['\"](?:thinking|reasoning)['\"]:\s*\w+\}",
 )
 
 
@@ -76,7 +74,7 @@ def _is_image_generation_output(text: str) -> bool:
         return False
     stripped = MARKDOWN_IMAGE_RE.sub("", text)
     stripped = _GENERATED_IMAGE_URL_LINE_RE.sub("", stripped)
-    stripped = _GEMINI_ARTIFACT_RE.sub("", stripped).strip()
+    stripped = without_thinking_marks(stripped).strip()
     return len(stripped) < 20
 
 

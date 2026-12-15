@@ -9,7 +9,7 @@ from pydantic import BaseModel
 
 from app.features.observability import activity_manager
 from app.features.workflow.agent_text import CLOSING, NOT_PLANNED, failed_text, limit_note, note
-from app.features.workflow.llm_provider import build_llm_from_config_row, init_chat_llm_from_db, model_in_use
+from app.features.workflow.llm_provider import fallback_models, init_chat_llm_from_db, model_in_use
 from app.features.workflow.prompt_builder import build_date_context
 from app.features.workflow.soul_context import append_memory_context, append_relevant_company_context
 from app.graph.nodes.node_utils import (
@@ -25,7 +25,7 @@ from app.graph.state import (
     make_completed_steps,
 )
 from app.models.prompt import prompt_of
-from app.utils.llm_compat import detect_vendor, get_normalizer, get_invoke_strategy
+from app.utils.llm_compat import FallbackModel, adapter_for, detect_vendor
 from app.utils.llm_compat.transient_errors import is_transient_llm_error
 from app.utils.logger import get_logger
 from app.utils.model_errors import name_for_logs
@@ -52,15 +52,15 @@ _ROUTING_BASE_DELAY = 2.0
 _ROUTING_MAX_DELAY = 60.0
 
 
-async def _build_supervisor_fallback_factories(
+async def _supervisor_fallbacks(
     *,
     configured_vendor_name: str,
     configured_model_name: str,
     pii_guard_config: dict[str, Any] | None,
     node_name: str,
     enabled: bool = True,
-) -> list[Any] | None:
-    """Build ordered supervisor fallback factories.
+) -> list[FallbackModel]:
+    """The models to ask when that of the supervisor fails, in this order.
 
     Fallback is enabled by default for supervisor nodes.
     """
@@ -69,24 +69,14 @@ async def _build_supervisor_fallback_factories(
             "Supervisor '%s': cross-model fallback disabled by configuration",
             node_name,
         )
-        return None
+        return []
 
     rows = await resolve_fallback_llm_rows(
         exclude_vendor=configured_vendor_name,
         exclude_name=configured_model_name,
         node_name=node_name,
     )
-    if not rows:
-        return None
-
-    factories: list[Any] = []
-    for fb_row in rows:
-        async def _factory(r: dict[str, Any] = fb_row) -> Any:
-            return await build_llm_from_config_row(
-                r, pii_guard_config=pii_guard_config,
-            )
-        factories.append(_factory)
-    return factories
+    return fallback_models(rows or [], pii_guard_config=pii_guard_config)
 
 
 async def create_supervisor_node(config: dict[str, Any]) -> Callable:
@@ -109,13 +99,12 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
     clarifier_names = set(config.get("_clarifier_names", []))
 
     vendor = detect_vendor(llm_config)
-    normalizer = get_normalizer(vendor)
-    invoker = get_invoke_strategy(vendor)
+    adapter = adapter_for(llm_config)
 
     pii_guard_config = config.get("pii_guard_config")
     llm = init_chat_llm_from_db(llm_config, pii_guard_config=pii_guard_config)
 
-    _fallback_fns = await _build_supervisor_fallback_factories(
+    _fallbacks = await _supervisor_fallbacks(
         configured_vendor_name=configured_vendor_name,
         configured_model_name=configured_model_name,
         pii_guard_config=pii_guard_config,
@@ -208,7 +197,6 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
         current_plan_version = get_plan_version(state)
 
         messages = build_supervisor_context(state)
-        messages = normalizer.normalize_all_messages(messages)
         system_prompt = append_relevant_company_context(
             base_system_prompt,
             state.get("soul_summary"),
@@ -273,11 +261,11 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
         _parse_failures = 0
         _asked_again = False  # a new plan is asked about once, whatever the reason
         keep_open = False
-        _active_structured_llm = structured_llm
+        _active_structured_llm, _active_adapter = structured_llm, adapter
         _fallback_idx = -1
         while True:
             try:
-                structured_result = await _active_structured_llm.ainvoke(messages)
+                structured_result = await _active_structured_llm.ainvoke(_active_adapter.prepare_messages(messages))
                 decision = structured_result["parsed"]
                 decision_raw_msg = structured_result.get("raw")
                 if is_replan:
@@ -299,15 +287,16 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
                 if is_transient_llm_error(e):
                     _transient_failures += 1
                     if _transient_failures >= _ROUTING_MAX_RETRIES:
-                        if _fallback_fns:
+                        if _fallbacks:
                             _fallback_idx += 1
-                            if _fallback_idx < len(_fallback_fns):
+                            if _fallback_idx < len(_fallbacks):
                                 _tier = ("secondary", "tertiary")[_fallback_idx] if _fallback_idx < 2 else f"fallback-{_fallback_idx}"
                                 try:
-                                    fb_llm = await _fallback_fns[_fallback_idx]()
+                                    fb_llm = await _fallbacks[_fallback_idx].build()
                                     _active_structured_llm = fb_llm.with_structured_output(
                                         PlanDecision, include_raw=True, method="function_calling",
                                     )
+                                    _active_adapter = adapter_for(_fallbacks[_fallback_idx].llm_config)
                                     _transient_failures = 0
                                     logger.info(
                                         "Supervisor '%s': falling back to %s LLM for planning",
@@ -364,15 +353,16 @@ async def create_supervisor_node(config: dict[str, Any]) -> Callable:
                     )
                     continue
 
-                if _fallback_fns:
+                if _fallbacks:
                     _fallback_idx += 1
-                    if _fallback_idx < len(_fallback_fns):
+                    if _fallback_idx < len(_fallbacks):
                         _tier = ("secondary", "tertiary")[_fallback_idx] if _fallback_idx < 2 else f"fallback-{_fallback_idx}"
                         try:
-                            fb_llm = await _fallback_fns[_fallback_idx]()
+                            fb_llm = await _fallbacks[_fallback_idx].build()
                             _active_structured_llm = fb_llm.with_structured_output(
                                 PlanDecision, include_raw=True, method="function_calling",
                             )
+                            _active_adapter = adapter_for(_fallbacks[_fallback_idx].llm_config)
                             _parse_failures = 0
                             logger.info(
                                 "Supervisor '%s': falling back to %s LLM for planning after non-transient error: %s",

@@ -1,0 +1,239 @@
+"""Asks a model for its next reply: it tries again, helps with broken tool calls, and then asks the fallback models.
+
+The supervisor has a loop of its own, as it asks for a plan and not for a reply.
+"""
+
+import asyncio
+import random
+from collections.abc import Collection, Sequence
+from typing import Any
+
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+
+from app.utils.agent_summary import truncate_preserving_links
+from app.utils.llm_compat.base import (
+    MALFORMED_CALL,
+    UNKNOWN_TOOL,
+    FallbackModel,
+    MalformedFunctionCallError,
+    VendorAdapter,
+)
+from app.utils.llm_compat.fallback_sanitizer import sanitize_messages_for_fallback
+from app.utils.llm_compat.registry import adapter_for
+from app.utils.llm_compat.shared import joined_content
+from app.utils.llm_compat.transient_errors import is_rate_limit_error, is_transient_llm_error, parse_retry_delay
+from app.utils.logger import get_logger
+
+logger = get_logger(__name__)
+
+_EMPTY_MAX_ATTEMPTS = 3
+_RETRY_BASE_DELAY = 1.0
+_TRANSIENT_MAX_RETRIES = 4
+_TRANSIENT_BASE_DELAY = 2.0
+_TRANSIENT_MAX_DELAY = 60.0
+_BROKEN_CALL_MAX_ATTEMPTS = 3
+# Tool results longer than this are shortened when the model fails on them again. Large enough for typical JSON.
+_RETRY_TRUNCATE_CHARS = 30_000
+
+_FALLBACK_TIER_LABELS = ("secondary", "tertiary", "fallback-3", "fallback-4")
+
+_UNKNOWN_TOOL_NUDGE = (
+    "SYSTEM: Your previous response attempted to call {tool_names}, "
+    "which {verb} NOT available as {noun} callable function tool. "
+    "You can ONLY call tools that appear in your function declarations. "
+    "Do NOT attempt to call tools by name that are not in your tool list. "
+    "{available_hint}"
+    "If you need information you do not have, state your assumptions and "
+    "proceed with the task using ONLY the tools from your function declarations."
+)
+
+_MALFORMED_CALL_NUDGE = (
+    "SYSTEM: Your previous function call had invalid syntax and could not be "
+    "parsed. This is a formatting error, NOT a logic error — all prior tool "
+    "results are preserved. You MUST retry the intended tool call with correct "
+    "JSON formatting. Do NOT give up, do NOT summarize as if the task is "
+    "complete — call the tool again with valid syntax."
+)
+
+
+async def invoke_model(
+    llm: Any,
+    messages: list[Any],
+    *,
+    adapter: VendorAdapter,
+    node_name: str = "",
+    fallbacks: Sequence[FallbackModel] | None = None,
+    available_tool_names: Collection[str] | None = None,
+) -> AIMessage:
+    """The normalised reply of ``llm``, or of the first of ``fallbacks`` that gives one, when it fails for any reason.
+
+    ``messages`` are the original ones: each model gets them as its own adapter prepares them. ``available_tool_names``
+    are the tools bound to the models. A tool that the reply calls is not run here, and its name is never changed: it
+    may not exist, and whoever carries out the calls tells the model so (``unknown_tool_answer``).
+
+    When all models fail, the last error is raised. One that says why is preferred to that of an empty reply.
+    """
+    try:
+        return await _ask(
+            llm, adapter.prepare_messages(messages, available_tool_names), adapter, node_name, "primary",
+            available_tool_names,
+        )
+    except Exception as exc:
+        failures = [exc]
+
+    if fallbacks:
+        logger.warning("Agent '%s': primary LLM failed (%s), trying fallback models", node_name, type(failures[0]).__name__)
+        messages = sanitize_messages_for_fallback(messages)
+    for idx, fallback in enumerate(fallbacks or []):
+        tier = _FALLBACK_TIER_LABELS[idx] if idx < len(_FALLBACK_TIER_LABELS) else f"fallback-{idx + 1}"
+        its_adapter = adapter_for(fallback.llm_config)
+        try:
+            fallback_llm = await fallback.build()
+        except Exception as exc:
+            logger.warning("Agent '%s': failed to build %s fallback LLM: %s", node_name, tier, type(exc).__name__)
+            continue
+
+        logger.info("Agent '%s': falling back to %s LLM after primary failed", node_name, tier)
+        try:
+            reply = await _ask(
+                fallback_llm, its_adapter.prepare_messages(messages, available_tool_names), its_adapter, node_name, tier,
+                available_tool_names,
+            )
+            reply.additional_kwargs["fallback_model"] = tier
+            return reply
+        except Exception as exc:
+            logger.warning("Agent '%s': %s fallback LLM also failed: %s", node_name, tier, type(exc).__name__)
+            failures.append(exc)
+
+    raise next((failure for failure in reversed(failures) if not isinstance(failure, IndexError)), failures[-1])
+
+
+async def _ask(
+    llm: Any,
+    messages: list[Any],
+    adapter: VendorAdapter,
+    node_name: str,
+    model_label: str,
+    available_tool_names: Collection[str] | None,
+) -> AIMessage:
+    """Ask one model until it gives a reply that can be used. Raises when it does not, at once when the error will stay.
+
+    A reply with no generation at all is an ``IndexError`` of LangChain. Each call has a time limit, so that one that
+    hangs does not block the worker.
+    """
+    from app.utils.config import get_llm_call_timeout
+
+    call_timeout = get_llm_call_timeout()
+    empty_replies = transient_failures = broken_calls = 0
+
+    while True:
+        try:
+            reply = await asyncio.wait_for(llm.ainvoke(messages), timeout=call_timeout)
+        except IndexError:
+            empty_replies += 1
+            if empty_replies >= _EMPTY_MAX_ATTEMPTS:
+                logger.error(
+                    "Agent '%s' [%s]: LLM returned empty generations on all %d attempts",
+                    node_name, model_label, _EMPTY_MAX_ATTEMPTS,
+                )
+                raise
+            if empty_replies >= 2:
+                messages = _shorten_tool_results(messages, node_name)
+            logger.warning(
+                "Agent '%s' [%s]: LLM returned empty generations (attempt %d/%d), retrying…",
+                node_name, model_label, empty_replies, _EMPTY_MAX_ATTEMPTS,
+            )
+            await asyncio.sleep(_RETRY_BASE_DELAY * empty_replies)
+            continue
+        except Exception as exc:
+            reply = adapter.reply_in_error(exc)
+            if reply is None:
+                if not (isinstance(exc, asyncio.TimeoutError) or is_transient_llm_error(exc)):
+                    raise
+                transient_failures += 1
+                if transient_failures >= _TRANSIENT_MAX_RETRIES:
+                    logger.error(
+                        "Agent '%s' [%s]: transient LLM error persisted after %d attempts: %s",
+                        node_name, model_label, transient_failures, type(exc).__name__,
+                    )
+                    raise
+                wait = _transient_delay(exc, transient_failures)
+                logger.warning(
+                    "Agent '%s' [%s]: transient LLM error (attempt %d/%d), retrying in %.1fs: %s",
+                    node_name, model_label, transient_failures, _TRANSIENT_MAX_RETRIES, wait, type(exc).__name__,
+                )
+                await asyncio.sleep(wait)
+                continue
+
+        problem = adapter.tool_call_problem(reply)
+        if problem is None:
+            return adapter.normalize_reply(reply)
+
+        broken_calls += 1
+        if broken_calls >= _BROKEN_CALL_MAX_ATTEMPTS:
+            logger.warning(
+                "Agent '%s' [%s]: %s persisted after %d attempts", node_name, model_label, problem, broken_calls,
+            )
+            if problem == UNKNOWN_TOOL and reply.tool_calls:
+                return adapter.normalize_reply(reply)  # it can be told where the calls are carried out, without another model
+            raise MalformedFunctionCallError(f"{problem} persisted after {broken_calls} attempts on {model_label}")
+
+        called = [call["name"] for call in reply.tool_calls if call["name"]]
+        if problem == MALFORMED_CALL:
+            messages = _with_nudge(messages, _MALFORMED_CALL_NUDGE)
+        elif called:
+            messages = _with_nudge(messages, _unknown_tool_nudge(called, available_tool_names))
+        if broken_calls >= 2:
+            messages = _shorten_tool_results(messages, node_name)
+        logger.warning(
+            "Agent '%s' [%s]: %s (attempt %d/%d), retrying…",
+            node_name, model_label, problem, broken_calls, _BROKEN_CALL_MAX_ATTEMPTS,
+        )
+        await asyncio.sleep(_RETRY_BASE_DELAY * broken_calls)
+
+
+def _transient_delay(exc: Exception, failures: int) -> float:
+    """How long to wait before the next try. A little of it is random, so that many calls do not come back at once."""
+    delay = _TRANSIENT_BASE_DELAY * (2 ** (failures - 1))
+    if is_rate_limit_error(exc):
+        delay = max(parse_retry_delay(exc, default=0.0) + 1.0, delay)
+    delay = min(delay, _TRANSIENT_MAX_DELAY)
+    return delay + random.uniform(0, delay * 0.25)
+
+
+def _unknown_tool_nudge(called: list[str], available: Collection[str] | None) -> str:
+    plural = len(called) > 1
+    hint = (
+        f"Your available tools are: {', '.join(f"'{name}'" for name in available)}. "
+        "Please retry using one of these exact tool names. "
+    ) if available else ""
+    return _UNKNOWN_TOOL_NUDGE.format(
+        tool_names=", ".join(f"'{name}'" for name in called),
+        verb="are" if plural else "is",
+        noun="" if plural else "a",
+        available_hint=hint,
+    )
+
+
+def _with_nudge(messages: list[Any], nudge: str) -> list[Any]:
+    """These messages with this text at the end, in the last message when that is of the user."""
+    if messages and isinstance(messages[-1], HumanMessage):
+        last = messages[-1]
+        return [*messages[:-1], last.model_copy(update={"content": joined_content(last.content, nudge)})]
+    return [*messages, HumanMessage(content=nudge)]
+
+
+def _shorten_tool_results(messages: list[Any], node_name: str) -> list[Any]:
+    """These messages with long tool results cut. Links stay, as download addresses are needed later."""
+    shortened: list[Any] = []
+    for msg in messages:
+        if isinstance(msg, ToolMessage) and isinstance(msg.content, str) and len(msg.content) > _RETRY_TRUNCATE_CHARS:
+            length = len(msg.content)
+            logger.warning(
+                "Agent '%s': truncating ToolMessage '%s' from %d to %d chars for retry",
+                node_name, msg.name, length, _RETRY_TRUNCATE_CHARS,
+            )
+            cut = truncate_preserving_links(msg.content, limit=_RETRY_TRUNCATE_CHARS)
+            msg = msg.model_copy(update={"content": f"{cut}\n...[truncated from {length} chars for retry]"})
+        shortened.append(msg)
+    return shortened

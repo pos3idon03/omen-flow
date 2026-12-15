@@ -11,6 +11,7 @@ export type NodeType =
   | 'document_ingestion';
 
 export const CONTROL_FLOW_TYPES: ReadonlySet<NodeType> = new Set(['start', 'trigger']);
+export const NODE_TYPES_WITH_LLM: NodeType[] = ['agent', 'supervisor', 'human'];
 
 export type TriggerService = 'chat' | 'telegram' | 'slack';
 

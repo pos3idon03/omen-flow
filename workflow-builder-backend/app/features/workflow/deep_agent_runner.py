@@ -34,6 +34,7 @@ from langgraph.errors import GraphBubbleUp
 
 from app.features.guardrails.pii_guardrails import PIIGuardedChatModel
 from app.features.workflow.agent_text import failed_text
+from app.utils.llm_compat import langchain_model
 from app.utils.logger import get_logger
 from app.utils.model_errors import name_for_logs
 
@@ -42,15 +43,6 @@ logger = get_logger(__name__)
 FALLBACK_MESSAGE = "Deep Agent could not produce a response."
 
 _DEFAULT_LLM_MAX_RETRIES = 3
-
-_LITELLM_TO_LANGCHAIN_PROVIDER: dict[str, str] = {
-    "gemini": "google_genai",
-    "vertex_ai": "google_vertexai",
-    "openai": "openai",
-    "anthropic": "anthropic",
-    "groq": "groq",
-    "ollama": "ollama",
-}
 
 
 def _apply_max_retries(
@@ -131,13 +123,7 @@ def _ensure_compatible_model(
         )
         return llm
 
-    provider, _, model_name = litellm_str.partition("/")
-    if not model_name:
-        model_name = provider
-        provider = ""
-
-    lc_provider = _LITELLM_TO_LANGCHAIN_PROVIDER.get(provider.lower(), provider)
-    init_model_str = f"{lc_provider}:{model_name}" if lc_provider else model_name
+    init_model_str = langchain_model(litellm_str)
 
     api_key = None
     if llm_config and llm_config.get("api_key"):

@@ -96,20 +96,6 @@ def _effective_prompt_text_for_audit(config: dict[str, Any]) -> str:
     return str(legacy).strip() if legacy else ""
 
 
-def _llm_model_configured(llm_config: Any) -> bool:
-    """True when an explicit model or a saved ``llm_configs`` row reference is present."""
-    if not isinstance(llm_config, dict):
-        return False
-    if llm_config.get("config_id"):
-        return True
-    if str(llm_config.get("name") or llm_config.get("model_name") or "").strip():
-        return True
-    ref = llm_config.get("llm")
-    if isinstance(ref, dict) and str(ref.get("name") or ref.get("model_name") or "").strip():
-        return True
-    return False
-
-
 def _check_cycles(nodes: list[dict[str, Any]], edges: list[dict[str, Any]]) -> list[AnalysisIssue]:
     """Detect cycles in the workflow graph that could cause infinite loops."""
     issues: list[AnalysisIssue] = []
@@ -290,30 +276,6 @@ def _check_missing_integrations(
     return issues
 
 
-def _check_llm_config(nodes: list[dict[str, Any]]) -> list[AnalysisIssue]:
-    """Check that agent nodes have LLM models configured."""
-    issues: list[AnalysisIssue] = []
-
-    for node in nodes:
-        node_type = node.get("node_type", "")
-        config = node.get("config", {}) or {}
-        name = config.get("node_name", node.get("id", "unknown"))
-
-        if node_type != "agent":
-            continue
-
-        llm_config = config.get("llm_config", {}) or {}
-        if not _llm_model_configured(llm_config):
-            issues.append(AnalysisIssue(
-                severity="warning",
-                category="llm_config",
-                message=f"Agent '{name}' has no LLM model configured. It will use the system default.",
-                node_name=name,
-            ))
-
-    return issues
-
-
 async def analyze_workflow(
     manifest: dict[str, Any],
     available_tools: list[dict[str, Any]] | None = None,
@@ -362,9 +324,6 @@ async def analyze_workflow(
     for issue in _check_missing_integrations(nodes, available_tools):
         result.add_issue(issue)
 
-    for issue in _check_llm_config(nodes):
-        result.add_issue(issue)
-
     return result
 
 
@@ -397,15 +356,6 @@ async def analyze_agent(
             severity="info",
             category="constraint_audit",
             message=f"Agent '{agent_name}' has a very short system prompt ({len(prompt)} chars).",
-            node_name=agent_name,
-        ))
-
-    llm_config = agent_config.get("llm_config", {}) or {}
-    if not _llm_model_configured(llm_config):
-        result.add_issue(AnalysisIssue(
-            severity="warning",
-            category="llm_config",
-            message=f"Agent '{agent_name}' has no LLM model configured.",
             node_name=agent_name,
         ))
 

@@ -93,6 +93,8 @@ async def prettify_endpoint(tool_id: str, request: PrettifyRequest):
             [t.model_dump() for t in request.tools_info],
         )
         return PrettifyResponse(formatted_text=formatted)
+    except WorkflowBuilderError as e:
+        raise HTTPException(status_code=e.status_code, detail=text_for_people(e))
     except Exception as e:
         logger.error("Prettify failed for tool %s: %s", tool_id, type(e).__name__)
         raise HTTPException(status_code=500, detail=text_for_people(e))
