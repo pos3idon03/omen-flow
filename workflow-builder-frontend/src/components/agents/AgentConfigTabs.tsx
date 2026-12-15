@@ -27,6 +27,7 @@ import type {
 } from '../../types/node';
 import { STRATEGY_LABELS } from '../../types/node';
 import { isFieldVisible } from '../../utils/executionModeFields';
+import { hasModel } from '../../utils/savedModel';
 import { useToolStore } from '../../stores/toolStore';
 import { usePromptStore } from '../../stores/promptStore';
 import { useTemplateStore } from '../../stores/templateStore';
@@ -277,14 +278,12 @@ export default function AgentConfigTabs({
               <div className="flex items-center justify-between">
                 <p className="text-sm text-spotify-silver">LLM Configuration</p>
                 <Button size="sm" variant="secondary" onClick={() => setLlmModalOpen(true)}>
-                  <Cpu size={12} /> {config.llm_config ? 'Change' : 'Select'}
+                  <Cpu size={12} /> {hasModel(config.llm_config as InlineLLMConfig | undefined) ? 'Change' : 'Select'}
                 </Button>
               </div>
-              {config.llm_config != null && (
-                <div className="bg-spotify-gray rounded-lg p-3 text-sm text-spotify-silver">
-                  <ModelSummary config={config.llm_config as InlineLLMConfig} />
-                </div>
-              )}
+              <div className="bg-spotify-gray rounded-lg p-3 text-sm text-spotify-silver">
+                <ModelSummary config={config.llm_config as InlineLLMConfig | undefined} />
+              </div>
             </div>
           )}
 

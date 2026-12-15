@@ -9,6 +9,7 @@ from langchain_core.tools import ToolException
 
 from app.dal import tool_dal
 from app.features.approvals.without_reviewer import why_not_run
+from app.features.guardrails.pii_guardrails import PIIGuardedChatModel
 from app.features.shared_files import names
 from app.features.tools.loaders import google_maps
 from app.features.tools.loaders.mcp import (
@@ -16,7 +17,9 @@ from app.features.tools.loaders.mcp import (
     get_custom_tools,
     internal_mcp_headers,
 )
+from app.features.workflow.llm_provider import build_llm_from_config_row
 from app.utils.errors import ToolNotFoundError, WorkflowBuilderError
+from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
 from app.utils.run_thread import as_run
 
@@ -164,9 +167,11 @@ async def prettify_instructions(
     raw_text: str,
     tools_info: list[dict[str, str]],
 ) -> str:
-    """Use an LLM to reformat raw notes into a structured skill document."""
-    from langchain_litellm import ChatLiteLLM
+    """Use the primary model to reformat raw notes into a structured skill document.
 
+    The result takes the place of the notes, so it must not hold the marks that the guard puts in the place of
+    personal data. Where the guard would change anything, nothing is asked and ``WorkflowBuilderError`` is raised.
+    """
     tools_block = ""
     if tools_info:
         lines = [f"- **{t['name']}**: {t['description']}" for t in tools_info]
@@ -174,20 +179,15 @@ async def prettify_instructions(
 
     user_content = f"Raw notes:\n\n{raw_text}{tools_block}"
 
-    from app.utils.config import get_llm_config
-
-    cfg = get_llm_config()
-    extra: dict[str, Any] = {}
-    if cfg.get("api_base"):
-        extra["api_base"] = cfg["api_base"]
-    llm = ChatLiteLLM(
-        model=cfg["model"],
-        temperature=0.2,
-        max_tokens=8192,
-        **extra,
-    )
+    llm = await build_llm_from_config_row(None)
+    if isinstance(llm, PIIGuardedChatModel) and llm.changes(user_content):
+        raise WorkflowBuilderError(
+            "These notes, or the descriptions of the tools, hold what looks like personal data, such as an e-mail address "
+            "or a phone number. The guard would remove it from the result, so nothing was changed.",
+            status_code=400,
+        )
     response = await llm.ainvoke([
         SystemMessage(content=PRETTIFY_SYSTEM_PROMPT),
         HumanMessage(content=user_content),
     ])
-    return response.content
+    return extract_text_content(response.content)

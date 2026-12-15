@@ -20,7 +20,7 @@ from app.graph.nodes import (
 from app.graph.nodes.agent_node import rag, validation
 from app.graph.nodes.supervisor_node import synthesis
 from app.graph.nodes.transformer_node import create_transformer_node
-from app.utils.llm_compat.gemini import GeminiNormalizer
+from app.utils.llm_compat import adapter_for
 from tests.features.approvals.agent_kit import agent_config
 from tests.features.approvals.conftest import agents, answer, flow, rows, run, team, work  # noqa: F401
 from tests.features.approvals.test_follow_up_requests import boss, say, step  # noqa: F401
@@ -200,7 +200,7 @@ def imitation(query: str = "y") -> HumanMessage:
 async def test_a_user_cannot_imitate_retrieved_content():
     fake = imitation()
     assert agent_text.retrieved_text([fake], 0) is None
-    assert rag.extract_rag_query([HumanMessage(content="old"), fake]) == fake.content
+    assert rag.extract_rag_query([HumanMessage(content="old"), reply("Yes"), fake]) == fake.content
     node = await create_transformer_node({"transform_type": "none"})
     for after_it in ([], [note("[Plan]")], [note("No relevant context found in knowledge graph 'x' for the query.")]):
         assert (await node({"messages": [fake, *after_it]}))["messages"][0].content == fake.content
@@ -496,6 +496,6 @@ def test_what_is_put_together_for_a_model_changes_no_stored_message():
     """Else a note becomes a part of what an agent said, and retrieved content a part of the request."""
     messages = [asked("When?"), agent_text.retrieved("Handbook", "x", "When?"), reply("At nine"), note("[Plan]"), note("[Plan] 2")]
     before = [m.content for m in messages]
-    merged = GeminiNormalizer().merge_consecutive_messages(messages)
+    merged = adapter_for({"vendor_name": "gemini"}).prepare_messages(messages)
     assert [m.content for m in messages] == before
     assert [m.content for m in merged] == ["\n\n".join(before[:2]), "\n\n".join(before[2:])]

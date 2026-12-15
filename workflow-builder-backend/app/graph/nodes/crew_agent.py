@@ -33,7 +33,7 @@ from app.features.tools.attached_document_tool import READ, SEARCH
 from app.features.workflow.agent_text import failed_text, note
 from app.graph.nodes.agent_node.tool_recovery_middleware import ToolRecoveryMiddleware
 from app.utils.image_upload import extract_and_upload_images, keep_notice
-from app.utils.llm_compat.shared import extract_last_ai_text
+from app.utils.llm_compat import FallbackModel, VendorAdapter, extract_last_ai_text, invoke_model
 from app.utils.logger import get_logger
 from app.utils.model_errors import name_for_logs
 
@@ -41,7 +41,6 @@ logger = get_logger(__name__)
 
 DEFAULT_MAX_ROUNDS = 5
 MAX_TOOL_ROUNDS_PER_MEMBER = 10
-_MAX_CONSECUTIVE_LLM_FAILURES = 2
 
 
 class CrewRouting(BaseModel):
@@ -137,9 +136,9 @@ async def run_crew(
     crew_config: dict[str, Any],
     guard_configs: dict[str, dict[str, Any]] | None = None,
     execute_tool_calls_fn: Any = None,
-    normalize_content_fn: Any = None,
     has_tool_calls_fn: Any = None,
-    invoke_fn: Any = None,
+    adapter: VendorAdapter,
+    fallbacks: list[FallbackModel] | None = None,
     GuardApprovalRequired: type[Exception] | None = None,
 ) -> tuple[list[Any], str, list[dict[str, Any]]]:
     """Run the Team (Crew) loop.
@@ -181,7 +180,9 @@ async def run_crew(
         )
 
         try:
-            routing: CrewRouting = await structured_llm.ainvoke(supervisor_context)
+            routing: CrewRouting = await structured_llm.ainvoke(
+                adapter.prepare_messages(supervisor_context, list(tool_map)),
+            )
         except Exception as e:
             logger.error(
                 "Agent '%s': crew supervisor routing failed: %s",
@@ -231,12 +232,13 @@ async def run_crew(
             llm_with_tools=llm_with_tools,
             llm_followup=llm_followup,
             tool_map=member_tool_map,
+            offered=list(tool_map),
             node_name=node_name,
             guard_configs=guard_configs,
             execute_tool_calls_fn=execute_tool_calls_fn,
-            normalize_content_fn=normalize_content_fn,
             has_tool_calls_fn=has_tool_calls_fn,
-            invoke_fn=invoke_fn,
+            adapter=adapter,
+            fallbacks=fallbacks,
             GuardApprovalRequired=GuardApprovalRequired,
             tool_name_to_skill_id=tool_name_to_skill_id,
         )
@@ -268,6 +270,8 @@ async def run_crew(
             system_prompt=system_prompt,
             llm=llm,
             member_results=member_results,
+            adapter=adapter,
+            tool_names=list(tool_map),
         )
         all_new_messages.extend(synth_msgs)
 
@@ -283,22 +287,26 @@ async def _run_member_step(
     llm_with_tools: Any,
     llm_followup: Any,
     tool_map: dict[str, Any],
+    offered: list[str],
     node_name: str,
     guard_configs: dict[str, dict[str, Any]],
     execute_tool_calls_fn: Any,
-    normalize_content_fn: Any,
     has_tool_calls_fn: Any,
-    invoke_fn: Any = None,
+    adapter: VendorAdapter,
+    fallbacks: list[FallbackModel] | None = None,
     GuardApprovalRequired: type[Exception] | None = None,
     tool_name_to_skill_id: dict[str, str] | None = None,
 ) -> tuple[list[Any], str, list[dict[str, Any]]]:
     """Execute a single crew member's task via a mini ReAct loop.
 
+    All members share a model, to which the tools named in ``offered`` are bound. Only those in ``tool_map`` run.
+
     Returns ``(step_messages, status, pending_guard)``.
     """
-    if invoke_fn is None:
-        from app.utils.llm_compat.gemini import GeminiInvokeStrategy
-        invoke_fn = GeminiInvokeStrategy().invoke_with_retry
+    async def ask(model: Any, given: list[Any]) -> AIMessage:
+        return await invoke_model(
+            model, given, adapter=adapter, node_name=node_name, fallbacks=fallbacks, available_tool_names=offered,
+        )
 
     member_name = member["name"]
     member_role = member.get("role", "")
@@ -340,14 +348,11 @@ async def _run_member_step(
         effective_llm = llm_followup
 
     try:
-        response = await invoke_fn(effective_llm, step_context, node_name=node_name)
-        if normalize_content_fn:
-            response = normalize_content_fn(response)
+        response = await ask(effective_llm, step_context)
         response = await extract_and_upload_images(response)
         new_messages.append(response)
 
         rounds = 0
-        consecutive_llm_failures = 0
         while (
             tool_map
             and has_tool_calls_fn
@@ -377,30 +382,7 @@ async def _run_member_step(
             from app.utils.document_context_pruner import prune_document_page_messages
             full_history = prune_document_page_messages(full_history)
 
-            try:
-                response = await invoke_fn(llm_followup, full_history, node_name=node_name)
-                consecutive_llm_failures = 0
-            except Exception as llm_exc:
-                if GuardApprovalRequired and isinstance(llm_exc, GuardApprovalRequired):
-                    raise
-                consecutive_llm_failures += 1
-                logger.warning(
-                    "Agent '%s' member '%s' LLM follow-up failed (%d/%d, round %d): %s",
-                    node_name, member_name,
-                    consecutive_llm_failures, _MAX_CONSECUTIVE_LLM_FAILURES,
-                    rounds, type(llm_exc).__name__,
-                )
-                if consecutive_llm_failures >= _MAX_CONSECUTIVE_LLM_FAILURES:
-                    raise
-                response = AIMessage(
-                    content=(
-                        "The previous tool results could not be processed due to a "
-                        "temporary error. Let me try a different approach."
-                    ),
-                )
-
-            if normalize_content_fn:
-                response = normalize_content_fn(response)
+            response = await ask(llm_followup, full_history)
             response = await extract_and_upload_images(response)
             new_messages.append(response)
 
@@ -425,6 +407,8 @@ async def _synthesize_crew(
     system_prompt: str,
     llm: Any,
     member_results: list[str],
+    adapter: VendorAdapter,
+    tool_names: list[str],
 ) -> list[Any]:
     """Combine all member contributions into a final coherent answer."""
     results_block = "\n\n".join(member_results)
@@ -445,7 +429,7 @@ async def _synthesize_crew(
     synth_context.append(synthesis_instruction)
 
     try:
-        response = await llm.ainvoke(synth_context)
+        response = adapter.normalize_reply(await llm.ainvoke(adapter.prepare_messages(synth_context, tool_names)))
         response.content = keep_notice(response.content, member_results)
         return [synthesis_instruction, response]
     except Exception as e:

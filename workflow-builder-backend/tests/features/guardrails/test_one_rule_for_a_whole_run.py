@@ -200,8 +200,10 @@ async def test_an_answer_that_no_judge_could_be_reached_for_is_still_asked_for_a
 
 
 @pytest.fixture
-def searched(monkeypatch):
+def searched(monkeypatch, hosted, fake_db):
     """The texts that were sent to a hosted model to find notes or knowledge."""
+    [settings] = fake_db.rows("system_settings")
+    settings["primary_embedding_config_id"] = settings["primary_llm_config_id"]  # any saved model will do
     searched = []
 
     async def embedding(text, **kwargs):
@@ -222,12 +224,11 @@ async def test_the_deep_mode_searches_its_notes_without_what_the_guard_removes(h
     assert "ann@" not in str(searched) and "id-card" not in str(searched)
 
 
-@pytest.mark.parametrize("by", ["an agent", "a node"])
+@pytest.mark.parametrize("by", ["gemini-a", "openai-a", "a node"])
 async def test_so_does_the_search_in_a_knowledge_base(hosted, searched, fake_db, by):
     fake_db.seed("rag_stores", {"id": "k-1", "name": "Docs", "config": {"embedding_model": "openai/e"}})
     knowledge = {"rag_store_id": "k-1", "use_graph": False}
-    agent = node("a", "gemini-a", **({"rag_config": knowledge} if by == "an agent" else {}))
-    nodes = [agent] if by == "an agent" else [agent, node("k", "openai-a", kind="rag", **knowledge)]
+    nodes = [node("a", by, rag_config=knowledge)] if by != "a node" else [node("a", "gemini-a"), node("k", "openai-a", kind="rag", **knowledge)]
     await go(in_a_row(*nodes, guard=HELD))
     [text] = searched
     assert "Is this [REDACTED_EMAIL]?" in text and "id-card" not in text
@@ -335,7 +336,7 @@ async def test_so_are_those_for_the_chat_with_an_agent(hosted, searched, fake_db
 
 
 @pytest.mark.parametrize("by", ["workflow", "agent"])
-async def test_so_are_notes_and_titles_written(hosted, saved, by):
+async def test_so_are_notes_and_titles_written(hosted, saved, searched, by):
     saved(BLOCKS, by)
     await worker.run_memory_extraction({}, WORKFLOW, "t-1", [{"node": "a", "response": "Yes, ann@example.com"}], "Is this ann@example.com?")
     await chat_title_generator.generate_chat_title("Is this ann@example.com?", workflow_id=WORKFLOW)

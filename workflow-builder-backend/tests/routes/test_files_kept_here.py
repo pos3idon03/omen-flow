@@ -20,6 +20,7 @@ from app.graph.nodes import crew_agent, evaluator_node, final_response_node, pla
 from app.graph.nodes.agent_node import solo_loop, validation
 from app.utils import image_upload
 from app.utils.errors import FileNotStoredError
+from app.utils.llm_compat import VendorAdapter
 from app.utils.log_masking import MaskWebhookPathFilter, mask_path
 from app.utils.url_preservation import expand_url_placeholders, extract_signed_urls_from_messages, replace_signed_urls_with_placeholders, restore_signed_urls
 from tests.features.approvals.agent_kit import ScriptedModel
@@ -125,7 +126,7 @@ async def test_a_picture_that_could_not_be_stored_is_told_and_not_paid_for_again
     model = ScriptedModel(script=[picture("Here it is.")], seen=[])  # it fails when it is asked twice
     messages, status, _ = await solo_loop.run_solo(
         messages=[HumanMessage(content="Draw a cat")], llm_with_tools=model, llm_followup=model, tool_map={},
-        node_name="painter", guard_configs={}, is_image_model=True,
+        node_name="painter", guard_configs={}, is_image_model=True, adapter=VendorAdapter(),
     )
     said = messages[-1].content
     assert (status, len(model.seen)) == ("success", 1)
@@ -140,7 +141,7 @@ def draws(*script) -> ScriptedModel:
 
 async def test_who_sums_up_cannot_leave_out_that_a_picture_was_not_stored(monkeypatch):
     lost = f"{image_upload.NOT_STORED} The disk is full."
-    said = {"messages": [], "system_prompt": "", "llm": draws("All done.", "All done.")}
+    said = {"messages": [], "system_prompt": "", "llm": draws("All done.", "All done."), "adapter": VendorAdapter(), "tool_names": []}
     plan = await plan_execute_agent._synthesize(**said, step_results=["Step 1: a text", f"Step 2: {lost}\n\nMore"])
     crew = await crew_agent._synthesize_crew(**said, member_results=[f"[painter] {lost}"])
     assert plan[-1].content == crew[-1].content == f"All done.\n\n{lost}"
@@ -191,7 +192,7 @@ async def test_a_model_that_made_no_picture_is_still_asked_again():
     model = ScriptedModel(script=["I drew a cat.", picture()], seen=[])
     messages, status, _ = await solo_loop.run_solo(
         messages=[HumanMessage(content="Draw a cat")], llm_with_tools=model, llm_followup=model, tool_map={},
-        node_name="painter", guard_configs={}, is_image_model=True,
+        node_name="painter", guard_configs={}, is_image_model=True, adapter=VendorAdapter(),
     )
     assert (status, len(model.seen)) == ("success", 2) and "![Generated Image](" in messages[-1].content
 

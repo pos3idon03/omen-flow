@@ -7,15 +7,16 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langgraph.checkpoint.memory import MemorySaver
 
 from app.features.guardrails.pii_guardrails import wrap_with_pii_guard
-from app.features.workflow import deep_agent_runner, llm_provider, workflow_compiler
+from app.features.workflow import deep_agent_runner, workflow_compiler
+from app.features.workflow.llm_provider import fallback_models
 from app.graph.nodes import human_node
 from app.graph.nodes.agent_node.context import build_scoped_context
-from app.graph.nodes.agent_node.llm_setup import build_fallback_factories, build_llm
+from app.graph.nodes.agent_node.llm_setup import build_llm
 from app.utils.errors import PIIDetectedError
-from app.utils.llm_compat import gemini
-from app.utils.llm_compat.gemini import GeminiNormalizer
+from app.utils.llm_compat import adapter_for, invoke_model
 from tests.features.approvals.agent_kit import ScriptedModel
 
+GEMINI = adapter_for({"vendor_name": "gemini"})
 ALL = ["email", "credit_card", "phone", "ssn", "ip", "api_key"]
 CARD = "4111 1111 1111 1111"
 DATA = [
@@ -110,7 +111,7 @@ async def test_otherwise_it_is_sent_as_it_is_and_the_text_is_still_cleaned(pictu
 
 async def test_the_address_of_a_picture_stays_in_the_text_when_images_are_not_held_back():
     model, given = Model(), [HumanMessage([{"type": "text", "text": "What is this?"}, PICTURES[0]])]
-    GeminiNormalizer.flatten_multimodal_for_tools(given)
+    given = GEMINI.prepare_messages(given, ["search"])
     await guarded(model).ainvoke(given)
     assert model.got[0].content == "What is this?\n\n[Attached image URL: https://storage.example/id-card.png]"
 
@@ -118,7 +119,7 @@ async def test_the_address_of_a_picture_stays_in_the_text_when_images_are_not_he
 async def test_the_address_of_a_picture_is_held_back_too():
     """With tools, Gemini is given the address in the text."""
     model, given = Model(), [HumanMessage([{"type": "text", "text": "What is this?"}, PICTURES[0]])]
-    GeminiNormalizer.flatten_multimodal_for_tools(given)
+    given = GEMINI.prepare_messages(given, ["search"])
     await guarded(model, hold_back_images=True).ainvoke(given)
     assert "id-card" in given[0].content and "id-card" not in model.got[0].content
     assert model.got[0].content.startswith("What is this?") and "not sent" in model.got[0].content
@@ -126,7 +127,7 @@ async def test_the_address_of_a_picture_is_held_back_too():
 
 def for_gemini(*messages) -> list:
     """What an agent on Gemini is given of a conversation, with its task at the end."""
-    return build_scoped_context(list(messages), "Describe it", "a", set(), normalizer=GeminiNormalizer())
+    return GEMINI.prepare_messages(build_scoped_context(list(messages), "Describe it", "a"), [])
 
 
 async def test_gemini_is_given_one_message_and_its_address_is_held_back_too():
@@ -168,9 +169,9 @@ async def test_nor_is_the_address_sent_when_gemini_is_asked_again(failure):
 
     for switch, sent in ((True, False), (False, True)):
         model = Fails()
-        await gemini._retry_gemini_model(
+        await invoke_model(
             guarded(model, hold_back_images=switch), [HumanMessage([{"type": "text", "text": "What is this?"}, PICTURES[0]])],
-            node_name="a", base_delay=0, available_tool_names=["find"],
+            adapter=adapter_for({"vendor_name": "gemini"}),
         )
         [again] = model.calls[1]
         assert (PICTURES[0] in again.content) is sent and ("id-card" in str(again)) is sent
@@ -249,11 +250,35 @@ async def test_also_for_the_fallback_model_of_google(monkeypatch):
     async def built(row, **kwargs):
         return guarded(model)
 
-    monkeypatch.setattr("app.graph.nodes.agent_node.llm_setup.build_llm_from_config_row", built)
+    monkeypatch.setattr("app.features.workflow.llm_provider.build_llm_from_config_row", built)
     row = {"vendor_name": "gemini", "name": "gemini-2.5-flash"}
-    [make] = build_fallback_factories([row], run_tool_map={"t": object()})
-    await (await make()).ainvoke([HumanMessage("ann@example.com")])
+    [fallback] = fallback_models([row], [object()])
+    await (await fallback.build()).ainvoke([HumanMessage("ann@example.com")])
     assert model.got[0].content == "[REDACTED_EMAIL]"
+
+
+@pytest.mark.parametrize("vendor", ["gemini", "openai"])
+@pytest.mark.parametrize(("hold", "sent"), [(True, False), (False, True)])
+async def test_a_fallback_gets_no_picture_either_nor_its_address(monkeypatch, vendor, hold, sent):
+    class Fails(Model):
+        async def ainvoke(self, messages, **kwargs):
+            await super().ainvoke(messages)
+            raise ValueError
+
+    first, second = Fails(), Model()
+
+    async def built(row, **kwargs):
+        return guarded(second, hold_back_images=hold)
+
+    monkeypatch.setattr("app.features.workflow.llm_provider.build_llm_from_config_row", built)
+    await invoke_model(
+        guarded(first, hold_back_images=hold), [HumanMessage([{"type": "text", "text": "For ann@example.com"}, PICTURES[0]])],
+        adapter=adapter_for({"vendor_name": "anthropic"}), available_tool_names=["t"],
+        fallbacks=fallback_models([{"vendor_name": vendor, "name": "m"}], [object()]),
+    )
+    for model in (first, second):
+        assert ("id-card" in str(model.got)) is sent and "[REDACTED_EMAIL]" in str(model.got) and "ann@" not in str(model.got)
+    assert isinstance(second.got[0].content, str) is (vendor == "gemini" and sent) or not sent
 
 
 def test_also_without_await():
@@ -317,7 +342,7 @@ def shown(fake_db, monkeypatch):
         async def no_log(*args, **kwargs):
             return None
 
-        monkeypatch.setattr(llm_provider, "ChatLiteLLM", lambda **kwargs: model)
+        monkeypatch.setattr("app.utils.llm_compat.base.ChatLiteLLM", lambda **kwargs: model)
         monkeypatch.setattr(workflow_compiler, "_create_checkpointer", saver)
         monkeypatch.setattr(human_node.activity_manager, "log_event", no_log)
         llm = {"llm": {"vendor_name": "openai", "name": "gpt"}}

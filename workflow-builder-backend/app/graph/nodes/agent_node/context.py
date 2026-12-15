@@ -1,11 +1,13 @@
 """Message scoping and context-window selection for agent nodes."""
 
+import itertools
 import re
 from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from app.utils.agent_summary import format_agent_feedback_block
+from app.utils.llm_compat import VendorAdapter
 
 _MAX_TOOL_RESULT_CHARS = 12_000
 
@@ -163,9 +165,7 @@ def build_scoped_context(
     messages: list[Any],
     instruction: str,
     node_name: str,
-    known_tool_names: set[str],
     max_context_messages: int = 10,
-    normalizer: Any = None,
     agent_feedback: dict[str, Any] | None = None,
     current_agent: str | None = None,
     invocation_count: int = 0,
@@ -178,8 +178,8 @@ def build_scoped_context(
     """Build a trimmed message list from the supervisor's focused instruction.
 
     Keeps the original user query, the most recent relevant messages, and
-    appends the supervisor instruction as the final HumanMessage.  The
-    result still passes through vendor-specific normalization.
+    appends the supervisor instruction as the final HumanMessage.  Nothing
+    in the result depends on the vendor: each model's adapter prepares it.
 
     On re-dispatch (``invocation_count > 0``), a two-bucket approach
     guarantees at least half the context window comes from the agent's
@@ -268,12 +268,18 @@ def build_scoped_context(
         scoped.extend(recent)
         scoped.append(HumanMessage(content=task_body))
 
-    if normalizer is not None:
-        scoped = normalizer.strip_foreign_tool_messages(scoped, known_tool_names)
-        scoped = normalizer.merge_consecutive_messages(scoped)
-    else:
-        from app.utils.llm_compat.gemini import GeminiNormalizer
-        _fallback = GeminiNormalizer()
-        scoped = _fallback.strip_foreign_tool_messages(scoped, known_tool_names)
-        scoped = _fallback.merge_consecutive_messages(scoped)
     return scoped
+
+
+def for_deep_agent(messages: list[Any], adapter: VendorAdapter, tool_map: dict[str, Any]) -> list[Any]:
+    """These messages for the library of the deep mode, which calls the model itself.
+
+    It always has tools of its own, so the model never gets an image beside no tool.
+    """
+    return adapter.prepare_messages(messages, [*tool_map, "write_todos"])
+
+
+def unanswered(messages: list[Any]) -> list[HumanMessage]:
+    """The messages of the user at the end: the request, and the task of the agent when it has one."""
+    last = itertools.takewhile(lambda m: isinstance(m, HumanMessage), reversed(messages))
+    return list(last)[::-1]

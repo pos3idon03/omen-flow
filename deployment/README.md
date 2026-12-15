@@ -5,7 +5,8 @@
 > [`deploy/README.md`](../deploy/README.md). Here, Redis has no password, the
 > backend gets no `SANDBOX_API_KEY`, and `schema_backend.sql` lacks tables that
 > the app needs: compare it with `workflow-builder-backend/migrations/`. An
-> existing database also needs migrations 078, 079, 082 and 083, applied by hand.
+> existing database also needs migrations 078, 079, 082, 083 and 084, applied by
+> hand. Read the notes on 083 and 084 in `deploy/README.md`, "7. Updating", first.
 
 This folder contains everything needed to deploy the Omen Flow platform to
 [Koyeb](https://www.koyeb.com) as **separate services spread across four Koyeb

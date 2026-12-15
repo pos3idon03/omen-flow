@@ -254,9 +254,8 @@ async def test_an_agent_with_such_a_vendor_at_a_typed_address_is_not_saved_or_ru
         r = await save(client, llm)
         assert r.status_code == 422 and instead in r.json()["detail"], r.text
         assert "WATSONX" not in r.text and "CLIENT" not in r.text and "TOKEN" not in r.text
-        if vendor != "vertex_ai":  # its chat models are built without the address
-            with pytest.raises(AddressNotAllowedError):
-                llm_provider.init_chat_llm_from_db(llm)
+        with pytest.raises(AddressNotAllowedError):
+            llm_provider.init_chat_llm_from_db(llm)
     assert fake_db.rows("standalone_agents") == []
 
 

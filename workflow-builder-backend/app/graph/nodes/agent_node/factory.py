@@ -15,18 +15,17 @@ matching communication tool.
 
 import asyncio
 import functools
-from copy import copy
 from datetime import UTC, datetime
 from typing import Any, Callable
 
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langgraph.errors import GraphBubbleUp
 
 from app.features.guardrails.pii_guardrails import text_to_search_with
 from app.features.observability import activity_manager
 from app.features.rag.conversation_stores import may_be_read_here
 from app.features.simulator.mock_tool_provider import wrap_tools_for_dry_run
-from app.features.workflow.agent_text import limit_note
+from app.features.workflow.agent_text import failed_text, limit_note
 from app.features.workflow.memory_retriever import memories_for
 from app.features.workflow.prompt_builder import (
     build_date_context,
@@ -53,16 +52,16 @@ from app.utils.agent_status_bus import AgentStatusBus, AgentStatusEvent
 from app.utils.config import get_env_bool, get_env_int
 from app.utils.errors import ApprovedToolGoneError, WorkflowBuilderError
 from app.utils.llm_compat import (
+    adapter_for,
     detect_vendor,
-    forced_tool_bind_choice,
-    get_invoke_strategy,
-    get_normalizer,
+    has_tool_calls as _has_tool_calls,
+    invoke_model,
+    is_image_generation_model,
 )
-from app.utils.llm_compat.shared import has_tool_calls as _has_tool_calls
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
 
-from .context import build_scoped_context, strip_orchestration_messages
+from .context import build_scoped_context, for_deep_agent, strip_orchestration_messages, unanswered
 from .documents import (
     append_attached_documents,
     append_document_reading_instructions,
@@ -79,8 +78,8 @@ from .documents import (
     tools_for_attached_documents,
     whole_documents,
 )
-from app.features.workflow.llm_provider import is_image_generation_model, model_in_use
-from .llm_setup import build_fallback_factories, build_llm, load_tools_and_instructions
+from app.features.workflow.llm_provider import fallback_models, model_in_use
+from .llm_setup import build_llm, load_tools_and_instructions
 from .rag import load_rag_config, prepend_rag_context
 from .schema_utils import (
     GuardApprovalRequired,
@@ -90,7 +89,7 @@ from .schema_utils import (
 )
 from .adaptive_planner import build_plan_context, maybe_plan
 from .output_validator import MAX_VALIDATION_RETRIES, validate_output
-from .reviewed_calls import AgentRun, is_rejected, once_for_its_approval, run_in_steps
+from .reviewed_calls import AgentRun, is_rejected, not_run, once_for_its_approval, run_in_steps
 from .reviewed_tool import Reviews, review_tool
 from .solo_loop import MAX_TOOL_ROUNDS, _MAX_CONSECUTIVE_LLM_FAILURES, run_solo
 from .templates import build_template_context
@@ -173,8 +172,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
     _is_image_model = is_image_generation_model(configured_model_name)
 
     vendor = detect_vendor(llm_config)
-    normalizer = get_normalizer(vendor)
-    invoker = get_invoke_strategy(vendor)
+    adapter = adapter_for(llm_config)
 
     async def _publish_status(status: str, detail: str = "") -> None:
         if status_bus:
@@ -304,40 +302,13 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
     force_first_tool_call: bool = get_env_bool("FORCE_FIRST_TOOL_CALL", True) and not tools_optional
 
     def _build_tool_bindings(tools: list[Any]) -> tuple[Any, Any, dict[str, Any]]:
-        """Build LLM bindings and tool map from the provided tools.
-
-        For Gemini models, AFC (Automatic Function Calling) is disabled.
-        The google-genai SDK enables AFC by default, causing it to intercept
-        tool call responses and attempt local execution before LangChain can
-        process them.  Since LangChain tools aren't plain Python functions,
-        AFC silently fails and the model returns text with no tool calls.
-        """
-        _afc_disabled: Any = None
-        if vendor.lower() in ("gemini", "vertex_ai"):
-            try:
-                from google.genai.types import AutomaticFunctionCallingConfig
-                _afc_disabled = AutomaticFunctionCallingConfig(disable=True)
-            except ImportError:
-                pass
-
-        def _do_bind(choice: Any = None) -> Any:
-            if choice is not None:
-                bound = llm.bind_tools(tools, tool_choice=choice)
-            else:
-                bound = llm.bind_tools(tools)
-            if _afc_disabled is not None:
-                bound = bound.bind(automatic_function_calling=_afc_disabled)
-            return bound
-
+        """The model for the first call, the one for the calls after it, and the tools by name."""
         if not tools or llm is None:
             return llm, llm, {}
 
-        if force_tool_use or (force_first_tool_call and not _is_image_model):
-            with_tools = _do_bind(forced_tool_bind_choice(vendor))
-            followup = _do_bind()
-        else:
-            with_tools = _do_bind()
-            followup = with_tools
+        followup = adapter.bind_tools(llm, tools)
+        must_call = force_tool_use or (force_first_tool_call and not _is_image_model)
+        with_tools = adapter.bind_tools(llm, tools, must_call=True) if must_call else followup
 
         return with_tools, followup, {t.name: t for t in tools}
 
@@ -358,16 +329,6 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
     reviewed = {i for i, guard in ({} if dry_run else skill_approval_configs or {}).items() if guard and guard.get("enabled")}
     # A toolkit of these that was not loaded has no names, so nothing above guards its tools: it must not come back later.
     reviewed_sources = {m.get("source_tool") for m in tool_metadata if m.get("tool_id") in reviewed | set(interrupt_tools)}
-
-    def for_bound_tools(messages: list[Any], tools: dict[str, Any]) -> list[Any]:
-        """These messages for a model with these tools. Gemini then gets the address of an image in the text.
-
-        The messages are the stored ones, which an agent without tools reads after this one.
-        """
-        bound = execution_mode == "deep_agent" or tools and execution_mode not in _WITHOUT_TOOLS
-        if not bound or not hasattr(normalizer, "flatten_multimodal_for_tools"):
-            return messages
-        return normalizer.flatten_multimodal_for_tools([copy(m) for m in messages])
 
     async def agent_node(state: WorkflowState) -> dict[str, Any]:
         async def run_call(call: dict[str, Any]) -> Any:
@@ -394,7 +355,8 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
     ) -> AgentRun:
         """Let the agent go on after ``transcript``, until it is done or needs a reviewer.
 
-        With ``queued`` it only makes this call, which had to wait for another one.
+        With ``queued`` it only makes this call, which had to wait for another one. Meanwhile its tool may have got
+        a guard, and the agent other tools than whoever made the call: then it is asked about, or not made.
         """
         started_at = datetime.now(UTC)
         my_count = state.get("invocations", {}).get(graph_name, 0)
@@ -408,8 +370,6 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
             my_count = 0
 
         messages = strip_orchestration_messages(list(state.get("messages", [])))
-        normalizer.normalize_all_messages(messages)
-        messages = for_bound_tools(messages, tool_map)
 
         instructions_map = state.get("agent_instructions", {})
         scoped_instruction = (
@@ -478,8 +438,6 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
             messages,
             instruction=scoped_instruction,
             node_name=node_name,
-            known_tool_names=bound_tool_names,
-            normalizer=normalizer,
             agent_feedback=state.get("agent_feedback"),
             current_agent=node_name,
             invocation_count=my_count,
@@ -691,7 +649,10 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
             effective_prompt = append_attached_documents(effective_prompt, long_documents)
             logger.info("Agent '%s': can open %d long document(s)", node_name, len(long_documents))
 
-        messages = for_bound_tools(messages, run_tool_map)
+        # In the form of the model, so that it plans with the address of an image when that is what it gets.
+        request_text = "\n\n".join(
+            extract_text_content(m.content) for m in unanswered(adapter.prepare_messages(messages, list(run_tool_map)))
+        )
 
         if asked:
             missing = {ask.get("tool_name") for ask, _ in asked} - run_tool_map.keys()
@@ -703,20 +664,9 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                 logger.warning("Agent '%s' cannot use the answer it waited for, nothing run", node_name)
                 raise ApprovedToolGoneError()
 
-        fallback_fns = (
-            build_fallback_factories(
-                _fallback_rows,
-                run_tool_map=run_tool_map,
-                pii_guard_config=pii_guard_config,
-            )
-            if _fallback_rows
-            else None
+        fallbacks = fallback_models(
+            _fallback_rows or [], list(run_tool_map.values()), pii_guard_config=pii_guard_config,
         )
-
-        invoke_fn_with_fallback = functools.partial(
-            invoker.invoke_with_retry,
-            fallback_llm_factories=fallback_fns,
-        ) if fallback_fns else invoker.invoke_with_retry
 
         paused = False
         try:
@@ -743,8 +693,19 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                 )
 
             if queued:
-                [said] = await _execute_tool_calls_with_context([queued], run_tool_map, node_name)
                 paused = True
+                call = queued["call"]
+                if "tools" not in queued:  # stored by an older version, which did not check who may use the tool
+                    return {"transcript": [*transcript, not_run(
+                        call, f"'{call.get('name', '')}' was not run. Call it again if it is still needed.",
+                    )]}
+                its_tools = {name: tool for name, tool in run_tool_map.items() if name in queued["tools"]}
+                try:
+                    [said] = await _execute_tool_calls_with_context(
+                        [call], its_tools, node_name, guard_configs=run_guard_configs,
+                    )
+                except GuardApprovalRequired as ga:
+                    return {"transcript": transcript, "waiting": ga.waiting}
                 return {"transcript": [*transcript, said]}
 
             if knowledge:
@@ -776,9 +737,9 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                     max_plan_steps=max_plan_steps,
                     guard_configs=run_guard_configs,
                     execute_tool_calls_fn=_execute_tool_calls_with_context,
-                    normalize_content_fn=normalizer.normalize_ai_message,
                     has_tool_calls_fn=_has_tool_calls,
-                    invoke_fn=invoke_fn_with_fallback,
+                    adapter=adapter,
+                    fallbacks=fallbacks,
                     GuardApprovalRequired=GuardApprovalRequired,
                     tool_name_to_skill_id=tool_name_to_skill_id,
                     tool_metadata=tool_metadata,
@@ -796,14 +757,14 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                     crew_config=crew_config,
                     guard_configs=run_guard_configs,
                     execute_tool_calls_fn=_execute_tool_calls_with_context,
-                    normalize_content_fn=normalizer.normalize_ai_message,
                     has_tool_calls_fn=_has_tool_calls,
-                    invoke_fn=invoke_fn_with_fallback,
+                    adapter=adapter,
+                    fallbacks=fallbacks,
                     GuardApprovalRequired=GuardApprovalRequired,
                 )
             elif mode == "debate":
                 new_messages, status, pending_guard = await run_debate(
-                    messages=messages,
+                    messages=adapter.prepare_messages(messages, []),
                     system_prompt=effective_prompt or "",
                     llm=llm,
                     node_name=node_name,
@@ -811,7 +772,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                 )
             elif mode == "code_exec":
                 new_messages, status, pending_guard = await run_code_exec(
-                    messages=messages,
+                    messages=adapter.prepare_messages(messages, []),
                     system_prompt=effective_prompt or "",
                     llm=llm,
                     node_name=node_name,
@@ -819,7 +780,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                 )
             elif mode == "deep_agent":
                 new_messages, status, pending_guard = await run_deep_agent(
-                    messages=messages,
+                    messages=for_deep_agent(messages, adapter, run_tool_map),
                     system_prompt=effective_prompt or "",
                     llm=llm,
                     tool_map=run_tool_map,
@@ -832,21 +793,16 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                     ),
                     workflow_id=state.get("workflow_id", ""),
                     org_id="default",
-                    user_message=text_to_search_with(
-                        extract_text_content(messages[-1].content if messages else ""), pii_guard_config,
-                    ),
+                    user_message=text_to_search_with(request_text, pii_guard_config),
                     tool_instructions=_tool_instructions,
                 )
             else:
                 # Adaptive planning: generate a plan for complex tasks
-                _user_msg_text = extract_text_content(
-                    messages[-1].content if messages else "",
-                )
                 _plan_steps: list[str] | None = None
                 if run_tool_map and not _is_image_model and not transcript and not tools_optional:
                     try:
                         _plan_steps = await maybe_plan(
-                            user_message=_user_msg_text,
+                            user_message=request_text,
                             system_prompt=effective_prompt or "",
                             llm=llm,
                             tool_map=run_tool_map,
@@ -876,11 +832,10 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                     guard_configs=run_guard_configs,
                     publish_status=_publish_status,
                     execute_tool_calls_fn=_execute_tool_calls_with_context,
-                    invoker=invoker,
-                    normalizer=normalizer,
+                    adapter=adapter,
                     max_tool_rounds=run_max_tool_rounds,
                     max_llm_retries=max_llm_retries,
-                    fallback_llm_factories=fallback_fns,
+                    fallbacks=fallbacks,
                     is_image_model=_is_image_model,
                     tool_name_to_skill_id=tool_name_to_skill_id,
                     tool_metadata=tool_metadata,
@@ -906,7 +861,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                     )
                     for _val_attempt in range(retries_in(transcript, "output"), MAX_VALIDATION_RETRIES):
                         validation = await validate_output(
-                            original_request=_user_msg_text,
+                            original_request=request_text,
                             agent_output=_agent_output,
                             new_messages=new_messages,
                             tool_map=run_tool_map,
@@ -923,18 +878,17 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                         retry_msg = second_attempt("output", validation.retry_prompt)
                         full_retry = messages + new_messages + [retry_msg]
                         try:
-                            retry_resp = await invoker.invoke_with_retry(
+                            retry_resp = await invoke_model(
                                 run_llm_with_tools, full_retry,
+                                adapter=adapter,
                                 node_name=node_name,
-                                fallback_llm_factories=fallback_fns,
+                                fallbacks=fallbacks,
                                 available_tool_names=list(run_tool_map.keys()),
                             )
-                            retry_resp = normalizer.normalize_ai_message(retry_resp)
                             new_messages.append(retry_msg)
                             new_messages.append(retry_resp)
 
-                            from app.utils.llm_compat.shared import has_tool_calls as _htc
-                            if _htc(retry_resp):
+                            if _has_tool_calls(retry_resp):
                                 tool_results = await _execute_tool_calls_with_context(
                                     retry_resp.tool_calls,
                                     run_tool_map,
@@ -942,14 +896,14 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                                     guard_configs=run_guard_configs,
                                 )
                                 new_messages.extend(tool_results)
-                                post_tool = await invoker.invoke_with_retry(
+                                post_tool = await invoke_model(
                                     run_llm_followup,
                                     messages + new_messages,
+                                    adapter=adapter,
                                     node_name=node_name,
-                                    fallback_llm_factories=fallback_fns,
+                                    fallbacks=fallbacks,
                                     available_tool_names=list(run_tool_map.keys()),
                                 )
-                                post_tool = normalizer.normalize_ai_message(post_tool)
                                 new_messages.append(post_tool)
                                 _agent_output = extract_text_content(post_tool.content)
                             else:
@@ -963,6 +917,9 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                                 "Agent '%s' validation retry failed: %s",
                                 node_name, type(_val_exc).__name__,
                             )
+                            if isinstance(new_messages[-1], ToolMessage):  # it has worked on, and cannot say what came of it
+                                new_messages.append(AIMessage(content=failed_text(_val_exc)))
+                                status = f"failure:{type(_val_exc).__name__}"
                             break
 
             if pending_guard:
@@ -1024,11 +981,10 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
                         max_llm_retries=max_llm_retries,
                         publish_status=_publish_status,
                         execute_tool_calls_fn=_execute_tool_calls_with_context,
-                        invoker=invoker,
-                        normalizer=normalizer,
+                        adapter=adapter,
                         state=state,
                         log_event=_log_agent_event,
-                        fallback_llm_factories=fallback_fns,
+                        fallbacks=fallbacks,
                         pii_guard_config=pii_guard_config,
                         plan_config={
                             "max_plan_steps": max_plan_steps,

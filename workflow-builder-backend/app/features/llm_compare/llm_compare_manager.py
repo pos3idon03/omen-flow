@@ -20,7 +20,7 @@ from app.features.workflow.human_message import image_block
 from app.features.workflow.llm_provider import init_chat_llm_from_db
 from app.models.prompt import Prompt
 from app.utils.errors import LLMConfigNotFoundError
-from app.utils.llm_compat.shared import has_tool_calls as _has_tool_calls
+from app.utils.llm_compat import adapter_for, has_tool_calls as _has_tool_calls
 from app.utils.logger import get_logger
 from app.utils.run_thread import as_run
 
@@ -207,8 +207,7 @@ async def stream_llm_compare(
         not_used: list[str] = []
         if tool_ids:
             tools, tool_map, refused, not_used = await _load_tools(tool_ids)
-            if tools:
-                llm = llm.bind_tools(tools)
+            llm = adapter_for(row).bind_tools(llm, tools)
 
         messages: list[Any] = []
         if effective_prompt:

@@ -1,15 +1,15 @@
 """LLM abstraction: initialise chat models and test connections."""
 
+import functools
 import os
-import re
 import time
 import uuid
+from collections.abc import Sequence
 from typing import Any
 from urllib.parse import urlsplit
 
 import litellm
 from langchain_core.messages import HumanMessage
-from langchain_litellm import ChatLiteLLM
 
 from app.features.tracing.tracing_projects import get_llm_ping_project_name, project_scope
 from app.utils.config import get_model_servers
@@ -19,6 +19,8 @@ from app.utils.errors import (
     KeyNamesAVariableError,
     LLMConnectionError,
 )
+from app.utils.llm_compat import FallbackModel, adapter_for, is_image_generation_model
+from app.utils.llm_compat.base import LOCATION
 from app.utils.logger import get_logger
 from app.utils.url_validator import check_service_url
 
@@ -26,46 +28,11 @@ logger = get_logger(__name__)
 
 from app.features.settings.settings_manager import NON_CHAT_TYPES
 
-_VERTEX_VENDORS = {"vertex_ai", "vertex_ai_beta"}
-
 # LiteLLM sends these a credential of this server, even when it is given a key. Where whoever runs the app sets the address.
 _ADDRESS_OF_THE_SERVER = {
     "databricks": "DATABRICKS_API_BASE", "databricks_agent": "DATABRICKS_API_BASE", "gigachat": "GIGACHAT_API_BASE",
     "watsonx": "WATSONX_API_BASE", "watsonx_text": "WATSONX_API_BASE",
 }
-
-
-def _is_vertex_model(model_string: str) -> bool:
-    """Return True when the LiteLLM model string targets Vertex AI."""
-    return model_string.lower().startswith("vertex_ai/")
-
-
-_GCP_LOCATION_RE = re.compile(r"^[a-z][a-z0-9-]+$")
-
-
-def _resolve_vertex_location(llm_config: dict[str, Any]) -> str:
-    """Determine the Vertex AI location for a model request.
-
-    Defaults to the ``global`` endpoint which supports all Vertex AI models
-    and provides higher availability than regional endpoints.  Some models
-    (e.g. ``gemini-3-pro-image-preview``) are *only* available at the
-    ``global`` endpoint and return 404 from regional endpoints.
-
-    Override order:
-    1. ``base_url`` / ``api_base`` in the model config (when the value is a
-       bare GCP location string like ``"us-central1"`` rather than a full URL)
-    2. ``VERTEXAI_LOCATION`` environment variable
-    3. ``"global"`` (default)
-    """
-    raw = (
-        llm_config.get("api_base")
-        or llm_config.get("base_url")
-        or ""
-    ).strip()
-    if raw and _GCP_LOCATION_RE.fullmatch(raw):
-        return raw
-    return os.environ.get("VERTEXAI_LOCATION", "global")
-
 
 
 def key_fits(row: dict[str, Any], vendor_name: str | None, base_url: str | None) -> bool:
@@ -161,7 +128,7 @@ async def model_in_use(llm_config: dict[str, Any] | None, *, may_make_images: bo
     the vendor, the name, the address and the key are at the top of what is returned.
     """
     config = _at_the_top(await resolve_llm_config(llm_config or {}))
-    name, kind = config.get("name") or "", (config.get("type") or "").strip()
+    name, kind = (config.get("name") or "").strip(), (config.get("type") or "").strip()
     if name and (kind not in NON_CHAT_TYPES or (may_make_images and is_image_generation_model(name))):
         return config
     if name:
@@ -194,9 +161,10 @@ def check_model_address(model: str | None, base_url: str | None) -> None:
     if not address:
         return
     vendor = vendor_of(model or "")
-    if (vendor in _VERTEX_VENDORS and _GCP_LOCATION_RE.fullmatch(address)) or _is_our_model_server(address):
+    at_a_location = adapter_for({"vendor_name": vendor}).asks_at_a_location
+    if (at_a_location and LOCATION.fullmatch(address)) or _is_our_model_server(address):
         return
-    if vendor in _VERTEX_VENDORS:
+    if at_a_location:
         raise AddressNotAllowedError(
             "Vertex AI takes no web address here. Please enter a Google location, such as europe-west1, as the base "
             "URL, or leave it empty.",
@@ -285,11 +253,7 @@ def init_chat_llm(
     config: dict[str, Any],
     pii_guard_config: dict[str, Any] | None = None,
 ) -> Any:
-    """Create a chat LLM instance from a configuration dict.
-
-    For Vertex AI models, uses ``ChatGoogleGenerativeAI`` with the Vertex
-    backend as the primary path with a ``ChatLiteLLM`` REST fallback.
-    All other providers use ``ChatLiteLLM`` (REST).
+    """Create a chat LLM instance from a configuration dict, whose key and address have been checked.
 
     Expected keys: model, temperature, and optionally model_kwargs
     (top_p, max_tokens) and api_base for self-hosted providers like Ollama.
@@ -298,28 +262,9 @@ def init_chat_llm(
 
     model = config.get("model", DEFAULT_LLM_MODEL)
 
-    if _is_vertex_model(model):
-        gemini_model = _strip_litellm_vendor_prefix(model)
-        return _init_vertex_chat_llm(
-            gemini_model, config, pii_guard_config=pii_guard_config,
-        )
-
-    model_kwargs = dict(config.get("model_kwargs", {}))
-    kwargs: dict[str, Any] = {}
-
-    if config.get("api_base"):
-        kwargs["api_base"] = config["api_base"]
-    if config.get("api_key"):
-        kwargs["api_key"] = config["api_key"]
-        model_kwargs["api_key"] = config["api_key"]
-
-    llm = ChatLiteLLM(
-        model=model,
-        temperature=config.get("temperature", 0.0),
-        timeout=_GOOGLE_NATIVE_TIMEOUT,
-        max_retries=3,
-        model_kwargs=model_kwargs,
-        **kwargs,
+    llm = adapter_for({"name": model}).build_chat_model(
+        model, temperature=config.get("temperature", 0.0), api_key=config.get("api_key"),
+        api_base=config.get("api_base"), model_kwargs=config.get("model_kwargs"),
     )
     return guarded(llm, pii_override=pii_guard_config)
 
@@ -377,9 +322,7 @@ def init_chat_llm_from_db(
 ) -> Any:
     """Create a chat LLM from a DB row or an inline frontend config.
 
-    For Vertex AI models, uses ``ChatGoogleGenerativeAI`` with the Vertex
-    backend as the primary path with a ``ChatLiteLLM`` REST fallback.
-    All other providers use ``ChatLiteLLM`` (REST).
+    Whatever its vendor is, its key and its address are checked here, and the guard is put around it.
 
     Raises ``ValueError`` if the config row refers to a non-chat model
     (OCR, embedding, image-generation, audio) unless *skip_type_check*
@@ -396,231 +339,13 @@ def init_chat_llm_from_db(
         from app.utils.config import get_llm_config
         return init_chat_llm(get_llm_config(), pii_guard_config=pii_guard_config)
 
-    if _is_vertex_model(model_string):
-        gemini_model = _strip_litellm_vendor_prefix(model_string)
-        return _init_vertex_chat_llm(
-            gemini_model, row, pii_guard_config=pii_guard_config,
-        )
-
-    kwargs: dict[str, Any] = {}
-    model_kwargs: dict[str, Any] = {}
     base_url = _extract_base_url(row)
-    if base_url:
-        check_model_address(model_string, base_url)
-        kwargs["api_base"] = base_url
-    if api_key := key_for(base_url, row.get("api_key")):
-        kwargs["api_key"] = api_key
-        model_kwargs["api_key"] = api_key
-
-    llm = ChatLiteLLM(
-        model=model_string,
-        temperature=row.get("temperature", 0.0),
-        max_tokens=row.get("max_tokens", 16384),
-        timeout=_GOOGLE_NATIVE_TIMEOUT,
-        max_retries=3,
-        model_kwargs=model_kwargs or None,
-        **kwargs,
+    check_model_address(model_string, base_url)
+    llm = adapter_for(row).build_chat_model(
+        model_string, temperature=row.get("temperature", 0.0), api_key=key_for(base_url, row.get("api_key")),
+        api_base=base_url, max_tokens=row.get("max_tokens", 16384),
     )
     return guarded(llm, pii_override=pii_guard_config)
-
-
-def _strip_litellm_vendor_prefix(model_string: str) -> str:
-    """Convert a LiteLLM model string to a bare Gemini model name.
-
-    ``"gemini/gemini-2.5-flash"`` -> ``"gemini-2.5-flash"``
-    """
-    if "/" in model_string:
-        return model_string.split("/", 1)[1]
-    return model_string
-
-
-def is_gemini_model(llm_config: dict[str, Any]) -> bool:
-    """Return True if the configured model is a Google Gemini model.
-
-    Matches both Google AI Studio (``gemini/``) and Vertex AI
-    (``vertex_ai/``) prefixes.
-    """
-    model_string = _extract_model_string(llm_config)
-    lower = model_string.lower()
-    return (
-        lower.startswith("gemini/")
-        or lower.startswith("gemini-")
-        or lower.startswith("vertex_ai/")
-    )
-
-
-_IMAGE_MODEL_PATTERNS = ("image-preview", "image-generation")
-_IMAGE_MODEL_SUFFIXES = ("-image",)
-_IMAGE_MODEL_PREFIXES = ("gpt-image-", "dall-e-", "dall-e", "imagen-")
-
-
-def is_image_generation_model(model_name: str) -> bool:
-    """Return True when the model is an image-generation variant.
-
-    Matches Gemini image SKUs (``gemini-3-pro-image-preview``,
-    ``gemini-2.5-flash-image``), OpenAI image models (``gpt-image-1``,
-    ``gpt-image-2``, ``dall-e-3``), and Google Imagen models
-    (``imagen-4.0-generate-001``) regardless of vendor prefix.
-    """
-    base = model_name.lower().split("/")[-1]
-    if any(base.startswith(p) for p in _IMAGE_MODEL_PREFIXES):
-        return True
-    if any(base.endswith(s) for s in _IMAGE_MODEL_SUFFIXES):
-        return True
-    return any(p in base for p in _IMAGE_MODEL_PATTERNS)
-
-
-_OPENAI_IMAGE_API_PREFIXES = ("gpt-image-", "dall-e-", "dall-e")
-
-
-def is_openai_image_api_model(model_name: str) -> bool:
-    """Return True for image models that require the OpenAI Images API.
-
-    These models (``gpt-image-*``, ``dall-e-*``) cannot be called through
-    ``/chat/completions`` and must use ``/v1/images/generations`` via
-    ``litellm.aimage_generation()``.
-
-    Gemini image models (which work through the chat API) return False.
-    """
-    base = model_name.lower().split("/")[-1]
-    return any(base.startswith(p) for p in _OPENAI_IMAGE_API_PREFIXES)
-
-
-def _init_vertex_chat_llm(
-    model_name: str,
-    llm_config: dict[str, Any],
-    *,
-    pii_guard_config: dict[str, Any] | None = None,
-) -> Any:
-    """Create a Vertex AI chat model via ``ChatGoogleGenerativeAI``.
-
-    Tries ``ChatGoogleGenerativeAI`` with ``vertexai=True`` first.  If that
-    fails (e.g. missing dependencies or credential issues), falls back to
-    ``ChatLiteLLM`` with the ``vertex_ai/`` prefix (REST).
-    """
-    try:
-        llm = _build_vertex_native_llm(model_name, llm_config)
-        return guarded(llm, pii_override=pii_guard_config)
-    except Exception as exc:
-        logger.warning(
-            "ChatGoogleGenerativeAI (Vertex) init failed for %s; "
-            "falling back to ChatLiteLLM (REST): %s",
-            model_name, exc,
-        )
-
-    llm = _build_vertex_rest_llm(model_name, llm_config)
-    return guarded(llm, pii_override=pii_guard_config)
-
-
-def _extract_max_tokens(llm_config: dict[str, Any]) -> int:
-    """Extract max_tokens from either top-level or nested model_kwargs."""
-    if llm_config.get("max_tokens"):
-        return int(llm_config["max_tokens"])
-    model_kwargs = llm_config.get("model_kwargs", {})
-    if isinstance(model_kwargs, dict) and model_kwargs.get("max_tokens"):
-        return int(model_kwargs["max_tokens"])
-    return 16384
-
-
-_DEFAULT_THINKING_BUDGET = 8192
-_THINKING_MODEL_MAX_TOKENS = 16384
-_GOOGLE_NATIVE_TIMEOUT = int(os.getenv("LLM_TIMEOUT_SECONDS", "300"))
-
-
-_NON_THINKING_SUFFIXES = ("-image",)
-
-
-def _is_thinking_model(model_name: str) -> bool:
-    """Return True for Gemini models that use internal chain-of-thought.
-
-    Excludes specialised variants (e.g. ``gemini-2.5-flash-image``) that
-    share the ``gemini-2.5`` prefix but do not support thinking budgets.
-    """
-    lower = model_name.lower()
-    base = lower.split("/")[-1]
-    if any(base.endswith(suffix) for suffix in _NON_THINKING_SUFFIXES):
-        return False
-    return "gemini-2.5" in lower or "thinking" in lower
-
-
-def _thinking_kwargs(model_name: str) -> dict[str, Any]:
-    """Return LLM constructor kwargs for thinking-capable models."""
-    if not _is_thinking_model(model_name):
-        return {}
-    return {"thinking_budget": _DEFAULT_THINKING_BUDGET}
-
-
-def _build_vertex_native_llm(
-    model_name: str,
-    llm_config: dict[str, Any],
-) -> Any:
-    """Construct a ``ChatGoogleGenerativeAI`` instance for Vertex AI models.
-
-    When an API key is provided, uses the Google Generative Language API
-    directly (no ``vertexai=True``).  Without an API key, enables the
-    Vertex backend so the SDK can authenticate via ADC.
-    """
-    from langchain_google_genai import ChatGoogleGenerativeAI
-
-    kwargs: dict[str, Any] = {}
-    api_key = llm_config.get("api_key")
-    if api_key:
-        kwargs["google_api_key"] = api_key
-    else:
-        kwargs["vertexai"] = True
-        project = os.environ.get("VERTEXAI_PROJECT", "")
-        location = _resolve_vertex_location(llm_config)
-        if project:
-            kwargs["project"] = project
-        if location:
-            kwargs["location"] = location
-
-    max_tokens = _extract_max_tokens(llm_config)
-    thinking_kw = _thinking_kwargs(model_name)
-    if thinking_kw:
-        max_tokens = max(max_tokens, _THINKING_MODEL_MAX_TOKENS)
-
-    return ChatGoogleGenerativeAI(
-        model=model_name,
-        temperature=llm_config.get("temperature", 0.0),
-        max_tokens=max_tokens,
-        timeout=_GOOGLE_NATIVE_TIMEOUT,
-        **thinking_kw,
-        **kwargs,
-    )
-
-
-def _build_vertex_rest_llm(
-    model_name: str,
-    llm_config: dict[str, Any],
-) -> Any:
-    """Construct a ``ChatLiteLLM`` instance for Vertex AI models over REST.
-
-    When an API key is provided, uses the ``gemini/`` LiteLLM prefix which
-    routes through Google's Generative Language API (accepts API keys).
-    Without an API key, uses the ``vertex_ai/`` prefix which relies on ADC.
-    """
-    model_kwargs: dict[str, Any] = {}
-    kwargs: dict[str, Any] = {}
-    api_key = llm_config.get("api_key")
-    if api_key:
-        kwargs["api_key"] = api_key
-        model_kwargs["api_key"] = api_key
-        model_prefix = "gemini"
-    else:
-        location = _resolve_vertex_location(llm_config)
-        if location:
-            model_kwargs["vertex_location"] = location
-        model_prefix = "vertex_ai"
-    return ChatLiteLLM(
-        model=f"{model_prefix}/{model_name}",
-        temperature=llm_config.get("temperature", 0.0),
-        max_tokens=_extract_max_tokens(llm_config),
-        model_kwargs=model_kwargs or None,
-        timeout=_GOOGLE_NATIVE_TIMEOUT,
-        max_retries=3,
-        **kwargs,
-    )
 
 
 async def build_llm_from_config_row(
@@ -630,6 +355,17 @@ async def build_llm_from_config_row(
 ) -> Any:
     """The chat model of this config, or what stands in for it (``model_in_use``)."""
     return init_chat_llm_from_db(await model_in_use(row), pii_guard_config=pii_guard_config)
+
+
+def fallback_models(
+    rows: list[dict[str, Any]], tools: Sequence[Any] = (), *, pii_guard_config: dict[str, Any] | None = None,
+) -> list[FallbackModel]:
+    """The models of these rows of the settings, to ask in this order. Each gets the tools when it is built."""
+    async def build(row: dict[str, Any]) -> Any:
+        llm = await build_llm_from_config_row(row, pii_guard_config=pii_guard_config)
+        return adapter_for(row).bind_tools(llm, list(tools))
+
+    return [FallbackModel(row, functools.partial(build, row)) for row in rows]
 
 
 async def test_connection(config: dict[str, Any]) -> dict[str, Any]:
@@ -674,7 +410,7 @@ async def test_image_generation_connection(config: dict[str, Any]) -> dict[str, 
     from litellm import aimage_generation
 
     try:
-        model = config.get("model", "dall-e-3")
+        model = config["model"]
         kwargs: dict[str, Any] = {}
         if config.get("api_base"):
             kwargs["api_base"] = config["api_base"]
@@ -783,7 +519,7 @@ async def test_embedding_connection(config: dict[str, Any]) -> dict[str, Any]:
     from litellm import aembedding
 
     try:
-        model = config.get("model", "text-embedding-3-small")
+        model = config["model"]
         kwargs: dict[str, Any] = {}
         if config.get("api_base"):
             kwargs["api_base"] = config["api_base"]

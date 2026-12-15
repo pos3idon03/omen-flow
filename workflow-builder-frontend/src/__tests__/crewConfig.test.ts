@@ -82,7 +82,6 @@ describe('getDefaultConfig does not include crew_config by default', () => {
 
   it('agent default config has expected fields', () => {
     const config = getDefaultConfig('agent');
-    expect(config).toHaveProperty('llm_config');
     expect(config).toHaveProperty('prompt');
     expect(config).toHaveProperty('skills');
     expect(config).toHaveProperty('output_format');

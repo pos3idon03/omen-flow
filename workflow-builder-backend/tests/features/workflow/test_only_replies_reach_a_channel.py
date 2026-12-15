@@ -21,6 +21,7 @@ from app.graph.nodes import (
 from app.graph.nodes.agent_node import tool_recovery_middleware, validation
 from app.graph.nodes.transformer_node import create_transformer_node
 from app.utils.errors import LLMConnectionError, NoQuestionError
+from app.utils.llm_compat import VendorAdapter
 from app.utils.model_errors import SENTENCES
 from tests.features.approvals.agent_kit import agent_config, asks, call, one_agent
 from tests.features.approvals.conftest import agents, answer, flow, rows, run, team, work  # noqa: F401
@@ -116,10 +117,11 @@ async def test_notes_of_the_agents_are_marked(team, decides, run):  # noqa: F811
     team.says("member", "synthesis", "step", "synthesis")
     crew, *_ = await crew_agent.run_crew(
         messages=[], system_prompt="", llm=model, llm_with_tools=model, llm_followup=model, tool_map={},
-        tool_name_to_skill_id={}, node_name="n", crew_config=CREW,
+        tool_name_to_skill_id={}, node_name="n", crew_config=CREW, adapter=VendorAdapter(),
     )
     plan, *_ = await plan_execute_agent.run_plan_execute(
         messages=[], system_prompt="", llm=model, llm_with_tools=model, llm_followup=model, tool_map={}, node_name="n",
+        adapter=VendorAdapter(),
     )
     team.says(*["I argue"] * 2, *["I agree"] * 2, "verdict")
     debate, *_ = await debate_agent.run_debate(
@@ -246,7 +248,7 @@ async def test_a_note_is_not_transformed():
 async def test_a_failure_is_told_without_its_text(
     from_slack, team, decides, breaks, caplog, monkeypatch, mode, config, decisions, script,  # noqa: F811
 ):
-    monkeypatch.setattr("app.utils.llm_compat.gemini._TRANSIENT_BASE_DELAY", 0)
+    monkeypatch.setattr("app.utils.llm_compat.invoke._TRANSIENT_BASE_DELAY", 0)
     decides(*decisions)
     team.says(*script)
     assert await from_slack(mode, **config) == [FAILED]

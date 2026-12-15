@@ -4,7 +4,7 @@ When image-generation models produce images, the response may contain:
 
 1. **Base64 data URIs** in ``AIMessage.additional_kwargs["images"]`` -- this
    is the path used by Gemini via LiteLLM (our monkey-patch in
-   ``llm_compat.gemini`` preserves the ``images`` list).
+   ``llm_compat.gemini_adapter`` preserves the ``images`` list).
 2. **Temporary HTTP URLs** (e.g. DALL-E Azure blob URLs) in the same
    ``images`` list or embedded directly in ``AIMessage.content``.
 3. **Hallucinated provider URLs** (e.g. ``generativelanguage.googleapis.com``)

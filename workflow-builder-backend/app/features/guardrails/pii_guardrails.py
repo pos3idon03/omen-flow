@@ -248,7 +248,7 @@ def _scan_message(msg: BaseMessage, config: PIIGuardConfig) -> BaseMessage:
 
 
 _IMAGE_PARTS = {"image_url", "image", "input_image"}
-# What ``GeminiNormalizer.flatten_multimodal_for_tools`` makes of an image.
+# What ``with_image_addresses`` of the Gemini adapter makes of an image.
 # A judge gets only the beginning of a text, so the end of it can be missing.
 _IMAGE_ADDRESS = re.compile(r"\[Attached image URL: (?:.*\]|.*)")
 _IMAGE_NOT_SENT = (

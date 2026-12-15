@@ -1,68 +1,111 @@
-"""Abstract interfaces for vendor-specific LLM compatibility."""
+"""What every model has in common when it is called, and what a vendor may do differently."""
 
-from abc import ABC, abstractmethod
-from collections.abc import Callable, Coroutine
-from typing import Any
+import os
+import re
+from collections.abc import Awaitable, Callable, Collection
+from dataclasses import dataclass, field
+from typing import Any, Literal
 
 from langchain_core.messages import AIMessage
+from langchain_litellm import ChatLiteLLM
 
-FallbackLLMFactory = Callable[[], Coroutine[Any, Any, Any]]
+from app.utils.llm_compat.image_models import is_images_api_model
 
+TIMEOUT_SECONDS = int(os.getenv("LLM_TIMEOUT_SECONDS", "300"))
+LOCATION = re.compile(r"[a-z][a-z0-9-]+")  # of a cloud, such as europe-west1
 
-class MessageNormalizer(ABC):
-    """Transforms message lists to satisfy a specific LLM vendor's API constraints."""
+# They repeat what the reply already says elsewhere, or are not for a reader.
+_NOT_TEXT = frozenset({"thinking", "redacted_thinking", "reasoning", "tool_use", "tool_call", "function_call"})
 
-    @abstractmethod
-    def normalize_ai_message(self, msg: AIMessage) -> AIMessage:
-        """Ensure a single AIMessage has vendor-safe content."""
-
-    @abstractmethod
-    def normalize_all_messages(self, messages: list) -> list:
-        """Normalize every message in the conversation in-place."""
-
-    @abstractmethod
-    def strip_foreign_tool_messages(
-        self, messages: list, known_tool_names: set[str],
-    ) -> list:
-        """Remove tool-call / tool-result messages for tools this agent doesn't own."""
-
-    @abstractmethod
-    def merge_consecutive_messages(self, messages: list) -> list:
-        """Collapse consecutive same-role messages when the vendor requires alternating roles."""
-
-    def prepare_for_llm(
-        self, messages: list, known_tool_names: set[str],
-    ) -> list:
-        """Full pipeline: normalize -> strip foreign -> merge."""
-        self.normalize_all_messages(messages)
-        messages = self.strip_foreign_tool_messages(messages, known_tool_names)
-        messages = self.merge_consecutive_messages(messages)
-        return messages
+# What can be wrong with the tool calls of a reply.
+ToolCallProblem = Literal["malformed call", "unknown tool"]
+MALFORMED_CALL: ToolCallProblem = "malformed call"
+UNKNOWN_TOOL: ToolCallProblem = "unknown tool"
 
 
-class InvokeStrategy(ABC):
-    """Wraps ``llm.ainvoke`` with vendor-appropriate retry / recovery logic."""
+class VendorAdapter:
+    """How to talk to a model. These defaults suit any vendor; a subclass changes only what its vendor needs.
 
-    @abstractmethod
-    async def invoke_with_retry(
-        self,
-        llm: Any,
-        messages: list[Any],
-        *,
-        node_name: str = "",
-        max_attempts: int = 3,
-        base_delay: float = 1.0,
-        fallback_llm_factories: list[FallbackLLMFactory] | None = None,
-        available_tool_names: list[str] | None = None,
-    ) -> AIMessage:
-        """Call the LLM with retries suited to this vendor's failure modes.
+    No method changes the messages it is given: another model may have to get them too.
+    """
 
-        When *fallback_llm_factories* is provided and the primary LLM
-        fails for any reason (transient or non-transient), each factory
-        is tried in order.  A factory is an ``async def`` that returns a
-        ready-to-use LLM instance (including any tool bindings).
+    asks_at_a_location = False  # what is entered as its address is a ``LOCATION``, and never an address of the web
 
-        When *available_tool_names* is provided, vendors that support it
-        may use the names for fuzzy-matching tool-call corrections (e.g.
-        correcting a hallucinated tool name to the closest declared one).
+    def build_chat_model(
+        self, model: str, *, temperature: float, api_key: str | None = None, api_base: str | None = None,
+        max_tokens: int | None = None, model_kwargs: dict[str, Any] | None = None,
+    ) -> Any:
+        """The chat model of this LiteLLM name. ``llm_provider`` has checked the key and the address, and adds the guard."""
+        connection = {key: value for key, value in (("api_key", api_key), ("api_base", api_base)) if value}
+        extra = {**(model_kwargs or {}), **({"api_key": api_key} if api_key else {})}
+        return ChatLiteLLM(
+            model=model, temperature=temperature, max_tokens=max_tokens, timeout=TIMEOUT_SECONDS, max_retries=3,
+            model_kwargs=extra, **connection,
+        )
+
+    def bind_tools(self, llm: Any, tools: list[Any], *, must_call: bool = False) -> Any:
+        """This model with these tools. With ``must_call`` it has to call one of them."""
+        if not tools:
+            return llm
+        # The libraries of LangChain translate this word for each vendor.
+        return llm.bind_tools(tools, tool_choice="any") if must_call else llm.bind_tools(tools)
+
+    def litellm_model(self, model: str, api_key: str | None) -> str:
+        """The name of this model for a call of LiteLLM with this key."""
+        return model
+
+    def draws_over_images_api(self, name: str, api_base: str | None) -> bool:
+        """Whether this model draws at ``/v1/images/generations``, as at OpenAI.
+
+        Only a server that somebody names can have the same way to draw. Without an address the key would go to OpenAI.
         """
+        return bool(api_base) and is_images_api_model(name)
+
+    def prepare_messages(self, messages: list[Any], tool_names: Collection[str] | None = None) -> list[Any]:
+        """These messages as the vendor takes them. ``tool_names`` are the tools of the call, ``None`` when not known."""
+        return [self.normalize_reply(m) if isinstance(m, AIMessage) else m for m in messages]
+
+    def normalize_reply(self, reply: AIMessage) -> AIMessage:
+        """This reply with its text as one string, and its images in ``additional_kwargs["images"]``.
+
+        Thinking in the content is left out. What a vendor wants back of it in a tool loop, such as the signed
+        ``thinking_blocks`` of Anthropic and the ``reasoning_items`` of OpenAI, is in ``additional_kwargs`` and stays.
+        """
+        if not isinstance(reply.content, list):
+            return reply
+        texts: list[str] = []
+        images: list[dict[str, Any]] = []
+        for part in reply.content:
+            if isinstance(part, str):
+                texts.append(part)
+            elif part.get("type") in _NOT_TEXT:
+                continue
+            elif part.get("type") == "image_url":
+                images.append(part)
+            else:
+                texts.append((part["text"] or "") if "text" in part else str(part))
+        changes: dict[str, Any] = {"content": "".join(texts)}
+        if images:
+            extra = reply.additional_kwargs
+            changes["additional_kwargs"] = {**extra, "images": [*(extra.get("images") or []), *images]}
+        return reply.model_copy(update=changes)
+
+    def tool_call_problem(self, reply: AIMessage) -> ToolCallProblem | None:
+        """What the reply itself says is wrong with its tool calls. It does not know which tools there are."""
+        return MALFORMED_CALL if reply.invalid_tool_calls and not reply.tool_calls else None
+
+    def reply_in_error(self, exc: Exception) -> AIMessage | None:
+        """The reply that this error stands for, when a library raises for a reply of the model."""
+        return None
+
+
+@dataclass(frozen=True)
+class FallbackModel:
+    """A model to ask when another one fails. It is built only then, with its tools bound."""
+
+    llm_config: dict[str, Any] = field(repr=False)  # says which vendor it is; holds the key
+    build: Callable[[], Awaitable[Any]] = field(repr=False)  # holds it too
+
+
+class MalformedFunctionCallError(RuntimeError):
+    """A model kept making tool calls that cannot be read. Another model often can, so the fallbacks are tried."""

@@ -17,7 +17,7 @@ from app.features.settings import settings_manager
 from app.features.shared_files.whose import folder_of_person
 from app.features.tools.loaders import searxng
 from app.features.tools.tool_seeder import seed_builtin_tools
-from app.features.workflow import agent_tester, checkpoint_pool, llm_provider, pause_gate, pdf_policy
+from app.features.workflow import agent_tester, checkpoint_pool, pause_gate, pdf_policy
 from app.graph.nodes.agent_node import factory, llm_setup, validation
 from tests.features.approvals.agent_kit import asks, call
 
@@ -249,7 +249,7 @@ async def test_with_the_guard_the_model_gets_no_personal_data(chat, monkeypatch)
 
     monkeypatch.setenv("PII_GUARD_ENABLED", "true")
     monkeypatch.setattr(settings_manager, "get_system_llm_config", primary)
-    monkeypatch.setattr(llm_provider, "ChatLiteLLM", lambda **kwargs: chat.model)
+    monkeypatch.setattr("app.utils.llm_compat.base.ChatLiteLLM", lambda **kwargs: chat.model)
     monkeypatch.setattr(factory, "build_llm", llm_setup.build_llm)
     events = await chat.say("Who is ann@example.com?", SEARCH, "Nobody knows.")
     first, after_the_tool = map(str, chat.model.calls)
