@@ -519,9 +519,12 @@ async def test_a_file_has_a_deadline_for_all_its_steps_and_processes():
 
 async def test_waiting_for_a_turn_takes_nothing_of_the_deadline(monkeypatch):
     monkeypatch.setattr(short_process, "_turns", asyncio.Semaphore(1))
-    given = [short_process.Allowance(seconds=3) for _ in range(4)]
-    made = await asyncio.gather(*(short_process.in_short_process(takes, 1, "a", allowance=one) for one in given))
-    assert made == [(["a"], True)] * 4 and min(one.seconds for one in given) > 0
+    given = [short_process.Allowance(seconds=60) for _ in range(4)]
+    began = time.monotonic()
+    made = await asyncio.gather(*(short_process.in_short_process(takes, 0.3, "a", allowance=one) for one in given))
+    assert made == [(["a"], True)] * 4
+    # One after the other, so together they took no more than the time that has passed, on a slow computer too.
+    assert sum(60 - one.seconds for one in given) <= time.monotonic() - began
 
 
 async def test_a_file_cannot_take_all_the_memory():
