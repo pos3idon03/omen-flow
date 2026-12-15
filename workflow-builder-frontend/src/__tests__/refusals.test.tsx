@@ -7,6 +7,7 @@ import AgentChatPanel from '../components/agents/AgentChatPanel';
 import AgentChatSidebar from '../components/agents/AgentChatSidebar';
 import ExecuteModal from '../components/modals/ExecuteModal';
 import { deleteChatThread, getChatHistory, listChatThreads, streamAgentChat } from '../api/agents';
+import { uploadAttachment } from '../api/execution';
 import { followRun, startRun } from '../api/runs';
 import { useUIStore } from '../stores/uiStore';
 import { formatApiErrorMessage } from '../utils/formatApiErrorMessage';
@@ -75,6 +76,22 @@ describe('the chat with an agent', () => {
     await act(async () => fail(refused(422, '', 'An attached file is not one of your uploads, so nothing was started. Please attach it again.')));
     expect(screen.getByRole('alert')).toHaveTextContent(/not one of your uploads.*attach it again/);
     expect(box()).toBeEnabled();
+  });
+
+  it('keeps the text and the files when they are too many', async () => {
+    vi.mocked(uploadAttachment).mockImplementation(async (file) => (
+      { attachment: { file_url: file.name, file_type: 'text', mime_type: 'application/vnd.ms-excel', original_name: file.name } }
+    ) as never);
+    const { container } = render(<Chat />);
+    const files = Array.from({ length: 11 }, (_, i) => new File(['x'], `${i}.csv`));
+    await userEvent.upload(container.querySelector<HTMLInputElement>('input[type=file]')!, files);
+    await send('Read these');
+    expect(screen.queryByText('Text: 0.csv')).not.toBeInTheDocument();
+    const reason = 'You can attach at most 10 files to one message. 11 are attached.';
+    await act(async () => fail(refused(422, '', reason)));
+    expect(screen.getByRole('alert')).toHaveTextContent(reason);
+    expect(box()).toHaveValue('Read these');
+    expect(screen.getAllByText(/^Text: \d+\.csv$/)).toHaveLength(11);
   });
 
   it('begins anew also when the stream says it, where there is no status', async () => {

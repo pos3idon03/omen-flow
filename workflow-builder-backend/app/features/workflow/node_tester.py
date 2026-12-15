@@ -9,13 +9,15 @@ from typing import Any, AsyncIterator
 from langchain_core.messages import AIMessage
 from langgraph.graph import END, START, StateGraph
 
-from app.dal import node_dal
+from app.dal import node_dal, workflow_dal
 from app.utils.llm_compat import detect_vendor
 from app.features.tracing.tracing_projects import get_testing_project_name, project_scope
+from app.features.guardrails.pii_guardrails import guard_in_run
 from app.features.observability import activity_manager
 from app.features.shared_files import names, whose
 from app.features.workflow.agent_text import NO_RESPONSE
 from app.features.workflow.human_message import build_human_message
+from app.features.workflow.llm_provider import model_in_use
 from app.graph.nodes.agent_node import create_agent_node
 from app.graph.state import WorkflowState
 from app.utils.errors import NodeNotFoundError, WorkflowBuilderError, text_for_people
@@ -76,27 +78,20 @@ async def run_agent_node_test_stream(
     config = node_row.get("config", {}) or {}
     config["node_name"] = node_row.get("name", "test_agent")
     max_iterations: int = config.get("max_iterations", 10)
+    if workflow_id := node_row.get("workflow_id"):  # as in ``compile_workflow``
+        workflow = await workflow_dal.get_workflow(workflow_id) or {}
+        nodes = await node_dal.list_nodes_by_workflow(workflow_id)
+        config["pii_guard_config"] = guard_in_run(workflow.get("pii_guard_config"), nodes, config.get("pii_guard_config"))
 
     from app.features.channels.file_processor import needs_processing, process_raw_attachment
     if attachments and any(needs_processing(a) for a in attachments):
         whose.check_read(attachments, requester_user_id)
-        from app.features.workflow.pdf_policy import normalize_pdf_ocr_mode, resolve_llm_for_ocr
-        ocr_mode = normalize_pdf_ocr_mode(config.get("pdf_ocr_mode"))
-        llm_kw: dict[str, Any] = {}
-        if ocr_mode == "llm_ocr":
-            try:
-                resolved = await resolve_llm_for_ocr()
-                if resolved:
-                    llm_kw.update(llm_model=resolved.model, llm_api_key=resolved.api_key,
-                                  llm_model_type=resolved.model_type, llm_api_base=resolved.api_base)
-                else:
-                    ocr_mode = "pymupdf"
-            except Exception:
-                ocr_mode = "pymupdf"
+        from app.features.workflow.pdf_policy import reading_options
+        options = await reading_options(config.get("pdf_ocr_mode"), config.get("pii_guard_config"))
         enriched: list[dict[str, Any]] = []
         for att in attachments:
             if needs_processing(att):
-                att = await process_raw_attachment(att, pdf_ocr_mode=ocr_mode, **llm_kw)
+                att = await process_raw_attachment(att, **options)
             enriched.append(att)
         attachments = enriched
 
@@ -213,14 +208,12 @@ async def _log_node_test_activity(
 ) -> None:
     """Log an observability event for an agent node test run."""
     try:
-        llm_cfg = config.get("llm_config") or {}
-        vendor_name = str(llm_cfg.get("vendor_name", ""))
-        model_name = str(llm_cfg.get("name") or llm_cfg.get("model_name") or "")
+        llm_cfg = await model_in_use(config.get("llm_config"), may_make_images=True)
+        model_name = llm_cfg.get("name") or ""
         usage = await activity_manager.extract_usage_details(
             last_llm_output,
-            configured_vendor_name=vendor_name,
+            configured_vendor_name=detect_vendor(llm_cfg),
             configured_model_name=model_name,
-            fallback_vendor_name=detect_vendor(llm_cfg),
         )
         await activity_manager.log_event(
             thread_id=thread_id,

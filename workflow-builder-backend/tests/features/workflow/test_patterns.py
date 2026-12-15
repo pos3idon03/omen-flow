@@ -10,6 +10,7 @@ from app.features.workflow.workflows_liaison_internal.liaison_llm import parse_l
 from app.graph.nodes import code_exec_agent, document_ingestion_node, evaluator_node, sequential_evaluator_node
 from app.graph.nodes.agent_node import solo_loop, validation
 from app.utils import agent_summary, image_upload, url_preservation
+from app.utils.llm_compat import shared
 from tests.features.workflow.test_unfinished_runs import LONG, quick
 
 SIGNED = ("https://", "a.co", "/storage/v1/object/sign/", "b")
@@ -17,7 +18,7 @@ LINK = ("[", "a", "](", *SIGNED, ")")
 GEMINI = ("[", "a", "](", "https://generativelanguage.googleapis.com/", "b", ")")
 FILE = ("storage_path='", "a", "', filename='", "b", "', mime_type=")
 STORED = {"b.pdf": "https://a.co/storage/v1/object/sign/b.pdf?token=c"}
-TEXT = ("[", "PDF content", " ", "-", " a", "]:\n", "b", "\n[")
+TEXT = ("[", "PDF content", " ", "-", " a", "]:\n", "b", "\n[Attachment info: ")
 
 
 def said(read):
@@ -40,7 +41,7 @@ READERS = {  # what reads the text, and a text it is for, in its parts
     "image in the evaluator": (evaluator_node._is_image_generation_output, ("!", *LINK)),
     "image in a sequence": (sequential_evaluator_node._is_image_output, ("!", *LINK)),
     "image line": (validation._GENERATED_IMAGE_URL_LINE_RE.search, ("Generated Image URL:", " ", "https://", "a")),
-    "thinking": (validation._GEMINI_ARTIFACT_RE.search, ("{'type':", " ", "'thinking',", " ", "'thinking':", " ", "a", "}")),
+    "thinking": (shared._THINKING_MARK.search, ("{'type':", " ", "'thinking',", " ", "'thinking':", " ", "a", "}")),
     "image to keep": (lambda text: list(image_upload.MARKDOWN_IMAGE_RE.finditer(text)), ("!", *LINK)),
     "made up file": (solo_loop._FABRICATED_FILE_LINK_RE.search, GEMINI),
     "made up link": (image_upload._HALLUCINATED_MD_LINK_RE.search, GEMINI),

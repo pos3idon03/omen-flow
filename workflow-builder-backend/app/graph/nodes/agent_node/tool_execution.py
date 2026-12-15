@@ -14,10 +14,11 @@ from app.features.governance.governance_service import evaluate_action as _gover
 from app.features.observability import activity_manager
 from app.features.tools.web_tools import limited_to
 from app.features.workflow.pause_gate import DEFAULT_CHANNEL
+from app.utils.llm_compat import unknown_tool_answer
 from app.utils.logger import get_logger
 from app.utils.tool_classifier import READ_ONLY_TOOLS
 
-from .reviewed_calls import arguments_digest, refuse
+from .reviewed_calls import arguments_digest, not_run, refuse
 from .schema_utils import GuardApprovalRequired, get_required_params
 
 logger = get_logger(__name__)
@@ -204,11 +205,7 @@ async def execute_single_tool(
     tool = tool_map.get(tool_name)
     if tool is None:
         logger.warning("Agent '%s' called unknown tool '%s'", node_name, tool_name)
-        return ToolMessage(
-            content=f"Error: tool '{tool_name}' not found.",
-            tool_call_id=tool_call_id,
-            name=tool_name,
-        )
+        return unknown_tool_answer(call, tool_map)
 
     schema = getattr(tool, "args_schema", None)
     if schema and not tool_args:
@@ -222,16 +219,12 @@ async def execute_single_tool(
                 f"{name} ({info.get('type', 'string')}): {info.get('description', 'no description')}"
                 for name, info in required.items()
             )
-            return ToolMessage(
-                content=(
-                    f"Error: tool '{tool_name}' was called with empty arguments. "
-                    f"You MUST provide ALL required parameters.\n"
-                    f"Required parameters:\n{params_desc}\n"
-                    f"Call the tool again with the correct arguments."
-                ),
-                tool_call_id=tool_call_id,
-                name=tool_name,
-            )
+            return not_run(call, (
+                f"tool '{tool_name}' was called with empty arguments. "
+                f"You MUST provide ALL required parameters.\n"
+                f"Required parameters:\n{params_desc}\n"
+                f"Call the tool again with the correct arguments."
+            ))
 
     _gov_agent_id = node_name
     if governed_identity is not None:
@@ -248,11 +241,7 @@ async def execute_single_tool(
                 "Governance DENIED tool '%s' for agent '%s': %s",
                 tool_name, node_name, reason,
             )
-            return ToolMessage(
-                content=f"Error: tool '{tool_name}' denied by governance policy — {reason}",
-                tool_call_id=tool_call_id,
-                name=tool_name,
-            )
+            return not_run(call, f"tool '{tool_name}' denied by governance policy — {reason}")
 
     tool_started_at = datetime.now(UTC)
     t0 = time.monotonic()
@@ -370,13 +359,17 @@ async def execute_tool_calls(
     ``parallel_tool_calls`` is ``False``. Tools that need a reviewer do not: when there
     are any, the others run and ``GuardApprovalRequired`` is raised. With
     ``can_wait`` False nobody can be asked, so guarded calls are refused.
+
+    A tool that is not in ``tool_map`` never waits: it would run later with more tools than these. A call that waits
+    without a question keeps the names of these ``tools``, as it is looked at again before it runs.
     """
     guard_configs = guard_configs or {}
-    guarded = [call.get("name", "") in guard_configs for call in tool_calls]
+    known = [call.get("name", "") in tool_map for call in tool_calls]
+    guarded = [is_known and call["name"] in guard_configs for call, is_known in zip(tool_calls, known)]
     if any(guarded):
         # One after the other means that what follows a guarded call waits for it too.
         first = len(tool_calls) if parallel_tool_calls or not can_wait else guarded.index(True)
-        ready = [c for i, c in enumerate(tool_calls) if not guarded[i] and i < first]
+        ready = [c for i, c in enumerate(tool_calls) if not known[i] or (not guarded[i] and i < first)]
         results = await execute_tool_calls(
             ready, tool_map, node_name,
             activity_context=activity_context, tool_timeout=tool_timeout,
@@ -404,8 +397,8 @@ async def execute_tool_calls(
                         node_name=activity_context.get("node_name", node_name),
                         node_type="agent",
                     )
-            elif i >= first:
-                waiting.append({"ask": None, "call": call})
+            elif known[i] and i >= first:
+                waiting.append({"ask": None, "call": call, "tools": sorted(tool_map)})
         raise GuardApprovalRequired(waiting, results)
 
     tool_kwargs: dict[str, Any] = {}

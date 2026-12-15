@@ -36,6 +36,11 @@ describe('DocumentReadingProgress', () => {
     expect(screen.getByText('Running OCR…')).toBeInTheDocument();
   });
 
+  it('has a plain label for the method that the server chooses itself', () => {
+    render(<DocumentReadingProgress progress={{ filename: 'a.pdf', step: 'processing', progress: 0, method: 'auto', done: false }} />);
+    expect(screen.getByText('Automatic')).toBeInTheDocument();
+  });
+
   it('renders progress bar width based on progress value', () => {
     const progress: DocumentProgress = {
       filename: 'doc.pdf',

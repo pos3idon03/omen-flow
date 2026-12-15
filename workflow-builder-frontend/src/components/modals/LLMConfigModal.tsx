@@ -15,11 +15,14 @@ import { useCanBuild } from '../../hooks/useRole';
 import { isLost, LOST_REQUEST } from '../../utils/failedRequest';
 import { keyOptions } from '../../utils/savedKey';
 
+const SYSTEM_DEFAULT = 'system-default';
+
 interface LLMConfigModalProps {
   open: boolean;
   onClose: () => void;
   current?: InlineLLMConfig;
-  onSelect: (config: InlineLLMConfig) => void;
+  /** Without a model: the system default is to be used. */
+  onSelect: (config?: InlineLLMConfig) => void;
 }
 
 export default function LLMConfigModal({
@@ -103,6 +106,11 @@ export default function LLMConfigModal({
   }, [open, vendorName, modelName, vendorCatalog, current]);
 
   const handleSelectExisting = () => {
+    if (selectedId === SYSTEM_DEFAULT) {
+      onSelect(undefined);
+      onClose();
+      return;
+    }
     const cfg = configs.find((c) => c.id === selectedId);
     if (!cfg) return;
     onSelect({
@@ -208,21 +216,21 @@ export default function LLMConfigModal({
 
       {mode === 'select' ? (
         <div className="space-y-4">
-          {configs.length === 0 ? (
+          {configs.length === 0 && (
             <p className="text-sm text-spotify-lightgray">
               No LLM configs found.{canBuild ? ' Create one first.' : ''}
             </p>
-          ) : (
-            <Select
-              label="LLM Configuration"
-              value={selectedId}
-              onChange={(e) => setSelectedId(e.target.value)}
-              options={[
-                { value: '', label: '-- Select --' },
-                ...configs.map((c) => ({ value: c.id, label: configToLabel(c) })),
-              ]}
-            />
           )}
+          <Select
+            label="LLM Configuration"
+            value={selectedId}
+            onChange={(e) => setSelectedId(e.target.value)}
+            options={[
+              { value: '', label: '-- Select --' },
+              { value: SYSTEM_DEFAULT, label: 'System default model' },
+              ...configs.map((c) => ({ value: c.id, label: configToLabel(c) })),
+            ]}
+          />
           <div className="flex justify-end gap-3 pt-2">
             <Button variant="secondary" onClick={onClose}>Cancel</Button>
             <Button onClick={handleSelectExisting} disabled={!selectedId}>

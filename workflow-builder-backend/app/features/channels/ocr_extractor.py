@@ -7,7 +7,9 @@ documents-reader call fails or is unavailable.
 
 import base64
 import os
+from typing import Any
 
+from app.features.guardrails.pii_guardrails import holds_back_images
 from app.utils.config import get_documents_reader_url
 from app.utils.logger import get_logger
 
@@ -25,21 +27,28 @@ _EXT_TO_MIME = {
 }
 
 
-async def extract_text_from_image(file_bytes: bytes, filename: str) -> str | None:
+async def extract_text_from_image(
+    file_bytes: bytes, filename: str, pii_guard_config: dict[str, Any] | None = None,
+) -> str | None:
     """Run OCR on an image and return the extracted text.
 
     Calls the documents-reader ``/ocr/image`` endpoint first; falls back to
-    a vision-capable LLM if that fails.  Returns ``None`` when OCR is
-    disabled or both methods fail.
+    a vision-capable LLM if that fails, unless the guard holds back images.
+    Returns ``None`` when OCR is disabled or both methods fail.
     """
     if not OCR_ENABLED:
         return None
 
     text = await _ocr_via_documents_reader(file_bytes, filename)
-    if text:
+    if text or holds_back_images(pii_guard_config):
         return text
 
-    return await _ocr_with_llm_fallback(file_bytes, filename)
+    return await extract_text_with_fallback_model(file_bytes, filename)
+
+
+async def extract_text_with_fallback_model(file_bytes: bytes, filename: str) -> str | None:
+    """Only the second step of ``extract_text_from_image``. Its caller has asked the guard."""
+    return await _ocr_with_llm_fallback(file_bytes, filename) if OCR_ENABLED else None
 
 
 async def _ocr_via_documents_reader(file_bytes: bytes, filename: str) -> str | None:
@@ -93,6 +102,7 @@ async def extract_text_with_llm_vision(
     Unlike ``_ocr_with_llm_fallback`` (which reads model from env vars),
     this accepts an explicit ``model``, ``api_key`` and ``api_base`` so the
     caller can route to whichever LLM the agent has configured.
+    ``None`` when it failed, and empty when the image has no text.
     """
     try:
         import litellm
@@ -127,7 +137,7 @@ async def extract_text_with_llm_vision(
             logger.info(
                 "LLM vision OCR (%s) extracted %d chars", model, len(text),
             )
-        return text or None
+        return text
 
     except Exception as exc:
         logger.warning("LLM vision OCR failed (%s): %s", model, type(exc).__name__)
@@ -155,6 +165,7 @@ async def extract_text_with_ocr_api(
     Unlike ``extract_text_with_llm_vision`` which calls the chat completions
     API, this function calls the vendor's native OCR route directly via
     ``httpx``.  The image is sent as a base64 data-URI.
+    ``None`` when it failed, and empty when the image has no text.
     """
     import httpx
 
@@ -204,7 +215,7 @@ async def extract_text_with_ocr_api(
             logger.info(
                 "OCR API (%s) extracted %d chars", model, len(text),
             )
-        return text or None
+        return text
 
     except Exception as exc:
         logger.warning("OCR API extraction failed (%s): %s", model, type(exc).__name__)
@@ -224,4 +235,4 @@ async def _ocr_with_llm_fallback(file_bytes: bytes, filename: str) -> str | None
         logger.info("No OCR fallback model configured; skipping LLM OCR")
         return None
 
-    return await extract_text_with_llm_vision(file_bytes, filename, model, api_key="")
+    return await extract_text_with_llm_vision(file_bytes, filename, model, api_key="") or None

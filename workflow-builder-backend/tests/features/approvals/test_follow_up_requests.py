@@ -44,9 +44,6 @@ async def boss(flow, monkeypatch):
     """A supervisor over one agent, really compiled."""
     boss = Boss()
 
-    async def model(*args, **kwargs):
-        return boss
-
     async def none(*args, **kwargs):
         return None
 
@@ -57,8 +54,8 @@ async def boss(flow, monkeypatch):
     async def writer(*args, **kwargs):
         return Writer()
 
-    monkeypatch.setattr(factory, "build_base_llm", model)
-    monkeypatch.setattr(factory, "_build_supervisor_fallback_factories", none)
+    monkeypatch.setattr(factory, "init_chat_llm_from_db", lambda *args, **kwargs: boss)
+    monkeypatch.setattr(factory, "_supervisor_fallbacks", none)
     monkeypatch.setattr(final_response_node, "_build_llm", writer)
     await flow.compile({
         "id": "wf-1", "name": "Mailer",

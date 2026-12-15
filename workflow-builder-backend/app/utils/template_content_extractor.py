@@ -12,13 +12,22 @@ import tempfile
 import os
 from typing import Any
 
+from langchain_core.messages import HumanMessage, SystemMessage
+
+from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
 LARGE_CONTENT_THRESHOLD = 15_000  # characters
 
-_SUMMARY_MODEL = os.getenv("TEMPLATE_SUMMARY_LLM_MODEL", "gpt-4o-mini")
+_SUMMARY_PROMPT = (
+    "You are a concise summariser. Condense the following "
+    "document section into a brief summary that preserves "
+    "the key structural elements, field names, placeholders, "
+    "and formatting instructions. Keep it under 40% of the "
+    "original length. Output ONLY the summary, no preamble."
+)
 
 _SECTION_HEADING_RE = re.compile(r"^(#{1,6})\s+", re.MULTILINE)
 
@@ -91,15 +100,18 @@ async def summarize_large_content(
     markdown_text: str,
     template_name: str,
 ) -> str:
-    """Summarise each section of a large Markdown document via LLM.
+    """Summarise each section of a large Markdown document via the primary model of the settings.
 
     Preserves all headings; only the body text under each heading is condensed.
-    Falls back to the raw Markdown if the LLM call fails.
+    A section whose LLM call fails stays as it is. Raises when the model cannot be built.
     """
+    from app.features.workflow.llm_provider import build_llm_from_config_row
+
     sections = _split_into_sections(markdown_text)
     if not sections:
         return markdown_text
 
+    llm = await build_llm_from_config_row(None)
     summarised_parts: list[str] = []
 
     for section in sections:
@@ -114,33 +126,15 @@ async def summarize_large_content(
             continue
 
         try:
-            from litellm import acompletion
-
-            response = await acompletion(
-                model=_SUMMARY_MODEL,
-                messages=[
-                    {
-                        "role": "system",
-                        "content": (
-                            "You are a concise summariser. Condense the following "
-                            "document section into a brief summary that preserves "
-                            "the key structural elements, field names, placeholders, "
-                            "and formatting instructions. Keep it under 40% of the "
-                            "original length. Output ONLY the summary, no preamble."
-                        ),
-                    },
-                    {
-                        "role": "user",
-                        "content": (
-                            f"Template: {template_name}\n"
-                            f"Section: {heading or '(intro)'}\n\n"
-                            f"{body}"
-                        ),
-                    },
-                ],
-                temperature=0.2,
-            )
-            summary = response.choices[0].message.content.strip()
+            response = await llm.ainvoke([
+                SystemMessage(content=_SUMMARY_PROMPT),
+                HumanMessage(content=(
+                    f"Template: {template_name}\n"
+                    f"Section: {heading or '(intro)'}\n\n"
+                    f"{body}"
+                )),
+            ])
+            summary = extract_text_content(response.content).strip() or body
         except Exception as exc:
             logger.warning(
                 "LLM summarisation failed for a section of a template: %s",

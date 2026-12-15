@@ -8,12 +8,6 @@ const EMPTY_PROMPT: PromptConfig = {
   examples: '',
 };
 
-const DEFAULT_LLM = {
-  llm: { vendor_name: 'gemini', name: 'gemini-2.5-flash' },
-  max_tokens: 4096,
-  temperature: 0.0,
-};
-
 export const AGENT_DEFAULT_PROMPT: PromptConfig = {
   role: '',
   task:
@@ -113,11 +107,11 @@ export function getSupervisorDefaultPrompt(
   };
 }
 
+/** Without `llm_config`: a new node uses the primary LLM of the system until a person chooses a model. */
 export function getDefaultConfig(nodeType: NodeType): Record<string, unknown> {
   switch (nodeType) {
     case 'agent':
       return {
-        llm_config: { ...DEFAULT_LLM },
         prompt: { ...AGENT_DEFAULT_PROMPT },
         skills: [],
         output_format: 'markdown',
@@ -128,7 +122,6 @@ export function getDefaultConfig(nodeType: NodeType): Record<string, unknown> {
     case 'supervisor':
       return {
         sequential: false,
-        llm_config: { ...DEFAULT_LLM },
         prompt: { ...SUPERVISOR_DEFAULT_PROMPT },
       };
     case 'router':
@@ -137,7 +130,6 @@ export function getDefaultConfig(nodeType: NodeType): Record<string, unknown> {
       return {
         approval_mode: 'input',
         notification_channel: 'approvals_page',
-        llm_config: { ...DEFAULT_LLM },
         prompt: { ...CLARIFIER_DEFAULT_PROMPT },
       };
     case 'transformer':

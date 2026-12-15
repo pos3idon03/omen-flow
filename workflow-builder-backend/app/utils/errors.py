@@ -115,6 +115,16 @@ class KeyNamesAVariableError(WorkflowBuilderError):
         )
 
 
+class NoEmbeddingModelError(WorkflowBuilderError):
+    """Memories are stored and found by an embedding model, and the settings have none."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "No embedding model is chosen, so memories cannot be saved or searched. Please choose one in Settings.",
+            status_code=422,
+        )
+
+
 class QuestionUnknownError(WorkflowBuilderError):
     """Nobody can tell whether a run waits for an answer, so it must not be taken for finished."""
 

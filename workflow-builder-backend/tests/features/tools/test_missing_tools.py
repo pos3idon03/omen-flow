@@ -5,6 +5,8 @@ import logging
 from langchain_core.messages import AIMessage, HumanMessage
 
 from app.features.tools import tool_manager
+from app.graph.nodes.agent_node import create_agent_node
+from tests.features.approvals.agent_kit import in_agent_node
 
 
 async def test_missing_tool_is_skipped_with_a_warning(fake_db, caplog):
@@ -52,22 +54,15 @@ class _StubLLM:
 
 
 async def test_agent_node_runs_when_its_only_tool_is_gone(fake_db, monkeypatch, caplog):
-    from app.graph.nodes.agent_node import factory
-
     async def _build_llm(*_args, **_kwargs):
         return _StubLLM()
-
-    async def _resolve_llm_config(_cfg):
-        return {}
 
     async def _no_fallbacks(**_kwargs):
         return []
 
-    monkeypatch.setattr(factory, "build_llm", _build_llm)
-    monkeypatch.setattr(factory, "resolve_llm_config", _resolve_llm_config)
-    monkeypatch.setattr(factory, "resolve_fallback_llm_rows", _no_fallbacks)
+    in_agent_node(monkeypatch, build_llm=_build_llm, resolve_fallback_llm_rows=_no_fallbacks)
 
-    node = await factory.create_agent_node({
+    node = await create_agent_node({
         "node_name": "Writer",
         "_workflow_id": "wf-1",
         "skills": ["gone-123"],

@@ -13,6 +13,7 @@ from typing import Any, Optional
 from app.dal import llm_dal
 from app.dal import settings_dal
 from app.utils.config import get_llm_config
+from app.utils.llm_compat import adapter_for
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -251,8 +252,7 @@ async def get_fallback_llm_configs(
     if not settings:
         return []
 
-    exclude_vendor_lower = (exclude_vendor or "").strip().lower()
-    exclude_name_lower = (exclude_name or "").strip().lower()
+    excluded = _model_string_from_row({"vendor_name": exclude_vendor, "name": exclude_name}).lower()
 
     rows: list[dict[str, Any]] = []
     for field in _PRIORITY_FIELDS:
@@ -273,9 +273,7 @@ async def get_fallback_llm_configs(
                 config_id, row.get("type"),
             )
             continue
-        row_vendor = (row.get("vendor_name") or "").strip().lower()
-        row_name = (row.get("name") or "").strip().lower()
-        if row_vendor == exclude_vendor_lower and row_name == exclude_name_lower:
+        if _model_string_from_row(row).lower() == excluded:
             continue
         rows.append(row)
 
@@ -324,39 +322,20 @@ def _model_string_from_row(row: dict[str, Any]) -> str:
     return f"{vendor}/{name}" if vendor else name
 
 
-def _litellm_completion_model_from_chat_row(row: dict[str, Any]) -> str:
-    """Model id for ``litellm.acompletion`` from a chat LLM config row.
-
-    Matches ``llm_provider._build_vertex_rest_llm``: a stored API key with
-    vendor ``vertex_ai`` means Google AI Studio (Generative Language API),
-    which LiteLLM exposes as ``gemini/<model>`` with ``api_key``.  Without a
-    key, ``vertex_ai/<model>`` requires Application Default Credentials.
-    """
-    model = _model_string_from_row(row)
-    vendor = (row.get("vendor_name") or "").strip().lower()
-    if (
-        vendor == "vertex_ai"
-        and row.get("api_key")
-        and model.lower().startswith("vertex_ai/")
-    ):
-        return "gemini/" + model.split("/", 1)[1]
-    return model
-
-
 async def get_system_llm_model_string(priority: str = "primary") -> str:
     """Resolve the system LLM model as a litellm-compatible model string.
 
     Used by services that call ``litellm.acompletion`` directly (judges,
     semantic router, etc.) and need a ``vendor/model-name`` string rather
     than a full DB row.  ``vertex_ai`` plus ``api_key`` resolves to
-    ``gemini/…`` (see ``_litellm_completion_model_from_chat_row``).
+    ``gemini/…`` (see ``VertexAdapter``).
 
     Falls back to ``get_llm_config()["model"]`` when no DB setting is
     configured.
     """
     try:
         row = await get_system_llm_config(priority)
-        model = _litellm_completion_model_from_chat_row(row)
+        model = adapter_for(row).litellm_model(_model_string_from_row(row), row.get("api_key"))
         if model:
             return model
     except Exception as exc:

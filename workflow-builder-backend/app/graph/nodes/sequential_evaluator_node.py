@@ -34,6 +34,7 @@ async def create_sequential_evaluator_node(config: dict[str, Any]) -> Callable:
         agent_name: display name of the agent being evaluated
         agent_graph_name: graph-safe name used in state lookups
         task_description: the agent's configured task (from prompt.task or description)
+        pii_guard_config: the guard of that agent
         max_retries: how many retries the evaluator allows before proceeding
     """
     agent_name = config.get("agent_name", "agent")
@@ -97,6 +98,7 @@ async def create_sequential_evaluator_node(config: dict[str, Any]) -> Callable:
             thread_id=state.get("thread_id", ""),
             workflow_id=state.get("workflow_id", ""),
             workflow_name=state.get("workflow_name", ""),
+            pii_guard_config=config.get("pii_guard_config"),
         )
 
         if validation.satisfied:

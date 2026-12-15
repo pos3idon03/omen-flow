@@ -148,9 +148,9 @@ async def test_what_goes_wrong_is_logged_without_what_was_said(fake_db, monkeypa
         monkeypatch.setattr(tool_playground, "get_system_llm_config", row)
         monkeypatch.setattr(tool_playground, "_load_tool_from_config", fails if what == "tools" else loaded)
         monkeypatch.setattr(tool_playground, "_build_playground_llm", lambda *_, **__: Broken())
-        monkeypatch.setattr(tool_playground, "_build_playground_fallback_factories", none)
+        monkeypatch.setattr(tool_playground, "get_fallback_llm_configs", none)
         monkeypatch.setattr(tool_playground, "_generate_plan", planned)
-        monkeypatch.setattr(tool_playground.GeminiInvokeStrategy, "invoke_with_retry", fails)
+        monkeypatch.setattr(tool_playground, "invoke_model", fails)
         assert not (await tool_playground.run_playground(WORD, SECRET))["success"]
     elif what == "memories":
         monkeypatch.setattr("app.features.workflow.memory_extractor.serialize_messages", lambda _: _raise())

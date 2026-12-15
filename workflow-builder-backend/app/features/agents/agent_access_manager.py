@@ -4,6 +4,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from app.dal import agent_access_dal
+from app.features.agents.general_agent import GENERAL_AGENT_ID
 from app.features.auth.context import AuthContext
 from app.utils.errors import AgentNotAllowedError, WorkflowBuilderError
 from app.utils.logger import get_logger
@@ -22,9 +23,12 @@ async def list_access_for_user(user_id: str) -> list[dict[str, Any]]:
 
 
 async def list_user_accessible_agent_ids(user_id: str | None) -> set[str]:
-    """Return the IDs of the agents that a user without full access may invoke."""
+    """Return the IDs of the agents that a user without full access may invoke.
+
+    Everybody may use the general agent. That is no grant, so no list of grants shows it.
+    """
     rows = await agent_access_dal.list_access_for_user(user_id) if user_id else []
-    return {str(r["agent_id"]) for r in rows}
+    return {GENERAL_AGENT_ID, *(str(r["agent_id"]) for r in rows)}
 
 
 async def ensure_may_use(agent_ids: Iterable[str], ctx: AuthContext) -> None:

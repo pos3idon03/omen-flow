@@ -24,6 +24,48 @@ def asks(*calls: dict[str, Any]) -> AIMessage:
     return AIMessage(content="", tool_calls=list(calls))
 
 
+def _where_the_agent_node_finds(name: str) -> Any:
+    """The module of the agent node that uses ``name``. Only here the tests say where that is."""
+    from app.graph.nodes.agent_node import agent_tools, factory, modes, output_validator, reporting, run_tools, validation
+
+    return {
+        "load_tools_and_instructions": agent_tools,
+        "execute_tool_calls": run_tools,
+        "extract_document_ids": run_tools,
+        "create_document_tools": run_tools,
+        "maybe_plan": modes,
+        "run_deep_agent": modes,
+        "run_solo": modes,
+        "validate_output": output_validator,
+        "validate_agent_task": validation,
+        "build_agent_feedback": reporting,
+    }.get(name, factory)
+
+
+def in_agent_node(monkeypatch, **names: Any) -> None:
+    """Put these in the place of what the agent node uses under the same names."""
+    for name, value in names.items():
+        monkeypatch.setattr(_where_the_agent_node_finds(name), name, value)
+
+
+def now_in_agent_node(name: str) -> Any:
+    """What the agent node uses under this name, also when a test has put something in its place."""
+    return getattr(_where_the_agent_node_finds(name), name)
+
+
+def fills_in_forms(monkeypatch, model: BaseChatModel, **fields: Any) -> dict[str, Any]:
+    """Models of this kind answer each schema with those ``fields`` that it has. The result holds them, to be changed."""
+    class Structured:
+        def __init__(self, schema: Any) -> None:
+            self.schema = schema
+
+        async def ainvoke(self, messages: Any) -> Any:
+            return self.schema(**{k: v for k, v in fields.items() if k in self.schema.model_fields})
+
+    monkeypatch.setattr(type(model), "with_structured_output", lambda self, schema, **kwargs: Structured(schema))
+    return fields
+
+
 class ScriptedModel(BaseChatModel):
     """Says what is in ``script``, in order; ``seen`` holds what it was given each time.
 
@@ -53,6 +95,20 @@ class ScriptedModel(BaseChatModel):
         return ChatResult(generations=[ChatGeneration(message=message)])
 
 
+class Watched(ScriptedModel):
+    """``asked`` holds, for each call, the names of the tools it had and whether it was made to call one."""
+
+    bound: tuple[list[str], bool] = ([], False)
+    asked: list[Any] = []
+
+    def bind_tools(self, tools: Any, **kwargs: Any) -> "Watched":
+        return self.model_copy(update={"bound": (sorted(t.name for t in tools), "tool_choice" in kwargs)})
+
+    def _generate(self, *args: Any, **kwargs: Any):
+        self.asked.append(self.bound)
+        return super()._generate(*args, **kwargs)
+
+
 class Team:
     """What the agents of a test may do (``model.script``) and what really ran (``ran``)."""
 
@@ -80,7 +136,7 @@ class Team:
         return [m.content for m in self.model.seen[-1] if isinstance(m, ToolMessage)]
 
     def install(self, monkeypatch) -> None:
-        from app.graph.nodes.agent_node import factory, solo_loop
+        from app.features.settings import settings_manager
 
         async def llm(*args: Any, **kwargs: Any) -> Any:
             return self.model
@@ -102,16 +158,15 @@ class Team:
         async def same(messages: Any, llm: Any) -> Any:
             return messages
 
-        async def as_it_is(llm_config: Any) -> Any:
-            return llm_config
+        async def primary(*args: Any, **kwargs: Any) -> dict[str, Any]:
+            return {"vendor_name": "gemini", "name": "gemini-2.5-flash"}
 
         monkeypatch.setenv("TASK_VALIDATION_ENABLED", "false")
-        monkeypatch.setattr(factory, "build_llm", llm)
-        monkeypatch.setattr(factory, "resolve_llm_config", as_it_is)
-        monkeypatch.setattr(factory, "resolve_fallback_llm_rows", none)
-        monkeypatch.setattr(factory, "load_tools_and_instructions", load)
-        monkeypatch.setattr(factory, "maybe_plan", none)
-        monkeypatch.setattr(factory, "validate_output", complete)
+        in_agent_node(
+            monkeypatch, build_llm=llm, resolve_fallback_llm_rows=none, load_tools_and_instructions=load, maybe_plan=none,
+            validate_output=complete,
+        )
+        monkeypatch.setattr(settings_manager, "get_system_llm_config", primary)
         monkeypatch.setattr("app.utils.llm_compat.context_manager.manage_context", same)
 
 

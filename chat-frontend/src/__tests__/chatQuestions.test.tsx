@@ -249,6 +249,18 @@ describe('a question in the chat', () => {
     expect(records[0].metadata).toMatchObject({ interrupt_id: 'i-open', agent_id: 'a1' });
   });
 
+  it('has not got its answer while the files of it are only read', async () => {
+    const user = await asked({ ...INPUT }, AGENT_CONVERSATION);
+    await user.type(box(), 'Use 13{Enter}');
+    await send({ type: 'thread_id', thread_id: 'thread-1' });
+    await send({ type: 'doc_progress', filename: 'a.pdf', step: 'processing', progress: 0 });
+    await send({ type: 'doc_done', filename: 'a.pdf' });
+    await send(notShownEvent(openQuestion({ to: 'the press' })));
+    await act(async () => last().end());
+    expect(contents()).toEqual(['user: Write it', 'interrupt: Writer wants to send memo']);
+    expect(box()).toHaveValue('Use 13');
+  });
+
   it('of a workflow is replaced when another answer was faster in the queue', async () => {
     const user = await asked(GUARD);
     await user.click(screen.getByRole('button', { name: 'Reject' }));

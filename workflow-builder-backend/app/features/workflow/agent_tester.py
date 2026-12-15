@@ -24,6 +24,7 @@ from app.features.tracing.tracing_projects import (
     project_scope,
 )
 from app.features.auth import ownership
+from app.features.guardrails.pii_guardrails import text_to_search_with
 from app.features.observability import activity_manager
 from app.features.shared_files import names, whose
 from app.features.templates.template_manager import begin_with_templates
@@ -31,10 +32,12 @@ from app.features.workflow import pause_gate, reviewer_questions, run_origin, st
 from app.features.workflow.agent_text import NO_RESPONSE, reply_in
 from app.features.workflow.checkpoint_pool import get_async_postgres_saver
 from app.features.workflow.human_message import build_human_message
+from app.features.workflow.llm_provider import model_in_use
 from app.features.workflow.run_event_stream import (
     KEEPALIVE_EVENT_TYPE,
     mark_begun,
     publish_event,
+    run_until_stopped,
     set_run_ttl,
     was_stopped,
 )
@@ -46,7 +49,7 @@ from app.features.workflow.workflow_executor import (
     _with_note,
     new_graph_run_id,
 )
-from app.features.workflow.memory_retriever import retrieve_relevant_memories
+from app.features.workflow.memory_retriever import memories_for, retrieve_relevant_memories
 from app.features.workflow.soul_rag import retrieve_soul_context
 from app.graph.nodes.agent_node import create_agent_node
 from app.graph.nodes.agent_node.reviewed_calls import is_approval
@@ -517,12 +520,13 @@ async def _retrieve_agent_memories_safe(
 ) -> str:
     """Retrieve cross-run memories for a standalone agent, swallowing errors."""
     try:
-        return await retrieve_relevant_memories(
-            workflow_id=agent_id,
-            org_id="default",
-            user_message=message,
-            tool_ids=tool_ids or [],
-        )
+        with memories_for(agent_id):
+            return await retrieve_relevant_memories(
+                workflow_id=agent_id,
+                org_id="default",
+                user_message=message,
+                tool_ids=tool_ids or [],
+            )
     except Exception as exc:
         logger.warning("Agent memory retrieval failed (non-fatal): %s", type(exc).__name__)
         return ""
@@ -605,6 +609,7 @@ async def run_standalone_agent_stream(
     agent_row = await agent_dal.get_agent(agent_id)
     if not agent_row:
         raise WorkflowBuilderError(f"Standalone agent '{agent_id}' not found", status_code=404)
+    agent_id = agent_row["id"]  # Postgres also accepts other spellings of a UUID
     if not thread_id:
         thread_id = new_chat_id(agent_id)
         await ownership.record(thread_id, requester_user_id)
@@ -624,6 +629,13 @@ async def run_standalone_agent_stream(
             yield event
 
 
+async def _read(attachment: dict[str, Any], options: dict[str, Any], run_id: str) -> AsyncIterator[dict[str, Any]]:
+    """The attachment with what its file holds, as the only item. ``RunStoppedError`` when the user stops the run."""
+    from app.features.channels.file_processor import process_raw_attachment
+
+    yield await run_until_stopped(run_id, process_raw_attachment(attachment, **options))
+
+
 async def _run_agent_stream(
     agent_row: dict[str, Any],
     agent_id: str,
@@ -638,31 +650,39 @@ async def _run_agent_stream(
     waits_for: dict[str, Any] | None,
     app: pause_gate.AppAnswer,
 ) -> AsyncIterator[str]:
-    from app.features.channels.file_processor import needs_processing, process_raw_attachment
-    if attachments and any(needs_processing(a) for a in attachments):
+    from app.features.channels.file_processor import needs_processing
+    to_read = [index for index, attachment in enumerate(attachments or []) if needs_processing(attachment)]
+    if to_read:
         whose.check_read(attachments, requester_user_id)
-        agent_config = agent_row.get("config", {}) or {}
-        from app.features.workflow.pdf_policy import normalize_pdf_ocr_mode, resolve_llm_for_ocr
-        ocr_mode = normalize_pdf_ocr_mode(agent_config.get("pdf_ocr_mode"))
-        llm_kw: dict[str, Any] = {}
-        if ocr_mode == "llm_ocr":
-            try:
-                resolved = await resolve_llm_for_ocr()
-                if resolved:
-                    llm_kw.update(llm_model=resolved.model, llm_api_key=resolved.api_key,
-                                  llm_model_type=resolved.model_type, llm_api_base=resolved.api_base)
-                else:
-                    ocr_mode = "pymupdf"
-            except Exception:
-                ocr_mode = "pymupdf"
-        enriched: list[dict[str, Any]] = []
-        for att in attachments:
-            if needs_processing(att):
-                att = await process_raw_attachment(att, pdf_ocr_mode=ocr_mode, **llm_kw)
-            enriched.append(att)
-        attachments = enriched
 
     yield _sse_event({"type": "thread_id", "thread_id": thread_id})
+
+    if to_read:
+        from app.features.workflow.pdf_policy import reading_options
+        saved = agent_row.get("config") or {}
+        options = await reading_options(saved.get("pdf_ocr_mode"), saved.get("pii_guard_config"))
+        attachments = list(attachments)
+        held = thread_lock.current(thread_id)
+        for index in to_read:
+            filename = attachments[index].get("original_name", "file")
+            yield _sse_event({
+                "type": "doc_progress", "filename": filename, "step": "processing", "progress": 0,
+                "method": options["pdf_ocr_mode"],
+            })
+            reads = _iter_with_heartbeat(_read(attachments[index], options, held.run_id), _HEARTBEAT_INTERVAL_S)
+            try:
+                async with aclosing(reads) as reading:
+                    async for read in reading:
+                        if read is _KEEPALIVE_SENTINEL:
+                            yield ": keepalive\n\n"
+                        else:
+                            attachments[index] = read
+            except RunStoppedError:
+                await _save_message(agent_id, thread_id, "user", message, attachments=attachments)
+                await held.release()
+                yield _sse_event({"type": "terminated", "message": "This was stopped."})
+                return
+            yield _sse_event({"type": "doc_done", "filename": filename})
 
     config = agent_row.get("config", {}) or {}
     agent_name = agent_row.get("name", "standalone_agent")
@@ -697,7 +717,9 @@ async def _run_agent_stream(
     elif has_checkpointer:
         skill_ids = _extract_skill_ids_from_config(config)
         memory_context, soul_summary = await asyncio.gather(
-            _retrieve_agent_memories_safe(agent_id, message, tool_ids=skill_ids),
+            _retrieve_agent_memories_safe(
+                agent_id, text_to_search_with(message, config.get("pii_guard_config")), tool_ids=skill_ids,
+            ),
             _retrieve_soul_context_safe(agent_row),
         )
         query = _build_initial_state(
@@ -715,7 +737,9 @@ async def _run_agent_stream(
         history = await _load_chat_history(agent_id, thread_id)
         skill_ids = _extract_skill_ids_from_config(config)
         memory_context, soul_summary = await asyncio.gather(
-            _retrieve_agent_memories_safe(agent_id, message, tool_ids=skill_ids),
+            _retrieve_agent_memories_safe(
+                agent_id, text_to_search_with(message, config.get("pii_guard_config")), tool_ids=skill_ids,
+            ),
             _retrieve_soul_context_safe(agent_row),
         )
         query = _build_initial_state(
@@ -995,14 +1019,12 @@ async def _log_agent_test_activity(
     Free Planning) instead of the default ``agent_testing``.
     """
     try:
-        llm_cfg = config.get("llm_config") or {}
-        vendor_name = str(llm_cfg.get("vendor_name", ""))
-        model_name = str(llm_cfg.get("name") or llm_cfg.get("model_name") or "")
+        llm_cfg = await model_in_use(config.get("llm_config"), may_make_images=True)
+        model_name = llm_cfg.get("name") or ""
         usage = await activity_manager.extract_usage_details(
             last_llm_output,
-            configured_vendor_name=vendor_name,
+            configured_vendor_name=detect_vendor(llm_cfg),
             configured_model_name=model_name,
-            fallback_vendor_name=detect_vendor(llm_cfg),
         )
         await activity_manager.log_event(
             thread_id=thread_id,

@@ -19,7 +19,7 @@ from app.graph.nodes.agent_node.tool_execution import build_guard_lookup, execut
 from app.utils.encryption import encrypt_value
 from app.utils.errors import ToolNotConfiguredError
 from app.utils.tool_classifier import is_read_tool
-from tests.features.approvals.agent_kit import Team, agent_config, asks, call
+from tests.features.approvals.agent_kit import Team, agent_config, asks, call, in_agent_node
 
 KEY = "AIza-s3cret/+1"
 NAMES = [f"google_maps_{n}" for n in ("search_places", "compute_routes", "search_along_route", "lookup_weather")]
@@ -275,7 +275,7 @@ def seen(fake_db, monkeypatch):
         })
         team = Team()
         team.install(monkeypatch)
-        monkeypatch.setattr(factory, "load_tools_and_instructions", llm_setup.load_tools_and_instructions)
+        in_agent_node(monkeypatch, load_tools_and_instructions=llm_setup.load_tools_and_instructions)
         team.says("Hello.")
         node = await factory.create_agent_node(agent_config(
             mode, skills=["m"], skill_approval_configs={}, node_name="Guide", prompt={"task": "Find places to eat"},
@@ -316,7 +316,7 @@ async def test_an_agent_reads_the_links(google, fake_db, monkeypatch, mode):
     })
     team = Team()
     team.install(monkeypatch)
-    monkeypatch.setattr(factory, "load_tools_and_instructions", llm_setup.load_tools_and_instructions)
+    in_agent_node(monkeypatch, load_tools_and_instructions=llm_setup.load_tools_and_instructions)
     team.says(asks(call(NAMES[0], "c1", textQuery="bakery")), "[Place 0](https://maps.example/0)")
     node = await factory.create_agent_node(agent_config(mode, skills=["m"], skill_approval_configs={}))
     await node({"messages": [HumanMessage(content="go")], "workflow_id": "wf-1", "thread_id": "t-1"})

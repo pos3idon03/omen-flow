@@ -10,10 +10,9 @@ from langchain_core.tools import StructuredTool
 
 from app.features.evaluation.task_judge import TaskValidationResult
 from app.graph.nodes import router_node
-from app.graph.nodes.agent_node import factory, validation
 from app.graph.nodes.node_utils import steps_at_work
 from app.graph.state import get_completed_steps
-from tests.features.approvals.agent_kit import ScriptedModel, Team, agent_config, asks, call
+from tests.features.approvals.agent_kit import ScriptedModel, Team, agent_config, asks, call, in_agent_node, now_in_agent_node
 from tests.features.approvals.conftest import answer, flow, rows, run, team, work  # noqa: F401
 from tests.features.approvals.test_follow_up_requests import boss, judged, say, step  # noqa: F401
 from tests.features.workflow.test_every_request_is_answered import limited, supervised  # noqa: F401
@@ -279,7 +278,7 @@ async def test_the_judge_of_an_agent_is_told_which_step_it_is(plan, monkeypatch)
         return TaskValidationResult(satisfied=True, reason="ok", retry_instruction="", confidence=1.0)
 
     monkeypatch.setenv("TASK_VALIDATION_ENABLED", "true")
-    monkeypatch.setattr(validation, "validate_agent_task", judge)
+    in_agent_node(monkeypatch, validate_agent_task=judge)
     await plan.compile()
     await plan.go([mail(1, "m1"), mail(2, "m2"), phone(3, "c1"), mail(4, "m3")])
     assert contexts == {
@@ -299,7 +298,7 @@ async def notes(plan, team):  # noqa: F811
 
 
 async def test_a_step_that_could_not_start_is_not_done_next_to_one_that_wrote(plan, judged, notes, monkeypatch):  # noqa: F811
-    load, seen = factory.load_tools_and_instructions, []
+    load, seen = now_in_agent_node("load_tools_and_instructions"), []
 
     async def broken(*args, node_name, **kwargs):
         tools, *rest, _ = await load(*args, node_name=node_name, **kwargs)
@@ -310,7 +309,7 @@ async def test_a_step_that_could_not_start_is_not_done_next_to_one_that_wrote(pl
         return TaskValidationResult(satisfied=False, reason="r", retry_instruction="", confidence=1.0)
 
     monkeypatch.setattr("app.graph.nodes.evaluator_node.validate_agent_task", judge)
-    monkeypatch.setattr(factory, "load_tools_and_instructions", broken)
+    in_agent_node(monkeypatch, load_tools_and_instructions=broken)
     await plan.compile(max_iterations=1)
     plan.workers.instead = {"m1": [asks(call("create_note", "c1", text="x")), "Written."]}
     await plan.go([mail(1, "m1"), phone(2, "c1")])
@@ -330,12 +329,12 @@ async def test_neither_is_one_that_its_judge_rejects(plan, judged, notes, call_i
 
 
 async def test_an_agent_that_wrote_and_then_failed_is_judged(plan, judged, notes, monkeypatch):  # noqa: F811
-    real = factory.build_agent_feedback
+    real = now_in_agent_node("build_agent_feedback")
 
     async def failed(messages, status, **kwargs):
         return await real(messages, "failure:x", **kwargs)
 
-    monkeypatch.setattr(factory, "build_agent_feedback", failed)
+    in_agent_node(monkeypatch, build_agent_feedback=failed)
     await plan.compile(max_iterations=1)
     plan.workers.instead = {"m1": [asks(call("create_note", "c1", text="x")), "bad"]}
     await plan.go([mail(1, "m1")])

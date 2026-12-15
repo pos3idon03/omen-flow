@@ -1,6 +1,7 @@
 """Content extraction for Excel, PowerPoint, PDF, and Word document files."""
 
 import io
+from collections.abc import Iterator
 from typing import Any
 
 from app.utils.logger import get_logger
@@ -14,7 +15,16 @@ MAX_PDF_CHARS = 100_000
 
 
 def extract_excel_content(file_bytes: bytes, filename: str) -> str:
-    """Read an Excel workbook and return the full content of each sheet.
+    """The content of each sheet of an Excel workbook, up to ``MAX_EXCEL_CHARS`` characters. See ``excel_lines``."""
+    try:
+        return "\n".join(excel_lines(file_bytes, filename))
+    except Exception as e:
+        logger.error("Excel extraction failed: %s", type(e).__name__)
+        return f"[Could not extract content from {filename}: {e}]"
+
+
+def excel_lines(file_bytes: bytes, filename: str, *, whole: bool = False) -> Iterator[str]:
+    """Read an Excel workbook line by line.
 
     Uses a dual-load approach:
     - ``data_only=True`` to obtain cached computed values.
@@ -22,83 +32,78 @@ def extract_excel_content(file_bytes: bytes, filename: str) -> str:
       values when the cache is empty (files generated programmatically
       that were never opened in a real spreadsheet application).
 
-    Output is a pipe-delimited table per sheet (all rows) with a
-    formula-cell summary appended at the end.  Total output is capped
-    at ``MAX_EXCEL_CHARS`` characters.
+    A pipe-delimited table per sheet with a formula-cell summary at the end.
+    It stops at ``MAX_EXCEL_CHARS`` characters and shortens long cells. With
+    ``whole`` it does neither, and only leaves out rows that are empty.
     """
-    try:
-        from openpyxl import load_workbook
+    from openpyxl import load_workbook
 
-        wb_values = load_workbook(
-            io.BytesIO(file_bytes), read_only=True, data_only=True,
-        )
-        wb_formulas = load_workbook(
-            io.BytesIO(file_bytes), read_only=True, data_only=False,
-        )
+    wb_values = load_workbook(
+        io.BytesIO(file_bytes), read_only=True, data_only=True,
+    )
+    wb_formulas = load_workbook(
+        io.BytesIO(file_bytes), read_only=True, data_only=False,
+    )
 
-        parts: list[str] = [f"Excel file: {filename}"]
-        parts.append(f"Sheets: {', '.join(wb_values.sheetnames)}\n")
+    yield f"Excel file: {filename}"
+    yield f"Sheets: {', '.join(wb_values.sheetnames)}\n"
 
-        all_formula_cells: dict[str, list[str]] = {}
-        total_chars = 0
-        truncated = False
+    all_formula_cells: dict[str, list[str]] = {}
+    total_chars = 0
+    truncated = False
 
-        for sheet_name in wb_values.sheetnames:
-            ws_vals = wb_values[sheet_name]
-            ws_fmls = wb_formulas[sheet_name]
+    for sheet_name in wb_values.sheetnames:
+        ws_vals = wb_values[sheet_name]
+        ws_fmls = wb_formulas[sheet_name]
 
-            parts.append(f"--- Sheet: {sheet_name} ---")
-            sheet_formulas: list[str] = []
-            rows_collected = 0
+        yield f"--- Sheet: {sheet_name} ---"
+        sheet_formulas: list[str] = []
+        rows_collected = 0
 
-            val_rows = ws_vals.iter_rows(values_only=False)
-            fml_rows = ws_fmls.iter_rows(values_only=False)
+        val_rows = ws_vals.iter_rows(values_only=False)
+        fml_rows = ws_fmls.iter_rows(values_only=False)
 
-            for val_row, fml_row in zip(val_rows, fml_rows):
-                cells: list[str] = []
-                for v_cell, f_cell in zip(val_row, fml_row):
-                    display, is_formula = _resolve_cell(v_cell, f_cell)
-                    if is_formula:
-                        coord = f"{f_cell.column_letter}{f_cell.row}"
-                        sheet_formulas.append(
-                            f"{coord} ({_truncate_formula(str(f_cell.value))})"
-                        )
-                    cells.append(_truncate(display))
-                line = " | ".join(cells)
-                total_chars += len(line) + 1
-                if total_chars > MAX_EXCEL_CHARS:
-                    parts.append(
-                        f"... (truncated at {MAX_EXCEL_CHARS:,} character limit "
-                        f"after {rows_collected} rows in sheet '{sheet_name}')"
-                    )
-                    truncated = True
-                    break
-                parts.append(line)
-                rows_collected += 1
-
-            if rows_collected == 0 and not truncated:
-                parts.append("(empty sheet)")
-            parts.append("")
-
-            if sheet_formulas:
-                all_formula_cells[sheet_name] = sheet_formulas
-
-            if truncated:
+        for val_row, fml_row in zip(val_rows, fml_rows):
+            cells: list[str] = []
+            for v_cell, f_cell in zip(val_row, fml_row):
+                display, is_formula = _resolve_cell(v_cell, f_cell)
+                if is_formula:
+                    coord = f"{f_cell.column_letter}{f_cell.row}"
+                    formula = str(f_cell.value)
+                    sheet_formulas.append(f"{coord} ({formula if whole else _truncate_formula(formula)})")
+                cells.append(("" if display is None else str(display)) if whole else _truncate(display))
+            if whole and not any(cells):
+                continue
+            line = " | ".join(cells)
+            total_chars += len(line) + 1
+            if not whole and total_chars > MAX_EXCEL_CHARS:
+                yield (
+                    f"... (truncated at {MAX_EXCEL_CHARS:,} character limit "
+                    f"after {rows_collected} rows in sheet '{sheet_name}')"
+                )
+                truncated = True
                 break
+            yield line
+            rows_collected += 1
 
-        wb_values.close()
-        wb_formulas.close()
+        if rows_collected == 0 and not truncated:
+            yield "(empty sheet)"
+        yield ""
 
-        if all_formula_cells:
-            parts.append("--- Formula cells ---")
-            for sname, formulas in all_formula_cells.items():
-                parts.append(f"Sheet '{sname}': {', '.join(formulas)}")
-            parts.append("")
+        if sheet_formulas:
+            all_formula_cells[sheet_name] = sheet_formulas
 
-        return "\n".join(parts)
-    except Exception as e:
-        logger.error("Excel extraction failed: %s", type(e).__name__)
-        return f"[Could not extract content from {filename}: {e}]"
+        if truncated:
+            break
+
+    wb_values.close()
+    wb_formulas.close()
+
+    if all_formula_cells:
+        yield "--- Formula cells ---"
+        for sname, formulas in all_formula_cells.items():
+            yield f"Sheet '{sname}': {', '.join(formulas)}"
+        yield ""
 
 
 def extract_excel_preview(file_bytes: bytes, filename: str) -> str:

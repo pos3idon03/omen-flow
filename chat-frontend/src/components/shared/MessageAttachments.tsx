@@ -11,6 +11,7 @@ const TYPE_ICONS: Record<string, React.ElementType> = {
   powerpoint: Presentation,
   pdf: FileText,
   document: FileText,
+  text: FileText,
 };
 
 function truncateName(name: string, max = 20): string {

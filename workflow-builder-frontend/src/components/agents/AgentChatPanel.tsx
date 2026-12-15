@@ -23,6 +23,7 @@ import type { ApprovalDecision } from '../../types/approval';
 import type { AgentChatEvent, AgentChatMessage } from '../../types/agent';
 import type { Attachment } from '../../types/execution';
 import { firstPress } from '../../utils/firstPress';
+import { ACCEPTED_FILES, fileTypeLabel } from '../../utils/attachments';
 
 interface ThinkingEntry {
   kind: 'reasoning';
@@ -35,28 +36,6 @@ interface AgentChatPanelProps {
   selectedThreadId?: string | null;
   /** Fires when a new thread is created or thread changes during streaming. */
   onThreadChange?: (threadId: string | null) => void;
-}
-
-const ACCEPTED_TYPES = [
-  'image/jpeg', 'image/png', 'image/gif', 'image/webp',
-  'application/pdf',
-  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  'application/vnd.ms-excel',
-  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-  'application/vnd.ms-powerpoint',
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  'application/msword',
-];
-
-const ACCEPT_STRING = ACCEPTED_TYPES.join(',');
-
-function fileTypeLabel(mime: string): string {
-  if (mime.startsWith('image/')) return 'Image';
-  if (mime.includes('pdf')) return 'PDF';
-  if (mime.includes('spreadsheet') || mime.includes('excel')) return 'Excel';
-  if (mime.includes('presentation') || mime.includes('powerpoint')) return 'PowerPoint';
-  if (mime.includes('wordprocessingml') || mime === 'application/msword') return 'Word';
-  return 'File';
 }
 
 function ThinkingBlock({ entries, streaming = false }: { entries: ThinkingEntry[]; streaming?: boolean }) {
@@ -112,6 +91,8 @@ export default function AgentChatPanel({
   const [streamingResponse, setStreamingResponse] = useState('');
   const [streamingToolCalls, setStreamingToolCalls] = useState<string[]>([]);
   const [streamingThinking, setStreamingThinking] = useState<ThinkingEntry[]>([]);
+  /** The attached file that the server reads now. */
+  const [reading, setReading] = useState('');
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [isNotLoaded, setNotLoaded] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -167,6 +148,7 @@ export default function AgentChatPanel({
     setStreamingResponse('');
     setStreamingToolCalls([]);
     setStreamingThinking([]);
+    setReading('');
   }, []);
 
   const onThreadChangeRef = useRef(onThreadChange);
@@ -308,6 +290,7 @@ export default function AgentChatPanel({
       if (event.type === 'interrupt') settle();
       else if (isLastEvent(event.type)) reset();
 
+      setReading(event.type === 'doc_progress' ? event.filename ?? '' : '');
       if (event.type === 'thread_id' && event.thread_id) {
         shownThreadRef.current = event.thread_id;
         runThreadRef.current = event.thread_id;
@@ -521,7 +504,7 @@ export default function AgentChatPanel({
       {/* Messages */}
       <div
         ref={scrollRef}
-        className="flex-1 overflow-y-auto px-4 py-3 space-y-3 min-h-0"
+        className="flex-1 overflow-y-auto px-4 py-3 space-y-3 min-h-[64px]"
       >
         {loadingHistory && (
           <div role="status" className="flex items-center justify-center gap-2 py-4 text-xs text-spotify-silver">
@@ -604,9 +587,9 @@ export default function AgentChatPanel({
               {streamingResponse && <ChatMarkdown content={streamingResponse} />}
               {running && !streamingResponse && (
                 <div className="flex items-center gap-2 text-purple-400">
-                  <Loader2 size={12} className="animate-spin" />
-                  <span className="text-xs">
-                    {streamingThinking.length > 0 ? 'Executing...' : 'Reasoning...'}
+                  <Loader2 size={12} className="animate-spin shrink-0" />
+                  <span className="text-xs [overflow-wrap:anywhere]">
+                    {reading ? `Reading ${reading}...` : streamingThinking.length > 0 ? 'Executing...' : 'Reasoning...'}
                   </span>
                 </div>
               )}
@@ -662,13 +645,13 @@ export default function AgentChatPanel({
 
       {/* Attachment chips */}
       {attachments.length > 0 && (
-        <div className="flex flex-wrap gap-1.5 px-4 pb-1">
+        <div className="flex flex-wrap gap-1.5 px-4 pb-1 overflow-y-auto">
           {attachments.map((att) => (
             <span
               key={att.file_url}
               className="inline-flex items-center gap-1.5 px-2 py-1 rounded-full text-[11px] bg-spotify-gray text-spotify-silver border border-spotify-gray"
             >
-              {fileTypeLabel(att.mime_type)}: {att.original_name}
+              {fileTypeLabel(att)}: {att.original_name}
               <button type="button" onClick={() => removeAttachment(attachments.indexOf(att))} className="hover:text-spotify-white">
                 <X size={10} />
               </button>
@@ -695,7 +678,7 @@ export default function AgentChatPanel({
             <input
               ref={fileInputRef}
               type="file"
-              accept={ACCEPT_STRING}
+              accept={ACCEPTED_FILES}
               multiple
               className="hidden"
               onChange={(e) => handleUpload(e.target.files)}

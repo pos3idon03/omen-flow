@@ -25,18 +25,13 @@ from app.features.tools.tool_manager import (
     _load_tool_from_config,
     flatten_tools,
 )
+from app.features.workflow.agent_text import failed_text
 from app.features.workflow.llm_provider import (
-    build_llm_from_config_row,
+    fallback_models,
     init_chat_llm_from_db,
 )
 from app.utils.errors import ToolNotFoundError
-from app.utils.llm_compat import detect_vendor
-from app.utils.llm_compat.gemini import (
-    GeminiInvokeStrategy,
-    GeminiNormalizer,
-    MalformedFunctionCallError,
-    _is_malformed_function_call,
-)
+from app.utils.llm_compat import MalformedFunctionCallError, adapter_for, detect_vendor, invoke_model, unknown_tool_answer
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
 from app.utils.run_thread import as_run
@@ -236,47 +231,6 @@ def _is_premature_stop(response: AIMessage) -> bool:
     return bool(_PREMATURE_STOP_RE.search(content))
 
 
-def _bind_tools_for_playground(llm: Any, tools: list[Any]) -> Any:
-    return llm.bind_tools(tools) if tools else llm
-
-
-async def _build_playground_fallback_factories(
-    llm_row: dict[str, Any],
-    tools: list[Any],
-) -> list[Any]:
-    """Build lazy async factories for fallback LLMs in the playground.
-
-    Mirrors the agent-node pattern: excludes the primary model's
-    vendor/name and produces tool-bound LLMs for each remaining system
-    model in priority order.
-    """
-    vendor = (llm_row.get("vendor_name") or "").strip()
-    name = (llm_row.get("name") or "").strip()
-
-    rows = await get_fallback_llm_configs(
-        exclude_vendor=vendor,
-        exclude_name=name,
-    )
-    if not rows:
-        return []
-
-    factories = []
-    for row in rows:
-        async def _factory(r: dict[str, Any] = row) -> Any:
-            base = await build_llm_from_config_row(r, pii_guard_config={"enabled": False})
-            return _bind_tools_for_playground(base, tools)
-        factories.append(_factory)
-
-    if factories:
-        ordered = [
-            f"{(r.get('vendor_name') or '').strip()}/{(r.get('name') or '').strip()}"
-            for r in rows
-        ]
-        logger.info("Playground fallback candidates: %s", ordered)
-
-    return factories
-
-
 def _extract_thinking(messages: list[Any]) -> str:
     """Collect all non-tool-call AI text as the CoT trace."""
     parts: list[str] = []
@@ -332,7 +286,7 @@ async def run_playground(
     multimodal logic used by agent testing (images inline, PDFs via
     MarkItDown / documents-reader references, etc.).
 
-    Uses ``invoke_with_retry`` for every LLM call so that
+    Uses ``invoke_model`` for every LLM call so that
     MALFORMED_FUNCTION_CALL, transient API errors, and empty-generation
     failures are retried automatically with cross-model fallback.
 
@@ -396,11 +350,12 @@ async def run_playground(
         plan=plan_text,
     )
 
-    llm_with_tools = _bind_tools_for_playground(llm, tools)
-
-    invoker = GeminiInvokeStrategy()
-    normalizer = GeminiNormalizer()
-    fallback_factories = await _build_playground_fallback_factories(llm_row, tools)
+    adapter = adapter_for(llm_row)
+    llm_with_tools = adapter.bind_tools(llm, tools)
+    rows = await get_fallback_llm_configs(
+        exclude_vendor=(llm_row.get("vendor_name") or "").strip(), exclude_name=(llm_row.get("name") or "").strip(),
+    )
+    fallbacks = fallback_models(rows, tools, pii_guard_config={"enabled": False})
     node_label = f"playground-{tool_name}"
 
     execution_human_msg = build_human_message(prompt, attachments)
@@ -415,11 +370,10 @@ async def run_playground(
     with project_scope(get_playground_project_name()):
         for _iteration in range(MAX_REACT_ITERATIONS):
             try:
-                response: AIMessage = await invoker.invoke_with_retry(
-                    llm_with_tools, messages, node_name=node_label,
-                    fallback_llm_factories=fallback_factories or None,
+                response: AIMessage = await invoke_model(
+                    llm_with_tools, messages, adapter=adapter, node_name=node_label,
+                    fallbacks=fallbacks, available_tool_names=list(tool_map),
                 )
-                response = normalizer.normalize_ai_message(response)
             except MalformedFunctionCallError:
                 if nudge_attempts < _MAX_TOOL_NUDGE_RETRIES:
                     nudge_attempts += 1
@@ -449,7 +403,7 @@ async def run_playground(
                     "steps": steps,
                     "final_answer": "",
                     "success": False,
-                    "error": f"LLM invocation failed: {exc}",
+                    "error": failed_text(exc),
                 }
 
             last_llm_response = response
@@ -458,15 +412,6 @@ async def run_playground(
             tool_calls = getattr(response, "tool_calls", None) or []
             if not tool_calls:
                 if nudge_attempts < _MAX_TOOL_NUDGE_RETRIES:
-                    if _is_malformed_function_call(response):
-                        nudge_attempts += 1
-                        logger.warning(
-                            "Playground '%s': MALFORMED_FUNCTION_CALL "
-                            "(nudge %d/%d)",
-                            tool_name, nudge_attempts, _MAX_TOOL_NUDGE_RETRIES,
-                        )
-                        messages.append(HumanMessage(content=_MALFORMED_FC_NUDGE))
-                        continue
                     if _is_empty_playground_response(response):
                         nudge_attempts += 1
                         logger.warning(
@@ -503,7 +448,8 @@ async def run_playground(
                 tc_id = call.get("id", "")
 
                 tool = tool_map.get(tc_name)
-                error_msg = refused(tc_name) if tool else f"Tool '{tc_name}' not found on the tool server"
+                answer = None if tool else unknown_tool_answer(call, tool_map)
+                error_msg = answer.content if answer else refused(tc_name)
                 if error_msg:
                     steps.append({
                         "tool_name": tc_name,
@@ -513,7 +459,7 @@ async def run_playground(
                         "error": error_msg,
                     })
                     messages.append(
-                        ToolMessage(content=error_msg, tool_call_id=tc_id)
+                        answer or ToolMessage(content=error_msg, tool_call_id=tc_id)
                     )
                     continue
 

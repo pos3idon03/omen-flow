@@ -8,8 +8,7 @@ from langgraph.checkpoint.memory import MemorySaver
 
 from app.features.workflow import agent_tester, workflow_compiler, workflow_manager
 from app.graph.nodes import code_exec_agent, document_ingestion_node
-from app.graph.nodes.agent_node import factory
-from tests.features.approvals.agent_kit import Team, agent_config, asks, call, one_agent
+from tests.features.approvals.agent_kit import Team, agent_config, asks, call, in_agent_node, one_agent
 from tests.features.simulator.suites import run_suite
 
 MAIL = call("send_mail", "c1", to="a@example.com")
@@ -79,8 +78,7 @@ async def test_tools_for_attached_files_are_mocks_and_the_file_stays(team, simul
     async def deleted(*args):
         raise AssertionError("the file of the suite was deleted")
 
-    monkeypatch.setattr(factory, "cleanup_document_resources", deleted)
-    monkeypatch.setattr(factory, "extract_document_ids", lambda messages: ["d-1"])
+    in_agent_node(monkeypatch, cleanup_document_resources=deleted, extract_document_ids=lambda messages: ["d-1"])
     team.says(asks(call("write_scratchpad", "c1", content="x")), "Read.")
     result = await simulate("agent")
     assert result["actual_output"] == "Read."

@@ -67,6 +67,7 @@ Run the tests of an app with `npm test` in its folder.
 | After a sign-in only an address of this app is opened | `sanitizeRedirect` | `sanitizeRedirect` |
 | Sign-up is offered only where it is open | `signUpClosed` | `signUpClosed` |
 | Each role sees only what it may do; the roles of the server are in `workflow-builder-backend/tests/features/auth/test_who_may_use_each_route.py` | - | `roleGates`, `runRights`, `viewerPages`, `modelKey`, `guardSettings` |
+| The form of an agent says when a limit is not used, and what "Max LLM Retries" counts | - | `guardSettings` |
 | A Viewer reads job positions, vendors, knowledge bases, settings, templates, departments and the instructions of a tool, also at an address typed by hand; one sentence says who may change them, and nothing is sent when a field is left | - | `viewerPages` |
 | What only a Builder may read (the tools of an MCP server, memories) is not offered to a Viewer and not asked for | - | `viewerPages` |
 | The password is asked for before two-factor authentication is turned on or off; a wrong one is told at the field, and it is gone after use and after Cancel | `twoFactorPassword` | `twoFactorPassword` |
@@ -83,6 +84,9 @@ Run the tests of an app with `npm test` in its folder.
 | The saved key of Google Maps is never shown, only that there is one | - | `builtinToolKey` |
 | A built-in tool is saved without its address, source or auth method, and a refused save is told at its form | - | `builtinToolKey` |
 | Who chooses OpenRouter, or opens a saved entry of it, reads that it may pass data to providers that store it or train on it, with a link to where that is restricted | - | `LLMVendorPrice` |
+| A new node or agent has no model of its own | - | `nodeDefaults` |
+| Where no model was chosen, or the saved one is empty, the form, the panel beside the canvas and the list of agents say that the system default is used | - | `systemDefaultModel` |
+| A person can go back from a chosen model to the system default, also when no configuration is saved; the save then has no `llm_config` | - | `systemDefaultModel` |
 | Only a SuperAdmin gets the controls for SuperAdmins; others read who may change them | - | `superAdmins` |
 | There are only Telegram and Slack bots | `components/settings/__tests__/ConnectedAccounts` | `AddChannelModal` |
 

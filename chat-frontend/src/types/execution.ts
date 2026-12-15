@@ -2,7 +2,7 @@ import type { ApprovalMetadata } from './approval';
 
 export interface Attachment {
   file_url: string;
-  file_type: 'image' | 'voice' | 'excel' | 'powerpoint' | 'pdf' | 'document';
+  file_type: 'image' | 'voice' | 'excel' | 'powerpoint' | 'pdf' | 'document' | 'text';
   mime_type: string;
   original_name: string;
   extracted_text?: string;

@@ -16,6 +16,7 @@ from typing import Any
 import httpx
 
 from app.features.evaluation.judge_model import answer_text, ask_judge, log_judge_usage
+from app.features.guardrails.pii_guardrails import holds_back_images
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -210,6 +211,7 @@ async def _fetch_trace_spans(
 
 
 _NODE_OUTPUT_LIMIT = 500
+_ADDRESS = re.compile(r"""(?:https?://|data:)[^\s"'\\]+""")
 
 
 def _build_node_outputs_section(node_outputs: list[dict[str, Any]]) -> str:
@@ -236,9 +238,16 @@ def _build_trace_summary(
     user_message: str = "",
     final_response: str = "",
     node_outputs: list[dict[str, Any]] | None = None,
+    without_images: bool = False,
 ) -> str:
-    """Build a human-readable summary of the execution for the judge prompt."""
+    """Build a human-readable summary of the execution for the judge prompt.
+
+    A span is the record of a call as JSON, with the images of its messages. ``without_images`` removes every address in it.
+    """
     parts: list[str] = []
+
+    def recorded(value: Any) -> str:
+        return _ADDRESS.sub("[address]", str(value))[:300] if without_images else str(value)[:300]
 
     if user_message:
         parts.append(f"User request:\n{user_message[:_USER_MSG_LIMIT]}")
@@ -256,13 +265,11 @@ def _build_trace_summary(
 
         input_val = attrs.get("input.value") or attrs.get("llm.input_messages")
         if input_val:
-            text = str(input_val)[:300]
-            summary_line += f"\n  Input: {text}"
+            summary_line += f"\n  Input: {recorded(input_val)}"
 
         output_val = attrs.get("output.value") or attrs.get("llm.output_messages")
         if output_val:
-            text = str(output_val)[:300]
-            summary_line += f"\n  Output: {text}"
+            summary_line += f"\n  Output: {recorded(output_val)}"
 
         tool_name = attrs.get("tool.name")
         if tool_name:
@@ -311,8 +318,9 @@ async def evaluate_trace(
     workflow_name: str = "",
     phoenix_project: str = "",
     node_outputs: list[dict[str, Any]] | None = None,
+    pii_guard_config: dict[str, Any] | None = None,
 ) -> EvaluationResult:
-    """Run the LLM-as-Judge evaluation on a trace.
+    """Run the LLM-as-Judge evaluation on a trace. ``pii_guard_config`` is that of the whole run.
 
     Falls back to evaluating purely from path metadata when Phoenix span
     data is unavailable.
@@ -326,6 +334,7 @@ async def evaluate_trace(
         user_message=user_message,
         final_response=final_response,
         node_outputs=node_outputs,
+        without_images=holds_back_images(pii_guard_config),
     )
 
     user_prompt = (
@@ -335,7 +344,9 @@ async def evaluate_trace(
     )
 
     try:
-        answer, model = await ask_judge(JUDGE_SYSTEM_PROMPT, user_prompt, max_tokens=2048, caller="llm_judge")
+        answer, model = await ask_judge(
+            JUDGE_SYSTEM_PROMPT, user_prompt, max_tokens=2048, caller="llm_judge", pii_guard_config=pii_guard_config,
+        )
     except Exception as exc:
         logger.error("No judge for thread %s (%s); it was not evaluated", thread_id, type(exc).__name__)
         return EvaluationResult(overall_score=None, status="failed")

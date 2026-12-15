@@ -8,6 +8,7 @@ import { useLLMStore } from '../stores/llmStore';
 import { useLLMCompareStore } from '../stores/llmCompareStore';
 import { usePromptStore } from '../stores/promptStore';
 import { useToolStore } from '../stores/toolStore';
+import { uploadAttachment } from '../api/execution';
 import type { ToolResponse } from '../types/tool';
 
 const mockFetchConfigs = vi.fn().mockResolvedValue(undefined);
@@ -321,6 +322,31 @@ describe('LLMComparePage', () => {
   it('shows paperclip button for file attachment', () => {
     render(<LLMComparePage />);
     expect(screen.getByTitle('Attach files')).toBeInTheDocument();
+  });
+
+  it('offers no text files, which the comparison does not read', () => {
+    render(<LLMComparePage />);
+    const offered = document.querySelector<HTMLInputElement>('input[type=file]')!.accept;
+    expect(offered).toContain('application/pdf');
+    expect(offered).toContain('application/msword');
+    expect(offered).not.toMatch(/text\/|\.(txt|md|csv|html?)\b/);
+  });
+
+  it('says which file was not attached and why, and takes the others', async () => {
+    vi.mocked(uploadAttachment).mockImplementation(async (file) => {
+      if (file.name === 'big.pdf') throw new Error('The file is larger than 50 MB.');
+      return { status: 'ok', attachment: { file_url: 'u', file_type: 'pdf', mime_type: 'application/pdf', original_name: file.name } };
+    });
+    render(<LLMComparePage />);
+    const attach = (...names: string[]) => userEvent.upload(
+      document.querySelector<HTMLInputElement>('input[type=file]')!, names.map((n) => new File(['x'], n, { type: 'application/pdf' })),
+    );
+    await attach('big.pdf', 'small.pdf');
+    expect(await screen.findByRole('alert')).toHaveTextContent('big.pdf was not attached. The file is larger than 50 MB.');
+    expect(await screen.findByText('small.pdf')).toBeInTheDocument();
+    await attach('other.pdf');
+    expect(await screen.findByText('other.pdf')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('displays attachment chips when attachments exist', () => {

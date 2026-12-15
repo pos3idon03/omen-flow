@@ -11,6 +11,7 @@ export type NodeType =
   | 'document_ingestion';
 
 export const CONTROL_FLOW_TYPES: ReadonlySet<NodeType> = new Set(['start', 'trigger']);
+export const NODE_TYPES_WITH_LLM: NodeType[] = ['agent', 'supervisor', 'human'];
 
 export type TriggerService = 'chat' | 'telegram' | 'slack';
 
@@ -125,7 +126,7 @@ export interface AgentConfig {
   debate_config?: DebateConfig;
   deep_agent_config?: DeepAgentConfig;
   strategy?: ReasoningStrategy;
-  pdf_ocr_mode?: 'paddleocr' | 'pymupdf' | 'markitdown' | 'llm_ocr';
+  pdf_ocr_mode?: 'auto' | 'paddleocr' | 'pymupdf' | 'markitdown' | 'llm_ocr';
 }
 
 export interface SupervisorConfig {

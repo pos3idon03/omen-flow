@@ -19,11 +19,10 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, Tool
 
 from app.dal import memory_dal
 from app.features.rag.embedding_manager import generate_embeddings
-from app.features.settings.settings_manager import (
-    get_system_embedding_model_string,
-    get_system_llm_config,
-)
+from app.features.settings.settings_manager import get_system_llm_config
 from app.features.workflow.llm_provider import init_chat_llm_from_db
+from app.features.workflow.memory_embedding import memory_embedding_model
+from app.utils.errors import NoEmbeddingModelError
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
 
@@ -32,9 +31,6 @@ logger = get_logger(__name__)
 _MAX_SUMMARY_CHARS = 4000
 _MAX_MEMORIES_PER_RUN = 5
 _CONSOLIDATION_THRESHOLD = int(os.getenv("MEMORY_CONSOLIDATION_THRESHOLD", "50"))
-_DEFAULT_EMBEDDING_MODEL = os.getenv(
-    "MEMORY_EMBEDDING_MODEL", "text-embedding-3-small",
-)
 
 _EXTRACTION_SYSTEM_PROMPT = """You extract reusable lessons from a completed workflow run.
 
@@ -74,12 +70,14 @@ async def extract_and_store_memories(
     plan: list[dict[str, Any]] | None = None,
     agent_feedback: dict[str, Any] | None = None,
     tool_map: dict[str, str] | None = None,
+    pii_guard_config: dict[str, Any] | None = None,
 ) -> int:
     """Analyse a completed run and store extracted memories.
 
     *tool_map* is an optional ``{tool_id: tool_name}`` dict for tools
     that were active during the run.  When provided the LLM can tag
     memories with specific tool IDs so they become tool-scoped.
+    ``pii_guard_config`` is that of the whole run.
 
     Returns the number of memories stored.
     """
@@ -89,12 +87,18 @@ async def extract_and_store_memories(
         logger.info("No run content to extract memories from (workflow=%s)", workflow_id)
         return 0
 
+    try:
+        embedding_model = await memory_embedding_model()
+    except NoEmbeddingModelError as exc:
+        logger.warning("No memories are made of this run (workflow=%s): %s", workflow_id, exc.message)
+        return 0
+
     logger.info(
         "Memory extraction for workflow=%s thread=%s (%d chars)", workflow_id, thread_id, len(run_summary),
     )
 
     try:
-        raw_memories = await _extract_memories_via_llm(run_summary)
+        raw_memories = await _extract_memories_via_llm(run_summary, pii_guard_config)
     except Exception as exc:
         logger.warning("Memory extraction LLM call failed (non-fatal): %s", type(exc).__name__)
         return 0
@@ -105,7 +109,6 @@ async def extract_and_store_memories(
 
     valid_tool_ids = set(tool_map.keys())
 
-    embedding_model = await _resolve_embedding_model()
     try:
         texts = [m["content"] for m in raw_memories]
         embeddings = await generate_embeddings(texts, embedding_model=embedding_model)
@@ -164,10 +167,10 @@ async def extract_and_store_memories(
     return inserted
 
 
-async def _extract_memories_via_llm(run_summary: str) -> list[dict[str, str]]:
+async def _extract_memories_via_llm(run_summary: str, pii_guard_config: dict[str, Any] | None) -> list[dict[str, str]]:
     """Call the system LLM to extract structured memories from a run summary."""
     llm_config = await get_system_llm_config("primary")
-    llm = init_chat_llm_from_db(llm_config)
+    llm = init_chat_llm_from_db(llm_config, pii_guard_config)
 
     response = await llm.ainvoke([
         SystemMessage(content=_EXTRACTION_SYSTEM_PROMPT),
@@ -378,12 +381,6 @@ def serialize_messages(messages: list) -> list[dict[str, Any]]:
 
         serialized.append(entry)
     return serialized
-
-
-async def _resolve_embedding_model() -> str:
-    """Resolve the embedding model to use for memory vectors."""
-    model = await get_system_embedding_model_string()
-    return model or _DEFAULT_EMBEDDING_MODEL
 
 
 async def _enqueue_consolidation(workflow_id: str, org_id: str) -> None:

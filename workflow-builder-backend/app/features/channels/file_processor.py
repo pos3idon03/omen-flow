@@ -1,21 +1,32 @@
 """Central file processing dispatcher for uploaded attachments.
 
 Routes each file to the appropriate handler based on its MIME type:
-images, voice, Excel, PowerPoint, PDF, or Word documents.
+images, voice, Excel, PowerPoint, PDF, Word, or text documents.
 
 PDF and DOCX processing is delegated to the ``documents-reader``
 microservice which stores the document for iterative page-by-page
-reading by the agent.
+reading by the agent. In the mode ``auto`` everything is read here
+instead, and a model only sees the pages of a PDF that are scanned.
 """
 
 import asyncio
+import os
+import unicodedata
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from contextlib import aclosing
+from functools import partial
+from itertools import groupby
+from typing import Any
 
 from app.dal import storage_dal
 from app.dtos.attachment_dto import AttachmentPayload
+from app.features.channels import long_documents, office_text, pdf_pages
+from app.features.guardrails.pii_guardrails import holds_back_images, with_images_held_back
 from app.features.shared_files import names
-from app.utils.config import get_documents_reader_url
+from app.utils.config import get_documents_reader_url, get_pdf_ocr_max_pages
 from app.utils.logger import get_logger
 from app.utils.safe_filename import sanitize_filename
+from app.utils.short_process import Allowance
 
 logger = get_logger(__name__)
 
@@ -39,8 +50,31 @@ DOC_MIMES = {
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     "application/msword",
 }
+TEXT_TYPES = {
+    ".txt": "text/plain", ".md": "text/markdown", ".csv": "text/csv", ".html": "text/html", ".htm": "text/html",
+}
+TEXT_MIMES = set(TEXT_TYPES.values())
 
-ALLOWED_MIMES = IMAGE_MIMES | VOICE_MIMES | EXCEL_MIMES | PPTX_MIMES | PDF_MIMES | DOC_MIMES
+ALLOWED_MIMES = IMAGE_MIMES | VOICE_MIMES | EXCEL_MIMES | PPTX_MIMES | PDF_MIMES | DOC_MIMES | TEXT_MIMES
+
+_DRAWN_AT_ONCE = 4  # pages that are drawn together, and in the mode ``auto`` also read by a model at the same time
+_batches = asyncio.Semaphore(2)  # of these pages in this process: their images stay in its memory until the model has answered
+_GIVE_UP_AFTER = 3  # failures in a row: a model that sees no images fails at every page
+_MOST_RANGES = 20  # of pages that are named in a note. Each of them says it itself too
+
+type AskModel = Callable[[bytes, str], Awaitable[str | None]]  # an image and its name -> its text, None when it failed
+
+
+def type_of(filename: str, content_type: str) -> str:
+    """The MIME type of a file. Empty for a kind of text that is not taken.
+
+    The name decides what is a text file. Browsers do not know ``.md``, and for Windows a ``.csv`` is an Excel file.
+    """
+    by_name = TEXT_TYPES.get(os.path.splitext(filename)[1].lower())
+    said = content_type.partition(";")[0].strip().lower()
+    if by_name and (said not in ALLOWED_MIMES - TEXT_MIMES or said == "application/vnd.ms-excel"):
+        return by_name
+    return "" if said.startswith("text/") else content_type
 
 
 def classify_mime(mime_type: str) -> str:
@@ -57,15 +91,17 @@ def classify_mime(mime_type: str) -> str:
         return "pdf"
     if mime_type in DOC_MIMES:
         return "document"
+    if mime_type in TEXT_MIMES:
+        return "text"
     return "unknown"
 
 
 def validate_file(filename: str, content_type: str, size: int) -> None:
     """Raise ``ValueError`` if the file is not allowed."""
-    if content_type not in ALLOWED_MIMES:
+    if type_of(filename, content_type) not in ALLOWED_MIMES:
         raise ValueError(
             f"Unsupported file type '{content_type}'. "
-            f"Allowed: images, audio, Excel, PowerPoint, PDF, Word documents."
+            f"Allowed: images, audio, Excel, PowerPoint, PDF, Word documents, text files (.txt, .md, .csv, .html)."
         )
     if size > MAX_FILE_SIZE:
         raise ValueError(
@@ -76,15 +112,38 @@ def validate_file(filename: str, content_type: str, size: int) -> None:
 async def process_file(
     file_bytes: bytes, filename: str, content_type: str, *, folder: str,
 ) -> AttachmentPayload:
-    """Store a file that somebody sent to a bot, and read it at once. ``folder`` says whose it is."""
+    """Store a file that somebody sent to a bot, and read it at once. ``folder`` says whose it is.
+
+    No model is asked to read an image: the workflow is not chosen yet, and may hold it back. See ``read_images_left``.
+    """
     stored = await upload_file_only(file_bytes, filename, content_type, folder=folder)
-    return AttachmentPayload(**await _read(stored.model_dump(), file_bytes))
+    return AttachmentPayload(**await _read(stored.model_dump(), file_bytes, pii_guard_config=with_images_held_back(None)))
 
 
-async def _process_image_ocr(file_bytes: bytes, filename: str) -> str | None:
+async def read_images_left(
+    attachments: list[dict[str, Any]] | None, pii_guard_config: dict[str, Any] | None,
+) -> list[dict[str, Any]] | None:
+    """Let a model read the images that ``process_file`` could not, if the guard of the chosen workflow allows it."""
+    if not attachments or holds_back_images(pii_guard_config):
+        return attachments
+    from app.features.channels.ocr_extractor import extract_text_with_fallback_model
+
+    async def read(attachment: dict[str, Any]) -> dict[str, Any]:
+        if not (attachment.get("unread") and attachment.get("file_type") == "image"):
+            return attachment
+        file_bytes = await _get_file_bytes(attachment.get("storage_path", ""))
+        if file_bytes is None:
+            return {**attachment, "unread": False}  # the agent can still look at the image itself
+        text = await extract_text_with_fallback_model(file_bytes, sanitize_filename(attachment.get("original_name", "file")))
+        return {**attachment, "extracted_text": text, "unread": False}
+
+    return [await read(attachment) for attachment in attachments]
+
+
+async def _process_image_ocr(file_bytes: bytes, filename: str, pii_guard_config: dict[str, Any] | None) -> str | None:
     from app.features.channels.ocr_extractor import extract_text_from_image
 
-    return await extract_text_from_image(file_bytes, filename)
+    return await extract_text_from_image(file_bytes, filename, pii_guard_config)
 
 
 async def _process_image_llm_ocr(
@@ -124,47 +183,156 @@ async def _process_pdf_llm_ocr(
 ) -> str | None:
     """Render each PDF page as an image and extract text via LLM.
 
-    Uses PyMuPDF to render pages at 150 DPI, then sends each page image
-    to the appropriate extractor based on ``model_type``.  Returns
-    concatenated text from all pages with ``--- Page N ---`` separators.
+    Renders pages at 150 DPI, then sends each page image to the appropriate
+    extractor based on ``model_type``.  Returns concatenated text from the
+    pages with ``--- Page N ---`` separators.
+
+    Each page is a call of a model, so only the first ``PDF_OCR_MAX_PAGES``
+    are read.  The text then begins with a line that says so.
     """
-    import fitz
-
-    try:
-        doc = fitz.open(stream=file_bytes, filetype="pdf")
-    except Exception as exc:
-        logger.error("PyMuPDF failed to open a PDF: %s", type(exc).__name__)
+    allowance = Allowance()
+    total = await pdf_pages.count_pages(file_bytes, allowance)
+    if not total:
+        logger.error("PyMuPDF failed to open a PDF")
         return None
 
+    count = min(total, get_pdf_ocr_max_pages(), pdf_pages.MOST_PAGES)
+    ask = partial(_process_image_llm_ocr, model=model, api_key=api_key, model_type=model_type, api_base=api_base)
     page_texts: list[str] = []
-    for page_idx in range(len(doc)):
-        try:
-            page = doc[page_idx]
-            pix = page.get_pixmap(dpi=150)
-            img_bytes = pix.tobytes("png")
-            page_filename = f"{filename}_page{page_idx + 1}.png"
-            text = await _extract_single_image(
-                img_bytes, page_filename, model, api_key,
-                model_type=model_type, api_base=api_base,
-            )
-            if text:
-                page_texts.append(f"--- Page {page_idx + 1} ---\n{text}")
-            else:
-                page_texts.append(f"--- Page {page_idx + 1} ---\n(no text extracted)")
-        except Exception as exc:
-            logger.warning("LLM OCR failed on page %d of a PDF: %s", page_idx + 1, type(exc).__name__)
-            page_texts.append(f"--- Page {page_idx + 1} ---\n(extraction failed)")
+    async for number, text in _ask_about_pages(file_bytes, filename, range(1, count + 1), ask, allowance, at_once=1):
+        text = text or "(no text extracted)" if isinstance(text, str) else "(extraction failed)"
+        page_texts.append(f"--- Page {number} ---\n{text}")
 
-    doc.close()
-
-    if not page_texts:
-        return None
-
+    if count < total:
+        page_texts.insert(0, (
+            f"[Only the first {count} of the {total} pages of this PDF were read. "
+            "Tell the user that the other pages were not read, so you do not know what they say.]"
+        ))
     result = "\n\n".join(page_texts)
     logger.info(
-        "LLM vision OCR extracted %d chars from %d pages", len(result), len(page_texts),
+        "LLM vision OCR extracted %d chars from %d of %d pages", len(result), count, total,
     )
     return result
+
+
+async def _ask_about_pages(
+    file_bytes: bytes, filename: str, numbers: Sequence[int], ask: AskModel, allowance: Allowance, *, at_once: int,
+) -> AsyncIterator[tuple[int, str | None | Exception]]:
+    """What a model reads on these pages, in their order. An exception when it was not asked or broke."""
+    turns = asyncio.Semaphore(at_once)
+
+    async def read(number: int, image: bytes | None) -> str | None:
+        if image is None:
+            raise ValueError("the page could not be drawn")
+        async with turns:
+            return await ask(image, f"{filename}_page{number}.png")
+
+    async def read_batch(batch: Sequence[int]) -> list[str | None | BaseException]:
+        async with _batches:
+            images = await pdf_pages.draw_pages(file_bytes, [number - 1 for number in batch], allowance)
+            return await asyncio.gather(*(read(n, images.get(n - 1)) for n in batch), return_exceptions=True)
+
+    for start in range(0, len(numbers), _DRAWN_AT_ONCE):
+        batch = numbers[start:start + _DRAWN_AT_ONCE]
+        for number, text in zip(batch, await read_batch(batch), strict=True):
+            if isinstance(text, Exception):
+                logger.warning("LLM OCR failed on page %d of a PDF: %s", number, type(text).__name__)
+            yield number, text
+
+
+def _ranges(numbers: Sequence[int]) -> str:
+    """``3, 7-9`` for 3, 7, 8 and 9. Of many only the first, and how many pages more."""
+    runs = [[n for _, n in run] for _, run in groupby(enumerate(numbers), lambda pair: pair[1] - pair[0])]
+    shown = ", ".join(str(run[0]) if len(run) == 1 else f"{run[0]}-{run[-1]}" for run in runs[:_MOST_RANGES])
+    more = sum(map(len, runs[_MOST_RANGES:]))
+    return f"{shown} and {more} more" if more else shown
+
+
+def _compared(text: str) -> str:
+    return "".join(filter(str.isalnum, unicodedata.normalize("NFKC", text).casefold()))
+
+
+def _with_missed(seen: str, text: str) -> str:
+    """What a model saw on a page, and the lines of the page's own text that it left out."""
+    known = _compared(seen)
+    missed = [line for line in text.splitlines() if (letters := _compared(line)) and letters not in known]
+    return "\n".join(filter(None, [seen, *missed]))
+
+
+async def _read_pdf_here(file_bytes: bytes, filename: str, ask: AskModel | None) -> tuple[list[str], str]:
+    """The pages of a PDF, and lines that name those that were not read, or only their text.
+
+    A page with text gives it for free. One that is scanned goes to the model, when there is
+    one, but no more than ``PDF_OCR_MAX_PAGES`` of them: each is a call.
+    """
+    allowance = Allowance()
+    pages, total = await pdf_pages.read_pages(file_bytes, allowance)
+    if not pages:
+        raise office_text.NotReadableError
+    scanned = [number for number, page in enumerate(pages, 1) if page and page.scanned]
+    seen: dict[int, str] = {}
+    failed = 0
+    if ask and scanned:
+        numbers = scanned[:get_pdf_ocr_max_pages()]
+        asking = _ask_about_pages(file_bytes, filename, numbers, ask, allowance, at_once=_DRAWN_AT_ONCE)
+        async with aclosing(asking) as answers:
+            async for number, text in answers:
+                if isinstance(text, str):
+                    seen[number] = text
+                failed = 0 if number in seen else failed + 1
+                if failed == _GIVE_UP_AFTER:
+                    break
+
+    unread, only_text = {}, {}  # in their order
+    texts = []
+    for number, page in enumerate(pages, 1):
+        text = page.text if page else ""
+        text = _with_missed(seen[number], text) if number in seen else text
+        if page and page.scanned and page.has_text and number not in seen:
+            only_text[number] = None
+            text += "\n(only the text of this page was read, not its pictures)"
+        elif page is None or page.scanned and number not in seen:
+            unread[number] = None
+            text += "\n(this page was not read)"
+        texts.append(text or "(no text)")
+    logger.info("Read a PDF of %d pages: %d by a model, %d not at all", total, len(seen), len(unread) + total - len(pages))
+    note = ""
+    if len(pages) < total:
+        texts[-1] += "\n(the pages after this one were not read)"
+        note += (
+            f"[Of the {total} pages of this PDF only the first {len(pages)} were opened. "
+            "Tell the user that the rest was not read, so you do not know what it says.]\n\n"
+        )
+    if unread:
+        note += (
+            f"[Of the {total} pages of this PDF, these were not read: {_ranges(list(unread))}. "
+            "Tell the user that these pages were not read, so you do not know what they say.]\n\n"
+        )
+    if only_text:
+        note += (
+            f"[Only the text of these pages of this PDF was read, not their pictures: {_ranges(list(only_text))}. "
+            "You do not know what the pictures show, so say so when it matters.]\n\n"
+        )
+    return texts, note
+
+
+async def _read_here(
+    attachment: dict, file_bytes: bytes, filename: str, ask: AskModel | None, room: long_documents.Room | None,
+) -> dict:
+    """``attachment`` with the text of a document, read without any other service, or marked as unread."""
+    file_type = attachment["file_type"]
+    try:
+        if file_type == "pdf":
+            pages, note = await _read_pdf_here(file_bytes, filename, ask)
+        elif file_type == "text":
+            text, note = await office_text.read_text_file(file_bytes, attachment.get("mime_type", ""))
+            pages = [text]
+        else:
+            pages, note = await office_text.read_office(file_type, file_bytes)
+        return await long_documents.fitted(attachment, pages, note, room)
+    except Exception as exc:
+        logger.warning("A file could not be read: %s", type(exc).__name__)
+        return {**attachment, "unread": True}
 
 
 async def _process_voice(file_bytes: bytes, filename: str) -> str:
@@ -298,9 +466,11 @@ async def upload_file_only(
     No OCR, text extraction, or documents-reader calls are made.
     """
     filename = sanitize_filename(filename)
+    content_type = type_of(filename, content_type)
     file_type = classify_mime(content_type)
     upload_result = await storage_dal.upload_file(
-        file_bytes, filename, content_type, folder=f"{folder}/{file_type}",
+        # No storage has to know that a text is a web page, which a browser would run.
+        file_bytes, filename, "text/plain" if file_type == "text" else content_type, folder=f"{folder}/{file_type}",
     )
     # An absolute address, because it also goes to a model. An app that opens it later asks for a new one.
     signed_url = upload_result["signed_url"]
@@ -335,7 +505,7 @@ def needs_processing(attachment: dict) -> bool:
     if attachment.get("shared_filename"):
         return False
     file_type = attachment.get("file_type", "")
-    if file_type in ("image", "voice", "excel", "powerpoint", "pdf", "document"):
+    if file_type in ("image", "voice", "excel", "powerpoint", "pdf", "document", "text"):
         return True
     return False
 
@@ -348,20 +518,31 @@ async def process_raw_attachment(
     llm_api_key: str | None = None,
     llm_model_type: str = "",
     llm_api_base: str = "",
+    room: long_documents.Room | None = None,
+    pii_guard_config: dict[str, Any] | None = None,
 ) -> dict:
     """Enrich a previously uploaded raw attachment with extracted content.
 
     Downloads file bytes from the storage, runs the appropriate
-    processing, and returns an updated attachment dict.
+    processing, and returns an updated attachment dict.  ``room`` is the
+    same for all files of a message.  ``pii_guard_config`` is that of the
+    agent or the workflow.
     """
     file_bytes = await _get_file_bytes(attachment.get("storage_path", ""))
     if file_bytes is None:
         logger.warning("Cannot retrieve the bytes of an attachment; skipping processing")
-        return attachment
+        return {**attachment, "unread": True} if _is_read_here(attachment, pdf_ocr_mode) else attachment
     return await _read(
         attachment, file_bytes, pdf_ocr_mode=pdf_ocr_mode, llm_model=llm_model, llm_api_key=llm_api_key,
-        llm_model_type=llm_model_type, llm_api_base=llm_api_base,
+        llm_model_type=llm_model_type, llm_api_base=llm_api_base, room=room,
+        pii_guard_config=pii_guard_config,
     )
+
+
+def _is_read_here(attachment: dict, pdf_ocr_mode: str) -> bool:
+    """A text file is, in every mode."""
+    file_type = attachment.get("file_type")
+    return file_type == "text" or pdf_ocr_mode == "auto" and file_type not in ("image", "voice")
 
 
 async def _read(
@@ -373,14 +554,23 @@ async def _read(
     llm_api_key: str | None = None,
     llm_model_type: str = "",
     llm_api_base: str = "",
+    room: long_documents.Room | None = None,
+    pii_guard_config: dict[str, Any] | None = None,
 ) -> dict:
     """``attachment`` with what its file holds. The file tools find the file too."""
     filename = sanitize_filename(attachment.get("original_name", "file"))
     file_type = attachment.get("file_type", "")
     shared_name = await _share(file_bytes, attachment.get("storage_path"), filename)
 
-    use_llm_ocr = pdf_ocr_mode == "llm_ocr" and llm_model
+    use_llm_ocr = pdf_ocr_mode in ("llm_ocr", "auto") and llm_model
     updated = dict(attachment)
+
+    if _is_read_here(attachment, pdf_ocr_mode):
+        ask = use_llm_ocr and partial(
+            _process_image_llm_ocr, model=llm_model, api_key=llm_api_key or "",
+            model_type=llm_model_type, api_base=llm_api_base,
+        )
+        return await _read_here(updated, file_bytes, filename, ask or None, room)
 
     if file_type == "image":
         if use_llm_ocr:
@@ -389,7 +579,9 @@ async def _read(
                 model_type=llm_model_type, api_base=llm_api_base,
             )
         else:
-            updated["extracted_text"] = await _process_image_ocr(file_bytes, filename)
+            updated["extracted_text"] = await _process_image_ocr(file_bytes, filename, pii_guard_config)
+        if not updated["extracted_text"] and holds_back_images(pii_guard_config):
+            updated["unread"] = True
 
     elif file_type == "voice":
         updated["extracted_text"] = await _process_voice(file_bytes, filename)

@@ -52,7 +52,7 @@ def test_a_workflow_made_on_screen_answers(screen, workshop):
     add = page.get_by_role("dialog", name="Add Node")
     add.get_by_label("Name").fill("Writer")
     add.get_by_role("button", name="LLM", exact=True).click()
-    add.get_by_role("button", name="Change").click()
+    add.get_by_role("button", name="Select", exact=True).click()
     models = page.get_by_role("dialog", name="LLM Configuration")
     models.get_by_role("combobox").select_option(workshop.model["id"])
     models.get_by_role("button", name="Use Config").click()

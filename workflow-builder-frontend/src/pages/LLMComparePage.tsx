@@ -13,22 +13,11 @@ import { useLLMCompareStore, type ChatMessage, type ToolCallEntry } from '../sto
 import { usePromptStore } from '../stores/promptStore';
 import { useToolStore } from '../stores/toolStore';
 import { uploadAttachment } from '../api/execution';
+import { ACCEPTED_DOCUMENTS, fileTypeLabel } from '../utils/attachments';
 import { TOOL_CATEGORIES, ALL_CATEGORIZED_TOOLS } from '../types/tool';
 import type { PromptResponse } from '../types/prompt';
 
 const NON_CHAT_TYPES = new Set(['embedding', 'image_generation', 'ocr']);
-
-const ACCEPTED_TYPES = [
-  'image/jpeg', 'image/png', 'image/gif', 'image/webp',
-  'application/pdf',
-  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  'application/vnd.ms-excel',
-  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-  'application/vnd.ms-powerpoint',
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  'application/msword',
-];
-const ACCEPT_STRING = ACCEPTED_TYPES.join(',');
 
 function constructPromptText(p: PromptResponse): string {
   const parts: string[] = [];
@@ -38,15 +27,6 @@ function constructPromptText(p: PromptResponse): string {
   if (p.structure) parts.push(`Output Structure: ${p.structure}`);
   if (p.examples) parts.push(`Examples: ${p.examples}`);
   return parts.join('\n\n');
-}
-
-function fileTypeLabel(mime: string): string {
-  if (mime.startsWith('image/')) return 'Image';
-  if (mime.includes('pdf')) return 'PDF';
-  if (mime.includes('spreadsheet') || mime.includes('excel')) return 'Excel';
-  if (mime.includes('presentation') || mime.includes('powerpoint')) return 'PowerPoint';
-  if (mime.includes('wordprocessingml') || mime === 'application/msword') return 'Word';
-  return 'File';
 }
 
 // ---------------------------------------------------------------------------
@@ -321,6 +301,7 @@ export default function LLMComparePage() {
   const [showPrompt, setShowPrompt] = useState(false);
   const [showTools, setShowTools] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [notAttached, setNotAttached] = useState<string[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const sendQuery = useLLMCompareStore((s) => s.sendQuery);
@@ -367,17 +348,17 @@ export default function LLMComparePage() {
     async (files: FileList | null) => {
       if (!files || files.length === 0) return;
       setUploading(true);
-      try {
-        for (const file of Array.from(files)) {
+      setNotAttached([]);
+      for (const file of Array.from(files)) {
+        try {
           const res = await uploadAttachment(file);
           addAttachment(res.attachment);
+        } catch (err) {
+          setNotAttached((prev) => [...prev, `${file.name} was not attached. ${(err as Error).message}`]);
         }
-      } catch {
-        /* upload error is swallowed for now */
-      } finally {
-        setUploading(false);
-        if (fileInputRef.current) fileInputRef.current.value = '';
       }
+      setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
     },
     [addAttachment],
   );
@@ -387,6 +368,7 @@ export default function LLMComparePage() {
     if (!trimmed) return;
     sendQuery(trimmed);
     setQuery('');
+    setNotAttached([]);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -475,7 +457,7 @@ export default function LLMComparePage() {
                 key={i}
                 className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs bg-spotify-darkgray border border-spotify-gray text-spotify-silver"
               >
-                {fileTypeLabel(att.mime_type)}:
+                {fileTypeLabel(att)}:
                 <span className="truncate max-w-[120px]">{att.original_name}</span>
                 <button
                   type="button"
@@ -489,12 +471,21 @@ export default function LLMComparePage() {
           </div>
         )}
 
+        {notAttached.length > 0 && (
+          <div role="alert" className="p-2.5 rounded-lg bg-red-500/10 border border-red-500/30 flex items-start gap-2">
+            <AlertCircle size={14} className="text-red-400 shrink-0 mt-0.5" aria-hidden />
+            <div className="min-w-0 space-y-1 text-xs text-spotify-red [overflow-wrap:anywhere]">
+              {notAttached.map((text, i) => <p key={i}>{text}</p>)}
+            </div>
+          </div>
+        )}
+
         {/* Query input row */}
         <div className="flex gap-2 items-end">
           <input
             ref={fileInputRef}
             type="file"
-            accept={ACCEPT_STRING}
+            accept={ACCEPTED_DOCUMENTS}
             multiple
             className="hidden"
             onChange={(e) => handleUpload(e.target.files)}

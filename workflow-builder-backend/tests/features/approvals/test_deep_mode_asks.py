@@ -6,8 +6,7 @@ import pytest
 
 from app.features.evaluation.task_judge import TaskValidationResult
 from app.features.workflow import deep_agent_runner, workflow_executor
-from app.graph.nodes.agent_node import validation
-from tests.features.approvals.agent_kit import IN_APP, agent_config, asks, call, one_agent
+from tests.features.approvals.agent_kit import IN_APP, agent_config, asks, call, in_agent_node, one_agent
 from tests.features.approvals.test_stop_and_shutdown import Gate, reached, shut_down
 
 SEND = ("send_mail", {"to": "a@example.com"})
@@ -78,7 +77,7 @@ async def test_two_calls_in_one_turn_have_their_own_answers(deep, team, rows, an
 
 async def test_a_subagent_asks_too(deep, team, rows, answer):
     team.says(
-        asks(call("task", "t1", description="Send it", subagent_type="research-subtask")),
+        asks(call("task", "t1", description="Send it", subagent_type="general-purpose")),
         asks(call("send_mail", "c1", to="a@example.com")), "I sent it.", "All sent.",
     )
     assert (await say())["interrupted"] and team.ran == []
@@ -132,7 +131,7 @@ async def test_the_second_attempt_after_a_failed_check_refuses(deep, team, rows,
         return TaskValidationResult(satisfied=False, reason="no", retry_instruction="Send it", confidence=1.0)
 
     monkeypatch.setenv("TASK_VALIDATION_ENABLED", "true")
-    monkeypatch.setattr(validation, "validate_agent_task", judge)
+    in_agent_node(monkeypatch, validate_agent_task=judge)
     await deep.use()
     team.says("Not yet.", asks(call("send_mail", "c1", to="a@example.com")), "I could not send it.")
     await say()

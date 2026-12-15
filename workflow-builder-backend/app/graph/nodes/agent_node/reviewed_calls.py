@@ -25,6 +25,7 @@ from langgraph.types import interrupt
 
 from app.utils.answer_words import approves, clearly_rejects
 from app.utils.errors import ActionCutOffError, ApprovalOutOfDateError, text_for_people
+from app.utils.llm_compat.shared import is_unknown_tool_answer
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -37,13 +38,14 @@ _begun: ContextVar[list[str] | None] = ContextVar("begun", default=None)  # the 
 
 class AgentRun(TypedDict, total=False):
     transcript: list[Any]  # what the agent and its tools said in this run
-    waiting: list[dict[str, Any]]  # what must happen before the agent goes on: {"ask", "call"}
+    # What must happen before the agent goes on: {"ask", "call"}, and without "ask" the "tools" of whoever made the call.
+    waiting: list[dict[str, Any]]
     actions: list[str]
     result: dict[str, Any]  # what the node returns
 
 
-# Continues the agent after ``transcript``, first with the call that only had to
-# wait for another one. Returns ``result`` when it is done, else the longer
+# Continues the agent after ``transcript``. With an item of ``waiting`` that has no
+# question it only makes this call, or returns it with one. Returns ``result`` when it is done, else the longer
 # ``transcript`` and what is ``waiting``.
 Work = Callable[[list[Any], dict[str, Any] | None], Awaitable[AgentRun]]
 RunCall = Callable[[dict[str, Any]], Awaitable[ToolMessage]]
@@ -77,10 +79,15 @@ def is_clear_rejection(answer: Any) -> bool:
     return clearly_rejects(str(answer))
 
 
+def did_not_run(message: ToolMessage) -> bool:
+    """Whether this call certainly did nothing. One that failed while it ran may have done its work before."""
+    return is_rejected(message) or is_unknown_tool_answer(message) or bool(message.additional_kwargs.get("did_not_run"))
+
+
 def not_run(call: dict[str, Any], reason: str, **extra: Any) -> ToolMessage:
     return ToolMessage(
         content=f"Error: {reason}", tool_call_id=call.get("id") or "", name=call.get("name", ""),
-        additional_kwargs=extra,
+        additional_kwargs={"did_not_run": True, **extra},
     )
 
 
@@ -165,7 +172,8 @@ async def run_in_steps(work: Work, run_call: RunCall, node_name: str) -> dict[st
     async def work_step(run: AgentRun) -> AgentRun:
         # Nothing with a question is left here: what is left only had to wait for the one before it.
         queued, *later = run.get("waiting") or [None]
-        return {"waiting": later, **await work(run.get("transcript") or [], queued and queued["call"])}
+        done = await work(run.get("transcript") or [], queued)
+        return {**done, "waiting": [*(done.get("waiting") or []), *later]}
 
     async def review_step(run: AgentRun) -> AgentRun:
         # Runs again from here when the answer arrives: nothing may happen before ``interrupt``.

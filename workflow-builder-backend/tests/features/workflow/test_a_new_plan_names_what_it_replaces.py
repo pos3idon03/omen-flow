@@ -159,7 +159,7 @@ async def test_new_work_for_an_agent_that_has_completed_a_step_is_asked_about_on
     assert result["response"] == "Summary." and len(asked) == 3 and plan.boss.plans == []
     question = asked[2][-1]
     assert f"Step 7 is new work. {QUESTION}\n  Step 1. mailer: {INVOICE}\n" in question
-    assert "cannot be used" not in question
+    assert "Your last answer cannot be used" not in question
 
 
 async def test_new_work_for_another_agent_is_not_asked_about(plan, judged, asked):  # noqa: F811
@@ -172,7 +172,7 @@ async def test_both_things_are_asked_in_one_question(plan, judged, asked):  # no
     plan.workers.instead = {REMIND: ["bad"]}
     await plan.go(THREE, [mail(7, EMAIL, replaces=[]), KEPT[0]], [mail(7, EMAIL, replaces=[]), *KEPT])
     assert plan.tasks == [INVOICE, REMIND, EMAIL, REMIND, REPORT] and len(asked) == 3
-    assert "cannot be used" in asked[2][-1] and '"replaces": 3.' in asked[2][-1] and QUESTION in asked[2][-1]
+    assert "Your last answer cannot be used" in asked[2][-1] and '"replaces": 3.' in asked[2][-1] and QUESTION in asked[2][-1]
 
 
 async def test_the_same_new_step_twice_is_refused(plan, judged, asked):  # noqa: F811
@@ -430,7 +430,7 @@ async def test_any_answer_on_the_real_graph_carries_out_each_open_step_once(plan
                 if planned:
                     self.plans = [planned.pop()]
                 else:
-                    numbers = str(messages[-1 - len(made)].content).partition("at least one step: ")[2].partition(".")[0]
+                    numbers = "\n".join(str(m.content) for m in messages).rpartition("at least one step: ")[2].partition(".")[0]
                     open_numbers = [int(n) for n in numbers.split(", ")]
                     made.append((any_answer(dice, open_numbers, f"new {len(made)}"), open_numbers))
                     self.plans = [made[-1][0]]

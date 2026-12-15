@@ -30,6 +30,10 @@ describe('fileToDisplayAttachment', () => {
     expect(fileToDisplayAttachment(f).file_type).toBe('powerpoint');
   });
 
+  it.each([['a.txt', 'text/plain'], ['a.md', ''], ['a.csv', 'application/vnd.ms-excel'], ['a.HTML', '']])('classifies %s as text', (name, type) => {
+    expect(fileToDisplayAttachment(new File(['x'], name, { type })).file_type).toBe('text');
+  });
+
   it('falls back to application/octet-stream for empty mime', () => {
     const f = new File(['x'], 'unknown.bin', { type: '' });
     expect(fileToDisplayAttachment(f).mime_type).toBe('application/octet-stream');

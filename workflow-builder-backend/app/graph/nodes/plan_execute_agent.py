@@ -23,9 +23,10 @@ from pydantic import BaseModel, Field
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
 from app.features.workflow.agent_text import failed_text, note
+from app.graph.nodes.agent_node.manuals import Manuals
 from app.graph.nodes.agent_node.tool_recovery_middleware import ToolRecoveryMiddleware
 from app.utils.image_upload import extract_and_upload_images, keep_notice
-from app.utils.llm_compat.shared import extract_last_ai_text
+from app.utils.llm_compat import FallbackModel, VendorAdapter, extract_last_ai_text, invoke_model
 from app.utils.logger import get_logger
 from app.utils.model_errors import name_for_logs
 
@@ -33,7 +34,6 @@ logger = get_logger(__name__)
 
 DEFAULT_MAX_PLAN_STEPS = 10
 MAX_TOOL_ROUNDS_PER_STEP = 10
-_MAX_CONSECUTIVE_LLM_FAILURES = 2
 _MAX_PRIOR_STEP_SUMMARY_CHARS = 30_000
 
 _DOWNLOAD_TOOLS = frozenset({
@@ -95,12 +95,12 @@ async def run_plan_execute(
     max_plan_steps: int = DEFAULT_MAX_PLAN_STEPS,
     guard_configs: dict[str, dict[str, Any]] | None = None,
     execute_tool_calls_fn: Any = None,
-    normalize_content_fn: Any = None,
     has_tool_calls_fn: Any = None,
-    invoke_fn: Any = None,
+    adapter: VendorAdapter,
+    fallbacks: list[FallbackModel] | None = None,
     GuardApprovalRequired: type[Exception] | None = None,
     tool_name_to_skill_id: dict[str, str] | None = None,
-    tool_metadata: list[dict[str, str]] | None = None,
+    manuals: Manuals | None = None,
 ) -> tuple[list[Any], str, list[dict[str, Any]]]:
     """Run the Plan & Execute loop.
 
@@ -114,6 +114,8 @@ async def run_plan_execute(
         system_prompt=system_prompt,
         llm=llm,
         max_plan_steps=max_plan_steps,
+        adapter=adapter,
+        tool_names=list(tool_map),
     )
 
     if not plan_steps:
@@ -148,14 +150,14 @@ async def run_plan_execute(
             node_name=node_name,
             guard_configs=guard_configs,
             execute_tool_calls_fn=execute_tool_calls_fn,
-            normalize_content_fn=normalize_content_fn,
             has_tool_calls_fn=has_tool_calls_fn,
-            invoke_fn=invoke_fn,
+            adapter=adapter,
+            fallbacks=fallbacks,
             GuardApprovalRequired=GuardApprovalRequired,
             prior_step_summaries=prior_step_summaries,
             completed_tools_across_steps=completed_tools_across_steps,
             tool_name_to_skill_id=tool_name_to_skill_id,
-            tool_metadata=tool_metadata,
+            manuals=manuals,
         )
         all_new_messages.extend(step_msgs)
 
@@ -209,6 +211,8 @@ async def run_plan_execute(
             system_prompt=system_prompt,
             llm=llm,
             step_results=step_results,
+            adapter=adapter,
+            tool_names=list(tool_map),
         )
         all_new_messages.extend(synth_msgs)
 
@@ -221,6 +225,8 @@ async def _generate_plan(
     system_prompt: str,
     llm: Any,
     max_plan_steps: int,
+    adapter: VendorAdapter,
+    tool_names: list[str],
 ) -> tuple[list[Any], list[str]]:
     """Ask the LLM to produce a structured plan."""
     planning_prompt = (
@@ -236,7 +242,7 @@ async def _generate_plan(
     new_messages: list[Any] = []
     try:
         planner_llm = llm.with_structured_output(PlanResult, method="function_calling")
-        result: PlanResult = await planner_llm.ainvoke(plan_messages)
+        result: PlanResult = await planner_llm.ainvoke(adapter.prepare_messages(plan_messages, tool_names))
         steps = result.steps[:max_plan_steps]
 
         plan_text = "Plan:\n" + "\n".join(
@@ -264,19 +270,19 @@ async def _execute_step(
     node_name: str,
     guard_configs: dict[str, dict[str, Any]],
     execute_tool_calls_fn: Any,
-    normalize_content_fn: Any,
     has_tool_calls_fn: Any,
-    invoke_fn: Any = None,
+    adapter: VendorAdapter,
+    fallbacks: list[FallbackModel] | None = None,
     GuardApprovalRequired: type[Exception] | None = None,
     prior_step_summaries: list[str] | None = None,
     completed_tools_across_steps: list[str] | None = None,
     tool_name_to_skill_id: dict[str, str] | None = None,
-    tool_metadata: list[dict[str, str]] | None = None,
+    manuals: Manuals | None = None,
 ) -> tuple[list[Any], str, list[dict[str, Any]]]:
     """Execute a single plan step via a mini ReAct loop.
 
     When *prior_step_summaries* is provided, the results of earlier plan
-    steps are injected as a ``SystemMessage`` so the LLM can reuse data
+    steps are added to the system prompt so the LLM can reuse data
     (e.g. document content) obtained in previous steps instead of
     redundantly calling tools again.
 
@@ -284,25 +290,20 @@ async def _execute_step(
     that already succeeded in earlier steps are listed so the LLM does
     not redundantly re-call creation tools.
 
-    Follow-up LLM failures are caught individually so the loop can recover
-    from transient errors (up to ``_MAX_CONSECUTIVE_LLM_FAILURES``).
-
     Returns ``(step_messages, status, pending_guard)``.
     """
-    if invoke_fn is None:
-        from app.utils.llm_compat.gemini import GeminiInvokeStrategy
-        invoke_fn = GeminiInvokeStrategy().invoke_with_retry
+    async def ask(model: Any, given: list[Any]) -> AIMessage:
+        if manuals:
+            given = manuals.added_to(given, new_messages, tool_map, step)
+        return await invoke_model(
+            model, given, adapter=adapter, node_name=node_name, fallbacks=fallbacks, available_tool_names=list(tool_map),
+        )
 
     step_instruction = HumanMessage(
         content=f"Execute step {step_index}: {step}"
     )
 
-    step_context = []
-    if system_prompt:
-        step_context.append(SystemMessage(content=system_prompt))
-    step_context.extend(
-        m for m in base_messages if not isinstance(m, SystemMessage)
-    )
+    step_prompt = system_prompt
     if prior_step_summaries:
         summary_block = "\n\n".join(prior_step_summaries)
         if len(summary_block) > _MAX_PRIOR_STEP_SUMMARY_CHARS:
@@ -323,27 +324,18 @@ async def _execute_step(
                     f"The files they produced already exist."
                 )
 
-        step_context.append(SystemMessage(
-            content=(
-                f"[Results from prior plan steps — use this data instead of "
-                f"re-calling tools that were already executed]\n\n{summary_block}"
-                f"{tools_warning}"
-            ),
-        ))
-    # Inject step-specific tool instructions based on step text
-    if tool_metadata:
-        from app.features.workflow.tool_relevance import score_tool_relevance
-        from app.features.workflow.prompt_builder import build_tool_instructions
-        step_sources = score_tool_relevance(step, tool_metadata)
-        if step_sources:
-            step_tool_ref = build_tool_instructions(tool_metadata, step_sources)
-            if step_tool_ref:
-                step_context.append(SystemMessage(content=step_tool_ref))
-                logger.info(
-                    "Agent '%s' step %d: injected instructions for %s",
-                    node_name, step_index, ", ".join(sorted(step_sources)),
-                )
+        step_prompt = (
+            f"{step_prompt}\n\n"
+            f"[Results from prior plan steps — use this data instead of "
+            f"re-calling tools that were already executed]\n\n{summary_block}"
+            f"{tools_warning}"
+        ).lstrip()
 
+    # One system message, as not every vendor takes a second one.
+    step_context: list[Any] = [SystemMessage(content=step_prompt)] if step_prompt else []
+    step_context.extend(
+        m for m in base_messages if not isinstance(m, SystemMessage)
+    )
     step_context.append(step_instruction)
 
     new_messages: list[Any] = [step_instruction]
@@ -357,14 +349,11 @@ async def _execute_step(
     )
 
     try:
-        response = await invoke_fn(llm_with_tools, step_context, node_name=node_name)
-        if normalize_content_fn:
-            response = normalize_content_fn(response)
+        response = await ask(llm_with_tools, step_context)
         response = await extract_and_upload_images(response)
         new_messages.append(response)
 
         rounds = 0
-        consecutive_llm_failures = 0
         while (
             tool_map
             and has_tool_calls_fn
@@ -394,30 +383,7 @@ async def _execute_step(
             from app.utils.document_context_pruner import prune_document_page_messages
             full_history = prune_document_page_messages(full_history)
 
-            try:
-                response = await invoke_fn(llm_followup, full_history, node_name=node_name)
-                consecutive_llm_failures = 0
-            except Exception as llm_exc:
-                if GuardApprovalRequired and isinstance(llm_exc, GuardApprovalRequired):
-                    raise
-                consecutive_llm_failures += 1
-                logger.warning(
-                    "Agent '%s' step %d LLM follow-up failed (%d/%d): %s",
-                    node_name, step_index,
-                    consecutive_llm_failures, _MAX_CONSECUTIVE_LLM_FAILURES,
-                    type(llm_exc).__name__,
-                )
-                if consecutive_llm_failures >= _MAX_CONSECUTIVE_LLM_FAILURES:
-                    raise
-                response = AIMessage(
-                    content=(
-                        "The previous tool results could not be processed due to a "
-                        "temporary error. Let me try a different approach."
-                    ),
-                )
-
-            if normalize_content_fn:
-                response = normalize_content_fn(response)
+            response = await ask(llm_followup, full_history)
             response = await extract_and_upload_images(response)
             new_messages.append(response)
 
@@ -441,6 +407,8 @@ async def _synthesize(
     system_prompt: str,
     llm: Any,
     step_results: list[str],
+    adapter: VendorAdapter,
+    tool_names: list[str],
 ) -> list[Any]:
     """Combine per-step results into a final coherent answer."""
     results_block = "\n\n".join(step_results)
@@ -462,7 +430,7 @@ async def _synthesize(
     synth_context.append(synthesis_instruction)
 
     try:
-        response = await llm.ainvoke(synth_context)
+        response = adapter.normalize_reply(await llm.ainvoke(adapter.prepare_messages(synth_context, tool_names)))
         response.content = keep_notice(response.content, step_results)
         return [synthesis_instruction, response]
     except Exception as e:

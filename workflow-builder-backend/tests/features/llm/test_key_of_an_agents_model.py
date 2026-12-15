@@ -14,6 +14,7 @@ from app.features.workflow.llm_provider import resolve_llm_config
 from app.graph.nodes.agent_node import factory as agent_factory
 from app.graph.nodes.supervisor_node import factory as supervisor_factory
 from app.utils.errors import WorkflowBuilderError
+from app.utils.llm_compat import detect_vendor
 
 HOME, AWAY = "https://models.example/v1", "https://elsewhere.example/v1"
 MODEL = {"vendor_name": "openai", "name": "gpt"}
@@ -86,6 +87,26 @@ async def test_the_copied_address_is_not_asked_while_the_database_is_away(config
         await resolve_llm_config(inline)
 
 
+OWN = {"api_key": "sk-own"}
+
+
+@pytest.mark.parametrize("saved_key", ["sk-saved", None])
+@pytest.mark.parametrize(("own", "address"), [
+    ({"llm": {**MODEL, **OWN}}, None), ({"llm": MODEL, **OWN}, None), ({**MODEL, **OWN}, None),
+    ({"llm": {**MODEL, **OWN, "base_url": AWAY}}, AWAY), ({"llm": {**MODEL, **OWN}, "base_url": AWAY}, AWAY),
+    ({"llm": {**MODEL, "base_url": AWAY}, **OWN}, AWAY),
+])
+async def test_the_key_of_the_agent_goes_only_to_the_address_of_the_agent(config, own, address, saved_key):
+    """A saved configuration of the same model can be at another address."""
+    await config(api_key=saved_key)
+    assert used(await llm_provider.model_in_use(own)) == ("openai/gpt", address, "sk-own")
+
+
+async def test_an_address_beside_the_name_is_not_replaced_by_that_of_a_configuration_without_a_key(config):
+    await config(api_key=None)
+    assert used(await llm_provider.model_in_use({"llm": {**MODEL, "base_url": AWAY}})) == ("openai/gpt", AWAY, None)
+
+
 @pytest.mark.parametrize("create", [agent_factory.create_agent_node, supervisor_factory.create_supervisor_node])
 async def test_a_node_is_built_for_the_model_of_the_configuration(config, monkeypatch, create):
     """The vendor decides how messages are written, and the deep mode builds a model of its own from these settings."""
@@ -99,6 +120,21 @@ async def test_a_node_is_built_for_the_model_of_the_configuration(config, monkey
     with pytest.raises(Seen) as seen:
         await create({"llm_config": named(FOREIGN["another vendor"], await config())})
     assert seen.value.args == (("openai/gpt", HOME, "sk-saved"),)
+
+
+@pytest.mark.parametrize("create", [agent_factory.create_agent_node, supervisor_factory.create_supervisor_node])
+async def test_a_node_without_a_model_is_built_for_the_one_of_the_settings(fake_db, monkeypatch, create):
+    """It was taken for Gemini, whose settings no other provider accepts."""
+    class Seen(Exception):
+        pass
+
+    def stop(llm_config):
+        raise Seen(detect_vendor(llm_config))
+
+    monkeypatch.setenv("LLM_MODEL", "openrouter/some-model")
+    monkeypatch.setitem(create.__globals__, "adapter_for", stop)
+    with pytest.raises(Seen, match="openrouter"):
+        await create({})
 
 
 async def test_the_deep_mode_asks_the_same_address(config, monkeypatch):

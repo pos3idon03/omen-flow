@@ -2,9 +2,12 @@
 
 from typing import Any
 
+from app.features.guardrails.pii_guardrails import text_to_search_with
 from app.features.rag.conversation_stores import thread_of
 from app.features.workflow.agent_text import last_request, retrieved
 from app.utils.logger import get_logger
+
+from .context import unanswered
 
 logger = get_logger(__name__)
 
@@ -74,17 +77,18 @@ async def load_rag_config(
 
 
 def extract_rag_query(messages: list) -> str:
-    """Extract the best query for RAG from the conversation context."""
-    return last_request(messages)
+    """What to look for: the request with the task of the agent, or the last request when it has been answered."""
+    return "\n\n".join(filter(None, (last_request([m]) for m in unanswered(messages)))) or last_request(messages)
 
 
 async def prepend_rag_context(
     messages: list,
     rag_rt: dict[str, Any],
     node_name: str,
+    pii_guard_config: dict[str, Any] | None,
 ) -> list:
     """Query the RAG store and prepend retrieved context to messages."""
-    query = extract_rag_query(messages)
+    query = text_to_search_with(extract_rag_query(messages), pii_guard_config)
     if not query:
         logger.warning("Agent '%s': no query found for RAG lookup", node_name)
         return messages

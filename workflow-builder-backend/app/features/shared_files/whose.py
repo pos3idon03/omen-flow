@@ -21,6 +21,7 @@ from app.utils.run_thread import is_path_part
 
 _NAME = re.compile(r"(?!\.+$)[\w.-]{1,300}")  # of a file, in any alphabet. Ids and folders have plain letters
 _SENT_BY_CLIENTS = ("attachments", "input_attachments")
+_SAID_BY_SERVER = ("document_id", "shared_filename", "long_document", "unread")
 
 
 class FileNotFoundForCallerError(WorkflowBuilderError):
@@ -110,12 +111,12 @@ def check_sent(body: Any, ctx: AuthContext, held: Collection[str] = ()) -> None:
 
     That also goes for administrators. ``held`` are files that the request may name as well:
     what it changes has them already. What the server finds out about a file when a run
-    starts (its name in the shared folder, its id at the documents-reader) no client can say.
+    starts (its name in the shared folder, its id at the documents-reader, whether it could be read) no client can say.
     """
     for sent in _sent_attachments(body):
         if not isinstance(sent, dict):
             continue
         path = sent.get("storage_path")
         own = isinstance(path, str) and (path in held or may_be_read_by_run(path, ctx.user_id, None))
-        if sent.get("document_id") or sent.get("shared_filename") or (path and not own):
+        if any(sent.get(key) for key in _SAID_BY_SERVER) or (path and not own):
             raise NotYourAttachmentError()

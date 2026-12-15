@@ -1,34 +1,21 @@
-"""Vendor detection and handler factory for LLM compatibility."""
+"""Which vendor a model is of, and the adapter for it."""
 
-from typing import Any, Literal
+from typing import Any
 
-from app.utils.llm_compat.base import InvokeStrategy, MessageNormalizer
-from app.utils.llm_compat.default import DefaultInvokeStrategy, DefaultNormalizer
-from app.utils.llm_compat.gemini import GeminiInvokeStrategy, GeminiNormalizer
+from app.utils.llm_compat.base import VendorAdapter
+from app.utils.llm_compat.gemini_adapter import GeminiAdapter, VertexAdapter
+from app.utils.llm_compat.openai_adapter import OpenAIAdapter, OpenRouterAdapter
 
-_GEMINI_PREFIXES = ("gemini/", "gemini-", "vertex_ai/")
-_GEMINI_VENDORS = {"gemini", "vertex_ai"}
-
-_normalizer_cache: dict[str, MessageNormalizer] = {}
-_invoker_cache: dict[str, InvokeStrategy] = {}
-
-
-def _is_gemini_vendor(vendor: str) -> bool:
-    return vendor in _GEMINI_VENDORS
-
-
-def forced_tool_bind_choice(vendor: str) -> Literal["any", "required"]:
-    """``bind_tools(..., tool_choice=...)`` when the model must invoke a tool.
-
-    OpenAI-compatible stacks accept ``tool_choice=\"required\"``. LangChain's
-    Vertex/Gemini stack maps unknown string values to a single allowed function
-    name, so ``\"required\"`` is sent as ``allowed_function_names=[\"required\"]``
-    and the API rejects the request. Gemini uses ``\"any\"`` (ANY mode) for the
-    same intent.
-    """
-    if _is_gemini_vendor(vendor.lower()):
-        return "any"
-    return "required"
+_DEFAULT = VendorAdapter()
+_OPENAI = OpenAIAdapter()
+_VERTEX = VertexAdapter()
+# Only vendors that need something special. Any other one gets the default adapter.
+_ADAPTERS = {
+    "": _OPENAI, "openai": _OPENAI, "openrouter": OpenRouterAdapter(),
+    "gemini": GeminiAdapter(), "vertex_ai": _VERTEX, "vertex_ai_beta": _VERTEX,
+}
+# What LangChain calls a vendor, where LiteLLM has another name for it.
+_LANGCHAIN = {"gemini": "google_genai", "vertex_ai": "google_vertexai"}
 
 
 def detect_vendor(llm_config: dict[str, Any] | None) -> str:
@@ -39,50 +26,30 @@ def detect_vendor(llm_config: dict[str, Any] | None) -> str:
     format (``{"vendor_name": ..., "name": ...}``).
 
     Returns a lowercase vendor string: ``"gemini"``, ``"vertex_ai"``,
-    ``"openai"``, ``"anthropic"``, ``"ollama"``, etc.  Falls back to
-    ``"gemini"`` when the config is empty (matching the platform default
-    model).
+    ``"openai"``, ``"anthropic"``, ``"ollama"``, etc.  Without a vendor it
+    is the one that the name begins with (``"openai/gpt-4o"``), ``"gemini"``
+    for ``"gemini-..."``, and ``""`` when nothing tells it: what only Gemini
+    accepts must not go to another vendor.
     """
-    if not llm_config:
-        return "gemini"
+    llm_config = llm_config or {}
+    llm_ref = llm_config.get("llm")
+    model = llm_ref if isinstance(llm_ref, dict) and llm_ref else llm_config
 
-    llm_ref = llm_config.get("llm", {})
-    if isinstance(llm_ref, dict) and llm_ref:
-        vendor = llm_ref.get("vendor_name", "")
-        name = llm_ref.get("name", "")
-    else:
-        vendor = llm_config.get("vendor_name", "")
-        name = llm_config.get("name", "")
-
-    vendor = (vendor or "").strip().lower()
-    if vendor:
+    if vendor := (model.get("vendor_name") or "").strip().lower():
         return vendor
 
-    name_lower = (name or "").strip().lower()
-    for prefix in _GEMINI_PREFIXES:
-        if name_lower.startswith(prefix):
-            return "gemini"
-
-    return "gemini"
+    prefix, slash, _ = (model.get("name") or "").strip().lower().partition("/")
+    if slash:
+        return prefix
+    return "gemini" if prefix.startswith("gemini-") else ""
 
 
-def get_normalizer(vendor: str) -> MessageNormalizer:
-    """Return a cached normalizer instance for *vendor*."""
-    vendor = vendor.lower()
-    if vendor not in _normalizer_cache:
-        if _is_gemini_vendor(vendor):
-            _normalizer_cache[vendor] = GeminiNormalizer()
-        else:
-            _normalizer_cache[vendor] = DefaultNormalizer()
-    return _normalizer_cache[vendor]
+def adapter_for(llm_config: dict[str, Any] | None) -> VendorAdapter:
+    """The adapter for the model of this config, which is the one that is called, in any shape ``detect_vendor`` reads."""
+    return _ADAPTERS.get(detect_vendor(llm_config), _DEFAULT)
 
 
-def get_invoke_strategy(vendor: str) -> InvokeStrategy:
-    """Return a cached invoke strategy instance for *vendor*."""
-    vendor = vendor.lower()
-    if vendor not in _invoker_cache:
-        if _is_gemini_vendor(vendor):
-            _invoker_cache[vendor] = GeminiInvokeStrategy()
-        else:
-            _invoker_cache[vendor] = DefaultInvokeStrategy()
-    return _invoker_cache[vendor]
+def langchain_model(model: str) -> str:
+    """The name for ``init_chat_model`` of LangChain of the model with this LiteLLM name."""
+    vendor, slash, name = model.partition("/")
+    return f"{_LANGCHAIN.get(vendor.lower(), vendor.lower())}:{name}" if slash and name else model

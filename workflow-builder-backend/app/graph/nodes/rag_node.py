@@ -9,6 +9,7 @@ a new HumanMessage for downstream agent nodes to consume.
 from typing import Any, Callable
 
 from app.dal import rag_dal
+from app.features.guardrails.pii_guardrails import text_to_search_with
 from app.features.rag.conversation_stores import may_be_read_here, thread_of
 from app.features.rag.model_resolver import resolve_rag_embedding_model, resolve_rag_llm_model
 from app.features.rag.rag_query import hybrid_search
@@ -78,7 +79,7 @@ async def create_rag_node(config: dict[str, Any]) -> Callable:
         try:
             result = await hybrid_search(
                 rag_store_id,
-                query,
+                text_to_search_with(query, config.get("pii_guard_config")),
                 database=neo4j_db,
                 top_k=top_k,
                 use_graph=use_graph,

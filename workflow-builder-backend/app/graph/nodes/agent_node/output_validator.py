@@ -16,8 +16,15 @@ from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
+from app.features.workflow.agent_text import failed_text
+from app.utils.llm_compat import has_tool_calls, invoke_model
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
+
+from .attempts import retries_in, second_attempt
+from .modes import AgentWork, Outcome
+from .reviewed_calls import is_rejected
+from .schema_utils import GuardApprovalRequired
 
 logger = get_logger(__name__)
 
@@ -181,7 +188,8 @@ async def _llm_validate(
         "or left the task half-done."
     )
     try:
-        response = await llm.ainvoke([HumanMessage(content=prompt)])
+        # Without the callbacks of the run: an agent's chat shows every answer that they report.
+        response = await llm.ainvoke([HumanMessage(content=prompt)], config={"callbacks": []})
         content = (
             response.content
             if isinstance(response.content, str)
@@ -191,3 +199,80 @@ async def _llm_validate(
     except Exception as exc:
         logger.warning("LLM validation failed: %s", type(exc).__name__)
         return False
+
+
+async def complete_the_answer(
+    messages: list[Any], said: list[Any], *, transcript: list[Any], request_text: str, work: AgentWork,
+) -> Outcome:
+    """Send a solo agent back to its tools while its answer is not complete.
+
+    ``messages`` is what it was given and ``said`` what it made of it. An answer that is complete, or that nobody has
+    to check, stays as it is.
+    """
+    node_name = work.settings.node_name
+    if (
+        not work.tool_map
+        or work.settings.tools_optional
+        or work.settings.is_image_model
+        or any(is_rejected(m) for m in said)
+    ):
+        return said, "success", []
+
+    last_ai = next((m for m in reversed(said) if isinstance(m, AIMessage)), None)
+    agent_output = extract_text_content(last_ai.content if last_ai else "")
+    for attempt in range(retries_in(transcript, "output"), MAX_VALIDATION_RETRIES):
+        validation = await validate_output(
+            original_request=request_text,
+            agent_output=agent_output,
+            new_messages=said,
+            tool_map=work.tool_map,
+            llm=work.llm if attempt == 0 else None,
+        )
+        if validation.is_complete:
+            break
+
+        logger.info(
+            "Agent '%s' output validation failed (attempt %d/%d)",
+            node_name, attempt + 1, MAX_VALIDATION_RETRIES,
+        )
+        try:
+            agent_output = await _complete_once(
+                messages, said, second_attempt("output", validation.retry_prompt), work,
+            )
+        except GuardApprovalRequired as ga:
+            said.extend(ga.results)
+            return said, "success", ga.waiting
+        except Exception as exc:
+            logger.warning(
+                "Agent '%s' validation retry failed: %s",
+                node_name, type(exc).__name__,
+            )
+            if isinstance(said[-1], ToolMessage):  # it has worked on, and cannot say what came of it
+                said.append(AIMessage(content=failed_text(exc)))
+                return said, f"failure:{type(exc).__name__}", []
+            break
+    return said, "success", []
+
+
+async def _complete_once(messages: list[Any], said: list[Any], retry: HumanMessage, work: AgentWork) -> str:
+    """The text of the next answer. All that is said and done goes to the end of ``said``, also when this breaks off."""
+    how = {
+        "adapter": work.adapter,
+        "node_name": work.settings.node_name,
+        "fallbacks": work.fallbacks,
+        "available_tool_names": list(work.tool_map.keys()),
+    }
+    reply = await invoke_model(
+        work.llm_with_tools, work.manuals.added_to(messages + said + [retry], said, work.tool_map), **how,
+    )
+    said.append(retry)
+    said.append(reply)
+    if not has_tool_calls(reply):
+        return extract_text_content(reply.content)
+
+    said.extend(await work.call_tools(
+        reply.tool_calls, work.tool_map, work.settings.node_name, guard_configs=work.guard_configs,
+    ))
+    reply = await invoke_model(work.llm_followup, work.manuals.added_to(messages + said, said, work.tool_map), **how)
+    said.append(reply)
+    return extract_text_content(reply.content)

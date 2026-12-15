@@ -33,9 +33,11 @@ import type {
 import {
   NODE_TYPE_LABELS,
   CONTROL_FLOW_TYPES,
+  NODE_TYPES_WITH_LLM,
   STRATEGY_LABELS,
 } from '../../types/node';
 import { isFieldVisible } from '../../utils/executionModeFields';
+import { hasModel } from '../../utils/savedModel';
 import { getDefaultConfig, getSupervisorDefaultPrompt, CLARIFIER_DEFAULT_PROMPT } from '../../utils/nodeDefaults';
 import { useToolStore } from '../../stores/toolStore';
 import { usePromptStore } from '../../stores/promptStore';
@@ -62,7 +64,6 @@ function getPromptSummaryLabel(nodeType: string, field: string): string {
   return PROMPT_SUMMARY_LABELS[nodeType]?.[field] ?? { role: 'Role', task: 'Execution Protocol (SOP)', constraints: 'Constraints' }[field] ?? field;
 }
 
-const NODE_TYPES_WITH_LLM: NodeType[] = ['agent', 'supervisor', 'human'];
 const NODE_TYPES_WITH_PROMPT: NodeType[] = ['agent', 'supervisor', 'human'];
 const SYSTEM_AUTO_TYPES: ReadonlySet<NodeType> = new Set(['transformer', 'trigger']);
 
@@ -290,14 +291,12 @@ export default function WorkflowNodeConfigTabs({
               <div className="flex items-center justify-between">
                 <p className="text-sm text-spotify-silver">LLM Configuration</p>
                 <Button size="sm" variant="secondary" onClick={() => setLlmModalOpen(true)}>
-                  <Cpu size={12} /> {config.llm_config ? 'Change' : 'Select'}
+                  <Cpu size={12} /> {hasModel(config.llm_config as InlineLLMConfig | undefined) ? 'Change' : 'Select'}
                 </Button>
               </div>
-              {config.llm_config != null && (
-                <div className="bg-spotify-gray rounded-lg p-3 text-sm text-spotify-silver">
-                  <ModelSummary config={config.llm_config as InlineLLMConfig} />
-                </div>
-              )}
+              <div className="bg-spotify-gray rounded-lg p-3 text-sm text-spotify-silver">
+                <ModelSummary config={config.llm_config as InlineLLMConfig | undefined} />
+              </div>
             </div>
           )}
 
@@ -1037,7 +1036,10 @@ export default function WorkflowNodeConfigTabs({
                     <Input label="Max Tool Result Chars" type="number" placeholder="50000" value={String(config.max_tool_result_chars ?? 50000)} onChange={(e) => updateConfig('max_tool_result_chars', Math.max(1000, parseInt(e.target.value) || 50000))} />
                   )}
                   {isFieldVisible(currentMode, 'max_llm_retries') && (
-                    <Input label="Max LLM Retries" type="number" placeholder="3" value={String(config.max_llm_retries ?? 3)} onChange={(e) => updateConfig('max_llm_retries', Math.max(1, parseInt(e.target.value) || 3))} />
+                    <div>
+                      <Input label="Max LLM Retries" type="number" placeholder="3" value={String(config.max_llm_retries ?? 3)} onChange={(e) => updateConfig('max_llm_retries', Math.max(1, parseInt(e.target.value) || 3))} />
+                      <p className="text-xs text-spotify-silver mt-1">How often the agent tries to go on when the model's tool calls cannot be read. The first try asks the model three times.</p>
+                    </div>
                   )}
                   {isFieldVisible(currentMode, 'parallel_tool_calls') && (
                     <label className="flex items-center gap-3 p-2 rounded-lg hover:bg-spotify-gray/30 cursor-pointer">
@@ -1078,6 +1080,7 @@ export default function WorkflowNodeConfigTabs({
                         value={String(config.pdf_ocr_mode || 'paddleocr')}
                         onChange={(e) => updateConfig('pdf_ocr_mode', e.target.value)}
                         options={[
+                          { value: 'auto', label: 'Automatic' },
                           { value: 'paddleocr', label: 'PaddleOCR' },
                           { value: 'pymupdf', label: 'PyMuPDF' },
                           { value: 'markitdown', label: 'MarkItDown' },
@@ -1087,6 +1090,8 @@ export default function WorkflowNodeConfigTabs({
                       <p className="text-[10px] text-spotify-lightgray mt-1">
                         {String(config.pdf_ocr_mode || 'paddleocr') === 'paddleocr'
                           ? 'PaddleOCR reads the visual layout of the PDF. Best for invoices, scanned documents, and complex layouts.'
+                          : String(config.pdf_ocr_mode) === 'auto'
+                            ? 'Automatic reads the text of the file directly and uses the vision model only for scanned pages.'
                           : String(config.pdf_ocr_mode) === 'markitdown'
                             ? 'MarkItDown converts the entire PDF to Markdown in a single call. Best for text-rich documents where full content is needed at once.'
                             : String(config.pdf_ocr_mode) === 'llm_ocr'

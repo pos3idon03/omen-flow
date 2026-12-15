@@ -125,7 +125,7 @@ def build_system_prompt(
 
 def _format_manifest_markdown(agent_manifest: list[dict[str, str]]) -> str:
     """Render agent manifest as Markdown subsections instead of JSON."""
-    from app.features.workflow.llm_provider import is_image_generation_model
+    from app.utils.llm_compat import is_image_generation_model
 
     sections: list[str] = []
     for agent in agent_manifest:

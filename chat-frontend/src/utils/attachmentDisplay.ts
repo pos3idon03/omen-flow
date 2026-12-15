@@ -1,19 +1,24 @@
 import type { Attachment } from '../types/execution';
 
-export function fileToDisplayAttachment(file: File): Attachment {
+export function classifyFile(file: File): Attachment['file_type'] | 'unknown' {
   const mime = file.type;
+  if (mime.startsWith('image/')) return 'image';
+  if (mime.startsWith('audio/')) return 'voice';
   const name = file.name.toLowerCase();
-  let fileType: Attachment['file_type'] = 'pdf';
-  if (mime.startsWith('image/')) fileType = 'image';
-  else if (mime.startsWith('audio/')) fileType = 'voice';
-  else if (name.endsWith('.xlsx') || name.endsWith('.xls')) fileType = 'excel';
-  else if (name.endsWith('.pptx') || name.endsWith('.ppt')) fileType = 'powerpoint';
-  else if (mime === 'application/pdf' || name.endsWith('.pdf')) fileType = 'pdf';
+  if (name.endsWith('.xlsx') || name.endsWith('.xls')) return 'excel';
+  if (name.endsWith('.pptx') || name.endsWith('.ppt')) return 'powerpoint';
+  if (mime === 'application/pdf' || name.endsWith('.pdf')) return 'pdf';
+  // Only by name, like the server.
+  if (/\.(txt|md|csv|html?)$/.test(name)) return 'text';
+  return 'unknown';
+}
 
+export function fileToDisplayAttachment(file: File): Attachment {
+  const kind = classifyFile(file);
   return {
     file_url: '',
-    mime_type: mime || 'application/octet-stream',
+    mime_type: file.type || 'application/octet-stream',
     original_name: file.name,
-    file_type: fileType,
+    file_type: kind === 'unknown' ? 'pdf' : kind,
   };
 }

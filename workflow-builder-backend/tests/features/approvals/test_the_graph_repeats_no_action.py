@@ -4,8 +4,8 @@ import pytest
 
 from app.features.approvals import approval_resume
 from app.features.workflow import workflow_compiler, workflow_executor
-from app.graph.nodes.agent_node import factory, reviewed_calls, reviewed_tool
-from tests.features.approvals.agent_kit import agent_config, asks, call, one_agent
+from app.graph.nodes.agent_node import reviewed_calls, reviewed_tool
+from tests.features.approvals.agent_kit import agent_config, asks, call, in_agent_node, now_in_agent_node, one_agent
 from tests.features.approvals.test_a_stopped_run_never_acts import MAIL, PARTLY, SEND
 from tests.features.approvals.test_nobody_asked import statuses
 
@@ -15,7 +15,7 @@ async def agent(flow, monkeypatch):
     """The agent of a workflow. Returns how often its step failed as it ended; ``agent.times`` is how often it will."""
     policy = workflow_compiler.AGENT_RETRY_POLICY._replace(initial_interval=0, jitter=False)
     monkeypatch.setattr(workflow_compiler, "AGENT_RETRY_POLICY", policy)
-    real, failed = factory.build_agent_feedback, []
+    real, failed = now_in_agent_node("build_agent_feedback"), []
 
     async def fail(*args, **kwargs):
         if len(failed) < agent.times:
@@ -25,7 +25,7 @@ async def agent(flow, monkeypatch):
 
     async def agent(mode: str):
         await flow.compile(one_agent(agent_config(mode)))
-        monkeypatch.setattr(factory, "build_agent_feedback", fail)
+        in_agent_node(monkeypatch, build_agent_feedback=fail)
         return failed
 
     agent.times = 1

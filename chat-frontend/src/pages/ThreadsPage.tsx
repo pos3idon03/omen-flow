@@ -4,6 +4,7 @@ import { Search, ArrowLeft, Bot, Loader2 } from 'lucide-react';
 import Button from '../components/shared/Button';
 import ChatView from '../components/chat/ChatView';
 import DeepAgentChat from '../components/deepAgent/DeepAgentChat';
+import NewThreadButton from '../components/threads/NewThreadButton';
 import ThreadsTable from '../components/threads/ThreadsTable';
 import ThreadsFilters, {
   getEmptyFilters,
@@ -249,6 +250,7 @@ export default function ThreadsPage() {
           {activeTitle && (
             <h2 className="text-sm font-semibold text-spotify-white truncate">{activeTitle}</h2>
           )}
+          <NewThreadButton compact />
         </div>
         <div className="flex-1 flex flex-col overflow-hidden">
           {isDeepAgentDetail ? <DeepAgentChat /> : <ChatView />}
@@ -260,7 +262,10 @@ export default function ThreadsPage() {
   return (
     <div className="h-full flex flex-col bg-white overflow-hidden">
       <div className="px-4 py-3 border-b border-spotify-gray shrink-0 space-y-3 low:space-y-2">
-        <h1 className="text-lg font-bold text-spotify-white">Threads</h1>
+        <div className="flex items-center gap-3">
+          <h1 className="text-lg font-bold text-spotify-white">Threads</h1>
+          <NewThreadButton />
+        </div>
         <div className="relative">
           <Search
             size={16}

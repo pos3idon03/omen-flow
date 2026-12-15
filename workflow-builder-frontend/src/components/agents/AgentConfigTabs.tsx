@@ -2,6 +2,7 @@ import { useState, useMemo, useEffect, useRef } from 'react';
 import Input from '../shared/Input';
 import TextArea from '../shared/TextArea';
 import Select from '../shared/Select';
+import Toggle from '../shared/Toggle';
 import Button from '../shared/Button';
 import ModelSummary from '../shared/ModelSummary';
 import SaveError from '../shared/SaveError';
@@ -26,12 +27,14 @@ import type {
 } from '../../types/node';
 import { STRATEGY_LABELS } from '../../types/node';
 import { isFieldVisible } from '../../utils/executionModeFields';
+import { hasModel } from '../../utils/savedModel';
 import { useToolStore } from '../../stores/toolStore';
 import { usePromptStore } from '../../stores/promptStore';
 import { useTemplateStore } from '../../stores/templateStore';
 import { useRAGStore } from '../../stores/ragStore';
 import { useUIStore } from '../../stores/uiStore';
 import type { PIIGuardConfig, PIIStrategy, PIITypeKey } from '../../types/workflow';
+import { HOLD_BACK_IMAGES_HELP } from '../../types/workflow';
 import {
   Cpu, Wrench, BookOpen, Shield,
   Plus, Trash2, Users, FileSpreadsheet, ChevronDown, Save, Database, X,
@@ -90,52 +93,10 @@ const DEFAULT_PII_CONFIG: PIIGuardConfig = {
   strategy: 'redact',
   pii_types: ['email', 'credit_card', 'phone', 'ssn', 'ip', 'api_key'],
   apply_to_input: true,
+  hold_back_images: false,
   apply_to_output: false,
   whitelisted_emails: [],
 };
-
-function PIIToggle({
-  checked,
-  onChange,
-  label,
-  description,
-}: {
-  checked: boolean;
-  onChange: (v: boolean) => void;
-  label: string;
-  description?: string;
-}) {
-  return (
-    <label className="flex items-center justify-between gap-3 cursor-pointer group">
-      <div className="flex-1 min-w-0">
-        <span className="text-sm text-spotify-white font-medium">{label}</span>
-        {description && (
-          <p className="text-xs text-spotify-silver mt-0.5">{description}</p>
-        )}
-      </div>
-      <div
-        role="switch"
-        aria-checked={checked}
-        tabIndex={0}
-        onKeyDown={(e) => {
-          if (e.key === ' ' || e.key === 'Enter') {
-            e.preventDefault();
-            onChange(!checked);
-          }
-        }}
-        onClick={() => onChange(!checked)}
-        className={`relative inline-flex h-5 w-9 shrink-0 rounded-full transition-colors duration-200
-          ${checked ? 'bg-spotify-green' : 'bg-spotify-gray'}`}
-      >
-        <span
-          className={`pointer-events-none inline-block h-4 w-4 rounded-full bg-white shadow
-            transform transition-transform duration-200 mt-0.5
-            ${checked ? 'translate-x-4 ml-0.5' : 'translate-x-0.5'}`}
-        />
-      </div>
-    </label>
-  );
-}
 
 export default function AgentConfigTabs({
   name,
@@ -317,14 +278,12 @@ export default function AgentConfigTabs({
               <div className="flex items-center justify-between">
                 <p className="text-sm text-spotify-silver">LLM Configuration</p>
                 <Button size="sm" variant="secondary" onClick={() => setLlmModalOpen(true)}>
-                  <Cpu size={12} /> {config.llm_config ? 'Change' : 'Select'}
+                  <Cpu size={12} /> {hasModel(config.llm_config as InlineLLMConfig | undefined) ? 'Change' : 'Select'}
                 </Button>
               </div>
-              {config.llm_config != null && (
-                <div className="bg-spotify-gray rounded-lg p-3 text-sm text-spotify-silver">
-                  <ModelSummary config={config.llm_config as InlineLLMConfig} />
-                </div>
-              )}
+              <div className="bg-spotify-gray rounded-lg p-3 text-sm text-spotify-silver">
+                <ModelSummary config={config.llm_config as InlineLLMConfig | undefined} />
+              </div>
             </div>
           )}
 
@@ -582,7 +541,7 @@ export default function AgentConfigTabs({
                   <p className="text-sm text-spotify-silver">PII Guardrails</p>
                 </div>
 
-                <PIIToggle
+                <Toggle
                   checked={piiCfg.enabled}
                   onChange={(v) => patchPii({ enabled: v })}
                   label="Enable PII guardrails"
@@ -608,7 +567,7 @@ export default function AgentConfigTabs({
                       </p>
                       <div className="grid grid-cols-2 gap-2">
                         {ALL_PII_TYPES.map(({ key, label }) => (
-                          <PIIToggle
+                          <Toggle
                             key={key}
                             checked={piiCfg.pii_types.includes(key)}
                             onChange={() => togglePiiType(key)}
@@ -622,13 +581,20 @@ export default function AgentConfigTabs({
                       <p className="text-sm text-spotify-silver font-medium mb-3">
                         Scan direction
                       </p>
-                      <PIIToggle
+                      <Toggle
                         checked={piiCfg.apply_to_input}
                         onChange={(v) => patchPii({ apply_to_input: v })}
                         label="Scan user input"
                         description="Check messages sent to the LLM"
                       />
-                      <PIIToggle
+                      <Toggle
+                        checked={piiCfg.apply_to_input && !!piiCfg.hold_back_images}
+                        onChange={(v) => patchPii({ hold_back_images: v })}
+                        label="Hold back images"
+                        description={HOLD_BACK_IMAGES_HELP}
+                        disabled={!piiCfg.apply_to_input}
+                      />
+                      <Toggle
                         checked={piiCfg.apply_to_output}
                         onChange={(v) => patchPii({ apply_to_output: v })}
                         label="Scan LLM output"
@@ -1082,7 +1048,10 @@ export default function AgentConfigTabs({
                 <Input label="Max Tool Result Chars" type="number" placeholder="50000" value={String(config.max_tool_result_chars ?? 50000)} onChange={(e) => updateConfig('max_tool_result_chars', Math.max(1000, parseInt(e.target.value) || 50000))} />
               )}
               {isFieldVisible(currentMode, 'max_llm_retries') && (
-                <Input label="Max LLM Retries" type="number" placeholder="3" value={String(config.max_llm_retries ?? 3)} onChange={(e) => updateConfig('max_llm_retries', Math.max(1, parseInt(e.target.value) || 3))} />
+                <div>
+                  <Input label="Max LLM Retries" type="number" placeholder="3" value={String(config.max_llm_retries ?? 3)} onChange={(e) => updateConfig('max_llm_retries', Math.max(1, parseInt(e.target.value) || 3))} />
+                  <p className="text-xs text-spotify-silver mt-1">How often the agent tries to go on when the model's tool calls cannot be read. The first try asks the model three times.</p>
+                </div>
               )}
               {isFieldVisible(currentMode, 'summary_max_len') && (
                 <Input label="Summary Max Length" type="number" placeholder="500" value={String(config.summary_max_len ?? 500)} onChange={(e) => updateConfig('summary_max_len', Math.max(100, parseInt(e.target.value) || 500))} />
@@ -1121,6 +1090,7 @@ export default function AgentConfigTabs({
                     value={String(config.pdf_ocr_mode || 'paddleocr')}
                     onChange={(e) => updateConfig('pdf_ocr_mode', e.target.value)}
                     options={[
+                      { value: 'auto', label: 'Automatic' },
                       { value: 'paddleocr', label: 'PaddleOCR' },
                       { value: 'pymupdf', label: 'PyMuPDF' },
                       { value: 'markitdown', label: 'MarkItDown' },
@@ -1130,6 +1100,8 @@ export default function AgentConfigTabs({
                   <p className="text-[10px] text-spotify-lightgray mt-1">
                     {String(config.pdf_ocr_mode || 'paddleocr') === 'paddleocr'
                       ? 'PaddleOCR reads the visual layout of the PDF. Best for invoices, scanned documents, and complex layouts.'
+                      : String(config.pdf_ocr_mode) === 'auto'
+                        ? 'Automatic reads the text of the file directly and uses the vision model only for scanned pages.'
                       : String(config.pdf_ocr_mode) === 'markitdown'
                         ? 'MarkItDown converts the entire PDF to Markdown in a single call. Best for text-rich documents where full content is needed at once.'
                         : String(config.pdf_ocr_mode) === 'llm_ocr'

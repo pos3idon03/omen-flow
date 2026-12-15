@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
 import Modal from '../shared/Modal';
 import Select from '../shared/Select';
+import Toggle from '../shared/Toggle';
 import Input from '../shared/Input';
 import Button from '../shared/Button';
 import { X } from 'lucide-react';
 import type { PIIGuardConfig, PIIStrategy, PIITypeKey } from '../../types/workflow';
+import { HOLD_BACK_IMAGES_HELP } from '../../types/workflow';
 
 const ALL_PII_TYPES: { key: PIITypeKey; label: string }[] = [
   { key: 'email', label: 'Email addresses' },
@@ -26,6 +28,7 @@ const DEFAULT_CONFIG: PIIGuardConfig = {
   strategy: 'redact',
   pii_types: ['email', 'credit_card', 'phone', 'ssn', 'ip', 'api_key'],
   apply_to_input: true,
+  hold_back_images: false,
   apply_to_output: false,
   whitelisted_emails: [],
 };
@@ -35,49 +38,6 @@ interface GuardrailsModalProps {
   onClose: () => void;
   onSave: (config: PIIGuardConfig) => Promise<void>;
   currentConfig: PIIGuardConfig | null;
-}
-
-function Toggle({
-  checked,
-  onChange,
-  label,
-  description,
-}: {
-  checked: boolean;
-  onChange: (v: boolean) => void;
-  label: string;
-  description?: string;
-}) {
-  return (
-    <label className="flex items-center justify-between gap-3 cursor-pointer group">
-      <div className="flex-1 min-w-0">
-        <span className="text-sm text-spotify-white font-medium">{label}</span>
-        {description && (
-          <p className="text-xs text-spotify-silver mt-0.5">{description}</p>
-        )}
-      </div>
-      <div
-        role="switch"
-        aria-checked={checked}
-        tabIndex={0}
-        onKeyDown={(e) => {
-          if (e.key === ' ' || e.key === 'Enter') {
-            e.preventDefault();
-            onChange(!checked);
-          }
-        }}
-        onClick={() => onChange(!checked)}
-        className={`relative inline-flex h-5 w-9 shrink-0 rounded-full transition-colors duration-200
-          ${checked ? 'bg-spotify-green' : 'bg-spotify-gray'}`}
-      >
-        <span
-          className={`pointer-events-none inline-block h-4 w-4 rounded-full bg-white shadow
-            transform transition-transform duration-200 mt-0.5
-            ${checked ? 'translate-x-4 ml-0.5' : 'translate-x-0.5'}`}
-        />
-      </div>
-    </label>
-  );
 }
 
 export default function GuardrailsModal({
@@ -179,6 +139,13 @@ export default function GuardrailsModal({
                 onChange={(v) => patch({ apply_to_input: v })}
                 label="Scan user input"
                 description="Check messages sent to the LLM"
+              />
+              <Toggle
+                checked={config.apply_to_input && !!config.hold_back_images}
+                onChange={(v) => patch({ hold_back_images: v })}
+                label="Hold back images"
+                description={HOLD_BACK_IMAGES_HELP}
+                disabled={!config.apply_to_input}
               />
               <Toggle
                 checked={config.apply_to_output}

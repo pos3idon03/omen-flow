@@ -96,11 +96,11 @@ export default function AgentsPage() {
   }, [agents, search]);
 
   const modelLabel = useCallback((config: Record<string, unknown>): string => {
-    const llm = config?.llm_config as InlineLLMConfig | undefined;
-    const model = llm && modelOf(llm, { configs, loaded });
+    const model = modelOf(config?.llm_config as InlineLLMConfig | undefined, { configs, loaded });
+    if (model === 'default') return 'System default';
     if (model === 'missing') return 'Deleted model';
     if (model === null) return '...';
-    return model?.name || 'Not set';
+    return model.name;
   }, [configs, loaded]);
 
   const sortAccessors = useMemo<Record<string, (a: StandaloneAgent) => string | number | null>>(

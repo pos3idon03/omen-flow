@@ -9,15 +9,14 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, Tool
 from app.features.workflow.agent_text import failed_text, note
 from app.utils.image_upload import MARKDOWN_IMAGE_RE, NOT_STORED, extract_and_upload_images
 from app.utils.llm_content import extract_text_content
-from app.utils.llm_compat.gemini import (
-    MalformedFunctionCallError,
-    _is_malformed_function_call,
-)
+from app.utils.llm_compat import FallbackModel, MalformedFunctionCallError, VendorAdapter, invoke_model
 from app.utils.llm_compat.shared import has_tool_calls as _has_tool_calls
 from app.utils.logger import get_logger
 from app.utils.model_errors import name_for_logs
 from app.utils.semantic_failure import detect_semantic_failure
 
+from .manuals import Manuals
+from .reviewed_calls import not_run
 from .schema_utils import GuardApprovalRequired
 from .tool_execution import execute_tool_calls
 from .tool_recovery import _MAX_RECOVERY_ATTEMPTS
@@ -26,7 +25,7 @@ from .tool_recovery_middleware import ToolRecoveryMiddleware
 logger = get_logger(__name__)
 
 MAX_TOOL_ROUNDS = 30
-_MAX_CONSECUTIVE_LLM_FAILURES = 3
+DEFAULT_ATTEMPTS_TO_GO_ON = 3
 
 _TOOL_MENTION_HINT_PHRASES = re.compile(
     r"(?:please\s+confirm|would\s+you\s+like\s+(?:me\s+)?to\s+proceed|"
@@ -156,6 +155,18 @@ def _declares_tool_intent_without_calling(
     if not mentioned:
         return False
     return bool(_TOOL_INTENT_PHRASES.search(content))
+
+
+def _unanswered(messages: list[Any]) -> list[ToolMessage]:
+    """An answer for each call of the last turn that broke off without one: no model takes a call that has none."""
+    last = next((i for i in reversed(range(len(messages))) if _has_tool_calls(messages[i])), None)
+    if last is None:
+        return []
+    answered = {m.tool_call_id for m in messages[last:] if isinstance(m, ToolMessage)}
+    return [
+        not_run(call, f"'{call.get('name', '')}' broke off. It is not known whether it was done.", did_not_run=False)
+        for call in messages[last].tool_calls if call.get("id") not in answered
+    ]
 
 
 def _get_completed_tool_names(messages: list[Any]) -> list[str]:
@@ -326,54 +337,6 @@ def _build_malformed_fc_recovery(
     return " ".join(parts)
 
 
-def _jit_inject_tool_instructions(
-    tool_calls: list[dict[str, Any]],
-    tool_metadata: list[dict[str, str]],
-    already_injected: set[str],
-    new_messages: list[Any],
-    node_name: str,
-) -> None:
-    """Inject toolkit reference docs for newly-used source tools.
-
-    After each tool execution round, checks which ``source_tool`` values
-    were invoked.  For any source not yet injected, appends a
-    ``HumanMessage`` with the toolkit reference so the LLM has the
-    correct API docs before its next turn.
-
-    Mutates *already_injected* and *new_messages* in place.
-    """
-    from app.features.workflow.prompt_builder import build_tool_instructions
-
-    tool_name_to_source: dict[str, str] = {}
-    for meta in tool_metadata:
-        src = meta.get("source_tool", "").strip()
-        name = meta.get("name", "").strip()
-        if src and name:
-            tool_name_to_source[name] = src
-
-    called_sources: set[str] = set()
-    for tc in tool_calls:
-        tc_name = tc.get("name", "")
-        src = tool_name_to_source.get(tc_name)
-        if src:
-            called_sources.add(src)
-
-    new_sources = called_sources - already_injected
-    if not new_sources:
-        return
-
-    jit_text = build_tool_instructions(tool_metadata, new_sources)
-    if jit_text:
-        new_messages.append(HumanMessage(
-            content=f"SYSTEM: Reference for tools you just used:\n\n{jit_text}",
-        ))
-        already_injected |= new_sources
-        logger.info(
-            "Agent '%s': JIT-injected instructions for %d new source(s): %s",
-            node_name, len(new_sources), ", ".join(sorted(new_sources)),
-        )
-
-
 async def run_solo(
     *,
     messages: list[Any],
@@ -384,50 +347,54 @@ async def run_solo(
     guard_configs: dict[str, dict[str, Any]],
     publish_status: Any = None,
     execute_tool_calls_fn: Any = None,
-    invoker: Any = None,
-    normalizer: Any = None,
+    adapter: VendorAdapter,
     max_tool_rounds: int = MAX_TOOL_ROUNDS,
-    max_llm_retries: int = _MAX_CONSECUTIVE_LLM_FAILURES,
+    max_llm_retries: int = DEFAULT_ATTEMPTS_TO_GO_ON,
     max_recovery_attempts: int = _MAX_RECOVERY_ATTEMPTS,
-    fallback_llm_factories: list[Any] | None = None,
+    fallbacks: list[FallbackModel] | None = None,
     is_image_model: bool = False,
     tool_name_to_skill_id: dict[str, str] | None = None,
-    tool_metadata: list[dict[str, str]] | None = None,
-    injected_sources: set[str] | None = None,
+    manuals: Manuals | None = None,
     transcript: list[Any] | None = None,
+    llm: Any = None,
 ) -> tuple[list[Any], str, list[dict[str, Any]]]:
     """Standard ReAct loop: call LLM, execute tools, repeat.
 
-    Follow-up LLM invocations inside the tool loop are individually guarded:
-    transient failures produce a recovery ``AIMessage`` so the loop can
-    continue instead of killing the entire agent.  Only after
-    ``max_llm_retries`` consecutive follow-up failures does the error
-    propagate to the outer handler.
+    ``max_llm_retries`` is how many attempts the agent has to go on after a round of
+    tools, while its model makes calls that cannot be read. In the first one
+    ``invoke_model`` asks each model three times. Before each further one the agent is
+    told what it has done so far, and each model is asked once: so a model is asked at
+    most ``max_llm_retries`` + 2 times. No tool runs again for this, and the next
+    round begins to count anew. Only calls that cannot be read count: those of the first
+    model, whatever the fallback models fail with, and those of the last fallback model
+    when the first one failed otherwise. Any other failure ends the work at once, as
+    ``invoke_model`` has tried again by itself. The agent is then marked as failed, and
+    what it has done until then is returned.
 
     When a tool hits the permanent-failure threshold, a structured recovery
     nudge is injected into the conversation so the LLM can replan with
     corrected parameters or alternative tools.  Human escalation only
     happens after ``max_recovery_attempts`` nudges are exhausted.
 
-    When *fallback_llm_factories* is provided, any LLM failure that
+    When *fallbacks* is provided, any LLM failure that
     exhausts retries on the primary model will automatically try secondary
     and tertiary system LLMs before giving up.
 
     With ``transcript`` the agent goes on after a pause: that is what it and its
     tools have said so far. It is part of the returned messages, and its tool
     rounds count, so rejected calls cannot be repeated beyond ``max_tool_rounds``.
+
+    ``llm``, the model without tools, sums up a long conversation.
     """
-    if invoker is None:
-        from app.utils.llm_compat.gemini import GeminiInvokeStrategy
-        invoker = GeminiInvokeStrategy()
-    if normalizer is None:
-        from app.utils.llm_compat.gemini import GeminiNormalizer
-        normalizer = GeminiNormalizer()
-
     from app.utils.llm_compat.context_manager import manage_context
-    messages = await manage_context(messages, llm_followup)
+    messages = await manage_context(messages, llm or llm_followup)
 
-    _available_tool_names = list(tool_map.keys()) if tool_map else None
+    async def ask(model: Any, given: list[Any], **limits: int) -> AIMessage:
+        if manuals:
+            given = manuals.added_to(given, new_messages, tool_map)
+        return await invoke_model(
+            model, given, adapter=adapter, node_name=node_name, fallbacks=fallbacks, available_tool_names=list(tool_map), **limits,
+        )
 
     transcript = transcript or []
     new_messages: list[Any] = list(transcript)
@@ -447,16 +414,11 @@ async def run_solo(
 
     try:
         t0 = time.monotonic()
-        response = await invoker.invoke_with_retry(
-            first_llm, so_far, node_name=node_name,
-            fallback_llm_factories=fallback_llm_factories,
-            available_tool_names=_available_tool_names,
-        )
+        response = await ask(first_llm, so_far)
         logger.info(
             "Agent '%s' initial LLM call: %.1fs",
             node_name, time.monotonic() - t0,
         )
-        response = normalizer.normalize_ai_message(response)
         response = await extract_and_upload_images(response)
 
         if is_image_model and not _made_an_image(response):
@@ -469,16 +431,11 @@ async def run_solo(
                 nudge = HumanMessage(content=_IMAGE_GEN_NUDGE)
                 full_nudge = so_far + [response, nudge]
                 t_img = time.monotonic()
-                response = await invoker.invoke_with_retry(
-                    llm_with_tools, full_nudge, node_name=node_name,
-                    fallback_llm_factories=fallback_llm_factories,
-                    available_tool_names=_available_tool_names,
-                )
+                response = await ask(llm_with_tools, full_nudge)
                 logger.info(
                     "Agent '%s' image-gen nudge LLM call: %.1fs",
                     node_name, time.monotonic() - t_img,
                 )
-                response = normalizer.normalize_ai_message(response)
                 response = await extract_and_upload_images(response)
                 if _made_an_image(response):
                     break
@@ -491,18 +448,12 @@ async def run_solo(
                     )
                     status = "failure:image_generation_failed"
 
-        if (not is_image_model) and tool_map and (
-            _is_malformed_function_call(response) or _is_empty_response(response)
-        ):
-            reason = (
-                "MALFORMED_FUNCTION_CALL" if _is_malformed_function_call(response)
-                else "empty response"
-            )
+        if not is_image_model and tool_map and _is_empty_response(response):
             for _empty_retry in range(_MAX_INITIAL_EMPTY_RETRIES):
                 logger.warning(
-                    "Agent '%s' initial LLM call returned %s "
+                    "Agent '%s' initial LLM call returned an empty response "
                     "(retry %d/%d) — nudging to produce output",
-                    node_name, reason, _empty_retry + 1,
+                    node_name, _empty_retry + 1,
                     _MAX_INITIAL_EMPTY_RETRIES,
                 )
                 nudge = HumanMessage(
@@ -515,18 +466,13 @@ async def run_solo(
                 )
                 full_nudge = so_far + [response, nudge]
                 t_retry = time.monotonic()
-                response = await invoker.invoke_with_retry(
-                    llm_with_tools, full_nudge, node_name=node_name,
-                    fallback_llm_factories=fallback_llm_factories,
-                    available_tool_names=_available_tool_names,
-                )
+                response = await ask(llm_with_tools, full_nudge)
                 logger.info(
                     "Agent '%s' empty-response recovery LLM call: %.1fs",
                     node_name, time.monotonic() - t_retry,
                 )
-                response = normalizer.normalize_ai_message(response)
                 response = await extract_and_upload_images(response)
-                if not _is_empty_response(response) and not _is_malformed_function_call(response):
+                if not _is_empty_response(response):
                     break
             else:
                 if _is_empty_response(response):
@@ -553,16 +499,11 @@ async def run_solo(
             )
             full_nudge = so_far + [response, nudge]
             t_nudge = time.monotonic()
-            response = await invoker.invoke_with_retry(
-                llm_with_tools, full_nudge, node_name=node_name,
-                fallback_llm_factories=fallback_llm_factories,
-                available_tool_names=_available_tool_names,
-            )
+            response = await ask(llm_with_tools, full_nudge)
             logger.info(
                 "Agent '%s' tool-nudge LLM call: %.1fs",
                 node_name, time.monotonic() - t_nudge,
             )
-            response = normalizer.normalize_ai_message(response)
             response = await extract_and_upload_images(response)
 
         if tool_map and not transcript and _declares_tool_intent_without_calling(response, tool_map):
@@ -581,20 +522,14 @@ async def run_solo(
             )
             full_nudge = so_far + [response, nudge]
             t_nudge = time.monotonic()
-            response = await invoker.invoke_with_retry(
-                llm_with_tools, full_nudge, node_name=node_name,
-                fallback_llm_factories=fallback_llm_factories,
-                available_tool_names=_available_tool_names,
-            )
+            response = await ask(llm_with_tools, full_nudge)
             logger.info(
                 "Agent '%s' tool-intent-nudge LLM call: %.1fs",
                 node_name, time.monotonic() - t_nudge,
             )
-            response = normalizer.normalize_ai_message(response)
             response = await extract_and_upload_images(response)
 
         new_messages.append(response)
-        consecutive_llm_failures = 0
         while (
             tool_map
             and _has_tool_calls(response)
@@ -612,8 +547,8 @@ async def run_solo(
             )
             tools_elapsed = time.monotonic() - t_tools
 
-            recovery_action = await recovery.process_tool_results(tool_results)
             new_messages.extend(tool_results)
+            recovery_action = await recovery.process_tool_results(tool_results)
 
             if recovery_action.type == "escalate":
                 pending_guard = [{"ask": recovery_action.escalation_data}]
@@ -626,16 +561,6 @@ async def run_solo(
 
             if publish_status:
                 await publish_status("thinking")
-
-            # JIT: inject toolkit instructions for newly-used sources
-            if tool_metadata and response.tool_calls:
-                _jit_inject_tool_instructions(
-                    response.tool_calls,
-                    tool_metadata,
-                    injected_sources or set(),
-                    new_messages,
-                    node_name,
-                )
 
             full_history = messages + new_messages
 
@@ -650,100 +575,31 @@ async def run_solo(
                 full_history = [*full_history, nudge]
 
             t_llm = time.monotonic()
-            try:
-                response = await invoker.invoke_with_retry(
-                    llm_followup, full_history, node_name=node_name,
-                    fallback_llm_factories=fallback_llm_factories,
-                    available_tool_names=_available_tool_names,
-                )
-                if _is_malformed_function_call(response):
-                    consecutive_llm_failures += 1
+            failed_attempts = 0
+            while True:
+                try:
+                    limits = {"broken_call_attempts": 1} if failed_attempts else {}
+                    response = await ask(llm_followup, full_history, **limits)
+                    break
+                except MalformedFunctionCallError as mfc_exc:
+                    failed_attempts += 1
                     logger.warning(
-                        "Agent '%s' LLM follow-up returned MALFORMED_FUNCTION_CALL "
-                        "(attempt %d/%d, round %d)",
-                        node_name, consecutive_llm_failures,
-                        max_llm_retries, rounds,
+                        "Agent '%s' MalformedFunctionCallError recovery "
+                        "(attempt %d/%d, round %d): %s",
+                        node_name, failed_attempts,
+                        max_llm_retries, rounds, type(mfc_exc).__name__,
                     )
-                    if consecutive_llm_failures >= max_llm_retries:
-                        raise RuntimeError(
-                            f"MALFORMED_FUNCTION_CALL persisted after "
-                            f"{consecutive_llm_failures} attempts"
-                        )
+                    if failed_attempts >= max_llm_retries:
+                        raise
                     completed = _get_completed_tool_names(new_messages)
                     download_tool = _find_available_download_tool(tool_map)
                     filename = _extract_created_filename(new_messages)
-                    recovery_nudge = HumanMessage(
+                    new_messages.append(HumanMessage(
                         content=_build_malformed_fc_recovery(
                             completed, download_tool, filename,
                         ),
-                    )
-                    new_messages.append(recovery_nudge)
-                    full_history = messages + new_messages
-                    response = await invoker.invoke_with_retry(
-                        llm_followup, full_history, node_name=node_name,
-                        fallback_llm_factories=fallback_llm_factories,
-                        available_tool_names=_available_tool_names,
-                    )
-                    if not _is_malformed_function_call(response):
-                        consecutive_llm_failures = 0
-                else:
-                    consecutive_llm_failures = 0
-            except GuardApprovalRequired:
-                raise
-            except MalformedFunctionCallError as mfc_exc:
-                consecutive_llm_failures += 1
-                logger.warning(
-                    "Agent '%s' MalformedFunctionCallError recovery "
-                    "(attempt %d/%d, round %d): %s",
-                    node_name, consecutive_llm_failures,
-                    max_llm_retries, rounds, type(mfc_exc).__name__,
-                )
-                if consecutive_llm_failures >= max_llm_retries:
-                    raise
-                completed = _get_completed_tool_names(new_messages)
-                download_tool = _find_available_download_tool(tool_map)
-                filename = _extract_created_filename(new_messages)
-                recovery_nudge = HumanMessage(
-                    content=_build_malformed_fc_recovery(
-                        completed, download_tool, filename,
-                    ),
-                )
-                new_messages.append(recovery_nudge)
-                full_history = messages + new_messages
-                try:
-                    response = await invoker.invoke_with_retry(
-                        llm_followup, full_history, node_name=node_name,
-                        fallback_llm_factories=fallback_llm_factories,
-                        available_tool_names=_available_tool_names,
-                    )
-                    consecutive_llm_failures = 0
-                except GuardApprovalRequired:
-                    raise
-                except Exception:
-                    response = AIMessage(
-                        content=(
-                            "The tool call could not be completed due to repeated "
-                            "formatting errors. All previous work is preserved."
-                        ),
-                    )
-            except Exception as llm_exc:
-                consecutive_llm_failures += 1
-                logger.warning(
-                    "Agent '%s' LLM follow-up failed (attempt %d/%d, round %d): %s",
-                    node_name,
-                    consecutive_llm_failures,
-                    max_llm_retries,
-                    rounds,
-                    type(llm_exc).__name__,
-                )
-                if consecutive_llm_failures >= max_llm_retries:
-                    raise
-                response = AIMessage(
-                    content=(
-                        "The previous tool results could not be processed due to a "
-                        "temporary error. Let me try a different approach."
-                    ),
-                )
+                    ))
+                    full_history = prune_document_page_messages(messages + new_messages)
             llm_elapsed = time.monotonic() - t_llm
 
             logger.info(
@@ -751,7 +607,6 @@ async def run_solo(
                 node_name, rounds, tools_elapsed, llm_elapsed,
             )
 
-            response = normalizer.normalize_ai_message(response)
             response = await extract_and_upload_images(response)
             new_messages.append(response)
 
@@ -814,12 +669,7 @@ async def run_solo(
             new_messages.append(intent_nudge)
             full_history = messages + new_messages
             try:
-                response = await invoker.invoke_with_retry(
-                    llm_followup, full_history, node_name=node_name,
-                    fallback_llm_factories=fallback_llm_factories,
-                    available_tool_names=_available_tool_names,
-                )
-                response = normalizer.normalize_ai_message(response)
+                response = await ask(llm_followup, full_history)
                 response = await extract_and_upload_images(response)
                 new_messages.append(response)
 
@@ -832,12 +682,7 @@ async def run_solo(
                     )
                     new_messages.extend(tool_results)
                     full_history = messages + new_messages
-                    response = await invoker.invoke_with_retry(
-                        llm_followup, full_history, node_name=node_name,
-                        fallback_llm_factories=fallback_llm_factories,
-                        available_tool_names=_available_tool_names,
-                    )
-                    response = normalizer.normalize_ai_message(response)
+                    response = await ask(llm_followup, full_history)
                     response = await extract_and_upload_images(response)
                     new_messages.append(response)
                     logger.info(
@@ -854,6 +699,10 @@ async def run_solo(
                     "Agent '%s' tool-intent nudge failed: %s",
                     node_name, type(intent_exc).__name__,
                 )
+                new_messages += _unanswered(new_messages)
+                if isinstance(new_messages[-1], ToolMessage):
+                    new_messages.append(AIMessage(content=failed_text(intent_exc)))
+                    status = f"failure:{type(intent_exc).__name__}"
                 break
 
         download_tool = _find_available_download_tool(tool_map) if status == "success" else None
@@ -907,12 +756,7 @@ async def run_solo(
             new_messages.append(nudge)
             full_history = messages + new_messages
             try:
-                response = await invoker.invoke_with_retry(
-                    llm_followup, full_history, node_name=node_name,
-                    fallback_llm_factories=fallback_llm_factories,
-                    available_tool_names=_available_tool_names,
-                )
-                response = normalizer.normalize_ai_message(response)
+                response = await ask(llm_followup, full_history)
                 response = await extract_and_upload_images(response)
                 new_messages.append(response)
                 if _has_tool_calls(response):
@@ -923,12 +767,7 @@ async def run_solo(
                     )
                     new_messages.extend(tool_results)
                     full_history = messages + new_messages
-                    response = await invoker.invoke_with_retry(
-                        llm_followup, full_history, node_name=node_name,
-                        fallback_llm_factories=fallback_llm_factories,
-                        available_tool_names=_available_tool_names,
-                    )
-                    response = normalizer.normalize_ai_message(response)
+                    response = await ask(llm_followup, full_history)
                     response = await extract_and_upload_images(response)
                     new_messages.append(response)
                     logger.info(
@@ -944,6 +783,10 @@ async def run_solo(
                     "Agent '%s' download-link nudge failed: %s",
                     node_name, type(dl_exc).__name__,
                 )
+                new_messages += _unanswered(new_messages)
+                if isinstance(new_messages[-1], ToolMessage):
+                    new_messages.append(AIMessage(content=failed_text(dl_exc)))
+                    status = f"failure:{type(dl_exc).__name__}"
 
         if (
             status == "success"
@@ -1005,7 +848,7 @@ async def run_solo(
 
     except Exception as e:
         logger.error("Agent '%s' failed: %s", node_name, name_for_logs(e))
-        new_messages = [*transcript, AIMessage(content=failed_text(e))]
+        new_messages += [*_unanswered(new_messages), AIMessage(content=failed_text(e))]
         status = f"failure:{type(e).__name__}"
 
     if status == "success" and new_messages:

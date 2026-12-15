@@ -67,6 +67,16 @@ automatically). To change it:
 The backend also reads models configured in the UI (stored in the database),
 which take precedence over `LLM_MODEL`.
 
+An agent whose PDF mode is `auto`, such as the General Assistant, reads attached files in the backend:
+PDF, Word, Excel, PowerPoint, HTML and text files, without another service. Only the scanned pages of
+a PDF go to a model, with one call per page. `PDF_OCR_MAX_PAGES` (default 50) limits those pages for
+one PDF; pages with text are always read. With `llm_ocr` a model reads every page of a PDF, and the
+limit is for all of them. The agent is told which pages were not read. Files are read in short
+processes, at most 3 at once in the backend and 3 in the worker. A normal Word file needs 200 MB and a
+PDF 60 MB. Each process may reserve 900 MB of addresses, which is at most about 620 MB of memory. One
+file gets 180 seconds of work and about 10 million characters of text. The agent is told when there
+was more.
+
 ## Web search for agents
 
 - **SearXNG** (`mcp` profile) needs no key. Google, Startpage and others block it, so
@@ -416,6 +426,8 @@ Update the backend, the worker and both frontends together, as this command does
 an older page cannot answer the approvals of a newer backend. People who have the
 builder or the chat open must reload the page.
 
+Choose an embedding model in Settings: `MEMORY_EMBEDDING_MODEL` and the old default are gone, and without one no new memories are made and only pinned ones are found.
+
 From a version with Google Search, Google Maps, URL Context and Code Execution:
 
 - These four tools worked only with Gemini models and are gone. Agents that had one run without
@@ -425,6 +437,25 @@ From a version with Google Search, Google Maps, URL Context and Code Execution:
 - Migration `083` deletes the four tools and takes them out of saved agents and workflows. Stop
   the old backend and worker before it runs: an old backend that starts after it adds the tools
   again, and the migration does not run twice.
+
+From a version in which every new node got the model Gemini 2.5 Flash (before migration `084`):
+
+- Nodes and agents that still have that old default use the primary model from now on. Their prompts
+  and data go to the vendor of that model. A model that somebody chose stays.
+- Before the update, set a primary model in Settings, or `LLM_MODEL`. Without either, the small
+  local Ollama model is used.
+- The migration cannot be undone. To be able to go back, dump the tables `nodes` and
+  `standalone_agents` first, into a file that only you can read, as it can hold keys:
+
+  ```bash
+  (umask 077; docker exec app-db sh -c \
+    'pg_dump -Fc -t nodes -t standalone_agents -U "$POSTGRES_USER" "$POSTGRES_DB"' > ~/before-084.dump)
+  ```
+
+- Reload open builder pages: an old page still gives new nodes the old default.
+- An old export brings the old default back when it is imported. Choose the model again there.
+- A model of Vertex AI that was saved with a web address as its base URL no longer works. Empty the
+  field or enter a Google location, such as `europe-west1`.
 
 From a version before sign-ins had an end (gateway migration `007`):
 

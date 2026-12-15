@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.features.evaluation.judge_model import NOT_CHECKED, answer_text, ask_judge, log_judge_usage
+from app.utils.errors import PIIDetectedError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -115,12 +116,13 @@ class TaskValidationResult:
     retry_instruction: str
     confidence: float = 1.0
     checked: bool = True  # False when no judge gave a verdict
+    blocked: bool = False  # the guard for personal data kept it from every judge: that says nothing about the work
 
 
-def _not_checked(why: str) -> TaskValidationResult:
+def _not_checked(why: str, *, blocked: bool = False) -> TaskValidationResult:
     return TaskValidationResult(
         satisfied=True, reason=f"{NOT_CHECKED}: {why}" if why else "", retry_instruction="",
-        confidence=0.0, checked=False,
+        confidence=0.0, checked=False, blocked=blocked,
     )
 
 
@@ -183,8 +185,11 @@ async def validate_agent_task(
     workflow_id: str = "",
     workflow_name: str = "",
     plan_context: str = "",
+    pii_guard_config: dict[str, Any] | None = None,
 ) -> TaskValidationResult:
     """Evaluate whether *agent_output* satisfies *task_instruction*.
+
+    ``pii_guard_config`` is that of the agent, or of its workflow.
 
     Returns ``satisfied=True, checked=False`` on any internal error so
     workflows are never blocked by the validation layer.
@@ -202,7 +207,11 @@ async def validate_agent_task(
     try:
         answer, model = await ask_judge(
             TASK_JUDGE_SYSTEM_PROMPT, user_prompt, max_tokens=512, caller=f"task_judge[{node_name}]",
+            pii_guard_config=pii_guard_config,
         )
+    except PIIDetectedError:
+        logger.warning("The guard for personal data kept the output of agent '%s' from the task judge", node_name)
+        return _not_checked("it holds personal data, which the judge may not get.", blocked=True)
     except Exception as exc:
         logger.warning("No task judge for agent '%s' (%s); its output was not checked", node_name, type(exc).__name__)
         return _not_checked("the judge could not be reached.")

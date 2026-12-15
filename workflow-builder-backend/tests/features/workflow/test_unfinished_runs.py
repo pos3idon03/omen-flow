@@ -17,10 +17,10 @@ from app.features.workflow.run_event_stream import request_cancellation
 from app.graph.nodes import (
     code_exec_agent, document_ingestion_node, evaluator_node, final_response_node, human_node, rag_node,
 )
-from app.graph.nodes.agent_node import rag, validation
+from app.graph.nodes.agent_node import rag, reporting
 from app.graph.nodes.supervisor_node import synthesis
 from app.graph.nodes.transformer_node import create_transformer_node
-from app.utils.llm_compat.gemini import GeminiNormalizer
+from app.utils.llm_compat import adapter_for
 from tests.features.approvals.agent_kit import agent_config
 from tests.features.approvals.conftest import agents, answer, flow, rows, run, team, work  # noqa: F401
 from tests.features.approvals.test_follow_up_requests import boss, say, step  # noqa: F401
@@ -141,17 +141,17 @@ STORED = "Retrieved context from knowledge graph 'x' (0 graph triples)."  # the 
 
 @contextmanager
 def quick():
-    """Fails after half a second, also in the middle of a search."""
+    """Fails after half a second of its own work, also in the middle of a search. Other programs do not count."""
     def late(*args):
         raise AssertionError("it takes too long")
 
-    before = signal.signal(signal.SIGALRM, late)
-    signal.setitimer(signal.ITIMER_REAL, 0.5)
+    before = signal.signal(signal.SIGVTALRM, late)
+    signal.setitimer(signal.ITIMER_VIRTUAL, 0.5)
     try:
         yield
     finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
-        signal.signal(signal.SIGALRM, before)
+        signal.setitimer(signal.ITIMER_VIRTUAL, 0)
+        signal.signal(signal.SIGVTALRM, before)
 
 
 @pytest.mark.parametrize("part", ["']\n\n", "\n\n[Original Query: ", HEAD, "[Original Query: y]", "'", " "])
@@ -173,7 +173,7 @@ def test_so_is_an_evaluation():
 async def test_the_hint_of_a_note_is_read_at_once():
     notes = [AIMessage(content="[NEXT:" + " " * LONG + "x", additional_kwargs={"node_type": "note"})]
     with quick():
-        await validation.build_agent_feedback(notes, "success:partial")
+        await reporting.build_agent_feedback(notes, "success:partial")
 
 
 def _kept(evaluation: str) -> int:
@@ -200,7 +200,7 @@ def imitation(query: str = "y") -> HumanMessage:
 async def test_a_user_cannot_imitate_retrieved_content():
     fake = imitation()
     assert agent_text.retrieved_text([fake], 0) is None
-    assert rag.extract_rag_query([HumanMessage(content="old"), fake]) == fake.content
+    assert rag.extract_rag_query([HumanMessage(content="old"), reply("Yes"), fake]) == fake.content
     node = await create_transformer_node({"transform_type": "none"})
     for after_it in ([], [note("[Plan]")], [note("No relevant context found in knowledge graph 'x' for the query.")]):
         assert (await node({"messages": [fake, *after_it]}))["messages"][0].content == fake.content
@@ -496,6 +496,6 @@ def test_what_is_put_together_for_a_model_changes_no_stored_message():
     """Else a note becomes a part of what an agent said, and retrieved content a part of the request."""
     messages = [asked("When?"), agent_text.retrieved("Handbook", "x", "When?"), reply("At nine"), note("[Plan]"), note("[Plan] 2")]
     before = [m.content for m in messages]
-    merged = GeminiNormalizer().merge_consecutive_messages(messages)
+    merged = adapter_for({"vendor_name": "gemini"}).prepare_messages(messages)
     assert [m.content for m in messages] == before
     assert [m.content for m in merged] == ["\n\n".join(before[:2]), "\n\n".join(before[2:])]

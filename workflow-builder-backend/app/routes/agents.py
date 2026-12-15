@@ -29,6 +29,7 @@ from app.dtos.agent_dto import (
 from app.features.agents.agent_planner_manager import stream_agent_planner
 from app.features.agents import agent_planner_history
 from app.features.agents.agent_access_manager import ensure_may_use
+from app.features.agents.general_agent import GENERAL_AGENT_ID
 from app.features.approvals.approval_settings import validate_approval_settings
 from app.features.auth import ownership
 from app.features.auth.context import AuthContext
@@ -279,7 +280,13 @@ async def update_agent(agent_id: str, request: UpdateAgentRequest):
 
 @router.delete("/{agent_id}", status_code=204, dependencies=[Depends(require_builder_dep)])
 async def delete_agent(agent_id: str):
-    """Delete a standalone agent."""
+    """Delete a standalone agent. The general agent stays: everybody's chat needs it."""
+    row = await agent_dal.get_agent(agent_id)  # its id, because Postgres also accepts other spellings of a UUID
+    if row and row["id"] == GENERAL_AGENT_ID:
+        raise HTTPException(
+            status_code=409,
+            detail="The General Assistant is built in and cannot be deleted. You can change it instead.",
+        )
     deleted = await agent_dal.delete_agent(agent_id)
     if not deleted:
         raise HTTPException(status_code=404, detail="Agent not found")

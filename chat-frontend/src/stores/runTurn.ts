@@ -411,6 +411,7 @@ export function turnHandlers(get: Get, set: Set, turn: Turn) {
   const showProgress = (event: SSEEvent) => {
     if (get().runningConversationId !== convId) return;
     const { activeThinking, activeToolCalls, activeTrajectory, activeRoutingSteps, activeDocumentProgress } = get();
+    if (activeDocumentProgress && !event.type.startsWith('doc_')) set({ activeDocumentProgress: null });
 
     if (event.type === 'thinking' && event.content) {
       set({ activeThinking: [...activeThinking, event.content] });
@@ -562,7 +563,8 @@ export function turnHandlers(get: Get, set: Set, turn: Turn) {
     showProgress(event);
     if (event.type === 'chunk' && event.content && event.node !== '__system__') results.push(event.content);
 
-    if (turn.answers && event.type !== 'error' && event.type !== 'thread_id') {
+    // The server reads the files of an answer before it looks whether the question is still open.
+    if (turn.answers && !['error', 'thread_id', 'doc_progress', 'doc_done'].includes(event.type)) {
       turn.answers = undefined;
       if (!turn.recordId && !over) void save(turn, { response: '', message_type: 'pending' });
     }

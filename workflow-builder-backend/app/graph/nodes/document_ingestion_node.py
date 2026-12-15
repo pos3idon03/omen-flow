@@ -6,6 +6,7 @@ RAG store is created per thread and reused across runs; downstream agents
 receive a retrieval tool that filters by ``thread_id``.
 """
 
+import asyncio
 import os
 import re
 import uuid
@@ -14,6 +15,10 @@ from typing import Any, Callable
 from langchain_core.messages import HumanMessage
 
 from app.dal import rag_dal, storage_dal, vector_dal
+from app.features.channels import long_documents
+from app.features.channels.file_processor import TEXT_MIMES
+from app.features.channels.office_text import NotReadableError, read_text_file
+from app.features.guardrails.pii_guardrails import holds_back_images
 from app.features.rag.document_processor import (
     chunk_text,
     chunk_text_sheet_aware,
@@ -23,7 +28,9 @@ from app.features.rag.document_processor import (
 from app.features.rag.embedding_manager import embed_and_store_chunks
 from app.features.rag.model_resolver import resolve_rag_embedding_model
 from app.features.shared_files.whose import may_be_read_by_run
+from app.features.tools.attached_document_tool import named_in
 from app.features.workflow.agent_text import note
+from app.features.workflow.human_message import SERVER_LINE
 from app.graph.state import WorkflowState
 from app.utils.logger import get_logger
 
@@ -47,6 +54,8 @@ _MIME_BY_EXT: dict[str, str] = {
     ".csv": "text/csv",
     ".md": "text/markdown",
     ".txt": "text/plain",
+    ".html": "text/html",
+    ".htm": "text/html",
     ".jpg": "image/jpeg",
     ".jpeg": "image/jpeg",
     ".png": "image/png",
@@ -65,13 +74,20 @@ async def create_document_ingestion_node(config: dict[str, Any]) -> Callable:
 
     embedding_model = await resolve_rag_embedding_model(embedding_model_cfg)
 
-    def ingested(store_id: str, thread_id: str, documents: int, chunks: int) -> dict[str, Any]:
+    pii_guard_config: dict[str, Any] | None = config.get("pii_guard_config")
+
+    def ingested(store_id: str, thread_id: str, documents: int, chunks: int, held_back: int = 0) -> dict[str, Any]:
         summary = (
             f"Ingested {documents} document(s) into knowledge store "
             f"({chunks} chunks indexed, thread={thread_id}). "
             f"Downstream agents can query this store using the "
             f"query_workflow_documents tool."
         )
+        if held_back:
+            summary += (
+                f" {held_back} image{'s' if held_back > 1 else ''} could not be read. "
+                "Tell the user so, because you do not know what is on it."
+            )
         return {
             "messages": [note(summary, agent=node_name)],
             "agent_data": {
@@ -119,6 +135,7 @@ async def create_document_ingestion_node(config: dict[str, Any]) -> Callable:
 
         total_chunks = 0
         processed_docs = 0
+        held_back = 0
 
         for att in attachments:
             filename = att.get("original_name", att.get("filename", "unknown"))
@@ -129,7 +146,7 @@ async def create_document_ingestion_node(config: dict[str, Any]) -> Callable:
                     "DocumentIngestion '%s': using pre-extracted text (%d chars)",
                     node_name, len(pre_extracted),
                 )
-                processed_text = preprocess_text(pre_extracted, clean_whitespace=True)
+                processed_text = await asyncio.to_thread(preprocess_text, pre_extracted, clean_whitespace=True)
                 content_type = _resolve_content_type(att, filename)
                 file_bytes = pre_extracted.encode("utf-8")
             else:
@@ -138,7 +155,9 @@ async def create_document_ingestion_node(config: dict[str, Any]) -> Callable:
                 ):
                     logger.warning("DocumentIngestion '%s': left out a file that is not the sender's", node_name)
                     continue
-                file_bytes_raw = await _get_attachment_bytes(att)
+                content_type = _resolve_content_type(att, filename)
+                raw_text = await _kept_text(att, content_type, state)
+                file_bytes_raw = raw_text.encode(errors="replace") if raw_text else await _get_attachment_bytes(att)
                 if file_bytes_raw is None:
                     logger.warning(
                         "DocumentIngestion '%s': could not retrieve the bytes of a file",
@@ -146,27 +165,29 @@ async def create_document_ingestion_node(config: dict[str, Any]) -> Callable:
                     )
                     continue
 
-                content_type = _resolve_content_type(att, filename)
-                raw_text = extract_text(file_bytes_raw, filename, content_type)
+                raw_text = raw_text or await _extract(file_bytes_raw, filename, content_type, pii_guard_config)
                 if not raw_text.strip():
+                    held_back += content_type.startswith("image/") and holds_back_images(pii_guard_config)
                     logger.warning(
                         "DocumentIngestion '%s': no text extracted from a file",
                         node_name,
                     )
                     continue
 
-                processed_text = preprocess_text(raw_text, clean_whitespace=True)
+                processed_text = await asyncio.to_thread(preprocess_text, raw_text, clean_whitespace=True)
                 file_bytes = file_bytes_raw
 
             if content_type in _EXCEL_MIMES and chunking_strategy != "semantic":
-                chunks = chunk_text_sheet_aware(
+                chunks = await asyncio.to_thread(
+                    chunk_text_sheet_aware,
                     processed_text,
                     chunk_size=chunk_size,
                     chunk_overlap=chunk_overlap,
                     source_filename=filename,
                 )
             else:
-                chunks = chunk_text(
+                chunks = await asyncio.to_thread(
+                    chunk_text,
                     processed_text,
                     strategy=chunking_strategy,
                     chunk_size=chunk_size,
@@ -206,7 +227,7 @@ async def create_document_ingestion_node(config: dict[str, Any]) -> Callable:
             "document_count": processed_docs,
         })
 
-        return ingested(store_id, thread_id, processed_docs, total_chunks)
+        return ingested(store_id, thread_id, processed_docs, total_chunks, held_back)
 
     return document_ingestion_node
 
@@ -273,10 +294,16 @@ def _extract_attachments(messages: list[Any]) -> list[dict[str, Any]]:
 # A path or a name is never longer than that, so a long text without an end is left at once.
 _FILE_URL_RE = re.compile(r"storage_path='([^'\n]{1,1024})'(?:, filename='(.{1,300}?)', mime_type=)?")
 
+# What ``build_human_message`` says of a file that could not be read. It is not opened again here.
+_UNREAD_RE = re.compile(
+    r"^\[The file '.*' could not be read\. .*\]\n\[Attachment info: storage_path='([^'\n]{1,1024})'", re.MULTILINE,
+)
+
 _INLINE_TEXT_RE = re.compile(
-    r"\[(?:OCR text extracted from|Excel file content\s*[–—-]|"
+    r"^\[(?:OCR text extracted from|Excel file content\s*[–—-]|"
     r"PowerPoint content\s*[–—-]|PDF content\s*[–—-]|"
-    r"Word document content\s*[–—-])([^\]]{1,300})\]:\n([\s\S]*?)(?=\n\[|\Z)",
+    rf"Word document content\s*[–—-])([^\]]{{1,300}})\]:\n([\s\S]*?)(?=\n{SERVER_LINE}|\Z)",
+    re.MULTILINE,
 )
 
 
@@ -290,9 +317,14 @@ def _collect_shared_file_refs(text: str, out: list[dict[str, Any]]) -> None:
     for m in _INLINE_TEXT_RE.finditer(text):
         inline.setdefault(m.group(1).strip(), []).append(m.group(2).strip())
 
+    long, unread = named_in(text), set(_UNREAD_RE.findall(text))
     for path, name in dict(_FILE_URL_RE.findall(text)).items():
+        if path in unread:
+            continue
         entry: dict[str, Any] = {"storage_path": path, "original_name": name or os.path.basename(path)}
-        if texts := inline.get(entry["original_name"]):
+        if path in long:
+            entry["long_document"] = True
+        elif texts := inline.get(entry["original_name"]):
             entry["pre_extracted_text"] = texts.pop(0)
         out.append(entry)
 
@@ -308,6 +340,24 @@ async def _get_attachment_bytes(att: dict[str, Any]) -> bytes | None:
     except Exception as exc:
         logger.warning("Failed to download an attachment from the storage: %s", type(exc).__name__)
         return None
+
+
+async def _kept_text(att: dict[str, Any], content_type: str, state: WorkflowState) -> str:
+    """What the pages of a long document say, where they were kept. Text files are read again as they are."""
+    if not att.get("long_document") or content_type in TEXT_MIMES:
+        return ""
+    pages = await long_documents.pages_of(att["storage_path"], state.get("requester_user_id"), state.get("channel_id")) or []
+    has_pages = content_type == "application/pdf" or "presentation" in content_type
+    return (long_documents.numbered(pages) if has_pages else "".join(pages)).replace("\0", "")  # Postgres takes none
+
+
+async def _extract(data: bytes, filename: str, content_type: str, pii_guard_config: dict[str, Any] | None) -> str:
+    if content_type not in TEXT_MIMES:
+        return extract_text(data, filename, content_type, pii_guard_config)
+    try:
+        return (await read_text_file(data, content_type))[0]
+    except NotReadableError:
+        return ""
 
 
 def _resolve_content_type(att: dict[str, Any], filename: str) -> str:

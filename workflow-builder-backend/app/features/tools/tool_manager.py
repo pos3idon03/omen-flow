@@ -58,7 +58,8 @@ async def get_tools_and_instructions_for_node(
     LangChain tool name back to the parent skill UUID. When several skills
     provide a name it is the first one, whose tool ``flatten_tools`` keeps.
     A tool that lacks what somebody has to enter first is in *tool_metadata*
-    with the reason in ``not_configured``.
+    with the reason in ``not_configured``. One that names neither a source nor an
+    address can never be loaded: ``has_no_loader``.
     """
     from app.features.tools.tool_seeder import BUILTIN_BY_SOURCE
 
@@ -116,6 +117,7 @@ async def get_tools_and_instructions_for_node(
             "reference": reference_text,
             "source_tool": source,
             "tool_names": tool_names,
+            "has_no_loader": not source and not (cfg.get("url") or "").strip(),
         })
 
     if failed_sources:

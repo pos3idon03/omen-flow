@@ -9,7 +9,7 @@ from app.features.approvals.approval_manager import resolve_approval
 from app.features.evaluation.task_judge import TaskValidationResult
 from app.features.workflow import reviewer_questions, workflow_compiler, workflow_executor
 
-from tests.features.approvals.agent_kit import agent_config, asks, call, one_agent
+from tests.features.approvals.agent_kit import agent_config, asks, call, in_agent_node, one_agent
 from tests.features.approvals.test_stop_and_shutdown import Gate, ended, reached, shut_down
 
 SEND = ("send_mail", {"to": "a@example.com"})
@@ -174,8 +174,6 @@ async def test_a_validation_retry_may_not_skip_the_question(flow, team, rows, an
     """Both ways in which an agent is sent back to its task ask for a guarded call too."""
     from types import SimpleNamespace
 
-    from app.graph.nodes.agent_node import factory, validation
-
     said = iter([False])
 
     async def output(**kwargs):
@@ -185,8 +183,8 @@ async def test_a_validation_retry_may_not_skip_the_question(flow, team, rows, an
         done = any("worked" in m.content for m in team.model.seen[-1] if m.type == "tool")
         return TaskValidationResult(satisfied=done, reason="?", confidence=1.0, retry_instruction="Send it")
 
-    monkeypatch.setattr(factory, "validate_output", output)
-    monkeypatch.setattr(validation, "validate_agent_task", judge)
+    in_agent_node(monkeypatch, validate_output=output)
+    in_agent_node(monkeypatch, validate_agent_task=judge)
     monkeypatch.setenv("TASK_VALIDATION_ENABLED", "true")
     await flow.compile()
     team.says("I will not.", asks(call("send_mail", "c1", to="a@example.com")), "Sent.")
@@ -249,8 +247,8 @@ def boss(monkeypatch):
     async def none(*args, **kwargs):
         return None
 
-    monkeypatch.setattr(factory, "build_base_llm", build)
-    monkeypatch.setattr(factory, "_build_supervisor_fallback_factories", none)
+    monkeypatch.setattr(factory, "init_chat_llm_from_db", lambda *args, **kwargs: Planner())
+    monkeypatch.setattr(factory, "_supervisor_fallbacks", none)
     monkeypatch.setattr(final_response_node, "_build_llm", build)
     return Planner
 
