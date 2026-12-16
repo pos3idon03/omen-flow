@@ -18,6 +18,7 @@ from langgraph.errors import UnknownInterruptError
 from langgraph.graph import END, START, StateGraph
 
 from app.dal import agent_dal, agent_chat_dal
+from app.features.agents.step_tools import config_for_step, skill_ids
 from app.utils.llm_compat import detect_vendor
 from app.features.tracing.tracing_projects import (
     get_agent_testing_project_name,
@@ -29,7 +30,7 @@ from app.features.observability import activity_manager
 from app.features.shared_files import names, whose
 from app.features.templates.template_manager import begin_with_templates
 from app.features.workflow import pause_gate, reviewer_questions, run_origin, stop, thread_lock
-from app.features.workflow.agent_text import NO_RESPONSE, doubts_told, reply_in
+from app.features.workflow.agent_text import NO_ANSWER, NO_RESPONSE, doubts_told, reply_in, unfinished
 from app.features.workflow.checkpoint_pool import get_async_postgres_saver
 from app.features.workflow.human_message import build_human_message
 from app.features.workflow.llm_provider import model_in_use
@@ -147,6 +148,16 @@ async def _compile_agent_graph(agent_callable: Any) -> Any:
             "until CHECKPOINT_DB_URI is set, because the agent cannot wait for a reviewer."
         )
     return compiled
+
+
+async def _what_waits_on(thread_id: str) -> dict[str, Any] | None:
+    """The plan step that the agent on this thread worked for when it asked what still waits for an answer.
+
+    None once nothing waits: a new message in its chat is no longer the work of that step.
+    """
+    from app.features.agents import waiting_steps
+
+    return await waiting_steps.step_of(thread_id) if await pause_gate.waits(thread_id) else None
 
 
 def _build_agent_run_config(thread_id: str, max_iterations: int) -> dict[str, Any]:
@@ -288,7 +299,8 @@ async def _agent_events(
     Handles LLM streaming, tool calls, pauses and message persistence. Used by
     the chat and by the worker, for first runs and for resumes. The last event
     is ``done``, or ``guard_pending`` and ``interrupt`` when the agent waits:
-    one app knows the first and another the second.
+    one app knows the first and another the second. ``done`` says in ``unfinished``
+    why the last answer of the model is no whole one, if it is not.
 
     Deduplication: tracks already-emitted text hashes so the same content
     is never sent as both ``thinking`` and ``chunk``.
@@ -300,6 +312,7 @@ async def _agent_events(
     last_llm_output: AIMessage | None = None
     last_text_only_output: AIMessage | None = None
     node_response: str | None = None
+    node_messages: list[Any] = []
     doubts: list[str] = []
     _emitted_hashes: set[int] = set()
 
@@ -345,7 +358,9 @@ async def _agent_events(
                     chain_name = event.get("name", "")
                     if chain_name == "agent":
                         node_response = _extract_node_response(event)
-                        doubts = doubts_told((event.get("data") or {}).get("output"))
+                        node_output = (event.get("data") or {}).get("output")
+                        doubts = doubts_told(node_output)
+                        node_messages = (node_output.get("messages") or []) if isinstance(node_output, dict) else []
                         logger.info(
                             "on_chain_end[agent]: node_response=%s, output_keys=%s",
                             "set" if node_response else "None",
@@ -410,13 +425,14 @@ async def _agent_events(
     if not final_text:
         final_text = await _extract_response_from_state(compiled, run_config)
 
+    why_unfinished = unfinished(node_messages) or ("" if final_text else NO_ANSWER)
     final_text = final_text or NO_RESPONSE
     if missing := [line for line in doubts if line not in final_text]:
         notice = "\n\n" + "\n".join(missing)
         final_text += notice
         yield {"type": "chunk", "content": notice}
     await held.release()
-    yield {"type": "done", "response": final_text}
+    yield {"type": "done", "response": final_text, **({"unfinished": why_unfinished} if why_unfinished else {})}
     await save_reply(agent_id, thread_id, final_text, tool_names)
 
     try:
@@ -501,22 +517,9 @@ async def _stream_graph_events(
 # ---------------------------------------------------------------------------
 
 
-def _extract_skill_ids_from_config(config: dict[str, Any]) -> list[str]:
-    """Extract skill/tool UUIDs from an agent config, mirroring
-    ``_extract_tool_map_from_manifest`` for workflows.
-
-    The ``skills`` list may contain either config dicts (``{"id": "...", "name": "..."}``)
-    or plain string IDs; both forms are accepted.
-    """
-    ids: list[str] = []
-    for skill in config.get("skills", []):
-        if isinstance(skill, dict):
-            tid = str(skill.get("id", "")).strip()
-        else:
-            tid = str(skill).strip()
-        if tid:
-            ids.append(tid)
-    return ids
+def _extract_skill_ids_from_config(config: dict[str, Any] | None) -> list[str]:
+    """The ids of the tools in the saved config of an agent, mirroring ``_extract_tool_map_from_manifest`` for workflows."""
+    return [id.strip() for id in skill_ids((config or {}).get("skills")) if id.strip()]
 
 
 async def _retrieve_agent_memories_safe(
@@ -690,17 +693,16 @@ async def _run_agent_stream(
                 return
             yield _sse_event({"type": "doc_done", "filename": filename})
 
-    config = agent_row.get("config", {}) or {}
     agent_name = agent_row.get("name", "standalone_agent")
-    config["node_name"] = agent_name
-    max_iterations: int = config.get("max_iterations", 10)
-
     try:
+        step_config = await config_for_step(agent_row, waits_for or await _what_waits_on(thread_id))
+        config = {**step_config, "node_name": agent_name}
         agent_callable = await create_agent_node(config)
     except Exception as exc:
         logger.error("Failed to build standalone agent callable: %s", type(exc).__name__)
         raise WorkflowBuilderError(f"The agent could not be started. {text_for_people(exc)}", status_code=400)
 
+    max_iterations: int = config.get("max_iterations", 10)
     compiled = await _compile_agent_graph(agent_callable)
     has_checkpointer = getattr(compiled, "checkpointer", None) is not None
 
@@ -721,10 +723,10 @@ async def _run_agent_stream(
     if answer is not None:
         query: Any = answer.query
     elif has_checkpointer:
-        skill_ids = _extract_skill_ids_from_config(config)
+        own_ids = _extract_skill_ids_from_config(agent_row.get("config"))
         memory_context, soul_summary = await asyncio.gather(
             _retrieve_agent_memories_safe(
-                agent_id, text_to_search_with(message, config.get("pii_guard_config")), tool_ids=skill_ids,
+                agent_id, text_to_search_with(message, config.get("pii_guard_config")), tool_ids=own_ids,
             ),
             _retrieve_soul_context_safe(agent_row),
         )
@@ -741,10 +743,10 @@ async def _run_agent_stream(
         )
     else:
         history = await _load_chat_history(agent_id, thread_id)
-        skill_ids = _extract_skill_ids_from_config(config)
+        own_ids = _extract_skill_ids_from_config(agent_row.get("config"))
         memory_context, soul_summary = await asyncio.gather(
             _retrieve_agent_memories_safe(
-                agent_id, text_to_search_with(message, config.get("pii_guard_config")), tool_ids=skill_ids,
+                agent_id, text_to_search_with(message, config.get("pii_guard_config")), tool_ids=own_ids,
             ),
             _retrieve_soul_context_safe(agent_row),
         )
@@ -827,12 +829,9 @@ async def _resume_agent_stream(
     requester_user_id: str | None,
     app: pause_gate.AppAnswer,
 ) -> AsyncIterator[str]:
-    config = agent_row.get("config", {}) or {}
     agent_name = agent_row.get("name", "standalone_agent")
-    config["node_name"] = agent_name
-    max_iterations: int = config.get("max_iterations", 10)
-
     try:
+        config = {**await config_for_step(agent_row, await _what_waits_on(thread_id)), "node_name": agent_name}
         agent_callable = await create_agent_node(config)
     except Exception as exc:
         logger.error("Failed to build agent callable for resume: %s", type(exc).__name__)
@@ -846,7 +845,7 @@ async def _resume_agent_stream(
         )
 
     project_name = get_agent_testing_project_name(agent_name, agent_id)
-    run_config = _build_agent_run_config(thread_id, max_iterations)
+    run_config = _build_agent_run_config(thread_id, config.get("max_iterations", 10))
 
     if decision == "approved":
         human_input = "approved"
@@ -898,18 +897,18 @@ async def resume_agent_to_stream(
         async with _hold(thread_id, run_id) as held:
             held.watched = held.answers = True
             return await _resume_agent_to_stream(
-                run_id, agent_id, thread_id, human_input, requester_user_id, approval_id, interrupt_id,
+                run_id, agent_id, thread_id, human_input, requester_user_id, approval_id, interrupt_id, waits_for,
             )
 
-    step = await waiting_steps.step_of(thread_id)
-    if step is None:
+    waits_for = await waiting_steps.step_of(thread_id)
+    if waits_for is None:
         return await _until_stopped(run_id, thread_id, run())
-    if not await waiting_steps.is_wanted(step):
-        logger.warning("Answer for a plan that has ended, nothing run: plan run=%s", step["run_id"])
-        await waiting_steps.say_it_is_closed(step, thread_id)
+    if not await waiting_steps.is_wanted(waits_for):
+        logger.warning("Answer for a plan that has ended, nothing run: plan run=%s", waits_for["run_id"])
+        await waiting_steps.say_it_is_closed(waits_for, thread_id)
         raise ApprovalOutOfDateError(waiting_steps.PLAN_ENDED)
     # The user's Stop button names the run of the plan.
-    return await _until_stopped(step["run_id"], thread_id, _until_stopped(run_id, thread_id, run()))
+    return await _until_stopped(waits_for["run_id"], thread_id, _until_stopped(run_id, thread_id, run()))
 
 
 async def _reject_without_agent(
@@ -939,7 +938,9 @@ async def _resume_agent_to_stream(
     requester_user_id: str | None,
     approval_id: str,
     interrupt_id: str,
+    waits_for: dict[str, Any] | None,
 ) -> dict[str, Any]:
+    """``waits_for`` is the step of a plan that waits for this answer, if any."""
     from app.features.approvals import approval_resume
 
     try:
@@ -948,7 +949,7 @@ async def _resume_agent_to_stream(
             logger.warning("Agent of an approval was deleted: agent=%s approval=%s", agent_id, approval_id)
             raise ApprovalOutOfDateError()
         agent_name = agent_row.get("name", "standalone_agent")
-        config = {**(agent_row.get("config") or {}), "node_name": agent_name}
+        config = {**await config_for_step(agent_row, waits_for), "node_name": agent_name}
         compiled = await _compile_agent_graph(await create_agent_node(config))
     except ApprovalOutOfDateError:
         raise
@@ -999,7 +1000,7 @@ async def _resume_agent_to_stream(
         await set_run_ttl(run_id)
         return {"status": "error", "thread_id": thread_id, "error": said, "cut_off": action_note}
     if last["type"] == "done":
-        return {"status": "completed", "thread_id": thread_id, "response": last["response"]}
+        return {**{k: v for k, v in last.items() if k != "type"}, "status": "completed", "thread_id": thread_id}
     return {**last, "status": "interrupted"}
 
 

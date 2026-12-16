@@ -14,6 +14,12 @@ function safeString(value: unknown): string {
   }
 }
 
+/** A tool without a name is shown too: it is approved with the plan. */
+function toolNames(tools: unknown): string {
+  if (!Array.isArray(tools)) return '';
+  return tools.map((t) => safeString(t?.name || t?.id || t)).filter(Boolean).join(', ');
+}
+
 interface PlanCardProps {
   plan: DeepAgentPlan;
   /** Only the newest plan can be approved or changed. */
@@ -104,6 +110,11 @@ export default function PlanCard({ plan, isNewest, number = 0 }: PlanCardProps) 
                   {step.expected_input && (
                     <p className="text-[11px] text-spotify-lightgray mt-1 italic">
                       Input: {safeString(step.expected_input)}
+                    </p>
+                  )}
+                  {toolNames(step.tools) && (
+                    <p className="text-xs text-spotify-silver mt-1 break-words">
+                      <span className="font-medium">Extra tools:</span> {toolNames(step.tools)}
                     </p>
                   )}
                 </div>

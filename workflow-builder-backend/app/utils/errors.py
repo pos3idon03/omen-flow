@@ -299,6 +299,18 @@ class AgentNotAllowedError(ConversationRefusedError):
         super().__init__("Not allowed to use this agent", status_code=403)
 
 
+class ToolNotAllowedError(ConversationRefusedError):
+    """A plan names an extra tool that is gone, or whose setting ``deep_agents`` is off."""
+
+    code = "tool_not_allowed"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "This plan gives a step a tool that does not exist or that deep agents may not use. Please make a new plan.",
+            status_code=403,
+        )
+
+
 class OwnerUnknownError(ConversationRefusedError):
     """The store that could tell whose an older conversation is cannot be read."""
 

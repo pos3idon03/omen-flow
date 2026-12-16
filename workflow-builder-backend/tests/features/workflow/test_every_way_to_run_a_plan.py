@@ -1,11 +1,13 @@
 """What the app, the conversation and the log get from a plan that the worker runs.
 
 Like ``test_every_way_to_run``: ``every_way_to_run_a_plan.json`` was written by the code from before it shared one
-loop with a stream that is gone now. The agent is a script here. Plans whose agents really ask and act are in ``approvals/test_plans_ask.py``.
+loop with a stream that is gone now. Since then the waiting record has the step's ``tools``, what a step said stands
+between two marks, and a step without any answer has failed. The agent is a script here. Plans whose agents really ask and act are in ``approvals/test_plans_ask.py``.
 """
 
 import asyncio
 import json
+import re
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -24,6 +26,7 @@ PLAN = {"steps": [
 ASKS = "Before I go on I need more information.\n1. Which address should I send the mail to?\n2. What is the subject of it?"
 LONG = "word " * 60
 BROKEN = RuntimeError(runs.SECRET)
+_MARK = re.compile(r"--- (begin|end) [0-9a-f]{8} ---")
 
 
 def ends(text: str) -> list:
@@ -93,7 +96,7 @@ class PlanStory:
         lines += self.given + self.spans
         lines.append(f"open step {await pause_gate.open_step('r1')}")
         lines.append(f"begun {await run_event_stream.begun_thread('r1')}")
-        return runs.tidy(lines)
+        return [_MARK.sub(r"--- \1 <mark> ---", line) for line in runs.tidy(lines)]  # they are drawn each time
 
 
 @pytest.fixture
@@ -133,7 +136,7 @@ async def test_a_plan(story, name):
 
 @pytest.mark.parametrize("name", [
     "agent error", "agent error without words", "agent raises", "agent raises a sentence", "too long, with little",
-    "too long, with nothing", "only says what it will do",
+    "too long, with nothing", "only says what it will do", "says nothing",
 ])
 async def test_a_step_that_failed_is_a_failed_step(story, name):
     await story.go([list(step) for step in AGENTS[name]])
@@ -144,9 +147,16 @@ async def test_a_step_that_failed_is_a_failed_step(story, name):
     saved = story.db.rows("deep_agent_messages")[0]  # what the app shows after a reload is what it showed before
     assert (saved["role"], saved["message_type"], saved["content"]) == ("system", "step_result", f"Step 1 error: {why}")
     assert saved["metadata"]["error"] is True
-    assert f"Step 1 (Ann) failed: {why}" in json.loads(story.given[1].removeprefix("agent "))["message"]
+    ours, _, partial = why.partition(" Partial output: ")  # what its agent said is told apart from our own words
+    assert f"Step 1 (Ann) failed: {ours}" in _told(story, 1)
+    assert not partial or re.search(rf"--- begin (\w+) ---\n{partial}\n--- end \1 ---", _told(story, 1))
     done = story.redis.events("r1")[-1]
     assert (done["summary"], done["completed_count"]) == ("Completed 2 of 3 steps.", 2)
+
+
+def _told(story, index: int) -> str:
+    """The message that the agent of this step was given."""
+    return json.loads(story.given[index].removeprefix("agent "))["message"]
 
 
 async def test_a_plan_without_steps(story):

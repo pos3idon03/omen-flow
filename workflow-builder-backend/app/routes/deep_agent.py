@@ -22,6 +22,7 @@ from app.dtos.deep_agent_orchestrator_dto import (
 )
 from app.features.agents.agent_access_manager import ensure_may_use
 from app.features.agents.deep_agent_orchestrator import stream_plan
+from app.features.agents.step_tools import ensure_allowed
 from app.features.auth import ownership
 from app.features.auth.context import AuthContext
 from app.features.auth.dependencies import get_auth_context
@@ -36,11 +37,15 @@ router = APIRouter()
 
 
 async def _owner_of_plan_to_run(
-    request: StartDeepAgentRunRequest | ResumeDeepAgentRunRequest, ctx: AuthContext,
+    request: StartDeepAgentRunRequest | ResumeDeepAgentRunRequest, ctx: AuthContext, first_step: int = 1,
 ) -> str:
-    """Whom the plan is run for. The client sends the plan, so it may name any agent."""
+    """Whom the plan is run for. The client sends the plan, so it may name any agent and any tool.
+
+    Steps before ``first_step`` are not run, so their tools may have been switched off since.
+    """
     owner = await ownership.require_plan(request.conversation_id, ctx)
     await ensure_may_use([step.agent_id for step in request.plan.steps], ctx)
+    await ensure_allowed(tool.id for step in request.plan.steps if step.step_number >= first_step for tool in step.tools)
     return owner
 
 
@@ -126,7 +131,7 @@ async def resume_run(
     run_id = uuid.uuid4().hex
 
     try:
-        owner = await _owner_of_plan_to_run(request, ctx)
+        owner = await _owner_of_plan_to_run(request, ctx, request.resume_from_step)
         await set_run_owner(run_id, owner)
         await enqueue_deep_agent_resume(
             run_id=run_id,

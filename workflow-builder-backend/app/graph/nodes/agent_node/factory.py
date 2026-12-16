@@ -111,7 +111,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
         templates = settings.template_ids and await build_template_context(
             settings.template_ids, settings.node_name, available_tool_names=tool_names,
         )
-        with once_it_has_acted(), memories_for(state.get("agent_id")):
+        with once_it_has_acted(), memories_for(state.get("agent_id"), config.get("extra_skills") or ()):
             try:
                 return await run_in_steps(
                     functools.partial(_work, agent, state, templates or ""), run_call, settings.node_name,

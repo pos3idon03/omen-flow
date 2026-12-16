@@ -253,12 +253,13 @@ async def enqueue_deep_agent_resume(
     *,
     step_response: str | None = None,
     completed_before: int = 0,
+    step_error: str | None = None,
     job_id: str | None = None,
 ) -> dict[str, Any]:
     """Enqueue a deep-agent plan resume on the worker.
 
     With ``step_response`` the step ``resume_from_step`` has been done, with this
-    result, and is not run. ``job_id`` makes queueing idempotent. Raises
+    result, and is not run. ``step_error`` says why it failed. ``job_id`` makes queueing idempotent. Raises
     ``QueueReplyLostError`` when the job may have been stored; after any other
     error it was certainly not. Without it this is the user's answer:
     ``QuestionStoppedError`` when the plan that asked was stopped.
@@ -289,6 +290,7 @@ async def enqueue_deep_agent_resume(
             _job_id=job_id,
             **({} if step_response is None else {
                 "step_response": step_response, "completed_before": completed_before,
+                **({"step_error": step_error} if step_error else {}),
             }),
         )
     except Exception as exc:

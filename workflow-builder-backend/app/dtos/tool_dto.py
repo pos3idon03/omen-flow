@@ -53,6 +53,10 @@ class CreateToolRequest(BaseModel):
         AuthMethod.BEARER,
         description="Authentication method. Allowed values: 'none', 'bearer', 'api_key_query'",
     )
+    deep_agents: bool = Field(
+        False,
+        description="Whether a deep agent's plan may give this tool to a step",
+    )
 
 
 class UpdateToolRequest(BaseModel):
@@ -97,6 +101,10 @@ class UpdateToolRequest(BaseModel):
     auth_method: Optional[AuthMethod] = Field(
         None,
         description="Authentication method. Allowed values: 'none', 'bearer', 'api_key_query'",
+    )
+    deep_agents: Optional[bool] = Field(
+        None,
+        description="Whether a deep agent's plan may give this tool to a step",
     )
     change_summary: Optional[str] = Field(
         None,
@@ -143,6 +151,10 @@ class ToolResponse(BaseModel):
     auth_method: AuthMethod = Field(
         ...,
         description="Authentication method. Allowed values: 'none', 'bearer', 'api_key_query'",
+    )
+    deep_agents: bool = Field(
+        ...,
+        description="Whether a deep agent's plan may give this tool to a step",
     )
 
 

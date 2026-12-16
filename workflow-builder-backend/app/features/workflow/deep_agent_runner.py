@@ -37,7 +37,7 @@ from langgraph.errors import GraphBubbleUp
 from pydantic import ValidationError
 
 from app.features.guardrails.pii_guardrails import PIIGuardedChatModel
-from app.features.workflow.agent_text import failed_text
+from app.features.workflow.agent_text import NO_DEEP_RESPONSE, failed_text
 from app.utils.actions_begun import actions_begun, mark_action_begun
 from app.utils.errors import PIIDetectedError
 from app.utils.llm_compat import langchain_model
@@ -61,7 +61,7 @@ from app.utils.tool_outcome import (
 
 logger = get_logger(__name__)
 
-FALLBACK_MESSAGE = "Deep Agent could not produce a response."
+FALLBACK_MESSAGE = NO_DEEP_RESPONSE
 _GO_ON = "Finish the task now, and answer in text. What you have already done is above: do not do it again."
 # The library's own tools for the files and the todos of the agent.
 _OWN_FILES = frozenset({"ls", "glob", "grep", "read_file", "write_file", "edit_file", "delete", "write_todos"})
@@ -427,7 +427,11 @@ async def run_deep_agent(
             if not isinstance(new_messages[-1], AIMessage):
                 new_messages.append(AIMessage(content=text))
         elif not text:
-            new_messages = [*(_without_empty(new_messages) if _has_results(new_messages) else []), AIMessage(content=FALLBACK_MESSAGE)]
+            ended = {"finish_reason": _get_finish_reason(new_messages)}  # it may have come to the output limit
+            new_messages = [
+                *(_without_empty(new_messages) if _has_results(new_messages) else []),
+                AIMessage(content=FALLBACK_MESSAGE, response_metadata=ended),
+            ]
         if guard:
             new_messages, blocked = _cleaned(guard, new_messages)
             if blocked:

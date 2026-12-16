@@ -25,8 +25,16 @@ NOT_PLANNED = "This request could not be planned because of an error. Please try
 CLOSING = "closing"  # the "node_type" of a text that ends the run: nobody sums it up
 # To the app when there is no reply, and to a channel, which is never left without an answer.
 NO_RESPONSE = "No response generated"
+NO_DEEP_RESPONSE = "Deep Agent could not produce a response."
 NOTHING_TO_SHOW = "There is no text to show."
 AT_LIMIT = "Your request could not be finished: it reached its step limit."
+# Why a step of a plan counts as failed although its agent came to an end, see ``unfinished``.
+CUT_OFF = (
+    "The model's answer was cut off at its output limit, so this step is not complete. "
+    "The limit can be raised in the model's settings."
+)
+NO_ANSWER = "The agent gave no answer. Please check what was done before you start it again."
+_AT_OUTPUT_LIMIT = frozenset({"length", "max_tokens"})  # what the vendors call it
 _LINK = re.compile(r"!?\[[^\[\]]*\]\(https?://\S+|https?://\S+", re.IGNORECASE)
 _TASK_LENGTH = 150  # of each open step in the reply
 _LIMIT = "limit"  # on the note of a node that may not work any more
@@ -100,6 +108,31 @@ def reply_in(messages: list[Any]) -> str:
         return text
     at_limit = any(isinstance(m, AIMessage) and m.additional_kwargs.get(_LIMIT) for m in messages)
     return AT_LIMIT if at_limit else ""
+
+
+def is_no_answer(text: str) -> bool:
+    """Whether this is empty, or what the app says when an agent has said nothing."""
+    return text.strip() in ("", NO_RESPONSE, NO_DEEP_RESPONSE)
+
+
+def _why_it_ended(message: AIMessage) -> str:
+    """The vendor's word for why the model stopped. Empty for a message that the app has made."""
+    about = message.response_metadata or {}
+    return str(about.get("finish_reason") or about.get("stop_reason") or "").lower()
+
+
+def unfinished(messages: list[Any]) -> str:
+    """Why the last answer in what an agent node has said is no whole one. Empty when it is.
+
+    An earlier one does not matter: the model was asked again, or has used a tool since.
+    """
+    answers = [m for m in messages if isinstance(m, AIMessage) and not is_note(m)]
+    ended = next(filter(None, map(_why_it_ended, reversed(answers))), "")
+    if ended in _AT_OUTPUT_LIMIT:
+        return CUT_OFF
+    if answers and is_no_answer(plain(answers[-1].content)) and not answers[-1].additional_kwargs.get("images"):
+        return NO_ANSWER
+    return ""
 
 
 def _end_before_link(text: str, end: int) -> int:
