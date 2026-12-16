@@ -2,9 +2,10 @@
 
 import base64
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Body, File, Form, HTTPException, UploadFile
 
 from app.models import (
+    CreateSessionRequest,
     CreateSessionResponse,
     ExecRequest,
     ExecResponse,
@@ -15,16 +16,31 @@ from app.models import (
     ReadFileBinaryResponse,
     ErrorResponse,
 )
-from app.services.container_manager import FileTooLargeError, OutOfTimeError, container_manager
+from app.services.container_manager import (
+    STEP_RETRY_AFTER_SECONDS,
+    FileTooLargeError,
+    OutOfTimeError,
+    StepsBusyError,
+    container_manager,
+)
 
 router = APIRouter(prefix="/sessions", tags=["sessions"])
 
 
-@router.post("", response_model=CreateSessionResponse, status_code=201)
-async def create_session():
+@router.post(
+    "", response_model=CreateSessionResponse, status_code=201, responses={429: {"model": ErrorResponse}},
+)
+async def create_session(request: CreateSessionRequest | None = Body(default=None)):
+    kind = request.kind if request else "conversation"
     try:
-        session_id = await container_manager.create_session()
+        session_id = await container_manager.create_session(kind)
         return CreateSessionResponse(session_id=session_id)
+    except StepsBusyError:
+        raise HTTPException(
+            status_code=429,
+            detail="All sandboxes for steps are in use",
+            headers={"Retry-After": str(STEP_RETRY_AFTER_SECONDS)},
+        )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 

@@ -25,6 +25,10 @@ SANDBOX_CPU_LIMIT = float(os.environ.get("SANDBOX_CPU_LIMIT", "0.5"))
 SANDBOX_NETWORK = os.environ.get("SANDBOX_NETWORK", "none")
 SANDBOX_MAX_SESSIONS = int(os.environ.get("SANDBOX_MAX_SESSIONS", "10"))
 SESSION_TTL_SECONDS = int(os.environ.get("SESSION_TTL_SECONDS", "900"))
+# Steps of workflows: a pool of their own, which never ends a sandbox to make room. A full one refuses.
+SANDBOX_MAX_STEP_SESSIONS = int(os.environ.get("SANDBOX_MAX_STEP_SESSIONS", "4"))
+STEP_SESSION_TTL_SECONDS = int(os.environ.get("STEP_SESSION_TTL_SECONDS", "180"))  # longer than any command
+STEP_RETRY_AFTER_SECONDS = 2
 SANDBOX_PIDS_LIMIT = int(os.environ.get("SANDBOX_PIDS_LIMIT", "64"))
 SANDBOX_RUNTIME = os.environ.get("SANDBOX_RUNTIME", "")
 SECCOMP_PROFILE_PATH = os.environ.get(
@@ -54,6 +58,10 @@ for try in {1..500}; do
   [[ $found ]] || exit 0
 done
 } 2> /dev/null"""
+
+
+class StepsBusyError(Exception):
+    """All the sandboxes for steps are in use. One frees up as soon as a step ends."""
 
 
 class FileTooLargeError(Exception):
@@ -98,6 +106,7 @@ class _Output:
 class SandboxSession:
     session_id: str
     container_id: str
+    kind: str = "conversation"  # or "step"
     created_at: float = field(default_factory=time.time)
     last_used: float = field(default_factory=time.time)
 
@@ -109,6 +118,7 @@ class ContainerManager:
         self._client: docker.DockerClient | None = None
         self._sessions: dict[str, SandboxSession] = {}
         self._lock = asyncio.Lock()
+        self._steps_starting = 0  # places taken by steps whose containers are still starting
         # Threads of their own: each running command holds one of the others until it is ended.
         self._enders = ThreadPoolExecutor(4, "end")
 
@@ -122,18 +132,42 @@ class ContainerManager:
     def active_session_count(self) -> int:
         return len(self._sessions)
 
-    async def create_session(self) -> str:
-        """Start a sandbox. Above the limit it replaces the one that was used longest ago."""
+    async def create_session(self, kind: str = "conversation") -> str:
+        """Start a sandbox. A conversation above its limit replaces the conversation used longest ago.
+
+        A step takes a place before its container starts, so steps that start together stay within their limit,
+        and is refused with ``StepsBusyError`` when there is none.
+        """
+        if kind == "step":
+            return await self._create_step_session()
         session_id = uuid.uuid4().hex[:16]
         container = await asyncio.to_thread(self._start_container, session_id)
         async with self._lock:
             self._sessions[session_id] = SandboxSession(session_id, container.id)
-            by_age = sorted(self._sessions.values(), key=lambda s: s.last_used)
-            surplus = by_age[:-SANDBOX_MAX_SESSIONS]
+            talks = [s for s in self._sessions.values() if s.kind == "conversation"]
+            surplus = sorted(talks, key=lambda s: s.last_used)[:-SANDBOX_MAX_SESSIONS]
             for session in surplus:
                 del self._sessions[session.session_id]
         for session in surplus:  # without the lock: to stop a container takes seconds
             await self._end(self._stop_container, session.container_id)
+        return session_id
+
+    async def _create_step_session(self) -> str:
+        async with self._lock:
+            steps = sum(s.kind == "step" for s in self._sessions.values()) + self._steps_starting
+            if steps >= SANDBOX_MAX_STEP_SESSIONS:
+                raise StepsBusyError()
+            self._steps_starting += 1
+        session_id = uuid.uuid4().hex[:16]
+        try:
+            container = await asyncio.to_thread(self._start_container, session_id)
+        except BaseException:
+            async with self._lock:
+                self._steps_starting -= 1
+            raise
+        async with self._lock:  # in one go: else another step could take the place in between
+            self._steps_starting -= 1
+            self._sessions[session_id] = SandboxSession(session_id, container.id, kind="step")
         return session_id
 
     async def _end(self, function: Callable[..., Any], *args: Any) -> Any:
@@ -422,7 +456,8 @@ class ContainerManager:
         expired: list[str] = []
         async with self._lock:
             for sid, session in self._sessions.items():
-                if now - session.last_used > SESSION_TTL_SECONDS:
+                ttl = STEP_SESSION_TTL_SECONDS if session.kind == "step" else SESSION_TTL_SECONDS
+                if now - session.last_used > ttl:
                     expired.append(sid)
 
         for sid in expired:
