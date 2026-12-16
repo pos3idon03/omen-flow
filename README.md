@@ -27,7 +27,7 @@ The application is **dockerized** and runs as a set of microservices.
 - **Manifest**: Each workflow has a manifest (nodes + edges) and optional state/memory; guardrails (e.g. PII) can be configured per workflow.
 - **Node types**:
   - **Control flow**: `start`, `trigger`, `end`.
-  - **Execution**: `agent` (LLM + tools), `supervisor`, `router`, `human` (approval/interrupt), `transformer`, `rag`. Agent nodes can use a code-exec sandbox.
+  - **Execution**: `agent` (LLM + tools), `supervisor`, `router`, `human` (approval/interrupt), `transformer` (JSON, list or Markdown, or an **AI step**: code that the AI writes from a description and a person approves), `rag`. Agent nodes and AI steps run code in a [sandbox](#sandboxes).
 - **Compilation & execution**:
   - **Compile**: Build the LangGraph from the current manifest.
   - **Execute**: Run with a message (and optional thread ID, attachments); supports **streaming** (SSE).
@@ -174,6 +174,45 @@ who write as a channel or as an anonymous admin cannot use it.
 4. Paste the second under **Interactivity & Shortcuts**. The Approve and Reject buttons need it.
 5. Under **App Home**, allow messages from the Messages tab, so that people can write to the bot directly.
 6. Invite the bot to each channel where it should read or post: `/invite @your-bot`.
+
+---
+
+## Sandboxes
+
+Code that agents and steps write runs in `sandbox-service`, never in the backend. A **sandbox** is
+one short-lived Docker container with a `/workspace` folder. By default it has 256 MB of memory,
+half a CPU, at most 64 processes and **no network**, and a command may run for at most 120 seconds.
+
+**Who uses one, and for how long**
+
+| Who | Sandboxes | Ended |
+|---|---|---|
+| An agent with the **Sandbox** toolkit (shell, files, export) | One per agent node **per conversation**, made at its first sandbox call | After 15 minutes without use, or when it is replaced (below). Not at the end of a run |
+| An agent in **Code Executor** mode | One per run of the agent; all its iterations share it | When the agent finishes |
+| An **AI step** (Transformer node of type "AI step") | One per run of the step | When the step finishes |
+
+- One agent in one conversation uses **one** sandbox, however many calls it makes. Parallel calls
+  wait for each other rather than making more.
+- Each conversation has its own sandbox, so nobody sees the files of another person.
+- **Two agent nodes of the same workflow have two sandboxes and do not share files.** A file that
+  one agent writes is not there for the next one; pass the content on in the conversation, or use
+  one agent for the whole file work.
+
+**Limits.** All backends and workers share one sandbox service, so its limits hold for the whole
+installation, not per agent:
+
+| Setting (in `docker-compose.yml`) | Default | When it is reached |
+|---|---|---|
+| `SANDBOX_MAX_SESSIONS`: sandboxes of conversations (toolkit and Code Executor) | 10 | A new one **replaces the conversation sandbox used longest ago**. That conversation loses its files and gets a fresh sandbox at its next call; the agent is told that it is new. |
+| `SANDBOX_MAX_STEP_SESSIONS`: sandboxes of AI steps | 4 | The step **waits** for a free one, up to a minute, then fails with "All sandboxes for steps are busy". It never ends another sandbox. |
+| `SESSION_TTL_SECONDS` / `STEP_SESSION_TTL_SECONDS`: time without use before a sandbox ends | 900 / 180 | |
+| `SANDBOX_MEMORY_LIMIT`, `SANDBOX_CPU_LIMIT`, `SANDBOX_PIDS_LIMIT` | 256m / 0.5 / 64 | Per sandbox |
+| `SANDBOX_NETWORK` | `none` | `bridge` gives every sandbox the internet, AI steps included |
+
+**Sizing.** At most `SANDBOX_MAX_SESSIONS + SANDBOX_MAX_STEP_SESSIONS` sandboxes run at once:
+with the defaults, 14 × 256 MB ≈ 3.5 GB of memory. About ten people can use sandbox agents at the
+same time without losing files. For more, raise the two limits as far as the server's memory
+allows (roughly 256 MB per sandbox, plus headroom) and restart `sandbox-service`.
 
 ---
 
