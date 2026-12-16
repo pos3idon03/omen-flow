@@ -168,6 +168,11 @@ export interface HumanConfig {
 
 export interface TransformerConfig {
   transform_type?: string;
+  /** transform_type "code": an AI-generated step. It runs only while its code is the approved one. */
+  description_of_step?: string;
+  code?: string;
+  sample_input?: string;
+  approved_code_hash?: string | null;
 }
 
 export interface TriggerConfig {

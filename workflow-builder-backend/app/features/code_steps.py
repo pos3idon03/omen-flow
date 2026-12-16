@@ -1,0 +1,152 @@
+"""AI-generated steps: the AI writes a ``run(input)`` function once, a person approves it, then it runs as it is.
+
+The code runs only in the sandbox service. A step runs only while the hash of its code is the hash that was
+approved, so code that nobody tried since it changed never runs.
+"""
+
+import ast
+import hashlib
+import json
+import re
+from dataclasses import dataclass
+from typing import Any
+
+from langchain_core.messages import HumanMessage, SystemMessage
+
+from app.features.tools.code_executor import CodeExecResult, CodeExecutor
+from app.features.tools.sandbox_tool import SandboxBusyError
+from app.utils.errors import WorkflowBuilderError
+from app.utils.llm_content import extract_text_content
+
+MARKER = "<<<omen-step-output>>>"
+MAX_SAMPLE = 20_000  # characters of sample input shown to the model
+
+_FENCE = re.compile(r"```(python|json)\s*\n(.*?)```", re.DOTALL)
+
+_INSTRUCTIONS = """You write one step of a business workflow as Python code.
+Write a single function `run(input)` that returns the result of the step.
+- `input` is what the step before produced: a dict or list when that was JSON, otherwise a string.
+- Return a dict, a list, a number or a string. It must be JSON-serialisable.
+- Use only the Python standard library, pandas and openpyxl. There is no network and no file to read.
+- Check the input: when a field you need is missing, raise ValueError with a short, clear sentence.
+- Be exact with money and numbers: round only where the description says so.
+- No input(), no prints except for debugging.
+Answer with the code in one ```python block. When no sample input was given, also give one realistic example
+input in a ```json block."""
+
+
+class CodeStepError(WorkflowBuilderError):
+    """The code cannot be a step. The message is written for the person who wrote or generated it."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, status_code=422)
+
+
+@dataclass(frozen=True)
+class StepResult:
+    ok: bool
+    output: Any
+    stdout: str
+    error: str
+
+
+@dataclass(frozen=True)
+class GeneratedStep:
+    code: str
+    sample_input: str
+
+
+def check_code(code: str) -> None:
+    """Refuse code that does not parse or defines no ``run`` function."""
+    try:
+        tree = ast.parse(code)
+    except SyntaxError as exc:
+        raise CodeStepError(f"The code does not parse: {exc.msg} (line {exc.lineno}).") from None
+    if not any(isinstance(n, ast.FunctionDef) and n.name == "run" for n in tree.body):
+        raise CodeStepError("The code must define a function run(input).")
+
+
+def code_hash(code: str) -> str:
+    return hashlib.sha256(code.encode()).hexdigest()
+
+
+def parse_input(text: str) -> Any:
+    """JSON becomes data; any other text stays text."""
+    try:
+        return json.loads(text)
+    except (json.JSONDecodeError, TypeError):
+        return text
+
+
+def format_output(value: Any) -> str:
+    return value if isinstance(value, str) else json.dumps(value, indent=2, ensure_ascii=False)
+
+
+def _script(code: str, value: Any) -> str:
+    """The code and the input go in as string literals, so neither can change the harness."""
+    return (
+        "import json, traceback\n"
+        f"_input = json.loads({json.dumps(value, default=str)!r})\n"
+        "_space = {'__name__': 'step'}\n"
+        "try:\n"
+        f"    exec(compile({code!r}, 'step.py', 'exec'), _space)\n"
+        "    _answer = {'output': _space['run'](_input)}\n"
+        "    _text = json.dumps(_answer, default=str, ensure_ascii=False)\n"
+        "except Exception as e:\n"
+        "    _text = json.dumps({'error': f'{type(e).__name__}: {e}'})\n"
+        f"print({MARKER!r} + _text)\n"
+    )
+
+
+async def _execute(script: str, timeout: int) -> CodeExecResult:
+    """Run in a sandbox of its own, from the steps' pool, which is removed afterwards.
+
+    No step sees the files of another, and none ends the sandbox of a conversation to get one.
+    """
+    executor = CodeExecutor(kind="step")
+    try:
+        return await executor.execute_code(script, timeout=timeout)
+    finally:
+        await executor.cleanup()
+
+
+async def run_code(code: str, value: Any, timeout: int = 30) -> StepResult:
+    try:
+        result = await _execute(_script(code, value), timeout)
+    except SandboxBusyError as exc:
+        return StepResult(False, None, "", exc.message)
+    if result.timed_out:
+        return StepResult(False, None, result.stdout, f"The step took longer than {timeout} seconds.")
+    printed, found, answer = result.stdout.rpartition(MARKER)
+    if not found:
+        last_line = (result.stderr.strip().splitlines() or ["The step ended without an answer."])[-1]
+        return StepResult(False, None, result.stdout, last_line)
+    try:
+        data = json.loads(answer)
+    except json.JSONDecodeError:
+        return StepResult(False, None, "", "The answer of the step was too large or could not be read.")
+    stdout = printed.rstrip("\n")
+    if "error" in data:
+        return StepResult(False, None, stdout, data["error"])
+    return StepResult(True, data["output"], stdout, "")
+
+
+async def _model() -> Any:
+    from app.features.settings.settings_manager import get_system_llm_config
+    from app.features.workflow.llm_provider import init_chat_llm_from_db
+
+    return init_chat_llm_from_db(await get_system_llm_config("primary"))
+
+
+async def generate_step(description: str, sample_input: str) -> GeneratedStep:
+    """Ask the system model for the step. Without a sample, the model proposes one."""
+    sample = sample_input.strip()[:MAX_SAMPLE]
+    request = f"Step: {description.strip()}\n\n" + (
+        f"Sample input:\n{sample}" if sample else "No sample input was given."
+    )
+    model = await _model()
+    reply = await model.ainvoke([SystemMessage(_INSTRUCTIONS), HumanMessage(request)])
+    blocks = {kind: body for kind, body in _FENCE.findall(extract_text_content(reply.content))}
+    code = blocks.get("python", "")
+    check_code(code)
+    return GeneratedStep(code=code, sample_input=sample or blocks.get("json", "").strip())

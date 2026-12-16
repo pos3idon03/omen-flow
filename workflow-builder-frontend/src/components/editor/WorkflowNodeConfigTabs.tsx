@@ -12,6 +12,7 @@ import ToolsRequiringApproval from '../shared/ToolsRequiringApproval';
 import { useCanBuild } from '../../hooks/useRole';
 import SkillApprovalModal from '../modals/SkillApprovalModal';
 import ApprovalChannelConfig from '../shared/ApprovalChannelConfig';
+import CodeStepEditor from './CodeStepEditor';
 import type {
   NodeType,
   NodeResponse,
@@ -27,6 +28,7 @@ import type {
   DebateConfig,
   Perspective,
   DeepAgentConfig,
+  TransformerConfig,
 } from '../../types/node';
 import {
   NODE_TYPE_LABELS,
@@ -1234,7 +1236,12 @@ export default function WorkflowNodeConfigTabs({
                 </div>
               )}
               {nodeType === 'transformer' && (
-                <Select label="Transform Type" value={String(config.transform_type || 'json')} onChange={(e) => updateConfig('transform_type', e.target.value)} options={[{ value: 'json', label: 'JSON' }, { value: 'list', label: 'List' }, { value: 'markdown', label: 'Markdown' }]} />
+                <div className="space-y-4">
+                  <Select label="Transform Type" value={String(config.transform_type || 'json')} onChange={(e) => updateConfig('transform_type', e.target.value)} options={[{ value: 'json', label: 'JSON' }, { value: 'list', label: 'List' }, { value: 'markdown', label: 'Markdown' }, { value: 'code', label: 'AI step (describe it, the AI writes it)' }]} />
+                  {config.transform_type === 'code' && (
+                    <CodeStepEditor config={config as TransformerConfig} onChange={(updates) => onConfigChange({ ...config, ...updates })} />
+                  )}
+                </div>
               )}
               {nodeType === 'trigger' && (
                 <div className="space-y-3">

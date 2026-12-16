@@ -612,8 +612,13 @@ services:
       - SANDBOX_TIMEOUT=30
       - SANDBOX_MEMORY_LIMIT=256m
       - SANDBOX_CPU_LIMIT=0.5
+      # Sandboxes of conversations. Above the limit a new one replaces the one used longest ago.
       - SANDBOX_MAX_SESSIONS=10
       - SESSION_TTL_SECONDS=900
+      # Sandboxes of AI-generated steps: a pool of their own that never ends another sandbox.
+      # When it is full a step waits up to a minute. At most (10 + 4) x SANDBOX_MEMORY_LIMIT in use.
+      - SANDBOX_MAX_STEP_SESSIONS=4
+      - STEP_SESSION_TTL_SECONDS=180
       # "none" cuts sandbox code off from every network. "bridge" gives it the internet.
       - SANDBOX_NETWORK=${SANDBOX_NETWORK:-none}
       - SANDBOX_PIDS_LIMIT=64

@@ -20,7 +20,7 @@ from langchain_core.tools import StructuredTool
 
 from app.dal import storage_dal
 from app.utils.config import sandbox_has_network
-from app.utils.errors import FileStorageError
+from app.utils.errors import FileStorageError, WorkflowBuilderError
 from app.utils.logger import get_logger
 from app.utils.run_thread import current_thread
 from app.utils.safe_filename import sanitize_for_mcp
@@ -33,6 +33,8 @@ SANDBOX_SERVICE_URL = os.environ.get(
 SANDBOX_API_KEY = os.environ.get("SANDBOX_API_KEY", "").strip()
 
 MAX_EXPORT_SIZE = 50 * 1024 * 1024  # 50 MB
+STEP_WAIT_SECONDS = 60  # that a step waits for a free sandbox of the steps' pool
+_wait = asyncio.sleep
 _MAX_REMEMBERED = 200  # conversations per workflow; the service itself keeps far fewer
 
 _EXTENDED_MIME_MAP: dict[str, str] = {
@@ -105,6 +107,13 @@ def sandbox_client(timeout: float) -> httpx.AsyncClient:
     )
 
 
+def _retry_after(resp: httpx.Response) -> float:
+    try:
+        return max(1.0, float(resp.headers.get("retry-after", "2")))
+    except ValueError:
+        return 2.0
+
+
 def _too_large(path: str) -> str:
     return (
         f"/workspace/{path} is too large: a file of at most {MAX_EXPORT_SIZE // 1024 ** 2} MB can be exported. "
@@ -116,15 +125,26 @@ def _write_took_too_long(path: str) -> str:
     return f"Writing /workspace/{path} took too long and was ended. The file may be missing or incomplete. Try again."
 
 
+class SandboxBusyError(WorkflowBuilderError):
+    """All sandboxes for steps stayed in use for ``STEP_WAIT_SECONDS``."""
+
+    def __init__(self) -> None:
+        super().__init__("All sandboxes for steps are busy. Try again shortly.", status_code=503)
+
+
 class SandboxSession:
     """The sandbox of each conversation, made when it is first used.
 
     The tools belong to a compiled workflow, which all people share, so a
     session must not: one person would read the files of another.
     The lock of a conversation keeps parallel tool calls from making a container each.
+
+    A session of ``kind`` "step" comes from a pool of its own in the service, which refuses while it is full
+    instead of ending the sandbox of another: then this waits, for at most ``STEP_WAIT_SECONDS``.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, kind: str = "conversation") -> None:
+        self._kind = kind
         self._sessions: dict[str, str] = {}
         self._untold: set[str] = set()  # conversations with a new sandbox of which the model does not know yet
         self._locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
@@ -134,15 +154,28 @@ class SandboxSession:
         lock = self._locks.setdefault(conversation, asyncio.Lock())
         async with lock:
             if conversation not in self._sessions:
-                async with sandbox_client(timeout=30) as client:
-                    resp = await client.post(f"{SANDBOX_SERVICE_URL}/sessions")
-                    resp.raise_for_status()
+                resp = await self._start()
                 while len(self._sessions) >= _MAX_REMEMBERED:  # the service ended the oldest long ago
                     del self._sessions[next(iter(self._sessions))]
                 self._sessions[conversation] = resp.json()["session_id"]
                 self._untold.add(conversation)
                 logger.info("Created sandbox session: %s", self._sessions[conversation])
             return self._sessions[conversation]
+
+    async def _start(self) -> httpx.Response:
+        body = {"json": {"kind": "step"}} if self._kind == "step" else {}
+        waited = 0.0
+        async with sandbox_client(timeout=30) as client:
+            while True:
+                resp = await client.post(f"{SANDBOX_SERVICE_URL}/sessions", **body)
+                if resp.status_code != 429 or self._kind != "step":
+                    resp.raise_for_status()
+                    return resp
+                if waited >= STEP_WAIT_SECONDS:
+                    raise SandboxBusyError()
+                pause = min(_retry_after(resp), STEP_WAIT_SECONDS - waited)
+                await _wait(pause)
+                waited += pause
 
     async def request(self, method: str, path: str, timeout: float, **kwargs: Any) -> httpx.Response:
         """Call the sandbox of this conversation. One that the service has ended is replaced."""

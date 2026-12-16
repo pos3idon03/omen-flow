@@ -1,6 +1,15 @@
 """Request/Response DTOs for the sandbox service."""
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
+
+
+class CreateSessionRequest(BaseModel):
+    kind: Literal["conversation", "step"] = Field(
+        default="conversation",
+        description="A step of a workflow gets a sandbox of its own pool, or 429 when that is full.",
+    )
 
 
 class CreateSessionResponse(BaseModel):

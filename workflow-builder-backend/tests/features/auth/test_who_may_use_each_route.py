@@ -182,6 +182,8 @@ TABLE = {
         POST /tools/{tool_id}/instructions/mcp-tools/invoke
         POST /tools/{tool_id}/instructions/prettify
         POST /tools/{tool_id}/playground
+        POST /code-steps/generate
+        POST /code-steps/test
         GET /channels/logs/recent
         POST /channels
         PUT /channels/{channel_id}
