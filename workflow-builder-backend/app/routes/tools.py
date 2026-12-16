@@ -80,6 +80,7 @@ async def create_tool(
             "transport": request.transport.value,
             "tool_type": request.tool_type.value,
             "auth_method": request.auth_method.value,
+            "deep_agents": request.deep_agents,
         }
         row = await tool_dal.create_tool(data)
         await version_service.snapshot_tool(
@@ -188,4 +189,5 @@ def _to_response(row: dict) -> ToolResponse:
         tool_type=tool_type,
         is_builtin=bool(row.get("source_tool")),
         auth_method=auth_method,
+        deep_agents=bool(row.get("deep_agents")),
     )

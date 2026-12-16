@@ -6,6 +6,7 @@ import time
 
 import pytest
 from arq.constants import expires_extra_ms
+from langchain_core.messages import AIMessage
 from langgraph.graph import END, START, StateGraph
 
 from app.dal import approval_dal
@@ -186,7 +187,7 @@ def plan(run, fake_db, monkeypatch):
     async def step(state):
         ran.append(state["messages"][-1].content)
         await gate()
-        return {}
+        return {"messages": [AIMessage("Done.")]}
 
     builder.add_node("agent", step)
     builder.add_edge(START, "agent")

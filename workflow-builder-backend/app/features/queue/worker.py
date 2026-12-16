@@ -941,6 +941,7 @@ async def run_deep_agent_resume(
     origin: str | None = None,
     step_response: str | None = None,
     completed_before: int = 0,
+    step_error: str | None = None,
 ) -> dict[str, Any]:
     """Resume a paused deep-agent plan via the Redis Streams event bus.
 
@@ -978,6 +979,7 @@ async def run_deep_agent_resume(
             origin=origin,
             **({} if step_response is None else {
                 "step_response": step_response, "completed_before": completed_before, "begun_id": begun_id,
+                **({"step_error": step_error} if step_error else {}),
             }),
         ))
         logger.info("Deep agent resume complete: run=%s conversation=%s", run_id, conversation_id)

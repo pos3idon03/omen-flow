@@ -92,6 +92,18 @@ CREATE TABLE IF NOT EXISTS public.tools (
 );
 ALTER TABLE public.tools ADD COLUMN IF NOT EXISTS auth_method text;
 ALTER TABLE public.tools ADD COLUMN IF NOT EXISTS tool_type text NOT NULL DEFAULT 'mcp';
+-- Not a plain ADD COLUMN, so that existing built-in tools get it: migrations/085_tools_deep_agents.sql
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'tools' AND column_name = 'deep_agents'
+  ) THEN
+    ALTER TABLE public.tools ADD COLUMN deep_agents boolean NOT NULL DEFAULT false;
+    UPDATE public.tools SET deep_agents = true
+    WHERE btrim(COALESCE(source_tool, '')) <> '' AND btrim(COALESCE(url, '')) = '';
+  END IF;
+END $$;
 
 -- 1g. prompts
 CREATE TABLE IF NOT EXISTS public.prompts (

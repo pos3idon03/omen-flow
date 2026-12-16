@@ -84,22 +84,19 @@ def with_app_names(analysis: dict[str, Any], catalogue: list[CatalogueEntry]) ->
     return {**analysis, "recommended_tools": tools}
 
 
-async def build_tool_catalogue() -> list[dict[str, str]]:
-    """Fetch all tools from the DB and return a simplified catalogue.
+def entry_of(row: dict[str, Any]) -> CatalogueEntry:
+    """What a planner may know about a tool. No secrets or URLs."""
+    return {
+        "name": row.get("name", ""),
+        "description": row.get("description", ""),
+        "source_tool": row.get("source_tool", ""),
+        "category": _categorize_tool(row.get("source_tool", "")),
+    }
 
-    Each entry contains only the fields relevant for planner context:
-    name, description, source_tool, and category. No secrets or URLs.
-    """
-    rows = await tool_dal.list_tools()
-    catalogue: list[dict[str, str]] = []
-    for row in rows:
-        catalogue.append({
-            "name": row.get("name", ""),
-            "description": row.get("description", ""),
-            "source_tool": row.get("source_tool", ""),
-            "category": _categorize_tool(row.get("source_tool", "")),
-        })
-    return catalogue
+
+async def build_tool_catalogue() -> list[CatalogueEntry]:
+    """Fetch all tools from the DB and return a simplified catalogue (see ``entry_of``)."""
+    return [entry_of(row) for row in await tool_dal.list_tools()]
 
 
 def format_catalogue_for_prompt(catalogue: list[dict[str, str]]) -> str:

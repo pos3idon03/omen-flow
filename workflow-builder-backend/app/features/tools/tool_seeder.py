@@ -53,6 +53,7 @@ async def _seed_single_tool(tool_def: dict[str, Any]) -> None:
         "id": str(uuid.uuid4()),
         "api_key": "",
         "url": "",
+        "deep_agents": True,
         **{k: v for k, v in tool_def.items() if k not in _NON_DB_KEYS},
     }
     await tool_dal.create_tool(data)

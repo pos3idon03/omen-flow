@@ -15,6 +15,7 @@ import Modal from '../components/shared/Modal';
 import Input from '../components/shared/Input';
 import TextArea from '../components/shared/TextArea';
 import Select from '../components/shared/Select';
+import Toggle from '../components/shared/Toggle';
 import {
   Plus, Edit2, Trash2, Loader2, Zap,
   CheckCircle2, XCircle, Shield,
@@ -90,6 +91,7 @@ export default function ToolsPage() {
   const [url, setUrl] = useState('');
   const [authMethod, setAuthMethod] = useState<AuthMethod>('bearer');
   const [apiKey, setApiKey] = useState('');
+  const [deepAgents, setDeepAgents] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
   const keyFieldRef = useRef<HTMLDivElement>(null);
@@ -148,6 +150,7 @@ export default function ToolsPage() {
   }, [isSearching, groupedTools, selectedCategory]);
 
   const isBuiltin = editing?.is_builtin ?? false;
+  const savedDeepAgents = editing?.deep_agents ?? false;
   const googleMaps = !!editing && isGoogleMaps(editing);
   const isBearer = !isBuiltin && authMethod === 'bearer';
   /** A saved key is for the address that it was typed for. */
@@ -162,6 +165,7 @@ export default function ToolsPage() {
     setEditing(null);
     setName(''); setDescription(''); setInstructions('');
     setUrl(''); setAuthMethod('bearer'); setApiKey('');
+    setDeepAgents(false);
     setChangeSummary('');
     setSaveError('');
     setModalOpen(true);
@@ -172,6 +176,7 @@ export default function ToolsPage() {
     setName(t.name); setDescription(t.description);
     setInstructions(t.instructions); setUrl(t.url);
     setAuthMethod(t.auth_method ?? 'api_key_query'); setApiKey('');
+    setDeepAgents(t.deep_agents ?? false);
     setChangeSummary('');
     setSaveError('');
     setModalOpen(true);
@@ -183,21 +188,24 @@ export default function ToolsPage() {
     setSaveError('');
     try {
       if (editing) {
-        const summaryField = changeSummary ? { change_summary: changeSummary } : {};
+        const optionalFields = {
+          ...(deepAgents !== savedDeepAgents ? { deep_agents: deepAgents } : {}),
+          ...(changeSummary ? { change_summary: changeSummary } : {}),
+        };
         // The server refuses a change of the address, source or auth method of a built-in tool.
         const payload = isBuiltin
           ? {
               description,
               instructions,
               ...(googleMaps && apiKey.trim() ? { api_key: apiKey.trim() } : {}),
-              ...summaryField,
+              ...optionalFields,
             }
           : {
               name, description, instructions, url,
               auth_method: authMethod,
               // Without a word about the key, the server keeps the saved one. An empty one removes it.
               ...(authMethod === 'none' ? (keyStaysBehind ? { api_key: '' } : {}) : apiKey ? { api_key: apiKey } : {}),
-              ...summaryField,
+              ...optionalFields,
             };
         await updateTool(editing.id, payload);
         addToast('Tool updated', 'success');
@@ -205,6 +213,7 @@ export default function ToolsPage() {
         await createTool({
           name, description, instructions, url,
           auth_method: authMethod,
+          deep_agents: deepAgents,
           ...(apiKey ? { api_key: apiKey } : {}),
         });
         addToast('Tool created', 'success');
@@ -405,6 +414,7 @@ export default function ToolsPage() {
       hasUnsavedInput={
         name !== (editing?.name ?? '') || description !== (editing?.description ?? '')
         || instructions !== (editing?.instructions ?? '') || url !== (editing?.url ?? '') || !!apiKey
+        || deepAgents !== savedDeepAgents
       }
     >
         <div className="flex flex-col flex-1 min-h-0 gap-4">
@@ -421,7 +431,8 @@ export default function ToolsPage() {
             <div className="flex items-center gap-2 p-3 rounded-lg shrink-0 bg-spotify-green/10 border border-spotify-green/20">
               <Shield size={14} className="text-spotify-green shrink-0" />
               <p className="text-xs text-spotify-green">
-                This is a built-in tool. It needs no key. You can edit the description and instructions.
+                This is a built-in tool. It needs no key. You can edit the description and instructions, and choose
+                whether deep agents may use it.
               </p>
             </div>
           )}
@@ -489,6 +500,16 @@ export default function ToolsPage() {
               )}
             </div>
           )}
+
+          <div className="shrink-0">
+            <Toggle
+              label="Deep agents may use this tool"
+              description="Any user's plan can then use it without a reviewer. A tool that needs a reviewer on any agent is left out, even when this is on."
+              checked={deepAgents}
+              onChange={setDeepAgents}
+              disabled={saving}
+            />
+          </div>
 
           {editing && (
             <div className="shrink-0">

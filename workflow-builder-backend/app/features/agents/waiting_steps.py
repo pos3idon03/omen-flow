@@ -27,6 +27,7 @@ from functools import partial
 from typing import Any
 
 from app.dal import approval_dal, deep_agent_conversation_dal
+from app.dtos.deep_agent_orchestrator_dto import DeepAgentPlanStep
 from app.features.agents import deep_agent_orchestrator
 from app.features.approvals import approval_manager, approval_resume
 from app.features.auth.ownership import PLAN_THREAD
@@ -200,7 +201,7 @@ async def after_answer(
     if ended.get("status") == "already_finished":  # a restart came between the agent's end and this
         last = ((await get_run_status(run_id)) or {}).get("last_event") or {}
         if last.get("type") == "done":
-            ended = {"status": "completed", "response": last.get("response", "")}
+            ended = {**last, "status": "completed"}
     status = ended.get("status")
     if status == "already_resumed":
         return
@@ -210,7 +211,7 @@ async def after_answer(
                 **{k: step[k] for k in ("run_id", "plan", "conversation_id", "user_id", "original_intent", "origin")},
                 resume_from_step=step["step_number"], user_answer="", prior_context=step["context"],
                 step_response=ended.get("response") or "", completed_before=step["completed"],
-                job_id=f"plan_step:{approval_id}",
+                step_error=ended.get("unfinished"), job_id=f"plan_step:{approval_id}",
             )
             return
         except queue_manager.QueueReplyLostError:
@@ -255,8 +256,20 @@ async def stop_if_waiting(run_id: str) -> str | None:
 # ---------------------------------------------------------------------------
 
 
+# The fields that a step had when pauses were first stored. These always count.
+_FIRST_FIELDS = frozenset({"step_number", "agent_id", "agent_name", "description", "expected_input"})
+
+
+def _says_something(field: str, value: Any) -> bool:
+    """Whether this field of a step is an old one, or has another value than a plan from before it would get."""
+    known = DeepAgentPlanStep.model_fields.get(field)
+    return field in _FIRST_FIELDS or known is None or value != known.get_default(call_default_factory=True)
+
+
 def _pause_id(plan: dict[str, Any], conversation_id: str, step_number: int) -> str:
-    pause = json.dumps([conversation_id, step_number, plan.get("steps", [])], sort_keys=True, default=str)
+    """Plans that paused before steps had some field must still be found, or a stop would not count."""
+    steps = [{k: v for k, v in step.items() if _says_something(k, v)} for step in plan.get("steps", [])]
+    pause = json.dumps([conversation_id, step_number, steps], sort_keys=True, default=str)
     return hashlib.sha256(pause.encode()).hexdigest()
 
 

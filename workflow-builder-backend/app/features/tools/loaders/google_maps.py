@@ -161,6 +161,15 @@ def _usable(key: str | None) -> str:
     return key
 
 
+def has_key(cfg: dict[str, Any]) -> bool:
+    """Whether the loader would find a key here that can be sent. Only the entry of the tool has one, not the environment."""
+    try:
+        _usable(cfg.get("api_key"))
+    except ToolNotConfiguredError:
+        return False
+    return True
+
+
 async def _connect(key: str) -> list[Any]:
     """The tools that are in ``TOOLS``, as Google's server gives them."""
     tools = await mcp.tools_of("google_maps", {

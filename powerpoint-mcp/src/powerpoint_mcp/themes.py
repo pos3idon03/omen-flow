@@ -45,7 +45,7 @@ class PptxTheme:
 
     # --- Enhanced styling fields ---
     # Text formatting
-    line_spacing_pt: float = 18.0
+    line_spacing: float = 1.0  # in lines, so it follows the font size
     paragraph_spacing_before_pt: float = 6.0
     paragraph_spacing_after_pt: float = 4.0
     bullet_indent_per_level_emu: int = 457200  # 0.5in
@@ -97,7 +97,6 @@ THEMES: dict[str, PptxTheme] = {
         shape_fill="4472C4",
         shape_border="2F5496",
         shape_text_color="FFFFFF",
-        line_spacing_pt=21.6,
         paragraph_spacing_before_pt=6.0,
         paragraph_spacing_after_pt=4.0,
         shape_shadow=True,
@@ -138,7 +137,6 @@ THEMES: dict[str, PptxTheme] = {
         shape_fill="00B4D8",
         shape_border="0096C7",
         shape_text_color="FFFFFF",
-        line_spacing_pt=21.6,
         paragraph_spacing_before_pt=8.0,
         paragraph_spacing_after_pt=4.0,
         shape_shadow=True,
@@ -179,7 +177,6 @@ THEMES: dict[str, PptxTheme] = {
         shape_fill="EF476F",
         shape_border="073B4C",
         shape_text_color="FFFFFF",
-        line_spacing_pt=21.6,
         paragraph_spacing_before_pt=8.0,
         paragraph_spacing_after_pt=6.0,
         shape_shadow=True,
@@ -220,7 +217,6 @@ THEMES: dict[str, PptxTheme] = {
         shape_fill="EEEEEE",
         shape_border="CCCCCC",
         shape_text_color="333333",
-        line_spacing_pt=21.6,
         paragraph_spacing_before_pt=4.0,
         paragraph_spacing_after_pt=2.0,
         shape_shadow=False,

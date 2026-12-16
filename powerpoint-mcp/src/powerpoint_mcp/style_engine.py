@@ -141,11 +141,7 @@ def apply_gradient_background(slide, colors: list[str] | tuple[str, str], *, ang
     This manipulates the slide's ``<p:bg>`` element directly because
     ``slide.background`` may not expose a shape-like API for gradients.
     """
-    bg = slide.background
-    bgPr = bg._element.find(qn("p:bgPr"))
-    if bgPr is None:
-        bgPr = bg._element.makeelement(qn("p:bgPr"), {})
-        bg._element.append(bgPr)
+    bgPr = slide._element.cSld.get_or_add_bgPr()
 
     for tag in ("a:solidFill", "a:gradFill", "a:noFill", "a:pattFill"):
         old = bgPr.find(qn(tag))
@@ -176,27 +172,13 @@ def apply_gradient_background(slide, colors: list[str] | tuple[str, str], *, ang
 # Text formatting
 # ---------------------------------------------------------------------------
 
-def set_line_spacing(text_frame, spacing_pt: float) -> None:
-    """Set the line spacing for every paragraph in *text_frame*.
+def set_line_spacing(text_frame, lines: float) -> None:
+    """Set the line spacing of every paragraph in *text_frame*, in lines.
 
-    Uses ``a:lnSpc > a:spcPts`` for absolute point spacing.
+    Never in points: a fixed height draws the lines of larger text over each other.
     """
-    spacing_hundredths = int(spacing_pt * 100)
-
     for para in text_frame.paragraphs:
-        pPr = para._p.find(qn("a:pPr"))
-        if pPr is None:
-            pPr = para._p.makeelement(qn("a:pPr"), {})
-            para._p.insert(0, pPr)
-
-        old = pPr.find(qn("a:lnSpc"))
-        if old is not None:
-            pPr.remove(old)
-
-        lnSpc = pPr.makeelement(qn("a:lnSpc"), {})
-        spcPts = lnSpc.makeelement(qn("a:spcPts"), {"val": str(spacing_hundredths)})
-        lnSpc.append(spcPts)
-        pPr.append(lnSpc)
+        para.line_spacing = lines
 
 
 def set_paragraph_spacing(

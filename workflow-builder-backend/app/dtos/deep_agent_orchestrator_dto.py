@@ -55,8 +55,19 @@ class DeepAgentPlanRequest(BaseModel):
     )
 
 
+class DeepAgentStepTool(BaseModel):
+    """An extra tool that a step gives its agent."""
+
+    id: str = Field(..., description="UUID of the tool. Only this counts")
+    name: str = Field("", description="Tool name, for display only", examples=["PowerPoint"])
+
+
 class DeepAgentPlanStep(BaseModel):
-    """One step in a deep-agent execution plan."""
+    """One step in a deep-agent execution plan.
+
+    Plans that wait for the user are found by what is in their steps (``waiting_steps._pause_id``). A new
+    field must have a default: with that value it does not count there, so older plans are still found.
+    """
 
     step_number: int = Field(..., description="1-based step ordinal")
     agent_id: str = Field(..., description="UUID of the standalone agent to invoke")
@@ -69,6 +80,10 @@ class DeepAgentPlanStep(BaseModel):
     expected_input: str = Field(
         "",
         description="Description of the input the agent will receive",
+    )
+    tools: list[DeepAgentStepTool] = Field(
+        default_factory=list,
+        description="Extra tools for this step only, without those that the agent has already",
     )
 
     @field_validator("expected_input", mode="before")

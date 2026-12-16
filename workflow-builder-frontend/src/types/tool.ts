@@ -14,6 +14,8 @@ export interface ToolResponse {
   tool_type: ToolType;
   is_builtin: boolean;
   auth_method: AuthMethod;
+  /** Whether the plan of a deep agent may give this tool to a step. Missing counts as off. */
+  deep_agents?: boolean;
 }
 
 export interface CreateToolRequest {
@@ -26,6 +28,7 @@ export interface CreateToolRequest {
   transport?: TransportType;
   tool_type?: ToolType;
   auth_method?: AuthMethod;
+  deep_agents?: boolean;
 }
 
 export interface UpdateToolRequest {
@@ -38,6 +41,7 @@ export interface UpdateToolRequest {
   transport?: TransportType;
   tool_type?: ToolType;
   auth_method?: AuthMethod;
+  deep_agents?: boolean;
   change_summary?: string;
 }
 

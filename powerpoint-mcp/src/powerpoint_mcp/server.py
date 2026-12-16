@@ -145,8 +145,8 @@ async def create_deck_from_outline(
             - bullets (list[str], optional): Key bullet points for the slide.
             - visual_type (str, optional): Layout hint. One of:
               'bullets' (default, heading + body), 'two_column' (side-by-side),
-              'chart' (title-only with space for chart), 'diagram' (blank for
-              diagrams), 'image_only' (blank for images), 'blank'.
+              'chart' (title-only with space for chart), 'diagram' (title-only with
+              space for a diagram), 'image_only' (blank for images), 'blank'.
             - speaker_notes (str, optional): Notes for the presenter.
         theme_name: Professional theme to apply across all slides.
             Options: 'corporate_blue', 'modern_dark', 'pitch_deck', 'minimal_clean'.

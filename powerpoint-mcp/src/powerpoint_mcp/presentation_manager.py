@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import copy
 import logging
+import math
 import os
 from typing import Any
 
@@ -28,10 +29,10 @@ from pptx import Presentation
 from pptx.chart.data import CategoryChartData, XyChartData
 from pptx.dml.color import RGBColor
 from pptx.enum.chart import XL_CHART_TYPE
-from pptx.enum.shapes import MSO_SHAPE, PP_PLACEHOLDER
+from pptx.enum.shapes import MSO_SHAPE, MSO_SHAPE_TYPE, PP_PLACEHOLDER
 from pptx.enum.text import PP_ALIGN
 from pptx.oxml.ns import qn
-from pptx.util import Emu, Inches, Pt
+from pptx.util import Emu, Inches, Length, Pt
 
 from powerpoint_mcp.schemas import (
     AddChartInput,
@@ -172,11 +173,14 @@ _PROCESS_STYLE_SHAPE_MAP = {
     ProcessStyle.ARROW: ShapeType.RIGHT_ARROW,
 }
 
+# Name of the text boxes that are titles on slides without a title placeholder
+_TITLE_BOX = "Slide Title"
+
 _VISUAL_TYPE_LAYOUT_MAP = {
     VisualType.BULLETS: SlideLayout.TITLE_CONTENT,
     VisualType.TWO_COLUMN: SlideLayout.TWO_CONTENT,
     VisualType.CHART: SlideLayout.TITLE_ONLY,
-    VisualType.DIAGRAM: SlideLayout.BLANK,
+    VisualType.DIAGRAM: SlideLayout.TITLE_ONLY,
     VisualType.IMAGE_ONLY: SlideLayout.BLANK,
     VisualType.BLANK: SlideLayout.BLANK,
 }
@@ -196,6 +200,22 @@ def _load_presentation(fname: str) -> tuple[Presentation, str]:
     if not os.path.isfile(path):
         raise FileNotFoundError(f"Presentation '{fname}' not found in workdir")
     return Presentation(path), path
+
+
+def _new_presentation(width_inches: float, height_inches: float) -> Presentation:
+    """An empty deck whose layouts are stretched to its size; python-pptx has only 4:3 ones."""
+    prs = Presentation()
+    old_width, old_height = prs.slide_width, prs.slide_height
+    prs.slide_width, prs.slide_height = Inches(width_inches), Inches(height_inches)
+    scale_x, scale_y = prs.slide_width / old_width, prs.slide_height / old_height
+    for part in (prs.slide_master, *prs.slide_layouts):
+        for shape in part.shapes:
+            if shape._element.spPr.xfrm is None:
+                continue  # takes its place from the master
+            left, top, width, height = shape.left, shape.top, shape.width, shape.height
+            shape.left, shape.width = round(left * scale_x), round(width * scale_x)
+            shape.top, shape.height = round(top * scale_y), round(height * scale_y)
+    return prs
 
 
 def _get_slide(prs: Presentation, slide_index: int):
@@ -282,6 +302,7 @@ def _add_slide_from_def(
                 PP_PLACEHOLDER.CENTER_TITLE,
             ):
                 ph.text = slide_def.title
+                _shrink_plain_title(ph)
                 break
 
     body_text = slide_def.body
@@ -297,6 +318,32 @@ def _add_slide_from_def(
             ):
                 _set_placeholder_with_markdown(ph, body_text)
                 break
+
+
+def _fitting_title_size(shape, size_pt: float) -> float:
+    """The largest size up to *size_pt* at which the title should stay inside its box.
+
+    An estimate: the fonts are not known here. PowerPoint shrinks text only when it is edited.
+    """
+    if not shape.width or not shape.height:
+        return size_pt
+    width_pt = Emu(shape.width).pt - 30  # text margins
+    while size_pt > 20:
+        per_line = width_pt / (0.6 * size_pt)
+        lines = sum(max(1, math.ceil(len(t) / per_line)) for t in shape.text_frame.text.split("\n"))
+        if lines * 1.2 * size_pt <= Emu(shape.height).pt:
+            break
+        size_pt -= 1
+    return size_pt
+
+
+def _shrink_plain_title(shape) -> None:
+    """Make a title without a theme smaller, only if it is too long for its box."""
+    size = _fitting_title_size(shape, 40)
+    if size < 40:
+        for para in shape.text_frame.paragraphs:
+            for run in para.runs:
+                run.font.size = Pt(size)
 
 
 def _set_placeholder_with_markdown(placeholder, text: str) -> None:
@@ -328,15 +375,17 @@ def _add_text_box_to_slide(
     italic: bool | None = None,
     alignment: PP_ALIGN | None = None,
     word_wrap: bool = True,
-    line_spacing_pt: float | None = None,
     margin_left: float | None = None,
     margin_top: float | None = None,
     margin_right: float | None = None,
     margin_bottom: float | None = None,
+    name: str | None = None,
 ) -> None:
     txBox = slide.shapes.add_textbox(
         Inches(left), Inches(top), Inches(width), Inches(height),
     )
+    if name:
+        txBox.name = name
     tf = txBox.text_frame
     tf.word_wrap = word_wrap
 
@@ -361,9 +410,6 @@ def _add_text_box_to_slide(
         )
         if alignment:
             p.alignment = alignment
-
-    if line_spacing_pt is not None:
-        set_line_spacing(tf, line_spacing_pt)
 
     if any(v is not None for v in (margin_left, margin_top, margin_right, margin_bottom)):
         set_text_margin(
@@ -587,7 +633,7 @@ def _apply_theme_to_slide(slide, theme: PptxTheme, is_title_slide: bool) -> None
 
     for shape in slide.shapes:
         if shape.has_text_frame:
-            _apply_theme_to_text_frame(shape.text_frame, theme, is_title_slide)
+            _apply_theme_to_text_frame(shape, theme, is_title_slide)
 
         if shape.has_table:
             _apply_theme_to_table(shape.table, theme)
@@ -603,14 +649,20 @@ def _apply_theme_to_slide(slide, theme: PptxTheme, is_title_slide: bool) -> None
                 pass
 
 
-def _apply_theme_to_text_frame(tf, theme: PptxTheme, is_title_slide: bool) -> None:
+def _apply_theme_to_text_frame(shape, theme: PptxTheme, is_title_slide: bool) -> None:
+    tf = shape.text_frame
+    is_title = _is_title(shape)
+    if is_title:
+        title_size = Pt(_fitting_title_size(
+            shape, theme.title_size_pt if is_title_slide else theme.heading_size_pt,
+        ))
+
     for para in tf.paragraphs:
         for run in para.runs:
             text = run.text
             if not text.strip():
                 continue
 
-            is_title_ph = False
             is_subtitle_ph = False
             try:
                 if hasattr(tf, "_txBody"):
@@ -622,16 +674,20 @@ def _apply_theme_to_text_frame(tf, theme: PptxTheme, is_title_slide: bool) -> No
                             ph = nvPr.find(qn("p:ph"))
                             if ph is not None:
                                 ph_type_val = ph.get("type", "")
-                                is_title_ph = ph_type_val in ("title", "ctrTitle")
                                 is_subtitle_ph = ph_type_val in ("subTitle", "body")
             except Exception:
                 pass
 
-            if is_title_slide and is_title_ph:
+            if is_title_slide and is_title:
                 run.font.name = theme.title_font
-                run.font.size = Pt(theme.title_size_pt)
+                run.font.size = title_size
                 run.font.color.rgb = _hex_to_rgb(theme.title_color)
                 run.font.bold = theme.title_bold
+            elif is_title:
+                run.font.name = theme.heading_font
+                run.font.size = title_size
+                run.font.color.rgb = _hex_to_rgb(theme.heading_color)
+                run.font.bold = theme.heading_bold
             elif is_title_slide and is_subtitle_ph:
                 run.font.name = theme.subtitle_font
                 run.font.size = Pt(theme.subtitle_size_pt)
@@ -691,7 +747,7 @@ def _polish_slide(slide, theme: PptxTheme, is_title_slide: bool) -> None:
         # Text frame styling
         if shape.has_text_frame:
             tf = shape.text_frame
-            set_line_spacing(tf, theme.line_spacing_pt)
+            set_line_spacing(tf, theme.line_spacing)
             set_text_margin(
                 tf,
                 left_inches=theme.text_margin_left,
@@ -734,7 +790,9 @@ def _polish_slide(slide, theme: PptxTheme, is_title_slide: bool) -> None:
             except Exception:
                 pass
 
-            if not is_placeholder and theme.shape_shadow and hasattr(shape, "fill"):
+            # A text box has no fill, so its words would get the shadow
+            is_text_box = shape.shape_type == MSO_SHAPE_TYPE.TEXT_BOX
+            if not is_placeholder and not is_text_box and theme.shape_shadow and hasattr(shape, "fill"):
                 try:
                     sp_el = shape._element
                     spPr = sp_el.find(qn("p:spPr"))
@@ -771,6 +829,11 @@ def _is_placeholder_title(shape) -> bool:
     return False
 
 
+def _is_title(shape) -> bool:
+    """A title placeholder, or the text box that stands for one on our own slides."""
+    return _is_placeholder_title(shape) or shape.name == _TITLE_BOX
+
+
 # ===========================================================================
 # PUBLIC API: Foundational tools (already intent-level)
 # ===========================================================================
@@ -779,19 +842,14 @@ def create_presentation(inp: CreatePresentationInput) -> str:
     fname = sanitize_filename(inp.filename)
     path = workdir_path(fname)
 
-    prs = Presentation()
-
-    if inp.dimensions == SlideDimensions.WIDESCREEN:
-        prs.slide_width = Inches(13.333)
-        prs.slide_height = Inches(7.5)
-    elif inp.dimensions == SlideDimensions.STANDARD:
-        prs.slide_width = Inches(10)
-        prs.slide_height = Inches(7.5)
+    if inp.dimensions == SlideDimensions.STANDARD:
+        prs = _new_presentation(10, 7.5)
     elif inp.dimensions == SlideDimensions.CUSTOM:
         if not inp.width_inches or not inp.height_inches:
             raise ValueError("width_inches and height_inches required for custom dimensions")
-        prs.slide_width = Inches(inp.width_inches)
-        prs.slide_height = Inches(inp.height_inches)
+        prs = _new_presentation(inp.width_inches, inp.height_inches)
+    else:
+        prs = _new_presentation(13.333, 7.5)
 
     if inp.author:
         prs.core_properties.author = inp.author
@@ -962,9 +1020,7 @@ def create_deck_from_outline(inp: CreateDeckFromOutlineInput) -> str:
     path = workdir_path(fname)
     theme = get_theme(inp.theme_name)
 
-    prs = Presentation()
-    prs.slide_width = Inches(13.333)
-    prs.slide_height = Inches(7.5)
+    prs = _new_presentation(13.333, 7.5)
 
     if inp.author:
         prs.core_properties.author = inp.author
@@ -993,21 +1049,25 @@ def create_deck_from_outline(inp: CreateDeckFromOutlineInput) -> str:
 
         if outline_slide.bullets:
             cleaned = [strip_bullet_prefix(b) for b in outline_slide.bullets]
-            for ph in slide.placeholders:
+            # Two columns have two of these, and share the bullets
+            bodies = [
+                ph for ph in slide.placeholders
                 if ph.placeholder_format.type in (
                     PP_PLACEHOLDER.BODY,
                     PP_PLACEHOLDER.OBJECT,
                     PP_PLACEHOLDER.SUBTITLE,
-                ):
-                    tf = ph.text_frame
-                    for bi, bullet in enumerate(cleaned):
-                        segments = parse_markdown_runs(bullet)
-                        if bi == 0:
-                            p = tf.paragraphs[0]
-                        else:
-                            p = tf.add_paragraph()
-                        apply_parsed_runs(p, segments)
-                    break
+                )
+            ]
+            for column, ph in enumerate(bodies):
+                per_column = math.ceil(len(cleaned) / len(bodies))
+                tf = ph.text_frame
+                for bi, bullet in enumerate(cleaned[column * per_column:(column + 1) * per_column]):
+                    segments = parse_markdown_runs(bullet)
+                    if bi == 0:
+                        p = tf.paragraphs[0]
+                    else:
+                        p = tf.add_paragraph()
+                    apply_parsed_runs(p, segments)
 
         if outline_slide.speaker_notes:
             notes_slide = slide.notes_slide
@@ -1046,12 +1106,13 @@ def add_executive_summary_slide(inp: AddExecutiveSummarySlideInput) -> str:
         left=0.5, top=0.3,
         width=slide_w - 1.0, height=0.8,
         font_size=28, bold=True,
-        alignment=PP_ALIGN.LEFT,
+        alignment=PP_ALIGN.CENTER,
+        name=_TITLE_BOX,
     )
 
     # Summary body text
     body_top = 1.3
-    body_height = 3.5 if inp.key_takeaways else 5.5
+    body_height = 2.2 if inp.key_takeaways else 5.5
     _add_text_box_to_slide(
         slide, inp.summary_text,
         left=0.7, top=body_top,
@@ -1130,19 +1191,11 @@ def apply_corporate_scaffolding(inp: ApplyCorporateScaffoldingInput) -> str:
     existing_titles = []
     for slide in prs.slides:
         for shape in slide.shapes:
-            if shape.has_text_frame:
-                try:
-                    if hasattr(shape, "placeholder_format") and shape.placeholder_format:
-                        if shape.placeholder_format.type in (
-                            PP_PLACEHOLDER.TITLE,
-                            PP_PLACEHOLDER.CENTER_TITLE,
-                        ):
-                            title_text = shape.text_frame.text.strip()
-                            if title_text:
-                                existing_titles.append(title_text)
-                            break
-                except Exception:
-                    pass
+            if shape.has_text_frame and _is_title(shape):
+                title_text = shape.text_frame.text.strip()
+                if title_text:
+                    existing_titles.append(title_text)
+                break
 
     # 1. Title slide (prepend)
     title_layout_idx = _LAYOUT_INDEX_MAP[SlideLayout.TITLE]
@@ -1183,7 +1236,8 @@ def apply_corporate_scaffolding(inp: ApplyCorporateScaffoldingInput) -> str:
         left=0.5, top=0.3,
         width=slide_w - 1.0, height=0.8,
         font_size=28, bold=True,
-        alignment=PP_ALIGN.LEFT,
+        alignment=PP_ALIGN.CENTER,
+        name=_TITLE_BOX,
     )
 
     if existing_titles:
@@ -1211,6 +1265,7 @@ def apply_corporate_scaffolding(inp: ApplyCorporateScaffoldingInput) -> str:
         width=slide_w - 1.0, height=1.2,
         font_size=40, bold=True,
         alignment=PP_ALIGN.CENTER,
+        name=_TITLE_BOX,
     )
 
     contact_parts = []
@@ -1271,6 +1326,14 @@ def generate_process_diagram(inp: GenerateProcessDiagramInput) -> str:
     slide_w = _emu_to_inches(prs.slide_width) or 13.333
     slide_h = _emu_to_inches(prs.slide_height) or 7.5
 
+    title_shape = next((s for s in slide.shapes if _is_title(s)), None)
+    slide_title = title_shape.text_frame.text.strip() if title_shape is not None else ""
+    if title_shape is not None and not slide_title and inp.title:
+        title_shape.text_frame.text = slide_title = inp.title
+        _shrink_plain_title(title_shape)
+    diagram_title = inp.title if inp.title != slide_title else None
+    margin_top = 2.3 if slide_title and diagram_title else 1.8 if slide_title or diagram_title else 1.0
+
     n_steps = len(inp.steps)
     shape_type = _PROCESS_STYLE_SHAPE_MAP.get(inp.style, ShapeType.CHEVRON)
 
@@ -1279,7 +1342,7 @@ def generate_process_diagram(inp: GenerateProcessDiagramInput) -> str:
         node_h = 1.4
     else:
         max_node_w = 3.0
-        node_h = min(1.4, (slide_h - 2.0) / n_steps - 0.3)
+        node_h = min(1.4, (slide_h - max(margin_top, 1.8) - 0.2) / n_steps - 0.3)
 
     layout = compute_process_layout(
         inp.steps,
@@ -1287,20 +1350,21 @@ def generate_process_diagram(inp: GenerateProcessDiagramInput) -> str:
         node_width=max_node_w,
         node_height=node_h,
         spacing=0.3,
-        margin_top=1.8 if inp.title else 1.0,
+        margin_top=margin_top,
         slide_width=slide_w,
         slide_height=slide_h,
     )
 
     colors = get_accent_palette(inp.color_scheme.replace("_primary", "").replace("corporate", "corporate_blue"), n_steps)
 
-    if inp.title:
+    if diagram_title:
         _add_text_box_to_slide(
-            slide, inp.title,
-            left=0.5, top=0.3,
+            slide, diagram_title,
+            left=0.5, top=1.55 if slide_title else 0.3,
             width=slide_w - 1.0, height=0.7,
             font_size=22, bold=True,
             alignment=PP_ALIGN.CENTER,
+            name=None if slide_title else _TITLE_BOX,
         )
 
     for step in layout.steps:
@@ -1413,7 +1477,7 @@ def auto_align_and_distribute_elements(inp: AutoAlignAndDistributeInput) -> str:
 
     shapes_data = []
     for idx, shape in enumerate(slide.shapes):
-        if inp.exclude_title and _is_placeholder_title(shape):
+        if inp.exclude_title and _is_title(shape):
             continue
         shapes_data.append({
             "index": idx,
@@ -1589,6 +1653,29 @@ def validate_presentation_integrity(inp: ValidatePresentationIntegrityInput) -> 
                         category="out_of_bounds",
                         message=f"Shape '{shape.name}' extends beyond slide bounds",
                     ))
+
+        # Check for text that leaves the right of the slide empty
+        right_edges = [s.left + s.width for s in shapes if s.left is not None and s.width is not None]
+        if right_edges and max(right_edges) < 0.75 * slide_w_emu:
+            issues.append(ValidationIssue(
+                slide_index=slide_idx,
+                severity=ValidationSeverity.WARNING,
+                category="unused_width",
+                message=f"Nothing on slide {slide_idx} reaches its right quarter",
+            ))
+
+        # Check for lines of text drawn over each other
+        for shape in shapes:
+            if shape.has_text_frame and any(
+                isinstance(p.line_spacing, Length) and r.font.size and r.font.size > p.line_spacing
+                for p in shape.text_frame.paragraphs for r in p.runs
+            ):
+                issues.append(ValidationIssue(
+                    slide_index=slide_idx,
+                    severity=ValidationSeverity.WARNING,
+                    category="line_overlap",
+                    message=f"Line spacing of '{shape.name}' is smaller than its text",
+                ))
 
         # Check for empty text placeholders
         for shape in shapes:

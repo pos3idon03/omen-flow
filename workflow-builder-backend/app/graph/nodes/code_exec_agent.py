@@ -151,7 +151,8 @@ async def run_code_exec(
                 all_new_messages.append(AIMessage(content=failed_text(exc)))
                 return all_new_messages, f"failure:llm_error", []
 
-            ai_msg = AIMessage(content=content)
+            # What the vendor adds says whether the answer was cut off.
+            ai_msg = AIMessage(content=content, response_metadata=getattr(response, "response_metadata", None) or {})
             all_new_messages.append(ai_msg)
             conversation.append(ai_msg)
 

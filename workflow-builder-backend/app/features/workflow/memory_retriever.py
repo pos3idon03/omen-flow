@@ -8,7 +8,7 @@ string that agents and supervisors can consume.
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any
@@ -30,14 +30,21 @@ _MAX_MEMORY_CHARS = 500
 _withheld: ContextVar[bool] = ContextVar("memories_withheld", default=False)
 
 
+_only_lent: ContextVar[frozenset[str]] = ContextVar("tools_only_lent", default=frozenset())
+
+
 @contextmanager
-def memories_for(agent_id: str | None) -> Iterator[None]:
-    """Around the work of an agent. The general one gets no memories: everybody may use it, and they come from all runs."""
-    token = _withheld.set(agent_id == GENERAL_AGENT_ID)
+def memories_for(agent_id: str | None, lent: Iterable[str] = ()) -> Iterator[None]:
+    """Around the work of an agent. The general one gets no memories: everybody may use it, and they come from all runs.
+
+    ``lent`` are the tools that a step of a plan gives the agent for that step only: theirs are not for it either.
+    """
+    token, lent_token = _withheld.set(agent_id == GENERAL_AGENT_ID), _only_lent.set(frozenset(lent))
     try:
         yield
     finally:
         _withheld.reset(token)
+        _only_lent.reset(lent_token)
 
 
 async def retrieve_relevant_memories(
@@ -119,6 +126,7 @@ async def fetch_recovery_memories(
     Returns a formatted string of relevant memories, or empty string on
     any failure (non-fatal).
     """
+    tool_ids = [id for id in tool_ids if id not in _only_lent.get()]
     if _withheld.get() or not tool_ids or not error_content.strip():
         return ""
 
