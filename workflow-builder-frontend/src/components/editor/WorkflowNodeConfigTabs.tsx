@@ -53,6 +53,7 @@ import {
 import { TOOL_CATEGORIES, ALL_CATEGORIZED_TOOLS, isToolAuthorized } from '../../types/tool';
 import type { ToolResponse } from '../../types/tool';
 import BrandIcon from '../shared/BrandIcon';
+import DecisionRouterFields from './DecisionRouterFields';
 
 const PROMPT_SUMMARY_LABELS: Record<string, Partial<Record<string, string>>> = {
   agent: { role: 'Role', task: 'Execution Protocol (SOP)', constraints: 'Constraints' },
@@ -1148,7 +1149,10 @@ export default function WorkflowNodeConfigTabs({
               )}
               {nodeType === 'router' && (
                 <div className="space-y-4">
-                  <Select label="Router Type" value={String(config.router_type || 'rule')} onChange={(e) => updateConfig('router_type', e.target.value)} options={[{ value: 'rule', label: 'Rule-based' }, { value: 'semantic', label: 'Semantic' }, { value: 'classifier', label: 'Classifier' }, { value: 'plan', label: 'Plan — orchestration routing (Supervisor ↔ Agents)' }]} />
+                  <Select label="Router Type" value={String(config.router_type || 'rule')} onChange={(e) => updateConfig('router_type', e.target.value)} options={[{ value: 'rule', label: 'Rule-based' }, { value: 'semantic', label: 'Semantic' }, { value: 'classifier', label: 'Classifier' }, { value: 'plan', label: 'Plan — orchestration routing (Supervisor ↔ Agents)' }, { value: 'decision', label: 'Decision model — Jev or another chooses the step' }]} />
+                  {String(config.router_type || 'rule') === 'decision' && (
+                    <DecisionRouterFields config={config} updateConfig={updateConfig} workflowNodes={workflowNodes} nodeName={name} />
+                  )}
                   {String(config.router_type || 'rule') === 'plan' && (
                     <div className="flex items-center gap-2 p-3 rounded-lg bg-purple-500/10 border border-purple-500/20">
                       <p className="text-[11px] text-purple-400">

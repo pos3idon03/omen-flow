@@ -368,6 +368,10 @@ CREATE TABLE IF NOT EXISTS public.system_settings (
 );
 ALTER TABLE public.system_settings ADD COLUMN IF NOT EXISTS primary_embedding_config_id uuid REFERENCES public.llm_configs(id) ON DELETE SET NULL;
 ALTER TABLE public.system_settings ADD COLUMN IF NOT EXISTS secondary_embedding_config_id uuid REFERENCES public.llm_configs(id) ON DELETE SET NULL;
+ALTER TABLE public.system_settings ADD COLUMN IF NOT EXISTS primary_decision_config_id uuid REFERENCES public.llm_configs(id) ON DELETE SET NULL;
+ALTER TABLE public.system_settings ADD COLUMN IF NOT EXISTS secondary_decision_config_id uuid REFERENCES public.llm_configs(id) ON DELETE SET NULL;
+ALTER TABLE public.system_settings ADD COLUMN IF NOT EXISTS decision_confidence_threshold double precision NOT NULL DEFAULT 0.6
+    CHECK (decision_confidence_threshold BETWEEN 0 AND 1);
 
 -- ============================================================
 -- 8. Standalone agents

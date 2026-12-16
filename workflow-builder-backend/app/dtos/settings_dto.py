@@ -58,6 +58,26 @@ class UpdateSystemSettingsRequest(BaseModel):
         ),
         examples=["cfg_gpt4o_vision"],
     )
+    primary_decision_config_id: Optional[str] = Field(
+        None,
+        description=(
+            "ID of the config that answers typed decisions, such as which step a router takes: Jev of TypeSafe "
+            "(vendor typesafe, at its own API or any host of it) or any chat model in its place"
+        ),
+        examples=["cfg_jev"],
+    )
+    secondary_decision_config_id: Optional[str] = Field(
+        None,
+        description="ID of the decision model asked when the primary one fails",
+        examples=["cfg_gpt4o_mini"],
+    )
+    decision_confidence_threshold: Optional[float] = Field(
+        None,
+        ge=0.0,
+        le=1.0,
+        description="How sure a decision must be, from 0 to 1, before a router acts on it; below it the router takes its fallback",
+        examples=[0.6],
+    )
     soul_north_star: Optional[str] = Field(
         None,
         description="The organisation's overarching mission or north-star statement injected into all agent system prompts",
@@ -116,6 +136,11 @@ class SystemSettingsResponse(BaseModel):
     secondary_ocr_llm_config_id: Optional[str] = Field(
         None,
         description="Fallback OCR LLM config ID",
+    )
+    primary_decision_config_id: Optional[str] = Field(None, description="Primary decision model config ID")
+    secondary_decision_config_id: Optional[str] = Field(None, description="Fallback decision model config ID")
+    decision_confidence_threshold: float = Field(
+        0.6, description="How sure a decision must be before a router acts on it",
     )
     soul_north_star: Optional[str] = Field(
         None,

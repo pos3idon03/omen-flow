@@ -5,6 +5,7 @@ from typing import Any
 from app.utils.llm_compat.base import VendorAdapter
 from app.utils.llm_compat.gemini_adapter import GeminiAdapter, VertexAdapter
 from app.utils.llm_compat.openai_adapter import OpenAIAdapter, OpenRouterAdapter
+from app.utils.llm_compat.typesafe_adapter import TypeSafeAdapter
 
 _DEFAULT = VendorAdapter()
 _OPENAI = OpenAIAdapter()
@@ -12,7 +13,7 @@ _VERTEX = VertexAdapter()
 # Only vendors that need something special. Any other one gets the default adapter.
 _ADAPTERS = {
     "": _OPENAI, "openai": _OPENAI, "openrouter": OpenRouterAdapter(),
-    "gemini": GeminiAdapter(), "vertex_ai": _VERTEX, "vertex_ai_beta": _VERTEX,
+    "gemini": GeminiAdapter(), "vertex_ai": _VERTEX, "vertex_ai_beta": _VERTEX, "typesafe": TypeSafeAdapter(),
 }
 # What LangChain calls a vendor, where LiteLLM has another name for it.
 _LANGCHAIN = {"gemini": "google_genai", "vertex_ai": "google_vertexai"}

@@ -10,7 +10,8 @@ export type LLMType =
   | 'action'
   | 'vision'
   | 'image_generation'
-  | 'ocr';
+  | 'ocr'
+  | 'decision';
 
 /** Single source of truth for admin type dropdowns (value = API enum). */
 export const LLM_TYPE_OPTIONS: { value: LLMType; label: string }[] = [
@@ -24,6 +25,7 @@ export const LLM_TYPE_OPTIONS: { value: LLMType; label: string }[] = [
   { value: 'code', label: 'Code' },
   { value: 'action', label: 'Agent / tools' },
   { value: 'ocr', label: 'OCR / document extraction' },
+  { value: 'decision', label: 'Decision (Jev / System One)' },
 ];
 
 export const LLM_STATUS_OPTIONS: { value: LLMStatus; label: string }[] = [

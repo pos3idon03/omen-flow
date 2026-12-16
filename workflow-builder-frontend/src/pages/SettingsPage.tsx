@@ -7,6 +7,7 @@ import { useCanBuild } from '../hooks/useRole';
 import TopBar from '../components/layout/TopBar';
 import Button from '../components/shared/Button';
 import Select from '../components/shared/Select';
+import Input from '../components/shared/Input';
 import TextArea from '../components/shared/TextArea';
 import NeedsBuilderRole from '../components/shared/NeedsBuilderRole';
 import TemplateUploadModal from '../components/modals/TemplateUploadModal';
@@ -84,6 +85,9 @@ export default function SettingsPage() {
   const [secondaryEmbeddingId, setSecondaryEmbeddingId] = useState<string>(NONE_VALUE);
   const [primaryOcrId, setPrimaryOcrId] = useState<string>(NONE_VALUE);
   const [secondaryOcrId, setSecondaryOcrId] = useState<string>(NONE_VALUE);
+  const [primaryDecisionId, setPrimaryDecisionId] = useState<string>(NONE_VALUE);
+  const [secondaryDecisionId, setSecondaryDecisionId] = useState<string>(NONE_VALUE);
+  const [decisionThreshold, setDecisionThreshold] = useState<string>('0.6');
 
   const [soulFields, setSoulFields] = useState<Record<SoulKey, string>>({
     soul_north_star: '',
@@ -122,6 +126,9 @@ export default function SettingsPage() {
       setSecondaryEmbeddingId(settings.secondary_embedding_config_id || NONE_VALUE);
       setPrimaryOcrId(settings.primary_ocr_llm_config_id || NONE_VALUE);
       setSecondaryOcrId(settings.secondary_ocr_llm_config_id || NONE_VALUE);
+      setPrimaryDecisionId(settings.primary_decision_config_id || NONE_VALUE);
+      setSecondaryDecisionId(settings.secondary_decision_config_id || NONE_VALUE);
+      setDecisionThreshold(String(settings.decision_confidence_threshold ?? 0.6));
       setSoulFields({
         soul_north_star: settings.soul_north_star || '',
         soul_entity_profile: settings.soul_entity_profile || '',
@@ -132,7 +139,7 @@ export default function SettingsPage() {
     }
   }, [settings]);
 
-  const NON_CHAT_TYPES = new Set(['embedding', 'image_generation', 'ocr', 'audio']);
+  const NON_CHAT_TYPES = new Set(['embedding', 'image_generation', 'ocr', 'audio', 'decision']);
 
   const llmOptions = [
     { value: NONE_VALUE, label: '— Not configured —' },
@@ -182,6 +189,14 @@ export default function SettingsPage() {
       })),
   ];
 
+  // Jev and other System One models, or any chat model that answers in their place.
+  const decisionOptions = [
+    { value: NONE_VALUE, label: '— Not configured —' },
+    ...llmConfigs
+      .filter((c) => c.type === 'decision' || !NON_CHAT_TYPES.has(c.type))
+      .map((c) => ({ value: c.id, label: `${c.vendor_name}/${c.name} (${c.type})` })),
+  ];
+
   const handleSoulFieldChange = (key: SoulKey, value: string) => {
     setSoulFields((prev) => ({ ...prev, [key]: value }));
   };
@@ -197,6 +212,9 @@ export default function SettingsPage() {
         secondary_embedding_config_id: secondaryEmbeddingId === NONE_VALUE ? null : secondaryEmbeddingId,
         primary_ocr_llm_config_id: primaryOcrId === NONE_VALUE ? null : primaryOcrId,
         secondary_ocr_llm_config_id: secondaryOcrId === NONE_VALUE ? null : secondaryOcrId,
+        primary_decision_config_id: primaryDecisionId === NONE_VALUE ? null : primaryDecisionId,
+        secondary_decision_config_id: secondaryDecisionId === NONE_VALUE ? null : secondaryDecisionId,
+        decision_confidence_threshold: decisionThreshold.trim() === '' ? undefined : Number(decisionThreshold),
       });
       addToast('LLM preferences saved', 'success');
     } catch (err) {
@@ -378,6 +396,32 @@ export default function SettingsPage() {
             <div className="space-y-5 max-w-xl">
               {renderModelRow('Primary OCR LLM', primaryOcrId, setPrimaryOcrId, ocrOptions)}
               {renderModelRow('Secondary OCR LLM', secondaryOcrId, setSecondaryOcrId, ocrOptions)}
+            </div>
+          </div>
+
+          <div className="mt-8 mb-2">
+            <h3 className="text-base font-semibold text-spotify-white mb-1">
+              Decision Models
+            </h3>
+            <p className="text-sm text-spotify-silver mb-4">
+              Select the models that answer typed decisions, such as which step a decision router takes. Use a config
+              of vendor typesafe for Jev (at TypeSafe, or any host of its API through the base URL), or any chat model,
+              for example one at OpenRouter or Azure, which answers in its place. Primary is tried first, then Secondary.
+            </p>
+            <div className="space-y-5 max-w-xl">
+              {renderModelRow('Primary Decision Model', primaryDecisionId, setPrimaryDecisionId, decisionOptions)}
+              {renderModelRow('Secondary Decision Model', secondaryDecisionId, setSecondaryDecisionId, decisionOptions)}
+              <Input
+                label="Confidence threshold"
+                type="number"
+                min={0}
+                max={1}
+                step={0.05}
+                value={decisionThreshold}
+                onChange={(e) => setDecisionThreshold(e.target.value)}
+                disabled={!canBuild}
+                tooltip="How sure a decision must be, from 0 to 1, before a router acts on it. A router can ask for more."
+              />
             </div>
           </div>
 

@@ -264,6 +264,10 @@ async def _register_nodes(
         if nd["id"] not in deferred_ids
     ]
 
+    for nd, _gn, cfg in pending:
+        if cfg.get("node_type") == "router" and cfg.get("router_type") == "decision":
+            _prepare_decision_router(nd, cfg, edges, node_id_to_name, node_data_by_id)
+
     all_template_ids: list[str] = []
     for _, _, cfg in pending:
         if cfg.get("node_type") == "agent":
@@ -1302,6 +1306,47 @@ def _normalise_human_node_config(config: dict[str, Any]) -> None:
         config["approval_mode"] = "input"
     config.pop("requires_approval", None)
     config.setdefault("notification_channel", DEFAULT_CHANNEL)
+
+
+def _prepare_decision_router(
+    node_data: dict[str, Any],
+    config: dict[str, Any],
+    edges: list[dict[str, Any]],
+    node_id_to_name: dict[str, str],
+    node_data_by_id: dict[str, dict[str, Any]],
+) -> None:
+    """A decision router chooses among the steps it is connected to, and routes by ``next_nodes``.
+
+    Each choice is described by the name and the description of its step. Its edges get the
+    condition ``next_nodes``; its ``low_confidence_route`` (an id, a name or a graph name of one
+    of its steps) becomes a graph name.
+    """
+    node_name = config["node_name"]
+    out = [edge for edge in edges if edge["source_id"] == node_data["id"]]
+    if any(edge["target_id"] not in node_id_to_name for edge in out):
+        raise WorkflowCompilationError(
+            f"'{node_name}': a decision router chooses among steps. Please connect it to steps only, not to Start or End.",
+        )
+    if len(out) < 2:
+        raise WorkflowCompilationError(f"'{node_name}': a decision router needs at least two connected steps to choose from.")
+
+    targets = []
+    for edge in out:
+        edge["condition"] = "next_nodes"
+        step = node_data_by_id[edge["target_id"]]
+        names = {edge["target_id"], step.get("name"), node_id_to_name[edge["target_id"]]}
+        description = ": ".join(text for text in (step.get("name"), step.get("description")) if text)
+        targets.append({"name": node_id_to_name[edge["target_id"]], "description": description, "names": names})
+
+    fallback = config.get("low_confidence_route")
+    if fallback:
+        chosen = next((target["name"] for target in targets if fallback in target["names"]), None)
+        if chosen is None:
+            raise WorkflowCompilationError(
+                f"'{node_name}': its route for unsure answers, '{fallback}', is not one of the steps it is connected to.",
+            )
+        config["low_confidence_route"] = chosen
+    config["decision_targets"] = [{"name": t["name"], "description": t["description"]} for t in targets]
 
 
 def _safe_graph_name(name: str, fallback: str) -> str:

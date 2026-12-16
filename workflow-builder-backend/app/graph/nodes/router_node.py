@@ -4,10 +4,15 @@ from typing import Any, Callable
 
 from langchain_core.messages import AIMessage
 
+from typesafe_sdk import Choice
+
+from app.features.decisions.decision_service import decide
+from app.features.settings.settings_manager import get_decision_confidence_threshold
 from app.graph.nodes.agent_node.schema_utils import format_generated_files_as_data
 from app.graph.nodes.node_utils import handoff_of, normalize_node_name as _normalize_node_name
 from app.graph.nodes.supervisor_node.planning import _resolve_input_mode
 from app.graph.state import WorkflowState, get_completed_steps, get_plan_version, make_active_steps
+from app.utils.errors import WorkflowBuilderError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -21,6 +26,7 @@ async def create_router_node(config: dict[str, Any]) -> Callable:
       - ``"semantic"``   – LLM-based intent classification
       - ``"classifier"`` – alias for semantic
       - ``"plan"``       – plan-and-execute routing based on supervisor plan state
+      - ``"decision"``   – a decision model chooses among the connected steps (``app/features/decisions``)
     """
     node_name = config.get("node_name", "router")
     graph_name = config.get("graph_name", node_name)
@@ -28,6 +34,8 @@ async def create_router_node(config: dict[str, Any]) -> Callable:
 
     if router_type == "plan":
         return _build_plan_router(config, node_name, graph_name)
+    if router_type == "decision":
+        return _build_decision_router(config, node_name)
 
     async def router_node(state: WorkflowState) -> dict[str, Any]:
         messages = state.get("messages", [])
@@ -51,6 +59,40 @@ async def create_router_node(config: dict[str, Any]) -> Callable:
         }
 
     return router_node
+
+
+def _build_decision_router(config: dict[str, Any], node_name: str) -> Callable:
+    """Ask the decision models which connected step comes next.
+
+    The compiler gives ``decision_targets`` (graph name and description of each step) and resolves
+    ``low_confidence_route``. An answer below the threshold (``decision_threshold`` of the node, or
+    else of the settings), or none at all, takes that route, or else the first step.
+    """
+    targets: list[dict[str, str]] = config["decision_targets"]
+    names = {target["name"] for target in targets}
+    fallback = config.get("low_confidence_route") or targets[0]["name"]
+    questions = {"route": Choice(
+        instructions=config.get("decision_instructions") or "Which step should handle this message next?",
+        criteria={target["name"]: target["description"] or None for target in targets},
+    )}
+
+    async def decision_router_node(state: WorkflowState) -> dict[str, Any]:
+        route, why = fallback, "no message"
+        content = _get_last_message_content(state.get("messages", []))
+        if content:
+            try:
+                answer = (await decide(content, questions, pii_guard_config=config.get("pii_guard_config"))).answers["route"]
+                threshold = config.get("decision_threshold")
+                threshold = await get_decision_confidence_threshold() if threshold is None else float(threshold)
+                sure = answer.choice in names and answer.confidence >= threshold
+                route = answer.choice if sure else fallback
+                why = f"{answer.choice} at {answer.confidence:.2f}, threshold {threshold:.2f}"
+            except WorkflowBuilderError as exc:
+                why = exc.message
+        logger.info("Decision router '%s' took '%s' (%s)", node_name, route, why)
+        return {"next_nodes": [route], "actions": [f"{node_name}:routed:{route}"]}
+
+    return decision_router_node
 
 
 def _build_plan_router(
