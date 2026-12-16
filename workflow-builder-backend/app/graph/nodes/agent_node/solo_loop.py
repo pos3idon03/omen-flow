@@ -14,9 +14,9 @@ from app.utils.llm_compat.shared import has_tool_calls as _has_tool_calls
 from app.utils.logger import get_logger
 from app.utils.model_errors import name_for_logs
 from app.utils.semantic_failure import detect_semantic_failure
+from app.utils.tool_outcome import names_of, unanswered
 
 from .manuals import Manuals
-from .reviewed_calls import not_run
 from .schema_utils import GuardApprovalRequired
 from .tool_execution import execute_tool_calls
 from .tool_recovery import _MAX_RECOVERY_ATTEMPTS
@@ -157,31 +157,6 @@ def _declares_tool_intent_without_calling(
     return bool(_TOOL_INTENT_PHRASES.search(content))
 
 
-def _unanswered(messages: list[Any]) -> list[ToolMessage]:
-    """An answer for each call of the last turn that broke off without one: no model takes a call that has none."""
-    last = next((i for i in reversed(range(len(messages))) if _has_tool_calls(messages[i])), None)
-    if last is None:
-        return []
-    answered = {m.tool_call_id for m in messages[last:] if isinstance(m, ToolMessage)}
-    return [
-        not_run(call, f"'{call.get('name', '')}' broke off. It is not known whether it was done.", did_not_run=False)
-        for call in messages[last].tool_calls if call.get("id") not in answered
-    ]
-
-
-def _get_completed_tool_names(messages: list[Any]) -> list[str]:
-    """Extract unique names of tools that returned non-error results."""
-    names: list[str] = []
-    for m in messages:
-        if not isinstance(m, ToolMessage):
-            continue
-        name = getattr(m, "name", "")
-        content = getattr(m, "content", "") or ""
-        if name and not content.startswith("Error") and name not in names:
-            names.append(name)
-    return names
-
-
 def _find_available_download_tool(tool_map: dict[str, Any]) -> str | None:
     """Return the first file-download-link tool available in the tool map."""
     for t in _DOWNLOAD_TOOLS:
@@ -218,7 +193,7 @@ def _missed_download_link(
     download_tool = _find_available_download_tool(tool_map)
     if download_tool is None:
         return False
-    completed = _get_completed_tool_names(new_messages)
+    completed = names_of("done", new_messages)
     if download_tool in completed:
         return False
     has_creation_tool = any(
@@ -591,7 +566,7 @@ async def run_solo(
                     )
                     if failed_attempts >= max_llm_retries:
                         raise
-                    completed = _get_completed_tool_names(new_messages)
+                    completed = names_of("done", new_messages)
                     download_tool = _find_available_download_tool(tool_map)
                     filename = _extract_created_filename(new_messages)
                     new_messages.append(HumanMessage(
@@ -699,7 +674,7 @@ async def run_solo(
                     "Agent '%s' tool-intent nudge failed: %s",
                     node_name, type(intent_exc).__name__,
                 )
-                new_messages += _unanswered(new_messages)
+                new_messages += unanswered(new_messages, tool_map)
                 if isinstance(new_messages[-1], ToolMessage):
                     new_messages.append(AIMessage(content=failed_text(intent_exc)))
                     status = f"failure:{type(intent_exc).__name__}"
@@ -783,7 +758,7 @@ async def run_solo(
                     "Agent '%s' download-link nudge failed: %s",
                     node_name, type(dl_exc).__name__,
                 )
-                new_messages += _unanswered(new_messages)
+                new_messages += unanswered(new_messages, tool_map)
                 if isinstance(new_messages[-1], ToolMessage):
                     new_messages.append(AIMessage(content=failed_text(dl_exc)))
                     status = f"failure:{type(dl_exc).__name__}"
@@ -848,7 +823,7 @@ async def run_solo(
 
     except Exception as e:
         logger.error("Agent '%s' failed: %s", node_name, name_for_logs(e))
-        new_messages += [*_unanswered(new_messages), AIMessage(content=failed_text(e))]
+        new_messages += [*unanswered(new_messages, tool_map), AIMessage(content=failed_text(e))]
         status = f"failure:{type(e).__name__}"
 
     if status == "success" and new_messages:

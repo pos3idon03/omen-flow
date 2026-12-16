@@ -17,12 +17,13 @@ from app.features.workflow.agent_text import is_note
 from app.features.workflow.human_message import build_human_message
 from app.features.simulator.mock_tool_provider import MockCodeExecutor
 from app.graph.nodes import code_exec_agent
-from app.graph.nodes.agent_node import create_agent_node, factory, llm_setup, reviewed_calls, solo_loop, tool_execution
+from app.graph.nodes.agent_node import create_agent_node, factory, llm_setup, reviewed_calls, tool_execution
 from app.graph.nodes.agent_node.agent_tools import AgentModel, load_agent_tools
 from app.graph.nodes.agent_node.run_tools import RunTools, tools_that_ran
 from app.graph.nodes.agent_node.settings import read_settings
 from app.graph.nodes.agent_node.tool_execution import execute_single_tool
 from app.utils.llm_compat import adapter_for
+from app.utils.tool_outcome import unanswered
 from tests.features.approvals import agent_kit
 from tests.features.approvals.agent_kit import IN_APP, Watched, agent_config, asks, call, fills_in_forms, in_agent_node, one_agent
 from tests.features.approvals.conftest import answer, flow, rows, run, team, work  # noqa: F401
@@ -463,7 +464,7 @@ async def test_only_a_call_that_certainly_did_not_run_is_left_out(team, monkeypa
         text: str
 
     needy = StructuredTool.from_function(func=lambda text: text, name="needy", description="x", args_schema=Nothing)
-    unanswered = asks(call("cut_off", "c1"))
+    broken_off = asks(call("cut_off", "c1"))
     ask = {"tool_name": "other", "tool_call_id": "c2", "args_digest": ""}
     in_agent = [
         await execute_single_tool(call("gone", "c3"), {}, "agent"),
@@ -481,7 +482,7 @@ async def test_only_a_call_that_certainly_did_not_run_is_left_out(team, monkeypa
         ToolMessage(text, tool_call_id="c9", name=f"tool_{n}")
         for n, text in enumerate(["Error: no answer", '{"error": "no answer"}', "Sent"])
     ]
-    assert tools_that_ran([*solo_loop._unanswered([unanswered]), *reported, *reported]) == (["tool_2"], ["cut_off", "tool_0", "tool_1"])
+    assert tools_that_ran([*unanswered([broken_off], ["cut_off"]), *reported, *reported]) == (["tool_2"], ["cut_off", "tool_0", "tool_1"])
 
 
 @pytest.mark.parametrize("dry_run", [True, False])

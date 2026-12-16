@@ -10,6 +10,7 @@ from app.features.workflow.agent_tester import run_standalone_agent_stream
 from app.features.workflow.human_message import build_human_message
 from app.graph.nodes.agent_node import factory
 from app.utils.errors import WorkflowExecutionError
+from app.utils.errors import ActionCutOffError
 from tests.features.approvals.agent_kit import agent_config, asks, call, in_agent_node, one_agent
 from tests.features.approvals.conftest import agents, answer, flow, rows, run, team, work  # noqa: F401
 
@@ -174,7 +175,7 @@ async def test_an_agent_deletes_its_notes_and_only_outside_a_workflow_the_files(
     team.says(asks(call("create_note", "n1")), "Done.")
     given = {"messages": [build_human_message("go", [file()])], "thread_id": "t-1", **state}
     if breaks:
-        with pytest.raises(RuntimeError):
+        with pytest.raises(ActionCutOffError):  # it has written a note before
             await node(given)
     else:
         await node(given)

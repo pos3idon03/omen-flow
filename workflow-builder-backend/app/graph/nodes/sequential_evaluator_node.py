@@ -14,11 +14,12 @@ from typing import Any, Callable
 from langchain_core.messages import AIMessage, ToolMessage
 
 from app.features.evaluation.task_judge import validate_agent_task
-from app.graph.nodes.node_utils import normalize_node_name
+from app.graph.nodes.node_utils import normalize_node_name, own_tool_results
 from app.graph.state import WorkflowState
 from app.utils.image_upload import MARKDOWN_IMAGE_RE, NOT_STORED
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
+from app.utils.tool_outcome import judge_was_not_content, why_not_again
 
 logger = get_logger(__name__)
 
@@ -55,6 +56,15 @@ async def create_sequential_evaluator_node(config: dict[str, Any]) -> Callable:
         )
 
         agent_output = _extract_agent_output(messages, agent_name, agent_graph_name)
+
+        not_again = why_not_again(feedback, own_tool_results(messages, agent_name, agent_graph_name))
+        if feedback.get("outcome_unknown"):
+            logger.warning("Sequential evaluator [%s]: not started again, it is not known what it did", agent_graph_name)
+            return _build_pass_result(graph_name, node_name, agent_graph_name, not_checked=not_again)
+
+        if thin := judge_was_not_content(feedback):
+            logger.warning("Sequential evaluator [%s]: its judge was not content, but its tools have done their work", agent_graph_name)
+            return _build_pass_result(graph_name, node_name, agent_graph_name, not_checked=f"{thin} {not_again}")
 
         if not task_description or not agent_output:
             logger.info(
@@ -109,6 +119,10 @@ async def create_sequential_evaluator_node(config: dict[str, Any]) -> Callable:
             return _build_pass_result(
                 graph_name, node_name, agent_graph_name, not_checked="" if validation.checked else validation.reason,
             )
+
+        if not_again:
+            logger.warning("Sequential evaluator [%s]: not started again, its tools have done their work", agent_graph_name)
+            return _build_pass_result(graph_name, node_name, agent_graph_name, not_checked=f"{validation.reason} {not_again}")
 
         logger.info(
             "Sequential evaluator [%s]: FAILED (retry %d/%d)",

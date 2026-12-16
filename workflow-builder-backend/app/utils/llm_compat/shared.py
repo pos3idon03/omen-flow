@@ -1,10 +1,8 @@
 """Vendor-agnostic helpers used across node implementations."""
 
 import re
-from collections.abc import Iterable
-from typing import Any
 
-from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.messages import AIMessage
 
 from app.utils.llm_content import extract_text_content
 
@@ -16,28 +14,6 @@ _THINKING_MARK = re.compile(
 def without_thinking_marks(text: str) -> str:
     """This text without the blocks of thinking that were written into it as text."""
     return _THINKING_MARK.sub("", text)
-
-
-_UNKNOWN_TOOL = "unknown_tool"  # the mark of ``unknown_tool_answer``
-_TOOL_NAME = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
-
-
-def unknown_tool_answer(call: dict[str, Any], tool_names: Iterable[str]) -> ToolMessage:
-    """What a model is told when it has called a tool that it does not have.
-
-    A name that cannot be one of a tool is not repeated: Gemini is told this as if by the user.
-    """
-    name = call.get("name") or ""
-    which = f"tool '{name}'" if _TOOL_NAME.fullmatch(name) else "this tool"
-    return ToolMessage(
-        content=f"Error: {which} not found. Your tools are: {', '.join(tool_names) or 'none'}.",
-        tool_call_id=call.get("id") or "", name=name, additional_kwargs={_UNKNOWN_TOOL: True},
-    )
-
-
-def is_unknown_tool_answer(message: ToolMessage) -> bool:
-    """Known by its mark, as a tool can answer with the same text."""
-    return bool(message.additional_kwargs.get(_UNKNOWN_TOOL))
 
 
 def has_tool_calls(response: AIMessage) -> bool:

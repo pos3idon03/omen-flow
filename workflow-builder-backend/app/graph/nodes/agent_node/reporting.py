@@ -14,6 +14,7 @@ from app.models.agent_feedback import AgentFeedback, _HANDOFF_MAX_LEN, _SUMMARY_
 from app.utils.agent_status_bus import AgentStatusBus, AgentStatusEvent
 from app.utils.agent_summary import sanitize_internal_urls, truncate_preserving_links
 from app.utils.logger import get_logger
+from app.utils.tool_outcome import notices, writes_by_outcome
 
 from .attempts import tools_called
 from .schema_utils import extract_generated_files
@@ -80,14 +81,22 @@ def reporter_of(config: dict[str, Any], settings: AgentSettings) -> Reporter:
 
 
 async def usage_of(message: Any, settings: AgentSettings, vendor: str) -> dict[str, Any]:
-    """The tokens and the costs of this message, as ``Reporter.log`` takes them."""
-    usage = await activity_manager.extract_usage_details(
-        message if isinstance(message, AIMessage) else None,
-        settings.vendor_name,
-        settings.model_name,
-        fallback_vendor_name=vendor,
-    )
+    """The tokens and the costs of this message, as ``Reporter.log`` takes them. All 0 when they cannot be found out:
+    an agent that is done must not fail, and perhaps be run again, for its price."""
+    def details(of: Any) -> Any:
+        return activity_manager.extract_usage_details(
+            of, settings.vendor_name, settings.model_name, fallback_vendor_name=vendor,
+        )
+
+    try:
+        usage = await details(message if isinstance(message, AIMessage) else None)
+    except Exception as exc:
+        logger.warning("Agent '%s': usage not found out: %s", settings.node_name, type(exc).__name__)
+        usage = await details(None)
     return {name: usage[name] for name in _LOGGED_USAGE}
+
+
+OUTCOME_UNKNOWN = "success:outcome_unknown"  # how an agent ended that may have written something
 
 
 @dataclass(frozen=True)
@@ -124,7 +133,7 @@ async def build_agent_feedback(
 
     if status.startswith("failure"):
         fb_status = "failure"
-    elif status == "success:partial":
+    elif status in ("success:partial", OUTCOME_UNKNOWN):
         fb_status = "partial"
     elif status.startswith("success"):
         fb_status = "success"
@@ -136,7 +145,11 @@ async def build_agent_feedback(
         parts = status.split(":", 1)
         error_detail = parts[1] if len(parts) == 2 else status
 
-    continuation_needed = fb_status == "partial"
+    unknown = writes_by_outcome(new_messages)[1]
+    if unknown and not error_detail:
+        error_detail = " ".join(notices(unknown))
+
+    continuation_needed = fb_status == "partial" and not unknown
     next_step_hint = ""
     if continuation_needed:
         notes = [plain(m.content) for m in new_messages if isinstance(m, AIMessage) and is_note(m)]
@@ -166,6 +179,7 @@ async def build_agent_feedback(
         task_judge_reason=task_judge_reason,
         handoff_output=handoff_output,
         judge_status=judge_status,
+        outcome_unknown=unknown,
     )
 
 
@@ -197,6 +211,7 @@ async def feedback_of(
             task_satisfied=verdict.satisfied,
             task_judge_reason=verdict.reason,
             judge_status=verdict.judge_status,
+            outcome_unknown=writes_by_outcome(messages)[1],
         )
 
 

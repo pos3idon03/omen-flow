@@ -25,6 +25,7 @@ from app.features.workflow.channel_liaison_flow import (
 from app.features.workflow.interrupt_notify import ask, show_action, store_and_notify_trigger_interrupt
 from app.features.workflow.workflows_liaison_internal import needs_attachment_summary
 from app.features.channels import channel_replier, pairing, telegram_mention
+from app.utils.actions_begun import sentence_for_channel
 from app.utils.answer_words import is_bare
 from app.utils.errors import (
     ActionNotShownError,
@@ -37,7 +38,7 @@ from app.utils.errors import (
     ThreadBusyError,
 )
 from app.utils.logger import get_logger
-from app.utils.model_errors import name_for_logs, sentence_about
+from app.utils.model_errors import name_for_logs
 
 logger = get_logger(__name__)
 
@@ -46,7 +47,7 @@ QUESTION_CLOSED_MESSAGE = "That question is no longer open. Mention me to start 
 TOO_OLD_MESSAGE = (
     f"That question is more than {sender_answers.KEEP.days} days old and is closed now. Please send your request again."
 )
-RESUME_FAILED_MESSAGE = "Something went wrong while continuing that request. Please ask again."
+RESUME_FAILED_MESSAGE = "Something went wrong while continuing that request. Please check what was done before you ask again."
 NO_MODEL_MESSAGE = (
     "This bot isn't ready to run workflows yet. "
     "Ask whoever set it up to choose a model for it."
@@ -328,7 +329,7 @@ async def _resume_interrupt(
         may_tell = await run_origin.flow_may_tell(thread_id) or not has_origin
         if may_tell and not await run_origin.asks_reviewer(thread_id):
             await channel_replier.send_channel_message(
-                channel, channel_type, sentence_about(exc) or RESUME_FAILED_MESSAGE, event_payload,
+                channel, channel_type, sentence_for_channel(exc) or RESUME_FAILED_MESSAGE, event_payload,
             )
         return {"status": "resume_error", "detail": type(exc).__name__}
     except asyncio.CancelledError:

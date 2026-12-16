@@ -159,7 +159,7 @@ async def delete_memory(memory_id: str) -> bool:
     return bool(result.data)
 
 
-async def count_memories(workflow_id: str) -> int:
+async def count_mergeable_memories(workflow_id: str) -> int:
     """Count the memories of a workflow that may be merged (used for consolidation threshold)."""
     result = (
         _may_be_merged(db_manager.table(TABLE).select("id", count="exact"))
@@ -169,7 +169,7 @@ async def count_memories(workflow_id: str) -> int:
     return result.count if result.count is not None else 0
 
 
-async def get_all_memories(workflow_id: str) -> list[dict[str, Any]]:
+async def get_mergeable_memories(workflow_id: str) -> list[dict[str, Any]]:
     """Fetch the memories of a workflow that may be merged (used during consolidation)."""
     result = (
         _may_be_merged(db_manager.table(TABLE).select("*"))
@@ -180,7 +180,7 @@ async def get_all_memories(workflow_id: str) -> list[dict[str, Any]]:
     return result.data if result.data else []
 
 
-async def delete_memories(memory_ids: list[str]) -> int:
+async def delete_merged_memories(memory_ids: list[str]) -> int:
     """Delete merged memories, but none that a person has pinned or changed meanwhile."""
     deleted = 0
     for start in range(0, len(memory_ids), _IDS_IN_A_QUERY):
@@ -339,7 +339,7 @@ async def list_tool_memories(
     return result.data if result.data else []
 
 
-async def count_tool_memories(tool_id: str) -> int:
+async def count_mergeable_tool_memories(tool_id: str) -> int:
     """Count the memories of a tool that may be merged (used for consolidation threshold)."""
     result = (
         _may_be_merged(db_manager.table(TABLE).select("id", count="exact"))
@@ -349,7 +349,7 @@ async def count_tool_memories(tool_id: str) -> int:
     return result.count if result.count is not None else 0
 
 
-async def get_all_tool_memories(tool_id: str) -> list[dict[str, Any]]:
+async def get_mergeable_tool_memories(tool_id: str) -> list[dict[str, Any]]:
     """Fetch the memories of a tool that may be merged (used during consolidation)."""
     result = (
         _may_be_merged(db_manager.table(TABLE).select("*"))

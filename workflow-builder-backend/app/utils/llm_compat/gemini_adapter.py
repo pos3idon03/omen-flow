@@ -7,9 +7,10 @@ from typing import Any
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from app.utils.llm_compat.base import LOCATION, MALFORMED_CALL, TIMEOUT_SECONDS, UNKNOWN_TOOL, ToolCallProblem, VendorAdapter
-from app.utils.llm_compat.shared import is_unknown_tool_answer, joined_content
+from app.utils.llm_compat.shared import joined_content
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
+from app.utils.tool_outcome import is_unknown_tool_answer
 
 logger = get_logger(__name__)
 

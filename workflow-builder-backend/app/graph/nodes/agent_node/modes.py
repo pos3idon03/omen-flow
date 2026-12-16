@@ -42,7 +42,8 @@ _GO_ON = {
 # These modes use no tools, so they get long documents as text.
 WITHOUT_TOOLS = ("debate", "code_exec")
 
-# The messages of an attempt, how it ended, and the calls that a reviewer must see before it can go on.
+# The messages of an attempt, how it ended, and the calls that a reviewer must see before it can go on. A mode returns the
+# result of every call that it made, also when it fails: from them the others know what must not be done again.
 Outcome = tuple[list[Any], str, list[dict[str, Any]]]
 
 

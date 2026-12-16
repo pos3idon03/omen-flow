@@ -11,13 +11,12 @@ import pytest
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
 from app.features.evaluation.task_judge import TaskValidationResult
-from app.features.workflow.agent_text import FAILED
 from app.features.workflow.llm_provider import guarded
 from app.graph.nodes.agent_node import create_agent_node
 from app.graph.nodes.agent_node.manuals import manuals_of
 from app.graph.nodes.agent_node.output_validator import ValidationResult, validate_output
 from app.utils.llm_compat import FallbackModel
-from tests.features.approvals.agent_kit import IN_APP, ScriptedModel, agent_config, asks, call, fills_in_forms, in_agent_node, one_agent
+from tests.features.approvals.agent_kit import FAILED_AFTER_IT_ACTED, IN_APP, ScriptedModel, agent_config, asks, call, fills_in_forms, in_agent_node, one_agent
 from tests.features.approvals.conftest import answer, flow, rows, run, team, work  # noqa: F401
 
 OPENAI = {"vendor_name": "openai", "name": "gpt-4o"}
@@ -309,4 +308,4 @@ async def test_an_agent_that_breaks_off_after_a_manual_has_failed(agent, team, m
     in_agent_node(monkeypatch, validate_output=validate_output)
     team.says(*before, asks(MAIL), down)
     result = await agent("solo")
-    assert result["actions"] == ["agent:failure:ValueError"] and result["messages"][-1].content == FAILED
+    assert result["actions"] == ["agent:failure:ValueError"] and result["messages"][-1].content == FAILED_AFTER_IT_ACTED

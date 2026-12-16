@@ -44,6 +44,7 @@ from app.features.workflow.run_event_stream import (
     was_thread_stopped,
 )
 from app.utils import run_records
+from app.utils.actions_begun import CHECK_FIRST
 from app.utils.errors import OUT_OF_DATE_MESSAGE, RunLockUnavailableError, ThreadBusyError
 from app.utils.logger import get_logger
 
@@ -398,8 +399,10 @@ def why_refused(note: str) -> str:
     return f"{OUT_OF_DATE_MESSAGE} {note}"
 
 
-async def end_cut_off_action(thread_id: str) -> str:
+async def end_cut_off_action(thread_id: str, acted: bool = False) -> str:
     """End what a thread waits for, when a step of it failed after its approved action may have run.
+
+    Also when it has ``acted`` without an approval, and another one asks meanwhile.
 
     Nothing may go on from there: the graph would run that step again, whichever of
     its questions is answered. Only for the holder of the thread. Returns the note
@@ -409,11 +412,13 @@ async def end_cut_off_action(thread_id: str) -> str:
     from app.features.workflow import agent_tester
 
     note = note_on(await pause_gate.cut_off_actions(thread_id))
+    if not note and acted and await pause_gate.waits(thread_id):
+        note = CHECK_FIRST
     if not note:
         return ""
     agent_id = (await pause_gate.state_of(thread_id)).get("agent_id")
     await pause_gate.end_questions(thread_id, note)
-    logger.warning("A step failed after its approved action, its run was ended: thread=%s", thread_id)
+    logger.warning("A step failed after its action, its run was ended: thread=%s", thread_id)
     for step in (
         lambda: approval_manager.close_for_thread(thread_id, "plan_ended", why_refused(note)),
         lambda: run_origin.tell_cut_off(thread_id, note),
@@ -427,14 +432,14 @@ async def end_cut_off_action(thread_id: str) -> str:
     return note
 
 
-async def end_failed_step(thread_id: str) -> tuple[str, bool]:
+async def end_failed_step(thread_id: str, acted: bool = False) -> tuple[str, bool]:
     """``end_cut_off_action`` for a run whose step has just failed, and whether the step may be tried again.
 
     Not when nobody can tell whether it has acted.
     """
     try:
-        note = await end_cut_off_action(thread_id)
-        return note, not note
+        note = await end_cut_off_action(thread_id, acted)
+        return note, not note and not acted
     except Exception as exc:
         logger.error("Failed step not checked, not tried again: thread=%s error=%s", thread_id, type(exc).__name__)
         return "", False

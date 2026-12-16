@@ -8,15 +8,28 @@ from datetime import UTC, datetime
 from typing import Any
 
 from langchain_core.messages import ToolMessage
+from pydantic import ValidationError
 
 from app.features.governance.audit_logger import record_policy_decision, record_tool_invocation
 from app.features.governance.governance_service import evaluate_action as _governance_eval
 from app.features.observability import activity_manager
 from app.features.tools.web_tools import limited_to
 from app.features.workflow.pause_gate import DEFAULT_CHANNEL
-from app.utils.llm_compat import unknown_tool_answer
+from app.utils.actions_begun import mark_action_begun
 from app.utils.logger import get_logger
 from app.utils.tool_classifier import READ_ONLY_TOOLS
+from app.utils.tool_outcome import (
+    MAY_BE_DONE,
+    ONLY_READS,
+    OUTCOME,
+    OWN_FILES,
+    changes_outside,
+    clearly_refused,
+    is_an_error,
+    keeps_to_own_files,
+    only_reads,
+    unknown_tool_answer,
+)
 
 from .reviewed_calls import arguments_digest, not_run, refuse
 from .schema_utils import GuardApprovalRequired, get_required_params
@@ -243,6 +256,9 @@ async def execute_single_tool(
             )
             return not_run(call, f"tool '{tool_name}' denied by governance policy — {reason}")
 
+    own_files = {OWN_FILES: True} if keeps_to_own_files(tool) else {}
+    reads = {ONLY_READS: [tool_name]} if only_reads(tool) else {}
+    changes = changes_outside(tool_name)
     tool_started_at = datetime.now(UTC)
     t0 = time.monotonic()
     try:
@@ -260,6 +276,8 @@ async def execute_single_tool(
                 started_at=tool_started_at,
             )
 
+        if changes:
+            mark_action_begun(tool_name)
         with limited_to(tool_timeout, max_result_chars):
             result = await asyncio.wait_for(tool.ainvoke(tool_args), timeout=tool_timeout)
         elapsed = time.monotonic() - t0
@@ -292,10 +310,13 @@ async def execute_single_tool(
                 started_at=tool_started_at,
                 finished_at=datetime.now(UTC),
             )
-        return ToolMessage(content=content, tool_call_id=tool_call_id, name=tool_name)
+        marks = {OUTCOME: "nothing" if clearly_refused(content) else "unknown", **own_files, **reads} if is_an_error(content) else reads
+        return ToolMessage(content=content, tool_call_id=tool_call_id, name=tool_name, additional_kwargs=marks)
 
     except asyncio.TimeoutError:
         err_content = f"Error: tool '{tool_name}' timed out after {tool_timeout}s"
+        if changes and not own_files:
+            err_content = f"{err_content}. {MAY_BE_DONE}"
         logger.error("Agent '%s' tool '%s' timed out after %ds", node_name, tool_name, tool_timeout)
         if activity_context:
             await activity_manager.log_event(
@@ -310,11 +331,17 @@ async def execute_single_tool(
                 started_at=tool_started_at,
                 finished_at=datetime.now(UTC),
             )
-        return ToolMessage(content=err_content, tool_call_id=tool_call_id, name=tool_name)
+        return ToolMessage(
+            content=err_content, tool_call_id=tool_call_id, name=tool_name, additional_kwargs={OUTCOME: "unknown", **own_files, **reads},
+        )
 
     except Exception as e:
         err_info = classify_tool_error(e)
-        err_content = f"Error executing '{tool_name}': {e}\n[{err_info['category']}] {err_info['retry_hint']}"
+        # LangChain checks the arguments against the schema before the tool begins.
+        refused = clearly_refused(e) or (isinstance(e, ValidationError) and e.title == getattr(schema, "__name__", None))
+        may_be_done = changes and not own_files and not refused
+        hint = MAY_BE_DONE if may_be_done else err_info["retry_hint"]
+        err_content = f"Error executing '{tool_name}': {e}\n[{err_info['category']}] {hint}"
         logger.error("Agent '%s' tool '%s' failed: %s", node_name, tool_name, type(e).__name__)
         if activity_context:
             await activity_manager.log_event(
@@ -335,7 +362,11 @@ async def execute_single_tool(
             name=tool_name,
             additional_kwargs={
                 "error_category": err_info["category"],
-                "is_permanent": bool(err_info.get("is_permanent", False)),
+                # Else the recovery would ask for the same call with better arguments.
+                "is_permanent": bool(err_info.get("is_permanent", False)) and not may_be_done,
+                OUTCOME: "nothing" if refused else "unknown",
+                **own_files,
+                **reads,
             },
         )
 

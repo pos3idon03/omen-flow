@@ -382,7 +382,7 @@ async def test_the_planner_is_not_either(monkeypatch):
 
 
 @pytest.mark.parametrize("broken,told", [
-    ("workflow.agent_tester.run_standalone_agent_stream", "This step failed. Please try again."),
+    ("workflow.agent_tester.run_standalone_agent_stream", "This step failed. Please check what was done before you start it again."),
     ("agents.deep_agent_orchestrator._run_step_to_stream", NO_IDEA),
 ])
 async def test_a_queued_plan_is_not_either(plan, fake_db, monkeypatch, broken, told):  # noqa: F811

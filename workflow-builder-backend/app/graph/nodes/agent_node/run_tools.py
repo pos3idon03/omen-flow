@@ -1,16 +1,15 @@
 """The tools that an agent has in one run: its own, and those for the files and the knowledge of this run."""
 
-import re
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from langchain_core.messages import ToolMessage
 
 from app.features.observability import activity_manager
 from app.features.rag.conversation_stores import may_be_read_here
 from app.features.workflow.pause_gate import can_pause
 from app.graph.state import WorkflowState
 from app.utils.logger import get_logger
+from app.utils.tool_outcome import names_of
 
 from .agent_tools import AgentModel, AgentTools, BoundModel
 from .base_prompt import with_section
@@ -28,7 +27,6 @@ from .documents import (
     tools_for_attached_documents,
 )
 from .modes import WITHOUT_TOOLS
-from .reviewed_calls import did_not_run
 from .settings import AgentSettings
 from .tool_execution import execute_tool_calls
 
@@ -51,7 +49,6 @@ _MAYBE_USED_BEFORE = (
     "have them any more. Say in your answer that it is not known, and do not do it again in another way before you have "
     "checked what was done."
 )
-_AN_ERROR = re.compile(r"""[\s{\["']*error""", re.IGNORECASE)  # as text, or as the first key of JSON
 
 
 @dataclass
@@ -109,14 +106,7 @@ async def tools_for_run(
 
 def tools_that_ran(transcript: list[Any]) -> tuple[list[str], list[str]]:
     """The names of those that did their work, and of those that may have: they broke off or reported an error."""
-    done: list[str] = []
-    unknown: list[str] = []
-    for message in transcript:
-        if isinstance(message, ToolMessage) and message.name and not did_not_run(message):
-            names = unknown if _AN_ERROR.match(str(message.content)) else done
-            if message.name not in names:
-                names.append(message.name)
-    return done, unknown
+    return names_of("done", transcript), names_of("unknown", transcript)
 
 
 def _add_knowledge_store(run: RunTools, rag_runtime: dict[str, Any] | None, node_name: str) -> None:

@@ -171,7 +171,7 @@ async def test_a_run_that_is_stopped_while_the_agent_sums_up_keeps_the_short_for
         "status": status, "result_summary": "", "handoff_output": "", "data_collected": [], "clarification_needed": "",
         "error_detail": "", "tools_available": ["create_note", "delete_record", "searxng_search", "send_mail"], "tools_used": [],
         "continuation_needed": False, "next_step_hint": "", "task_satisfied": True, "task_judge_reason": "",
-        "judge_status": "evaluated",
+        "judge_status": "evaluated", "outcome_unknown": [],
     }
 
 

@@ -42,6 +42,8 @@ TOOL_RECOVERY_ADDENDUM = (
     "\n\n## Tool Error Recovery\n"
     "- If a tool call fails, analyze the error message carefully.\n"
     "- Adjust your arguments and retry the tool with corrected parameters.\n"
+    "- An action that timed out or lost its connection may have been done all the same: check that first, and do not "
+    "simply call it again.\n"
     "- If a tool is unavailable, explain what you attempted and why it failed.\n"
     "- Do NOT give up after a single failure — exhaust your retry budget first."
 )

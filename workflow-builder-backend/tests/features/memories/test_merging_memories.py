@@ -111,7 +111,7 @@ async def test_when_the_old_cannot_be_deleted_the_next_time_merges_both(model, f
 
     remember(fake_db, *OLD)
     with monkeypatch.context() as broke:
-        broke.setattr(memory_dal, "delete_memories", broken)
+        broke.setattr(memory_dal, "delete_merged_memories", broken)
         await task({}, owner, "default")
     assert known(fake_db) == MERGED + OLD
     await task({}, owner, "default")

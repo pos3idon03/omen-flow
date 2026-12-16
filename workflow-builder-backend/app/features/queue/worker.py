@@ -14,6 +14,7 @@ from arq import Retry, func
 from arq.connections import RedisSettings
 from arq.constants import expires_extra_ms
 
+from app.utils.actions_begun import sentence_for_channel
 from app.utils.errors import (
     NO_QUESTION_WAITING,
     AgentNotLoadedError,
@@ -29,7 +30,7 @@ from app.utils.errors import (
 )
 from app.utils import run_records
 from app.utils.logger import get_logger
-from app.utils.model_errors import name_for_logs, sentence_about
+from app.utils.model_errors import name_for_logs
 from app.utils.url_validator import guard_redirects
 
 logger = get_logger(__name__)
@@ -78,11 +79,11 @@ async def shutdown(ctx: dict) -> None:
 # ---------------------------------------------------------------------------
 
 RESTARTED_MESSAGE = (
-    "I was restarted while working on this, so it may not have finished. Please ask again."
+    "I was restarted while working on this, so it may not have finished. Please check what was done before you ask again."
 )
-GENERIC_FAILURE_MESSAGE = "Something went wrong while working on that request. Please ask again."
+GENERIC_FAILURE_MESSAGE = "Something went wrong while working on that request. Please check what was done before you ask again."
 TOO_LONG_MESSAGE = (
-    "That took too long, so I stopped. Please try again or ask for something smaller."
+    "That took too long, so I stopped. Please check what was done before you ask again, or ask for something smaller."
 )
 
 
@@ -253,7 +254,7 @@ async def run_routed_trigger(
             "Routed trigger failed: channel=%s type=%s error=%s",
             channel_id, channel_type, name_for_logs(exc),
         )
-        await tell_to_ask_again(sentence_about(exc) or GENERIC_FAILURE_MESSAGE)
+        await tell_to_ask_again(sentence_for_channel(exc) or GENERIC_FAILURE_MESSAGE)
         return {"status": "error", "detail": type(exc).__name__}
 
 

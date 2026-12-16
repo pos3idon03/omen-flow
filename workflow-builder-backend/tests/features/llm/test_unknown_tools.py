@@ -14,7 +14,7 @@ from app.graph.nodes.agent_node import factory, solo_loop
 from app.graph.nodes.supervisor_node.state_inspection import build_iteration_status
 from app.utils.llm_compat import FallbackModel, adapter_for, invoke, invoke_model
 from tests.features.approvals import agent_kit
-from tests.features.approvals.agent_kit import IN_APP, agent_config, asks, call, in_agent_node
+from tests.features.approvals.agent_kit import FAILED_AFTER_IT_ACTED, IN_APP, agent_config, asks, call, in_agent_node
 from tests.features.approvals.conftest import team  # noqa: F401
 
 GEMINI, OPENAI = {"vendor_name": "gemini", "name": "m"}, {"vendor_name": "openai", "name": "m"}
@@ -187,7 +187,7 @@ async def test_an_agent_that_keeps_calling_unknown_tools_goes_on_until_its_limit
 
 
 def told(name: str, call_id: str, *tools: str) -> ToolMessage:
-    from app.utils.llm_compat import unknown_tool_answer
+    from app.utils.tool_outcome import unknown_tool_answer
 
     return unknown_tool_answer(call(name, call_id), tools or ["send_mail"])
 
@@ -270,8 +270,8 @@ def silent(_messages):
 async def test_a_step_whose_model_says_nothing_has_failed(work, team, mode, config, after_a_tool):  # noqa: F811
     team.says(*[asks(call("create_note", "c1", text="x"))] * after_a_tool, *[silent] * 3)
     result = await work(mode, config)
-    assert result["messages"][-1].content == FAILED and status(result).startswith("failure")
-    assert team.model.script == []
+    assert result["messages"][-1].content == (FAILED_AFTER_IT_ACTED if after_a_tool else FAILED)
+    assert status(result).startswith("failure") and team.model.script == []
     feedback = result["agent_feedback"]
     assert [f["tools_used"] for f in feedback.values()] == [["create_note"] * after_a_tool]
     assert (" | tools: create_note" in build_iteration_status(1, 5, {"agent_feedback": feedback})) is after_a_tool
@@ -310,7 +310,10 @@ async def test_a_call_that_broke_off_is_answered_too(work, team, monkeypatch, br
         monkeypatch.setattr(solo_loop.ToolRecoveryMiddleware, breaks, broken)
     team.says(asks(call("create_note", "c1", text="x")))
     result = await work("solo", OPENAI)
-    assert status(result) == "failure" and result["messages"][-1].content == FAILED
+    doubt = "\n\nIt is not known whether this was done: Create Note. Please check before it is done again."
+    assert status(result) == "failure"
+    assert result["messages"][-1].content == (
+        FAILED.removesuffix(" Please try again.") + doubt if breaks == "execute_tool_calls" else FAILED_AFTER_IT_ACTED)
     assert_answered(result["messages"])
     [told] = [m.content for m in result["messages"] if isinstance(m, ToolMessage)]
     assert told == "create_note worked" if breaks == "process_tool_results" else "not known" in told
@@ -371,7 +374,7 @@ async def test_an_agent_that_falls_silent_after_a_nudge_has_failed(work, team, m
     team.says(asks(call(first, "c1", text="x")), said, asks(call(second, "c2", text="y")), *[silent] * 3)
     result = await work("solo", OPENAI)
     assert [name for name, _ in team.ran] == [first, second] and team.model.script == []
-    assert status(result) == "failure" and result["messages"][-1].content == FAILED
+    assert status(result) == "failure" and result["messages"][-1].content == FAILED_AFTER_IT_ACTED
     assert_answered(result["messages"])
 
 
@@ -384,7 +387,7 @@ async def test_a_second_attempt_that_breaks_off_after_a_tool_has_failed_too(work
     in_agent_node(monkeypatch, validate_output=incomplete)
     team.says("Here it is.", asks(call("create_note", "c1", text="x")), *[silent] * 3)
     result = await work("solo", OPENAI)
-    assert result["messages"][-1].content == FAILED and status(result).startswith("failure")
+    assert result["messages"][-1].content == FAILED_AFTER_IT_ACTED and status(result).startswith("failure")
 
 
 @each_vendor

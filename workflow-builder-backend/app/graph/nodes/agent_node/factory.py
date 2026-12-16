@@ -26,16 +26,20 @@ from typing import Any, Callable
 from langchain_core.messages import AIMessage
 from langgraph.errors import GraphBubbleUp
 
+from app.features.workflow.agent_text import is_failed_text, said_by_agent
 from app.features.workflow.llm_provider import fallback_models, model_in_use
 from app.features.workflow.memory_retriever import memories_for
 from app.features.workflow.pause_gate import questions_of_this_step
 from app.features.workflow.tool_relevance import score_tool_relevance
 from app.graph.nodes.node_utils import resolve_fallback_llm_rows, steps_at_work
 from app.graph.state import WorkflowState
+from app.utils.actions_begun import CHECK_FIRST
 from app.utils.config import get_env_bool
 from app.utils.errors import ApprovedToolGoneError, WorkflowBuilderError
 from app.utils.llm_compat import adapter_for, detect_vendor
+from app.utils.llm_compat.shared import joined_content
 from app.utils.logger import get_logger
+from app.utils.tool_outcome import missing_notices, with_notices, without_try_again, writes_by_outcome
 
 from .agent_tools import AgentModel, AgentTools, BoundModel, load_agent_tools
 from .attempts import retries_in
@@ -56,6 +60,7 @@ from .modes import (
 from .output_validator import complete_the_answer
 from .rag import load_rag_config, prepend_rag_context
 from .reporting import (
+    OUTCOME_UNKNOWN,
     Reporter,
     Verdict,
     feedback_of,
@@ -66,7 +71,7 @@ from .reporting import (
     result_of,
     usage_of,
 )
-from .reviewed_calls import AgentRun, is_rejected, not_run, once_for_its_approval, run_in_steps
+from .reviewed_calls import AgentRun, is_rejected, not_run, once_it_has_acted, run_in_steps
 from .run_input import RunInput, read_input, request_of, with_whole_documents
 from .run_tools import approved_call, tool_caller, tools_for_run
 from .schema_utils import GuardApprovalRequired
@@ -106,7 +111,7 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
         templates = settings.template_ids and await build_template_context(
             settings.template_ids, settings.node_name, available_tool_names=tool_names,
         )
-        with once_for_its_approval(), memories_for(state.get("agent_id")):
+        with once_it_has_acted(), memories_for(state.get("agent_id")):
             try:
                 return await run_in_steps(
                     functools.partial(_work, agent, state, templates or ""), run_call, settings.node_name,
@@ -374,6 +379,13 @@ async def _judge_and_report(
             return {"transcript": said, "waiting": waiting}
         verdict = Verdict(satisfied, reason, judge_status)
 
+    if writes_by_outcome(said)[1] and status.startswith("success"):
+        status = OUTCOME_UNKNOWN  # also in the place of success:partial: nobody is to go on before it is checked
+    done, unknown = writes_by_outcome(said, to_tell=True)
+    if done or unknown:
+        # What reads JSON takes no other text. The feedback tells it.
+        said = _tell_the_person(said, [] if settings.output_format == "json" else unknown)
+
     for msg in said:
         if isinstance(msg, AIMessage) and not (msg.additional_kwargs or {}).get("agent"):
             msg.additional_kwargs["agent"] = settings.node_name
@@ -382,3 +394,22 @@ async def _judge_and_report(
     result = result_of(said, status, feedback, count, settings)
     await log_the_end(reporter, state, usage, started_at)
     return {"result": result}
+
+
+def _tell_the_person(said: list[Any], unknown: list[str]) -> list[Any]:
+    """These messages of an agent that has, or may have, written something, with what nobody knows at the end of the answer.
+
+    When the answer only says that it failed, it must not say to try again.
+    """
+    at = next((i for i in reversed(range(len(said))) if said_by_agent(said[i])), None)
+    if at is None:
+        return [*said, AIMessage(content=with_notices("", unknown))] if unknown else said
+    text = said_by_agent(said[at])
+    if is_failed_text(text):
+        text = without_try_again(text)
+        content: Any = with_notices(text, unknown) if unknown else f"{text} {CHECK_FIRST}"
+    elif missing := missing_notices(text, unknown):
+        content = joined_content(said[at].content, missing)
+    else:
+        return said
+    return [*said[:at], said[at].model_copy(update={"content": content}), *said[at + 1:]]

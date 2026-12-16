@@ -15,7 +15,7 @@ from app.features.tracing.tracing_projects import get_testing_project_name, proj
 from app.features.guardrails.pii_guardrails import guard_in_run
 from app.features.observability import activity_manager
 from app.features.shared_files import names, whose
-from app.features.workflow.agent_text import NO_RESPONSE
+from app.features.workflow.agent_text import NO_RESPONSE, doubts_told
 from app.features.workflow.human_message import build_human_message
 from app.features.workflow.llm_provider import model_in_use
 from app.graph.nodes.agent_node import create_agent_node
@@ -122,6 +122,7 @@ async def run_agent_node_test_stream(
     started_at = datetime.now(UTC)
     last_llm_output: AIMessage | None = None
     node_output_messages: list[Any] | None = None
+    doubts: list[str] = []
 
     try:
         with project_scope(testing_project):
@@ -147,6 +148,7 @@ async def run_agent_node_test_stream(
 
                 elif kind == "on_chain_end" and event.get("name") == "agent":
                     output = event.get("data", {}).get("output", {})
+                    doubts = doubts_told(output)
                     if isinstance(output, dict) and output.get("messages"):
                         node_output_messages = output["messages"]
 
@@ -179,6 +181,10 @@ async def run_agent_node_test_stream(
                         break
 
         final_text = final_text or NO_RESPONSE
+        if missing := [line for line in doubts if line not in final_text]:
+            notice = "\n\n" + "\n".join(missing)
+            final_text += notice
+            yield _sse_event({"type": "chunk", "content": notice})
         yield _sse_event({"type": "done", "response": final_text})
 
         await _log_node_test_activity(

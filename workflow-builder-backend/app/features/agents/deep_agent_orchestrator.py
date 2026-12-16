@@ -50,7 +50,7 @@ from app.utils.run_thread import as_run
 logger = get_logger(__name__)
 
 # What the app is told of an error. Its own text can hold anything.
-STEP_FAILED_MESSAGE = "This step failed. Please try again."
+STEP_FAILED_MESSAGE = "This step failed. Please check what was done before you start it again."
 
 # Internal orchestration only: do not apply global PII guardrails.
 # Each downstream standalone agent applies its own per-agent pii_guard_config.

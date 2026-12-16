@@ -2785,10 +2785,10 @@
   "stores ['processing', 'processing'] documents ['doc-1']"
  ],
  "time limit, queue": [
-  "result {\"status\": \"error\", \"detail\": \"That took too long, so I stopped. Please try again or ask for something smaller.\"}",
+  "result {\"status\": \"error\", \"detail\": \"That took too long, so I stopped. Please check what was done before you ask again, or ask for something smaller.\"}",
   "run:r1 {\"type\": \"thread_id\", \"thread_id\": \"t-1\"}",
   "run:r1 {\"type\": \"chunk\", \"node\": \"write\", \"content\": \"The mail is ready.\"}",
-  "run:r1 {\"type\": \"error\", \"message\": \"That took too long, so I stopped. Please try again or ask for something smaller.\"}",
+  "run:r1 {\"type\": \"error\", \"message\": \"That took too long, so I stopped. Please check what was done before you ask again, or ask for something smaller.\"}",
   "log workflow_started of chat {}",
   "log stream_chunk of workflow {\"node_name\": \"write\"}",
   "log workflow_error of workflow {\"finished_at\": \"<time>\"}",

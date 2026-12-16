@@ -3,7 +3,7 @@
 import re
 from typing import Any
 
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage
 
 from app.features.evaluation.task_judge import validate_agent_task
 from app.features.observability import activity_manager
@@ -12,7 +12,7 @@ from app.utils.image_upload import MARKDOWN_IMAGE_RE, NOT_STORED
 from app.utils.llm_content import extract_text_content
 from app.utils.llm_compat import without_thinking_marks
 from app.utils.logger import get_logger
-from app.utils.tool_classifier import is_write_tool
+from app.utils.tool_outcome import WRITES_DONE, writes_by_outcome
 
 from .attempts import second_attempt, tools_called
 from .modes import AgentWork, run_mode
@@ -47,44 +47,6 @@ def _override_failopen_result(
 _GENERATED_IMAGE_URL_LINE_RE = re.compile(
     r"Generated Image URL:\s*https?://[^\s]+",
 )
-
-
-def _has_successful_write_tool_calls(messages: list[Any]) -> list[str]:
-    """Return names of write tools that were called and got non-error results.
-
-    Used to prevent task-validation retries from re-executing idempotent
-    write actions (e.g. publishing a LinkedIn post twice).
-    """
-    tool_call_ids_to_name: dict[str, str] = {}
-    for msg in messages:
-        if isinstance(msg, AIMessage) and getattr(msg, "tool_calls", None):
-            for tc in msg.tool_calls:
-                name = tc.get("name", "")
-                call_id = tc.get("id", "")
-                if name and call_id and is_write_tool(name):
-                    tool_call_ids_to_name[call_id] = name
-
-    succeeded: list[str] = []
-    for msg in messages:
-        if not isinstance(msg, ToolMessage):
-            continue
-        call_id = getattr(msg, "tool_call_id", "")
-        if call_id not in tool_call_ids_to_name:
-            continue
-        raw_content = getattr(msg, "content", "") or ""
-        if isinstance(raw_content, list):
-            raw_content = " ".join(
-                block.get("text", "") if isinstance(block, dict) else str(block)
-                for block in raw_content
-            )
-        content: str = raw_content
-        extra = getattr(msg, "additional_kwargs", {}) or {}
-        if extra.get("is_permanent") or content.lower().startswith("error"):
-            continue
-        name = tool_call_ids_to_name[call_id]
-        if name not in succeeded:
-            succeeded.append(name)
-    return succeeded
 
 
 def _is_image_generation_output(text: str) -> bool:
@@ -159,6 +121,19 @@ async def validate_and_retry(
             await log_event(state, "task_validation_passed" if result.checked else "task_validation_not_checked")
             return True, result.reason, current_messages, current_status, judge_status, []
 
+        # Before the last attempt counts as failed: the supervisor would start the agent again.
+        done, unknown = writes_by_outcome(current_messages)
+        if done or unknown:
+            logger.info(
+                "Agent '%s' task validation failed but write tools may have done their work (%s) — skipping retry to "
+                "avoid duplicate side-effects",
+                node_name, ", ".join(dict.fromkeys([*done, *unknown])),
+            )
+            await log_event(state, "task_validation_skipped_write_tools")
+            reason = f"outcome_unknown:{','.join(unknown)}" if unknown else f"{WRITES_DONE}:{','.join(done)}: {result.reason}"
+            # Satisfied is not true when a write is done. But the supervisor is a model, and could begin again.
+            return not unknown, reason, current_messages, current_status, "skipped", []
+
         if attempt >= max_retries:
             await log_event(state, "task_validation_exhausted")
             logger.warning(
@@ -166,19 +141,6 @@ async def validate_and_retry(
                 node_name, max_retries,
             )
             return False, result.reason, all_messages, "failure:task_unsatisfied", "evaluated", []
-
-        succeeded_writes = _has_successful_write_tool_calls(current_messages)
-        if succeeded_writes:
-            logger.info(
-                "Agent '%s' task validation failed but write tools already "
-                "executed successfully (%s) — skipping retry to avoid "
-                "duplicate side-effects",
-                node_name, ", ".join(succeeded_writes),
-            )
-            await log_event(state, "task_validation_skipped_write_tools")
-            return True, (
-                f"write_tools_already_executed:{','.join(succeeded_writes)}"
-            ), current_messages, current_status, "skipped", []
 
         await log_event(state, "task_validation_failed")
         logger.info(

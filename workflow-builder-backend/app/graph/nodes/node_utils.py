@@ -7,8 +7,9 @@ agent_node, router_node, and final_response_node.
 import json
 from typing import Any, Iterable
 
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
+from app.features.workflow.agent_text import WRITTEN, since_request
 from app.graph.state import WorkflowState, get_active_steps, get_completed_steps
 from app.utils.agent_summary import truncate_preserving_links
 from app.utils.llm_content import extract_text_content
@@ -41,6 +42,25 @@ def steps_at_work(state: WorkflowState) -> dict[str, int]:
         normalize_node_name(plan[i].get("agent_name", "")): i
         for i in sorted(get_active_steps(state)) if i not in done and i < len(plan)
     }
+
+
+def own_tool_results(messages: list, *agent_names: str, evaluator: str = "") -> list:
+    """The tool results of the agent with these names, and the messages of this ``evaluator`` between them.
+
+    A result belongs to the agent that spoke last before it. The id of a call does
+    not tell: agents that work at the same time can use the same one. A run that was
+    cut off has no message of the evaluator, so what came before this run is left out:
+    an earlier request, and earlier files of the same one.
+    """
+    targets, author, own = set(map(normalize_node_name, agent_names)), "", []
+    for msg in since_request(messages):
+        if isinstance(msg, HumanMessage) and WRITTEN in msg.additional_kwargs:
+            author, own = "", []
+        if isinstance(msg, AIMessage):
+            author = (msg.additional_kwargs or {}).get("agent", "")
+        if (evaluator and author == evaluator) or (isinstance(msg, ToolMessage) and normalize_node_name(author) in targets):
+            own.append(msg)
+    return own
 
 
 def task_of(step: dict[str, Any]) -> str:

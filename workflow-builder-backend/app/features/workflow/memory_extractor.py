@@ -155,12 +155,12 @@ async def extract_and_store_memories(
     )
 
     if workflow_id:
-        count = await memory_dal.count_memories(workflow_id)
+        count = await memory_dal.count_mergeable_memories(workflow_id)
         if count > _CONSOLIDATION_THRESHOLD:
             await _enqueue_consolidation(workflow_id, org_id)
 
     for tid in tool_ids_seen:
-        tool_count = await memory_dal.count_tool_memories(tid)
+        tool_count = await memory_dal.count_mergeable_tool_memories(tid)
         if tool_count > _CONSOLIDATION_THRESHOLD:
             await _enqueue_tool_consolidation(tid, org_id)
 

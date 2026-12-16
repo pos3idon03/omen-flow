@@ -22,7 +22,7 @@ from app.features.workflow import (
 from app.utils.errors import WorkflowExecutionError
 from tests.features.channels.test_slack_events import pending_row, routed  # noqa: F401
 
-GENERIC = "Something went wrong while working on that request. Please ask again."
+GENERIC = "Something went wrong while working on that request. Please check what was done before you ask again."
 RESUME_FAILED = routing_agent.RESUME_FAILED_MESSAGE
 CLOSED = "That question is no longer open. Mention me to start a new request."
 PAYLOAD = {

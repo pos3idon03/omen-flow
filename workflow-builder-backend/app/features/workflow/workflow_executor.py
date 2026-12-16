@@ -45,6 +45,7 @@ from app.features.workflow.soul_rag import retrieve_soul_context
 from app.features.workflow.workflow_compiler import compile_workflow
 from app.graph.nodes.agent_node.documents import cleanup_document_resources
 from app.graph.nodes.node_utils import open_tasks
+from app.utils.actions_begun import CHECK_FIRST, cut_off, cut_off_in_run
 from app.utils.errors import (
     ApprovalOutOfDateError,
     ApprovedToolGoneError,
@@ -265,6 +266,7 @@ class _Run:
     note: str = ""  # what the sender must know before the response
     outputs: list[dict[str, Any]] = field(default_factory=list)  # of each step
     steps: int = 0
+    acted: bool = False  # a step that failed, or was cancelled with it, may have done an action
     files: list[dict[str, Any]] = field(default_factory=list)
     trace_id: str | None = None
     interrupt: dict[str, Any] | None = None  # the question that it ended with
@@ -420,6 +422,12 @@ async def _typed_turn(thread_id: str, run_id: str | None = None) -> AsyncIterato
 
 def _with_note(response: str, note: str) -> str:
     return "\n\n".join(text for text in (response, note) if text)
+
+
+def told_of_failure(exc: BaseException, note: str) -> str:
+    """What the person reads about a run that failed. ``note``, of ``stop.end_failed_step``, says more than ``CHECK_FIRST``."""
+    text = text_for_people(exc)
+    return _with_note(text.replace(CHECK_FIRST, "").strip() if note else text, note)
 
 
 async def execute_workflow(
@@ -914,7 +922,8 @@ class _Way:
     """In what the ways to run a graph differ. All else is the same for each of them."""
 
     read: _Read  # makes the events of a step from what it returned
-    tries_again: bool = False  # goes on once after an error in a step
+    # Goes on once after an error in a step. When not, the caller ends the questions of a step that failed.
+    tries_again: bool = False
     evaluates: bool = True
     shows_files: bool = False  # the approval has the files that came with the message
     marks_end: bool = False  # the end is recorded in one go with the question, and on the run of the job too
@@ -939,9 +948,10 @@ async def _events(run: _Run, way: _Way) -> AsyncIterator[dict[str, Any]]:
 
     Every way to run a workflow goes through here. ``run.note`` is told first and
     again with the response. An error in a step is tried again once from the last
-    checkpoint, if this ``way`` does so, but never when the step may have done an
-    approved action. Raises whatever else ends the run: ``RunStoppedError``, a
+    checkpoint, if this ``way`` does so, but never when a step may have done an
+    action. Raises whatever else ends the run: ``RunStoppedError``, a
     refusal, or the error, as a ``_FailedError`` when the way would have tried again.
+    ``run.acted`` says whether a step that failed or was cancelled may have done an action.
     """
     from app.features.workflow import stop
 
@@ -958,11 +968,12 @@ async def _events(run: _Run, way: _Way) -> AsyncIterator[dict[str, Any]]:
     except (ApprovalOutOfDateError, ConversationRefusedError, RunStoppedError):
         raise
     except Exception as exc:
+        failure = cut_off(exc) if run.acted else exc
         if not way.tries_again:
-            raise
-        note, may_repeat = await stop.end_failed_step(run.thread_id)
+            raise failure
+        note, may_repeat = await stop.end_failed_step(run.thread_id, run.acted)
         if not may_repeat or not reviewer_questions.has_checkpointer(run.compiled):
-            raise _FailedError(exc, note) from exc
+            raise _FailedError(failure, note) from failure
         error = exc
 
     if error:
@@ -981,6 +992,10 @@ async def _events(run: _Run, way: _Way) -> AsyncIterator[dict[str, Any]]:
                 "Run failed again: thread=%s error=%s first=%s",
                 run.thread_id, type(exc).__name__, type(error).__name__,
             )
+            if run.acted:
+                note, _ = await stop.end_failed_step(run.thread_id, run.acted)
+                failure = cut_off(exc)
+                raise _FailedError(failure, note) from failure
             raise _FailedError(error) from exc
         if _CUT_OFF in run.outputs:  # then only that is told of the second time
             del run.outputs[outputs:-1]
@@ -994,9 +1009,11 @@ async def _events(run: _Run, way: _Way) -> AsyncIterator[dict[str, Any]]:
 async def _steps(run: _Run, way: _Way, query: Any) -> AsyncIterator[dict[str, Any]]:
     """The events of the graph until it is over, asks something or comes to its step limit."""
     held = thread_lock.current(run.thread_id)
+    cut_off_actions: list[str] = []
     with project_scope(run.project):
         run.trace_id = run.trace_id or _get_current_trace_id()
         steps = held.steps(run.compiled.astream(query, config=run.config, stream_mode="updates"))
+        token = cut_off_in_run.set(cut_off_actions)
         try:
             async with aclosing(steps) as chunks:
                 async for chunk in chunks:
@@ -1013,6 +1030,9 @@ async def _steps(run: _Run, way: _Way, query: Any) -> AsyncIterator[dict[str, An
             if not _is_expected_interrupt_error(exc):
                 raise
             logger.info("Graph emitted interrupt: thread=%s", run.thread_id)
+        finally:
+            cut_off_in_run.reset(token)
+            run.acted = bool(cut_off_actions)
 
 
 async def _end(run: _Run, way: _Way) -> AsyncIterator[dict[str, Any]]:
@@ -1109,6 +1129,9 @@ async def _end_cancelled(run: _Run, way: _Way, held: thread_lock.Hold) -> dict[s
     from app.features.workflow import stop
 
     async def look() -> dict[str, Any] | None:
+        # An answer would run the step again that was at work. Only an approved action is asked again, with a warning.
+        if run.acted and not await pause_gate.actions_at_work(run.thread_id):
+            await stop.end_failed_step(run.thread_id, run.acted)
         question = await reviewer_questions.question_left(run.compiled, run.config, run.thread_id)
         if question and way.marks_end:
             run.interrupt = question
@@ -1169,7 +1192,7 @@ async def _run_to_end(run: _Run, way: _Way, start: str, source: str = "chat") ->
         logger.error("Run failed: thread=%s error=%s", run.thread_id, name_for_logs(failed.cause))
         await run.record_end("workflow_error")
         raise WorkflowExecutionError(
-            _with_note(text_for_people(failed.cause), failed.note),
+            told_of_failure(failed.cause, failed.note),
         ) from failed.__cause__
     except ApprovalOutOfDateError as refusal:
         await _end_refused(run, held, refusal)
@@ -1407,8 +1430,8 @@ async def _run_graph_to_stream(run: _Run) -> dict[str, Any]:
     except Exception as exc:
         logger.error("Run failed: thread=%s error=%s", thread_id, name_for_logs(exc))
         await run.record_end("workflow_error")
-        action_note, _ = await stop.end_failed_step(thread_id)
-        said = _with_note(text_for_people(exc), action_note)
+        action_note, _ = await stop.end_failed_step(thread_id, run.acted)
+        said = told_of_failure(exc, action_note)
         await held.release()
         await publish_event(run_id, {"type": "error", "message": said, **code_of(exc)})
         await set_run_ttl(run_id)

@@ -60,7 +60,7 @@ async def consolidate_memories(
     Groups by ``(memory_type, tool_id)`` so that tool-scoped memories are
     consolidated separately from workflow-scoped ones.
     """
-    all_memories = await memory_dal.get_all_memories(workflow_id)
+    all_memories = await memory_dal.get_mergeable_memories(workflow_id)
     if not all_memories:
         return {"status": "skipped", "reason": "no_memories"}
     try:
@@ -104,7 +104,7 @@ async def consolidate_tool_memories(
     org_id: str,
 ) -> dict[str, Any]:
     """Consolidate memories scoped to a specific tool."""
-    all_memories = await memory_dal.get_all_tool_memories(tool_id)
+    all_memories = await memory_dal.get_mergeable_tool_memories(tool_id)
     if not all_memories:
         return {"status": "skipped", "reason": "no_memories"}
     try:
@@ -218,7 +218,7 @@ async def _consolidate_and_replace(
             inserted, len(consolidated), memory_type, label,
         )
         return 0, inserted
-    deleted = await memory_dal.delete_memories([str(m["id"]) for m in memories])
+    deleted = await memory_dal.delete_merged_memories([str(m["id"]) for m in memories])
 
     logger.info(
         "Consolidated %d -> %d memories (type=%s, %s)",
