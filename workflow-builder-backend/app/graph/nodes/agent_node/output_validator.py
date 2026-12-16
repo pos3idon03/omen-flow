@@ -20,6 +20,7 @@ from app.features.workflow.agent_text import failed_text
 from app.utils.llm_compat import has_tool_calls, invoke_model
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
+from app.utils.tool_outcome import may_have_changed, outcome_of
 
 from .attempts import retries_in, second_attempt
 from .modes import AgentWork, Outcome
@@ -51,13 +52,12 @@ class ValidationResult:
 
 
 def _get_tools_used(messages: list[Any]) -> list[str]:
-    """Extract unique tool names that were successfully called."""
+    """The names of the tools that have done their work, and of those that may have written something."""
     names: list[str] = []
     for m in messages:
         if isinstance(m, ToolMessage):
             name = getattr(m, "name", "")
-            content = getattr(m, "content", "") or ""
-            if name and not content.startswith("Error") and name not in names:
+            if name and (outcome_of(m) == "done" or may_have_changed(m, name)) and name not in names:
                 names.append(name)
     return names
 

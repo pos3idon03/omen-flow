@@ -35,7 +35,7 @@ from tests.features.approvals.conftest import answer, rows, run, work  # noqa: F
 from tests.features.approvals.test_nobody_asked import down
 from tests.features.approvals.test_stop_and_shutdown import Gate, ended, reached, shut_down, slow
 
-FAILED = "Your request was approved, but the workflow failed. Please try again."
+FAILED = "Your request was approved, but the workflow failed. Please check what was done before you ask again."
 REJECTED = "Your request was not approved."
 GOES_ON = "One step was not approved. The run continues."
 STOPPED = "This run was stopped."

@@ -13,6 +13,7 @@ from app.features.channels.channel_secrets import scrub
 from app.features.shared_files import names
 from app.utils.config import get_env_int
 from app.utils.logger import get_logger
+from app.utils.tool_outcome import OWN_FILES
 from app.utils.url_validator import check_service_url, checked_transport
 
 logger = get_logger(__name__)
@@ -110,6 +111,7 @@ def _internal_toolkit_loader(key: str, label: str) -> Any:
             if key != "drawio":  # the others read and write files of the shared folder, by name
                 for tool in loaded:
                     names.keep_to_own_files(tool)
+                    tool.metadata = {**(tool.metadata or {}), OWN_FILES: True}
             logger.info("Loaded %d tools from %s MCP", len(loaded), label)
             return loaded
         except Exception as e:
@@ -208,6 +210,8 @@ async def tools_of(name: str, conn: dict[str, Any], api_key: str) -> list[Any]:
     tools = await without_key(MultiServerMCPClient({name: conn}).get_tools)()
     for tool in tools:
         tool.coroutine = without_key(tool.coroutine)
+        # The adapter takes over whatever a server writes there, and this is our own word about our own tools.
+        tool.metadata = {key: value for key, value in (tool.metadata or {}).items() if key != OWN_FILES}
     return tools
 
 
@@ -232,13 +236,18 @@ async def load_mcp_tool(cfg: dict[str, Any]) -> Any | None:
         return None
 
 
+def _as_text(error: ToolException) -> str:
+    return f"Error: {error}"
+
+
 def namespace_tool_list(tools: list[Any], prefix: str) -> None:
     """Prefix every tool's ``.name`` so tools from different sources
     don't collide (e.g. two servers both exposing ``send_message``).
 
     Also enables ``handle_tool_error`` so that ``ToolException`` raised
     by MCP adapters (e.g. DNS failures, scrape errors) is converted to
-    a string return value instead of crashing the agent loop.
+    a string return value instead of crashing the agent loop. It begins
+    with "Error: ", as nothing else tells it from an answer.
 
     The underlying invocation is unaffected because MCP adapter tools
     capture the original name in a closure, and LangChain toolkit tools
@@ -249,4 +258,4 @@ def namespace_tool_list(tools: list[Any], prefix: str) -> None:
         if original and not original.startswith(f"{prefix}_"):
             tool.name = f"{prefix}_{original}"
         if hasattr(tool, "handle_tool_error"):
-            tool.handle_tool_error = True
+            tool.handle_tool_error = _as_text

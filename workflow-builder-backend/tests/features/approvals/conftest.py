@@ -1,6 +1,7 @@
 """Runs of a real graph that pauses for approvals, with the real guard and gate code."""
 
 import pytest
+from langchain_core.messages import HumanMessage
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
@@ -18,11 +19,12 @@ from app.features.workflow import (
     workflow_executor,
 )
 from app.graph.nodes import evaluator_node, sequential_evaluator_node
+from app.graph.nodes.agent_node import create_agent_node
 from app.graph.nodes.agent_node.reviewed_calls import answer_call
 from app.graph.nodes.agent_node.tool_execution import build_guard_data
 from app.graph.nodes.human_node import create_human_node
 from app.graph.state import WorkflowState
-from tests.features.approvals.agent_kit import Team, agent_config, one_agent
+from tests.features.approvals.agent_kit import OPENAI, Team, agent_config, fills_in_forms, in_agent_node, one_agent
 
 IN_SLACK = {"notification_channel": "slack", "slack_bot_id": "chan-sl-1", "slack_channel_id": "C1"}
 
@@ -256,3 +258,35 @@ def agents(team, fake_db, fake_redis, monkeypatch):
     for name in ("_retrieve_agent_memories_safe", "_retrieve_soul_context_safe"):
         monkeypatch.setattr(agent_tester, name, nothing)
     return saver
+
+
+@pytest.fixture
+def agent(team, monkeypatch):
+    """Let an agent work. ``agent.verdicts`` is what the judge says, in order. After that it is satisfied."""
+    async def judge(**kwargs):
+        good = go.verdicts.pop(0) if go.verdicts else True
+        return TaskValidationResult(satisfied=good, reason="ok" if good else "thin", retry_instruction="Send it", confidence=1.0)
+
+    in_agent_node(monkeypatch, validate_agent_task=judge)
+    monkeypatch.setenv("TASK_VALIDATION_ENABLED", "true")
+
+    async def go(mode="solo", **config):
+        node = await create_agent_node(agent_config(mode, **{
+            "skill_approval_configs": {}, "llm_config": OPENAI, "node_name": "Mailer", "crew_config": {"members": [{"name": "Ann", "role": "Clerk"}], "max_rounds": 2}, **config,
+        }))
+        go.result = await node({"messages": [HumanMessage("Send the mail")], "thread_id": "t-1", "workflow_id": "wf-1"})
+        [go.feedback] = go.result["agent_feedback"].values()
+        return go.result
+
+    go.verdicts, go.asked = [], []
+    go.form = fills_in_forms(monkeypatch, team.model, go.asked, steps=["Send it", "Look"], next_member="Ann", instruction="Send it", finish=False)
+    return go
+
+
+@pytest.fixture
+def unhappy(monkeypatch):
+    async def judge(**kwargs):
+        return TaskValidationResult(satisfied=False, reason="thin", retry_instruction="Send it", confidence=1.0)
+
+    for module in (evaluator_node, sequential_evaluator_node):
+        monkeypatch.setattr(module, "validate_agent_task", judge)

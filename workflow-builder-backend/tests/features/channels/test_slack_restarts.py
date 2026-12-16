@@ -15,8 +15,8 @@ from app.graph.nodes import human_node
 from tests.features.channels.test_slack_events import pending_confirm, pending_row, routed, work  # noqa: F401
 from tests.conftest import telegram_headers, telegram_update_ids
 
-RESTARTED = "I was restarted while working on this, so it may not have finished. Please ask again."
-TOO_LONG = "That took too long, so I stopped. Please try again or ask for something smaller."
+RESTARTED = "I was restarted while working on this, so it may not have finished. Please check what was done before you ask again."
+TOO_LONG = "That took too long, so I stopped. Please check what was done before you ask again, or ask for something smaller."
 CLOSED = "That question is no longer open. Mention me to start a new request."
 SLOW_DOWN = "You're sending messages faster than I can handle. Please wait a minute and try again."
 

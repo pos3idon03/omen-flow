@@ -15,7 +15,6 @@ checkpointer of its own, which makes LangGraph use that one.
 import hashlib
 import json
 from contextlib import contextmanager
-from contextvars import ContextVar
 from typing import Any, Awaitable, Callable, Iterator, TypedDict
 
 from langchain_core.messages import HumanMessage, ToolMessage
@@ -23,17 +22,15 @@ from langgraph.errors import GraphBubbleUp
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
+from app.utils.actions_begun import actions_begun, cut_off, cut_off_in_run, mark_action_begun
 from app.utils.answer_words import approves, clearly_rejects
-from app.utils.errors import ActionCutOffError, ApprovalOutOfDateError, text_for_people
-from app.utils.llm_compat.shared import is_unknown_tool_answer
+from app.utils.errors import ApprovalOutOfDateError
 from app.utils.logger import get_logger
+from app.utils.tool_outcome import OUTCOME
 
 logger = get_logger(__name__)
 
 _STEP_LIMIT = 10_000  # the agent's own limit on tool rounds ends the run long before
-
-
-_begun: ContextVar[list[str] | None] = ContextVar("begun", default=None)  # the approved actions of the step at work
 
 
 class AgentRun(TypedDict, total=False):
@@ -79,15 +76,10 @@ def is_clear_rejection(answer: Any) -> bool:
     return clearly_rejects(str(answer))
 
 
-def did_not_run(message: ToolMessage) -> bool:
-    """Whether this call certainly did nothing. One that failed while it ran may have done its work before."""
-    return is_rejected(message) or is_unknown_tool_answer(message) or bool(message.additional_kwargs.get("did_not_run"))
-
-
 def not_run(call: dict[str, Any], reason: str, **extra: Any) -> ToolMessage:
     return ToolMessage(
         content=f"Error: {reason}", tool_call_id=call.get("id") or "", name=call.get("name", ""),
-        additional_kwargs={"did_not_run": True, **extra},
+        additional_kwargs={OUTCOME: "nothing", **extra},
     )
 
 
@@ -106,23 +98,25 @@ def _decision(answer: Any) -> tuple[bool, str]:
 
 
 @contextmanager
-def once_for_its_approval() -> Iterator[None]:
-    """Around a step of the graph: a failure after an approved action has begun is an ``ActionCutOffError``.
+def once_it_has_acted() -> Iterator[None]:
+    """Around a step of the graph: a failure after a tool that may change something has begun is an ``ActionCutOffError``.
 
-    LangGraph does not try such a step again (``workflow_compiler``).
+    LangGraph does not try such a step again (``workflow_compiler``), nor does ``workflow_executor``.
     """
-    begun: list[str] = []
-    token = _begun.set(begun)  # a list, because tools work in copies of this context
+    names: list[str] = []
+    token = actions_begun.set(names)
     try:
         yield
     except (GraphBubbleUp, ApprovalOutOfDateError):
         raise
-    except Exception as exc:
-        if begun:
-            raise ActionCutOffError(text_for_people(exc)) from exc
+    except BaseException as exc:  # also when it is cancelled, as another step has failed
+        if (in_run := cut_off_in_run.get()) is not None:
+            in_run.extend(names)
+        if names and isinstance(exc, Exception):
+            raise cut_off(exc)
         raise
     finally:
-        _begun.reset(token)
+        actions_begun.reset(token)
 
 
 async def answer_call(
@@ -144,8 +138,7 @@ async def answer_call(
         logger.error("Guarded call differs from its approval, not run: tool=%s agent=%s", name, ask.get("node"))
         return not_run(call, f"'{name}' is not the action that was approved, so it was not run."), "guard_mismatch"
     logger.info("Guarded call approved: tool=%s agent=%s", name, ask.get("node"))
-    if (begun := _begun.get()) is not None:
-        begun.append(name)
+    mark_action_begun(name)
     return await run_call(call), "guard_approved"
 
 

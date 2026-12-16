@@ -15,7 +15,8 @@ from typing import Any, Iterable
 from langchain_core.messages import AIMessage, HumanMessage
 
 from app.utils.llm_content import extract_text_content
-from app.utils.model_errors import sentence_about
+from app.utils.model_errors import SENTENCES, sentence_about
+from app.utils.tool_outcome import notices
 
 NOTE = "note"  # the "node_type" of a note
 # In the place of an agent's reply, see ``failed_text``.
@@ -41,6 +42,22 @@ _EVALUATORS = frozenset({"_evaluator", "_seq_evaluator"})  # the "agent" of thei
 def failed_text(exc: BaseException, otherwise: str = FAILED) -> str:
     """What stands in the place of an agent's reply after ``exc``. Never its text: it can hold a prompt, an address or a key."""
     return sentence_about(exc) or otherwise
+
+
+def is_failed_text(text: str) -> bool:
+    """Whether this is a sentence of the app about an error, and not what an agent has said."""
+    return text == FAILED or text in SENTENCES.values()
+
+
+def doubts_told(node_output: Any) -> list[str]:
+    """The notices about actions of which nobody knows whether they were done, in what an agent node returns.
+
+    A stream of what the model says does not have them. None when the node left them out of its answer, as of JSON.
+    """
+    output = node_output if isinstance(node_output, dict) else {}
+    feedback = (output.get("agent_feedback") or {}).values()
+    text = reply_in(output.get("messages") or [])
+    return [line for one in feedback for line in notices(one.get("outcome_unknown") or []) if line in text]
 
 
 def note(content: str, **marks: Any) -> AIMessage:

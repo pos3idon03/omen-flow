@@ -96,9 +96,9 @@ async def test_what_is_there_stays_as_it_is(asked, fake_db, caplog, monkeypatch,
     async def changed(*args):
         raise AssertionError("a memory was changed")
 
-    for name in ("get_all_memories", "get_all_tool_memories"):
+    for name in ("get_mergeable_memories", "get_mergeable_tool_memories"):
         monkeypatch.setattr(memory_dal, name, stored)
-    for name in ("delete_memories", "insert_memories", "update_memory"):
+    for name in ("delete_merged_memories", "insert_memories", "update_memory"):
         monkeypatch.setattr(memory_dal, name, changed)
     assert await task({}, owner, "default") == {"status": "skipped", "reason": "no_embedding_model"}
     assert asked == [] and len(warnings(caplog)) == 1

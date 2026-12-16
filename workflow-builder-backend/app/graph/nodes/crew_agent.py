@@ -37,6 +37,7 @@ from app.utils.image_upload import extract_and_upload_images, keep_notice
 from app.utils.llm_compat import FallbackModel, VendorAdapter, extract_last_ai_text, invoke_model
 from app.utils.logger import get_logger
 from app.utils.model_errors import name_for_logs
+from app.utils.tool_outcome import with_notices, writes_by_outcome
 
 logger = get_logger(__name__)
 
@@ -260,7 +261,8 @@ async def run_crew(
         result_summary = f"[{member_name}] {last_content}"
         member_results.append(result_summary)
 
-        feedback = HumanMessage(content=f"Result from '{member_name}': {last_content}")
+        told = with_notices(last_content, writes_by_outcome(step_msgs)[1])
+        feedback = HumanMessage(content=f"Result from '{member_name}': {told}")
         supervisor_context.append(feedback)
     else:
         logger.warning(

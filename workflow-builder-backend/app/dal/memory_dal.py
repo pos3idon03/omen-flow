@@ -14,6 +14,12 @@ from app.utils.logger import get_logger
 logger = get_logger(__name__)
 
 TABLE = "workflow_memories"
+_IDS_IN_A_QUERY = 100  # they go into the address of the request
+
+
+def _may_be_merged(query: Any) -> Any:
+    """Only the memories that consolidation may replace: no pinned one, and none that a person wrote or changed."""
+    return query.eq("pinned", False).eq("source", "auto")
 
 
 async def insert_memories(rows: list[dict[str, Any]]) -> int:
@@ -153,22 +159,20 @@ async def delete_memory(memory_id: str) -> bool:
     return bool(result.data)
 
 
-async def count_memories(workflow_id: str) -> int:
-    """Count total memories for a workflow (used for consolidation threshold)."""
+async def count_mergeable_memories(workflow_id: str) -> int:
+    """Count the memories of a workflow that may be merged (used for consolidation threshold)."""
     result = (
-        db_manager.table(TABLE)
-        .select("id", count="exact")
+        _may_be_merged(db_manager.table(TABLE).select("id", count="exact"))
         .eq("workflow_id", workflow_id)
         .execute()
     )
     return result.count if result.count is not None else 0
 
 
-async def get_all_memories(workflow_id: str) -> list[dict[str, Any]]:
-    """Fetch all memories for a workflow (used during consolidation)."""
+async def get_mergeable_memories(workflow_id: str) -> list[dict[str, Any]]:
+    """Fetch the memories of a workflow that may be merged (used during consolidation)."""
     result = (
-        db_manager.table(TABLE)
-        .select("*")
+        _may_be_merged(db_manager.table(TABLE).select("*"))
         .eq("workflow_id", workflow_id)
         .order("created_at")
         .execute()
@@ -176,17 +180,13 @@ async def get_all_memories(workflow_id: str) -> list[dict[str, Any]]:
     return result.data if result.data else []
 
 
-async def delete_memories(memory_ids: list[str]) -> int:
-    """Delete memories by their IDs (used during consolidation)."""
-    if not memory_ids:
-        return 0
-    result = (
-        db_manager.table(TABLE)
-        .delete()
-        .in_("id", memory_ids)
-        .execute()
-    )
-    deleted = len(result.data)
+async def delete_merged_memories(memory_ids: list[str]) -> int:
+    """Delete merged memories, but none that a person has pinned or changed meanwhile."""
+    deleted = 0
+    for start in range(0, len(memory_ids), _IDS_IN_A_QUERY):
+        ids = memory_ids[start:start + _IDS_IN_A_QUERY]
+        result = _may_be_merged(db_manager.table(TABLE).delete()).in_("id", ids).execute()
+        deleted += len(result.data)
     logger.info("Deleted %d memories", deleted)
     return deleted
 
@@ -339,22 +339,20 @@ async def list_tool_memories(
     return result.data if result.data else []
 
 
-async def count_tool_memories(tool_id: str) -> int:
-    """Count total memories for a specific tool (used for consolidation threshold)."""
+async def count_mergeable_tool_memories(tool_id: str) -> int:
+    """Count the memories of a tool that may be merged (used for consolidation threshold)."""
     result = (
-        db_manager.table(TABLE)
-        .select("id", count="exact")
+        _may_be_merged(db_manager.table(TABLE).select("id", count="exact"))
         .eq("tool_id", tool_id)
         .execute()
     )
     return result.count if result.count is not None else 0
 
 
-async def get_all_tool_memories(tool_id: str) -> list[dict[str, Any]]:
-    """Fetch all memories for a tool (used during consolidation)."""
+async def get_mergeable_tool_memories(tool_id: str) -> list[dict[str, Any]]:
+    """Fetch the memories of a tool that may be merged (used during consolidation)."""
     result = (
-        db_manager.table(TABLE)
-        .select("*")
+        _may_be_merged(db_manager.table(TABLE).select("*"))
         .eq("tool_id", tool_id)
         .order("created_at")
         .execute()

@@ -31,9 +31,10 @@ from app.features.workflow.llm_provider import (
     init_chat_llm_from_db,
 )
 from app.utils.errors import ToolNotFoundError
-from app.utils.llm_compat import MalformedFunctionCallError, adapter_for, detect_vendor, invoke_model, unknown_tool_answer
+from app.utils.llm_compat import MalformedFunctionCallError, adapter_for, detect_vendor, invoke_model
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
+from app.utils.tool_outcome import unknown_tool_answer
 from app.utils.run_thread import as_run
 
 logger = get_logger(__name__)

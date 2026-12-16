@@ -94,6 +94,13 @@ class AgentFeedback(BaseModel):
             "and the result was fail-opened to satisfied=True."
         ),
     )
+    outcome_unknown: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Names of tools that write and broke off, so that nobody knows whether they did their work. "
+            "The agent must not be started again for the same step: somebody has to check first."
+        ),
+    )
     handoff_output: str = Field(
         default="",
         description=(

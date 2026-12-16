@@ -12,7 +12,8 @@ Always use ``create_deep_agent`` first for maximum capability (planning,
 subagents, filesystem, multi-step research).  If the deep agent returns
 empty content (e.g. ``MALFORMED_FUNCTION_CALL`` from Gemini on the
 SDK's harness tool schemas), fall back to ``create_agent`` which only
-exposes user-configured tools without the harness middleware.
+exposes user-configured tools without the harness middleware.  It goes on
+from what the first one has done.
 
 SDK capabilities wired
 ----------------------
@@ -26,21 +27,48 @@ SDK capabilities wired
 
 from __future__ import annotations
 
+import json
+from contextvars import ContextVar
 from typing import Any, Callable
 
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, SystemMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langgraph.errors import GraphBubbleUp
+from pydantic import ValidationError
 
 from app.features.guardrails.pii_guardrails import PIIGuardedChatModel
 from app.features.workflow.agent_text import failed_text
+from app.utils.actions_begun import actions_begun, mark_action_begun
+from app.utils.errors import PIIDetectedError
 from app.utils.llm_compat import langchain_model
+from app.utils.llm_compat.shared import joined_content
+from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
 from app.utils.model_errors import name_for_logs
+from app.utils.tool_outcome import (
+    DOUBTS_INSIDE,
+    ONLY_READS,
+    OUTCOME,
+    OWN_FILES,
+    UNKNOWN_TOOL,
+    changes_outside,
+    keeps_to_own_files,
+    only_reads,
+    outcome_of,
+    unanswered,
+    writes_by_outcome,
+)
 
 logger = get_logger(__name__)
 
 FALLBACK_MESSAGE = "Deep Agent could not produce a response."
+_GO_ON = "Finish the task now, and answer in text. What you have already done is above: do not do it again."
+# The library's own tools for the files and the todos of the agent.
+_OWN_FILES = frozenset({"ls", "glob", "grep", "read_file", "write_file", "edit_file", "delete", "write_todos"})
+_BEGUN_INSIDE = "begun_inside"  # the mark of a subagent's result: the tools it has begun that may change something
+# In a subagent: the tools of which nobody knows whether they did their work.
+_doubts: ContextVar[list[str] | None] = ContextVar("doubts", default=None)
+_LONGEST_TOLD = 8000  # characters of what a tool of the library got or answered
 
 _DEFAULT_LLM_MAX_RETRIES = 3
 
@@ -307,8 +335,9 @@ async def run_deep_agent(
     Returns ``(new_messages, status, pending_guard)`` matching the
     contract expected by ``agent_node.py``.
     """
-    user_tools = list(tool_map.values())
-    all_tools = [review_tool(tool) for tool in _wrap_tools_with_compression(user_tools)]
+    user_tools = _wrap_tools_with_compression(list(tool_map.values()))
+    all_tools = [review_tool(tool) for tool in user_tools]
+    reviewed = {tool.name for tool, reviewed in zip(user_tools, all_tools) if reviewed is not tool}
 
     tool_ids = list(tool_map.keys())
     memory_paths, memory_files = await _build_memory_files(
@@ -325,7 +354,8 @@ async def run_deep_agent(
     )
 
     initial_files = {**memory_files, **skill_files}
-    middleware = [_manuals_middleware(with_manuals)] if with_manuals else []
+    watch = _watch_middleware(tool_map, reviewed, {m.tool_call_id for m in messages if isinstance(m, ToolMessage)})
+    middleware = [watch, *([_manuals_middleware(with_manuals)] if with_manuals else [])]
 
     try:
         compiled, _effective_prompt = await _build_deep_agent(
@@ -359,13 +389,13 @@ async def run_deep_agent(
         if initial_files:
             input_payload["files"] = initial_files
 
-        new_messages = await _invoke_and_extract(compiled, input_payload, node_name)
+        new_messages, error = await _invoke_and_extract(compiled, input_payload, node_name, watch)
 
-        if not new_messages or not _extract_last_ai_text(new_messages):
+        if not error and not _extract_last_ai_text(new_messages):
             finish_reason = _get_finish_reason(new_messages)
             logger.warning(
                 "Agent '%s': deep agent returned empty content "
-                "(finish_reason=%s); retrying with minimal agent.",
+                "(finish_reason=%s); going on with minimal agent.",
                 node_name, finish_reason or "unknown",
             )
             compiled_minimal, _ = _build_minimal_agent(
@@ -375,20 +405,39 @@ async def run_deep_agent(
                 llm_config=llm_config,
                 middleware=middleware,
             )
-            new_messages = await _invoke_and_extract(
-                compiled_minimal, {"messages": messages}, node_name,
+            # What has been done is kept, so that nothing is done again. Else it begins anew.
+            done = _without_empty(new_messages) if _has_results(new_messages) else []
+            more, error = await _invoke_and_extract(
+                compiled_minimal, {"messages": [*messages, *_to_go_on_from(done, tool_map)]}, node_name, watch,
             )
+            new_messages = [*done, *more]
 
-        if not new_messages or not _extract_last_ai_text(new_messages):
-            new_messages = [AIMessage(content=FALLBACK_MESSAGE)]
+        status = "success"
+        text = _extract_last_ai_text(new_messages)
+        if error and not text:
+            logger.error("Agent '%s': deep agent execution failed: %s", node_name, name_for_logs(error))
+            status = f"failure:{type(error).__name__}"
+            new_messages.append(AIMessage(content=failed_text(error)))
+        elif error:
+            logger.warning(
+                "Agent '%s': deep agent errored mid-stream but recovered "
+                "partial result (%d chars): %s",
+                node_name, len(text), type(error).__name__,
+            )
+            if not isinstance(new_messages[-1], AIMessage):
+                new_messages.append(AIMessage(content=text))
+        elif not text:
+            new_messages = [*(_without_empty(new_messages) if _has_results(new_messages) else []), AIMessage(content=FALLBACK_MESSAGE)]
         if guard:
-            new_messages = [guard.clean_output(message) for message in new_messages]
+            new_messages, blocked = _cleaned(guard, new_messages)
+            if blocked:
+                status = f"failure:{type(blocked).__name__}"
 
         logger.info(
             "Agent '%s' deep agent completed: %d new messages",
             node_name, len(new_messages),
         )
-        return new_messages, "success", []
+        return new_messages, status, []
 
     except GraphBubbleUp:
         raise
@@ -412,63 +461,110 @@ async def _invoke_and_extract(
     compiled: Any,
     input_payload: dict[str, Any],
     node_name: str,
-) -> list[Any]:
-    """Stream the deep agent graph and return its new messages. A pause is raised.
+    watch: Any,
+) -> tuple[list[Any], Exception | None]:
+    """Stream the deep agent graph. Returns its new messages, and the error that ended it. A pause is raised.
 
     Uses ``astream(stream_mode="values")`` so that after each internal
     node completes we get a full state snapshot.  If a later node
-    (e.g. the SDK supervisor's second model call) crashes with a
-    transient error, we can still recover the content produced by
-    the earlier successful nodes instead of losing everything.
+    crashes, what the earlier ones said and did is still known.
+    Each call has an answer then, also one that broke off.
     """
-    messages = input_payload.get("messages", [])
-    input_count = len(messages)
-    last_good_text: str | None = None
-    last_good_messages: list[Any] | None = None
-
+    input_count = len(input_payload.get("messages", []))
+    new_messages: list[Any] = []
+    error: Exception | None = None
     try:
         async for state_snapshot in compiled.astream(input_payload, stream_mode="values"):
-            if not isinstance(state_snapshot, dict):
-                continue
-            snapshot_msgs = state_snapshot.get("messages")
-            if not snapshot_msgs or len(snapshot_msgs) <= input_count:
-                continue
-            candidate = _extract_last_ai_text(snapshot_msgs[input_count:])
-            if candidate:
-                last_good_text = candidate
-                last_good_messages = list(snapshot_msgs)
+            if isinstance(state_snapshot, dict):
+                new_messages = list(state_snapshot.get("messages") or [])[input_count:] or new_messages
     except GraphBubbleUp:
         raise
     except Exception as exc:
-        if last_good_text:
-            logger.warning(
-                "Agent '%s': deep agent errored mid-stream but recovered "
-                "partial result (%d chars): %s",
-                node_name, len(last_good_text), type(exc).__name__,
-            )
-            return [AIMessage(content=last_good_text)]
-        raise
+        error = exc
+    new_messages += watch.say_what_broke_off(unanswered(new_messages, watch.known))
+    _mark_harmless(new_messages, watch.tool_map)
+    return new_messages, error
 
-    if last_good_messages is None:
-        return []
 
-    new_messages = last_good_messages[input_count:]
-    if not new_messages:
-        if last_good_text:
-            return [AIMessage(content=last_good_text)]
-        return []
+def _cleaned(guard: PIIGuardedChatModel, messages: list[Any]) -> tuple[list[Any], Exception | None]:
+    """These messages without personal data, and the error when one was blocked. Then its text is replaced, and what the
+    vendor adds to it is left out, as that has the thoughts of the model. What the tools did must stay known."""
+    cleaned: list[Any] = []
+    blocked: Exception | None = None
+    for message in messages:
+        try:
+            cleaned.append(guard.clean_output(message))
+        except PIIDetectedError as exc:
+            blocked = exc
+            cleaned.append(message.model_copy(update={
+                "content": failed_text(exc), "additional_kwargs": {}, "response_metadata": {},
+            }))
+    return cleaned, blocked
 
-    final_text = _extract_last_ai_text(new_messages)
-    if not final_text:
-        final_text = _extract_last_ai_text(last_good_messages)
-        if final_text:
-            logger.info(
-                "Agent '%s': recovered text from full result (%d chars)",
-                node_name, len(final_text),
-            )
-            return [AIMessage(content=final_text)]
 
-    return new_messages
+def _mark_harmless(messages: list[Any], tool_map: dict[str, Any]) -> None:
+    """Mark the results of the library's own tools for files and todos, and those of a document tool that failed: they
+    change nothing outside. And say of which tools in a result their server says that they only read."""
+    called = {call["id"]: call["name"] for m in messages if isinstance(m, AIMessage) for call in m.tool_calls}
+    for message in messages:
+        if not isinstance(message, ToolMessage):
+            continue
+        name = message.name = message.name or called.get(message.tool_call_id)
+        if tool := tool_map.get(name):
+            own = keeps_to_own_files(tool) and outcome_of(message) != "done"
+        else:
+            own = name in _OWN_FILES
+        if own:
+            message.additional_kwargs[OWN_FILES] = True
+        inside = message.additional_kwargs.get(DOUBTS_INSIDE) or []
+        if reads := [one for one in (name, *inside) if one in tool_map and only_reads(tool_map[one])]:
+            message.additional_kwargs[ONLY_READS] = reads
+
+
+def _has_results(messages: list[Any]) -> bool:
+    return any(isinstance(message, ToolMessage) for message in messages)
+
+
+def _without_empty(messages: list[Any]) -> list[Any]:
+    """Without the replies that say nothing and call nothing."""
+    return [m for m in messages if not isinstance(m, AIMessage) or m.tool_calls or extract_text_content(m.content).strip()]
+
+
+def _to_go_on_from(done: list[Any], tool_map: dict[str, Any]) -> list[Any]:
+    """What has been done, for the minimal agent. It lacks the tools of the library (files, todos, subagents), and not
+    every vendor takes a call of a tool that the agent lacks: so it reads of them in its own words."""
+    answers = {m.tool_call_id: extract_text_content(m.content) for m in done if isinstance(m, ToolMessage)}
+    going_on: list[Any] = []
+    foreign: set[str] = set()
+    for message in done:
+        if isinstance(message, ToolMessage):
+            if message.tool_call_id not in foreign:
+                going_on.append(message)
+            continue
+        calls = message.tool_calls if isinstance(message, AIMessage) else []
+        if others := [call for call in calls if call["name"] not in tool_map]:
+            foreign |= {call["id"] for call in others}
+            told = [extract_text_content(message.content), *(
+                f"I have used '{call['name']}' with {_cut(json.dumps(call['args'], ensure_ascii=False, default=str))}. "
+                f"It answered: {_cut(answers.get(call['id'], ''))}" for call in others
+            )]
+            # The calls are also there as the vendor sent them, and would be sent again.
+            extra = {k: v for k, v in message.additional_kwargs.items() if k not in ("tool_calls", "function_call")}
+            message = message.model_copy(update={
+                "content": "\n\n".join(filter(None, told)), "additional_kwargs": extra,
+                "tool_calls": [call for call in calls if call["name"] in tool_map],
+            })
+        if going_on and isinstance(message, AIMessage) and isinstance(going_on[-1], AIMessage):
+            before = going_on.pop()  # its calls were all of the library, or it had none
+            message = message.model_copy(update={"content": joined_content(before.content, message.content)})
+        going_on.append(message)
+    if going_on and not isinstance(going_on[-1], ToolMessage):
+        going_on.append(HumanMessage(content=_GO_ON))
+    return going_on
+
+
+def _cut(text: str) -> str:
+    return text if len(text) <= _LONGEST_TOLD else f"{text[:_LONGEST_TOLD]} ... (shortened)"
 
 
 # ---------------------------------------------------------------------------
@@ -575,6 +671,110 @@ def _build_minimal_agent(
         middleware=middleware,
     )
     return compiled, effective_prompt
+
+
+def _watch_middleware(tool_map: dict[str, Any], reviewed: set[str], before: set[str]) -> Any:
+    """Knows what the tools do, also those of a subagent, of which the agent only gets a text.
+
+    ``before`` are the calls in the messages that the agent was given: they are not its own."""
+    from langchain.agents.middleware import AgentMiddleware
+
+    class WhatWasDone(AgentMiddleware):
+        def __init__(self) -> None:
+            super().__init__()
+            self.tool_map = tool_map
+            self.known = {*tool_map, *_OWN_FILES, "task", "execute"}
+            self._recorded = set(before)  # the calls whose tools are in the record of what was begun
+            self._broken_off: dict[str, list[str]] = {}  # a call of a subagent -> the tools that it had begun
+
+        def _acts(self, name: str) -> bool:
+            """Whether a call of this tool may change something. Of a subagent its own calls say it."""
+            own = name in (*_OWN_FILES, "task") and name not in tool_map
+            return name in self.known and not own and changes_outside(name)
+
+        async def awrap_model_call(self, request: Any, handler: Any) -> Any:
+            # What was done before a pause is only in the messages: the step that goes on has a new record.
+            for message in request.state["messages"]:
+                if isinstance(message, ToolMessage) and message.tool_call_id not in self._recorded:
+                    self._recorded.add(message.tool_call_id)
+                    for name in message.additional_kwargs.get(_BEGUN_INSIDE) or [message.name or ""]:
+                        if self._acts(name) and outcome_of(message) != "nothing":
+                            mark_action_begun(name)
+            return await handler(request)
+
+        async def awrap_tool_call(self, request: Any, handler: Any) -> Any:
+            name = request.tool_call["name"]
+            if name == "task" and name not in tool_map:
+                return await self._let_a_subagent_work(request, handler)
+            if name not in reviewed and self._acts(name):  # a reviewed one waits first
+                self._recorded.add(request.tool_call["id"])
+                mark_action_begun(name)
+            return _marked(await handler(request), request)
+
+        async def _let_a_subagent_work(self, request: Any, handler: Any) -> Any:
+            names: list[str] = []
+            doubts: list[str] = []
+            outer, tokens = actions_begun.get(), (actions_begun.set(names), _doubts.set(doubts))
+            try:
+                result = await handler(request)
+            except GraphBubbleUp:
+                raise
+            except Exception:
+                self._broken_off[request.tool_call["id"]] = names
+                raise
+            finally:
+                actions_begun.reset(tokens[0])
+                _doubts.reset(tokens[1])
+                if outer is not None:
+                    outer.extend(names)
+            self._recorded.add(request.tool_call["id"])
+            for message in _messages_in(result):
+                message.additional_kwargs |= {key: of for key, of in ((DOUBTS_INSIDE, doubts), (_BEGUN_INSIDE, names)) if of}
+            return _marked(result, request)
+
+        async def aafter_agent(self, state: Any, runtime: Any) -> None:
+            # The messages also have what a subagent did before a pause.
+            if (doubts := _doubts.get()) is not None:
+                _mark_harmless(state["messages"], tool_map)
+                doubts.extend(writes_by_outcome(state["messages"])[1])
+
+        def say_what_broke_off(self, results: list[ToolMessage]) -> list[ToolMessage]:
+            for result in results:
+                names = self._broken_off.get(result.tool_call_id)
+                # What a subagent had begun before a pause is not known here when it broke off at once.
+                if names or (names == [] and not reviewed):
+                    result.additional_kwargs |= {OUTCOME: "nothing", DOUBTS_INSIDE: names}
+            return results
+
+    return WhatWasDone()
+
+
+def _messages_in(result: Any) -> list[ToolMessage]:
+    """The messages in what a tool gives to the library."""
+    update = getattr(result, "update", None)
+    given = (update.get("messages") if isinstance(update, dict) else None) or [result]
+    return [message for message in given if isinstance(message, ToolMessage)]
+
+
+def _marked(result: Any, request: Any) -> Any:
+    """``result``, which says what is known when the library has answered in the place of the tool."""
+    for message in _messages_in(result):
+        if message.status != "error":
+            continue
+        if request.tool is None:
+            message.additional_kwargs[UNKNOWN_TOOL] = True
+        elif message.text.startswith("Error invoking tool"):  # also said when the tool itself has failed this way
+            message.additional_kwargs[OUTCOME] = "unknown" if _fits(request.tool, request.tool_call["args"]) else "nothing"
+    return result
+
+
+def _fits(tool: Any, args: dict[str, Any]) -> bool:
+    """Whether the tool takes these arguments, so that it has begun."""
+    schema = tool.tool_call_schema
+    try:
+        return isinstance(schema, dict) or bool(schema.model_validate(args))
+    except ValidationError:
+        return False
 
 
 def _manuals_middleware(with_manuals: Callable[[SystemMessage | None, list[Any]], SystemMessage | None]) -> Any:
@@ -777,8 +977,6 @@ def _extract_last_ai_text(messages: list[Any]) -> str | None:
     (list of ``{"type": "text", "text": "..."}`` dicts) that Gemini
     and other providers may return.
     """
-    from app.utils.llm_content import extract_text_content
-
     for msg in reversed(messages):
         if isinstance(msg, AIMessage):
             text = extract_text_content(msg.content)

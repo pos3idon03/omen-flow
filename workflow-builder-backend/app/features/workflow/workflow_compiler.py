@@ -47,8 +47,8 @@ def _should_retry_node(exc: Exception) -> bool:
     """Decide whether a node-level exception warrants a graph retry.
 
     Retries transient errors (HTTP 5xx, connection issues, LLM overload)
-    but skips interrupts, guard approvals, steps that have begun an approved
-    action, and common programming bugs.
+    but skips interrupts, guard approvals, steps that have begun an action
+    that may change something, and common programming bugs.
     """
     cls_name = type(exc).__name__.lower()
     if cls_name in _NON_RETRYABLE_NAMES:

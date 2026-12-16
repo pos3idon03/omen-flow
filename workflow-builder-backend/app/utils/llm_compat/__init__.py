@@ -10,7 +10,6 @@ from app.utils.llm_compat.registry import adapter_for, detect_vendor, langchain_
 from app.utils.llm_compat.shared import (
     extract_last_ai_text,
     has_tool_calls,
-    unknown_tool_answer,
     without_thinking_marks,
 )
 
@@ -25,6 +24,5 @@ __all__ = [
     "invoke_model",
     "is_image_generation_model",
     "langchain_model",
-    "unknown_tool_answer",
     "without_thinking_marks",
 ]

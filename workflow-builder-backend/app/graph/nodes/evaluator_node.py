@@ -12,13 +12,11 @@ to the user.
 import re
 from typing import Any, Callable
 
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage
 
 from app.features.evaluation.eval_utils import detect_successful_task_completion
 from app.features.evaluation.task_judge import validate_agent_task
-from app.features.workflow.agent_text import WRITTEN, since_request
-from app.graph.nodes.node_utils import handoff_of, normalize_node_name, steps_at_work
-from app.utils.tool_classifier import is_write_tool
+from app.graph.nodes.node_utils import handoff_of, normalize_node_name, own_tool_results, steps_at_work
 from app.graph.state import (
     WorkflowState,
     get_active_steps,
@@ -31,6 +29,7 @@ from app.utils.image_upload import MARKDOWN_IMAGE_RE, NOT_STORED
 from app.utils.llm_compat import without_thinking_marks
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
+from app.utils.tool_outcome import why_not_again
 
 logger = get_logger(__name__)
 
@@ -132,6 +131,15 @@ async def create_evaluator_node(config: dict[str, Any]) -> Callable:
             tools_available = list(agent_fb.get("tools_available") or [])
             tools_used = list(agent_fb.get("tools_used") or [])
 
+            own_results = own_tool_results(messages, expected_agent, evaluator=_EVALUATOR_AGENT_TAG)
+            not_again = why_not_again(agent_fb, own_results)
+            if agent_fb.get("outcome_unknown"):
+                logger.warning("Evaluator: step %d is not done again, it is not known what it did", step_idx)
+                unchecked.add(step_idx)
+                passed_indices.append(step_idx)
+                passed_reasons.append(not_again)
+                continue
+
             if not task_description or not agent_output:
                 logger.info(
                     "Evaluator: no task or output for step %d — auto-passing",
@@ -176,7 +184,6 @@ async def create_evaluator_node(config: dict[str, Any]) -> Callable:
                 passed_reasons.append("Image-generation output; text evaluation bypassed.")
                 continue
 
-            own_results = _own_tool_results(messages, expected_agent)
             tool_completion = None
             if agent_fb.get("status") != "failure":
                 tool_completion = detect_successful_task_completion(
@@ -226,11 +233,7 @@ async def create_evaluator_node(config: dict[str, Any]) -> Callable:
                 passed_reasons.append(validation.reason)
             else:
                 fb_status = agent_fb.get("status", "")
-                fb_tools_used = agent_fb.get("tools_used") or []
-                has_write_tools_used = any(
-                    is_write_tool(t) for t in fb_tools_used
-                )
-                if fb_status == "success" and has_write_tools_used:
+                if fb_status == "success" and not_again:
                     logger.warning(
                         "Evaluator: step %d judge said FAIL but agent used "
                         "write/communication tools with status=success — "
@@ -239,8 +242,7 @@ async def create_evaluator_node(config: dict[str, Any]) -> Callable:
                     )
                     passed_indices.append(step_idx)
                     passed_reasons.append(
-                        f"Judge disagreed but write tools already executed "
-                        f"(soft-pass to prevent duplicates): {validation.reason}"
+                        f"The judge disagreed: {validation.reason} {not_again}"
                     )
                     continue
 
@@ -251,6 +253,8 @@ async def create_evaluator_node(config: dict[str, Any]) -> Callable:
                 )
                 if validation.retry_instruction:
                     replan_ctx += f"Suggested retry: {validation.retry_instruction}\n"
+                if not_again:
+                    replan_ctx += f"{not_again}\n"
                 failed_indices.append(step_idx)
                 failed_contexts.append(replan_ctx)
                 rejections[step_idx] = " ".join(filter(None, (validation.reason, validation.retry_instruction)))
@@ -418,25 +422,6 @@ def _extract_last_agent_output(messages: list, agent_name: str) -> str:
                 return extract_text_content(msg.content)
 
     return ""
-
-
-def _own_tool_results(messages: list, agent_name: str) -> list:
-    """The tool results of this agent, and the evaluator's messages between them.
-
-    A result belongs to the agent that spoke last before it. The id of a call does
-    not tell: agents that work at the same time can use the same one. A run that was
-    cut off has no message of the evaluator, so what came before this run is left out:
-    an earlier request, and earlier files of the same one.
-    """
-    target, author, own = normalize_node_name(agent_name), "", []
-    for msg in since_request(messages):
-        if isinstance(msg, HumanMessage) and WRITTEN in msg.additional_kwargs:
-            author, own = "", []
-        if isinstance(msg, AIMessage):
-            author = (msg.additional_kwargs or {}).get("agent", "")
-        if author == _EVALUATOR_AGENT_TAG or (isinstance(msg, ToolMessage) and normalize_node_name(author) == target):
-            own.append(msg)
-    return own
 
 
 def _feedback_by_normalized_name(

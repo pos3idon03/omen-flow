@@ -10,13 +10,13 @@ that ``gdrive_google_drive_read_file`` is correctly recognised as a
 read operation even though its raw prefix is ``gdrive_``.
 """
 
-_READ_KEYWORDS = (
+READ_KEYWORDS = (
     "get", "search", "list", "read", "fetch", "query",
     "find", "browse", "check", "view", "lookup", "retrieve",
     "describe", "show", "count", "exists", "is", "has",
 )
 
-_WRITE_KEYWORDS = (
+WRITE_KEYWORDS = (
     "send", "create", "add", "update", "delete", "post",
     "put", "write", "remove", "submit", "publish", "move",
     "set", "modify", "insert", "patch", "upload", "approve",
@@ -52,23 +52,23 @@ def _action_segment(tool_name: str) -> str | None:
         return "lookup"
     segments = tool_name.lower().replace("-", "_").split("_")
     for seg in segments:
-        if seg in _READ_KEYWORDS:
+        if seg in READ_KEYWORDS:
             return seg
-        if seg in _WRITE_KEYWORDS:
+        if seg in WRITE_KEYWORDS:
             return seg
     return None
 
 
 def is_read_tool(tool_name: str) -> bool:
     seg = _action_segment(tool_name)
-    return seg is not None and seg in _READ_KEYWORDS
+    return seg is not None and seg in READ_KEYWORDS
 
 
 def is_write_tool(tool_name: str) -> bool:
     seg = _action_segment(tool_name)
     if seg is None:
-        return True  # default to write (safer — requires approval)
-    return seg in _WRITE_KEYWORDS
+        return True  # in doubt it may have changed something. It says nothing of an approval, see above
+    return seg in WRITE_KEYWORDS
 
 
 def classify_tool_action(tool_name: str) -> str:

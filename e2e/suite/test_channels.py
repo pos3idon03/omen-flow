@@ -9,7 +9,7 @@ from app import Api, tag
 from bots import SlackBot, TelegramBot, users_with
 from outside import call, model_says, records, text, transfers
 from people import KNOWN
-from stack import CHAT, compose, wait_until
+from stack import CHAT, closed_ports, compose, wait_until
 
 BEA, STRANGER = 501, 666
 NOT_YOURS = "This bot answers only its owner"
@@ -122,14 +122,19 @@ def test_who_lost_their_role_starts_nothing_from_their_bot(bea, workshop):
     bot.receives(f"Please {payment.name}", by=BEA)
     bot.says(BEA, "Suggested workflow")
     before = len(bot.said(BEA))
-    gateway = ("up", "--detach", "--wait", "--no-build", "--no-deps", "auth-gateway")
-    compose(*gateway, env={"E2E_MOCK_USERS_JSON": users_with("bea", None)})
+
+    def restart_gateway(**env: str) -> None:
+        """Until it answers: without it the bot starts nothing for anybody, whatever their role is."""
+        compose("up", "--detach", "--wait", "--no-build", "--no-deps", "auth-gateway", env=env)
+        wait_until(lambda: "auth-gateway" not in closed_ports(), "the auth-gateway answers")
+
     try:
+        restart_gateway(E2E_MOCK_USERS_JSON=users_with("bea", None))
         bot.receives("yes", by=BEA)
         wait_until(lambda: len(bot.said(BEA)) > before, "she is told that nothing was started")
         assert payment.never_started(), bot.said(BEA)
     finally:
-        compose(*gateway)
+        restart_gateway()
 
 
 # -- Slack --------------------------------------------------------------------------------------------------

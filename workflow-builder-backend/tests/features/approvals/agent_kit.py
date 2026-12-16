@@ -53,13 +53,16 @@ def now_in_agent_node(name: str) -> Any:
     return getattr(_where_the_agent_node_finds(name), name)
 
 
-def fills_in_forms(monkeypatch, model: BaseChatModel, **fields: Any) -> dict[str, Any]:
-    """Models of this kind answer each schema with those ``fields`` that it has. The result holds them, to be changed."""
+def fills_in_forms(monkeypatch, model: BaseChatModel, asked: list[Any] | None = None, **fields: Any) -> dict[str, Any]:
+    """Models of this kind answer each schema with those ``fields`` that it has. The result holds them, to be changed.
+    What the model was given each time is added to ``asked``."""
     class Structured:
         def __init__(self, schema: Any) -> None:
             self.schema = schema
 
         async def ainvoke(self, messages: Any) -> Any:
+            if asked is not None:
+                asked.append(str(messages))
             return self.schema(**{k: v for k, v in fields.items() if k in self.schema.model_fields})
 
     monkeypatch.setattr(type(model), "with_structured_output", lambda self, schema, **kwargs: Structured(schema))
@@ -192,3 +195,23 @@ def one_agent(config: dict[str, Any] | None = None) -> dict[str, Any]:
             {"id": "e1", "source_id": "s", "target_id": "n1"}, {"id": "e2", "source_id": "n1", "target_id": "e"},
         ],
     }
+
+
+OPENAI = {"vendor_name": "openai", "name": "gpt-4o"}
+
+
+# How an agent ends that failed after it had done something.
+FAILED_AFTER_IT_ACTED = (
+    "This could not be finished because of an error. An action may already have been done. Please check before it is done again."
+)
+
+
+def fails(team, *errors, tool="send_mail"):
+    """Each call of the tool has done its work and then raises the next of these errors. After them it only works."""
+    left = list(errors)
+
+    async def after():
+        if left:
+            raise left.pop(0)
+
+    team.during[tool] = after

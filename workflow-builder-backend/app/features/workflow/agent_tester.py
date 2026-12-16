@@ -29,7 +29,7 @@ from app.features.observability import activity_manager
 from app.features.shared_files import names, whose
 from app.features.templates.template_manager import begin_with_templates
 from app.features.workflow import pause_gate, reviewer_questions, run_origin, stop, thread_lock
-from app.features.workflow.agent_text import NO_RESPONSE, reply_in
+from app.features.workflow.agent_text import NO_RESPONSE, doubts_told, reply_in
 from app.features.workflow.checkpoint_pool import get_async_postgres_saver
 from app.features.workflow.human_message import build_human_message
 from app.features.workflow.llm_provider import model_in_use
@@ -46,8 +46,8 @@ from app.features.workflow.workflow_executor import (
     _is_expected_interrupt_error,
     _typed_turn,
     _until_stopped,
-    _with_note,
     new_graph_run_id,
+    told_of_failure,
 )
 from app.features.workflow.memory_retriever import memories_for, retrieve_relevant_memories
 from app.features.workflow.soul_rag import retrieve_soul_context
@@ -300,6 +300,7 @@ async def _agent_events(
     last_llm_output: AIMessage | None = None
     last_text_only_output: AIMessage | None = None
     node_response: str | None = None
+    doubts: list[str] = []
     _emitted_hashes: set[int] = set()
 
     def _dedup_text(text: str) -> bool:
@@ -344,6 +345,7 @@ async def _agent_events(
                     chain_name = event.get("name", "")
                     if chain_name == "agent":
                         node_response = _extract_node_response(event)
+                        doubts = doubts_told((event.get("data") or {}).get("output"))
                         logger.info(
                             "on_chain_end[agent]: node_response=%s, output_keys=%s",
                             "set" if node_response else "None",
@@ -409,6 +411,10 @@ async def _agent_events(
         final_text = await _extract_response_from_state(compiled, run_config)
 
     final_text = final_text or NO_RESPONSE
+    if missing := [line for line in doubts if line not in final_text]:
+        notice = "\n\n" + "\n".join(missing)
+        final_text += notice
+        yield {"type": "chunk", "content": notice}
     await held.release()
     yield {"type": "done", "response": final_text}
     await save_reply(agent_id, thread_id, final_text, tool_names)
@@ -487,7 +493,7 @@ async def _stream_graph_events(
         logger.error("Standalone agent execution failed: %s", name_for_logs(exc))
         unknown = {"may_wait": True} if isinstance(exc, QuestionUnknownError) else {}
         action_note, _ = await stop.end_failed_step(options["thread_id"])
-        yield _sse_event({"type": "error", "message": _with_note(text_for_people(exc), action_note), **unknown})
+        yield _sse_event({"type": "error", "message": told_of_failure(exc, action_note), **unknown})
 
 
 # ---------------------------------------------------------------------------
@@ -987,7 +993,7 @@ async def _resume_agent_to_stream(
     except Exception as exc:
         logger.error("Agent resume failed: agent=%s thread=%s error=%s", agent_id, thread_id, name_for_logs(exc))
         action_note, _ = await stop.end_failed_step(thread_id)
-        said = _with_note(text_for_people(exc), action_note)
+        said = told_of_failure(exc, action_note)
         await held.release()
         await publish_event(run_id, {"type": "error", "message": said, **code_of(exc)})
         await set_run_ttl(run_id)

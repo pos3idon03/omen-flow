@@ -2,9 +2,11 @@
 
 from typing import Any
 
+from app.graph.nodes.node_utils import normalize_node_name, own_tool_results
 from app.graph.state import WorkflowState
 from app.utils.agent_summary import truncate_preserving_links
 from app.utils.semantic_failure import detect_semantic_failure
+from app.utils.tool_outcome import judge_was_not_content, why_not_again
 
 
 def build_iteration_status(
@@ -34,6 +36,8 @@ def build_iteration_status(
 
             if fb.get("task_satisfied") is False:
                 fb_status = "TASK_UNSATISFIED"
+            if fb.get("outcome_unknown"):
+                fb_status = "OUTCOME_UNKNOWN (it may be done: do not start it again, somebody has to check first)"
 
             line = f"{agent_name}: {fb_status}"
             if fb.get("continuation_needed"):
@@ -45,6 +49,11 @@ def build_iteration_status(
                 line += f' "{summary}"'
             if err:
                 line += f" error={err}"
+            thin = judge_was_not_content(fb)
+            if thin:
+                line += f" The judge was not content: {thin}"
+            if thin or (fb.get("status") == "failure" and not fb.get("outcome_unknown")):
+                line += f" {why_not_again(fb, own_tool_results(state.get('messages') or [], agent_name))}".rstrip()
             line += f" | tools: {tools}"
             fb_lines.append(line)
         feedback_block = "\n".join(fb_lines)
@@ -58,7 +67,7 @@ def build_iteration_status(
     hint = ""
     if ":human_input" in latest_action:
         hint = "\nUser just responded — proceed with gathered info, do not re-ask."
-    elif ":failure" in latest_action:
+    elif ":failure" in latest_action and not _in_doubt(latest_action, feedback):
         hint = "\nAgent(s) failed — retry or clarify, do not finish."
 
     return (
@@ -67,6 +76,12 @@ def build_iteration_status(
         f"Last: {latest_action}"
         f"{hint}"
     )
+
+
+def _in_doubt(action: str, feedback: dict[str, dict]) -> bool:
+    """Whether the agent of this action may have done something of which nobody knows. The action has its shown name."""
+    agent = normalize_node_name(action.split(":failure")[0])
+    return any(fb.get("outcome_unknown") for name, fb in feedback.items() if normalize_node_name(name) == agent)
 
 
 def has_new_human_input(state: WorkflowState) -> bool:

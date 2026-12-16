@@ -20,7 +20,7 @@ from __future__ import annotations
 from typing import Any
 
 from pydantic import BaseModel, Field
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from app.features.workflow.agent_text import failed_text, note
 from app.graph.nodes.agent_node.manuals import Manuals
@@ -29,6 +29,7 @@ from app.utils.image_upload import extract_and_upload_images, keep_notice
 from app.utils.llm_compat import FallbackModel, VendorAdapter, extract_last_ai_text, invoke_model
 from app.utils.logger import get_logger
 from app.utils.model_errors import name_for_logs
+from app.utils.tool_outcome import names_of, notices, writes_by_outcome
 
 logger = get_logger(__name__)
 
@@ -44,19 +45,6 @@ _DOWNLOAD_TOOLS = frozenset({
 })
 
 _CREATION_PREFIXES = ("excel_", "powerpoint_", "pdf_", "document_")
-
-
-def _extract_completed_tool_names(messages: list[Any]) -> list[str]:
-    """Extract unique names of tools that returned non-error results."""
-    names: list[str] = []
-    for m in messages:
-        if not isinstance(m, ToolMessage):
-            continue
-        name = getattr(m, "name", "")
-        content = getattr(m, "content", "") or ""
-        if name and not content.startswith("Error") and name not in names:
-            names.append(name)
-    return names
 
 
 def _has_download_link_tool(completed: list[str]) -> bool:
@@ -154,14 +142,14 @@ async def run_plan_execute(
             adapter=adapter,
             fallbacks=fallbacks,
             GuardApprovalRequired=GuardApprovalRequired,
-            prior_step_summaries=prior_step_summaries,
+            prior_step_summaries=[*prior_step_summaries, *notices(writes_by_outcome(all_new_messages)[1])],
             completed_tools_across_steps=completed_tools_across_steps,
             tool_name_to_skill_id=tool_name_to_skill_id,
             manuals=manuals,
         )
         all_new_messages.extend(step_msgs)
 
-        step_tool_names = _extract_completed_tool_names(step_msgs)
+        step_tool_names = names_of("done", step_msgs)
         for name in step_tool_names:
             if name not in completed_tools_across_steps:
                 completed_tools_across_steps.append(name)

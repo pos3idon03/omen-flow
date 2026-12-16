@@ -79,7 +79,7 @@ class AgentNotLoadedError(WorkflowBuilderError):
 
 
 class ActionCutOffError(WorkflowBuilderError):
-    """A step failed after it had begun an approved action, so it must not run again. The text is that of the failure."""
+    """A step failed after it had begun an action, so it must not run again. The text is that of the failure, and to check first."""
 
 
 class KeyForAnotherAddressError(WorkflowBuilderError):
