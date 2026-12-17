@@ -2,19 +2,25 @@
 
 1. What waits for the sender: a question of a workflow (resume), or a pending route
    selection / attachment summary (liaison HITL). With more than one the sender says which.
-2. Attachment summary gate when files are present.
-3. Liaison LLM proposes one workflow; user confirms on-channel before execute.
-4. Routing log entry.
+2. A bot with no workflow to run here answers with the General Assistant.
+3. Attachment summary gate when files are present.
+4. Liaison LLM proposes one workflow; user confirms on-channel before execute.
+5. Routing log entry.
 """
 
 import asyncio
 import uuid
+from contextlib import aclosing
 from typing import Any
 
 from app.dal import trigger_channel_dal, routing_log_dal, pending_interrupt_dal
-from app.features.auth import owner_rights
-from app.features.workflow import run_origin, sender_answers, workflow_executor
-from app.features.workflow.agent_text import NOTHING_TO_SHOW
+from app.features.agents import general_agent
+from app.features.agents.general_agent import GENERAL_AGENT_ID
+from app.features.auth import owner_rights, ownership
+from app.features.workflow import (
+    agent_tester, channel_liaison_flow, pause_gate, run_origin, sender_answers, thread_lock, workflow_executor,
+)
+from app.features.workflow.agent_text import CUT_OFF, NO_ANSWER, NOTHING_TO_SHOW
 from app.features.workflow.channel_liaison_flow import (
     handle_pending_selection,
     propose_route_and_persist,
@@ -27,6 +33,8 @@ from app.features.workflow.workflows_liaison_internal import needs_attachment_su
 from app.features.channels import channel_replier, pairing, telegram_mention
 from app.utils.actions_begun import sentence_for_channel
 from app.utils.answer_words import is_bare
+from app.utils.config import get_llm_idle_seconds
+from app.utils.encryption import keyed_hash
 from app.utils.errors import (
     ActionNotShownError,
     ActionTooLongError,
@@ -36,6 +44,7 @@ from app.utils.errors import (
     RunLockUnavailableError,
     RunStoppedError,
     ThreadBusyError,
+    code_of,
 )
 from app.utils.logger import get_logger
 from app.utils.model_errors import name_for_logs
@@ -52,6 +61,9 @@ NO_MODEL_MESSAGE = (
     "This bot isn't ready to run workflows yet. "
     "Ask whoever set it up to choose a model for it."
 )
+ASSISTANT_FAILED_MESSAGE = "Sorry, I couldn't answer that just now. Please try again in a moment."
+ASSISTANT_BUSY_MESSAGE = "I'm still answering your previous message. Please wait for that answer, then write again."
+CUT_OFF_NOTE = "(This answer was cut off before its end.)"
 
 
 async def route_incoming_message(
@@ -116,6 +128,14 @@ async def route_incoming_message(
         )
         return {"status": "no_longer_open"}
 
+    rights = await owner_rights.of_channel(channel)
+    workflows = await channel_liaison_flow.fetch_candidate_workflows(channel_type, rights.runnable_workflow_ids())
+    if not workflows:
+        await _create_log(channel_id, channel_type, message, sender_info, [], [])
+        return await _answer_with_general_assistant(
+            channel, channel_type, sender_key, message, event_payload, attachments,
+        )
+
     att = attachments or []
     if att and needs_attachment_summary(att, message).needs_context:
         gate = await start_attachment_summary_gate(
@@ -147,7 +167,8 @@ async def route_incoming_message(
         attachments=attachments,
         attachment_summary=None,
         routing_context=None,
-        rights=await owner_rights.of_channel(channel),
+        rights=rights,
+        workflows=workflows,
     )
 
     await _maybe_log_hitl(
@@ -155,6 +176,94 @@ async def route_incoming_message(
     )
     await _tell_no_route(channel, channel_type, event_payload, proposal)
     return proposal
+
+
+async def _answer_with_general_assistant(
+    channel: dict[str, Any],
+    channel_type: str,
+    sender_key: str,
+    message: str,
+    event_payload: dict[str, Any],
+    attachments: list[dict[str, Any]] | None,
+) -> dict[str, Any]:
+    """Answer as the General Assistant, in one conversation per sender and channel.
+
+    It works for the owner of the bot, for nobody on a shared one, and reads the files sent to this bot.
+
+    Only with the tools it was seeded with: else the sender is told that there is no workflow, as before.
+    Without an answer (an error, a question, a run that went idle) the sender reads ``ASSISTANT_FAILED_MESSAGE``,
+    and its question is closed, so that the next message is answered. The log holds only the kind of error.
+    """
+    async def tell(text: str) -> None:
+        await channel_replier.send_channel_message(channel, channel_type, text, event_payload)
+
+    if not await general_agent.reaches_only_its_tools():
+        logger.warning("General Assistant not used: it has more than its own tools now: channel=%s", channel["id"])
+        await tell(NO_WORKFLOW_MESSAGE)
+        return {"status": "no_workflows", "matched": []}
+
+    owner = channel.get("user_id")  # nobody for a shared bot
+    thread_id = channel_thread_id(channel["id"], sender_key)
+    await ownership.record(thread_id, owner)
+    if await ownership.owner_of(thread_id) != (owner or ownership.NOBODY):
+        # Not the conversation of this bot: nothing of it is shown or continued.
+        logger.warning("General Assistant not run, its conversation has another owner: channel=%s", channel["id"])
+        await tell(ASSISTANT_FAILED_MESSAGE)
+        return {"status": "general_assistant_failed", "matched": []}
+    last: dict[str, Any] = {}  # the event that ended the run
+    try:
+        async with aclosing(agent_tester.agent_events(agent_tester.run_standalone_agent_stream(
+            agent_id=GENERAL_AGENT_ID,
+            message=message,
+            thread_id=thread_id,
+            attachments=attachments or None,
+            requester_user_id=owner,
+            idle_seconds=get_llm_idle_seconds(),
+            source_override="channel_general_assistant",
+            channel_id=None if owner else channel["id"],  # a personal bot keeps its files in the folder of its owner
+        ))) as events:
+            async for event in events:
+                if event.get("type") in ("done", "error", "interrupt", "terminated"):
+                    last = event
+    except Exception as exc:
+        last = {"type": "exception"}
+        code = code_of(exc).get("code", "")
+        logger.error(
+            "General Assistant failed: channel=%s error=%s code=%s", channel["id"], name_for_logs(exc), code,
+        )
+
+    kind, unfinished = last.get("type"), last.get("unfinished", "")
+    if kind == "error" and last.get("code") == ThreadBusyError.code:
+        await tell(ASSISTANT_BUSY_MESSAGE)
+        return {"status": "general_assistant_busy", "matched": []}
+    if kind == "done" and unfinished != NO_ANSWER:
+        note = CUT_OFF_NOTE if unfinished == CUT_OFF else unfinished
+        await tell("\n\n".join(text for text in (last.get("response", ""), note) if text))
+        return {"status": "general_assistant", "matched": []}
+    if kind == "interrupt":
+        await _close_question(thread_id)
+    logger.warning("General Assistant gave no answer: channel=%s end=%s", channel["id"], kind or "none")
+    await tell(ASSISTANT_FAILED_MESSAGE)
+    return {"status": "general_assistant_failed", "matched": []}
+
+
+def channel_thread_id(channel_id: str, sender_key: str) -> str:
+    """The conversation of this sender with the General Assistant on this bot.
+
+    Keyed, so that nobody who knows the ids of the channel and the chat can work it out.
+    The sender's id stays out of it.
+    """
+    conversation = keyed_hash(f"{channel_id}:{sender_key}")[:24]
+    return agent_tester.thread_id_for(GENERAL_AGENT_ID, f"{ownership.BOT_THREAD.strip('-')}-{conversation}")
+
+
+async def _close_question(thread_id: str) -> None:
+    """Let the conversation wait for no answer: nobody on a channel can give it."""
+    try:
+        async with thread_lock.hold(thread_id):
+            await pause_gate.end_questions(thread_id)
+    except Exception as exc:
+        logger.error("Question of the General Assistant not closed: thread=%s error=%s", thread_id, type(exc).__name__)
 
 
 async def _tell_no_route(

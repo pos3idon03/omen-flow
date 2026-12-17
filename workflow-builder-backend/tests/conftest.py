@@ -234,7 +234,10 @@ def reader(monkeypatch: pytest.MonkeyPatch) -> FakeReader:
 
 
 class FakeGateway:
-    """The auth-gateway. ``users`` holds the role and the access of each, by id; ``trouble`` is answered or raised instead."""
+    """The auth-gateway. ``users`` holds the role and the access of each, by id; others are not found.
+
+    ``trouble`` is answered or raised instead.
+    """
 
     key = "made-up-service-key"
 
@@ -257,7 +260,9 @@ class FakeGateway:
         if request.headers.get("X-Service-Key") != self.key:
             return httpx.Response(403, json={"detail": "Not allowed"})
         self.asked.append(unquote(user))
-        role, access = self.users.get(unquote(user), (None, {}))
+        if unquote(user) not in self.users:  # as the gateway answers for a user it does not know
+            return httpx.Response(404, json={"detail": "Unknown user"})
+        role, access = self.users[unquote(user)]
         return httpx.Response(200, json={
             "platform_role": role,
             "workflow_access": [{"workflow_id": wf, "access_level": level} for wf, level in access.items()],

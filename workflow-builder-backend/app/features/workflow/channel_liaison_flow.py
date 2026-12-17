@@ -238,9 +238,14 @@ async def propose_route_and_persist(
     attachment_summary: str | None,
     routing_context: RoutingContextInput | None,
     rights: AuthContext,
+    workflows: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Run liaison LLM over what ``rights`` allow, persist awaiting_confirm, notify user. Returns status dict."""
-    workflows = await fetch_candidate_workflows(channel_type, rights.runnable_workflow_ids())
+    """Run liaison LLM over what ``rights`` allow, persist awaiting_confirm, notify user. Returns status dict.
+
+    ``workflows`` are the candidates when the caller fetched them already.
+    """
+    if workflows is None:
+        workflows = await fetch_candidate_workflows(channel_type, rights.runnable_workflow_ids())
     if not workflows:
         return {"status": "no_workflows", "matched": []}
 

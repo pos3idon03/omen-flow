@@ -748,7 +748,7 @@ async def _run_step(run: _Execution, step: dict[str, Any]) -> AsyncIterator[dict
     that failed has no ``step_done``, whatever its agent had said.
     """
     from app.features.agents import waiting_steps
-    from app.features.workflow.agent_tester import run_standalone_agent_stream
+    from app.features.workflow.agent_tester import agent_events, run_standalone_agent_stream
 
     step_num = step.get("step_number", 0)
     agent_id = step.get("agent_id", "")
@@ -794,7 +794,7 @@ async def _run_step(run: _Execution, step: dict[str, Any]) -> AsyncIterator[dict
 
     with step_span_ctx:
         try:
-            async with aclosing(run_standalone_agent_stream(
+            async with aclosing(agent_events(run_standalone_agent_stream(
                 agent_id=agent_id,
                 message=message,
                 requester_user_id=run.user_id,
@@ -803,15 +803,8 @@ async def _run_step(run: _Execution, step: dict[str, Any]) -> AsyncIterator[dict
                 source_override="deep_agent_orchestrator",
                 workflow_name_override=run.workflow_name,
                 waits_for=waits_for,
-            )) as chunks:
-                async for chunk in chunks:
-                    if not chunk.startswith("data: "):
-                        continue
-                    try:
-                        event = json.loads(chunk[6:].strip())
-                    except (json.JSONDecodeError, IndexError):
-                        continue
-
+            ))) as events:
+                async for event in events:
                     event_type = event.get("type", "")
                     if event_type == "chunk":
                         step_text_parts.append(event.get("content", ""))

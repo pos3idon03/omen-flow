@@ -42,13 +42,14 @@ def test_which_refusals_mean_it():
         approval_manager.ApprovalAlreadyResolvedError({"status": "approved"}),
     ]
     other = [
-        errors.ThreadBusyError(), errors.QuestionNotReadError(),
+        errors.QuestionNotReadError(),
         errors.RunLockUnavailableError(), errors.QuestionUnknownError(), approval_manager.ApprovalNotQueuedError(),
         approval_manager.ApprovalNotAllowedError(), approval_manager.ApprovalNotFoundError("a"), ValueError("x"),
     ]
     assert [errors.code_of(e) for e in gone] == [{"code": CODE}] * len(gone)
     assert [errors.code_of(e) for e in other] == [{}] * len(other)
     assert errors.code_of(errors.ReviewerRequiredError()) == {"code": "waiting_for_reviewer"}
+    assert errors.code_of(errors.ThreadBusyError()) == {"code": "thread_busy"}
 
 
 @pytest.mark.parametrize("why", ["answered", "out of date", "stopped"])

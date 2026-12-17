@@ -211,6 +211,7 @@ def _build_initial_state(
     memory_context: str = "",
     soul_summary: str = "",
     waits_for: dict[str, Any] | None = None,
+    channel_id: str | None = None,
 ) -> dict[str, Any]:
     """Build a WorkflowState dict including chat history plus the new user message."""
     human_msg = build_human_message(message, attachments)
@@ -227,6 +228,7 @@ def _build_initial_state(
         "waits_for": waits_for,
         **({FILES_OF: f"{ownership.PLAN_THREAD}{waits_for['conversation_id']}"} if waits_for else {}),
         "requester_user_id": requester_user_id or "",
+        "channel_id": channel_id or "",  # each run says its own: the saved state holds that of the last one
         "memory_context": memory_context,
         "soul_summary": soul_summary,
     }
@@ -594,8 +596,25 @@ async def _retrieve_soul_context_safe(agent_row: dict[str, Any]) -> str:
 # ---------------------------------------------------------------------------
 
 
+def thread_id_for(agent_id: str, suffix: str) -> str:
+    """The id of a conversation with this agent. ``suffix`` tells it from its other conversations."""
+    return f"ag-{agent_id[:8]}-{suffix}"
+
+
 def new_chat_id(agent_id: str) -> str:
-    return f"ag-{agent_id[:8]}-{uuid.uuid4().hex[:8]}"
+    return thread_id_for(agent_id, uuid.uuid4().hex[:8])
+
+
+async def agent_events(stream: AsyncIterator[str]) -> AsyncIterator[dict[str, Any]]:
+    """The events of ``run_standalone_agent_stream`` as dicts. Keep-alives and what is no JSON are left out."""
+    async with aclosing(stream) as lines:
+        async for line in lines:
+            if not line.startswith("data: "):
+                continue
+            try:
+                yield json.loads(line[6:])
+            except json.JSONDecodeError:
+                continue
 
 
 async def run_standalone_agent_stream(
@@ -610,6 +629,7 @@ async def run_standalone_agent_stream(
     workflow_name_override: str | None = None,
     waits_for: dict[str, Any] | None = None,
     app: pause_gate.AppAnswer = pause_gate.AppAnswer(),
+    channel_id: str | None = None,
 ) -> AsyncIterator[str]:
     """Run a standalone agent with persistent chat and stream the response via SSE.
 
@@ -630,6 +650,7 @@ async def run_standalone_agent_stream(
 
     ``waits_for`` is the plan step this run belongs to (see ``waiting_steps``).
     ``app`` says which question the message answers (see ``pause_gate.app_answer``).
+    ``channel_id`` is the bot that the message came to: the run may read the files sent to it, as a workflow may.
     """
     agent_row = await agent_dal.get_agent(agent_id)
     if not agent_row:
@@ -644,7 +665,7 @@ async def run_standalone_agent_stream(
             async with aclosing(_run_agent_stream(
                 agent_row, agent_id, message, thread_id, attachments, requester_user_id,
                 project_name_override, idle_seconds, source_override, workflow_name_override,
-                waits_for, app,
+                waits_for, app, channel_id,
             )) as run:
                 async for event in run:
                     yield event
@@ -674,11 +695,12 @@ async def _run_agent_stream(
     workflow_name_override: str | None,
     waits_for: dict[str, Any] | None,
     app: pause_gate.AppAnswer,
+    channel_id: str | None = None,
 ) -> AsyncIterator[str]:
     from app.features.channels.file_processor import needs_processing
     to_read = [index for index, attachment in enumerate(attachments or []) if needs_processing(attachment)]
     if to_read:
-        whose.check_read(attachments, requester_user_id)
+        whose.check_read(attachments, requester_user_id, channel_id)
 
     yield _sse_event({"type": "thread_id", "thread_id": thread_id})
 
@@ -756,6 +778,7 @@ async def _run_agent_stream(
             memory_context=memory_context,
             soul_summary=soul_summary,
             waits_for=waits_for,
+            channel_id=channel_id,
         )
     else:
         history = await _load_chat_history(agent_id, thread_id)
@@ -776,6 +799,7 @@ async def _run_agent_stream(
             memory_context=memory_context,
             soul_summary=soul_summary,
             waits_for=waits_for,
+            channel_id=channel_id,
         )
 
     await _save_message(agent_id, thread_id, "user", message, attachments=[a for a in (attachments or [])])

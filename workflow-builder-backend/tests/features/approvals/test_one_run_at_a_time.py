@@ -251,7 +251,7 @@ async def test_an_agent_chat_holds_the_thread_too(run, fake_db, store, monkeypat
     first = asyncio.create_task(collect(agent_tester.run_standalone_agent_stream("a-1", "go", "t-1")))
     await reached(gate)
     second = await collect(agent_tester.run_standalone_agent_stream("a-1", "approved", "t-1"))
-    assert second == [{"type": "error", "message": BUSY}]
+    assert second == [{"type": "error", "message": BUSY, "code": "thread_busy"}]  # a bot tells it apart by the code
     gate.go.set()
     await first
     assert KEY not in store.store

@@ -127,7 +127,11 @@ def new_requests(monkeypatch):
         seen.append((kwargs["sender_key"], kwargs["message"]))
         return {"status": "pending_confirmation"}
 
+    async def one(channel_type, allowed):  # else the General Assistant answers
+        return [{"id": "wf-1", "name": "A", "description": ""}]
+
     monkeypatch.setattr(routing_agent, "propose_route_and_persist", propose)
+    monkeypatch.setattr(channel_liaison_flow, "fetch_candidate_workflows", one)
     return seen
 
 
