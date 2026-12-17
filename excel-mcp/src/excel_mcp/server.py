@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+import anyio
 from mcp.server.fastmcp import FastMCP
 
 from excel_mcp.schemas import (
@@ -29,10 +30,53 @@ from excel_mcp.schemas import (
     ValidateWorkbookIntegrityInput,
 )
 from excel_mcp import workbook_manager
+from excel_mcp.designer import workbook
+from excel_mcp.designer.plan import describe
 
 _logger = logging.getLogger(__name__)
 
 mcp = FastMCP("excel-mcp")
+
+
+# ===================================================================
+# Designed workbooks: the model writes a plan, and the program draws it
+# ===================================================================
+
+# To change one of the largest workbooks takes up to 300 MB, and the container has 1 GB. More at once would not be quicker,
+# as Python works on one at a time.
+_DRAWING = anyio.CapacityLimiter(2)
+
+
+@mcp.tool(description=describe())
+async def design_workbook(
+    filename: str,
+    title: str,
+    language: str,
+    sheets: list[dict[str, Any]],
+    theme: dict[str, Any] | None = None,
+) -> list[str]:
+    return await anyio.to_thread.run_sync(workbook.design_workbook, filename, title, language, sheets, theme, limiter=_DRAWING)
+
+
+@mcp.tool(description=f"""Change a workbook that design_workbook made. Read it first with read_workbook_plan.
+
+changes is a list of:
+{workbook.describe_changes()}
+All numbers mean the sheets, rows and places as they were before this call. The answer tells what is gone and
+the numbers of the blocks now: use those for the next call. The whole workbook is drawn again, with the same look.
+What somebody typed into inputs and tables since is kept. A workbook with other changes by hand, such as a new formula or sheet, is
+refused, so that their work is not lost. Colours and widths changed by hand are drawn anew: say so to the user.""")
+async def revise_workbook(filename: str, changes: list[dict[str, Any]]) -> list[str]:
+    return await anyio.to_thread.run_sync(workbook.revise_workbook, filename, changes, limiter=_DRAWING)
+
+
+@mcp.tool()
+async def read_workbook_plan(filename: str) -> str:
+    """Read the plan of a workbook that design_workbook made: title, language, theme and each sheet by its number.
+
+    Use it before revise_workbook.
+    """
+    return await anyio.to_thread.run_sync(workbook.read_workbook_plan, filename, limiter=_DRAWING)
 
 
 # ===================================================================

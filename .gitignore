@@ -18,6 +18,7 @@ tests
 !/mcp-markitdown/tests/
 !/powerpoint-mcp/tests/
 !/word-mcp/tests/
+!/excel-mcp/tests/
 .env
 .env.*example
 .env.production
