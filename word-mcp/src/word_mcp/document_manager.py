@@ -80,7 +80,7 @@ from word_mcp.schemas import (
     ValidateDocumentAccessibilityInput,
 )
 from word_mcp.themes import DocTheme, get_theme
-from word_mcp.utils import sanitize_filename, sanitize_image_path, workdir_path
+from word_mcp.utils import check_package, sanitize_filename, sanitize_image_path, workdir_path
 
 logger = logging.getLogger(__name__)
 
@@ -223,6 +223,7 @@ def _load_document(fname: str) -> tuple[Document, str]:
     path = workdir_path(fname)
     if not os.path.isfile(path):
         raise FileNotFoundError(f"Document '{fname}' not found in workdir")
+    check_package(path)
     return Document(path), path
 
 
@@ -845,6 +846,7 @@ def _inspect_document(fname: str) -> InspectionReport:
         raise FileNotFoundError(f"Document '{fname}' not found in workdir")
 
     file_size = os.path.getsize(path)
+    check_package(path)
     doc = Document(path)
 
     props = doc.core_properties

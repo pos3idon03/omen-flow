@@ -89,7 +89,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        service: [powerpoint-mcp]
+        service: [powerpoint-mcp, word-mcp]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
