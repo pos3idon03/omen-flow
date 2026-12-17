@@ -1,3 +1,3 @@
--- No-op: updated_at trigger was for the local users table which has been
--- replaced by Supabase Auth (auth.users). Supabase manages its own timestamps.
+-- No-op: the updated_at trigger was for an older local users table. auth.users (000_users.sql) is
+-- kept by the gateway, which sets updated_at itself on each change.
 SELECT 1;

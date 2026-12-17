@@ -15,7 +15,7 @@ from app.dtos.auth_dto import (
     TwoFactorStatusResponse,
     TwoFactorVerifyRequest,
 )
-from app.features.auth.supabase_auth import SupabaseAuthError, verify_credentials
+from app.features.auth.credentials import CredentialsError, verify_credentials
 from app.features.auth.two_factor import (
     TwoFactorError,
     confirm_setup,
@@ -38,7 +38,7 @@ async def _require_password(user: TokenUser, password: str) -> None:
         raise HTTPException(status_code=501, detail="Not available in mock mode")
     try:
         await verify_credentials(user.email, password)
-    except SupabaseAuthError:
+    except CredentialsError:
         raise HTTPException(status_code=400, detail="Invalid password") from None
 
 

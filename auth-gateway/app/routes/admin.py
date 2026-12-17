@@ -1,12 +1,12 @@
 """Admin role management (requires Admin or SuperAdmin platform role)."""
 
+import asyncio
 import logging
 import secrets
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
-from supabase_auth.errors import AuthApiError
 
 from app.config import get_settings
 from app.dal import database
@@ -27,6 +27,9 @@ from app.dtos.admin_dto import (
 )
 from app.dtos.auth_dto import AdminMfaResetResponse, AdminPasswordResetResponse
 from app.features.auth import roles
+from app.features.auth.avatar_upload import remove_avatars
+from app.features.auth.credentials import create_account
+from app.features.auth.password_service import PasswordServiceError, send_reset_link
 from app.features.auth.two_factor import admin_reset_mfa
 from app.routes.deps import require_admin
 from app.dtos.auth_dto import TokenUser
@@ -47,7 +50,7 @@ async def resolve_user_id(
     if get_settings().auth_provider == "mock":
         raise HTTPException(
             status_code=501,
-            detail="Admin role APIs require AUTH_PROVIDER=real with Supabase",
+            detail="Admin role APIs require AUTH_PROVIDER=real",
         )
     pool = await database.get_pool()
     async with pool.acquire() as conn:
@@ -90,31 +93,17 @@ async def create_user(
     body: AdminUserCreate,
     _: Annotated[TokenUser, Depends(require_admin)],
 ) -> AdminUserResponse:
-    """Create a Supabase user with a random temporary password."""
+    """Create a user with a random password that nobody knows. They set their own through a reset."""
     if get_settings().auth_provider == "mock":
         raise HTTPException(
             status_code=501,
-            detail="User creation requires AUTH_PROVIDER=real with Supabase",
+            detail="User creation requires AUTH_PROVIDER=real",
         )
-    sb = database.get_supabase()
-    temp_password = secrets.token_urlsafe(24)
-    try:
-        result = sb.auth.admin.create_user({
-            "email": body.email.strip().lower(),
-            "password": temp_password,
-            "email_confirm": True,
-            "user_metadata": {"username": body.username.strip()},
-        })
-    except AuthApiError as exc:
-        logger.warning("Supabase create_user failed: %s", exc.message)
-        raise HTTPException(status_code=400, detail=exc.message) from None
-
-    su = result.user
-    return AdminUserResponse(
-        id=su.id,
-        username=su.user_metadata.get("username", body.username.strip()),
-        email=su.email,
-    )
+    username = body.username.strip()
+    account = await create_account(body.email, username, secrets.token_urlsafe(24))
+    if account is None:
+        raise HTTPException(status_code=400, detail="A user with this email or username already exists")
+    return AdminUserResponse(id=account.id, username=username, email=account.email)
 
 
 @router.delete("/users/{user_id}", status_code=204)
@@ -122,11 +111,11 @@ async def delete_user(
     user_id: UUID,
     admin: Annotated[TokenUser, Depends(require_admin)],
 ) -> None:
-    """Delete a user from Supabase and all related state."""
+    """Delete a user and all related state."""
     if get_settings().auth_provider == "mock":
         raise HTTPException(
             status_code=501,
-            detail="User deletion requires AUTH_PROVIDER=real with Supabase",
+            detail="User deletion requires AUTH_PROVIDER=real",
         )
     pool = await database.get_pool()
     async with pool.acquire() as conn:
@@ -139,13 +128,17 @@ async def delete_user(
     except roles.RoleError as exc:
         raise _refused(exc) from None
 
-    sb = database.get_supabase()
     try:
-        sb.auth.admin.delete_user(str(user_id))
-    except Exception as exc:  # whatever it was, they are still there. A Supabase that is down is no AuthApiError
-        logger.warning("Supabase delete_user failed: %s", exc)
+        async with pool.acquire() as conn:
+            await user_dal.delete_user(conn, user_id)
+    except Exception as exc:  # whatever it was, they are still there
+        logger.warning("Deleting user %s failed: %s", user_id, exc)
         await roles.give_back(user_id, role)
         raise HTTPException(status_code=500, detail="Failed to delete user") from None
+    try:
+        await asyncio.to_thread(remove_avatars, user_id)
+    except OSError as exc:  # the person is gone all the same
+        logger.warning("Deleting the picture of user %s failed: %s", user_id, exc)
 
 
 @router.post("/users/{user_id}/reset-password", response_model=AdminPasswordResetResponse, status_code=200)
@@ -153,11 +146,11 @@ async def reset_user_password(
     user_id: UUID,
     admin: Annotated[TokenUser, Depends(require_admin)],
 ) -> dict:
-    """Trigger a Supabase recovery email for the given user."""
+    """Email the user a link to set a new password, the same as one they ask for themselves."""
     if get_settings().auth_provider == "mock":
         raise HTTPException(
             status_code=501,
-            detail="Password reset requires AUTH_PROVIDER=real with Supabase",
+            detail="Password reset requires AUTH_PROVIDER=real",
         )
     pool = await database.get_pool()
     async with pool.acquire() as conn:
@@ -170,16 +163,10 @@ async def reset_user_password(
     except roles.RoleError as exc:
         raise _refused(exc) from None
 
-    sb = database.get_supabase()
     try:
-        sb.auth.admin.generate_link({
-            "type": "recovery",
-            "email": user.email,
-        })
-    except AuthApiError as exc:
-        logger.warning("Supabase generate_link failed: %s", exc.message)
-        raise HTTPException(status_code=500, detail="Failed to generate recovery link") from None
-
+        await send_reset_link(user.email)
+    except PasswordServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from None
     return {"detail": "Recovery email sent", "email": user.email}
 
 
@@ -192,7 +179,7 @@ async def reset_user_mfa(
     if get_settings().auth_provider == "mock":
         raise HTTPException(
             status_code=501,
-            detail="MFA reset requires AUTH_PROVIDER=real with Supabase",
+            detail="MFA reset requires AUTH_PROVIDER=real",
         )
     pool = await database.get_pool()
     async with pool.acquire() as conn:
@@ -402,7 +389,7 @@ async def sync_user_workflow_access(
     if get_settings().auth_provider == "mock":
         raise HTTPException(
             status_code=501,
-            detail="Admin role APIs require AUTH_PROVIDER=real with Supabase",
+            detail="Admin role APIs require AUTH_PROVIDER=real",
         )
     pool = await database.get_pool()
     async with pool.acquire() as conn:

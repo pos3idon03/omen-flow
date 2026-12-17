@@ -1,15 +1,10 @@
 """Only a SuperAdmin decides about SuperAdmins, and one always stays."""
 
-from types import SimpleNamespace
-
-import httpx
 import pytest
-from supabase_auth import SyncGoTrueClient
-from supabase_auth.errors import AuthApiError
 
-from app.dal import database
+from app.dal import user_dal
 from app.features.bootstrap.seed_admin import seed_initial_admin_if_needed
-from tests.conftest import ANN, BOB, BOSS
+from tests.conftest import ANN, BOB, BOSS, PASSWORD
 
 
 def role_of(real, who: str) -> str | None:
@@ -81,17 +76,12 @@ async def test_an_admin_still_decides_about_everybody_else(real):
         assert (await change(real, BOSS, how, BOB)).is_success
 
 
-@pytest.mark.parametrize("status", [None, 502, 500, 403], ids=["no answer", "502", "500", "403"])
-async def test_who_could_not_be_deleted_keeps_their_role(real, monkeypatch, status):
-    """With the client of Supabase itself, which has another error for a server that is down."""
-    def answer(request: httpx.Request) -> httpx.Response:
-        if status is None:
-            raise httpx.ConnectError("refused at postgresql://secret")
-        return httpx.Response(status, json={"msg": "down at postgresql://secret"})
+async def test_who_could_not_be_deleted_keeps_their_role(real, monkeypatch):
+    async def down(*_args):
+        raise OSError("down at postgresql://secret")
 
-    client = SyncGoTrueClient(url="https://x.example", http_client=httpx.Client(transport=httpx.MockTransport(answer)))
     real.has_role(ANN, "SuperAdmin")
-    monkeypatch.setattr(database._supabase.auth.admin, "delete_user", client.admin.delete_user)
+    monkeypatch.setattr(user_dal, "delete_user", down)
     answered = await change(real, ANN, "delete the person", BOSS)
     assert (answered.status_code, answered.json()) == (500, {"detail": "Failed to delete user"})
     assert role_of(real, BOSS) == "Admin"
@@ -106,11 +96,8 @@ async def test_an_installation_that_lost_its_last_one_gets_the_first_one_again(r
     """Until now an Admin could remove it. Nobody could appoint another one any more."""
     from app.config import get_settings
 
-    def exists(user):
-        raise AuthApiError("User already registered", 422, None)
-
     monkeypatch.setattr(get_settings(), "seed_admin_email", "bob@example.com")
     monkeypatch.setattr(get_settings(), "seed_admin_password", "my-own-password")
-    monkeypatch.setattr(database._supabase.auth, "admin", SimpleNamespace(create_user=exists))
     await seed_initial_admin_if_needed()
     assert role_of(real, BOB) == "SuperAdmin" and role_of(real, BOSS) == "Admin"
+    assert real.password_is("bob@example.com", PASSWORD), "their password stays theirs"

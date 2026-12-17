@@ -88,6 +88,14 @@ services:
       SMTP_FROM_EMAIL: ${SMTP_FROM_EMAIL:-}
       SMTP_USE_TLS: ${SMTP_USE_TLS:-true}
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
+      # Real accounts (AUTH_PROVIDER=real) live in app-db, in auth.users. Mock users need no database.
+      # Its own login, made by db-migrate. Passwords here go into a URL: letters and digits only.
+      AUTH_DB_URL: postgresql://auth_gateway:${AUTH_DB_PASSWORD:-auth_gateway}@app-db:5432/${APP_DB_NAME:-omen}
+    volumes:
+      - avatars:/data/avatars
+    depends_on:
+      db-migrate:
+        condition: service_completed_successfully
     deploy:
       resources:
         limits:
@@ -244,9 +252,9 @@ services:
   # ===========================================================================
   # Core: local application database
   #
-  # Postgres + pgvector, served to the backend's Supabase client through
-  # PostgREST and a tiny gateway. Replaces a hosted Supabase project. With it the
-  # backend keeps files itself, in the volume file-storage. Auth is NOT provided.
+  # Postgres + pgvector. The backend reaches it through PostgREST and a tiny
+  # gateway, and keeps files itself, in the volume file-storage. The auth-gateway
+  # keeps real accounts here too, in auth.users.
   # ===========================================================================
 
   app-db:
@@ -281,6 +289,7 @@ services:
       PGUSER: ${APP_DB_USER:-omen}
       PGPASSWORD: ${APP_DB_PASSWORD:-omen}
       PGDATABASE: ${APP_DB_NAME:-omen}
+      AUTH_DB_PASSWORD: ${AUTH_DB_PASSWORD:-auth_gateway}
     volumes:
       - ./deploy/db/migrate.sh:/deploy/migrate.sh:ro
       - ./workflow-builder-backend/migrations:/migrations:ro
@@ -822,6 +831,8 @@ networks:
 
 volumes:
   app-db-data:
+  # Profile pictures, kept by the auth-gateway.
+  avatars:
   shared-files:
   # What people upload and download. Only the backend and worker mount it.
   file-storage:

@@ -17,7 +17,7 @@ from app.routes.admin import router as admin_router
 from app.routes.auth import router as auth_router
 from app.routes.health import router as health_router
 from app.routes.internal import router as internal_router
-from app.routes.profile import router as profile_router
+from app.routes.profile import avatars_router, router as profile_router
 from app.routes.two_factor import router as two_factor_router
 from app.utils.rate_limit import limiter
 
@@ -61,6 +61,7 @@ def create_app() -> FastAPI:
     app.include_router(health_router)
     app.include_router(auth_router)
     app.include_router(profile_router)
+    app.include_router(avatars_router)
     app.include_router(two_factor_router)
     app.include_router(admin_router)
     if settings.auth_service_key:

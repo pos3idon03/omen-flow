@@ -3,12 +3,12 @@
 import json
 from datetime import timedelta
 
-import httpx
 import pytest
-from supabase_auth import SyncGoTrueClient
 
-from app.dal import database, user_dal
-from tests.conftest import ANN, BOB, PASSWORD
+from app.config import get_settings
+from app.dal import user_dal
+from app.features.auth import password_service
+from tests.conftest import ANN, BOB, BOSS, PASSWORD
 
 NEW = "another-password-2"
 SENT = {"detail": "If the email exists, a reset link has been sent"}
@@ -80,23 +80,53 @@ async def test_the_answer_does_not_say_who_has_an_account(real, email):
 
 
 async def test_neither_does_a_mail_server_that_is_down(real, monkeypatch):
-    from app.features.auth import password_service
-
-    async def down(*_args):
-        raise OSError("mail server")
-
     monkeypatch.setattr(password_service, "send_password_reset_email", down)
     answer = await real.send("POST", "/auth/forgot-password", email="ann@example.com")
     assert (answer.status_code, answer.json()) == (200, SENT)
 
 
-async def test_a_failed_reset_leaves_the_link_usable_and_tells_no_details(real, link):
+async def test_a_failed_reset_leaves_the_link_usable_and_tells_no_details(real, link, monkeypatch):
     token = await link()
-    real.supabase_down = True
-    answer = await reset(real, token)
+
+    async def down(*_args):
+        raise OSError("down at postgresql://secret")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(user_dal, "set_password", down)
+        answer = await reset(real, token)
     assert answer.status_code == 500 and "secret" not in answer.text
-    real.supabase_down = False
     assert (await reset(real, token)).status_code == 200
+
+
+async def test_the_password_is_kept_only_as_a_hash(real, link):
+    await reset(real, await link())
+    stored = real.user("ann@example.com")["encrypted_password"]
+    assert NEW not in stored and stored.startswith("$2") and real.password_is("ann@example.com", NEW)
+
+
+async def test_an_administrator_sends_the_same_link(real):
+    answer = await real.by(BOSS, "POST", f"/admin/users/{ANN}/reset-password", as_role="Admin")
+    assert (answer.status_code, answer.json()) == (200, {"detail": "Recovery email sent", "email": "ann@example.com"})
+    [(to, sent)] = real.mail
+    assert to == "ann@example.com" and sent.startswith("https://chat.example/reset-password?token=")
+    assert (await reset(real, sent.partition("?token=")[2])).status_code == 200
+    assert (await login(real, NEW)).status_code == 200
+
+
+async def down(*_args):
+    raise OSError("mail server")
+
+
+@pytest.mark.parametrize("server,status,detail", [
+    ("mail.example", 502, "The email could not be sent"), ("", 503, "No mail server is set up for this gateway"),
+])
+async def test_an_administrator_hears_when_no_mail_was_sent(real, monkeypatch, server, status, detail):
+    monkeypatch.setattr(password_service, "send_password_reset_email", down)
+    monkeypatch.setattr(get_settings(), "smtp_host", server)
+    answer = await real.by(BOSS, "POST", f"/admin/users/{ANN}/reset-password", as_role="Admin")
+    assert (answer.status_code, answer.json()) == (status, {"detail": detail})
+    forgot = await real.send("POST", "/auth/forgot-password", email="ann@example.com")
+    assert (forgot.status_code, forgot.json()) == (200, SENT), "a visitor hears nothing of it"
 
 
 async def test_the_answer_takes_as_long_for_an_unknown_address(real, monkeypatch):
@@ -138,34 +168,20 @@ async def test_nobody_changes_a_password_without_signing_in(real):
     assert answer.status_code == 401
 
 
-@pytest.mark.parametrize("answered,said", [
-    ({"code": "weak_password", "weak_password": {"reasons": ["length", "pwned"]}}, ["too short", "leak"]),
-    ({"code": "weak_password", "weak_password": {"reasons": ["characters"]}}, ["capital letters"]),
-    ({"code": "weak_password", "weak_password": {"reasons": ["something new"]}}, ["too easy to guess"]),
-    ({"code": "same_password"}, ["the same as the old one"]),
-    ({"code": "validation_failed"}, ["too long", "72"]),  # the only other thing that it checks of a password
-])
-async def test_a_password_that_supabase_refuses_is_answered_with_the_reason(real, link, monkeypatch, answered, said):
-    """With the client of Supabase itself, which makes its errors from such answers."""
-    def answer(request: httpx.Request) -> httpx.Response:
-        body = {"message": "at postgresql://secret", **answered}
-        return httpx.Response(422, json=body, headers={"x-supabase-api-version": "2024-01-01"})
-
-    client = SyncGoTrueClient(url="https://x.example", http_client=httpx.Client(transport=httpx.MockTransport(answer)))
-    token = await link()
-    with monkeypatch.context() as patch:
-        patch.setattr(database._supabase.auth.admin, "update_user_by_id", client.admin.update_user_by_id)
-        changed = await real.by(ANN, "POST", "/auth/change-password", old_password=PASSWORD, new_password=NEW)
-        by_mail = await reset(real, token)
+async def test_a_password_that_bcrypt_cannot_take_is_answered_with_the_reason(real, link):
+    """bcrypt reads 72 bytes. A longer one would let in whoever knows its start. Refused, it signs nobody out."""
+    token, earlier = await link(), real.token(ANN, ago=timedelta(minutes=1))
+    changed = await real.by(ANN, "POST", "/auth/change-password", old_password=PASSWORD, new_password="é" * 37)
+    by_mail = await reset(real, token, "p" * 73)
     for refused in (changed, by_mail):
-        assert refused.status_code == 400 and "secret" not in refused.text
-        assert [part for part in said if part not in refused.json()["detail"]] == []
+        assert refused.status_code == 400 and "too long" in refused.json()["detail"] and "72" in refused.json()["detail"]
         assert "The old one still counts" in refused.json()["detail"]
-    assert "sign in again" in changed.json()["detail"] and "link still works" in by_mail.json()["detail"]
-    assert (await login(real, PASSWORD)).status_code == 200 and (await reset(real, token)).status_code == 200
+    assert "sign in again" not in changed.json()["detail"] and "link still works" in by_mail.json()["detail"]
+    assert (await real.send("GET", "/auth/me", earlier)).status_code == 200
+    assert (await login(real, PASSWORD)).status_code == 200 and (await reset(real, token, "p" * 72)).status_code == 200
 
 
-@pytest.mark.parametrize("length,status", [(7, 422), (8, 200), (1024, 200), (1025, 422)])
+@pytest.mark.parametrize("length,status", [(7, 422), (8, 200), (72, 200), (1025, 422)])
 async def test_the_length_of_a_password(real, link, length, status):
     assert (await reset(real, await link(), "p" * length)).status_code == status
     body = {"old_password": PASSWORD, "new_password": "q" * length}

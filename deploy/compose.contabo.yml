@@ -1,0 +1,33 @@
+# Contabo server, shared with other apps. Append to COMPOSE_FILE in .env:
+#
+#     COMPOSE_FILE=docker-compose.yml:docker-compose.server.yml:deploy/compose.contabo.yml
+#
+# - The shared Caddy runs in Docker and reaches sites by container name. The two
+#   frontends meet it on a network of their own, `omen-proxy`, not on the network
+#   that all apps share: the frontends believe the visitor's address that a
+#   private network names, so only Caddy may be there. Once, before the first start:
+#
+#       docker network create omen-proxy
+#       docker network connect omen-proxy caddy
+#
+#   and add `omen-proxy` (external) to the networks of caddy in its own compose
+#   file, so that it is there again after caddy is made anew.
+#   The frontends proxy /api and /auth to the backend and gateway themselves.
+# - Crawl4AI gets 2 GB instead of 3 GB, so the stack leaves room for the other apps.
+
+services:
+  workflow-builder-frontend:
+    networks: [default, omen-proxy]
+
+  chat-frontend:
+    networks: [default, omen-proxy]
+
+  crawl4ai:
+    deploy:
+      resources:
+        limits:
+          memory: 2g
+
+networks:
+  omen-proxy:
+    external: true

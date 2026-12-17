@@ -17,10 +17,10 @@ class Settings(BaseSettings):
     app_name: str = "auth-gateway"
     app_env: str = "production"
 
-    supabase_url: str = ""
-    supabase_key: str = ""
-    supabase_service_role_key: str = ""
-    supabase_db_url: str = ""
+    # Postgres that holds auth.users and the tables of the gateway. Needed for AUTH_PROVIDER=real
+    auth_db_url: str = ""
+    # Where uploaded profile pictures are kept. A volume, so they outlast the container
+    avatar_dir: str = "/data/avatars"
 
     jwt_secret: str = "change-me-in-production"
     # How long a sign-in lasts. After it the person signs in again, however often the token was renewed
@@ -87,21 +87,9 @@ class Settings(BaseSettings):
         return self
 
     @model_validator(mode="after")
-    def _validate_supabase_config(self) -> "Settings":
-        if self.auth_provider == "real":
-            missing = []
-            if not self.supabase_url:
-                missing.append("SUPABASE_URL")
-            if not self.supabase_key:
-                missing.append("SUPABASE_KEY")
-            if not self.supabase_service_role_key:
-                missing.append("SUPABASE_SERVICE_ROLE_KEY")
-            if not self.supabase_db_url:
-                missing.append("SUPABASE_DB_URL")
-            if missing:
-                raise ValueError(
-                    f"AUTH_PROVIDER=real requires Supabase config: {', '.join(missing)}"
-                )
+    def _validate_database_config(self) -> "Settings":
+        if self.auth_provider == "real" and not self.auth_db_url:
+            raise ValueError("AUTH_PROVIDER=real requires AUTH_DB_URL")
         return self
 
 

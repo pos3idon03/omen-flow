@@ -43,7 +43,7 @@ e2e/compose.sh logs workflow-worker
 ## Not covered
 
 - A real model: whether it chooses well, and the differences between vendors.
-- The real Slack and Telegram, and the sign-in through a real Supabase. So a sign-in that
+- The real Slack and Telegram, and real accounts (`AUTH_PROVIDER=real`). So a sign-in that
   ends with a new password, second factor or role is tested only in `auth-gateway/tests/`: the made-up people have none to change.
 - A proxy with HTTPS in front of the app, and the deployments in `deploy/` and `deployment/`.
 - Links to download a file that an agent made: the app does not have them yet.

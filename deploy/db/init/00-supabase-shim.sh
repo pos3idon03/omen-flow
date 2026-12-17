@@ -42,8 +42,9 @@ CREATE EXTENSION IF NOT EXISTS vector;
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 
--- Minimal stand-in for Supabase Auth's user table. Identity lives in the
--- auth-gateway; migrations only need the table to exist.
+-- The accounts. The backend's migrations point foreign keys here, so the table
+-- must exist before them. auth-gateway/migrations/000_users.sql adds the rest of
+-- its columns, and deploy/db/migrate.sh hands it to the auth-gateway's login.
 CREATE SCHEMA IF NOT EXISTS auth;
 CREATE TABLE IF NOT EXISTS auth.users (
   id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),

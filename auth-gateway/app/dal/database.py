@@ -1,18 +1,16 @@
-"""Database connections: Supabase client for auth ops + asyncpg pool for role tables."""
+"""The asyncpg pool for auth.users and the tables of the gateway."""
 
 import logging
 from pathlib import Path
 from typing import Optional
 
 import asyncpg
-from supabase import Client, create_client
 
 from app.config import get_settings
 
 logger = logging.getLogger(__name__)
 
 _pool: Optional[asyncpg.Pool] = None
-_supabase: Optional[Client] = None
 
 SCHEMA = "auth_gateway"
 
@@ -23,24 +21,15 @@ async def get_pool() -> asyncpg.Pool:
     return _pool
 
 
-def get_supabase() -> Client:
-    if _supabase is None:
-        raise RuntimeError("Supabase client not initialized")
-    return _supabase
-
-
 async def connect() -> None:
-    global _pool, _supabase
+    global _pool
     settings = get_settings()
     if settings.auth_provider == "mock":
         logger.info("AUTH_PROVIDER=mock — skipping database connections")
         return
 
-    _supabase = create_client(settings.supabase_url, settings.supabase_service_role_key)
-    logger.info("Supabase client initialized")
-
     _pool = await asyncpg.create_pool(
-        settings.supabase_db_url,
+        settings.auth_db_url,
         min_size=1,
         max_size=10,
         command_timeout=60,
@@ -51,12 +40,11 @@ async def connect() -> None:
 
 
 async def disconnect() -> None:
-    global _pool, _supabase
+    global _pool
     if _pool is not None:
         await _pool.close()
         _pool = None
         logger.info("Postgres pool closed")
-    _supabase = None
 
 
 async def run_migrations() -> None:
