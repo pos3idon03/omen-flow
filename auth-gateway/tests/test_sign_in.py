@@ -16,6 +16,7 @@ SECRET = "made-up-secret-that-is-long-enough-for-hs256"
 OPEN = {
     ("GET", "/health"), ("POST", "/auth/signup"), ("POST", "/auth/login"), ("POST", "/auth/2fa/verify"),
     ("POST", "/auth/forgot-password"), ("POST", "/auth/reset-password"),
+    ("GET", "/auth/avatars/{file_name}"),  # an <img> sends no token. The name is the id of the person
 }
 
 
@@ -53,10 +54,17 @@ async def test_a_wrong_password_and_an_unknown_person_get_the_same_answer(real):
     assert {(a.status_code, a.text) for a in answers} == {(401, '{"detail":"Invalid credentials"}')}
 
 
-async def test_nobody_is_let_in_while_supabase_is_down(real):
-    real.supabase_down = True
+async def test_without_a_password_nobody_is_let_in(real):
+    real.pool.db.execute("UPDATE auth.users SET encrypted_password = NULL WHERE id = ?", (ANN,))
     answer = await real.send("POST", "/auth/login", email="ann@example.com", password=PASSWORD)
-    assert answer.status_code == 401 and "secret" not in answer.text
+    assert (answer.status_code, answer.text) == (401, '{"detail":"Invalid credentials"}')
+
+
+async def test_a_sign_in_is_noted_and_a_failed_one_is_not(real):
+    await real.send("POST", "/auth/login", email="ann@example.com", password="wrong")
+    assert real.user("ann@example.com")["last_sign_in_at"] is None
+    await real.send("POST", "/auth/login", email="ann@example.com", password=PASSWORD)
+    assert real.user("ann@example.com")["last_sign_in_at"] is not None
 
 
 async def test_mock_accounts_are_compared_in_full(start):

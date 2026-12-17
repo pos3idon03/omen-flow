@@ -18,10 +18,7 @@ MOCK = json.dumps([
     {"id": ANN, "username": "ann", "password": "pw", "email": "ann@local", "platform_role": "Viewer", "workflow_access": ACCESS},
     {"username": "bob", "id": BOB, "password": "pw", "platform_role": "Admin"},
 ])
-REAL = {
-    "AUTH_PROVIDER": "real", "SUPABASE_URL": "https://x.example", "SUPABASE_KEY": "made-up",
-    "SUPABASE_SERVICE_ROLE_KEY": "made-up", "SUPABASE_DB_URL": "postgresql://made-up",
-}
+REAL = {"AUTH_PROVIDER": "real", "AUTH_DB_URL": "postgresql://made-up"}
 NO_RIGHTS = {"platform_role": None, "workflow_access": []}
 
 

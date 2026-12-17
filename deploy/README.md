@@ -19,7 +19,7 @@ Requires Docker Compose 2.24 or newer (optional `env_file` entries).
 
 | Service | Purpose |
 |---|---|
-| `auth-gateway` | Login and JWTs (mock users, no Supabase) |
+| `auth-gateway` | Login and JWTs (mock users, or real accounts in `app-db`) |
 | `workflow-builder-backend`, `workflow-worker` | API and queue worker |
 | `workflow-builder-frontend`, `chat-frontend` | UIs |
 | `redis`, `checkpoint-db` | Queue and LangGraph checkpoints |
@@ -241,9 +241,9 @@ wrote, can then also send your data anywhere and reach your computer and your lo
   `supabase-gateway`, so do not rename that service. With a hosted Supabase there, files go to
   its storage, but so does all other data of the backend: what is in `app-db` and
   `file-storage` does not move there.
-- **No Supabase Auth.** Identity comes from the auth-gateway. Foreign keys to
-  `auth.users` are dropped by `deploy/db/migrate.sh` so mock-user ids can be
-  stored.
+- **Accounts.** Identity comes from the auth-gateway, which keeps real accounts in
+  `auth.users` of `app-db`. Foreign keys to `auth.users` are dropped by
+  `deploy/db/migrate.sh` so mock-user ids can be stored.
 - `supabase-gateway` ignores API keys and runs every request as `service_role`.
   It is only reachable on the compose network; never publish its port.
 
@@ -263,10 +263,16 @@ frontends publish a port, on `127.0.0.1`, for an HTTPS proxy on the same server.
 
 ### 1. Accounts
 
-Real accounts (`AUTH_PROVIDER=real`) need a [Supabase](https://supabase.com)
-project, hosted or your own. It holds the accounts and their roles. Workflows and
-all other data stay in `app-db` on your server. There is no account store without
-Supabase.
+Real accounts (`AUTH_PROVIDER=real`) live in `app-db`, with all other data: the
+table `auth.users` holds the people and their password hashes (bcrypt), the schema
+`auth_gateway` their roles. Profile pictures are in the volume `avatars`. Nothing
+else is needed.
+
+The auth-gateway signs in to `app-db` with its own account, `auth_gateway`, not the
+database administrator. `db-migrate` creates it and sets its password from
+`AUTH_DB_PASSWORD` at every start, so a new password in `.env` and
+`docker compose up -d` are enough. It owns only `auth.users` and its schema
+`auth_gateway`, and cannot read the app's tables.
 
 The gateway creates the first administrator at its first start, from
 `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD`. Sign in with it and change
@@ -274,8 +280,8 @@ the password.
 
 Add other people on the builder's **Roles** page (`/roles`). They choose their first
 password with **Forgot password**, which needs a mail server (`SMTP_*`). Without one,
-create the person with a password in the Supabase dashboard (Authentication, Users)
-and then give them a role on the Roles page.
+turn on sign-up for a moment (`SIGNUP_ENABLED=true`), let the person sign up, turn it
+off again and give them a role on the Roles page.
 
 Public sign-up is closed, and the builder and the chat hide it.
 `SIGNUP_ENABLED=true` in `.env` opens it.
@@ -365,6 +371,15 @@ If something stands in front of Caddy, such as a cloud load balancer, set
 replace the header too, not add to it (in nginx:
 `proxy_set_header X-Forwarded-For $remote_addr;`). All addresses of one IPv6 /64
 network count as one visitor.
+
+The frontends believe the address that a proxy on a private network names, and close
+the paths of `@closed` under `/api` themselves too. So nothing but your proxy may reach
+them on a private network. On a server where Caddy runs in Docker and serves other
+apps too, give it a network of its own with the frontends, as
+[`deploy/compose.contabo.yml`](compose.contabo.yml) does, never one that all apps
+share. Its site blocks then name the containers
+(`reverse_proxy workflow-builder-frontend:80`, `reverse_proxy chat-frontend:80`) and
+keep `import omen`.
 
 ### 5. Firewall
 
@@ -489,7 +504,7 @@ docker ps -aq --filter label=sandbox.session | xargs -r docker rm -f
 | `file-storage` volume | Attachments, documents of knowledge bases, templates, exports and files that agents made |
 | `documents-reader-data` volume | Files that waiting runs still have to read, for up to 7 days, with the `ocr` profile |
 | `neo4j` volume | Graph RAG, with the `graph` profile |
-| The Supabase project | Accounts and roles. See its own backup settings |
+| `avatars` volume | Profile pictures |
 
 The app deletes its internal record of a finished plan from `checkpoint-db` after 30 days without activity; those of plans that wait, were stopped or asked the user a question stay.
 

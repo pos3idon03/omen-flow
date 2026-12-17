@@ -13,7 +13,7 @@
 #   - Passwords of optional profiles are required in deploy/env/*.server.env.
 #     Compose reads the env file of a service only when its profile is on,
 #     while a `${NAME:?}` in this file would stop every start.
-#   - Real accounts instead of the mock users, and no public sign-up.
+#   - Real accounts, kept in app-db, instead of the mock users, and no public sign-up.
 #   - Only the gateway, backend and frontends publish a port, on 127.0.0.1, for
 #     an HTTPS proxy on the same machine.
 # `restart: unless-stopped` is already set in docker-compose.yml.
@@ -36,10 +36,6 @@ services:
       AUTH_PROVIDER: ${AUTH_PROVIDER:?see deploy/server.env.example}
       # With AUTH_PROVIDER=mock nobody can sign in.
       MOCK_USERS_JSON: "[]"
-      SUPABASE_URL: ${AUTH_SUPABASE_URL:?see deploy/server.env.example}
-      SUPABASE_KEY: ${AUTH_SUPABASE_KEY:?see deploy/server.env.example}
-      SUPABASE_SERVICE_ROLE_KEY: ${AUTH_SUPABASE_SERVICE_ROLE_KEY:?see deploy/server.env.example}
-      SUPABASE_DB_URL: ${AUTH_SUPABASE_DB_URL:?see deploy/server.env.example}
       SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:?see deploy/server.env.example}
       SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:?see deploy/server.env.example}
       TOTP_ENCRYPTION_KEY: ${TOTP_ENCRYPTION_KEY:?see deploy/server.env.example}
@@ -99,6 +95,10 @@ services:
     environment:
       POSTGRES_PASSWORD: ${APP_DB_PASSWORD:?see deploy/server.env.example}
       AUTHENTICATOR_PASSWORD: ${APP_DB_AUTHENTICATOR_PASSWORD:?see deploy/server.env.example}
+
+  db-migrate:
+    environment:
+      AUTH_DB_PASSWORD: ${AUTH_DB_PASSWORD:?see deploy/server.env.example}
 
   # Optional profiles
 

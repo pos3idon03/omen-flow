@@ -1,17 +1,15 @@
 # Auth gateway
 
 Central authentication and role assignment for the workflow builder and chat frontends.
-Uses Supabase Auth for identity management and a dedicated `auth_gateway` schema for role tables.
+Keeps accounts in Postgres (`auth.users`, passwords as bcrypt hashes) and roles in the `auth_gateway` schema.
 
 ## Environment
 
 | Variable | Description |
 |----------|-------------|
-| `AUTH_PROVIDER` | `real` (Supabase) or `mock` (dev; no DB for users) |
-| `SUPABASE_URL` | Supabase project URL |
-| `SUPABASE_KEY` | Supabase anon key |
-| `SUPABASE_SERVICE_ROLE_KEY` | Supabase service role key (server-side only) |
-| `SUPABASE_DB_URL` | Direct Postgres connection string for Supabase DB |
+| `AUTH_PROVIDER` | `real` (accounts in Postgres) or `mock` (dev; no DB for users) |
+| `AUTH_DB_URL` | Postgres connection string, required with `real`. Compose points it at `app-db` |
+| `AVATAR_DIR` | Folder of profile pictures (default `/data/avatars`), served at `/auth/avatars/` |
 | `JWT_SECRET` | Shared secret for HS256 (must match `workflow-builder-backend`) |
 | `AUTH_SERVICE_KEY` | Lets the backend ask for the rights of one user (below). Must match `workflow-builder-backend`. Empty turns this off |
 | `JWT_EXPIRE_DAYS` | How long a sign-in lasts, in days (default `7`; set at image build via Docker `ARG`). After it the person signs in again, however often the token was renewed |
@@ -23,7 +21,7 @@ Uses Supabase Auth for identity management and a dedicated `auth_gateway` schema
 
 ## Auth flow
 
-1. Signup/login requests are forwarded to Supabase Auth.
+1. Signup and login check the email and password against `auth.users`.
 2. On success, the gateway queries role tables in `auth_gateway` schema.
 3. A custom JWT is issued with platform role and workflow access claims.
 4. Other services validate this JWT using the shared `JWT_SECRET`.
@@ -41,7 +39,7 @@ out, so for up to `ACCESS_TOKEN_MINUTES`. `/auth/me` also renews a token that ha
 closed, and answers 401 once the sign-in has ended.
 
 With `AUTH_PROVIDER=mock` a sign-in ends only after its time. Not seen are changes past the gateway, such as a new
-password in the Supabase dashboard.
+password written straight into the database.
 
 ## Second factor
 
@@ -87,7 +85,7 @@ Set `AUTH_PROVIDER=mock` and define users in `MOCK_USERS_JSON`. Example:
 ]
 ```
 
-Admin role APIs (`/admin/*`) require Supabase (`AUTH_PROVIDER=real`).
+Admin role APIs (`/admin/*`) require `AUTH_PROVIDER=real`.
 
 ## Docker
 

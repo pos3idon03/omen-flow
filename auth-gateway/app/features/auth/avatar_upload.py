@@ -1,16 +1,23 @@
-"""Avatar file upload to Supabase Storage."""
+"""Profile pictures, kept in AVATAR_DIR as ``{user_id}.{ext}`` and served by the gateway."""
 
 import logging
-from uuid import UUID
+import os
+import re
+import time
+from pathlib import Path
+from uuid import UUID, uuid4
 
 from app.config import get_settings
-from app.dal import database
 
 logger = logging.getLogger(__name__)
 
-BUCKET_NAME = "avatars"
 MAX_FILE_SIZE = 2 * 1024 * 1024  # 2 MB
-ALLOWED_CONTENT_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif"}
+EXTENSIONS = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif"}
+CONTENT_TYPES = {ext: kind for kind, ext in EXTENSIONS.items()}
+# How each kind of file begins. webp is RIFF, its size, then WEBP
+_STARTS = {"jpg": b"\xff\xd8\xff", "png": b"\x89PNG", "gif": b"GIF8", "webp": b"RIFF"}
+# Only names the gateway itself writes: nothing else in or outside the folder can be asked for
+_NAME = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(?:jpg|png|webp|gif)")
 
 
 class AvatarUploadError(Exception):
@@ -20,30 +27,13 @@ class AvatarUploadError(Exception):
         self.status_code = status_code
 
 
-async def _ensure_bucket_exists() -> None:
-    sb = database.get_supabase()
-    try:
-        sb.storage.get_bucket(BUCKET_NAME)
-    except Exception:
-        try:
-            sb.storage.create_bucket(
-                BUCKET_NAME,
-                options={"public": True, "file_size_limit": MAX_FILE_SIZE},
-            )
-            logger.info("Created storage bucket: %s", BUCKET_NAME)
-        except Exception as exc:
-            logger.warning("Bucket creation attempt: %s", exc)
-
-
 def upload_avatar(user_id: UUID, file_bytes: bytes, content_type: str) -> str:
-    """Upload avatar image and return its public URL.
+    """Store the picture and return its URL, which changes with each upload so that caches refresh.
 
-    Overwrites any existing avatar for the user.
+    Replaces any earlier picture of the user. Blocks on the disk: run it in a thread.
     """
-    if content_type not in ALLOWED_CONTENT_TYPES:
-        raise AvatarUploadError(
-            f"Unsupported image type. Allowed: {', '.join(sorted(ALLOWED_CONTENT_TYPES))}"
-        )
+    if content_type not in EXTENSIONS:
+        raise AvatarUploadError(f"Unsupported image type. Allowed: {', '.join(sorted(EXTENSIONS))}")
 
     if len(file_bytes) > MAX_FILE_SIZE:
         raise AvatarUploadError(f"File too large. Maximum size: {MAX_FILE_SIZE // (1024*1024)} MB")
@@ -51,29 +41,34 @@ def upload_avatar(user_id: UUID, file_bytes: bytes, content_type: str) -> str:
     if len(file_bytes) == 0:
         raise AvatarUploadError("Empty file")
 
-    ext = content_type.split("/")[-1]
-    if ext == "jpeg":
-        ext = "jpg"
-    file_path = f"{user_id}/avatar.{ext}"
-
-    sb = database.get_supabase()
-    bucket = sb.storage.from_(BUCKET_NAME)
-
+    ext = EXTENSIONS[content_type]
+    if not file_bytes.startswith(_STARTS[ext]) or (ext == "webp" and file_bytes[8:12] != b"WEBP"):
+        raise AvatarUploadError(f"The file is not of the type {content_type}")
+    name = f"{user_id}.{ext}"
+    folder = Path(get_settings().avatar_dir)
     try:
-        bucket.remove([file_path])
-    except Exception:
-        pass
-
-    try:
-        bucket.upload(
-            file_path,
-            file_bytes,
-            file_options={"content-type": content_type, "upsert": "true"},
-        )
-    except Exception as exc:
+        folder.mkdir(parents=True, exist_ok=True)
+        part = folder / f".{uuid4().hex}.part"  # two uploads at once do not write into one
+        part.write_bytes(file_bytes)
+        os.replace(part, folder / name)  # nobody is served half a picture
+        remove_avatars(user_id, keep=ext)
+    except OSError as exc:
         logger.error("Avatar upload failed for %s: %s", user_id, exc)
         raise AvatarUploadError("Failed to upload avatar") from None
 
-    settings = get_settings()
-    public_url = f"{settings.supabase_url}/storage/v1/object/public/{BUCKET_NAME}/{file_path}"
-    return public_url
+    return f"/auth/avatars/{name}?v={time.time_ns()}"
+
+
+def remove_avatars(user_id: UUID, keep: str = "") -> None:
+    """Delete the stored pictures of the user, all but the one with the extension ``keep``. Blocks on the disk."""
+    folder = Path(get_settings().avatar_dir)
+    for ext in CONTENT_TYPES.keys() - {keep}:
+        (folder / f"{user_id}.{ext}").unlink(missing_ok=True)
+
+
+def avatar_path(file_name: str) -> Path | None:
+    """The stored picture of this name. None for any other name, or one that is not there."""
+    if not _NAME.fullmatch(file_name):
+        return None
+    path = Path(get_settings().avatar_dir) / file_name
+    return path if path.is_file() else None

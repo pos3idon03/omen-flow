@@ -9,35 +9,43 @@ from datetime import UTC, datetime, timedelta
 _IDS = {"id", "user_id", "assignment_id"}
 _TIMES = {"created_at", "updated_at", "last_sign_in_at", "valid_from", "now"}
 _TABLES = """
-ATTACH ':memory:' AS auth;
-ATTACH ':memory:' AS auth_gateway;
-CREATE TABLE auth.users (
-    id TEXT PRIMARY KEY, email TEXT UNIQUE, raw_user_meta_data TEXT, created_at TEXT, updated_at TEXT, last_sign_in_at TEXT
+CREATE TABLE users (
+    id TEXT PRIMARY KEY DEFAULT (NEW_ID()), email TEXT NOT NULL UNIQUE CHECK (email = lower(email)), encrypted_password TEXT,
+    raw_user_meta_data TEXT NOT NULL DEFAULT '{}', created_at TEXT DEFAULT (NOW()), updated_at TEXT DEFAULT (NOW()),
+    last_sign_in_at TEXT
 );
-CREATE TABLE auth_gateway.platform_role_assignments (
-    id TEXT PRIMARY KEY DEFAULT (NEW_ID()), user_id TEXT UNIQUE, role TEXT
+CREATE UNIQUE INDEX users_username_key ON users ((raw_user_meta_data->>'username'));
+CREATE TABLE platform_role_assignments (
+    id TEXT PRIMARY KEY DEFAULT (NEW_ID()), user_id TEXT UNIQUE REFERENCES users(id) ON DELETE CASCADE, role TEXT
 );
-CREATE TABLE auth_gateway.workflow_role_assignments (
-    id TEXT PRIMARY KEY DEFAULT (NEW_ID()), user_id TEXT, workflow_id TEXT, workflow_name TEXT, access_level TEXT,
+CREATE TABLE workflow_role_assignments (
+    id TEXT PRIMARY KEY DEFAULT (NEW_ID()), user_id TEXT REFERENCES users(id) ON DELETE CASCADE, workflow_id TEXT, workflow_name TEXT, access_level TEXT,
     UNIQUE (user_id, workflow_id)
 );
-CREATE TABLE auth_gateway.two_factor_settings (
-    id TEXT PRIMARY KEY DEFAULT (NEW_ID()), user_id TEXT UNIQUE, totp_secret_encrypted TEXT, is_enabled BOOLEAN,
+CREATE TABLE two_factor_settings (
+    id TEXT PRIMARY KEY DEFAULT (NEW_ID()), user_id TEXT UNIQUE REFERENCES users(id) ON DELETE CASCADE, totp_secret_encrypted TEXT, is_enabled BOOLEAN,
     totp_verified BOOLEAN, verified_at TEXT, created_at TEXT DEFAULT (NOW()), updated_at TEXT,
     last_totp_step INTEGER
 );
-CREATE TABLE auth_gateway.recovery_codes (
-    id TEXT PRIMARY KEY DEFAULT (NEW_ID()), user_id TEXT, code_hash TEXT, used_at TEXT
+CREATE TABLE recovery_codes (
+    id TEXT PRIMARY KEY DEFAULT (NEW_ID()), user_id TEXT REFERENCES users(id) ON DELETE CASCADE, code_hash TEXT, used_at TEXT
 );
-CREATE TABLE auth_gateway.verification_codes (
-    id TEXT PRIMARY KEY DEFAULT (NEW_ID()), user_id TEXT, code TEXT, purpose TEXT, expires_at TEXT, used_at TEXT,
+CREATE TABLE verification_codes (
+    id TEXT PRIMARY KEY DEFAULT (NEW_ID()), user_id TEXT REFERENCES users(id) ON DELETE CASCADE, code TEXT, purpose TEXT, expires_at TEXT, used_at TEXT,
     created_at TEXT DEFAULT (NOW())
 );
-CREATE TABLE auth_gateway.sign_ins (user_id TEXT PRIMARY KEY, valid_from TEXT);
-CREATE TABLE auth_gateway.wrong_codes (
-    id TEXT PRIMARY KEY DEFAULT (NEW_ID()), user_id TEXT, challenge_id TEXT, tried_at TEXT DEFAULT (NOW())
+CREATE TABLE sign_ins (user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, valid_from TEXT);
+CREATE TABLE wrong_codes (
+    id TEXT PRIMARY KEY DEFAULT (NEW_ID()), user_id TEXT REFERENCES users(id) ON DELETE CASCADE, challenge_id TEXT, tried_at TEXT DEFAULT (NOW())
 );
 """
+
+
+class _OneDatabase(sqlite3.Connection):
+    """Both schemas in one database, as SQLite keeps a foreign key within one: ``auth.users`` is ``users``."""
+
+    def execute(self, sql: str, *args) -> sqlite3.Cursor:
+        return super().execute(re.sub(r"\bauth(?:_gateway)?\.", "", sql), *args)
 
 
 def _plain(value):
@@ -51,11 +59,12 @@ class FakePostgres:
 
     def __init__(self) -> None:
         self.later = timedelta()
-        self.db = sqlite3.connect(":memory:", isolation_level=None)
+        self.db = sqlite3.connect(":memory:", isolation_level=None, factory=_OneDatabase)
         self.db.create_function("NOW", 0, lambda: _plain(datetime.now(UTC) + self.later))
         self.db.create_function("NEW_ID", 0, lambda: str(uuid.uuid4()), deterministic=False)
         self.db.create_function("SPLIT_PART", 3, lambda text, by, n: (text.split(by) + [""] * n)[n - 1])
         self.db.executescript(_TABLES)
+        self.db.execute("PRAGMA foreign_keys = ON")
 
     def acquire(self):
         return self
@@ -71,6 +80,7 @@ class FakePostgres:
 
     def _run(self, sql: str, args: tuple) -> sqlite3.Cursor:
         sql = re.sub(r"::[\w.]+", "", sql).replace("ILIKE $1", "LIKE $1 ESCAPE '\\'")
+        sql = re.sub(r"raw_user_meta_data \|\| (\$\d+)", r"json_patch(raw_user_meta_data, \1)", sql)  # jsonb ||, but drops keys set to null
         sql = re.sub(r"\$(\d+)", r"?\1", sql)
         return self.db.execute(sql, [_plain(arg) for arg in args])
 
@@ -83,6 +93,10 @@ class FakePostgres:
         rows = await self.fetch(sql, *args)
         return rows[0] if rows else None
 
+    async def fetchval(self, sql: str, *args):
+        row = await self.fetchrow(sql, *args)
+        return next(iter(row.values())) if row else None
+
     async def execute(self, sql: str, *args) -> str:
         verb = sql.split()[0].upper()
         if verb == "LOCK":  # one connection, so nobody else is writing
@@ -93,10 +107,10 @@ class FakePostgres:
         cursor = self.db.execute(f"SELECT * FROM {table}")
         return [dict(zip([column[0] for column in cursor.description], row)) for row in cursor.fetchall()]
 
-    def add_user(self, user_id: str, email: str, **metadata) -> None:
-        now = _plain(datetime.now(UTC))
+    def add_user(self, user_id: str, email: str, password_hash: str | None = None, **metadata) -> None:
         self.db.execute(
-            "INSERT INTO auth.users VALUES (?, ?, ?, ?, ?, NULL)", (user_id, email, json.dumps(metadata), now, now),
+            "INSERT INTO auth.users (id, email, encrypted_password, raw_user_meta_data) VALUES (?, ?, ?, ?)",
+            (user_id, email, password_hash, json.dumps(metadata)),
         )
 
     @staticmethod

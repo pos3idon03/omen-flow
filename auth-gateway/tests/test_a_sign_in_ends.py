@@ -8,7 +8,7 @@ import pyotp
 import pytest
 
 from app.dal import sign_in_dal
-from app.features.auth import supabase_auth
+from app.features.auth import credentials
 from app.utils import jwt_tokens
 from tests.conftest import ANN, BOB, BOSS, PASSWORD, REAL
 
@@ -97,7 +97,7 @@ async def test_a_reset_by_mail_ends_all(devices):
 
 
 async def test_a_sign_in_with_the_old_password_at_the_same_moment_does_not_count(real, monkeypatch):
-    check = supabase_auth.verify_credentials
+    check = credentials.verify_credentials
 
     async def then_it_is_changed(email, password):
         found = await check(email, password)
@@ -130,7 +130,7 @@ async def test_no_old_sign_in_is_left_when_the_database_fails_on_the_way(devices
             await devices.send("POST", "/auth/change-password", devices.laptop, old_password=PASSWORD, new_password=NEW)
         else:
             await devices.send("POST", "/auth/reset-password", token=link, new_password=NEW)
-    is_changed = devices.passwords["ann@example.com"][1] == NEW
+    is_changed = devices.password_is("ann@example.com", NEW)
     assert is_changed is (fails_at == 2) and await devices.counts(devices.phone) is not is_changed
 
 

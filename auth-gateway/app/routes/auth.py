@@ -7,10 +7,9 @@ from uuid import UUID
 import jwt
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from supabase_auth.errors import AuthApiError
 
 from app.config import get_settings
-from app.dal import database, sign_in_dal, two_factor_dal
+from app.dal import database, sign_in_dal, two_factor_dal, user_dal
 from app.dtos.auth_dto import (
     ChangePasswordRequest,
     ForgotPasswordRequest,
@@ -27,7 +26,7 @@ from app.dtos.auth_dto import (
 from app.features.auth import sign_in
 from app.features.auth.mock_users import mock_authenticate
 from app.features.auth.password_service import PasswordServiceError, change_password, request_password_reset, reset_password
-from app.features.auth.supabase_auth import SupabaseAuthError, verify_credentials
+from app.features.auth.credentials import CredentialsError, PasswordRefused, create_account, verify_credentials
 from app.features.auth.two_factor import TwoFactorError, create_login_challenge, verify_login_challenge
 from app.features.auth.user_token import token_user_from_parts
 from app.routes.deps import claims_to_token_user, get_current_user
@@ -57,25 +56,17 @@ async def signup(request: Request, body: SignupRequest) -> LoginResponse:
             detail="Signup is disabled for mock auth; use AUTH_PROVIDER=real",
         )
 
-    sb = database.get_supabase()
+    username = body.username.strip()
     try:
-        result = sb.auth.admin.create_user({
-            "email": body.email.strip().lower(),
-            "password": body.password,
-            "email_confirm": True,
-            "user_metadata": {"username": body.username.strip()},
-        })
-    except AuthApiError as exc:
-        logger.warning("Supabase signup failed: %s", exc.message)
-        raise HTTPException(status_code=400, detail="Invalid request") from None
+        account = await create_account(body.email, username, body.password)
+    except PasswordRefused as exc:
+        raise HTTPException(status_code=400, detail=f"The password was refused: {exc}.") from None
+    if account is None:
+        logger.warning("Signup refused: email or username taken")
+        raise HTTPException(status_code=400, detail="Invalid request")
 
-    su = result.user
     person = token_user_from_parts(
-        user_id=su.id,
-        username=su.user_metadata.get("username", body.username.strip()),
-        email=su.email,
-        platform_role=None,
-        workflow_rows=[],
+        user_id=account.id, username=username, email=account.email, platform_role=None, workflow_rows=[],
     )
     return LoginResponse(access_token=jwt_tokens.issue_for(person), user=person)
 
@@ -122,12 +113,13 @@ async def login(request: Request, body: LoginRequest) -> LoginResponse | TwoFact
         auth_time = (await sign_in_dal.now(conn)).timestamp()
 
     try:
-        su = await verify_credentials(body.email.strip().lower(), body.password)
-    except SupabaseAuthError as exc:
-        logger.warning("Login failed for %s: %s", body.email, exc.message)
+        su = await verify_credentials(body.email, body.password)
+    except CredentialsError:
+        logger.warning("Login failed for %s", body.email)
         raise HTTPException(status_code=401, detail="Invalid credentials") from None
 
     async with pool.acquire() as conn:
+        await user_dal.mark_password_checked(conn, su.id)
         has_2fa = await two_factor_dal.is_enabled(conn, su.id)
 
     if has_2fa:

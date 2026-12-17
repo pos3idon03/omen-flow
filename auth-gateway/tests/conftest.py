@@ -2,7 +2,6 @@
 
 import base64
 import itertools
-import json
 import time
 from datetime import timedelta
 from types import SimpleNamespace
@@ -10,11 +9,10 @@ from types import SimpleNamespace
 import bcrypt
 import httpx
 import pytest
-from supabase_auth.errors import AuthRetryableError
 
 from app.config import get_settings
 from app.dal import database
-from app.features.auth import password_service, supabase_auth
+from app.features.auth import password_service
 from app.features.auth.mock_users import load_mock_users
 from app.main import create_app
 from app.utils import jwt_tokens
@@ -47,6 +45,8 @@ def start(monkeypatch: pytest.MonkeyPatch):
         call.app = app
         return call
 
+    salt = bcrypt.gensalt
+    monkeypatch.setattr(bcrypt, "gensalt", lambda: salt(rounds=4))  # the real cost takes a quarter second for each hash
     limiter.reset()
     yield go
     limiter.reset()
@@ -56,68 +56,41 @@ def start(monkeypatch: pytest.MonkeyPatch):
 ANN, BOB, BOSS = (f"00000000-0000-0000-0000-00000000000{n}" for n in "abc")
 PASSWORD = "a-long-password-1"
 REAL = {
-    "AUTH_PROVIDER": "real", "SUPABASE_URL": "https://x.example", "SUPABASE_KEY": "made-up-anon",
-    "SUPABASE_SERVICE_ROLE_KEY": "made-up-service-role", "SUPABASE_DB_URL": "postgresql://made-up",
+    "AUTH_PROVIDER": "real", "AUTH_DB_URL": "postgresql://made-up",
     "TOTP_ENCRYPTION_KEY": base64.b64encode(b"k" * 32).decode(), "FRONTEND_URL": "https://chat.example",
+    "SMTP_HOST": "mail.example",
 }
+_HASH = bcrypt.hashpw(PASSWORD.encode(), bcrypt.gensalt(rounds=4)).decode()
 
 
 @pytest.fixture
 def real(start, monkeypatch):
-    """The gateway with real accounts: Ann (Viewer), Bob (no role) and the boss (Admin).
+    """The gateway with real accounts: Ann (Viewer), Bob (no role) and the boss (Admin), each with ``PASSWORD``.
 
     ``send`` asks as a visitor, ``by`` as a person who signed in just now, with ``as_role`` as their role if it is
     given. ``token`` is that of such a person. Each call has an address of its own, so that only a
-    test about limits meets one. ``passwords`` are those that Supabase knows, ``mail`` the reset links sent.
+    test about limits meets one. ``mail`` holds the reset links sent, ``password_is`` says whether one counts.
     """
     pool = FakePostgres()
-    gate = SimpleNamespace(
-        pool=pool, mail=[], passwords={}, supabase_down=False,
-        call=start(**REAL),
-    )
+    gate = SimpleNamespace(pool=pool, mail=[], call=start(**REAL))
     for user_id, name, role in ((ANN, "ann", "Viewer"), (BOB, "bob", None), (BOSS, "boss", "Admin")):
-        pool.add_user(user_id, f"{name}@example.com", username=name)
-        gate.passwords[f"{name}@example.com"] = (user_id, PASSWORD)
+        pool.add_user(user_id, f"{name}@example.com", _HASH, username=name)
         if role:
             pool.db.execute(
                 "INSERT INTO auth_gateway.platform_role_assignments (user_id, role) VALUES (?, ?)", (user_id, role),
             )
 
-    def sign_in(request: httpx.Request) -> httpx.Response:
-        if gate.supabase_down:
-            return httpx.Response(502, text="Bad gateway of postgresql://secret")
-        sent = json.loads(request.content)
-        user_id, password = gate.passwords.get(sent["email"], (None, None))
-        if password is None or sent["password"] != password:
-            return httpx.Response(400, json={"error_description": "Invalid login credentials"})
-        return httpx.Response(200, json={"user": {"id": user_id, "email": sent["email"], "user_metadata": {}}})
+    def user(email: str) -> dict | None:
+        return next((row for row in pool.rows("auth.users") if row["email"] == email), None)
 
-    def update_user(user_id: str, change: dict):
-        if gate.supabase_down:
-            raise AuthRetryableError("down at postgresql://secret", 502)
-        if "password" in change:
-            email = next(email for email, (known, _) in gate.passwords.items() if known == user_id)
-            gate.passwords[email] = (user_id, change["password"])
-        return SimpleNamespace(user=SimpleNamespace(user_metadata=change.get("user_metadata", {})))
-
-    def delete_user(user_id: str):
-        pool.db.execute("DELETE FROM auth.users WHERE id = ?", (user_id,))
+    def password_is(email: str, password: str) -> bool:
+        return bcrypt.checkpw(password.encode(), user(email)["encrypted_password"].encode())
 
     async def send_mail(to: str, link: str) -> None:
         gate.mail.append((to, link))
 
-    class Client(httpx.AsyncClient):
-        def __init__(self, **options):
-            super().__init__(**options, transport=httpx.MockTransport(sign_in))
-
-    salt = bcrypt.gensalt
-    monkeypatch.setattr(bcrypt, "gensalt", lambda: salt(rounds=4))  # the real cost takes seconds for each person
-    monkeypatch.setattr(supabase_auth, "httpx", SimpleNamespace(AsyncClient=Client))
     monkeypatch.setattr(password_service, "send_password_reset_email", send_mail)
     monkeypatch.setattr(database, "_pool", pool)
-    monkeypatch.setattr(database, "_supabase", SimpleNamespace(auth=SimpleNamespace(admin=SimpleNamespace(
-        update_user_by_id=update_user, delete_user=delete_user, generate_link=lambda link: None,
-    ))))
     addresses = (f"198.51.{a}.{b}" for a, b in itertools.product(range(256), range(256)))
 
     async def send(method: str, path: str, token: str | None = None, /, **body) -> httpx.Response:
@@ -126,7 +99,7 @@ def real(start, monkeypatch):
 
     def token(who: str, role: str | None = None, *, ago: timedelta = timedelta()) -> str:
         return jwt_tokens.issue_access_token(
-            user_id=who, username="x", email=next(e for e, (known, _) in gate.passwords.items() if known == who),
+            user_id=who, username="x", email={ANN: "ann@example.com", BOB: "bob@example.com", BOSS: "boss@example.com"}[who],
             platform_role=role, workflow_access=[], auth_time=time.time() - ago.total_seconds(),
         )
 
@@ -143,5 +116,5 @@ def real(start, monkeypatch):
         return await send(method, path, token(who, as_role), **body)
 
     gate.app = gate.call.app
-    gate.send, gate.by, gate.token, gate.has_role = send, by, token, has_role
+    gate.send, gate.by, gate.token, gate.has_role, gate.user, gate.password_is = send, by, token, has_role, user, password_is
     return gate

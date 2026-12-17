@@ -1,15 +1,12 @@
-"""Profile management: update display name, avatar via Supabase user_metadata."""
+"""Profile management: display name and avatar, kept in auth.users.raw_user_meta_data."""
 
 import logging
 from uuid import UUID
 
-from supabase_auth.errors import AuthApiError
-
-from app.dal import database
+from app.dal import database, user_dal
 
 logger = logging.getLogger(__name__)
 
-ALLOWED_AVATAR_PREFIXES = ("avatar:", "https://", "http://")
 MAX_AVATAR_URL_LENGTH = 2048
 
 
@@ -26,7 +23,7 @@ async def update_profile(
     display_name: str | None = None,
     avatar_url: str | None = None,
 ) -> dict:
-    """Update user_metadata fields in Supabase auth.users.
+    """Merge the given fields into the user's metadata.
 
     Returns the updated metadata dict.
     """
@@ -45,14 +42,10 @@ async def update_profile(
     if not updates:
         raise ProfileUpdateError("No fields to update")
 
-    sb = database.get_supabase()
-    try:
-        result = sb.auth.admin.update_user_by_id(
-            str(user_id),
-            {"user_metadata": updates},
-        )
-    except AuthApiError as exc:
-        logger.error("Failed to update profile for %s: %s", user_id, exc.message)
-        raise ProfileUpdateError("Failed to update profile") from None
-
-    return result.user.user_metadata if result.user else updates
+    pool = await database.get_pool()
+    async with pool.acquire() as conn:
+        metadata = await user_dal.update_metadata(conn, user_id, updates)
+    if metadata is None:
+        logger.error("Failed to update profile for %s: no such user", user_id)
+        raise ProfileUpdateError("Failed to update profile")
+    return metadata
