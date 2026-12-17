@@ -3,7 +3,8 @@
  *
  * `value` is the LiteLLM provider prefix: the backend builds the model string
  * as `${vendor_name}/${model_name}` (see llm_provider._extract_model_string),
- * so it must match a value in `litellm.provider_list` exactly.
+ * so it must match a value in `litellm.provider_list` exactly. TypeSafe is the exception: the backend asks
+ * its System One API itself (app/features/decisions), not through LiteLLM.
  */
 export const LITELLM_PROVIDERS: { value: string; label: string }[] = [
   { value: 'anthropic', label: 'Anthropic' },
@@ -41,6 +42,7 @@ export const LITELLM_PROVIDERS: { value: string; label: string }[] = [
   { value: 'hosted_vllm', label: 'vLLM (self-hosted)' },
   { value: 'litellm_proxy', label: 'LiteLLM Proxy' },
   { value: 'openai_like', label: 'OpenAI-compatible endpoint' },
+  { value: 'typesafe', label: 'TypeSafe (Jev, System One API)' },
 ];
 
 /** Provider dropdown options, keeping an unlisted current value selectable. */

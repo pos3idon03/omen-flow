@@ -177,3 +177,10 @@ describe('LLMVendorsPage', () => {
     });
   });
 });
+
+describe('the vendors to choose from', () => {
+  it('include TypeSafe, whose System One API answers decisions', async () => {
+    const { getLiteLLMProviderOptions } = await import('../types/litellmProviders');
+    expect(getLiteLLMProviderOptions()).toContainEqual({ value: 'typesafe', label: 'TypeSafe (Jev, System One API)' });
+  });
+});
