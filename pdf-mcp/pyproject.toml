@@ -1,13 +1,15 @@
 [project]
 name = "pdf-mcp"
 version = "0.1.0"
-description = "MCP Server for converting Office documents (.docx, .pptx) to PDF via Gotenberg"
+description = "MCP Server for designing PDFs and converting Office documents (.docx, .pptx) to PDF via Gotenberg"
 requires-python = ">=3.12"
 dependencies = [
     "mcp[cli]>=1.6.0,<2",
     "pydantic>=2.11.0",
     "httpx>=0.28.0",
     "tenacity>=9.0.0",
+    "Pillow>=10.0.0",
+    "pypdf>=6.21.4",
 ]
 
 [build-system]

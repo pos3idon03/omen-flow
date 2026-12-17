@@ -19,6 +19,7 @@ tests
 !/powerpoint-mcp/tests/
 !/word-mcp/tests/
 !/excel-mcp/tests/
+!/pdf-mcp/tests/
 .env
 .env.*example
 .env.production
