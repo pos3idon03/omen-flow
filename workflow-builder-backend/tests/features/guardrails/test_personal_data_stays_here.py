@@ -3,7 +3,7 @@
 from types import SimpleNamespace
 
 import pytest
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, SystemMessage
 from langgraph.checkpoint.memory import MemorySaver
 
 from app.features.guardrails.pii_guardrails import wrap_with_pii_guard
@@ -51,9 +51,12 @@ class Model:
         return AIMessage(content=self.answer)
 
     async def astream(self, messages, **kwargs):
-        self.got = messages
-        for half in (self.answer[:2], self.answer[2:]):
-            yield AIMessage(content=half)
+        """What ``ainvoke`` says, in two chunks."""
+        said = await self.ainvoke(messages)
+        yield AIMessageChunk(content=said.content[:2])
+        yield AIMessageChunk(
+            content=said.content[2:], tool_calls=said.tool_calls, response_metadata=said.response_metadata, id=said.id,
+        )
 
 
 def guarded(model, **config):
@@ -189,6 +192,20 @@ async def test_also_while_the_answer_is_streamed():
     given = [HumanMessage(["ann@example.com", PICTURES[0]])]
     said = [part.content async for part in guarded(model, hold_back_images=True).astream(given)]
     assert said == ["fi", "ne"] and model.got[0].content[0] == "[REDACTED_EMAIL]" and "id-card" not in str(model.got)
+
+
+async def test_an_answer_is_read_whole_while_it_is_streamed():
+    """A value can be in two chunks. The agent loop streams each answer, so it is read once it is all there."""
+    model = Model("Write to bob@example.com")
+    reply = await invoke_model(guarded(model, apply_to_output=True), [HumanMessage("Hi")], adapter=GEMINI)
+    assert reply.content == "Write to [REDACTED_EMAIL]"
+
+
+async def test_the_whole_answer_of_a_model_that_does_not_stream_is_read_too():
+    """Such as Gemini with tools: its stream is one whole answer at the end."""
+    model = ScriptedModel(script=["Write to bob@example.com"], seen=[])
+    reply = await invoke_model(guarded(model, apply_to_output=True), [HumanMessage("Hi")], adapter=GEMINI)
+    assert reply.content == "Write to [REDACTED_EMAIL]"
 
 
 async def test_also_in_the_deep_mode():

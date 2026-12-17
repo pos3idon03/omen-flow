@@ -214,7 +214,7 @@ def late(plan, team, monkeypatch):
             if not asked:
                 yield chunk
         if asked:
-            yield 'data: {"type": "terminated", "message": "time is over"}\n\n'
+            yield 'data: {"type": "terminated", "reason": "idle", "message": "time is over"}\n\n'
 
     monkeypatch.setattr(agent_tester, "_stream_graph_events", too_late)
     three_steps(team, asks(call("create_note", "c2", text="hi")), "Noted.")
@@ -370,7 +370,7 @@ async def test_a_time_out_while_the_question_is_stored_does_not_go_on(plan, team
         return question
 
     monkeypatch.setattr(reviewer_questions, "ask", slow)
-    monkeypatch.setattr(deep_agent_orchestrator, "_get_step_timeout", lambda: 0.4)
+    monkeypatch.setattr(deep_agent_orchestrator, "_step_idle_seconds", lambda: 0.4)
     assert (await plan())["status"] == "waiting"
     assert plan.types()[-1] == WAITING and len(rows("pending")) == 1 and team.ran == []
 

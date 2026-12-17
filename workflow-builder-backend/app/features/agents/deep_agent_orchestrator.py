@@ -19,6 +19,7 @@ All traces are grouped under a single parent span in Phoenix for end-to-end visi
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import re
 from contextlib import aclosing, contextmanager
@@ -29,6 +30,7 @@ from typing import Any, AsyncGenerator, AsyncIterator, Iterable
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from app.graph.nodes.agent_node.modes import WITHOUT_TOOLS
+from app.utils import config as app_config
 from app.utils.config import get_env_int
 
 from app.dal import agent_dal, deep_agent_conversation_dal, tool_dal
@@ -628,9 +630,32 @@ async def stream_plan(
     yield _sse_event({"type": "done"})
 
 
-def _get_step_timeout() -> int:
-    """Per-step execution timeout in seconds. Default 300 (5 min)."""
-    return max(60, get_env_int("DEEP_AGENT_STEP_TIMEOUT", 300))
+_ROOM_TO_TRY_AGAIN = 90  # seconds, for a call that hangs to be given up, to wait and to be asked again or another model
+
+
+def _step_idle_seconds() -> float:
+    """How long the agent of a step may do nothing before the step is stopped.
+
+    By default the limit of a model call and ``_ROOM_TO_TRY_AGAIN``, so that a call that hangs is tried again or goes to
+    the fallback models before the step is given up: the wait before another try sends nothing. At least 10 s, as each
+    step is checked only at the heartbeat of its stream. However long it works, it may go on while it does something.
+    ``DEEP_AGENT_JOB_TIMEOUT`` ends a plan that never ends.
+    """
+    call = app_config.get_llm_idle_seconds()
+    step = get_env_int("DEEP_AGENT_STEP_IDLE_SECONDS", 0)
+    if not step:
+        return call + _ROOM_TO_TRY_AGAIN
+    if step < call + _ROOM_TO_TRY_AGAIN:
+        _warn_step_idle_short(step, call)
+    return max(10, step)
+
+
+@functools.cache  # once for each setting
+def _warn_step_idle_short(step: int, call: float) -> None:
+    logger.warning(
+        "DEEP_AGENT_STEP_IDLE_SECONDS=%s is less than the call limit %ss and %ss: a call that hangs may not be "
+        "tried again before its step is stopped", step, call, _ROOM_TO_TRY_AGAIN,
+    )
 
 
 @dataclass
@@ -640,7 +665,7 @@ class _Went:
     raw_result: str = "(no output)"
     summary: str = ""  # empty when it failed or asks
     error: str | None = None  # why it failed, in our own words. The plan goes on
-    partial: str = ""  # what the app is told in addition, when it took too long
+    partial: str = ""  # what the app is told in addition, when it was stopped
     clarification: dict[str, Any] | None = None  # what it asks the user
     waiting: bool = False  # for a reviewer
     failed: str | None = None  # why the plan cannot go on
@@ -718,9 +743,9 @@ async def _run_step(run: _Execution, step: dict[str, Any]) -> AsyncIterator[dict
     The events are ``step_start``, those of the tools, and at last ``step_done``,
     ``step_clarification`` if the agent asks the user something, or ``step_error``.
 
-    Each step may take ``_get_step_timeout``. After that it is done with what the
-    agent has said so far, or failed if that is not much. A step that failed
-    has no ``step_done``, whatever its agent had said.
+    A step is stopped when its agent does nothing for ``_step_idle_seconds``. Then it is
+    done with what the agent has said so far, or failed if that is not much. A step
+    that failed has no ``step_done``, whatever its agent had said.
     """
     from app.features.agents import waiting_steps
     from app.features.workflow.agent_tester import run_standalone_agent_stream
@@ -763,8 +788,8 @@ async def _run_step(run: _Execution, step: dict[str, Any]) -> AsyncIterator[dict
         if run.tracer
         else _noop_span()
     )
-    timed_out = False
-    step_timeout = _get_step_timeout()
+    went_idle = stopped = False
+    idle = _step_idle_seconds()
     waits_for = run.waits_for(step)
 
     with step_span_ctx:
@@ -774,7 +799,7 @@ async def _run_step(run: _Execution, step: dict[str, Any]) -> AsyncIterator[dict
                 message=message,
                 requester_user_id=run.user_id,
                 project_name_override=get_main_agentic_input_project_name(),
-                timeout_seconds=step_timeout,
+                idle_seconds=idle,
                 source_override="deep_agent_orchestrator",
                 workflow_name_override=run.workflow_name,
                 waits_for=waits_for,
@@ -802,14 +827,9 @@ async def _run_step(run: _Execution, step: dict[str, Any]) -> AsyncIterator[dict
                     elif event_type == "error":
                         error, may_wait = event.get("message") or "Agent error", bool(event.get("may_wait"))
                     elif event_type == "terminated":
-                        timed_out = True
+                        # A run that was stopped is ended as such; one whose reader left is cancelled anyway.
+                        went_idle, stopped = event.get("reason") == "idle", event.get("reason") == "stopped"
 
-        except asyncio.TimeoutError:
-            timed_out = True
-            logger.warning(
-                "Deep agent step %d (%s) timed out after %ds",
-                step_num, agent_name, step_timeout,
-            )
         except Exception as exc:
             logger.error(
                 "Deep agent step %d (%s) failed: %s",
@@ -817,6 +837,8 @@ async def _run_step(run: _Execution, step: dict[str, Any]) -> AsyncIterator[dict
             )
             error = error or STEP_FAILED_MESSAGE
 
+    if stopped:
+        raise RunStoppedError()
     if question:
         run.went.failed = await waiting_steps.begin_waiting(waits_for, question)
         run.went.waiting = not run.went.failed
@@ -826,7 +848,7 @@ async def _run_step(run: _Execution, step: dict[str, Any]) -> AsyncIterator[dict
     if may_wait:
         run.went.failed = waiting_steps.NOT_KNOWN
         return
-    if timed_out or error:
+    if went_idle or error:
         # The plan goes on. The agent may have asked all the same, just before it was cut off.
         await waiting_steps.close_questions(run.run_id, "plan_went_on", waiting_steps.WENT_ON)
 
@@ -835,21 +857,21 @@ async def _run_step(run: _Execution, step: dict[str, Any]) -> AsyncIterator[dict
         run.went = _Went(said, error=error)
         return
 
-    if timed_out:
+    if went_idle:
         if len(said) > _PARTIAL_OUTPUT_THRESHOLD:
-            note = f"(Step timed out after {step_timeout}s — partial output shown)\n\n{said}"
+            note = f"(Step stopped: no progress for {idle:g}s — partial output shown)\n\n{said}"
             run.went = _Went(said, note)
             yield {
                 "type": "step_done",
                 "step": step_num,
                 "result": note,
                 "raw_output": said,
-                "timed_out": True,
+                "went_idle": True,
             }
             return
 
         run.went = _Went(
-            said, error=f"Step timed out after {step_timeout}s.", partial=f" Partial output: {said}" if said else "",
+            said, error=f"Step stopped: no progress for {idle:g}s.", partial=f" Partial output: {said}" if said else "",
         )
         yield {"type": "step_error", "step": step_num, "content": run.went.told}
         return

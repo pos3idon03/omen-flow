@@ -329,8 +329,8 @@ async def test_an_approval_without_a_target_type_is_a_workflows(run, rows, work,
 
 
 async def test_a_chat_is_kept_alive_while_a_tool_works(agents, team, monkeypatch):
-    real, gate = agent_tester._iter_with_heartbeat, Gate()
-    monkeypatch.setattr(agent_tester, "_iter_with_heartbeat", lambda steps: real(steps, 0.01))
+    gate = Gate()
+    monkeypatch.setattr(agent_tester, "_HEARTBEAT_INTERVAL_S", 0.01)
     team.during["create_note"] = gate
     team.says(asks(call("create_note", "c1", text="hi")), "Done.")
     told: list[str] = []

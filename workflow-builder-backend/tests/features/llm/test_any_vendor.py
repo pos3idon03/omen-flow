@@ -2,6 +2,7 @@
 
 import asyncio
 import copy
+import json
 import logging
 
 import httpx
@@ -258,18 +259,26 @@ async def test_only_gemini_says_in_its_finish_reason_that_a_call_is_broken(confi
 
 
 async def test_gemini_is_also_told_of_a_broken_call_that_litellm_makes_an_error_of(monkeypatch):
-    """LiteLLM raises this when there is nothing else in the reply. To ask the same again would not help."""
+    """LiteLLM raises this when there is nothing else in the reply. To ask the same again would not help.
+
+    In a stream LiteLLM says "stop" instead, so the model of the adapter streams no reply with tools.
+    """
     async def answer(_self, url, **_kwargs):
         sent.append(_kwargs)
         parts, reason = ([], "MALFORMED_FUNCTION_CALL") if len(sent) == 1 else ([{"text": "Done"}], "STOP")
-        return httpx.Response(200, request=httpx.Request("POST", url), json={
+        reply = {
             "candidates": [{"content": {"role": "model", "parts": parts}, "finishReason": reason, "index": 0}],
             "usageMetadata": {"promptTokenCount": 1, "candidatesTokenCount": 1, "totalTokenCount": 2},
-        })
+        }
+        if "alt=sse" not in url:
+            return httpx.Response(200, request=httpx.Request("POST", url), json=reply)
+        return httpx.Response(200, request=httpx.Request("POST", url), content=f"data: {json.dumps(reply)}\n\n".encode())
 
     sent = []
     monkeypatch.setattr(AsyncHTTPHandler, "post", answer)
-    model = ChatLiteLLM(model="gemini/gemini-2.5-flash", api_key="x", max_retries=0)
+    tool = {"type": "function", "function": {"name": "send_mail", "parameters": {"type": "object", "properties": {}}}}
+    built = adapter_for(GEMINI).build_chat_model("gemini/gemini-2.5-flash", temperature=0, api_key="x")
+    model = built.model_copy(update={"max_retries": 0}).bind_tools([tool])
     assert (await ask(GEMINI, model)).content == "Done"
     assert ["invalid syntax" in str(request) for request in sent] == [False, True]
 
@@ -335,12 +344,20 @@ async def test_the_signed_thinking_of_anthropic_goes_back_with_its_tool_call(mon
     sent = []
 
     async def answer(**kwargs):
+        """As LiteLLM streams it: the thinking, then the same signed, then the call."""
         sent.append(kwargs["messages"])
-        return litellm.ModelResponse(model="claude", choices=[{"finish_reason": "tool_calls", "message": {
-            "role": "assistant", "content": "",
-            "thinking_blocks": [{"type": "thinking", "thinking": "Hm", "signature": "signed"}],
-            "tool_calls": [{"id": "c", "type": "function", "function": {"name": "send_mail", "arguments": "{}"}}],
-        }}])
+        call = {"index": 0, "id": "c", "type": "function", "function": {"name": "send_mail", "arguments": "{}"}}
+        deltas = [
+            ({"role": "assistant", "content": "", "thinking_blocks": [{"type": "thinking", "thinking": "Hm"}]}, None),
+            ({"thinking_blocks": [{"type": "thinking", "thinking": "Hm", "signature": "signed"}]}, None),
+            ({"tool_calls": [call]}, "tool_calls"),
+        ]
+
+        async def chunks():
+            for delta, reason in deltas:
+                yield litellm.ModelResponseStream(model="claude", choices=[{"delta": delta, "finish_reason": reason}])
+
+        return chunks()
 
     monkeypatch.setattr(litellm, "acompletion", answer)
     tool = {"type": "function", "function": {"name": "send_mail", "parameters": {"type": "object", "properties": {}}}}
@@ -454,3 +471,19 @@ def test_each_library_takes_the_word_that_forces_a_tool(config):
 ])
 def test_langchain_has_its_own_names_for_the_vendors(model, name):
     assert langchain_model(model) == name
+
+
+@pytest.mark.parametrize("config", [GEMINI, OPENAI, ANTHROPIC], ids=["gemini", "openai", "anthropic"])
+async def test_a_call_through_litellm_has_the_request_limit(config, monkeypatch):
+    """Without it LiteLLM waits 600 s for each try. For a stream it is the limit of each read, not of the whole."""
+    async def answer(**kwargs):
+        sent.append(kwargs)
+        return litellm.ModelResponse(model="m", choices=[{"finish_reason": "stop", "message": {"role": "assistant", "content": "Hi"}}])
+
+    sent = []
+    monkeypatch.setattr(litellm, "acompletion", answer)
+    model = adapter_for(config).build_chat_model(f"{config['vendor_name']}/{config['name']}", temperature=0, api_key="x")
+
+    await model.ainvoke([HumanMessage("Hi")])
+
+    assert sent[0]["timeout"] == 300

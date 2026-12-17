@@ -110,6 +110,7 @@ CALLS = [
     {"type": "tool_result", "name": "search", "content": "found"}, {"type": "tool_call"}, *ends("Found it."),
 ]
 DONE = ends("Done.")
+IDLE = {"type": "terminated", "reason": "idle"}
 AGENTS = {
     "all done": [CALLS, ends("Sent."), ends("Noted.")],
     "only the end says it": [[{"type": "done", "response": "At the end."}], DONE, DONE],
@@ -119,9 +120,9 @@ AGENTS = {
     "agent error without words": [[{"type": "error"}], DONE, DONE],
     "agent raises": [[{"type": "chunk", "content": "Half"}, BROKEN], DONE, DONE],
     "agent raises a sentence": [[WorkflowBuilderError(runs.SENTENCE)], DONE, DONE],
-    "too long, with much": [[{"type": "chunk", "content": LONG}, {"type": "terminated"}], DONE, DONE],
-    "too long, with little": [[{"type": "thinking", "content": "Half"}, asyncio.TimeoutError()], DONE, DONE],
-    "too long, with nothing": [[{"type": "terminated"}], DONE, DONE],
+    "too long, with much": [[{"type": "chunk", "content": LONG}, IDLE], DONE, DONE],
+    "too long, with little": [[{"type": "thinking", "content": "Half"}, IDLE], DONE, DONE],
+    "too long, with nothing": [[IDLE], DONE, DONE],
     "only says what it will do": [ends("I will now send the mail."), DONE, DONE],
     "asks the user": [DONE, ends(ASKS)],
     "every step fails": [[BROKEN], [BROKEN], [BROKEN]],
@@ -257,3 +258,12 @@ async def test_a_worker_that_cannot_tell_an_event(story, monkeypatch, kind):
 
 def agree(case: str, lines: list[str]) -> None:
     runs.agree(case, lines, GOLDEN)
+
+
+async def test_a_step_whose_run_was_stopped_stops_the_plan_and_did_not_go_idle(story):
+    stopped = {"type": "terminated", "reason": "stopped", "message": "This was stopped."}
+    await story.go([[{"type": "chunk", "content": "Half"}, stopped], DONE, DONE])
+
+    told = story.redis.events("r1")
+    assert "no progress" not in json.dumps(told) and "step_error" not in [event["type"] for event in told]
+    assert told[-1]["type"] == "terminated" and len(story.given) == 1

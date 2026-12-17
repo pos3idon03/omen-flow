@@ -51,7 +51,14 @@ class Hosted:
             message |= {"content": "", "tool_calls": [
                 {"id": "p", "type": "function", "function": {"name": "PlanDecision", "arguments": plan}},
             ]}
-        return {"choices": [{"message": message}], "usage": {}}
+        if not kwargs.get("stream"):
+            return {"choices": [{"message": message}], "usage": {}}
+
+        async def streamed():  # an agent asks for a stream: the reply is one chunk here
+            calls = [{**call, "index": index} for index, call in enumerate(message.get("tool_calls", []))]
+            yield {"choices": [{"delta": {**message, "tool_calls": calls or None}, "finish_reason": "stop"}]}
+
+        return streamed()
 
     def given(self, name: str) -> list[str]:
         """What a model was sent, one text for each time."""
