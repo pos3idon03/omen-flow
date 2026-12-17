@@ -89,7 +89,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        service: [powerpoint-mcp]
+        service: [powerpoint-mcp, word-mcp, excel-mcp, pdf-mcp]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -99,8 +99,16 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends fonts-liberation fonts-crosextra-carlito
+      - name: Gotenberg as in docker-compose.yml, and what reads its PDFs
+        if: matrix.service == 'pdf-mcp'
+        run: |
+          docker run -d -p 3000:3000 gotenberg/gotenberg:8
+          sudo apt-get install -y --no-install-recommends poppler-utils fontconfig
+          timeout 60 sh -c 'until curl -sf http://localhost:3000/health; do sleep 1; done'
       - run: pip install pytest ./${{ matrix.service }}
       - run: python -m pytest ${{ matrix.service }}/tests
+        env:
+          GOTENBERG_URL: http://localhost:3000
 
   postgres:
     name: Migrations and queries in a real Postgres
@@ -123,6 +131,7 @@ jobs:
       - run: sh tests/migrations/run_081.sh
       - run: sh tests/migrations/run_082.sh
       - run: sh tests/migrations/run_083.sh
+      - run: sh tests/migrations/run_086.sh
       - run: pip install -r requirements.txt
       - run: PYTHON=python sh tests/postgres/run_old_plan_records.sh
 

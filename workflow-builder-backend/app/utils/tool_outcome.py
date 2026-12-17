@@ -72,6 +72,8 @@ _REFUSED = re.compile(
     | error\ invoking\ tool\ ["'][\w.:-]+["']\ with\ kwargs\ .*               # LangGraph, when the schema does not fit
     | ["']?[\w.:-]+["']?\ is\ not\ a\ valid\ tool\b .*
     | unknown\ tool:?\ ["']?[\w.:-]+["']?
+    | the\ (?:deck|document|workbook|pdf)\ was\ not\ made\.\ .*             # our file services and the check before them
+    | nothing\ was\ changed\.\ (?:(?:slides|parts|pages|sheets\ and\ rows)\ are\ numbered|these\ sentences|the\ service\ that\ prints)\b .*
     | (?:missing|empty)\ required\ (?:argument|parameter|field)s?(?:: [\w\s,"']+)?
     | ["']?\w+["']?\ is\ (?:a\ )?required(?:\ (?:argument|parameter|field|property))?
     | invalid\ (?:argument|parameter)s?(?::\ [\w\s,"']+)?
@@ -178,6 +180,12 @@ def unknown_tool_answer(call: dict[str, Any], tool_names: Iterable[str]) -> Tool
 def is_unknown_tool_answer(message: ToolMessage) -> bool:
     """Known by its mark, as a tool can answer with the same text."""
     return bool(message.additional_kwargs.get(UNKNOWN_TOOL))
+
+
+def not_allowed(result: ToolMessage) -> bool:
+    """Whether a reviewer or a rule did not let this call through. Then the same call must not be asked for again."""
+    marks = result.additional_kwargs
+    return bool(marks.get("rejected_by_reviewer") or marks.get("not_allowed"))
 
 
 def outcome_of(result: ToolMessage) -> Literal["done", "nothing", "unknown"]:

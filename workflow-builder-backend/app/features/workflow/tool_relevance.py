@@ -36,21 +36,22 @@ _KEYWORD_TO_SOURCES: list[tuple[re.Pattern[str], list[str]]] = [
      ["google_maps_toolkit"]),
 
     # Documents -- Word
-    (re.compile(r"\b(?:word|docx|document\s+creat|create\s+(?:a\s+)?document|report\s+creat|write\s+(?:a\s+)?report)\b", re.I),
+    (re.compile(r"\b(?:word|docx|document\s+creat|create\s+(?:a\s+)?document|report\s+creat|write\s+(?:a\s+)?report|letters?|proposals?|"
+                r"(?:meeting\s+)minutes|minutes\s+of|έγγραφ\w+|αναφορ[άέ]\w*|εκθέσ\w+|έκθεσ\w+|επιστολ\w+|προσφορ[άέ]\w*|πρακτικ[άώ]\w*)\b", re.I),
      ["word_toolkit"]),
     (re.compile(r"\b(?:template|placeholder|fill\s+in)\b", re.I),
      ["word_toolkit"]),
 
     # Documents -- Excel
-    (re.compile(r"\b(?:excel|xlsx|spreadsheet|workbook)\b", re.I),
+    (re.compile(r"\b(?:excel|xlsx|spreadsheets?|workbooks?|budgets?|(?:υπο)?λογιστικ\w+\s+φύλλ\w+|προϋπολογισμ\w+)\b", re.I),
      ["excel_toolkit"]),
 
     # Documents -- PowerPoint
-    (re.compile(r"\b(?:powerpoint|pptx|presentation|slide(?:s)?)\b", re.I),
+    (re.compile(r"\b(?:powerpoint|pptx|presentations?|slides?|decks?|παρουσ[ιί][αά]σ\w+|διαφάνει\w+)\b", re.I),
      ["powerpoint_toolkit"]),
 
     # Documents -- PDF
-    (re.compile(r"\b(?:pdf|convert\s+to\s+pdf)\b", re.I),
+    (re.compile(r"\b(?:pdfs?|convert\s+to\s+pdf|brochures?|flyers?|leaflets?|certificates?|φυλλάδι\w*|μπροσούρ\w+|πιστοποιητικ\w+)\b", re.I),
      ["pdf_toolkit"]),
 
     # Documents -- general file ops

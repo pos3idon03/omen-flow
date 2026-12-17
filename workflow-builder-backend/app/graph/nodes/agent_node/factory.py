@@ -19,14 +19,16 @@ others see of it in ``reporting``.
 """
 
 import functools
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Callable
 
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, ToolMessage
 from langgraph.errors import GraphBubbleUp
 
-from app.features.workflow.agent_text import is_failed_text, said_by_agent
+from app.features.claims.check import add_to_material, material_of_run
+from app.features.workflow.agent_text import is_failed_text, not_made, said_by_agent
 from app.features.workflow.llm_provider import fallback_models, model_in_use
 from app.features.workflow.memory_retriever import memories_for
 from app.features.workflow.pause_gate import questions_of_this_step
@@ -106,11 +108,16 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
     tool_names = {getattr(t, "name", "") for t in agent.tools.tools if hasattr(t, "name")}
 
     async def agent_node(state: WorkflowState) -> dict[str, Any]:
-        run_call = approved_call(state, settings, agent.bound.tool_map)
         # For each run: an agent can live for days, and the shared folder does not keep the files of its templates so long.
         templates = settings.template_ids and await build_template_context(
             settings.template_ids, settings.node_name, available_tool_names=tool_names,
         )
+
+        async def run_call(call: dict[str, Any], transcript: list[Any]) -> Any:
+            given = read_input(state, settings, agent.prompt, templates or "", list(agent.bound.tool_map))
+            with _material(agent, state, templates or "", given, transcript):
+                return await approved_call(state, settings, agent.bound.tool_map)(call)
+
         with once_it_has_acted(), memories_for(state.get("agent_id"), config.get("extra_skills") or ()):
             try:
                 return await run_in_steps(
@@ -181,7 +188,8 @@ async def _work(
         return {"result": limit_result(given.count, settings)}
 
     try:
-        done = await _work_on(agent, state, given, transcript, queued)
+        with _material(agent, state, templates, given, transcript):
+            done = await _work_on(agent, state, given, transcript, queued)
     except GraphBubbleUp:  # a deep agent's tool asks a reviewer
         await agent.reporter.waits()
         raise
@@ -190,6 +198,20 @@ async def _work(
     elif "result" in done:
         await agent.reporter.status("idle")
     return done
+
+
+def _material(
+    agent: _Agent, state: WorkflowState, templates: str, given: RunInput, transcript: list[Any],
+) -> AbstractContextManager[None]:
+    """What the documents that the agent writes are compared with. Its own words are no support for them."""
+    settings = agent.settings
+    prompt = settings.prompt_data or {}
+    return material_of_run(
+        None if settings.is_image_model else agent.model.llm,
+        [*given.messages, *(m for m in transcript if isinstance(m, ToolMessage))],
+        given.instruction, prompt.get("role"), prompt.get("task"), prompt.get("constraints"),
+        templates, state.get("soul_summary"), state.get("memory_context"),
+    )
 
 
 async def _work_on(
@@ -243,6 +265,7 @@ async def _work_on(
             messages = await prepend_rag_context(
                 messages, tools.knowledge, settings.node_name, settings.pii_guard_config,
             )
+            add_to_material(messages)
         messages, (said, status, waiting) = await _first_attempt(
             agent, state, messages, work, request_text=request_text, transcript=transcript, asked=asked,
         )
@@ -386,6 +409,12 @@ async def _judge_and_report(
         # What reads JSON takes no other text. The feedback tells it.
         said = _tell_the_person(said, [] if settings.output_format == "json" else unknown)
 
+    if status.startswith("success") and (missing := not_made(said)):
+        if status == "success":
+            status = "success:partial"
+        if settings.output_format != "json":
+            said = _with_line(said, missing)
+
     for msg in said:
         if isinstance(msg, AIMessage) and not (msg.additional_kwargs or {}).get("agent"):
             msg.additional_kwargs["agent"] = settings.node_name
@@ -394,6 +423,14 @@ async def _judge_and_report(
     result = result_of(said, status, feedback, count, settings)
     await log_the_end(reporter, state, usage, started_at)
     return {"result": result}
+
+
+def _with_line(said: list[Any], line: str) -> list[Any]:
+    """These messages with ``line`` at the end of the answer."""
+    at = next((i for i in reversed(range(len(said))) if said_by_agent(said[i])), None)
+    if at is None:
+        return [*said, AIMessage(content=line)]
+    return [*said[:at], said[at].model_copy(update={"content": joined_content(said[at].content, line)}), *said[at + 1:]]
 
 
 def _tell_the_person(said: list[Any], unknown: list[str]) -> list[Any]:

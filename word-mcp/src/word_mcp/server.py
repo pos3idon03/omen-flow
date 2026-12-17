@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+import anyio
+import anyio.to_thread
 from mcp.server.fastmcp import FastMCP
 
 from word_mcp.schemas import (
@@ -30,10 +32,50 @@ from word_mcp.schemas import (
     ValidateDocumentAccessibilityInput,
 )
 from word_mcp import document_manager
+from word_mcp.designer import document
+from word_mcp.designer.plan import describe
 
 _logger = logging.getLogger(__name__)
 
 mcp = FastMCP("word-mcp")
+
+_FEW = anyio.CapacityLimiter(4)  # a large file takes hundreds of MB while it is drawn, and the container has 1 GB
+
+
+# ===========================================================================
+# Designed documents: the model writes a plan, and the program draws it
+# ===========================================================================
+
+@mcp.tool(description=describe())
+async def design_document(
+    filename: str,
+    title: str,
+    language: str,
+    parts: list[dict[str, Any]],
+    theme: dict[str, Any] | None = None,
+    page_size: str = "A4",
+) -> str:
+    return await anyio.to_thread.run_sync(document.design_document, filename, title, language, parts, theme, page_size,
+                                         limiter=_FEW)
+
+
+@mcp.tool(description=f"""Change a document that design_document made. Read it first with read_document_plan.
+
+changes is a list of:
+{document.describe_changes()}
+All numbers mean the parts as they were before this call. The whole document is drawn again, with the same look.
+A document that somebody changed by hand is refused, so that their work is not lost.""")
+async def revise_document(filename: str, changes: list[dict[str, Any]]) -> str:
+    return await anyio.to_thread.run_sync(document.revise_document, filename, changes, limiter=_FEW)
+
+
+@mcp.tool()
+async def read_document_plan(filename: str) -> str:
+    """Read the plan of a document that design_document made: title, language, page size, theme and each part by its number.
+
+    Use it before revise_document.
+    """
+    return await anyio.to_thread.run_sync(document.read_document_plan, filename, limiter=_FEW)
 
 
 # ===========================================================================

@@ -109,3 +109,14 @@ def iter_range_cells(range_str: str) -> list[tuple[str, int]]:
         for col_idx in range(start_idx, end_idx + 1):
             cells.append((index_to_col_letter(col_idx), row))
     return cells
+
+
+def sanitize_image_path(image_path: str) -> str:
+    """Return the path of a picture in the workdir. Folders in the name are dropped."""
+    name = os.path.basename(image_path.strip())
+    if not name:
+        raise ValueError("image_path cannot be empty")
+    full = os.path.join(WORKDIR, name)
+    if not os.path.isfile(full) or os.path.islink(full):
+        raise FileNotFoundError(f"Image file '{name}' not found in workdir")
+    return full

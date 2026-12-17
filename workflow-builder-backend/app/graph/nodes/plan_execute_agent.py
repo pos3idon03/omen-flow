@@ -26,10 +26,10 @@ from app.features.workflow.agent_text import failed_text, note
 from app.graph.nodes.agent_node.manuals import Manuals
 from app.graph.nodes.agent_node.tool_recovery_middleware import ToolRecoveryMiddleware
 from app.utils.image_upload import extract_and_upload_images, keep_notice
-from app.utils.llm_compat import FallbackModel, VendorAdapter, extract_last_ai_text, invoke_model
+from app.utils.llm_compat import FallbackModel, VendorAdapter, ask_for_text, extract_last_ai_text, invoke_model
 from app.utils.logger import get_logger
 from app.utils.model_errors import name_for_logs
-from app.utils.tool_outcome import names_of, notices, writes_by_outcome
+from app.utils.tool_outcome import changes_outside, names_of, notices, writes_by_outcome
 
 logger = get_logger(__name__)
 
@@ -44,7 +44,7 @@ _DOWNLOAD_TOOLS = frozenset({
     "get_document_download_link",
 })
 
-_CREATION_PREFIXES = ("excel_", "powerpoint_", "pdf_", "document_")
+_CREATION_PREFIXES = ("excel_", "powerpoint_", "pdf_", "word_", "document_")
 
 
 def _has_download_link_tool(completed: list[str]) -> bool:
@@ -301,7 +301,7 @@ async def _execute_step(
         if completed_tools_across_steps:
             creation_tools = [
                 t for t in completed_tools_across_steps
-                if t.startswith(_CREATION_PREFIXES)
+                if t.startswith(_CREATION_PREFIXES) and changes_outside(t)
             ]
             if creation_tools:
                 tools_warning = (
@@ -418,7 +418,7 @@ async def _synthesize(
     synth_context.append(synthesis_instruction)
 
     try:
-        response = adapter.normalize_reply(await llm.ainvoke(adapter.prepare_messages(synth_context, tool_names)))
+        response = await ask_for_text(llm, synth_context, adapter, tool_names)
         response.content = keep_notice(response.content, step_results)
         return [synthesis_instruction, response]
     except Exception as e:

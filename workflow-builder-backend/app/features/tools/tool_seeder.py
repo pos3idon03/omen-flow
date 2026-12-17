@@ -22,6 +22,8 @@ def _load_builtin_tools() -> list[dict[str, Any]]:
         for key in ("instructions", "reference", "recipes"):
             if isinstance(tool.get(key), list):
                 tool[key] = "\n".join(tool[key])
+        if "instructions" not in tool:  # agents are told the reference only, people see and edit both
+            tool["instructions"] = f"{tool['reference']}\n{tool['recipes']}"
         tools.append(tool)
     return sorted(tools, key=lambda t: t["source_tool"])
 

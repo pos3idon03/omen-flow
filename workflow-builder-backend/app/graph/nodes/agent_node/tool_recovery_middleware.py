@@ -33,6 +33,8 @@ from .tool_recovery import (
 
 logger = get_logger(__name__)
 
+_OF_THE_APP = {"retry": "tool"}  # the words of a failed tool stand in these messages, and are none of the user
+
 
 @dataclass
 class RecoveryAction:
@@ -134,6 +136,7 @@ class ToolRecoveryMiddleware:
                     self.tool_map,
                     past_lessons=past_lessons,
                 ),
+                additional_kwargs=_OF_THE_APP,
             )
 
             self.permanent_failure_counts.pop(failed_tool, None)
@@ -187,6 +190,7 @@ class ToolRecoveryMiddleware:
             if lessons:
                 hint = HumanMessage(
                     content=build_early_recovery_hint(name, error_content, lessons),
+                    additional_kwargs=_OF_THE_APP,
                 )
                 return RecoveryAction(
                     type="nudge",

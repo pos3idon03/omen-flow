@@ -1,11 +1,22 @@
 """Schema introspection and file-extraction utilities for agent nodes."""
 
 import re
+from collections.abc import Collection, Iterable
 from typing import Any
 
 from langchain_core.messages import ToolMessage
 
 from app.dal.storage_dal import extract_storage_path_from_signed_url
+
+_LINKS = ("excel", "powerpoint", "pdf", "document")  # ``get_<each>_download_link``
+
+
+def link_tool_for(tools_used: Iterable[str], tool_map: Collection[str]) -> str | None:
+    """The tool that gives the link for what was made last, else any that the agent has."""
+    made = [{"word": "document"}.get(kind, kind) for kind in (name.split("_")[0] for name in reversed([*tools_used]))]
+    names = (f"get_{kind}_download_link" for kind in (*made, *_LINKS) if kind in _LINKS)
+    return next((name for name in names if name in tool_map), None)
+
 
 _DOWNLOAD_LINK_RE = re.compile(r"^get_(\w+)_download_link$")
 _MARKDOWN_LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
