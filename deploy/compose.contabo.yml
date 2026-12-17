@@ -14,6 +14,16 @@
 #   file, so that it is there again after caddy is made anew.
 #   The frontends proxy /api and /auth to the backend and gateway themselves.
 # - Crawl4AI gets 2 GB instead of 3 GB, so the stack leaves room for the other apps.
+# - Traces go to the Phoenix that already runs on the server (container `phoenix`,
+#   behind its own Caddy password), as the project workflows-orchestrator. The
+#   backend and the worker meet it on `omen-tracing`, a network of these three only.
+#   So the profile tracing stays off here. Once, before the first start:
+#
+#       docker network create omen-tracing
+#       docker network connect omen-tracing phoenix
+#
+#   and add `omen-tracing` (external) to the networks of phoenix in its own
+#   compose file.
 
 services:
   workflow-builder-frontend:
@@ -21,6 +31,16 @@ services:
 
   chat-frontend:
     networks: [default, omen-proxy]
+
+  workflow-builder-backend:
+    environment:
+      PHOENIX_ENABLED: "true"
+    networks: [omen-tracing]
+
+  workflow-worker:
+    environment:
+      PHOENIX_ENABLED: "true"
+    networks: [omen-tracing]
 
   crawl4ai:
     deploy:
@@ -30,4 +50,6 @@ services:
 
 networks:
   omen-proxy:
+    external: true
+  omen-tracing:
     external: true
