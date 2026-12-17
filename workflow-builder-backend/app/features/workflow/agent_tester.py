@@ -25,7 +25,7 @@ from app.features.tracing.tracing_projects import (
     project_scope,
 )
 from app.features.auth import ownership
-from app.features.guardrails.pii_guardrails import text_to_search_with
+from app.features.guardrails.pii_guardrails import output_to_show, text_to_search_with
 from app.features.observability import activity_manager
 from app.features.shared_files import names, whose
 from app.features.templates.template_manager import begin_with_templates
@@ -60,6 +60,7 @@ from app.utils.errors import (
     AgentNotLoadedError,
     ApprovalOutOfDateError,
     ConversationRefusedError,
+    PIIDetectedError,
     QuestionUnknownError,
     RunStoppedError,
     WorkflowBuilderError,
@@ -323,6 +324,7 @@ async def _agent_events(
     node_messages: list[Any] = []
     doubts: list[str] = []
     _emitted_hashes: set[int] = set()
+    shown = output_to_show(config.get("pii_guard_config"))
 
     def _dedup_text(text: str) -> bool:
         """Return True if this text was already emitted (skip it)."""
@@ -353,6 +355,10 @@ async def _agent_events(
                         output = event.get("data", {}).get("output")
                         # The model is asked again for a call that it wrote as text, see ``llm_compat``.
                         if isinstance(output, AIMessage) and not (is_written_call(output.content) and not output.tool_calls):
+                            try:
+                                output = shown(output) if shown else output
+                            except PIIDetectedError:
+                                continue  # nothing of it is shown, and the agent is told so by its guard
                             last_llm_output = output
                             has_tools = bool(getattr(output, "tool_calls", None))
                             text = extract_text_content(output.content)

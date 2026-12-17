@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from typing import Any, AsyncIterator, Iterable, Sequence
+from typing import Any, AsyncIterator, Callable, Iterable, Sequence
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, BaseMessageChunk, HumanMessage
@@ -233,15 +233,14 @@ def _scan_text(text: str, config: PIIGuardConfig) -> str:
     return apply_strategy(text, matches, config.strategy)
 
 
-def _scan_message(msg: BaseMessage, config: PIIGuardConfig) -> BaseMessage:
-    """*msg*, or a copy without PII. With an image the content is a list, whose texts are scanned."""
+def _scan_message(msg: BaseMessage, config: PIIGuardConfig, keys: tuple[str, ...] = ("text",)) -> BaseMessage:
+    """*msg*, or a copy without PII. With an image the content is a list, whose texts under ``keys`` are scanned."""
     if isinstance(msg.content, str):
         cleaned: Any = _scan_text(msg.content, config)
     else:
         cleaned = [
             _scan_text(part, config) if isinstance(part, str)
-            else {**part, "text": _scan_text(part["text"], config)} if isinstance(part.get("text"), str)
-            else part
+            else {**part, **{key: _scan_text(part[key], config) for key in keys if isinstance(part.get(key), str)}}
             for part in msg.content
         ]
     return msg if cleaned == msg.content else msg.model_copy(update={"content": cleaned})
@@ -445,6 +444,20 @@ def text_to_search_with(text: str, config: dict[str, Any] | None) -> str:
         return text
     redacts = PIIStrategy.REDACT if guard.get("strategy") == PIIStrategy.BLOCK else guard.get("strategy", PIIStrategy.REDACT)
     return _scan_text(text, PIIGuardConfig(**{**guard, "strategy": redacts}))
+
+
+def output_to_show(config: dict[str, Any] | None) -> Callable[[AIMessage], AIMessage] | None:
+    """What people may be shown of a reply of the model of an agent with this guard. None when it is shown as it is.
+
+    The events of a model have its reply before the guard has seen it. What it thought is scanned here too: unlike the
+    reply that the agent keeps, this is sent to no model, which could find that its signature no longer fits.
+    Raises ``PIIDetectedError`` when the guard blocks it.
+    """
+    guard = guard_in_use(config)
+    if not (guard.get("enabled") and guard.get("apply_to_output")):
+        return None
+    checked = PIIGuardConfig(**guard)
+    return lambda reply: _scan_message(reply, checked, ("text", "thinking"))
 
 
 def wrap_with_pii_guard(llm: Any, config: dict[str, Any]) -> Any:
