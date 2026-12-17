@@ -17,7 +17,7 @@ import { ACCEPTED_DOCUMENTS, fileTypeLabel } from '../utils/attachments';
 import { TOOL_CATEGORIES, ALL_CATEGORIZED_TOOLS } from '../types/tool';
 import type { PromptResponse } from '../types/prompt';
 
-const NON_CHAT_TYPES = new Set(['embedding', 'image_generation', 'ocr']);
+const NON_CHAT_TYPES = new Set(['embedding', 'image_generation', 'ocr', 'decision']);
 
 function constructPromptText(p: PromptResponse): string {
   const parts: string[] = [];

@@ -51,6 +51,7 @@ KNOWN_LITELLM_PROVIDERS: set[str] = {
     "hosted_vllm",
     "litellm_proxy",
     "openai_like",
+    "typesafe",  # not of LiteLLM: its System One API answers decisions (app/features/decisions)
 }
 
 _VENDOR_TYPO_MAP: dict[str, str] = {

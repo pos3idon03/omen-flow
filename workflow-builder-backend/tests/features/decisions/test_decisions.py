@@ -1,0 +1,281 @@
+"""A decision model answers typed questions: Jev at TypeSafe or any host of its API, or any chat model in its place.
+
+The settings name the decision models, primary first. A router of type ``decision`` asks which of its
+outgoing steps comes next, and takes its fallback when the answer is not sure enough.
+"""
+
+import json
+import uuid
+
+import httpx2
+import pytest
+from langchain_core.messages import HumanMessage
+from langgraph.checkpoint.memory import MemorySaver
+from typesafe_sdk import Choice
+
+from app.dal import llm_dal
+from app.dtos.settings_dto import UpdateSystemSettingsRequest
+from app.features.decisions import decision_service
+from app.features.decisions.decision_service import NoDecisionModelError, decide
+from app.features.settings import settings_manager
+from app.features.workflow import workflow_compiler
+from app.utils.errors import WorkflowBuilderError, WorkflowCompilationError
+
+ROUTE = {"route": Choice(criteria={"billing": "Money matters", "support": "Anything else"})}
+
+
+@pytest.fixture
+def models(fake_db):
+    """Save configs and make them the decision models of the settings, in the given order."""
+    def save(*rows: dict, threshold: float | None = None) -> list[str]:
+        ids = []
+        for row in rows:
+            config_id = str(uuid.uuid4())
+            fake_db.seed("llm_configs", {
+                "id": config_id, "type": "decision", "status": "production", "max_tokens": 100, "temperature": 0.0,
+                "base_url": None, **row, "api_key": llm_dal.encrypt_value(row.get("api_key", "")),
+            })
+            ids.append(config_id)
+        settings = {"id": str(uuid.uuid4()), "primary_decision_config_id": ids[0] if ids else None,
+                    "secondary_decision_config_id": ids[1] if len(ids) > 1 else None}
+        if threshold is not None:
+            settings["decision_confidence_threshold"] = threshold
+        fake_db.tables["system_settings"] = [settings]
+        return ids
+
+    return save
+
+
+@pytest.fixture
+def chat(monkeypatch):
+    """What chat models were asked. They answer with ``chat.reply``, or fail when ``chat.down`` is set."""
+    class Chat(list):
+        down = False
+        reply = {"answers": {"route": {"billing": 0.9, "support": 0.1}}}
+
+    chat = Chat()
+
+    async def complete(**kwargs):
+        chat.append(kwargs)
+        if chat.down:
+            raise RuntimeError("down")
+        content = json.dumps(chat.reply)
+        return {"choices": [{"message": {"role": "assistant", "content": content}}], "usage": {}}
+
+    monkeypatch.setattr("litellm.acompletion", complete)
+    return chat
+
+
+@pytest.fixture
+def typesafe(monkeypatch):
+    """The requests that reached a System One API. It answers billing, with ``typesafe.confidence``."""
+    class Seen(list):
+        confidence = 0.92
+        answer = "choice"  # or "noul", to every question
+
+    seen = Seen()
+
+    def answer(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request)
+        names = json.loads(request.content)["questions"]
+        choice = {"type": "choice", "choice": "billing", "confidence": seen.confidence,
+                  "probabilities": {"billing": seen.confidence, "support": 1 - seen.confidence}}
+        given = choice if seen.answer == "choice" else {"type": "noul", "noul": 0.99}
+        return httpx2.Response(200, json={
+            "model": "jev-2026-09", "usage": {"input_tokens": 10, "output_tokens": 1},
+            "answers": {name: given for name in names},
+        })
+
+    monkeypatch.setattr(decision_service, "_TRANSPORT", httpx2.MockTransport(answer))
+    return seen
+
+
+# -- where a decision is asked ------------------------------------------------------------
+
+
+async def test_jev_is_asked_at_typesafe_with_its_key(models, typesafe, fake_db):
+    models({"vendor_name": "typesafe", "name": "jev-latest", "api_key": "ts-key"})
+
+    answer = (await decide("Refund my last invoice", ROUTE)).answers["route"]
+
+    assert (answer.choice, answer.confidence) == ("billing", 0.92)
+    request = typesafe[0]
+    assert str(request.url) == "https://api.typesafe.ai/v1/systemone"
+    assert request.headers["authorization"] == "Bearer ts-key"
+    body = json.loads(request.content)
+    assert body["model"] == "jev-latest" and body["state"] == "Refund my last invoice"
+
+
+async def test_jev_can_be_asked_wherever_its_api_is_hosted(models, typesafe, fake_db):
+    models({"vendor_name": "typesafe", "name": "jev-latest", "api_key": "az-key",
+            "base_url": "https://my-foundry.example.com/typesafe"})
+
+    await decide("Refund", ROUTE)
+
+    assert str(typesafe[0].url) == "https://my-foundry.example.com/typesafe/v1/systemone"
+    assert typesafe[0].headers["authorization"] == "Bearer az-key"
+
+
+async def test_a_host_that_somebody_entered_never_gets_the_key_of_this_server(models, typesafe, fake_db, monkeypatch):
+    monkeypatch.setenv("TYPESAFE_API_KEY", "key-of-this-server")
+    models({"vendor_name": "typesafe", "name": "jev-latest", "base_url": "https://elsewhere.example.com"})
+
+    await decide("Refund", ROUTE)
+
+    assert "key-of-this-server" not in typesafe[0].headers.get("authorization", "")
+
+
+async def test_jev_gets_no_personal_data_when_the_guard_is_on(models, typesafe, fake_db):
+    models({"vendor_name": "typesafe", "name": "jev-latest", "api_key": "ts-key"})
+
+    await decide("Refund ann@example.com", ROUTE, pii_guard_config={"enabled": True, "pii_types": ["email"]})
+
+    assert "ann@example.com" not in json.loads(typesafe[0].content)["state"]
+
+
+async def test_any_chat_model_answers_in_its_place(models, chat, fake_db):
+    """OpenRouter, Azure, Ollama, or Jev where it is served over chat completions: the same typed answer."""
+    models({"vendor_name": "openrouter", "name": "typesafe/jev", "api_key": "or-key",
+            "base_url": "https://openrouter.ai/api/v1", "type": "read_only"})
+
+    answer = (await decide("Refund my last invoice", ROUTE)).answers["route"]
+
+    assert answer.choice == "billing" and answer.confidence == pytest.approx(0.8)  # the adapter's: 0.9 ahead of 0.1
+    assert (chat[0]["model"], chat[0]["api_key"]) == ("openrouter/typesafe/jev", "or-key")
+
+
+async def test_the_secondary_model_answers_when_the_primary_one_fails(models, chat, typesafe, fake_db):
+    models({"vendor_name": "openrouter", "name": "cheap", "api_key": "k", "type": "read_only"},
+           {"vendor_name": "typesafe", "name": "jev-latest", "api_key": "ts-key"})
+    chat.down = True
+
+    answer = (await decide("Refund", ROUTE)).answers["route"]
+
+    assert answer.choice == "billing" and len(typesafe) == 1
+
+
+async def test_without_a_decision_model_it_says_so(models, fake_db):
+    models()
+    with pytest.raises(NoDecisionModelError):
+        await decide("Refund", ROUTE)
+
+
+async def test_jev_is_no_chat_model(models, fake_db):
+    from app.features.workflow.llm_provider import init_chat_llm_from_db
+
+    with pytest.raises(ValueError, match="decision"):
+        init_chat_llm_from_db({"vendor_name": "typesafe", "name": "jev-latest", "type": "read_only"})
+
+
+# -- settings -----------------------------------------------------------------------------
+
+
+async def test_a_decision_slot_takes_no_embedding_model(fake_db):
+    fake_db.seed("llm_configs", {"id": "emb", "vendor_name": "openai", "name": "text-embedding-3", "type": "embedding"})
+    with pytest.raises(WorkflowBuilderError, match="decision"):
+        await settings_manager.update_system_settings({"primary_decision_config_id": "emb"})
+
+
+@pytest.mark.parametrize("threshold", [-0.1, 1.5])
+def test_the_threshold_is_a_probability(threshold):
+    with pytest.raises(ValueError):
+        UpdateSystemSettingsRequest(decision_confidence_threshold=threshold)
+
+
+# -- the decision router ------------------------------------------------------------------
+
+
+def workflow(router_config: dict, *targets: str) -> dict:
+    nodes = [{"id": "s", "node_type": "start"}, {"id": "e", "node_type": "end"},
+             {"id": "r", "node_type": "router", "name": "Triage", "config": {"router_type": "decision", **router_config}}]
+    edges = [{"id": "sr", "source_id": "s", "target_id": "r"}]
+    for name in targets:
+        nodes.append({"id": name, "node_type": "transformer", "name": name, "description": f"Handles {name}",
+                      "config": {"transform_type": "json"}})
+        edges += [{"id": f"r{name}", "source_id": "r", "target_id": name}, {"id": f"{name}e", "source_id": name, "target_id": "e"}]
+    return {"name": "W", "nodes": nodes, "edges": edges}
+
+
+@pytest.fixture
+def run(monkeypatch, fake_db, fake_redis):
+    """Run a workflow on a message. Returns the steps that ran after the router."""
+    saver = MemorySaver()
+
+    async def give():
+        return saver
+
+    monkeypatch.setattr(workflow_compiler, "_create_checkpointer", give)
+
+    async def go(definition: dict, message: str = "Refund my invoice") -> list[str]:
+        compiled, _ = await workflow_compiler.compile_workflow("wf-1", definition)
+        result = await compiled.ainvoke({"messages": [HumanMessage(message)]}, {"configurable": {"thread_id": "t"}})
+        return [a.split(":")[0] for a in result.get("actions", []) if ":transformed:" in a]
+
+    return go
+
+
+async def test_the_router_takes_the_step_that_jev_chooses(models, typesafe, run):
+    models({"vendor_name": "typesafe", "name": "jev-latest", "api_key": "ts-key"}, threshold=0.6)
+
+    assert await run(workflow({}, "billing", "support")) == ["billing"]
+    criteria = json.loads(typesafe[0].content)["questions"]["route"]["criteria"]
+    assert set(criteria) == {"billing", "support"} and "Handles billing" in criteria["billing"]
+
+
+async def test_an_unsure_answer_takes_the_route_for_it(models, typesafe, run):
+    models({"vendor_name": "typesafe", "name": "jev-latest", "api_key": "ts-key"}, threshold=0.6)
+    typesafe.confidence = 0.55
+
+    assert await run(workflow({"low_confidence_route": "support"}, "billing", "support")) == ["support"]
+
+
+async def test_the_router_can_be_surer_than_the_settings(models, typesafe, run):
+    models({"vendor_name": "typesafe", "name": "jev-latest", "api_key": "ts-key"}, threshold=0.6)
+
+    assert await run(workflow({"decision_threshold": 0.95, "low_confidence_route": "support"}, "billing", "support")) == ["support"]
+
+
+async def test_without_a_decision_model_the_router_takes_its_fallback(models, run):
+    models()
+    assert await run(workflow({"low_confidence_route": "support"}, "billing", "support")) == ["support"]
+
+
+async def test_a_decision_router_needs_two_steps_to_choose_from(fake_db, fake_redis, monkeypatch):
+    monkeypatch.setattr(workflow_compiler, "_create_checkpointer", lambda: None)
+    with pytest.raises(WorkflowCompilationError, match="Triage"):
+        await workflow_compiler.compile_workflow("wf-1", workflow({}, "billing"))
+
+
+async def test_a_fallback_must_be_one_of_its_steps(fake_db, fake_redis):
+    with pytest.raises(WorkflowCompilationError, match="elsewhere"):
+        await workflow_compiler.compile_workflow("wf-1", workflow({"low_confidence_route": "elsewhere"}, "billing", "support"))
+
+
+# -- the screens --------------------------------------------------------------------------
+
+
+async def test_a_builder_saves_jev_and_tests_it(client, as_role, fake_db, typesafe):
+    as_role("Builder")
+    fake_db.seed("llm_vendors", {"id": "v", "vendor_name": "typesafe", "model_name": "jev-latest"})
+    saved = await client.post("/llm/configs", json={
+        "vendor_name": "TypeSafe", "name": "jev-latest", "type": "decision", "api_key": "ts-key",
+        "base_url": "https://my-foundry.example.com/typesafe",
+    })
+    assert saved.status_code == 201, saved.text
+    typesafe.answer = "noul"
+
+    tested = await client.post(f"/llm/configs/{saved.json()['id']}/test")
+
+    assert tested.status_code == 200, tested.text
+    assert tested.json()["status"] == "ok"
+    assert str(typesafe[0].url) == "https://my-foundry.example.com/typesafe/v1/systemone"
+
+
+async def test_the_settings_keep_the_decision_models(client, as_role, models, fake_db):
+    as_role("Builder")
+    [jev] = models({"vendor_name": "typesafe", "name": "jev-latest"})
+
+    response = await client.put("/settings", json={"primary_decision_config_id": jev, "decision_confidence_threshold": 0.8})
+
+    assert response.status_code == 200, response.text
+    assert (response.json()["primary_decision_config_id"], response.json()["decision_confidence_threshold"]) == (jev, 0.8)

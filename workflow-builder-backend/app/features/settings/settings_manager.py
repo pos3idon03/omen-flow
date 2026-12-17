@@ -18,7 +18,7 @@ from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-NON_CHAT_TYPES = frozenset({"embedding", "image_generation", "ocr", "audio"})
+NON_CHAT_TYPES = frozenset({"embedding", "image_generation", "ocr", "audio", "decision"})
 
 
 def _is_chat_compatible(row: dict[str, Any]) -> bool:
@@ -43,6 +43,13 @@ _OCR_PRIORITY_FIELDS = [
 
 OCR_COMPATIBLE_TYPES = frozenset({"ocr", "vision"})
 
+_DECISION_PRIORITY_FIELDS = [
+    "primary_decision_config_id",
+    "secondary_decision_config_id",
+]
+
+DEFAULT_DECISION_CONFIDENCE_THRESHOLD = 0.6
+
 
 async def get_system_settings() -> Optional[dict[str, Any]]:
     """Return the current system settings row (may be None)."""
@@ -58,6 +65,7 @@ async def update_system_settings(data: dict[str, Any]) -> dict[str, Any]:
     """
     await _validate_llm_slot_types(data)
     await _validate_ocr_slot_types(data)
+    await _validate_decision_slot_types(data)
     return await settings_dal.upsert_settings(data)
 
 
@@ -104,6 +112,34 @@ async def _validate_ocr_slot_types(data: dict[str, Any]) -> None:
                 f"with type 'ocr'.",
                 status_code=400,
             )
+
+
+async def _validate_decision_slot_types(data: dict[str, Any]) -> None:
+    """Raise if a decision slot points to a model that can neither answer decisions nor chat."""
+    from app.utils.errors import WorkflowBuilderError
+
+    for field in _DECISION_PRIORITY_FIELDS:
+        config_id = data.get(field)
+        row = await llm_dal.get_llm_config(str(config_id)) if config_id else None
+        if row and (row.get("type") or "read_only") != "decision" and not _is_chat_compatible(row):
+            raise WorkflowBuilderError(
+                f"Cannot assign '{row.get('name', config_id)}' (type: {row.get('type')}) as a decision model. "
+                f"A decision model has type 'decision', or is a chat model that answers in its place.",
+                status_code=400,
+            )
+
+
+async def get_system_decision_configs() -> list[dict[str, Any]]:
+    """The rows of the decision models of the settings, primary first. Empty when none is chosen."""
+    settings = await settings_dal.get_settings() or {}
+    rows = [await llm_dal.get_llm_config(str(settings[field])) for field in _DECISION_PRIORITY_FIELDS if settings.get(field)]
+    return [row for row in rows if row]
+
+
+async def get_decision_confidence_threshold() -> float:
+    """How sure a decision must be before a router acts on it."""
+    value = (await settings_dal.get_settings() or {}).get("decision_confidence_threshold")
+    return DEFAULT_DECISION_CONFIDENCE_THRESHOLD if value is None else float(value)
 
 
 async def get_system_llm_config(

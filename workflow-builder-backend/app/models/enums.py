@@ -41,6 +41,7 @@ class LLMType(str, Enum):
     VISION = "vision"
     IMAGE_GENERATION = "image_generation"
     OCR = "ocr"
+    DECISION = "decision"
 
 
 class TransportType(str, Enum):

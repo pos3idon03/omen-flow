@@ -17,7 +17,7 @@ export type TriggerService = 'chat' | 'telegram' | 'slack';
 
 export type OutputFormat = 'markdown' | 'json' | 'text' | 'image' | 'video';
 export type Capability = 'read_only' | 'actionable';
-export type RouterType = 'rule' | 'semantic' | 'classifier' | 'plan';
+export type RouterType = 'rule' | 'semantic' | 'classifier' | 'plan' | 'decision';
 export type ExecutionMode = 'solo' | 'plan_execute' | 'crew' | 'debate' | 'deep_agent';
 
 export interface PlanExecuteConfig {
@@ -141,6 +141,10 @@ export interface SupervisorConfig {
 export interface RouterConfig {
   router_type?: RouterType;
   rules?: Record<string, string>;
+  /** Decision mode: what the decision model is asked; how sure it must be (else the Settings); the node id taken when unsure. */
+  decision_instructions?: string;
+  decision_threshold?: number;
+  low_confidence_route?: string;
 }
 
 export type NotificationChannel = 'approvals_page' | 'slack';

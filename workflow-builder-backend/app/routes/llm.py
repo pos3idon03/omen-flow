@@ -14,6 +14,7 @@ from app.dtos.llm_dto import (
 )
 from app.dtos.llm_compare_dto import LLMCompareRequest
 from app.features.auth.dependencies import require_builder_dep
+from app.features.decisions.decision_service import test_decision_connection
 from app.features.llm_compare.llm_compare_manager import stream_llm_compare
 from app.features.llm_vendor.vendor_manager import _normalize_vendor_name
 from app.features.workflow.llm_provider import (
@@ -27,6 +28,7 @@ from app.features.workflow.llm_provider import (
     test_ocr_connection,
 )
 from app.utils.errors import WorkflowBuilderError, LLMConfigNotFoundError
+from app.utils.llm_compat import adapter_for
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -187,7 +189,9 @@ async def test_llm_connection(config_id: str):
             raise LLMConfigNotFoundError(config_id)
         llm_test_config = _row_to_llm_config(row)
         check_model_address(llm_test_config["model"], row.get("base_url"))
-        if row.get("type") == "embedding":
+        if row.get("type") == "decision" or adapter_for(row).answers_decisions:
+            result = await test_decision_connection(row)
+        elif row.get("type") == "embedding":
             result = await test_embedding_connection(llm_test_config)
         elif row.get("type") == "image_generation":
             result = await test_image_generation_connection(llm_test_config)

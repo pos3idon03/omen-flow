@@ -59,6 +59,8 @@ The application is **dockerized** and runs as a set of microservices.
 
 ### 6. LLM & Prompts
 
+- **Decision models**: models that answer typed questions with probabilities, such as which step comes next. In **Settings → Decision Models** choose a primary and a secondary one and a confidence threshold. A config of vendor `typesafe` and type *Decision* is Jev, asked at the System One API of TypeSafe; give a base URL for another host of that API, such as Azure AI Foundry. Without a key of its own, only `api.typesafe.ai` gets `TYPESAFE_API_KEY` of the server. Any chat model, for example at OpenRouter, Azure or Ollama, can answer in its place. A **router** of type *Decision model* chooses among the steps it is connected to, by their names and descriptions, and takes its route for unsure answers when the answer is less sure than the threshold or no decision model answers.
+
 - **LLM configs**: CRUD and test connection for LLM provider configurations (used by workflow nodes and planner).
 - **Prompts**: CRUD for reusable prompt templates.
 ### 7. Planner
