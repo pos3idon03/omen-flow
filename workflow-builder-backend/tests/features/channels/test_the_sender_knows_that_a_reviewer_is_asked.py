@@ -60,16 +60,17 @@ async def test_a_yes_meanwhile_is_no_answer_and_starts_nothing(start, told, rows
     assert await told() == [WAITS, WAITS] and str(rows()) == before
 
 
-async def test_another_text_is_a_new_request_and_after_the_end_a_yes_is_too(start, told, answer):  # noqa: F811
+async def test_another_text_is_a_new_request_and_after_the_end_a_yes_is_too(start, told, answer, assistant):  # noqa: F811
+    """The bot has no workflow for it, so the General Assistant answers."""
     await start(REVIEWER)
-    assert await types("write another memo") == "no_workflows"
+    assert await types("write another memo") == "general_assistant"
     await answer()
-    assert await types("yes") == "no_workflows" and (await told()).count(WAITS) == 1
+    assert await types("yes") == "general_assistant" and (await told()).count(WAITS) == 1
 
 
-async def test_a_yes_of_somebody_else_gets_no_hint(start, told):  # noqa: F811
+async def test_a_yes_of_somebody_else_gets_no_hint(start, told, assistant):  # noqa: F811
     await start(REVIEWER)
-    assert await types("yes", {**PAYLOAD, "slack_user_id": "U8"}) == "no_workflows"
+    assert await types("yes", {**PAYLOAD, "slack_user_id": "U8"}) == "general_assistant"
     assert (await told()).count(WAITS) == 1
 
 

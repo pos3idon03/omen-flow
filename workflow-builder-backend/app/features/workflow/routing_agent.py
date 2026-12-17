@@ -2,14 +2,13 @@
 
 1. What waits for the sender: a question of a workflow (resume), or a pending route
    selection / attachment summary (liaison HITL). With more than one the sender says which.
-2. A personal bot whose owner could run no workflow here answers with the General Assistant.
+2. A bot with no workflow to run here answers with the General Assistant.
 3. Attachment summary gate when files are present.
 4. Liaison LLM proposes one workflow; user confirms on-channel before execute.
 5. Routing log entry.
 """
 
 import asyncio
-import hashlib
 import uuid
 from contextlib import aclosing
 from typing import Any
@@ -35,6 +34,7 @@ from app.features.channels import channel_replier, pairing, telegram_mention
 from app.utils.actions_begun import sentence_for_channel
 from app.utils.answer_words import is_bare
 from app.utils.config import get_llm_idle_seconds
+from app.utils.encryption import keyed_hash
 from app.utils.errors import (
     ActionNotShownError,
     ActionTooLongError,
@@ -130,7 +130,7 @@ async def route_incoming_message(
 
     rights = await owner_rights.of_channel(channel)
     workflows = await channel_liaison_flow.fetch_candidate_workflows(channel_type, rights.runnable_workflow_ids())
-    if not workflows and channel.get("user_id") is not None:  # a shared bot says that it has none
+    if not workflows:
         await _create_log(channel_id, channel_type, message, sender_info, [], [])
         return await _answer_with_general_assistant(
             channel, channel_type, sender_key, message, event_payload, attachments,
@@ -186,7 +186,9 @@ async def _answer_with_general_assistant(
     event_payload: dict[str, Any],
     attachments: list[dict[str, Any]] | None,
 ) -> dict[str, Any]:
-    """Answer as the General Assistant, for the owner of the bot, in one conversation per sender and channel.
+    """Answer as the General Assistant, in one conversation per sender and channel.
+
+    It works for the owner of the bot, for nobody on a shared one, and reads the files sent to this bot.
 
     Only with the tools it was seeded with: else the sender is told that there is no workflow, as before.
     Without an answer (an error, a question, a run that went idle) the sender reads ``ASSISTANT_FAILED_MESSAGE``,
@@ -200,13 +202,16 @@ async def _answer_with_general_assistant(
         await tell(NO_WORKFLOW_MESSAGE)
         return {"status": "no_workflows", "matched": []}
 
-    owner = channel["user_id"]
-    # The sender's id stays out of the id of the thread, which the owner sees in the app.
-    conversation = hashlib.sha256(f"{channel['id']}:{sender_key}".encode()).hexdigest()[:24]
-    thread_id = agent_tester.thread_id_for(GENERAL_AGENT_ID, f"ch-{conversation}")
+    owner = channel.get("user_id")  # nobody for a shared bot
+    thread_id = channel_thread_id(channel["id"], sender_key)
+    await ownership.record(thread_id, owner)
+    if await ownership.owner_of(thread_id) != (owner or ownership.NOBODY):
+        # Not the conversation of this bot: nothing of it is shown or continued.
+        logger.warning("General Assistant not run, its conversation has another owner: channel=%s", channel["id"])
+        await tell(ASSISTANT_FAILED_MESSAGE)
+        return {"status": "general_assistant_failed", "matched": []}
     last: dict[str, Any] = {}  # the event that ended the run
     try:
-        await ownership.record(thread_id, owner)
         async with aclosing(agent_tester.agent_events(agent_tester.run_standalone_agent_stream(
             agent_id=GENERAL_AGENT_ID,
             message=message,
@@ -215,6 +220,7 @@ async def _answer_with_general_assistant(
             requester_user_id=owner,
             idle_seconds=get_llm_idle_seconds(),
             source_override="channel_general_assistant",
+            channel_id=None if owner else channel["id"],  # a personal bot keeps its files in the folder of its owner
         ))) as events:
             async for event in events:
                 if event.get("type") in ("done", "error", "interrupt", "terminated"):
@@ -239,6 +245,16 @@ async def _answer_with_general_assistant(
     logger.warning("General Assistant gave no answer: channel=%s end=%s", channel["id"], kind or "none")
     await tell(ASSISTANT_FAILED_MESSAGE)
     return {"status": "general_assistant_failed", "matched": []}
+
+
+def channel_thread_id(channel_id: str, sender_key: str) -> str:
+    """The conversation of this sender with the General Assistant on this bot.
+
+    Keyed, so that nobody who knows the ids of the channel and the chat can work it out.
+    The sender's id stays out of it.
+    """
+    conversation = keyed_hash(f"{channel_id}:{sender_key}")[:24]
+    return agent_tester.thread_id_for(GENERAL_AGENT_ID, f"{ownership.BOT_THREAD.strip('-')}-{conversation}")
 
 
 async def _close_question(thread_id: str) -> None:

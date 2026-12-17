@@ -406,7 +406,11 @@ def routed_anew(monkeypatch):
         texts.append(fields["message"])
         return {"status": "proposed"}
 
+    async def one(channel_type, allowed):  # else the General Assistant answers
+        return [{"id": "wf-1", "name": "A", "description": ""}]
+
     monkeypatch.setattr(routing_agent, "propose_route_and_persist", propose)
+    monkeypatch.setattr(channel_liaison_flow, "fetch_candidate_workflows", one)
     return texts
 
 

@@ -6,6 +6,7 @@ from app.features.channels import channel_replier
 from app.features.workflow import channel_liaison_flow, routing_agent
 from app.graph.nodes import human_node
 from app.graph.nodes.agent_node.triggers import build_trigger_reply_instructions
+from tests.features.channels.conftest import assistant  # noqa: F401
 
 NO_WORKFLOW = "I couldn't find a workflow for that. Try describing it another way."
 NO_MODEL = "This bot isn't ready to run workflows yet. Ask whoever set it up to choose a model for it."
@@ -40,7 +41,7 @@ CASES = [("telegram", TELEGRAM_PAYLOAD, "1001"), ("slack", SLACK_PAYLOAD, "C1:1.
 
 
 @pytest.mark.parametrize("channel_type,payload,key", CASES)
-async def test_no_matching_workflow_says_so(fake_db, sent, monkeypatch, channel_type, payload, key):
+async def test_without_a_workflow_the_general_assistant_answers(fake_db, sent, assistant, monkeypatch, channel_type, payload, key):  # noqa: F811
     fake_db.seed("trigger_channels", channel_row(channel_type, "llm-1"))
 
     async def nothing(channel_type, allowed):
@@ -50,8 +51,8 @@ async def test_no_matching_workflow_says_so(fake_db, sent, monkeypatch, channel_
     result = await routing_agent.route_incoming_message(
         f"chan-{channel_type}", channel_type, "hi", {}, payload,
     )
-    assert result["status"] == "no_workflows"
-    assert sent == [(channel_type, key, NO_WORKFLOW)]
+    assert result["status"] == "general_assistant"
+    assert sent == [(channel_type, key, assistant.reply)]
 
 
 @pytest.mark.parametrize("channel_type,payload,key", CASES)
@@ -76,8 +77,13 @@ async def test_no_match_from_the_model_says_so(fake_db, sent, monkeypatch, chann
 
 
 @pytest.mark.parametrize("channel_type,payload,key", CASES)
-async def test_a_bot_without_a_model_says_so(fake_db, sent, channel_type, payload, key):
+async def test_a_bot_without_a_model_says_so(fake_db, sent, monkeypatch, channel_type, payload, key):
     fake_db.seed("trigger_channels", channel_row(channel_type, None))
+
+    async def some(channel_type, allowed):  # without any, the General Assistant answers
+        return [{"id": "wf-1", "name": "A", "description": ""}]
+
+    monkeypatch.setattr(channel_liaison_flow, "fetch_candidate_workflows", some)
     result = await routing_agent.route_incoming_message(
         f"chan-{channel_type}", channel_type, "hi", {}, payload,
     )

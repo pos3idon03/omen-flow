@@ -31,6 +31,7 @@ NOBODY = ""
 PLAN_THREAD = "deep-agent-exec-"  # + the id of the conversation
 _RECORDS = ("documents-", "plan-run-", "plan-pause-")  # threads on which the app keeps notes of its own
 _SCHEDULED = re.compile(r"thread_[0-9a-f]{32}")  # the runs of users have shorter ids
+BOT_THREAD = "-bot-"  # in the id of the conversation of a sender with a bot, which no client may begin
 
 
 def _may_use(owner: str | None, ctx: AuthContext) -> bool:
@@ -81,7 +82,7 @@ async def claim(thread_id: str, ctx: AuthContext) -> str:
 
     Nothing may start when this raises. ``ConversationNotFoundError`` when the thread is somebody else's.
     """
-    if thread_id.startswith((PLAN_THREAD, *_RECORDS)):
+    if thread_id.startswith((PLAN_THREAD, *_RECORDS)) or BOT_THREAD in thread_id:
         raise ConversationNotFoundError()
     if await owner_of(thread_id) is None:
         await record(thread_id, ctx.user_id)

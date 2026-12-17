@@ -11,7 +11,7 @@ from app.features.auth import ownership
 from app.features.observability import activity_manager
 from app.features.queue import worker
 from app.features.workflow import (
-    agent_tester, pause_gate, run_event_stream, stop, workflow_executor,
+    agent_tester, pause_gate, routing_agent, run_event_stream, stop, workflow_executor,
 )
 from app.routes import agents, deep_agent
 
@@ -174,6 +174,15 @@ async def test_records_of_the_app_are_no_conversations(client, fake_db, began, a
     as_role("Builder", "bob")
     response = await client.post("/runs/start", json={"workflow_id": WF, "message": "hi", "thread_id": thread})
     assert response.status_code == 404 and began == []
+
+
+@pytest.mark.parametrize("path,body", START)
+async def test_nobody_takes_the_conversation_of_a_bot_before_it_begins(client, fake_db, began, as_role, path, body):
+    """Its id could be worked out. Not even an administrator may start one under it."""
+    as_role("Admin", "boss")
+    thread = routing_agent.channel_thread_id("chan-1", "1001")
+    response = await client.post(path, json={**body, "thread_id": thread})
+    assert response.status_code == 404 and began == [] and owners(fake_db) == {}
 
 
 # ---------------------------------------------------------------------------

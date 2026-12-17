@@ -100,9 +100,9 @@ def paths_in(body: Any) -> set[str]:
     return {sent["storage_path"] for sent in _sent_attachments(body) if isinstance(sent, dict) and sent.get("storage_path")}
 
 
-def check_read(attachments: list[dict[str, Any]], user_id: str | None) -> None:
-    """``check_sent`` once more, where a run reads the files that this person sent to it."""
-    if not all(may_be_read_by_run(path, user_id, None) for path in paths_in({"attachments": attachments})):
+def check_read(attachments: list[dict[str, Any]], user_id: str | None, channel_id: str | None = None) -> None:
+    """``check_sent`` once more, where a run reads the files that this person, or a message to this bot, sent to it."""
+    if not all(may_be_read_by_run(path, user_id, channel_id) for path in paths_in({"attachments": attachments})):
         raise NotYourAttachmentError()
 
 
