@@ -44,7 +44,9 @@ def _known_to_tools(attachment: dict[str, Any]) -> str:
     """The line that says what the file tools call a file. It has a name of its own in the folder they share."""
     name = attachment.get("original_name", "file")
     known = upload_name(attachment.get("storage_path"), name)
-    if not known or attachment.get("file_type") in ("voice", "text") or attachment.get("shared_filename"):
+    kind = attachment.get("file_type")
+    unused = kind == "voice" or (kind == "text" and not name.lower().endswith(".csv"))  # the tools for Excel open a .csv
+    if not known or unused or attachment.get("shared_filename"):
         return ""
     return f"\n[The tools for Word, Excel, PowerPoint and PDF files know '{name}' under the filename {known}]"
 

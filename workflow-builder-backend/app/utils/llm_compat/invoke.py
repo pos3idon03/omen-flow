@@ -22,6 +22,7 @@ from app.utils.llm_compat.fallback_sanitizer import sanitize_messages_for_fallba
 from app.utils.llm_compat.registry import adapter_for
 from app.utils.llm_compat.shared import joined_content
 from app.utils.llm_compat.transient_errors import is_rate_limit_error, is_transient_llm_error, parse_retry_delay
+from app.utils.llm_compat.written_calls import ANSWER_IN_TEXT, MAKE_A_REAL_CALL, MOST_ATTEMPTS, is_written_call
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -113,6 +114,20 @@ async def invoke_model(
     raise next((failure for failure in reversed(failures) if not isinstance(failure, IndexError)), failures[-1])
 
 
+async def ask_for_text(
+    llm: Any, messages: list[Any], adapter: VendorAdapter | None = None, tool_names: Collection[str] | None = None,
+) -> AIMessage:
+    """The reply of a model that has no tools in this step, such as to sum up what was done with some."""
+    if adapter:
+        messages = adapter.prepare_messages(messages, tool_names)
+    for _ in range(MOST_ATTEMPTS):
+        reply = await llm.ainvoke(messages)
+        if not is_written_call(reply.content):
+            return adapter.normalize_reply(reply) if adapter else reply
+        messages = _with_nudge(messages, ANSWER_IN_TEXT)
+    raise MalformedFunctionCallError("a model wrote calls of tools as text")
+
+
 async def _ask(
     llm: Any,
     messages: list[Any],
@@ -172,6 +187,9 @@ async def _ask(
                 continue
 
         problem = adapter.tool_call_problem(reply)
+        written = bool(available_tool_names) and not reply.tool_calls and is_written_call(reply.content)
+        if written:
+            problem = MALFORMED_CALL
         if problem is None:
             return adapter.normalize_reply(reply)
 
@@ -186,7 +204,7 @@ async def _ask(
 
         called = [call["name"] for call in reply.tool_calls if call["name"]]
         if problem == MALFORMED_CALL:
-            messages = _with_nudge(messages, _MALFORMED_CALL_NUDGE)
+            messages = _with_nudge(messages, MAKE_A_REAL_CALL if written else _MALFORMED_CALL_NUDGE)
         elif called:
             messages = _with_nudge(messages, _unknown_tool_nudge(called, available_tool_names))
         if broken_calls >= 2:

@@ -24,6 +24,11 @@ from app.utils.logger import get_logger
 logger = get_logger(__name__)
 
 
+def _made(filename: str) -> dict[str, str]:
+    """As the services answer that design a file."""
+    return {"status": "success", "message": f'"{filename}" is ready. Give the user a download link for this file.'}
+
+
 MOCK_RESPONSES: dict[str, dict[str, Any]] = {
     # ── Search ───────────────────────────────────────────────────────
     "searxng_search": {
@@ -39,15 +44,27 @@ MOCK_RESPONSES: dict[str, dict[str, Any]] = {
     },
     # ── Office / Documents ───────────────────────────────────────────────
     "excel_toolkit": {
+        "design_workbook": _made("mock.xlsx"),
+        "revise_workbook": _made("mock.xlsx"),
+        "read_workbook_plan": {"title": "Mock workbook", "language": "en", "theme": {}, "sheets": {"1": {"name": "Overview", "title": "Mock sheet", "rows": []}}},
         "default": {"status": "success", "message": "Excel operation completed"},
     },
     "word_toolkit": {
+        "design_document": _made("mock.docx"),
+        "revise_document": _made("mock.docx"),
+        "read_document_plan": {"title": "Mock document", "language": "en", "theme": {}, "parts": {"1": {"type": "title_block"}, "2": {"type": "paragraph", "text": "Mock text."}}},
         "default": {"status": "success", "message": "Word operation completed"},
     },
     "powerpoint_toolkit": {
+        "design_presentation": _made("mock.pptx"),
+        "revise_presentation": _made("mock.pptx"),
+        "read_presentation_plan": {"title": "Mock deck", "language": "en", "theme": {}, "slides": {"1": {"type": "cover", "title": "Mock deck", "notes": "Welcome."}}},
         "default": {"status": "success", "message": "PowerPoint operation completed"},
     },
     "pdf_toolkit": {
+        "design_pdf": _made("mock.pdf"),
+        "revise_pdf": _made("mock.pdf"),
+        "read_pdf_plan": {"title": "Mock PDF", "language": "en", "format": "brochure", "theme": {}, "pages": {"1": {"title": "Mock page", "parts": []}}},
         "default": {"status": "success", "message": "PDF operation completed"},
     },
     "markitdown_toolkit": {

@@ -36,6 +36,8 @@ logger = get_logger(__name__)
 _RANDOM = re.compile(r"[0-9a-f]{32}(?=[_.])")
 _TEMPLATE = re.compile(r"template_([0-9a-f-]{36})\.(.+)")
 FILE_ARGUMENTS = frozenset({"filename", "output_filename", "logo_path", "template_path", "image_path"})
+# Those that can also stand inside the plan of a file.
+_INSIDE = frozenset({"image_path", "source_filename"})
 
 
 def _path(name: str) -> str:
@@ -133,6 +135,15 @@ def give(attachments: list[dict[str, Any]] | None) -> None:
             logger.warning("A run goes on without a file that it was sent: %s", type(exc).__name__)
 
 
+def is_as_sent(name: str) -> bool:
+    """Whether the run was sent this file and has not changed its copy. Only the server writes the upload itself."""
+    try:
+        plain = sanitize_for_mcp(without_tag(name))
+        return bool(_RANDOM.match(plain)) and Path(_path(plain)).read_bytes() == Path(_path(_with_tag(plain))).read_bytes()
+    except (OSError, ValueError):  # such as an upload that is too old and was taken away
+        return False
+
+
 def original(template: str) -> str:
     """What the untouched file of a template is called. Not as the runs know it: they once wrote in that very file."""
     return f"original_{template}"
@@ -206,21 +217,21 @@ def _own_uri(uri: str) -> str:
     return f"file://{quote(folder or '/workdir')}/{quote(own_name(name))}"
 
 
-def _own_images(value: Any) -> Any:
-    """``value`` with the images that it names inside. Only these: in the rows of a table anything can be a column."""
+def _own_inside(value: Any) -> Any:
+    """``value`` with the files that it names inside. Only these keys: in the rows of a table anything can be a column."""
     if isinstance(value, dict):
         return {
-            key: own_name(inner) if key == "image_path" and inner and isinstance(inner, str)
-            else inner if key == "data" else _own_images(inner)
+            key: own_name(inner) if key in _INSIDE and inner and isinstance(inner, str)
+            else inner if key == "data" else _own_inside(inner)
             for key, inner in value.items()
         }
-    return [_own_images(inner) for inner in value] if isinstance(value, list) else value
+    return [_own_inside(inner) for inner in value] if isinstance(value, list) else value
 
 
 def _own_arguments(arguments: dict[str, Any], known: Any) -> dict[str, Any]:
     changed = {
         key: own_name(value) if key in FILE_ARGUMENTS and value else _own_uri(value) if key == "uri" else value
-        for key, value in _own_images(arguments).items()
+        for key, value in _own_inside(arguments).items()
     }
     if "output_filename" in known and not arguments.get("output_filename"):
         # The service would take the name in the address, which another run can have too.

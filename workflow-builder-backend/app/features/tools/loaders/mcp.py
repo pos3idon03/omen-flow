@@ -2,6 +2,7 @@
 
 import asyncio
 import functools
+import json
 import os
 from typing import Any
 from urllib.parse import parse_qsl, quote, urlsplit
@@ -10,8 +11,9 @@ import httpx
 from langchain_core.tools import ToolException
 
 from app.features.channels.channel_secrets import scrub
+from app.features.claims.check import keep_to_material
 from app.features.shared_files import names
-from app.utils.config import get_env_int
+from app.utils.config import get_checked_tool_timeout, get_env_int
 from app.utils.logger import get_logger
 from app.utils.tool_outcome import OWN_FILES
 from app.utils.url_validator import check_service_url, checked_transport
@@ -89,6 +91,54 @@ async def load_mcp_tools_with_retry(
     raise last_exc  # type: ignore[misc]
 
 
+_STRUCTURES: dict[str, type] = {"array": list, "object": dict}
+
+
+def _read_json(name: str, value: Any, schema: dict[str, Any]) -> Any:
+    """``value``, or what it holds when it is a text with the JSON of a list or an object. ``ValueError`` when that is not
+    what the schema asks for."""
+    kinds = {kind.get("type") for kind in (schema, *schema.get("anyOf", ()))} - {None}
+    wanted = kinds & _STRUCTURES.keys()
+    if not isinstance(value, str) or (kinds and not wanted):
+        return value
+    must = bool(wanted) and "string" not in kinds
+    found: Any = value
+    try:
+        while isinstance(found, str):  # some models write JSON in JSON
+            found = json.loads(found)
+    except json.JSONDecodeError as exc:
+        if not must:
+            return value
+        raise ValueError(f'"{name}" is a text, and its JSON is broken: {exc}. Give the value itself, not a text with it.') from None
+    except RecursionError:
+        found = None
+    if type(found) in ({_STRUCTURES[kind] for kind in wanted} or _STRUCTURES.values()) or (found is None and "null" in kinds):
+        return found
+    if not must:
+        return value
+    raise ValueError(f'"{name}" must be {" or ".join("a list" if kind == "array" else "an object" for kind in sorted(wanted))}.')
+
+
+def read_json_arguments(tool: Any) -> None:
+    """Let a tool of a bundled service read a list or an object that the model gave as a text with JSON.
+
+    LangChain does not compare the arguments with the schema of a server, and FastMCP reads such a text at the top level of
+    the arguments. So whatever looks for files or sentences in them has to see what the service will see.
+    """
+    call = tool.coroutine
+    known = tool.args_schema.get("properties", {}) if isinstance(tool.args_schema, dict) else {}
+
+    @functools.wraps(call)
+    async def run(*args: Any, **kwargs: Any) -> Any:
+        try:
+            kwargs = {key: _read_json(key, value, known[key]) if key in known else value for key, value in kwargs.items()}
+        except ValueError as exc:
+            raise ToolException(f"Invalid arguments for tool {tool.name}: {exc}") from None
+        return await call(*args, **kwargs)
+
+    tool.coroutine = run
+
+
 def _internal_toolkit_loader(key: str, label: str) -> Any:
     """Build the loader for one bundled MCP service (key in ``REMOTE_MCP_SERVERS``)."""
 
@@ -100,7 +150,9 @@ def _internal_toolkit_loader(key: str, label: str) -> Any:
             headers = internal_mcp_headers()
 
             async def _connect() -> list[Any]:
-                conn: dict[str, Any] = {"url": url, "transport": "streamable_http"}
+                # The library gives up after 300 seconds, also when the agent would wait longer.
+                patience = max(300, get_checked_tool_timeout() + 30)
+                conn: dict[str, Any] = {"url": url, "transport": "streamable_http", "sse_read_timeout": float(patience)}
                 if headers:
                     conn["headers"] = headers
                 client = MultiServerMCPClient({key: conn})
@@ -111,6 +163,8 @@ def _internal_toolkit_loader(key: str, label: str) -> Any:
             if key != "drawio":  # the others read and write files of the shared folder, by name
                 for tool in loaded:
                     names.keep_to_own_files(tool)
+                    keep_to_material(tool)
+                    read_json_arguments(tool)  # around both of them, as they look into the arguments
                     tool.metadata = {**(tool.metadata or {}), OWN_FILES: True}
             logger.info("Loaded %d tools from %s MCP", len(loaded), label)
             return loaded

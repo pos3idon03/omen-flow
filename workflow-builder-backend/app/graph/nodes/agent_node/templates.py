@@ -116,7 +116,7 @@ async def build_template_context(
             "word_* tools as needed.\n"
             "3. Call `word_inspect_document` again to verify your changes.\n"
             "4. Provide a download link for the edited file.\n\n"
-            "Do NOT use `word_create_document` to rebuild the document from scratch "
+            "Do NOT use `word_design_document` or `word_create_document` to rebuild the document from scratch "
             "— the template already contains the correct layout, styles, and structure. "
             "Editing preserves the original formatting."
         )
@@ -136,8 +136,8 @@ async def build_template_context(
             "and other powerpoint_* tools as needed.\n"
             "3. Call `powerpoint_inspect_presentation` again to verify your changes.\n"
             "4. Provide a download link via `get_powerpoint_download_link`.\n\n"
-            "Do NOT use `powerpoint_create_presentation` or "
-            "`powerpoint_create_deck_from_outline` — these create blank presentations "
+            "Do NOT use `powerpoint_design_presentation`, `powerpoint_create_presentation` or "
+            "`powerpoint_create_deck_from_outline` — these create new presentations "
             "and discard the template's layouts, theme, and branding. "
             "Editing the template file preserves the original design."
         )

@@ -6,7 +6,8 @@ from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
-from app.features.workflow.agent_text import failed_text, note
+from app.features.claims.check import CHECKED
+from app.features.workflow.agent_text import failed_text, note, refused_files
 from app.utils.image_upload import MARKDOWN_IMAGE_RE, NOT_STORED, extract_and_upload_images
 from app.utils.llm_content import extract_text_content
 from app.utils.llm_compat import FallbackModel, MalformedFunctionCallError, VendorAdapter, invoke_model
@@ -14,10 +15,11 @@ from app.utils.llm_compat.shared import has_tool_calls as _has_tool_calls
 from app.utils.logger import get_logger
 from app.utils.model_errors import name_for_logs
 from app.utils.semantic_failure import detect_semantic_failure
-from app.utils.tool_outcome import names_of, unanswered
+from app.utils.tool_outcome import changes_outside, names_of, unanswered
 
+from .attempts import retries_in, second_attempt
 from .manuals import Manuals
-from .schema_utils import GuardApprovalRequired
+from .schema_utils import GuardApprovalRequired, link_tool_for
 from .tool_execution import execute_tool_calls
 from .tool_recovery import _MAX_RECOVERY_ATTEMPTS
 from .tool_recovery_middleware import ToolRecoveryMiddleware
@@ -59,6 +61,15 @@ _IMAGE_GEN_NUDGE = (
 _MAX_IMAGE_GEN_RETRIES = 1
 _MAX_INITIAL_EMPTY_RETRIES = 2
 
+# Holds nothing of the plan or of the answer of the tool: what stands in a message of the user counts as material.
+_REFUSED_FILE_NUDGE = (
+    "SYSTEM: Your last call of '{}' was refused, so it made nothing, and the user does not have what they asked for. "
+    "Saying that you will correct it does not correct it. Correct what its answer names and call the tool again NOW with "
+    "the whole plan, then give the user a download link. Only if you cannot or should not do that, tell the user plainly, "
+    "in their language, that the file was not made, and why."
+)
+_MAX_REFUSED_FILE_NUDGES = 2
+
 _DOWNLOAD_TOOLS = frozenset({
     "get_excel_download_link",
     "get_powerpoint_download_link",
@@ -66,8 +77,9 @@ _DOWNLOAD_TOOLS = frozenset({
     "get_document_download_link",
 })
 
-_CREATION_PREFIXES = ("excel_", "powerpoint_", "pdf_", "document_")
+_CREATION_PREFIXES = ("excel_", "powerpoint_", "pdf_", "word_", "document_")
 _STANDALONE_CREATION_TOOLS: frozenset[str] = frozenset()
+_DESIGN_TOOLS = frozenset(CHECKED)
 
 
 def _is_empty_response(response: AIMessage) -> bool:
@@ -157,14 +169,6 @@ def _declares_tool_intent_without_calling(
     return bool(_TOOL_INTENT_PHRASES.search(content))
 
 
-def _find_available_download_tool(tool_map: dict[str, Any]) -> str | None:
-    """Return the first file-download-link tool available in the tool map."""
-    for t in _DOWNLOAD_TOOLS:
-        if t in tool_map:
-            return t
-    return None
-
-
 def _fabricates_download_link(
     response: AIMessage,
     tool_map: dict[str, Any],
@@ -190,17 +194,24 @@ def _missed_download_link(
     MALFORMED_FUNCTION_CALL retry produced a text-only response) without
     providing the user a download link.
     """
-    download_tool = _find_available_download_tool(tool_map)
-    if download_tool is None:
+    if link_tool_for((), tool_map) is None:
         return False
     completed = names_of("done", new_messages)
-    if download_tool in completed:
+    if _DOWNLOAD_TOOLS.intersection(completed):
         return False
     has_creation_tool = any(
-        t.startswith(_CREATION_PREFIXES) or t in _STANDALONE_CREATION_TOOLS
+        (t.startswith(_CREATION_PREFIXES) and changes_outside(t)) or t in _STANDALONE_CREATION_TOOLS
         for t in completed
     )
     return has_creation_tool
+
+
+def _asked_to_correct(new_messages: list[Any], tool_map: dict[str, Any]) -> HumanMessage | None:
+    """What sends an agent back that has ended its turn although a file was refused and not made since."""
+    tool = next((name for name, _ in refused_files(new_messages) if name in tool_map), None)
+    if not tool or retries_in(new_messages, "file") >= _MAX_REFUSED_FILE_NUDGES:
+        return None
+    return second_attempt("file", _REFUSED_FILE_NUDGE.format(tool))
 
 
 def _download_tool_failed(new_messages: list[Any]) -> bool:
@@ -238,14 +249,17 @@ def _extract_failed_download_filename(new_messages: list[Any]) -> str | None:
 
 def _extract_created_filename(messages: list[Any]) -> str | None:
     """Return the filename from the most recent file-creation tool result."""
-    _CREATE_TOOLS = {"excel_create_workbook", "powerpoint_create_presentation"}
+    _CREATE_TOOLS = {"excel_create_workbook", "powerpoint_create_presentation", *_DESIGN_TOOLS}
     for m in reversed(messages):
         if not isinstance(m, ToolMessage):
             continue
         if getattr(m, "name", "") not in _CREATE_TOOLS:
             continue
         content = getattr(m, "content", "") or ""
-        match = re.search(r"'([^']+\.\w{3,4})'", content)
+        if getattr(m, "name", "") in _DESIGN_TOOLS:
+            match = re.search(r'"([^"\n]+\.\w{3,4})" is ready', content)
+        else:
+            match = re.search(r"'([^']+\.\w{3,4})'", content)
         if match:
             return match.group(1)
         # After the first colon that has one. Word by word: a search from each colon would read a long word over and over.
@@ -260,6 +274,8 @@ def _extract_created_filename(messages: list[Any]) -> str | None:
 
 def _file_workflow_is_mature(completed_tools: list[str]) -> bool:
     """True when creation + editing tools have run — download is the logical next step."""
+    if _DESIGN_TOOLS.intersection(completed_tools):  # each makes the whole deck in one call
+        return True
     has_create = any(
         (t.startswith(_CREATION_PREFIXES) and "create" in t) or t in _STANDALONE_CREATION_TOOLS
         for t in completed_tools
@@ -505,13 +521,15 @@ async def run_solo(
             response = await extract_and_upload_images(response)
 
         new_messages.append(response)
-        while (
-            tool_map
-            and _has_tool_calls(response)
-            and rounds < max_tool_rounds
-        ):
+        while tool_map and rounds < max_tool_rounds:
+            if not _has_tool_calls(response):
+                correction = _asked_to_correct(new_messages, tool_map)
+                if not correction:
+                    break
+                logger.warning("Agent '%s' stopped after a file was refused — asking it to correct the plan", node_name)
+                new_messages.append(correction)  # no tool runs in this round
             rounds += 1
-            if publish_status:
+            if publish_status and response.tool_calls:
                 tool_names = ", ".join(tc.get("name", "") for tc in response.tool_calls)
                 await publish_status("doing", tool_names)
 
@@ -567,7 +585,7 @@ async def run_solo(
                     if failed_attempts >= max_llm_retries:
                         raise
                     completed = names_of("done", new_messages)
-                    download_tool = _find_available_download_tool(tool_map)
+                    download_tool = link_tool_for(completed, tool_map)
                     filename = _extract_created_filename(new_messages)
                     new_messages.append(HumanMessage(
                         content=_build_malformed_fc_recovery(
@@ -680,7 +698,9 @@ async def run_solo(
                     status = f"failure:{type(intent_exc).__name__}"
                 break
 
-        download_tool = _find_available_download_tool(tool_map) if status == "success" else None
+        download_tool = None
+        if status == "success":
+            download_tool = link_tool_for(names_of("done", new_messages), tool_map)
         needs_download_nudge = False
         nudge_text = ""
 
@@ -768,7 +788,7 @@ async def run_solo(
             and _missed_download_link(new_messages, tool_map)
         ):
             filename = _extract_created_filename(new_messages)
-            download_tool_name = _find_available_download_tool(tool_map)
+            download_tool_name = link_tool_for(names_of("done", new_messages), tool_map)
             if download_tool_name in guard_configs:
                 logger.info(
                     "Agent '%s' did not call '%s', which needs an approval, so no link was made",

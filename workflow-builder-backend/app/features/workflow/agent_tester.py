@@ -19,7 +19,7 @@ from langgraph.graph import END, START, StateGraph
 
 from app.dal import agent_dal, agent_chat_dal
 from app.features.agents.step_tools import config_for_step, skill_ids
-from app.utils.llm_compat import detect_vendor
+from app.utils.llm_compat import detect_vendor, is_written_call
 from app.features.tracing.tracing_projects import (
     get_agent_testing_project_name,
     project_scope,
@@ -337,7 +337,8 @@ async def _agent_events(
 
                 if kind == "on_chat_model_end":
                     output = event.get("data", {}).get("output")
-                    if isinstance(output, AIMessage):
+                    # The model is asked again for a call that it wrote as text, see ``llm_compat``.
+                    if isinstance(output, AIMessage) and not (is_written_call(output.content) and not output.tool_calls):
                         last_llm_output = output
                         has_tools = bool(getattr(output, "tool_calls", None))
                         text = extract_text_content(output.content)

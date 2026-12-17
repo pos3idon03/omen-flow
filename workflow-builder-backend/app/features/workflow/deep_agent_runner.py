@@ -36,12 +36,14 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, Tool
 from langgraph.errors import GraphBubbleUp
 from pydantic import ValidationError
 
+from app.features.claims.check import add_to_material
 from app.features.guardrails.pii_guardrails import PIIGuardedChatModel
-from app.features.workflow.agent_text import NO_DEEP_RESPONSE, failed_text
+from app.features.workflow.agent_text import FAILED, NO_DEEP_RESPONSE, failed_text
 from app.utils.actions_begun import actions_begun, mark_action_begun
 from app.utils.errors import PIIDetectedError
-from app.utils.llm_compat import langchain_model
+from app.utils.llm_compat import MalformedFunctionCallError, langchain_model
 from app.utils.llm_compat.shared import joined_content
+from app.utils.llm_compat.written_calls import MAKE_A_REAL_CALL, MOST_ATTEMPTS, is_written_call
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
 from app.utils.model_errors import name_for_logs
@@ -432,6 +434,8 @@ async def run_deep_agent(
                 *(_without_empty(new_messages) if _has_results(new_messages) else []),
                 AIMessage(content=FALLBACK_MESSAGE, response_metadata=ended),
             ]
+        if not error and text == FAILED:
+            status = f"failure:{MalformedFunctionCallError.__name__}"
         if guard:
             new_messages, blocked = _cleaned(guard, new_messages)
             if blocked:
@@ -704,7 +708,7 @@ def _watch_middleware(tool_map: dict[str, Any], reviewed: set[str], before: set[
                     for name in message.additional_kwargs.get(_BEGUN_INSIDE) or [message.name or ""]:
                         if self._acts(name) and outcome_of(message) != "nothing":
                             mark_action_begun(name)
-            return await handler(request)
+            return await _with_real_calls(request, handler)
 
         async def awrap_tool_call(self, request: Any, handler: Any) -> Any:
             name = request.tool_call["name"]
@@ -713,7 +717,11 @@ def _watch_middleware(tool_map: dict[str, Any], reviewed: set[str], before: set[
             if name not in reviewed and self._acts(name):  # a reviewed one waits first
                 self._recorded.add(request.tool_call["id"])
                 mark_action_begun(name)
-            return _marked(await handler(request), request)
+            # Also what was done before a pause. The library's own tools only give back what the agent wrote itself.
+            add_to_material(m for m in request.state["messages"] if isinstance(m, ToolMessage) and m.name in tool_map)
+            result = _marked(await handler(request), request)
+            add_to_material(m for m in _messages_in(result) if name in tool_map)
+            return result
 
         async def _let_a_subagent_work(self, request: Any, handler: Any) -> Any:
             names: list[str] = []
@@ -751,6 +759,21 @@ def _watch_middleware(tool_map: dict[str, Any], reviewed: set[str], before: set[
             return results
 
     return WhatWasDone()
+
+
+async def _with_real_calls(request: Any, handler: Any) -> Any:
+    """The reply of the model. One that holds the call of a tool as text is never a part of the conversation."""
+    if not request.tools:
+        return await handler(request)
+    asked = request
+    for _ in range(MOST_ATTEMPTS):
+        reply = await handler(asked)
+        if not any(isinstance(m, AIMessage) and not m.tool_calls and is_written_call(m.content) for m in reply.result):
+            return reply
+        logger.warning("Deep agent: the model wrote the call of a tool as text")
+        asked = request.override(messages=[*request.messages, HumanMessage(MAKE_A_REAL_CALL)])
+    reply.result = [AIMessage(FAILED)]
+    return reply
 
 
 def _messages_in(result: Any) -> list[ToolMessage]:

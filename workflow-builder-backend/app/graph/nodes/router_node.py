@@ -216,7 +216,7 @@ def _build_plan_router(
                             f"template(s) — do NOT create presentations from scratch. "
                             f"Use `powerpoint_inspect_presentation` to examine the "
                             f"template file, then edit it in place with powerpoint_* "
-                            f"tools. Do NOT use `powerpoint_create_presentation` or "
+                            f"tools. Do NOT use `powerpoint_design_presentation`, `powerpoint_create_presentation` or "
                             f"`powerpoint_create_deck_from_outline`."
                         )
                     elif file_types and file_types <= {"docx", "odt"}:
@@ -225,7 +225,7 @@ def _build_plan_router(
                             f"template(s): {tmpl_names}. You MUST use your assigned "
                             f"template(s) — do NOT create documents from scratch. "
                             f"Use word_create_document_from_template or edit the "
-                            f"template file directly."
+                            f"template file directly. Do NOT use `word_design_document`."
                         )
                     else:
                         instruction_text += (
@@ -233,7 +233,8 @@ def _build_plan_router(
                             f"template(s): {tmpl_names}. You MUST use your assigned "
                             f"template(s) — do NOT create documents from scratch. "
                             f"Inspect and edit each template file directly using the "
-                            f"appropriate toolkit for its file type."
+                            f"appropriate toolkit for its file type, not with a "
+                            f"tool that designs a new file."
                         )
 
             instructions[resolved_agent] = instruction_text

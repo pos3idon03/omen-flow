@@ -10,6 +10,7 @@ from typing import Any
 from langchain_core.messages import ToolMessage
 from pydantic import ValidationError
 
+from app.features.claims.check import add_to_material, seconds_for
 from app.features.governance.audit_logger import record_policy_decision, record_tool_invocation
 from app.features.governance.governance_service import evaluate_action as _governance_eval
 from app.features.observability import activity_manager
@@ -212,7 +213,7 @@ async def execute_single_tool(
     tool_name = call.get("name", "")
     tool_args = call.get("args", {})
     tool_call_id = call.get("id", "")
-    tool_timeout = tool_timeout if tool_timeout is not None else get_tool_timeout()
+    tool_timeout = seconds_for(tool_name, tool_timeout if tool_timeout is not None else get_tool_timeout())
     max_result_chars = max_tool_result_chars if max_tool_result_chars is not None else get_max_tool_result_chars()
 
     tool = tool_map.get(tool_name)
@@ -254,7 +255,7 @@ async def execute_single_tool(
                 "Governance DENIED tool '%s' for agent '%s': %s",
                 tool_name, node_name, reason,
             )
-            return not_run(call, f"tool '{tool_name}' denied by governance policy — {reason}")
+            return not_run(call, f"tool '{tool_name}' denied by governance policy — {reason}", not_allowed=True)
 
     own_files = {OWN_FILES: True} if keeps_to_own_files(tool) else {}
     reads = {ONLY_READS: [tool_name]} if only_reads(tool) else {}
@@ -311,7 +312,9 @@ async def execute_single_tool(
                 finished_at=datetime.now(UTC),
             )
         marks = {OUTCOME: "nothing" if clearly_refused(content) else "unknown", **own_files, **reads} if is_an_error(content) else reads
-        return ToolMessage(content=content, tool_call_id=tool_call_id, name=tool_name, additional_kwargs=marks)
+        message = ToolMessage(content=content, tool_call_id=tool_call_id, name=tool_name, additional_kwargs=marks)
+        add_to_material([message])
+        return message
 
     except asyncio.TimeoutError:
         err_content = f"Error: tool '{tool_name}' timed out after {tool_timeout}s"

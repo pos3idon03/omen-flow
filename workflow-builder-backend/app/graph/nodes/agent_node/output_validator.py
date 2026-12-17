@@ -25,7 +25,7 @@ from app.utils.tool_outcome import may_have_changed, outcome_of
 from .attempts import retries_in, second_attempt
 from .modes import AgentWork, Outcome
 from .reviewed_calls import is_rejected
-from .schema_utils import GuardApprovalRequired
+from .schema_utils import GuardApprovalRequired, link_tool_for
 
 logger = get_logger(__name__)
 
@@ -38,7 +38,7 @@ _DOWNLOAD_TOOLS = frozenset({
     "get_document_download_link",
 })
 
-_CREATION_PREFIXES = ("excel_", "powerpoint_", "pdf_", "document_")
+_CREATION_PREFIXES = ("excel_", "powerpoint_", "pdf_", "word_", "document_")
 
 
 @dataclass
@@ -65,7 +65,7 @@ def _get_tools_used(messages: list[Any]) -> list[str]:
 def _has_creation_without_download(tools_used: list[str], tool_map: dict[str, Any]) -> str | None:
     """Return the download tool name if file was created but no link provided."""
     has_creation = any(
-        t.startswith(_CREATION_PREFIXES) and ("create" in t or "edit" in t)
+        t.startswith(_CREATION_PREFIXES) and any(word in t for word in ("create", "edit", "design", "revise"))
         for t in tools_used
     )
     if not has_creation:
@@ -75,10 +75,7 @@ def _has_creation_without_download(tools_used: list[str], tool_map: dict[str, An
     if has_download:
         return None
 
-    for dt in _DOWNLOAD_TOOLS:
-        if dt in tool_map:
-            return dt
-    return None
+    return link_tool_for(tools_used, tool_map)
 
 
 def _no_tools_used_but_available(
