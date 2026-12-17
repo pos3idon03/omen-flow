@@ -1,17 +1,52 @@
-"""FastMCP server exposing PDF conversion tools."""
+"""FastMCP server: designs PDFs from a plan, and converts Office files to PDF."""
 
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 from mcp.server.fastmcp import FastMCP
 
 from pdf_mcp import converter
+from pdf_mcp.designer import maker
+from pdf_mcp.designer.plan import describe
 from pdf_mcp.schemas import ConvertFileInput, ConvertUrlInput
 
 _logger = logging.getLogger(__name__)
 
 mcp = FastMCP("pdf-mcp")
+
+
+@mcp.tool(description=describe())
+async def design_pdf(
+    filename: str,
+    title: str,
+    language: str,
+    pages: list[dict[str, Any]],
+    format: str = "brochure",
+    paper: str = "A4",
+    theme: dict[str, Any] | None = None,
+) -> str:
+    return await maker.design_pdf(filename, title, language, pages, theme, format, paper)
+
+
+@mcp.tool(description=f"""Change a PDF that design_pdf made. Read it first with read_pdf_plan.
+
+changes is a list of:
+{maker.describe_changes()}
+All numbers mean the pages of the plan as they were before this call. The whole PDF is drawn again, with the same look.
+A PDF that somebody changed with another program is refused, so that their work is not lost.""")
+async def revise_pdf(filename: str, changes: list[dict[str, Any]]) -> str:
+    return await maker.revise_pdf(filename, changes)
+
+
+@mcp.tool()
+async def read_pdf_plan(filename: str) -> str:
+    """Read the plan of a PDF that design_pdf made: title, language, format, paper, theme and each page by its number.
+
+    Use it before revise_pdf.
+    """
+    return await maker.read_pdf_plan(filename)
 
 
 @mcp.tool()

@@ -54,3 +54,14 @@ def pdf_output_name(source_filename: str) -> str:
     """Derive the PDF output filename from a source filename (e.g. report.docx -> report.pdf)."""
     stem = os.path.splitext(source_filename)[0]
     return f"{stem}.pdf"
+
+
+def sanitize_image_path(image_path: str) -> str:
+    """Return the path of a picture in the workdir. Folders in the name are dropped."""
+    name = os.path.basename(image_path.strip())
+    if not name:
+        raise ValueError("image_path cannot be empty")
+    full = workdir_path(name)
+    if not os.path.isfile(full) or os.path.islink(full):
+        raise FileNotFoundError(f"Image file '{name}' not found in workdir")
+    return full
