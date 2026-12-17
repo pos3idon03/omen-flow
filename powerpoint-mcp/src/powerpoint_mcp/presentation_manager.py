@@ -112,7 +112,7 @@ from powerpoint_mcp.text_parser import (
     parse_markdown_runs,
     strip_bullet_prefix,
 )
-from powerpoint_mcp.utils import sanitize_filename, sanitize_image_path, workdir_path
+from powerpoint_mcp.utils import check_package, sanitize_filename, sanitize_image_path, workdir_path
 
 logger = logging.getLogger(__name__)
 
@@ -199,6 +199,7 @@ def _load_presentation(fname: str) -> tuple[Presentation, str]:
     path = workdir_path(fname)
     if not os.path.isfile(path):
         raise FileNotFoundError(f"Presentation '{fname}' not found in workdir")
+    check_package(path)
     return Presentation(path), path
 
 
@@ -881,6 +882,7 @@ def inspect_presentation(inp: InspectPresentationInput) -> str:
         raise FileNotFoundError(f"Presentation '{fname}' not found in workdir")
 
     file_size = os.path.getsize(path)
+    check_package(path)
     prs = Presentation(path)
 
     props = prs.core_properties

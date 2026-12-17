@@ -16,6 +16,7 @@ tests
 !/auth-gateway/tests/
 !/documents-reader/tests/
 !/mcp-markitdown/tests/
+!/powerpoint-mcp/tests/
 .env
 .env.*example
 .env.production

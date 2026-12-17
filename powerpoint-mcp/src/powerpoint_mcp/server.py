@@ -10,6 +10,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+import anyio
+import anyio.to_thread
 from mcp.server.fastmcp import FastMCP
 
 from powerpoint_mcp.schemas import (
@@ -28,10 +30,48 @@ from powerpoint_mcp.schemas import (
     ValidatePresentationIntegrityInput,
 )
 from powerpoint_mcp import presentation_manager
+from powerpoint_mcp.designer import deck
+from powerpoint_mcp.designer.plan import describe
 
 _logger = logging.getLogger(__name__)
 
 mcp = FastMCP("powerpoint-mcp")
+
+_FEW = anyio.CapacityLimiter(4)  # a large file takes hundreds of MB while it is drawn, and the container has 1 GB
+
+
+# ===========================================================================
+# Designed decks: the model writes a plan, and the program draws it
+# ===========================================================================
+
+@mcp.tool(description=describe())
+async def design_presentation(
+    filename: str,
+    title: str,
+    language: str,
+    slides: list[dict[str, Any]],
+    theme: dict[str, Any] | None = None,
+) -> str:
+    return await anyio.to_thread.run_sync(deck.design_presentation, filename, title, language, slides, theme, limiter=_FEW)
+
+
+@mcp.tool(description=f"""Change a deck that design_presentation made. Read it first with read_presentation_plan.
+
+changes is a list of:
+{deck.describe_changes()}
+All numbers mean the slides as they were before this call. The whole deck is drawn again, with the same look.
+A deck that somebody changed by hand is refused, so that their work is not lost.""")
+async def revise_presentation(filename: str, changes: list[dict[str, Any]]) -> str:
+    return await anyio.to_thread.run_sync(deck.revise_presentation, filename, changes, limiter=_FEW)
+
+
+@mcp.tool()
+async def read_presentation_plan(filename: str) -> str:
+    """Read the plan of a deck that design_presentation made: title, language, theme and each slide by its number.
+
+    Use it before revise_presentation.
+    """
+    return await anyio.to_thread.run_sync(deck.read_presentation_plan, filename, limiter=_FEW)
 
 
 # ===========================================================================
