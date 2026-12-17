@@ -24,6 +24,9 @@ import type { LLMVendorResponse } from '../types/llmVendors';
 import { isLost, LOST_REQUEST } from '../utils/failedRequest';
 import { keyFits, keyOptions } from '../utils/savedKey';
 
+/** Its configs answer decisions at the System One API (Settings → Decision Models). */
+const TYPESAFE = 'typesafe';
+
 export default function LLMConfigsPage() {
   const canBuild = useCanBuild();
   const configs = useLLMStore((s) => s.configs);
@@ -367,7 +370,10 @@ export default function LLMConfigsPage() {
           <Select
             label="Vendor Name"
             value={vendorName}
-            onChange={(e) => setVendorName(e.target.value)}
+            onChange={(e) => {
+              setVendorName(e.target.value);
+              if (e.target.value === TYPESAFE) setType('decision'); // it cannot chat
+            }}
             options={hasVendorCatalog ? vendorOptions : [{ value: '', label: 'No vendors available' }]}
             disabled={!hasVendorCatalog}
           />
@@ -404,7 +410,15 @@ export default function LLMConfigsPage() {
             <Input label="Max Tokens" type="number" value={maxTokens} onChange={(e) => setMaxTokens(Number(e.target.value))} />
             <Input label="Temperature" type="number" step="0.1" min="0" max="2" value={temperature} onChange={(e) => setTemperature(Number(e.target.value))} />
           </div>
-          {(vendorName.toLowerCase() === 'ollama' || baseUrl || editingConfig?.base_url) && (
+          {vendorName.toLowerCase() === TYPESAFE ? (
+            <div className="space-y-1.5">
+              <Input label="Base URL" placeholder="Empty for api.typesafe.ai" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} />
+              <p className="text-xs text-spotify-lightgray">
+                Empty asks TypeSafe. Enter the address of another host of the System One API, such as Azure AI Foundry, to
+                ask it there; it then needs its own API key. Choose this config in Settings → Decision Models.
+              </p>
+            </div>
+          ) : (vendorName.toLowerCase() === 'ollama' || baseUrl || editingConfig?.base_url) && (
             <Input label="Base URL" placeholder="http://ollama:11434" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} />
           )}
           {keySources.length > 0 && (

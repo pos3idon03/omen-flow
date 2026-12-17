@@ -92,6 +92,32 @@ describe('LLMConfigsPage', () => {
     });
   });
 
+  it('sets up Jev of TypeSafe as a decision model, at TypeSafe or another host of its API', async () => {
+    useLLMVendorsStore.setState({
+      vendors: [
+        ...useLLMVendorsStore.getState().vendors,
+        { id: 'vendor-4', vendor_name: 'typesafe', model_name: 'jev-latest', input_cost_per_million_tokens: 0, output_cost_per_million_tokens: 0 },
+      ],
+    });
+    const user = userEvent.setup();
+    render(<LLMConfigsPage />);
+    await user.click(screen.getByText('New Config'));
+
+    await user.selectOptions(screen.getByLabelText('Vendor Name'), 'typesafe');
+
+    expect((screen.getByLabelText('Type') as HTMLSelectElement).value).toBe('decision');
+    const baseUrl = screen.getByLabelText('Base URL');
+    expect(baseUrl).toHaveAttribute('placeholder', 'Empty for api.typesafe.ai');
+    expect(screen.getByText(/another host of the System One API, such as Azure AI Foundry/)).toBeInTheDocument();
+
+    await user.type(baseUrl, 'https://my-foundry.example.com/typesafe');
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+
+    await waitFor(() => expect(mockCreateConfig).toHaveBeenCalledWith(expect.objectContaining({
+      vendor_name: 'typesafe', name: 'jev-latest', type: 'decision', base_url: 'https://my-foundry.example.com/typesafe',
+    })));
+  });
+
   it('disables creation when the vendor catalog is empty', async () => {
     const user = userEvent.setup();
     useLLMVendorsStore.setState({ vendors: [] });
