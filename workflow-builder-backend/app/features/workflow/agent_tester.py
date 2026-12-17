@@ -55,6 +55,7 @@ from app.features.workflow.soul_rag import retrieve_soul_context
 from app.graph.nodes.agent_node import create_agent_node
 from app.graph.nodes.agent_node.reviewed_calls import is_approval
 from app.graph.state import WorkflowState
+from app.utils.config import capped_iterations
 from app.utils.errors import (
     AgentNotLoadedError,
     ApprovalOutOfDateError,
@@ -96,14 +97,17 @@ _KEEPALIVE_SENTINEL = object()
 _HEARTBEAT_INTERVAL_S = 15
 
 
-async def _iter_with_heartbeat(
-    aiterable: Any, interval: float = _HEARTBEAT_INTERVAL_S,
-) -> AsyncIterator[Any]:
-    """Wrap an async iterable, yielding ``_KEEPALIVE_SENTINEL`` during idle gaps.
+class _NoProgress(Exception):
+    """The agent did nothing for the time it may."""
+
+
+async def _iter_with_heartbeat(aiterable: Any, interval: float | None = None) -> AsyncIterator[Any]:
+    """Wrap an async iterable, yielding ``_KEEPALIVE_SENTINEL`` during idle gaps of ``_HEARTBEAT_INTERVAL_S``.
 
     Prevents SSE connections from timing out when a graph node (e.g. deep-agent
     ``ainvoke``) blocks for minutes without producing ``astream`` updates.
     """
+    interval = interval or _HEARTBEAT_INTERVAL_S  # read now, so that a test can shorten it
     aiter = aiterable.__aiter__()
     fut: asyncio.Future | None = None
     try:
@@ -163,7 +167,7 @@ async def _what_waits_on(thread_id: str) -> dict[str, Any] | None:
 def _build_agent_run_config(thread_id: str, max_iterations: int) -> dict[str, Any]:
     """Build the LangGraph run config with thread-scoped checkpointing."""
     return {
-        "recursion_limit": max(max_iterations * 4, 20),
+        "recursion_limit": max(capped_iterations(max_iterations) * 4, 20),
         "configurable": {"thread_id": thread_id, **pause_gate.STRICT_RESUME},
     }
 
@@ -293,8 +297,12 @@ async def _agent_events(
     user_message: str = "",
     source_override: str | None = None,
     workflow_name_override: str | None = None,
+    idle_seconds: float | None = None,
 ) -> AsyncIterator[dict[str, Any]]:
     """Run the compiled graph and yield its events for the app. Errors are raised.
+
+    With ``idle_seconds`` it raises ``_NoProgress`` when the graph sends no event for that long: no chunk of
+    a model, no tool that begins or ends. It is checked at each heartbeat, so also when nothing comes at all.
 
     Handles LLM streaming, tool calls, pauses and message persistence. Used by
     the chat and by the worker, for first runs and for resumes. The last event
@@ -324,61 +332,67 @@ async def _agent_events(
         _emitted_hashes.add(h)
         return False
 
+    clock = asyncio.get_running_loop().time
+    heard = clock()
     try:
         with project_scope(project_name):
-            async for event in _iter_with_heartbeat(
+            async with aclosing(_iter_with_heartbeat(
                 held.steps(compiled.astream_events(query, config=run_config, version="v2")),
-            ):
-                if event is _KEEPALIVE_SENTINEL:
-                    yield {"type": KEEPALIVE_EVENT_TYPE}
-                    continue
+            )) as graph_events:
+                async for event in graph_events:
+                    if event is _KEEPALIVE_SENTINEL:
+                        if idle_seconds and clock() - heard >= idle_seconds:
+                            raise _NoProgress
+                        yield {"type": KEEPALIVE_EVENT_TYPE}
+                        continue
+                    heard = clock()
 
-                kind = event.get("event", "")
+                    kind = event.get("event", "")
 
-                if kind == "on_chat_model_end":
-                    output = event.get("data", {}).get("output")
-                    # The model is asked again for a call that it wrote as text, see ``llm_compat``.
-                    if isinstance(output, AIMessage) and not (is_written_call(output.content) and not output.tool_calls):
-                        last_llm_output = output
-                        has_tools = bool(getattr(output, "tool_calls", None))
-                        text = extract_text_content(output.content)
-                        if not text:
+                    if kind == "on_chat_model_end":
+                        output = event.get("data", {}).get("output")
+                        # The model is asked again for a call that it wrote as text, see ``llm_compat``.
+                        if isinstance(output, AIMessage) and not (is_written_call(output.content) and not output.tool_calls):
+                            last_llm_output = output
+                            has_tools = bool(getattr(output, "tool_calls", None))
+                            text = extract_text_content(output.content)
+                            if not text:
+                                logger.info(
+                                    "on_chat_model_end: empty text from content_type=%s",
+                                    type(output.content).__name__,
+                                )
+                            if text and not _dedup_text(text):
+                                if has_tools:
+                                    yield {"type": "thinking", "content": text}
+                                else:
+                                    last_text_only_output = output
+                                    full_response_parts.append(text)
+                                    yield {"type": "chunk", "content": text}
+
+                    elif kind == "on_chain_end":
+                        chain_name = event.get("name", "")
+                        if chain_name == "agent":
+                            node_response = _extract_node_response(event)
+                            node_output = (event.get("data") or {}).get("output")
+                            doubts = doubts_told(node_output)
+                            node_messages = (node_output.get("messages") or []) if isinstance(node_output, dict) else []
                             logger.info(
-                                "on_chat_model_end: empty text from content_type=%s",
-                                type(output.content).__name__,
+                                "on_chain_end[agent]: node_response=%s, output_keys=%s",
+                                "set" if node_response else "None",
+                                list((event.get("data", {}).get("output") or {}).keys())
+                                if isinstance(event.get("data", {}).get("output"), dict) else "non-dict",
                             )
-                        if text and not _dedup_text(text):
-                            if has_tools:
-                                yield {"type": "thinking", "content": text}
-                            else:
-                                last_text_only_output = output
-                                full_response_parts.append(text)
-                                yield {"type": "chunk", "content": text}
 
-                elif kind == "on_chain_end":
-                    chain_name = event.get("name", "")
-                    if chain_name == "agent":
-                        node_response = _extract_node_response(event)
-                        node_output = (event.get("data") or {}).get("output")
-                        doubts = doubts_told(node_output)
-                        node_messages = (node_output.get("messages") or []) if isinstance(node_output, dict) else []
-                        logger.info(
-                            "on_chain_end[agent]: node_response=%s, output_keys=%s",
-                            "set" if node_response else "None",
-                            list((event.get("data", {}).get("output") or {}).keys())
-                            if isinstance(event.get("data", {}).get("output"), dict) else "non-dict",
-                        )
+                    elif kind == "on_tool_start":
+                        tool_name = event.get("name", "")
+                        if tool_name:
+                            tool_names.append(tool_name)
+                            yield {"type": "tool_call", "name": tool_name}
 
-                elif kind == "on_tool_start":
-                    tool_name = event.get("name", "")
-                    if tool_name:
-                        tool_names.append(tool_name)
-                        yield {"type": "tool_call", "name": tool_name}
-
-                elif kind == "on_tool_end":
-                    tool_name = event.get("name", "")
-                    if tool_name:
-                        yield {"type": "tool_result", "name": tool_name}
+                    elif kind == "on_tool_end":
+                        tool_name = event.get("name", "")
+                        if tool_name:
+                            yield {"type": "tool_result", "name": tool_name}
 
     except Exception as exc:
         if isinstance(exc, UnknownInterruptError) or not _is_expected_interrupt_error(exc):
@@ -475,35 +489,31 @@ def _question_events(question: dict[str, Any], agent_id: str, thread_id: str) ->
 
 async def _stream_graph_events(
     compiled: Any, query: Any, run_config: dict[str, Any], project_name: str, *, agent_id: str,
-    timeout_seconds: int | None = None, **options: Any,
+    idle_seconds: float | None = None, **options: Any,
 ) -> AsyncIterator[str]:
     """``_agent_events`` as SSE text for the chat, where an error is an event too.
 
-    Ends with ``terminated`` after ``timeout_seconds``, but never in place of a
-    question: its approval is stored by then. An error has ``may_wait`` when
-    nobody knows whether the agent asks something.
+    Ends with ``terminated`` when the agent did nothing for ``idle_seconds``. That is
+    only while the graph runs, so never in place of a question. Its ``reason`` says
+    why it ended: ``idle``, ``disconnected`` or ``stopped``. An error has
+    ``may_wait`` when nobody knows whether the agent asks something.
     """
-    clock = asyncio.get_running_loop().time
-    deadline = clock() + timeout_seconds if timeout_seconds else None
     try:
         async with aclosing(_agent_events(
-            compiled, query, run_config, project_name, agent_id=agent_id, **options,
+            compiled, query, run_config, project_name, agent_id=agent_id, idle_seconds=idle_seconds, **options,
         )) as events:
             async for event in events:
                 yield ": keepalive\n\n" if event["type"] == KEEPALIVE_EVENT_TYPE else _sse_event(event)
-                if deadline and clock() >= deadline and "interrupted" not in event:
-                    logger.warning("Agent timed out after %ds: agent=%s", timeout_seconds, agent_id)
-                    yield _sse_event({
-                        "type": "terminated", "message": f"Execution timed out after {timeout_seconds}s",
-                    })
-                    return
+    except _NoProgress:
+        logger.warning("Agent stopped: no progress for %ss: agent=%s", idle_seconds, agent_id)
+        yield _sse_event({"type": "terminated", "reason": "idle", "message": f"Stopped: no progress for {idle_seconds:g}s"})
     except asyncio.CancelledError:
         logger.info("Agent stream cancelled: agent_id=%s", agent_id)
-        yield _sse_event({"type": "terminated", "message": "Client disconnected"})
+        yield _sse_event({"type": "terminated", "reason": "disconnected", "message": "Client disconnected"})
         raise  # or a plan would go on with its next step
     except RunStoppedError:
         await thread_lock.current(options["thread_id"]).release()
-        yield _sse_event({"type": "terminated", "message": "This was stopped."})
+        yield _sse_event({"type": "terminated", "reason": "stopped", "message": "This was stopped."})
     except (ApprovalOutOfDateError, ConversationRefusedError):
         raise
     except Exception as exc:
@@ -589,7 +599,7 @@ async def run_standalone_agent_stream(
     attachments: list[dict[str, Any]] | None = None,
     requester_user_id: str | None = None,
     project_name_override: str | None = None,
-    timeout_seconds: int | None = None,
+    idle_seconds: float | None = None,
     source_override: str | None = None,
     workflow_name_override: str | None = None,
     waits_for: dict[str, Any] | None = None,
@@ -605,9 +615,8 @@ async def run_standalone_agent_stream(
     unless ``project_name_override`` is given (used by the deep-agent orchestrator
     to group all traces under a single chain).
 
-    When *timeout_seconds* is set, the whole graph execution is capped at that
-    duration.  If it fires, a ``terminated`` event is emitted with whatever
-    partial output was captured.
+    When *idle_seconds* is set, the run ends when the agent does nothing for that long
+    (``_agent_events``). A ``terminated`` event follows whatever partial output was captured.
 
     When *source_override* / *workflow_name_override* are set, observability
     events are logged under that source and workflow name instead of the
@@ -628,7 +637,7 @@ async def run_standalone_agent_stream(
         async with _typed_turn(thread_id):
             async with aclosing(_run_agent_stream(
                 agent_row, agent_id, message, thread_id, attachments, requester_user_id,
-                project_name_override, timeout_seconds, source_override, workflow_name_override,
+                project_name_override, idle_seconds, source_override, workflow_name_override,
                 waits_for, app,
             )) as run:
                 async for event in run:
@@ -654,7 +663,7 @@ async def _run_agent_stream(
     attachments: list[dict[str, Any]] | None,
     requester_user_id: str | None,
     project_name_override: str | None,
-    timeout_seconds: int | None,
+    idle_seconds: float | None,
     source_override: str | None,
     workflow_name_override: str | None,
     waits_for: dict[str, Any] | None,
@@ -679,7 +688,7 @@ async def _run_agent_stream(
                 "type": "doc_progress", "filename": filename, "step": "processing", "progress": 0,
                 "method": options["pdf_ocr_mode"],
             })
-            reads = _iter_with_heartbeat(_read(attachments[index], options, held.run_id), _HEARTBEAT_INTERVAL_S)
+            reads = _iter_with_heartbeat(_read(attachments[index], options, held.run_id))
             try:
                 async with aclosing(reads) as reading:
                     async for read in reading:
@@ -690,7 +699,7 @@ async def _run_agent_stream(
             except RunStoppedError:
                 await _save_message(agent_id, thread_id, "user", message, attachments=attachments)
                 await held.release()
-                yield _sse_event({"type": "terminated", "message": "This was stopped."})
+                yield _sse_event({"type": "terminated", "reason": "stopped", "message": "This was stopped."})
                 return
             yield _sse_event({"type": "doc_done", "filename": filename})
 
@@ -782,7 +791,7 @@ async def _run_agent_stream(
         user_message=message,
         source_override=source_override,
         workflow_name_override=workflow_name_override,
-        timeout_seconds=timeout_seconds,
+        idle_seconds=idle_seconds,
     )
     async with aclosing(stream):
         async for chunk in stream:

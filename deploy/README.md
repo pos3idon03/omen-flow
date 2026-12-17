@@ -175,6 +175,26 @@ signed in there. A change reaches the backend with the next token, so within 15 
 (`ACCESS_TOKEN_MINUTES`). A run or a plan that is under way then still goes on to its end. More in
 [auth-gateway/README.md](../auth-gateway/README.md#when-a-sign-in-ends).
 
+### How long a step may work
+
+There is no limit on how long a step of a plan works, only on how long it does nothing. Models answer
+word by word, and each word, tool call and tool result counts. Set these in `workflow-builder-backend/.env`:
+
+- `LLM_IDLE_TIMEOUT_SECONDS` (default 300): one model call that sends nothing for that long is given up and
+  asked again, up to three times, then the fallback models are. A call that cannot answer word by word (Gemini
+  through an AI Studio key when it has tools) sends its whole answer at the end, so
+  there this is the limit of the whole answer, and it goes to the fallback models without being asked again.
+  Raise it if such long answers are cut; the limit of a step follows.
+- `DEEP_AGENT_STEP_IDLE_SECONDS` (default: the call limit + 90, so 390): a step that does nothing for that long
+  stops with what it had done so far. It is checked about every 15 seconds. Set lower than the call limit + 90,
+  a call that hangs may not be asked again before its step stops (the log says so).
+- `LLM_TIMEOUT_SECONDS` (default 300): the limit of one request to a model, for each read of a reply that
+  streams and for the whole of one that does not (such as a plan, a title, a check), and for Gemini on Vertex.
+- `DEEP_AGENT_JOB_TIMEOUT` (default 7200): a whole plan, against an agent that never ends.
+- `AGENT_MAX_ITERATIONS` (default 100): the most rounds an agent may take, whatever its settings ask for.
+
+`LLM_CALL_TIMEOUT` and `DEEP_AGENT_STEP_TIMEOUT` are no longer read.
+
 ### Personal bots and the gateway
 
 A person's own Slack or Telegram bot starts only the workflows that they may run at that

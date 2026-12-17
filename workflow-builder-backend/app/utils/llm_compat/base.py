@@ -11,6 +11,8 @@ from langchain_litellm import ChatLiteLLM
 
 from app.utils.llm_compat.image_models import is_images_api_model
 
+# Of one request: of each read while a reply streams, of the whole reply otherwise. An agent's call also has a limit
+# of idle time (``invoke``).
 TIMEOUT_SECONDS = int(os.getenv("LLM_TIMEOUT_SECONDS", "300"))
 LOCATION = re.compile(r"[a-z][a-z0-9-]+")  # of a cloud, such as europe-west1
 
@@ -40,7 +42,7 @@ class VendorAdapter:
         connection = {key: value for key, value in (("api_key", api_key), ("api_base", api_base)) if value}
         extra = {**(model_kwargs or {}), **({"api_key": api_key} if api_key else {})}
         return ChatLiteLLM(
-            model=model, temperature=temperature, max_tokens=max_tokens, timeout=TIMEOUT_SECONDS, max_retries=3,
+            model=model, temperature=temperature, max_tokens=max_tokens, request_timeout=TIMEOUT_SECONDS, max_retries=3,
             model_kwargs=extra, **connection,
         )
 

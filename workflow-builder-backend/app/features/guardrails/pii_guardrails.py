@@ -12,7 +12,7 @@ import re
 from typing import Any, AsyncIterator, Iterable, Sequence
 
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import BaseMessage, HumanMessage, AIMessage
+from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, BaseMessageChunk, HumanMessage
 
 from app.models.pii import PIIGuardConfig, PIIMatch, PIIStrategy, PIIType
 from app.utils.config import get_pii_guard_config
@@ -354,9 +354,22 @@ class PIIGuardedChatModel:
         return self.clean_output(await self._llm.ainvoke(self.clean_input(messages), **kwargs))
 
     async def astream(self, messages: Any, **kwargs: Any) -> AsyncIterator[Any]:
-        # shortcut: the answer is not scanned, as a value can be in two chunks; collect it once an agent streams this way
+        if not hasattr(self._llm, "astream"):  # as a model that only draws
+            yield await self.ainvoke(messages, **kwargs)
+            return
+        scans = self._config.enabled and self._config.apply_to_output
+        whole = None
         async for chunk in self._llm.astream(self.clean_input(messages), **kwargs):
-            yield chunk
+            if not scans or not isinstance(chunk, BaseMessage):
+                yield chunk  # only a message is scanned (``clean_output``)
+            elif not isinstance(chunk, BaseMessageChunk):
+                yield self.clean_output(chunk)  # a whole answer, of a model that does not stream; no chunk adds to it
+            else:
+                # A value can be in two chunks, so the answer is scanned whole. Until then empty chunks show that it comes.
+                whole = chunk if whole is None else whole + chunk
+                yield AIMessageChunk(content="")
+        if whole is not None:
+            yield self.clean_output(whole)
 
     # -- Pass-through for any other attribute ------------------------------
 

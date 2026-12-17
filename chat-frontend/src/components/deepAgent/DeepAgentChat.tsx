@@ -423,8 +423,8 @@ function MessageBubble({ message, isNewestPlan, planNumber }: MessageBubbleProps
             ) : (
               <span className="text-spotify-green">Step {String(message.metadata.step)} result</span>
             )}
-            {message.metadata?.timed_out === true && (
-              <span className="text-amber-400">(partial — timed out)</span>
+            {message.metadata?.went_idle === true && (
+              <span className="text-amber-400">(partial — stopped, no progress)</span>
             )}
           </div>
         )}

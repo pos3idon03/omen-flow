@@ -59,6 +59,10 @@ _PROBLEM_OF_FINISH_REASON: dict[str, ToolCallProblem] = {
 class GeminiAdapter(VendorAdapter):
     """Gemini takes only text in a reply of its own, calls of tools it is given, and user and model in turns."""
 
+    def build_chat_model(self, model: str, **options: Any) -> Any:
+        """The model of LiteLLM, which streams no reply with tools: a stream says "stop" for a malformed call."""
+        return super().build_chat_model(model, **options).model_copy(update={"disable_streaming": "tool_calling"})
+
     def bind_tools(self, llm: Any, tools: list[Any], *, must_call: bool = False) -> Any:
         """Without the library of Google carrying out the calls itself: it cannot, and the reply then has none."""
         from google.genai.types import AutomaticFunctionCallingConfig

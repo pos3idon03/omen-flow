@@ -4,6 +4,10 @@ import os
 from typing import Any
 from urllib.parse import urlsplit
 
+from app.utils.logger import get_logger
+
+logger = get_logger(__name__)
+
 
 def get_env(key: str, default: str = "") -> str:
     return os.getenv(key, default)
@@ -115,9 +119,20 @@ def get_telegram_api_url() -> str:
     return (get_env("TELEGRAM_API_URL") or "https://api.telegram.org").rstrip("/")
 
 
-def get_llm_call_timeout() -> int:
-    """Per-LLM-invocation timeout in seconds. Default 300; set LLM_CALL_TIMEOUT to override."""
-    return max(30, get_env_int("LLM_CALL_TIMEOUT", 300))
+def get_llm_idle_seconds() -> float:
+    """How long a model may send nothing while it replies, in seconds. Set LLM_IDLE_TIMEOUT_SECONDS.
+
+    Default 300, as long as a whole answer could take before: some models send nothing until they are done.
+    """
+    return max(1.0, get_env_float("LLM_IDLE_TIMEOUT_SECONDS", 300))
+
+
+def capped_iterations(asked: int) -> int:
+    """The rounds an agent may take: what its config asks for, but at most ``AGENT_MAX_ITERATIONS`` (default 100)."""
+    cap = max(1, get_env_int("AGENT_MAX_ITERATIONS", 100))
+    if asked > cap:
+        logger.warning("An agent asks for %d rounds, AGENT_MAX_ITERATIONS allows %d", asked, cap)
+    return min(asked, cap)
 
 
 def get_tool_timeout() -> int:

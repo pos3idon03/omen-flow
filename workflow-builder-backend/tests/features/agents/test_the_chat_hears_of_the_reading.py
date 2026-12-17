@@ -113,7 +113,7 @@ async def test_stop_ends_the_reading_and_the_run(chat, reading, when):  # noqa: 
             if not reading.seconds:
                 await stops
     await stops
-    assert sent[-1] == {"type": "terminated", "message": "This was stopped."}
+    assert sent[-1] == {"type": "terminated", "reason": "stopped", "message": "This was stopped."}
     assert [e["filename"] for e in sent if e["type"] == "doc_done"] == ([] if reading.seconds else ["a.pdf"])
     assert reading.ended == 1 and chat.model.calls == []
     thread = sent[0]["thread_id"]

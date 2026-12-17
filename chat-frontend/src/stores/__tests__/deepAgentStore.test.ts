@@ -390,6 +390,38 @@ describe('deepAgentStore', () => {
     expect(stepMsg!.content).toContain('user@test.com');
   });
 
+  it('marks a step that was stopped for doing nothing', async () => {
+    mockCreateConversation.mockResolvedValue({ id: 'conv-1', title: 'Test' });
+    mockSaveMessage.mockResolvedValue({});
+    const mockController = { abort: vi.fn(), signal: new AbortController().signal };
+    mockStreamDeepAgentPlan.mockImplementation(
+      (_intent: string, _hist: unknown[], onEvent: (event: unknown) => void) => {
+        onEvent({
+          type: 'plan',
+          plan: { reasoning: 'plan', steps: [{ step_number: 1, agent_id: 'a1', agent_name: 'A', description: 'D', expected_input: '' }] },
+        });
+        return mockController;
+      },
+    );
+    await useDeepAgentStore.getState().sendMessage('Test');
+    useDeepAgentStore.setState({ conversationId: 'conv-1', originalIntent: 'Test' });
+
+    let execOnEvent: ((event: unknown) => void) | null = null;
+    mockStartDeepAgentRun.mockResolvedValue({ run_id: 'run-idle' });
+    mockSubscribeRunEvents.mockImplementation(
+      (_runId: string, onEvent: (event: unknown) => void) => {
+        execOnEvent = onEvent;
+        return mockController;
+      },
+    );
+    await useDeepAgentStore.getState().approvePlan();
+
+    execOnEvent!({ type: 'step_done', step: 1, result: 'Half of it', went_idle: true });
+
+    const stepMsg = useDeepAgentStore.getState().messages.find((m) => m.messageType === 'step_result');
+    expect(stepMsg!.metadata).toEqual({ step: 1, went_idle: true });
+  });
+
   describe('reconnectRun', () => {
     it('transitions planStatus to done when run is already completed', async () => {
       mockGetRunStatus.mockResolvedValue({ run_id: 'run-1', status: 'done' });

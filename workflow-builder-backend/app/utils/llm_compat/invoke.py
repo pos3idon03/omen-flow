@@ -6,9 +6,12 @@ The supervisor has a loop of its own, as it asks for a plan and not for a reply.
 import asyncio
 import random
 from collections.abc import Collection, Sequence
+from contextlib import aclosing
 from typing import Any
 
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage, message_chunk_to_message
+from langchain_core.runnables import RunnableBinding
 
 from app.utils.agent_summary import truncate_preserving_links
 from app.utils.llm_compat.base import (
@@ -139,17 +142,17 @@ async def _ask(
 ) -> AIMessage:
     """Ask one model until it gives a reply that can be used. Raises when it does not, at once when the error will stay.
 
-    A reply with no generation at all is an ``IndexError`` of LangChain. Each call has a time limit, so that one that
-    hangs does not block the worker.
+    A reply with no generation at all is an ``IndexError`` of LangChain. A model that sends nothing for a while is
+    stopped (``_streamed``), so that one that hangs does not block the worker.
     """
-    from app.utils.config import get_llm_call_timeout
+    from app.utils import config
 
-    call_timeout = get_llm_call_timeout()
+    idle = config.get_llm_idle_seconds()
     empty_replies = transient_failures = broken_calls = 0
 
     while True:
         try:
-            reply = await asyncio.wait_for(llm.ainvoke(messages), timeout=call_timeout)
+            reply = await _streamed(llm, messages, idle)
         except IndexError:
             empty_replies += 1
             if empty_replies >= _EMPTY_MAX_ATTEMPTS:
@@ -170,6 +173,9 @@ async def _ask(
             reply = adapter.reply_in_error(exc)
             if reply is None:
                 if not (isinstance(exc, asyncio.TimeoutError) or is_transient_llm_error(exc)):
+                    raise
+                if isinstance(exc, _WholeAnswerLate):
+                    logger.warning("Agent '%s' [%s]: no answer within %ss, not asked again", node_name, model_label, idle)
                     raise
                 transient_failures += 1
                 if transient_failures >= _TRANSIENT_MAX_RETRIES:
@@ -214,6 +220,56 @@ async def _ask(
             node_name, model_label, problem, broken_calls, broken_call_attempts,
         )
         await asyncio.sleep(_RETRY_BASE_DELAY * broken_calls)
+
+
+class _WholeAnswerLate(TimeoutError):
+    """A model that sends its whole answer at the end took longer than it may be silent.
+
+    It is not asked again: the same prompt would only be paid again. Its fallback models are.
+    """
+
+
+async def _streamed(llm: Any, messages: list[Any], idle: float) -> AIMessage:
+    """The reply of ``llm``, read as a stream: it may take as long as it needs while it sends something.
+
+    ``TimeoutError`` when it sends nothing for ``idle`` seconds, ``_WholeAnswerLate`` when it sends all at the end.
+    Each chunk also reaches the callbacks of the run, so that the run sees the model work. Something without
+    ``astream`` has its own limit.
+    """
+    if not hasattr(llm, "astream"):
+        return await llm.ainvoke(messages)
+    loop = asyncio.get_running_loop()
+    reply = None
+    try:
+        async with asyncio.timeout(idle) as limit, aclosing(llm.astream(messages)) as chunks:
+            async for chunk in chunks:
+                limit.reschedule(loop.time() + idle)
+                reply = chunk if reply is None else reply + chunk
+    except TimeoutError as exc:
+        if limit.expired() and not _can_stream(llm):
+            raise _WholeAnswerLate from exc
+        raise
+    except ValueError as exc:
+        if reply is None and "No generation chunks" in str(exc):  # LangChain's words for a stream without any
+            raise IndexError("the model sent no reply") from exc
+        raise
+    if reply is None:
+        raise IndexError("the model sent no reply")
+    return message_chunk_to_message(reply)
+
+
+def _can_stream(llm: Any) -> bool:
+    """Whether a reply of ``llm`` comes in parts. Gemini with tools and a model that only draws send it all at the end."""
+    bound: dict[str, Any] = {}
+    while True:
+        if isinstance(llm, RunnableBinding):
+            bound = {**llm.kwargs, **bound}
+            llm = llm.bound
+        elif isinstance(getattr(type(llm), "underlying", None), property):  # the guard of personal data
+            llm = llm.underlying
+        else:
+            break
+    return isinstance(llm, BaseChatModel) and llm._should_stream(async_api=True, **{**bound, "stream": True})
 
 
 def _transient_delay(exc: Exception, failures: int) -> float:

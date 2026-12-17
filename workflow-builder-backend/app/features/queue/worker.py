@@ -1008,7 +1008,8 @@ def trigger_run_limit(job_timeout: int) -> float:
 
 _RUN_LIMIT = trigger_run_limit(_WORKFLOW_TIMEOUT)
 _RAG_TIMEOUT = int(os.environ.get("RAG_JOB_TIMEOUT", "14400"))  # 4 hours default
-_DEEP_AGENT_TIMEOUT = int(os.environ.get("DEEP_AGENT_JOB_TIMEOUT", "1800"))  # 30 min
+# 2 h. A step ends when its agent does nothing; this ends a plan that never does.
+_DEEP_AGENT_TIMEOUT = int(os.environ.get("DEEP_AGENT_JOB_TIMEOUT", "7200"))
 _DEEP_AGENT_LIMIT = trigger_run_limit(_DEEP_AGENT_TIMEOUT)
 
 

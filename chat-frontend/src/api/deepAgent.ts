@@ -64,7 +64,8 @@ export interface DeepAgentSSEEvent {
   accumulated_context?: string;
   step_count?: number;
   completed_count?: number;
-  timed_out?: boolean;
+  /** Of a `step_done`: the agent did nothing for a while, so the step ended with what it had said. */
+  went_idle?: boolean;
   /** Of a `step_clarification`: a reviewer answers the agent of this step, and the same run goes on. */
   waits_for_reviewer?: { agent_id: string; thread_id: string };
 }

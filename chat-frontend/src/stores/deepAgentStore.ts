@@ -715,7 +715,7 @@ function _handleExecuteEvent(event: DeepAgentSSEEvent): void {
         content: toStr(event.result),
         messageType: 'step_result',
         rawOutput: event.raw_output,
-        metadata: { step: event.step, ...(event.timed_out ? { timed_out: true } : {}) },
+        metadata: { step: event.step, ...(event.went_idle ? { went_idle: true } : {}) },
         timestamp: new Date().toISOString(),
       };
       useDeepAgentStore.setState((s) => ({

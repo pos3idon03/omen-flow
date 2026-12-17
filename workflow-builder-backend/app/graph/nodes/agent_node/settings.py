@@ -5,7 +5,7 @@ from typing import Any
 
 from app.models.agent_feedback import _SUMMARY_MAX_LEN
 from app.models.prompt import prompt_of
-from app.utils.config import get_env_bool, get_env_int
+from app.utils.config import capped_iterations, get_env_bool, get_env_int
 from app.utils.llm_compat import is_image_generation_model
 from app.utils.logger import get_logger
 
@@ -102,7 +102,7 @@ def read_settings(config: dict[str, Any], llm_config: dict[str, Any]) -> AgentSe
         debate_config=config.get("debate_config") or {},
         code_exec_config=(config.get("code_exec_config") or {}) | {"_simulator_dry_run": dry_run},
         deep_agent_config=config.get("deep_agent_config") or {},
-        max_iterations=config.get("max_iterations", 10),
+        max_iterations=capped_iterations(config.get("max_iterations", 10)),
         max_tool_rounds=config.get("max_tool_rounds", MAX_TOOL_ROUNDS),
         max_llm_retries=config.get("max_llm_retries", DEFAULT_ATTEMPTS_TO_GO_ON),
         max_context_messages=config.get("max_context_messages", 10),
