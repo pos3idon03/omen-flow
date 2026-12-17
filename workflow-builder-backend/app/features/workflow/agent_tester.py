@@ -594,8 +594,25 @@ async def _retrieve_soul_context_safe(agent_row: dict[str, Any]) -> str:
 # ---------------------------------------------------------------------------
 
 
+def thread_id_for(agent_id: str, suffix: str) -> str:
+    """The id of a conversation with this agent. ``suffix`` tells it from its other conversations."""
+    return f"ag-{agent_id[:8]}-{suffix}"
+
+
 def new_chat_id(agent_id: str) -> str:
-    return f"ag-{agent_id[:8]}-{uuid.uuid4().hex[:8]}"
+    return thread_id_for(agent_id, uuid.uuid4().hex[:8])
+
+
+async def agent_events(stream: AsyncIterator[str]) -> AsyncIterator[dict[str, Any]]:
+    """The events of ``run_standalone_agent_stream`` as dicts. Keep-alives and what is no JSON are left out."""
+    async with aclosing(stream) as lines:
+        async for line in lines:
+            if not line.startswith("data: "):
+                continue
+            try:
+                yield json.loads(line[6:])
+            except json.JSONDecodeError:
+                continue
 
 
 async def run_standalone_agent_stream(

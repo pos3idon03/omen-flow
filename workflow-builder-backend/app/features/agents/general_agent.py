@@ -49,3 +49,23 @@ async def seed_general_agent() -> None:
     })
     if created:
         logger.info("Seeded the general agent")
+
+
+async def reaches_only_its_tools() -> bool:
+    """Whether the general agent may answer where nobody signed in: it has none but the tools it was seeded with.
+
+    Builders may change it. A tool more, a reviewer for a tool, or other agents, and it may not.
+    """
+    from app.features.agents.step_tools import skill_ids  # step_tools needs this module
+
+    row = await agent_dal.get_agent(GENERAL_AGENT_ID)
+    config = (row or {}).get("config") or {}
+    ids = set(skill_ids(config.get("skills")))
+    tools = await tool_dal.get_tools_by_ids(sorted(ids))
+    return (
+        row is not None
+        and config.get("execution_mode", "solo") == "solo"
+        and not config.get("skill_approval_configs")
+        and len(tools) == len(ids)
+        and all(tool.get("source_tool") in _SOURCES for tool in tools)
+    )

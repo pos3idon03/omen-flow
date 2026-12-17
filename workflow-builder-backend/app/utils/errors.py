@@ -323,6 +323,8 @@ class OwnerUnknownError(ConversationRefusedError):
 class ThreadBusyError(ConversationRefusedError):
     """The thread already has a run."""
 
+    code = "thread_busy"
+
     def __init__(self) -> None:
         super().__init__("This conversation is still working on your last message.", status_code=409)
 

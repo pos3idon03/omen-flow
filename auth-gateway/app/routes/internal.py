@@ -38,18 +38,23 @@ router = APIRouter(prefix="/internal", include_in_schema=False, dependencies=[De
 
 @router.get("/users/{user_id}/rights", response_model=UserRights)
 async def user_rights(user_id: str) -> UserRights:
-    """The platform role and the workflow access of this user, read now. An unknown user has none."""
+    """The platform role and the workflow access of this user, read now. 404 for an unknown user.
+
+    The backend asks for the owner of a personal bot. One that is not known (any more) may start nothing.
+    """
     try:
         known_as = UUID(user_id)
     except ValueError:
-        return UserRights()
+        raise HTTPException(status_code=404, detail="Unknown user") from None
     if get_settings().auth_provider == "mock":
         user = get_mock_user_by_id(known_as)
-        return _rights(user.platform_role, user.workflow_access) if user else UserRights()
+        if not user:
+            raise HTTPException(status_code=404, detail="Unknown user")
+        return _rights(user.platform_role, user.workflow_access)
     pool = await database.get_pool()
     async with pool.acquire() as conn:
         if not await user_dal.get_user_by_id(conn, known_as):
-            return UserRights()
+            raise HTTPException(status_code=404, detail="Unknown user")
         return _rights(
             await role_dal.get_platform_role_for_user(conn, known_as),
             await role_dal.list_workflow_access_for_user(conn, known_as),

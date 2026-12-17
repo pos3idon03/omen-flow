@@ -19,7 +19,6 @@ MOCK = json.dumps([
     {"username": "bob", "id": BOB, "password": "pw", "platform_role": "Admin"},
 ])
 REAL = {"AUTH_PROVIDER": "real", "AUTH_DB_URL": "postgresql://made-up"}
-NO_RIGHTS = {"platform_role": None, "workflow_access": []}
 
 
 def ask(call, user: str = ANN, key: str | None = KEY, visitor: str = "172.20.0.4"):
@@ -81,9 +80,10 @@ async def test_real_mode_reads_the_database_every_time(start, tables):
 
 @pytest.mark.parametrize("user", [NOBODY, "dev-local-user"])
 @pytest.mark.parametrize("settings", [{"MOCK_USERS_JSON": MOCK}, REAL], ids=["mock", "real"])
-async def test_an_unknown_user_has_no_rights(start, tables, settings, user):
+async def test_an_unknown_user_is_not_found(start, tables, settings, user):
+    """The backend then starts nothing for the bot of this user."""
     answer = await ask(start(AUTH_SERVICE_KEY=KEY, **settings), user)
-    assert (answer.status_code, answer.json()) == (200, NO_RIGHTS)
+    assert answer.status_code == 404 and "platform_role" not in answer.text
 
 
 # -- the key --------------------------------------------------------------------------------------------------------------------

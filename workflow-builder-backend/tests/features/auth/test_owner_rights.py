@@ -36,12 +36,15 @@ async def test_it_is_asked_again_for_every_decision(gateway):
     assert gateway.asked == [ANN, ANN]
 
 
-async def test_an_unknown_user_may_run_nothing(gateway):
-    assert (await owner_rights.of_channel(BOT)).runnable_workflow_ids() == set()
+async def test_the_bot_of_an_unknown_user_may_run_nothing(gateway):
+    """The gateway does not know its owner (any more): that is no answer either."""
+    with pytest.raises(RightsNotCheckedError):
+        await owner_rights.of_channel(BOT)
 
 
 async def test_the_id_of_a_user_is_only_a_part_of_the_address(gateway):
-    assert (await owner_rights.of_channel({"user_id": "../../admin?x=1#"})).runnable_workflow_ids() == set()
+    with pytest.raises(RightsNotCheckedError):
+        await owner_rights.of_channel({"user_id": "../../admin?x=1#"})
     assert gateway.asked == ["../../admin?x=1#"]
 
 

@@ -7,7 +7,6 @@ from app.features.channels import channel_replier
 from app.features.queue import worker
 from app.features.workflow import channel_liaison_flow, routing_agent
 from app.features.workflow.channel_liaison_flow import NOT_ALLOWED_MESSAGE as NOT_ALLOWED
-from app.features.workflow.routing_agent import NO_WORKFLOW_MESSAGE
 from app.features.workflow.workflows_liaison_internal.types import LiaisonRouteResult
 from app.utils.errors import RightsNotCheckedError
 from tests.features.channels.test_slack_events import pending_row
@@ -113,10 +112,19 @@ async def test_a_builder_is_offered_everything_as_in_the_app(bot, may):
     assert bot.offered == [["wf-1", "wf-2", "wf-3"]]
 
 
-async def test_to_look_at_a_workflow_is_not_to_run_it(bot, gateway):
+async def test_to_look_at_a_workflow_is_not_to_run_it(bot, gateway, assistant):
+    """With nothing to run, the General Assistant answers."""
     gateway.users[ANN] = ("Viewer", {"wf-1": "Monitor", "wf-2": "None"})
-    assert await bot.hears("pay them") == "no_workflows"
-    assert bot.said == [NO_WORKFLOW_MESSAGE] and bot.offered == []
+    assert await bot.hears("pay them") == "general_assistant"
+    assert bot.said == [assistant.reply] and bot.offered == [] and bot.started == []
+
+
+async def test_a_workflow_that_others_built_and_shared_is_run_and_not_the_assistant(bot, may, assistant):
+    """Ann built none of them. Another user gave her the right to run Payroll."""
+    may("wf-2")
+    assert await bot.hears("pay them") == "pending_confirmation" and bot.offered == [["wf-2"]]
+    assert await bot.hears("yes") == "routed" and bot.started == [("wf-2", ANN)]
+    assert assistant.calls == []
 
 
 @pytest.mark.parametrize("trouble", WITHOUT_ANSWER, ids=["down", "wrong key", "no key"])
