@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import zipfile
 
 WORKDIR = os.environ.get("PPTX_MCP_WORKDIR", "/workdir")
 
@@ -38,6 +39,23 @@ def workdir_path(filename: str) -> str:
     return os.path.join(WORKDIR, filename)
 
 
+# Photos hardly grow when they are unpacked, so a file may hold many. XML grows a lot, and takes ten times its size as objects.
+MAX_ENTRIES, MAX_UNPACKED, MAX_GROWTH = 10_000, 300 * 1024 * 1024, 40 * 1024 * 1024
+
+
+def check_package(path: str) -> None:
+    """Refuse a file that would fill the memory, before it is opened: python-pptx unpacks all of it."""
+    name = os.path.basename(path)
+    try:
+        with zipfile.ZipFile(path) as package:
+            entries = package.infolist()
+    except (zipfile.BadZipFile, OSError, ValueError, NotImplementedError) as exc:
+        raise ValueError(f'"{name}" cannot be opened as a PowerPoint file') from exc
+    unpacked = sum(entry.file_size for entry in entries)
+    if len(entries) > MAX_ENTRIES or unpacked > MAX_UNPACKED or unpacked - sum(entry.compress_size for entry in entries) > MAX_GROWTH:
+        raise ValueError(f'"{name}" is too large when it is unpacked. Use a smaller file')
+
+
 def sanitize_image_path(image_path: str) -> str:
     """Validate and resolve an image path within the workdir.
 
@@ -47,6 +65,6 @@ def sanitize_image_path(image_path: str) -> str:
     if not name:
         raise ValueError("image_path cannot be empty")
     full = os.path.join(WORKDIR, name)
-    if not os.path.isfile(full):
+    if not os.path.isfile(full) or os.path.islink(full):
         raise FileNotFoundError(f"Image file '{name}' not found in workdir")
     return full

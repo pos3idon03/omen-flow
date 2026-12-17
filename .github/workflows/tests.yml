@@ -82,6 +82,26 @@ jobs:
       - run: pip install pytest fastapi httpx "uvicorn[standard]"
       - run: python -m pytest mcp-markitdown/tests
 
+  file-services:
+    name: ${{ matrix.service }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [powerpoint-mcp]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Fonts, as in the Dockerfiles
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-liberation fonts-crosextra-carlito
+      - run: pip install pytest ./${{ matrix.service }}
+      - run: python -m pytest ${{ matrix.service }}/tests
+
   postgres:
     name: Migrations and queries in a real Postgres
     runs-on: ubuntu-latest
@@ -110,7 +130,7 @@ jobs:
     name: End to end
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    needs: [shared-frontend-files, frontend, python, mcp-markitdown, postgres]
+    needs: [shared-frontend-files, frontend, python, mcp-markitdown, file-services, postgres]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
