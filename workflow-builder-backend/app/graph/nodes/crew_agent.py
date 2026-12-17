@@ -34,7 +34,7 @@ from app.features.workflow.agent_text import failed_text, note
 from app.graph.nodes.agent_node.manuals import Manuals
 from app.graph.nodes.agent_node.tool_recovery_middleware import ToolRecoveryMiddleware
 from app.utils.image_upload import extract_and_upload_images, keep_notice
-from app.utils.llm_compat import FallbackModel, VendorAdapter, extract_last_ai_text, invoke_model
+from app.utils.llm_compat import FallbackModel, VendorAdapter, ask_for_text, extract_last_ai_text, invoke_model
 from app.utils.logger import get_logger
 from app.utils.model_errors import name_for_logs
 from app.utils.tool_outcome import with_notices, writes_by_outcome
@@ -437,7 +437,7 @@ async def _synthesize_crew(
     synth_context.append(synthesis_instruction)
 
     try:
-        response = adapter.normalize_reply(await llm.ainvoke(adapter.prepare_messages(synth_context, tool_names)))
+        response = await ask_for_text(llm, synth_context, adapter, tool_names)
         response.content = keep_notice(response.content, member_results)
         return [synthesis_instruction, response]
     except Exception as e:

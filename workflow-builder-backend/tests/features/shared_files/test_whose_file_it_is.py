@@ -158,6 +158,19 @@ def test_the_model_is_told_the_name_that_the_tools_know(kind, mime):
     assert name.endswith("_Αναφορά_2026.x") and f"know 'Αναφορά 2026.x' under the filename {name}]" in content
 
 
+@pytest.mark.parametrize("more", [{"extracted_text": "a,b"}, {"long_document": True, "total_pages": 60, "extracted_text": "a,b"}])
+def test_a_csv_has_a_name_for_the_tools_and_another_text_file_has_none(more):
+    """The tools for Excel open a .csv, so the rows need not be copied by hand."""
+    def content(name):
+        path = f"people/ann/text/{'a' * 32}_{name}"
+        sent = {"file_type": "text", "mime_type": "text/csv", "original_name": name, "storage_path": path, **more}
+        return build_human_message("Go", [sent]).content, names.upload_name(path, name)
+
+    text, name = content("Orders.CSV")
+    assert f"know 'Orders.CSV' under the filename {name}]" in text
+    assert "under the filename" not in content("notes.txt")[0]
+
+
 async def test_a_path_with_the_random_part_of_another_upload_opens_nothing(office, send):
     """The path lies in the folder of the sender, so the owner check lets it through."""
     anns = await send("ann", b"Ann's", "a.docx", DOCX)
@@ -509,6 +522,55 @@ async def test_a_run_opens_only_the_uploads_that_it_was_sent(office, send, store
     with pytest.raises(FileNotFoundError):
         await office("t-2", "get_document_download_link", filename=called(attachment))
     assert not any(path.startswith("agent-outputs") for path in stored)
+
+
+PICTURE = ("logo.png", "image/png")
+
+
+@pytest.mark.parametrize("name,upload,arguments", [
+    ("powerpoint_design_presentation", PICTURE, lambda file: {"slides": [{"type": "grid", "rows": [[{"kind": "image", "image_path": file}]]}]}),
+    ("powerpoint_design_presentation", PICTURE, lambda file: {"slides": [], "theme": {"main": "#112233", "image_path": file}}),
+    ("powerpoint_revise_presentation", PICTURE, lambda file: {"changes": [{"number": 2, "slide": {"rows": [[{"image_path": file}]]}}]}),
+    ("powerpoint_revise_presentation", PICTURE, lambda file: {"changes": [{"action": "set", "theme": {"image_path": file}}]}),
+    ("word_design_document", PICTURE, lambda file: {"parts": [{"type": "cover", "image_path": file}]}),
+    ("word_design_document", PICTURE, lambda file: {"parts": [{"type": "two_columns", "sides": [{"text": "x"}, {"image_path": file}]}]}),
+    ("word_revise_document", PICTURE, lambda file: {"changes": [{"action": "insert", "after": 0, "part": {"type": "image", "image_path": file}}]}),
+    ("pdf_design_pdf", PICTURE, lambda file: {"pages": [{"parts": [{"kind": "gallery", "pictures": [{"image_path": file}]}]}]}),
+    ("pdf_design_pdf", PICTURE, lambda file: {"pages": [{"parts": [{"kind": "row", "parts": [{"people": [{"image_path": file}]}]}]}]}),
+    ("pdf_revise_pdf", PICTURE, lambda file: {"changes": [{"action": "set", "theme": {"image_path": file}}]}),
+    ("excel_design_workbook", ("sales.csv", "text/csv"), lambda file: {"sheets": [{"rows": [[{"kind": "table", "source_filename": file}]]}]}),
+    ("excel_design_workbook", ("sales.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"), lambda file: {"sheets": [{"rows": [[{"kind": "table", "source_filename": file}]]}]}),
+    ("excel_design_workbook", PICTURE, lambda file: {"sheets": [], "theme": {"image_path": file}}),
+    ("excel_revise_workbook", ("sales.csv", "text/csv"), lambda file: {"changes": [{"sheet": {"rows": [[{"source_filename": file}]]}}]}),
+    ("excel_revise_workbook", ("sales.csv", "text/csv"), lambda file: {"changes": [{"number": 1, "block": {"source_filename": file}}]}),
+])
+async def test_a_designed_file_opens_only_the_files_of_its_conversation(send, name, upload, arguments):
+    """Its plan holds the names of pictures and of tables of data deep inside its arguments."""
+    def files(value) -> list[str]:
+        inner = value.values() if isinstance(value, dict) else value if isinstance(value, list) else ()
+        here = [value[key] for key in ("image_path", "source_filename") if key in value] if isinstance(value, dict) else []
+        return [*here, *(path for one in inner for path in files(one))]
+
+    async def draw(runtime=None, **plan):
+        [path] = files(plan)
+        file = Path(names.get_shared_files_dir(), path)
+        return file.read_bytes() if file.is_file() else b"no such file"
+
+    tool = StructuredTool(name=name, description="d", args_schema={"type": "object", "properties": {}}, coroutine=draw)
+    names.keep_to_own_files(tool)
+    attachment = await send("ann", b"\x89PNG\r\n\x1a\n Ann's" if upload is PICTURE else b"area,Ann's\nAttica,3\n", *upload)
+    await begin("t-1", attachment)
+
+    async def open_it(thread: str) -> bytes:
+        return await as_run({"configurable": {"thread_id": thread}}, tool.coroutine(filename="made.x", **arguments(called(attachment))))
+
+    assert b"Ann's" in await open_it("t-1")
+    assert await open_it("t-2") == b"no such file"
+
+
+def test_a_column_called_like_an_argument_stays_as_it_is():
+    plan = {"sheets": [{"rows": [[{"kind": "table", "columns": [{"name": "source_filename"}], "rows": [["a.csv"]]}]]}]}
+    assert names._own_inside(plan) == plan
 
 
 async def test_the_playground_of_a_tool_opens_no_other_upload(office, send):

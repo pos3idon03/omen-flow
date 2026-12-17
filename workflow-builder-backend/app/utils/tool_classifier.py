@@ -40,9 +40,16 @@ READ_ONLY_TOOLS: dict[str, frozenset[str]] = {
     "searxng_news_search": frozenset({"searxng_news_search"}),
     "searxng_image_search": frozenset({"searxng_image_search"}),
     "searxng_discussion_search": frozenset({"searxng_discussion_search"}),
-    "excel_toolkit": frozenset({"excel_validate_workbook_integrity", "excel_summarize_structure_for_agent"}),
-    "word_toolkit": frozenset({"word_validate_document_accessibility", "word_summarize_structure_for_agent"}),
-    "powerpoint_toolkit": frozenset({"powerpoint_inspect_presentation", "powerpoint_validate_presentation_integrity"}),
+    "excel_toolkit": frozenset({
+        "excel_validate_workbook_integrity", "excel_summarize_structure_for_agent", "excel_read_workbook_plan",
+    }),
+    "word_toolkit": frozenset({
+        "word_validate_document_accessibility", "word_summarize_structure_for_agent", "word_read_document_plan",
+    }),
+    "pdf_toolkit": frozenset({"pdf_read_pdf_plan"}),
+    "powerpoint_toolkit": frozenset({
+        "powerpoint_inspect_presentation", "powerpoint_validate_presentation_integrity", "powerpoint_read_presentation_plan",
+    }),
 }
 
 

@@ -88,7 +88,7 @@ def refuse(call: dict[str, Any]) -> ToolMessage:
     return not_run(call, (
         f"'{call.get('name', '')}' needs a reviewer's approval, and this run cannot wait for one, "
         "so it was not run. Do not try it again here."
-    ))
+    ), not_allowed=True)
 
 
 def _decision(answer: Any) -> tuple[bool, str]:
@@ -159,8 +159,13 @@ def _guidance(ask: dict[str, Any], answer: Any) -> HumanMessage:
     return HumanMessage(content=f"[Human Guidance] Regarding the failed tool '{tool}': {feedback or text}")
 
 
-async def run_in_steps(work: Work, run_call: RunCall, node_name: str) -> dict[str, Any]:
-    """Run an agent to its end, with a pause for each action that needs a reviewer."""
+async def run_in_steps(
+    work: Work, run_call: Callable[[dict[str, Any], list[Any]], Awaitable[ToolMessage]], node_name: str,
+) -> dict[str, Any]:
+    """Run an agent to its end, with a pause for each action that needs a reviewer.
+
+    ``run_call`` carries out an approved call, and gets the transcript before it.
+    """
 
     async def work_step(run: AgentRun) -> AgentRun:
         # Nothing with a question is left here: what is left only had to wait for the one before it.
@@ -177,7 +182,7 @@ async def run_in_steps(work: Work, run_call: RunCall, node_name: str) -> dict[st
         if call is None:
             said, kind = _guidance(ask, answer), "tool_failure_answered"
         else:
-            said, kind = await answer_call(call, ask, answer, run_call)
+            said, kind = await answer_call(call, ask, answer, lambda approved: run_call(approved, run["transcript"]))
         actions = [*(run.get("actions") or []), f"{node_name}:{kind}:{ask.get('tool_name')}"]
         return {"transcript": [*run["transcript"], said], "waiting": later, "actions": actions}
 

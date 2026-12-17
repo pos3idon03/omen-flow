@@ -12,11 +12,11 @@ approval, the history of a chat) takes it from ``said_by_agent``.
 import re
 from typing import Any, Iterable
 
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from app.utils.llm_content import extract_text_content
 from app.utils.model_errors import SENTENCES, sentence_about
-from app.utils.tool_outcome import notices
+from app.utils.tool_outcome import changes_outside, is_unknown_tool_answer, not_allowed, notices, outcome_of
 
 NOTE = "note"  # the "node_type" of a note
 # In the place of an agent's reply, see ``failed_text``.
@@ -34,6 +34,10 @@ CUT_OFF = (
     "The limit can be raised in the model's settings."
 )
 NO_ANSWER = "The agent gave no answer. Please check what was done before you start it again."
+NOT_MADE = "{} was not made, so this is not complete."
+NOT_CHANGED = "The changes to {} were not made, so this is not complete."
+_EXPORT = "sandbox_export_file"  # makes a file of any kind
+_KINDS = {"docx": "word", "xlsx": "excel", "pptx": "powerpoint", "document": "word"}  # as the names of the tools begin
 _AT_OUTPUT_LIMIT = frozenset({"length", "max_tokens"})  # what the vendors call it
 _LINK = re.compile(r"!?\[[^\[\]]*\]\(https?://\S+|https?://\S+", re.IGNORECASE)
 _TASK_LENGTH = 150  # of each open step in the reply
@@ -58,14 +62,17 @@ def is_failed_text(text: str) -> bool:
 
 
 def doubts_told(node_output: Any) -> list[str]:
-    """The notices about actions of which nobody knows whether they were done, in what an agent node returns.
+    """The notices about actions of which nobody knows whether they were done, and about files that were not made, in what
+    an agent node returns.
 
     A stream of what the model says does not have them. None when the node left them out of its answer, as of JSON.
     """
     output = node_output if isinstance(node_output, dict) else {}
     feedback = (output.get("agent_feedback") or {}).values()
-    text = reply_in(output.get("messages") or [])
-    return [line for one in feedback for line in notices(one.get("outcome_unknown") or []) if line in text]
+    messages = output.get("messages") or []
+    text = reply_in(messages)
+    lines = [line for one in feedback for line in notices(one.get("outcome_unknown") or [])]
+    return [line for line in [*lines, *not_made(messages).splitlines()] if line in text]
 
 
 def note(content: str, **marks: Any) -> AIMessage:
@@ -121,8 +128,46 @@ def _why_it_ended(message: AIMessage) -> str:
     return str(about.get("finish_reason") or about.get("stop_reason") or "").lower()
 
 
+def refused_files(messages: list[Any]) -> list[tuple[str, str]]:
+    """The tools for designed files whose last call was refused, each with its file. Without those that were made since.
+
+    A later call for the same file settles it, and one for a file with another name settles all of this kind: the agent may
+    rename it. Calls of one turn do not settle each other. What a person or a rule did not allow is settled too.
+    """
+    from app.features.claims.check import CHECKED  # it needs this module itself
+
+    calls: dict[str, dict[str, Any]] = {}
+    refused: dict[tuple[str, str], str] = {}
+    in_this_turn: dict[tuple[str, str], str] = {}
+    for message in messages:
+        if isinstance(message, AIMessage):
+            calls |= {call.get("id") or "": call.get("args") or {} for call in message.tool_calls}
+            refused |= in_this_turn
+            in_this_turn = {}
+        if not isinstance(message, ToolMessage) or not message.name or is_unknown_tool_answer(message):
+            continue
+        name, args, outcome = message.name, calls.get(message.tool_call_id, {}), outcome_of(message)
+        kind = str(args.get("path")).rpartition(".")[2].lower() if name == _EXPORT else name.split("_")[0]
+        file = (_KINDS.get(kind, kind), " ".join(str(args.get("filename") or "").split())[:_TASK_LENGTH])
+        if name in CHECKED or outcome == "done" and (name == _EXPORT or changes_outside(name)):
+            for other in [file] if file in refused else [key for key in refused if key[0] == file[0]]:
+                del refused[other]
+        if name in CHECKED and outcome == "nothing" and not not_allowed(message):
+            in_this_turn[file] = name
+    return [(name, file) for (_, file), name in (refused | in_this_turn).items()]
+
+
+def not_made(messages: list[Any]) -> str:
+    """A line for each of the ``refused_files``, for the person who wanted them."""
+    return "\n".join(
+        NOT_CHANGED.format(f'the file "{file}"' if file else "a file") if "_revise_" in name
+        else NOT_MADE.format(f'The file "{file}"' if file else "A file")
+        for name, file in refused_files(messages)
+    )
+
+
 def unfinished(messages: list[Any]) -> str:
-    """Why the last answer in what an agent node has said is no whole one. Empty when it is.
+    """Why the last answer in what an agent node has said is no whole one, or which file is missing. Empty when it is whole.
 
     An earlier one does not matter: the model was asked again, or has used a tool since.
     """
@@ -132,7 +177,7 @@ def unfinished(messages: list[Any]) -> str:
         return CUT_OFF
     if answers and is_no_answer(plain(answers[-1].content)) and not answers[-1].additional_kwargs.get("images"):
         return NO_ANSWER
-    return ""
+    return not_made(messages)
 
 
 def _end_before_link(text: str, end: int) -> int:

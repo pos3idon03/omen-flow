@@ -21,6 +21,7 @@ from app.utils.agent_summary import (
     format_agent_feedback_block,
 )
 from app.utils.image_upload import keep_notice
+from app.utils.llm_compat import ask_for_text
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
 from app.utils.tool_outcome import with_notices, writes_by_outcome
@@ -114,7 +115,7 @@ async def create_final_response_node(config: dict[str, Any]) -> Callable:
 
         try:
             result = await asyncio.wait_for(
-                llm.ainvoke(synthesis_messages),
+                ask_for_text(llm, synthesis_messages),
                 timeout=_SYNTHESIS_TIMEOUT_S,
             )
             text = extract_text_content(result.content)

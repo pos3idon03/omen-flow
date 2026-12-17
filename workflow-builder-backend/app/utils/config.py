@@ -125,6 +125,13 @@ def get_tool_timeout() -> int:
     return max(5, get_env_int("TOOL_TIMEOUT", 60))
 
 
+def get_checked_tool_timeout() -> int:
+    """The same for a tool whose claims a model compares with the material before it writes a file.
+
+    At most 75 of these seconds are for that (``claims.check``), and the rest is for the file."""
+    return max(120, get_tool_timeout())
+
+
 def get_max_tool_result_chars() -> int:
     """Maximum characters for a single tool result. Default 50000; set MAX_TOOL_RESULT_CHARS to override."""
     return max(1000, get_env_int("MAX_TOOL_RESULT_CHARS", 50_000))
