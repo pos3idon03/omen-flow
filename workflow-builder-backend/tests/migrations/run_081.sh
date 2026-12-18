@@ -41,7 +41,7 @@ start() { # name; no published port, registered for cleanup only after it ran
 
 psql_in() { n="$1"; shift; $DOCKER exec -i "$n" psql -U omen -d omen -v ON_ERROR_STOP=1 -q "$@"; }
 migrate() {
-  $DOCKER exec -e PGOPTIONS="-c client_min_messages=warning" -e PGUSER=omen -e PGDATABASE=omen \
+  $DOCKER exec -e AUTH_DB_PASSWORD=x -e PGOPTIONS="-c client_min_messages=warning" -e PGUSER=omen -e PGDATABASE=omen \
     -e MIGRATIONS_DIR=/mig "$1" sh /tmp/migrate.sh
 }
 
