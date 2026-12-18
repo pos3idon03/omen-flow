@@ -856,6 +856,7 @@ async def _run_step(run: _Execution, step: dict[str, Any]) -> AsyncIterator[dict
 
     step_text_parts: list[str] = []
     thinking_parts: list[str] = []
+    finished_parts: list[str] = []  # of an agent that makes its answer from them at the end
     done_response: str = ""
     unfinished: str | None = None
     tools_were_called: bool = False
@@ -899,9 +900,13 @@ async def _run_step(run: _Execution, step: dict[str, Any]) -> AsyncIterator[dict
                         step_text_parts.append(event.get("content", ""))
                     elif event_type == "thinking":
                         thinking_parts.append(event.get("content", ""))
+                    elif event_type == "part":  # only for when it stalls or fails: the app never gets it
+                        finished_parts.append(event.get("content", ""))
                     elif event_type in ("tool_call", "tool_result"):
                         tools_were_called = tools_were_called or event_type == "tool_call"
                         yield {"type": event_type, "name": event.get("name", ""), "step": step_num}
+                    elif event_type == "status":  # not the agent's own plan: the app shows the steps of this one
+                        yield {**event, "step": step_num}
                     elif event_type == "done":
                         done_response, unfinished = event.get("response", ""), event.get("unfinished")
                     elif event_type == "interrupt":
@@ -934,7 +939,7 @@ async def _run_step(run: _Execution, step: dict[str, Any]) -> AsyncIterator[dict
         # The plan goes on. The agent may have asked all the same, just before it was cut off.
         await waiting_steps.close_questions(run.run_id, "plan_went_on", waiting_steps.WENT_ON)
 
-    said = "".join(step_text_parts) or "".join(thinking_parts)
+    said = "".join(step_text_parts) or "\n\n".join(finished_parts) or "".join(thinking_parts)
     if error:
         run.went = _Went(said, error=error)
         return

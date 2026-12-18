@@ -3,7 +3,7 @@ import { render, screen, act } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import RunTimer from '../RunTimer';
-import { formatElapsed } from '../RunTimer';
+import { formatElapsed } from '../../../utils/runProgress';
 
 describe('formatElapsed', () => {
   it('formats zero seconds', () => {

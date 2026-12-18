@@ -1,3 +1,4 @@
+import type { PlanStep } from '../utils/runProgress';
 import type { ApprovalMetadata } from './approval';
 import type { AgentConfig, RAGConfig } from './node';
 import type { Attachment } from './execution';
@@ -40,6 +41,8 @@ export interface AgentChatMessage {
   tool_calls: string[];
   attachments?: Attachment[];
   created_at?: string | null;
+  /** How an answer of this session came about, in one line. */
+  run_summary?: string;
 }
 
 export interface AgentChatHistoryResponse {
@@ -56,10 +59,16 @@ export interface AgentThreadSummary {
 
 export interface AgentChatEvent {
   type: 'thread_id' | 'chunk' | 'tool_call' | 'tool_result' | 'thinking' | 'done' | 'error' | 'guard_pending' | 'interrupt' | 'terminated'
-    | 'doc_progress' | 'doc_done';
+    | 'doc_progress' | 'doc_done' | 'status' | 'plan_progress';
   thread_id?: string;
   /** Of 'doc_progress' and 'doc_done'. */
   filename?: string;
+  /** Of a 'status': what the agent does now, in words for people. */
+  label?: string;
+  /** Of a 'status' and a 'plan_progress': the agent. */
+  node?: string;
+  /** Of a 'plan_progress': the whole plan of the agent. */
+  steps?: PlanStep[];
   content?: string;
   name?: string;
   response?: string;

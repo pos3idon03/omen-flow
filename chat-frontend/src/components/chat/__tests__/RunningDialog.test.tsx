@@ -8,7 +8,7 @@ vi.mock('../AgentStepList', () => ({
   default: () => <div data-testid="agent-step-list" />,
 }));
 
-vi.mock('../RunTimer', () => ({
+vi.mock('../../shared/RunTimer', () => ({
   default: () => <span data-testid="run-timer">0:05</span>,
 }));
 
@@ -43,6 +43,8 @@ describe('RunningDialog', () => {
       runningConversationId: null,
       activeNodeName: null,
       activeTrajectory: [],
+      activePlans: [],
+      activeAgents: [],
       runStartedAt: null,
       activeRoutingSteps: [],
       activeDocumentProgress: null,
@@ -59,6 +61,8 @@ describe('RunningDialog', () => {
       runningConversationId: 'conv-1',
       activeNodeName: 'search_agent',
       activeTrajectory: [],
+      activePlans: [],
+      activeAgents: [],
       runStartedAt: Date.now(),
       activeRoutingSteps: [],
       activeDocumentProgress: null,
@@ -75,6 +79,8 @@ describe('RunningDialog', () => {
       runningConversationId: 'conv-1',
       activeNodeName: null,
       activeTrajectory: [],
+      activePlans: [],
+      activeAgents: [],
       runStartedAt: Date.now(),
       activeRoutingSteps: [],
       activeDocumentProgress: null,
@@ -83,7 +89,7 @@ describe('RunningDialog', () => {
     render(<RunningDialog />);
     expect(screen.getByTestId('running-dialog')).toBeInTheDocument();
     expect(screen.getByTestId('thinking-indicator')).toBeInTheDocument();
-    expect(screen.getByText('Reasoning...')).toBeInTheDocument();
+    expect(screen.getByText('Thinking…')).toBeInTheDocument();
   });
 
   it('shows the active node name in status label', () => {
@@ -93,6 +99,8 @@ describe('RunningDialog', () => {
       runningConversationId: 'conv-1',
       activeNodeName: 'search_agent',
       activeTrajectory: [],
+      activePlans: [],
+      activeAgents: [],
       runStartedAt: Date.now(),
       activeRoutingSteps: [],
       activeDocumentProgress: null,
@@ -109,6 +117,8 @@ describe('RunningDialog', () => {
       runningConversationId: 'conv-1',
       activeNodeName: null,
       activeTrajectory: [],
+      activePlans: [],
+      activeAgents: [],
       runStartedAt: Date.now(),
       activeRoutingSteps: [],
       activeDocumentProgress: null,
@@ -126,6 +136,8 @@ describe('RunningDialog', () => {
       runningConversationId: 'conv-1',
       activeNodeName: null,
       activeTrajectory: [],
+      activePlans: [],
+      activeAgents: [],
       runStartedAt: null,
       activeRoutingSteps: [{ step: 'analyzing', detail: 'Checking input', status: 'active' }],
       activeDocumentProgress: null,
@@ -141,7 +153,9 @@ describe('RunningDialog', () => {
       activeConversationId: 'conv-1',
       runningConversationId: 'conv-1',
       activeNodeName: 'planner',
-      activeTrajectory: [{ node: 'planner', input: '', output: '' }],
+      activeTrajectory: [{ node: 'planner', status: 'active' }],
+      activePlans: [],
+      activeAgents: [],
       runStartedAt: Date.now(),
       activeRoutingSteps: [],
       activeDocumentProgress: null,
@@ -158,6 +172,8 @@ describe('RunningDialog', () => {
       runningConversationId: 'conv-1',
       activeNodeName: null,
       activeTrajectory: [],
+      activePlans: [],
+      activeAgents: [],
       runStartedAt: null,
       activeRoutingSteps: [],
       activeDocumentProgress: { filename: 'doc.pdf', done: false, page: 2, totalPages: 10 },

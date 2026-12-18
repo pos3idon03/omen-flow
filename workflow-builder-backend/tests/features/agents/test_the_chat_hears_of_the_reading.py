@@ -49,6 +49,7 @@ def stream(*files: dict):
 
 async def test_the_thread_comes_first_and_then_each_file(chat, reading):  # noqa: F811
     events = await chat.say("Go", "Done.", attachments=[attached("a.pdf"), attached("b.pdf"), attached("c.pdf", extracted_text="read")])
+    events = [event for event in events if event["type"] != "status"]
     assert [event["type"] for event in events] == ["thread_id", *["doc_progress", "doc_done"] * 2, "chunk", "done"]
     assert events[1:5] == [
         {"type": "doc_progress", "filename": "a.pdf", "step": "processing", "progress": 0, "method": "auto"},

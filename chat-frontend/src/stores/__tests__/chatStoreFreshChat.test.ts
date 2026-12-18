@@ -64,8 +64,6 @@ function seedConversation() {
     running: false,
     runStartedAt: null,
     streamingContent: '',
-    activeThinking: [],
-    activeToolCalls: [],
     activeTrajectory: [],
     activeRoutingSteps: [],
     activeDocumentProgress: null,
@@ -88,9 +86,7 @@ describe('startFreshChat', () => {
     useChatStore.setState({
       streamingContent: 'partial',
       activeNodeName: 'agent',
-      activeThinking: ['thought'],
-      activeToolCalls: ['tool1'],
-      activeTrajectory: [{ node: 'n1', status: 'active', tools: [] }],
+      activeTrajectory: [{ node: 'n1', status: 'active' }],
       activeRoutingSteps: [{ step: 'analyzing', detail: 'test', stepNumber: 1, totalSteps: 3, status: 'active' }],
       expectedDuration: 5000,
       completionData: { actualDuration: 1000, stepsCount: 1, expectedDuration: 5000 },
@@ -102,8 +98,6 @@ describe('startFreshChat', () => {
     expect(s.activeConversationId).toBeNull();
     expect(s.streamingContent).toBe('');
     expect(s.activeNodeName).toBeNull();
-    expect(s.activeThinking).toEqual([]);
-    expect(s.activeToolCalls).toEqual([]);
     expect(s.activeTrajectory).toEqual([]);
     expect(s.activeRoutingSteps).toEqual([]);
     expect(s.activeDocumentProgress).toBeNull();
@@ -238,8 +232,6 @@ describe('sendMessage skips routing when workflow is explicitly selected on a po
       running: false,
       runStartedAt: null,
       streamingContent: '',
-      activeThinking: [],
-      activeToolCalls: [],
       activeTrajectory: [],
       activeRoutingSteps: [],
       activeDocumentProgress: null,
@@ -269,8 +261,6 @@ describe('sendMessage skips routing when workflow is explicitly selected on a po
       running: false,
       runStartedAt: null,
       streamingContent: '',
-      activeThinking: [],
-      activeToolCalls: [],
       activeTrajectory: [],
       activeRoutingSteps: [],
       activeDocumentProgress: null,
@@ -300,8 +290,6 @@ describe('sendMessage skips routing when workflow is explicitly selected on a po
       running: false,
       runStartedAt: null,
       streamingContent: '',
-      activeThinking: [],
-      activeToolCalls: [],
       activeTrajectory: [],
       activeRoutingSteps: [],
       activeDocumentProgress: null,
@@ -340,8 +328,6 @@ describe('sendMessage skips routing when workflow is explicitly selected on a po
       running: false,
       runStartedAt: null,
       streamingContent: '',
-      activeThinking: [],
-      activeToolCalls: [],
       activeTrajectory: [],
       activeRoutingSteps: [],
       activeDocumentProgress: null,
@@ -381,8 +367,6 @@ describe('sendMessage skips routing when workflow is explicitly selected on a po
       running: false,
       runStartedAt: null,
       streamingContent: '',
-      activeThinking: [],
-      activeToolCalls: [],
       activeTrajectory: [],
       activeRoutingSteps: [],
       activeDocumentProgress: null,

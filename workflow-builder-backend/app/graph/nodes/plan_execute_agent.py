@@ -17,12 +17,14 @@ drop-in replacement for the inline ReAct loop.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 from pydantic import BaseModel, Field
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
-from app.features.workflow.agent_text import failed_text, note
+from app.features.workflow.agent_text import failed_text, not_summed_up, note, or_what_was_found
+from app.features.workflow.live_status import tell, tell_plan, titles_to_show
 from app.graph.nodes.agent_node.manuals import Manuals
 from app.graph.nodes.agent_node.tool_recovery_middleware import ToolRecoveryMiddleware
 from app.utils.image_upload import extract_and_upload_images, keep_notice
@@ -71,6 +73,17 @@ PLANNING_INSTRUCTIONS = (
 )
 
 
+# The prompt of the agent describes its whole answer, so without this each step writes all of it.
+STEP_INSTRUCTIONS = (
+    "## This is one step of a plan\n"
+    "You are asked for one step at a time. Only the later steps read your answer to it, and the person does not. Give "
+    "nothing but the findings of this step, as short as you can: each figure with its source, and each link and file "
+    "name in full, as later steps know only what you write. Do not write the final answer or report, its headings or "
+    "its format, and do not repeat the results of earlier steps: the final answer is written after the last step. "
+    "A file that this step has to make is made whole, with everything that the task asks of it."
+)
+
+
 async def run_plan_execute(
     *,
     messages: list[Any],
@@ -89,6 +102,7 @@ async def run_plan_execute(
     GuardApprovalRequired: type[Exception] | None = None,
     tool_name_to_skill_id: dict[str, str] | None = None,
     manuals: Manuals | None = None,
+    pii_guard_config: dict[str, Any] | None = None,
 ) -> tuple[list[Any], str, list[dict[str, Any]]]:
     """Run the Plan & Execute loop.
 
@@ -97,6 +111,7 @@ async def run_plan_execute(
     """
     guard_configs = guard_configs or {}
 
+    tell("planning")
     plan_messages, plan_steps = await _generate_plan(
         messages=messages,
         system_prompt=system_prompt,
@@ -114,18 +129,23 @@ async def run_plan_execute(
         return plan_messages, "success:plan_empty_fallback", []
 
     step_results: list[str] = []
+    found: list[str] = []
     all_new_messages: list[Any] = list(plan_messages)
     pending_guard: list[dict[str, Any]] = []
     succeeded_count = 0
     failed_count = 0
     prior_step_summaries: list[str] = []
     completed_tools_across_steps: list[str] = []
+    titles, states = titles_to_show(plan_steps), ["pending"] * len(plan_steps)
 
     for idx, step in enumerate(plan_steps, 1):
         logger.info(
             "Agent '%s': executing plan step %d/%d",
             node_name, idx, len(plan_steps),
         )
+        states[idx - 1] = "active"
+        tell_plan(titles, states)
+        tell("thinking")
 
         step_msgs, step_status, step_guard = await _execute_step(
             step=step,
@@ -162,6 +182,7 @@ async def run_plan_execute(
 
         if "failure" in step_status:
             failed_count += 1
+            states[idx - 1] = "failed"
             step_results.append(
                 f"Step {idx} ({step}): FAILED — {last_content}"
             )
@@ -171,6 +192,8 @@ async def run_plan_execute(
             continue
 
         succeeded_count += 1
+        states[idx - 1] = "done"
+        found.append(last_content)
         step_results.append(f"Step {idx} ({step}): {last_content}")
         prior_step_summaries.append(
             f"Step {idx} ({step}): {last_content}"
@@ -182,7 +205,10 @@ async def run_plan_execute(
                 "skipping remaining plan steps",
                 node_name, idx, len(plan_steps),
             )
+            del states[idx:]  # they are not done, and nobody will do them: the list ends here
             break
+
+    tell_plan(titles, states)  # while a reviewer is asked, the step stays active
 
     if pending_guard:
         status = "guard_pending"
@@ -194,11 +220,14 @@ async def run_plan_execute(
         status = "success"
 
     if not pending_guard and step_results:
+        tell("writing")
         synth_msgs = await _synthesize(
             messages=messages,
             system_prompt=system_prompt,
             llm=llm,
             step_results=step_results,
+            found=found,
+            pii_guard_config=pii_guard_config,
             adapter=adapter,
             tool_names=list(tool_map),
         )
@@ -319,8 +348,10 @@ async def _execute_step(
             f"{tools_warning}"
         ).lstrip()
 
+    step_prompt = f"{step_prompt}\n\n{STEP_INSTRUCTIONS}".lstrip()
+
     # One system message, as not every vendor takes a second one.
-    step_context: list[Any] = [SystemMessage(content=step_prompt)] if step_prompt else []
+    step_context: list[Any] = [SystemMessage(content=step_prompt)]
     step_context.extend(
         m for m in base_messages if not isinstance(m, SystemMessage)
     )
@@ -397,8 +428,10 @@ async def _synthesize(
     step_results: list[str],
     adapter: VendorAdapter,
     tool_names: list[str],
+    found: Sequence[str] = (),
+    pii_guard_config: dict[str, Any] | None = None,
 ) -> list[Any]:
-    """Combine per-step results into a final coherent answer."""
+    """Combine per-step results into a final coherent answer. ``found`` is what is told when that fails."""
     results_block = "\n\n".join(step_results)
     synthesis_instruction = HumanMessage(
         content=(
@@ -419,10 +452,11 @@ async def _synthesize(
 
     try:
         response = await ask_for_text(llm, synth_context, adapter, tool_names)
+        response = or_what_was_found(response, found, pii_guard_config)
         response.content = keep_notice(response.content, step_results)
         return [synthesis_instruction, response]
     except Exception as e:
         logger.error("Synthesis phase failed: %s", name_for_logs(e))
-        return [synthesis_instruction, AIMessage(content=failed_text(e))]
+        return [synthesis_instruction, AIMessage(content=not_summed_up(e, found, pii_guard_config))]
 
 

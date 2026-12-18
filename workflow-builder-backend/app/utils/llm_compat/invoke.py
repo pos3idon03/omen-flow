@@ -120,11 +120,16 @@ async def invoke_model(
 async def ask_for_text(
     llm: Any, messages: list[Any], adapter: VendorAdapter | None = None, tool_names: Collection[str] | None = None,
 ) -> AIMessage:
-    """The reply of a model that has no tools in this step, such as to sum up what was done with some."""
+    """The reply of a model that has no tools in this step, such as to sum up what was done with some.
+
+    ``TimeoutError`` when it sends nothing for as long as a model may be silent, so that one that hangs blocks nobody.
+    """
+    from app.utils import config
+
     if adapter:
         messages = adapter.prepare_messages(messages, tool_names)
     for _ in range(MOST_ATTEMPTS):
-        reply = await llm.ainvoke(messages)
+        reply = await _streamed(llm, messages, config.get_llm_idle_seconds())
         if not is_written_call(reply.content):
             return adapter.normalize_reply(reply) if adapter else reply
         messages = _with_nudge(messages, ANSWER_IN_TEXT)

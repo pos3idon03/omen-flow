@@ -15,6 +15,7 @@ from typing import Any
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
+from app.features.workflow.live_status import tell
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
 
@@ -139,6 +140,7 @@ async def maybe_plan(
         tool_names=tool_names,
     )
 
+    tell("planning")
     try:
         response = await llm.ainvoke(
             # The request stands only in the second message: the guard for personal data does not clean the first.

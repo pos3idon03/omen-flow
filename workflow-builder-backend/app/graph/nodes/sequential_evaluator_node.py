@@ -14,6 +14,7 @@ from typing import Any, Callable
 from langchain_core.messages import AIMessage, ToolMessage
 
 from app.features.evaluation.task_judge import validate_agent_task
+from app.features.workflow.live_status import tell
 from app.graph.nodes.node_utils import normalize_node_name, own_tool_results
 from app.graph.state import WorkflowState
 from app.utils.image_upload import MARKDOWN_IMAGE_RE, NOT_STORED
@@ -98,6 +99,7 @@ async def create_sequential_evaluator_node(config: dict[str, Any]) -> Callable:
 
         original_query = _extract_original_query(messages)
 
+        tell("checking")
         validation = await validate_agent_task(
             task_instruction=task_description,
             agent_output=eval_output,

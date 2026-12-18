@@ -46,8 +46,6 @@ function resetStore() {
     runStartedAt: null,
     streamingContent: '',
     activeNodeName: null,
-    activeThinking: [],
-    activeToolCalls: [],
     activeTrajectory: [],
     activeRoutingSteps: [],
     activeDocumentProgress: null,

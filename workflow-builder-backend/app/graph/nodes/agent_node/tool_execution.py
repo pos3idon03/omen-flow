@@ -15,6 +15,7 @@ from app.features.governance.audit_logger import record_policy_decision, record_
 from app.features.governance.governance_service import evaluate_action as _governance_eval
 from app.features.observability import activity_manager
 from app.features.tools.web_tools import limited_to
+from app.features.workflow.live_status import tell, tell_tool
 from app.features.workflow.pause_gate import DEFAULT_CHANNEL
 from app.utils.actions_begun import mark_action_begun
 from app.utils.logger import get_logger
@@ -262,6 +263,7 @@ async def execute_single_tool(
     changes = changes_outside(tool_name)
     tool_started_at = datetime.now(UTC)
     t0 = time.monotonic()
+    tell_tool(tool_name)
     try:
         logger.info("Agent '%s' executing tool '%s'", node_name, tool_name)
         if activity_context:
@@ -477,4 +479,5 @@ async def execute_tool_calls(
                 name=call.get("name", ""),
             ))
 
+    tell("thinking")
     return tool_messages

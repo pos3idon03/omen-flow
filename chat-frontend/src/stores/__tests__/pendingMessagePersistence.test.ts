@@ -57,8 +57,6 @@ describe('pending message persistence', () => {
       runningConversationIds: new Set(),
       runStartedAt: null,
       streamingContent: '',
-      activeThinking: [],
-      activeToolCalls: [],
       activeTrajectory: [],
       activeRoutingSteps: [],
       activeDocumentProgress: null,

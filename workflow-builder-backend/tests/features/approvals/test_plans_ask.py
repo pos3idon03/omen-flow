@@ -44,7 +44,7 @@ def plan(agents, team, fake_db, fake_redis, slack, slack_channel, monkeypatch):
         return [await worker.run_deep_agent_resume({}, *j.args, **j.kwargs) for j in jobs]
 
     start.go_on = go_on
-    start.events = lambda: fake_redis.events("r1")
+    start.events = lambda: [e for e in fake_redis.events("r1") if e["type"] != "status"]  # see ``test_live_status``
     start.types = lambda: [e["type"] for e in start.events()]
     start.status = lambda: fake_db.rows("deep_agent_conversations")[0]["status"]
     return start

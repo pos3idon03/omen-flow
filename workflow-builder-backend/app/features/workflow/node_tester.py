@@ -15,10 +15,11 @@ from app.features.tracing.tracing_projects import get_testing_project_name, proj
 from app.features.guardrails.pii_guardrails import guard_in_run, output_to_show
 from app.features.observability import activity_manager
 from app.features.shared_files import names
-from app.features.workflow.agent_text import NO_RESPONSE, doubts_told
+from app.features.workflow.agent_text import NO_RESPONSE, answer_in, doubts_told
 from app.features.workflow.human_message import build_human_message
 from app.features.workflow.llm_provider import model_in_use
 from app.graph.nodes.agent_node import create_agent_node
+from app.graph.nodes.agent_node.modes import works_in_parts
 from app.graph.state import WorkflowState
 from app.utils.errors import NodeNotFoundError, PIIDetectedError, WorkflowBuilderError, text_for_people
 from app.utils.image_upload import extract_and_upload_images
@@ -121,6 +122,7 @@ async def run_agent_node_test_stream(
     node_output_messages: list[Any] | None = None
     doubts: list[str] = []
     shown = output_to_show(config.get("pii_guard_config"))
+    in_parts = works_in_parts(config.get("execution_mode"))  # see ``agent_tester``
 
     try:
         with project_scope(testing_project):
@@ -145,7 +147,7 @@ async def run_agent_node_test_stream(
                         if text:
                             if has_tools:
                                 yield _sse_event({"type": "thinking", "content": text})
-                            else:
+                            elif not in_parts:
                                 full_response_parts.append(text)
                                 yield _sse_event({"type": "chunk", "content": text})
 
@@ -165,12 +167,16 @@ async def run_agent_node_test_stream(
                     if tool_name:
                         yield _sse_event({"type": "tool_result", "name": tool_name})
 
-        if last_llm_output:
-            last_llm_output = await as_run(run_config, extract_and_upload_images(last_llm_output))
+        answer = answer_in(node_output_messages or []).message if in_parts else last_llm_output
+        if answer:
+            answer = await as_run(run_config, extract_and_upload_images(answer))
 
         final_text = ""
-        if last_llm_output and getattr(last_llm_output, "content", None):
-            final_text = extract_text_content(last_llm_output.content)
+        if in_parts:
+            if final_text := answer_in([*(node_output_messages or []), answer]).text:
+                yield _sse_event({"type": "chunk", "content": final_text})
+        elif answer and getattr(answer, "content", None):
+            final_text = extract_text_content(answer.content)
         if not final_text:
             final_text = "".join(full_response_parts)
 

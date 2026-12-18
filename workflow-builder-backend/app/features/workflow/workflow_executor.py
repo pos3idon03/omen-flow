@@ -28,6 +28,7 @@ from app.features.workflow.agent_text import (
     NOTHING_TO_SHOW,
     REQUEST,
     WRITTEN,
+    is_part,
     not_carried_out,
     plain,
     reply_in,
@@ -35,6 +36,7 @@ from app.features.workflow.agent_text import (
 )
 from app.features.workflow.checkpoint_pool import are_checkpoints_kept
 from app.features.workflow.human_message import build_human_message
+from app.features.workflow.live_status import Live, with_live
 from app.features.workflow.memory_retriever import retrieve_relevant_memories
 from app.features.workflow.run_event_stream import (
     is_cancellation_requested,
@@ -850,7 +852,7 @@ async def _read_aloud(run: _Run, node: str, data: Any) -> list[dict[str, Any]]:
         text = _text_of(said)
         output |= {**({"response": text} if text else {}), **_for_channel(messages, text)}
     for message in messages:
-        if not isinstance(message, AIMessage) or message is said:
+        if not isinstance(message, AIMessage) or message is said or is_part(message):
             continue
         if thought := extract_text_content(message.content) if message.content else "":
             events.append({"type": "thinking", "node": node, "content": thought})
@@ -900,10 +902,11 @@ class _Way:
     tries_again: bool = False
     evaluates: bool = True
     shows_files: bool = False  # the approval has the files that came with the message
+    tells_live: bool = False  # also what an agent does at this moment, see ``live_status``
     marks_end: bool = False  # the end is recorded in one go with the question, and on the run of the job too
 
 
-_QUEUE = _Way(read=_read_aloud)
+_QUEUE = _Way(read=_read_aloud, tells_live=True)
 _DIRECT = _Way(read=_read_quietly, tries_again=True, evaluates=False, shows_files=True)
 _DIRECT_MARKED = replace(_DIRECT, marks_end=True)
 
@@ -987,10 +990,15 @@ async def _steps(run: _Run, way: _Way, query: Any) -> AsyncIterator[dict[str, An
     with project_scope(run.project):
         run.trace_id = run.trace_id or _get_current_trace_id()
         steps = held.steps(run.compiled.astream(query, config=run.config, stream_mode="updates"))
+        if way.tells_live:
+            steps = with_live(steps)
         token = cut_off_in_run.set(cut_off_actions)
         try:
             async with aclosing(steps) as chunks:
                 async for chunk in chunks:
+                    if isinstance(chunk, Live):
+                        yield chunk
+                        continue
                     for node, data in chunk.items():
                         for event in await way.read(run, node, data):
                             yield event

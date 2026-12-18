@@ -1,4 +1,5 @@
 import type { ApprovalMetadata } from './approval';
+import type { PlanStep } from '../utils/runProgress';
 
 export interface Attachment {
   file_url: string;
@@ -72,12 +73,19 @@ export interface SSEEvent extends QuestionFields {
     | 'guard_pending'
     | 'thinking'
     | 'tool_call'
+    | 'status'
+    | 'plan_progress'
     | 'routing_step'
     | 'doc_progress'
     | 'doc_done';
   node?: string;
   nodes?: string[];
   name?: string;
+  /** Of a status: what the agent does now, in words for the person. */
+  label?: string;
+  phase?: string;
+  /** Of a plan_progress: the whole plan of the agent. */
+  steps?: PlanStep[];
   content?: string;
   message?: string;
   /** Of an error: what a screen can do about it, with the question that is open now. */

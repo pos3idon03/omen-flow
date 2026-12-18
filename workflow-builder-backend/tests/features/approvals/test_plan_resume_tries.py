@@ -58,6 +58,9 @@ async def test_after_a_crash_it_is_only_recorded(plan, go_on, team):  # noqa: F8
     gate = team.during["create_note"] = Gate()
     lost = go_on()
     await reached(gate)
+    async with asyncio.timeout(5):
+        while plan.types()[-1] != "tool_call":  # a run that has crashed sends nothing after the other has begun
+            await asyncio.sleep(0)
     assert await ended(go_on(2)) == {"status": "restarted"}
     assert team.ran == [SEND, NOTE] and plan.events()[-1] == RESTARTED
     await shut_down(lost)

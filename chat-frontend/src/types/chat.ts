@@ -8,6 +8,8 @@ export interface ChatMessage {
   attachments?: Attachment[];
   timestamp: string;
   workflowName?: string;
+  /** How an answer came about, in one line. */
+  runSummary?: string;
   interruptNode?: string;
   interruptContent?: string;
   interruptType?: string;

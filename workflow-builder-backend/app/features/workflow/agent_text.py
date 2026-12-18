@@ -10,19 +10,26 @@ approval, the history of a chat) takes it from ``said_by_agent``.
 """
 
 import re
-from typing import Any, Iterable
+from typing import Any, Iterable, NamedTuple
 
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
+from app.utils.actions_begun import CHECK_FIRST
+from app.utils.errors import PIIDetectedError
 from app.utils.llm_content import extract_text_content
+from app.utils.logger import get_logger
 from app.utils.model_errors import SENTENCES, sentence_about
 from app.utils.tool_outcome import changes_outside, is_unknown_tool_answer, not_allowed, notices, outcome_of
+
+logger = get_logger(__name__)
 
 NOTE = "note"  # the "node_type" of a note
 # In the place of an agent's reply, see ``failed_text``.
 FAILED = "This could not be finished because of an error. Please try again."
 NOT_PLANNED = "This request could not be planned because of an error. Please try again."
 CLOSING = "closing"  # the "node_type" of a text that ends the run: nobody sums it up
+NOT_SUMMED_UP = "The final answer could not be written because of an error. This is what was found:"
+NOT_BETTER = "Another attempt to improve this answer failed, so it may not be complete."
 # To the app when there is no reply, and to a channel, which is never left without an answer.
 NO_RESPONSE = "No response generated"
 NO_DEEP_RESPONSE = "Deep Agent could not produce a response."
@@ -40,7 +47,10 @@ _EXPORT = "sandbox_export_file"  # makes a file of any kind
 _KINDS = {"docx": "word", "xlsx": "excel", "pptx": "powerpoint", "document": "word"}  # as the names of the tools begin
 _AT_OUTPUT_LIMIT = frozenset({"length", "max_tokens"})  # what the vendors call it
 _LINK = re.compile(r"!?\[[^\[\]]*\]\(https?://\S+|https?://\S+", re.IGNORECASE)
+_FILE_LINK = re.compile(r"\[([^\[\]]+)\]\((https?://[^\s)]+)\)")
 _TASK_LENGTH = 150  # of each open step in the reply
+_PART = "part"  # on a text that the answer of an agent is made from, see ``mark_parts``
+_SAID_NOTHING = "said_nothing"  # on what stands in the place of an empty answer
 _LIMIT = "limit"  # on the note of a node that may not work any more
 _RETRIEVED = "retrieved"  # on the message with retrieved content: the lengths of the lines before and after it
 WRITTEN = "written"  # on a message that holds more than what the person wrote (files, a channel's line around it): that alone
@@ -61,6 +71,107 @@ def is_failed_text(text: str) -> bool:
     return text == FAILED or text in SENTENCES.values()
 
 
+def what_was_found(parts: Iterable[Any], pii_guard_config: dict[str, Any] | None) -> str:
+    """The answer of an agent that has finished only these ``parts`` of its work. Empty when there is nothing to tell.
+
+    No model has read them, so they pass the guard of the agent here. When it blocks them nothing is told.
+    """
+    found = [text for text in dict.fromkeys(map(plain, parts)) if text and not is_failed_text(text)]
+    if not found:
+        return ""
+    from app.features.guardrails.pii_guardrails import text_to_tell  # it loads the libraries of the models: 2 s
+
+    try:
+        return f"{NOT_SUMMED_UP}\n\n{text_to_tell('\n\n'.join(found), pii_guard_config)}"
+    except Exception as blocked:
+        logger.warning("What was found is not told: error=%s", type(blocked).__name__)
+        return ""
+
+
+def not_summed_up(exc: BaseException, parts: Iterable[Any], pii_guard_config: dict[str, Any] | None) -> str:
+    """The answer of an agent whose ``parts`` are there, but could not be put together. Without any it only failed, and
+    also when its guard has blocked the answer."""
+    told = "" if isinstance(exc, PIIDetectedError) else what_was_found(parts, pii_guard_config)
+    return told or failed_text(exc)
+
+
+def or_what_was_found(reply: AIMessage, parts: Iterable[Any], pii_guard_config: dict[str, Any] | None) -> AIMessage:
+    """This final answer, or what was found when it says nothing, as of a model that has thought up to its output limit.
+
+    What the vendor adds is kept: it says why, and what the answer cost. ``unfinished`` still knows that there is none.
+    """
+    if plain(reply.content) or _has_pictures(reply):
+        return reply
+    logger.warning("The final answer is empty (%s)", _why_it_ended(reply) or "unknown")
+    return reply.model_copy(update={
+        "content": what_was_found(parts, pii_guard_config) or FAILED,
+        "additional_kwargs": {**reply.additional_kwargs, _SAID_NOTHING: True},
+    })
+
+
+def _has_pictures(message: AIMessage) -> bool:
+    parts = message.content if isinstance(message.content, list) else []
+    return bool(message.additional_kwargs.get("images")) or any(
+        isinstance(part, dict) and part.get("type") in ("image_url", "image") for part in parts
+    )
+
+
+def best_answer(attempts: list[AIMessage], *, in_json: bool) -> AIMessage | None:
+    """The answer to show when the last of these ``attempts`` at a task has failed: the last whole one, which says so, or
+    else what an attempt has found. None when there is neither.
+
+    Nothing is added to JSON, as what reads it takes no other text.
+    """
+    found = [m for m in attempts if plain(m.content) and not is_failed_text(plain(m.content))]
+    whole = [m for m in found if not is_incomplete(plain(m.content))]
+    if not found:
+        return None
+    from app.utils.llm_compat.shared import joined_content  # it loads the libraries of the models: 2 s
+
+    best = (whole or found)[-1]
+    told = joined_content(best.content, NOT_BETTER) if whole and not in_json else best.content
+    # Without its id, as messages with the same one replace each other in the state of a graph.
+    marks = {key: value for key, value in best.additional_kwargs.items() if key != _PART}
+    return best.model_copy(update={"content": told, "id": None, "additional_kwargs": marks})
+
+
+def is_incomplete(text: str) -> bool:
+    """Whether the app says in this answer that the agent could not finish."""
+    return NOT_SUMMED_UP in text or NOT_BETTER in text
+
+
+class Answer(NamedTuple):
+    message: AIMessage | None  # also when it only has pictures
+    text: str
+
+
+def answer_in(messages: list[Any]) -> Answer:
+    """The answer in what the node of an agent returns. When its message has no text, the text is as in ``reply_in``."""
+    said = (m for m in reversed(messages) if isinstance(m, AIMessage) and not m.tool_calls and not is_note(m))
+    return Answer(next(said, None), reply_in(messages))
+
+
+def mark_parts(messages: Iterable[Any]) -> None:
+    """Mark the texts that an agent makes its answer from, such as those of its steps: nobody is shown them."""
+    for message in messages:
+        if isinstance(message, AIMessage) and not message.tool_calls:
+            message.additional_kwargs[_PART] = True
+
+
+def is_part(message: AIMessage) -> bool:
+    return bool(message.additional_kwargs.get(_PART))
+
+
+def links_left_out(messages: list[Any]) -> str:
+    """The links to files that tools have made in these messages, without those that are in the reply. Of a file the last."""
+    made = {
+        name: url for m in messages if isinstance(m, ToolMessage) and (m.name == _EXPORT or str(m.name).endswith("_download_link"))
+        for name, url in _FILE_LINK.findall(plain(m.content))
+    }
+    reply = answer_in(messages).text
+    return "\n".join(f"[{name}]({url})" for name, url in made.items() if url not in reply)
+
+
 def doubts_told(node_output: Any) -> list[str]:
     """The notices about actions of which nobody knows whether they were done, and about files that were not made, in what
     an agent node returns.
@@ -72,7 +183,8 @@ def doubts_told(node_output: Any) -> list[str]:
     messages = output.get("messages") or []
     text = reply_in(messages)
     lines = [line for one in feedback for line in notices(one.get("outcome_unknown") or [])]
-    return [line for line in [*lines, *not_made(messages).splitlines()] if line in text]
+    failed_later = [NOT_BETTER, CHECK_FIRST] if NOT_BETTER in text else []
+    return [line for line in [*failed_later, *lines, *not_made(messages).splitlines()] if line in text]
 
 
 def note(content: str, **marks: Any) -> AIMessage:
@@ -175,6 +287,8 @@ def unfinished(messages: list[Any]) -> str:
     ended = next(filter(None, map(_why_it_ended, reversed(answers))), "")
     if ended in _AT_OUTPUT_LIMIT:
         return CUT_OFF
+    if answers and answers[-1].additional_kwargs.get(_SAID_NOTHING):
+        return NO_ANSWER
     if answers and is_no_answer(plain(answers[-1].content)) and not answers[-1].additional_kwargs.get("images"):
         return NO_ANSWER
     return not_made(messages)

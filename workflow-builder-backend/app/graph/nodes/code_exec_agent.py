@@ -33,7 +33,9 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from app.features.simulator.mock_tool_provider import MockCodeExecutor
 from app.features.tools.code_executor import CodeExecutor, CodeExecResult
 from app.features.tools.sandbox_tool import what_the_sandbox_has
-from app.features.workflow.agent_text import FAILED, failed_text
+from app.features.workflow.agent_text import FAILED, failed_text, or_what_was_found
+from app.features.workflow.live_status import tell
+from app.utils.llm_compat import ask_for_text
 from app.utils.logger import get_logger
 from app.utils.model_errors import name_for_logs
 
@@ -136,6 +138,7 @@ async def run_code_exec(
                 node_name, iteration + 1, max_executions,
             )
 
+            tell("thinking")
             try:
                 response = await llm.ainvoke(conversation)
                 content = (
@@ -159,6 +162,7 @@ async def run_code_exec(
             code = _extract_code_blocks(content)
             if not code:
                 logger.info("Agent '%s': no code blocks found — treating as final answer", node_name)
+                all_new_messages[-1] = or_what_was_found(ai_msg, [], None)
                 break
 
             if exec_count >= max_executions:
@@ -173,6 +177,7 @@ async def run_code_exec(
                 break
 
             exec_count += 1
+            tell("tool", "Running code")
             try:
                 result = await executor.execute_code(
                     code, language=language, timeout=timeout_seconds,
@@ -222,9 +227,10 @@ async def _synthesize_results(
     )
     synth_context = list(conversation) + [instruction]
 
+    tell("writing")
     try:
-        response = await llm.ainvoke(synth_context)
-        return [instruction, response]
+        response = await ask_for_text(llm, synth_context)
+        return [instruction, or_what_was_found(response, [], None)]
     except Exception as exc:
         logger.error("Code exec synthesis failed: %s", name_for_logs(exc))
         return [instruction, AIMessage(content=failed_text(exc))]

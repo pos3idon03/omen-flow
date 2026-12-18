@@ -49,6 +49,13 @@ Run the tests of an app with `npm test` in its folder.
 | A new message does not replace a plan that works or waits | `messageWhilePlanRuns` | - |
 | Only the newest plan can be approved | `approvalAfterReload`, `planCard` | - |
 | A run at its step limit is not called complete | `runEnds` | `LiveViewTable` |
+| While an agent works, one line says what it does now: the newest action, each for at least a second, and after a reload not the old ones one after another | `runProgress` | `agentChatProgress` |
+| The plan of an agent is shown as counts with the step at work, and whole on request; a failed step is called failed in both | `runProgress` | `agentChatProgress` |
+| A hidden test chat goes on without announcing anything, and is right on return; after a reviewer's answer the status, plan and time are of the run that goes on | - | `agentChatProgress` |
+| The test chat shows the reasoning of an agent only on request | - | `agentChatProgress`, `agentThinking` |
+| What a run does now is shown only in its own conversation, and is there again on the way back | `runProgress` | - |
+| A server that does not say what an agent does, or says something unknown, changes nothing else on the screen | `runProgress`, `planWaits` | `agentChatProgress` |
+| The steps, tools and time of an answer are one line at it, in the chat also after a reload; none without a plan and tools | `runProgress` | `agentChatProgress` |
 | A step of a plan that failed is called failed, and its plan "Not complete", also after a reload | `planWaits` | - |
 | A failed test run or tool test is not called a success | - | `SimulatorPage`, `saveRefused` |
 | Where a tool that needs a reviewer is not run (tool playground, instruction test, comparison of models), the whole reason is in sight | - | `guardedToolNotRun` |

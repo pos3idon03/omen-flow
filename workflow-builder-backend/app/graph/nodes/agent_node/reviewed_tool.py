@@ -17,6 +17,8 @@ from langchain_core.tools import BaseTool
 from langgraph.errors import GraphInterrupt
 from langgraph.types import interrupt
 
+from app.features.workflow.live_status import tell_tool
+
 from .reviewed_calls import answer_call, ask_key, call_key, is_approval, is_rejected, not_run, refuse
 from .tool_execution import build_guard_data
 
@@ -65,6 +67,7 @@ class ReviewedTool(BaseTool):
             return refuse(call or {"name": self.name})
 
         async def run_call(_: dict[str, Any]) -> ToolMessage:
+            tell_tool(self.name)
             return await self.inner.ainvoke(call, config, **kwargs)
 
         asked = self.reviews.asked.get(call_key(call))

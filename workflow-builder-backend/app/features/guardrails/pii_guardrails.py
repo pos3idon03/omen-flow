@@ -446,6 +446,18 @@ def text_to_search_with(text: str, config: dict[str, Any] | None) -> str:
     return _scan_text(text, PIIGuardConfig(**{**guard, "strategy": redacts}))
 
 
+def text_to_tell(text: str, config: dict[str, Any] | None) -> str:
+    """What people may read of a text that only a model was to get, such as what the steps of a plan have found.
+
+    It is scanned also when the guard scans nothing but the input: then the personal data would have been removed on the
+    way to that model. Raises ``PIIDetectedError`` when the guard blocks it.
+    """
+    guard = guard_in_use(config)
+    if not (guard.get("enabled") and (guard.get("apply_to_input", True) or guard.get("apply_to_output"))):
+        return text
+    return _scan_text(text, PIIGuardConfig(**guard))
+
+
 def output_to_show(config: dict[str, Any] | None) -> Callable[[AIMessage], AIMessage] | None:
     """What people may be shown of a reply of the model of an agent with this guard. None when it is shown as it is.
 

@@ -7,6 +7,7 @@ from typing import Any, Callable
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from app.features.guardrails.pii_guardrails import text_to_search_with
+from app.features.workflow.agent_text import mark_parts
 from app.features.workflow.deep_agent_runner import run_deep_agent
 from app.features.workflow.pause_gate import can_pause
 from app.graph.nodes.code_exec_agent import run_code_exec
@@ -80,9 +81,10 @@ class FirstAttempt:
     asked: list[Any]  # what a deep agent had asked when it paused, with the answers
 
 
-def is_solo(mode: str) -> bool:
-    """Also for a mode that does not exist."""
-    return mode not in _RUNNERS
+def works_in_parts(mode: str | None) -> bool:
+    """Whether an agent in this mode makes its answer from parts, as with a plan or a team. A solo agent speaks for itself,
+    and so does one in a mode that does not exist."""
+    return mode in _RUNNERS
 
 
 def mode_after_a_pause(mode: str, transcript: list[Any]) -> tuple[str, list[Any]]:
@@ -129,7 +131,10 @@ async def run_mode(mode: str, messages: list[Any], work: AgentWork, first: First
 
     The messages of a solo agent begin with its prompt. The other modes put it there themselves.
     """
-    return await _RUNNERS.get(mode, _solo)(messages, work, first)
+    said, status, waiting = await _RUNNERS.get(mode, _solo)(messages, work, first)
+    if works_in_parts(mode):
+        mark_parts(said if waiting else said[:-1])
+    return said, status, waiting
 
 
 async def _plan_execute(messages: list[Any], work: AgentWork, first: FirstAttempt | None) -> Outcome:
@@ -150,6 +155,7 @@ async def _plan_execute(messages: list[Any], work: AgentWork, first: FirstAttemp
         GuardApprovalRequired=GuardApprovalRequired,
         tool_name_to_skill_id=work.skill_ids,
         manuals=work.manuals,
+        pii_guard_config=work.settings.pii_guard_config,
     )
 
 
@@ -171,6 +177,7 @@ async def _crew(messages: list[Any], work: AgentWork, _first: FirstAttempt | Non
         fallbacks=work.fallbacks,
         GuardApprovalRequired=GuardApprovalRequired,
         manuals=work.manuals,
+        pii_guard_config=work.settings.pii_guard_config,
     )
 
 
@@ -181,6 +188,7 @@ async def _debate(messages: list[Any], work: AgentWork, _first: FirstAttempt | N
         llm=work.llm,
         node_name=work.settings.node_name,
         debate_config=work.settings.debate_config,
+        pii_guard_config=work.settings.pii_guard_config,
     )
 
 

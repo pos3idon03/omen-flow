@@ -62,6 +62,7 @@ describe('MessageList', () => {
       hasMore: { c1: false },
       loadMoreMessages: vi.fn().mockResolvedValue(undefined),
       completionData: null,
+      activePlans: [],
     };
 
     Object.defineProperty(Element.prototype, 'scrollIntoView', {

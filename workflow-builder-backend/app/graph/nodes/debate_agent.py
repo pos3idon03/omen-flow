@@ -24,7 +24,9 @@ from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
-from app.features.workflow.agent_text import failed_text, note
+from app.features.workflow.agent_text import failed_text, not_summed_up, note, or_what_was_found
+from app.features.workflow.live_status import tell
+from app.utils.llm_compat import ask_for_text
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
 from app.utils.model_errors import name_for_logs
@@ -130,6 +132,7 @@ async def _run_perspective_round(
         new_arguments.append({
             "perspective": perspective["name"],
             "argument": content,
+            **({} if response else {"failed": "yes"}),
         })
 
     return round_messages, new_arguments
@@ -188,6 +191,7 @@ async def _synthesize_debate(
     llm: Any,
     all_arguments: list[dict[str, str]],
     consensus_strategy: str,
+    pii_guard_config: dict[str, Any] | None = None,
 ) -> list[Any]:
     """Produce the final answer from the full debate transcript."""
     arguments_block = "\n\n".join(
@@ -206,12 +210,14 @@ async def _synthesize_debate(
     synth_context.extend(m for m in messages if not isinstance(m, SystemMessage))
     synth_context.append(synthesis_instruction)
 
+    tell("writing")
+    said = [f"**{a['perspective']}**: {a['argument']}" for a in all_arguments if "failed" not in a]
     try:
-        response = await llm.ainvoke(synth_context)
-        return [synthesis_instruction, response]
+        response = await ask_for_text(llm, synth_context)
+        return [synthesis_instruction, or_what_was_found(response, said, pii_guard_config)]
     except Exception as e:
         logger.error("Debate synthesis failed: %s", name_for_logs(e))
-        return [synthesis_instruction, AIMessage(content=failed_text(e))]
+        return [synthesis_instruction, AIMessage(content=not_summed_up(e, said, pii_guard_config))]
 
 
 async def run_debate(
@@ -221,6 +227,7 @@ async def run_debate(
     llm: Any,
     node_name: str,
     debate_config: dict[str, Any],
+    pii_guard_config: dict[str, Any] | None = None,
 ) -> tuple[list[Any], str, list[dict[str, Any]]]:
     """Run the Debate / Consensus loop.
 
@@ -281,6 +288,7 @@ async def run_debate(
         llm=llm,
         all_arguments=all_arguments,
         consensus_strategy=consensus_strategy,
+        pii_guard_config=pii_guard_config,
     )
     all_new_messages.extend(synth_msgs)
 

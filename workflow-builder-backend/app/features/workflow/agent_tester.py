@@ -25,14 +25,15 @@ from app.features.tracing.tracing_projects import (
     project_scope,
 )
 from app.features.auth import ownership
-from app.features.guardrails.pii_guardrails import output_to_show, text_to_search_with
+from app.features.guardrails.pii_guardrails import output_to_show, text_to_search_with, text_to_tell
 from app.features.observability import activity_manager
 from app.features.shared_files import names, whose
 from app.features.templates.template_manager import begin_with_templates
 from app.features.workflow import pause_gate, reviewer_questions, run_origin, stop, thread_lock
-from app.features.workflow.agent_text import NO_ANSWER, NO_RESPONSE, doubts_told, reply_in, unfinished
+from app.features.workflow.agent_text import NO_ANSWER, NO_RESPONSE, answer_in, doubts_told, plain, reply_in, unfinished
 from app.features.workflow.checkpoint_pool import get_async_postgres_saver
 from app.features.workflow.human_message import build_human_message
+from app.features.workflow.live_status import Live, with_live
 from app.features.workflow.llm_provider import model_in_use
 from app.features.workflow.run_event_stream import (
     KEEPALIVE_EVENT_TYPE,
@@ -53,6 +54,7 @@ from app.features.workflow.workflow_executor import (
 from app.features.workflow.memory_retriever import memories_for, retrieve_relevant_memories
 from app.features.workflow.soul_rag import retrieve_soul_context
 from app.graph.nodes.agent_node import create_agent_node
+from app.graph.nodes.agent_node.modes import works_in_parts
 from app.graph.nodes.agent_node.reviewed_calls import is_approval
 from app.graph.state import WorkflowState
 from app.utils.config import capped_iterations
@@ -301,6 +303,7 @@ async def _agent_events(
     source_override: str | None = None,
     workflow_name_override: str | None = None,
     idle_seconds: float | None = None,
+    tells_parts: bool = False,
 ) -> AsyncIterator[dict[str, Any]]:
     """Run the compiled graph and yield its events for the app. Errors are raised.
 
@@ -312,6 +315,10 @@ async def _agent_events(
     is ``done``, or ``guard_pending`` and ``interrupt`` when the agent waits:
     one app knows the first and another the second. ``done`` says in ``unfinished``
     why the last answer of the model is no whole one, if it is not.
+
+    An agent that works in parts, as with a plan or a team, makes its answer from them at the end. So its answer is what
+    its node returns, and what its model says on the way is not shown. Only with ``tells_parts`` it comes as ``part``
+    events: for the plan that the agent works for, which tells them when the agent stalls. Nothing else may ask for them.
 
     Deduplication: tracks already-emitted text hashes so the same content
     is never sent as both ``thinking`` and ``chunk``.
@@ -327,6 +334,7 @@ async def _agent_events(
     doubts: list[str] = []
     _emitted_hashes: set[int] = set()
     shown = output_to_show(config.get("pii_guard_config"))
+    in_parts = works_in_parts(config.get("execution_mode"))
 
     def _dedup_text(text: str) -> bool:
         """Return True if this text was already emitted (skip it)."""
@@ -341,7 +349,7 @@ async def _agent_events(
     try:
         with project_scope(project_name):
             async with aclosing(_iter_with_heartbeat(
-                held.steps(compiled.astream_events(query, config=run_config, version="v2")),
+                with_live(held.steps(compiled.astream_events(query, config=run_config, version="v2"))),
             )) as graph_events:
                 async for event in graph_events:
                     if event is _KEEPALIVE_SENTINEL:
@@ -350,6 +358,9 @@ async def _agent_events(
                         yield {"type": KEEPALIVE_EVENT_TYPE}
                         continue
                     heard = clock()
+                    if isinstance(event, Live):
+                        yield event
+                        continue
 
                     kind = event.get("event", "")
 
@@ -369,7 +380,9 @@ async def _agent_events(
                                     "on_chat_model_end: empty text from content_type=%s",
                                     type(output.content).__name__,
                                 )
-                            if text and not _dedup_text(text):
+                            if tells_parts and in_parts and not has_tools and (part := _part_to_tell(text, config)):
+                                yield {"type": "part", "content": part}
+                            if text and (has_tools or not in_parts) and not _dedup_text(text):
                                 if has_tools:
                                     yield {"type": "thinking", "content": text}
                                 else:
@@ -421,9 +434,12 @@ async def _agent_events(
             yield event
         return
 
-    authoritative_output = last_text_only_output or last_llm_output
+    authoritative_output = answer_in(node_messages).message if in_parts else last_text_only_output or last_llm_output
     if authoritative_output:
         authoritative_output = await as_run(run_config, extract_and_upload_images(authoritative_output))
+    if in_parts and (text := answer_in([*node_messages, authoritative_output]).text):
+        full_response_parts.append(text)
+        yield {"type": "chunk", "content": text}
 
     final_text = ""
 
@@ -470,6 +486,15 @@ async def _agent_events(
         )
     except Exception as exc:
         logger.warning("Failed to log agent test activity: %s", type(exc).__name__)
+
+
+def _part_to_tell(text: str, config: dict[str, Any]) -> str:
+    """This text of an agent that works in parts, as its guard lets it through. Empty when that blocks it."""
+    try:
+        return text_to_tell(plain(text), config.get("pii_guard_config"))
+    except Exception as exc:
+        logger.warning("Part of an answer not kept: error=%s", type(exc).__name__)
+        return ""
 
 
 async def save_reply(agent_id: str, thread_id: str, text: str, tool_names: list[str]) -> None:
@@ -822,6 +847,7 @@ async def _run_agent_stream(
         source_override=source_override,
         workflow_name_override=workflow_name_override,
         idle_seconds=idle_seconds,
+        tells_parts=waits_for is not None,  # the plan reads this stream itself
     )
     async with aclosing(stream):
         async for chunk in stream:

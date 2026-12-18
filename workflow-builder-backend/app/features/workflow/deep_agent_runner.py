@@ -39,6 +39,7 @@ from pydantic import ValidationError
 from app.features.claims.check import add_to_material
 from app.features.guardrails.pii_guardrails import PIIGuardedChatModel
 from app.features.workflow.agent_text import FAILED, NO_DEEP_RESPONSE, failed_text
+from app.features.workflow.live_status import tell, tell_tool
 from app.utils.actions_begun import actions_begun, mark_action_begun
 from app.utils.errors import PIIDetectedError
 from app.utils.llm_compat import MalformedFunctionCallError, langchain_model
@@ -719,7 +720,10 @@ def _watch_middleware(tool_map: dict[str, Any], reviewed: set[str], before: set[
                 mark_action_begun(name)
             # Also what was done before a pause. The library's own tools only give back what the agent wrote itself.
             add_to_material(m for m in request.state["messages"] if isinstance(m, ToolMessage) and m.name in tool_map)
+            if name in tool_map and name not in reviewed:
+                tell_tool(name)
             result = _marked(await handler(request), request)
+            tell("thinking")
             add_to_material(m for m in _messages_in(result) if name in tool_map)
             return result
 

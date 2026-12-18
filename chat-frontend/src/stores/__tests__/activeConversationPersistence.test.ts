@@ -44,8 +44,6 @@ describe('chatStore active conversation (URL-driven)', () => {
       uploading: false,
       streamingContent: '',
       activeNodeName: null,
-      activeThinking: [],
-      activeToolCalls: [],
       loadingHistory: false,
       hasMore: {},
       pendingRouteMatch: null,

@@ -1,8 +1,8 @@
-import { Bot, Loader2, Brain } from 'lucide-react';
+import { Bot } from 'lucide-react';
 import { useChatStore } from '../../stores/chatStore';
 import { isRunningHere } from '../../stores/runTurn';
 import AgentStepList from './AgentStepList';
-import RunTimer from './RunTimer';
+import RunStatus from '../shared/RunStatus';
 import RoutingStepList from './RoutingStepList';
 import DocumentReadingProgress from './DocumentReadingProgress';
 import WorkflowProgressBar from './WorkflowProgressBar';
@@ -17,18 +17,29 @@ function formatExpectedDuration(ms: number): string {
 
 export default function RunningDialog() {
   const running = useChatStore(isRunningHere);
+  const convId = useChatStore((s) => s.runningConversationId);
+  // Nothing of one conversation stays on the screen of another.
+  return running ? <RunProgress key={convId} /> : null;
+}
+
+function RunProgress() {
+  const activeStatus = useChatStore((s) => s.activeStatus);
   const activeNodeName = useChatStore((s) => s.activeNodeName);
   const activeTrajectory = useChatStore((s) => s.activeTrajectory);
+  const plan = useChatStore((s) => s.activePlans[s.activePlans.length - 1]);
+  const hasOthers = useChatStore((s) => s.activeAgents.length > 1);
   const runStartedAt = useChatStore((s) => s.runStartedAt);
   const activeRoutingSteps = useChatStore((s) => s.activeRoutingSteps);
   const activeDocumentProgress = useChatStore((s) => s.activeDocumentProgress);
   const expectedDuration = useChatStore((s) => s.expectedDuration);
+  const label = activeStatus ?? (activeNodeName ? `${activeNodeName} reasoning` : 'Thinking…');
 
-  if (!running) return null;
-
-  const statusLabel = activeNodeName
-    ? `${activeNodeName} reasoning`
-    : 'Reasoning...';
+  // Each thing is said once: these say themselves what happens now, and a plan says more than an estimate.
+  const isReading = !!activeDocumentProgress && !activeDocumentProgress.done;
+  const isRouting = activeRoutingSteps.length > 0 && !activeStatus;
+  const isSaidAbove = isReading || (isRouting && activeRoutingSteps.some((s) => s.status === 'active'));
+  const estimate = plan ? null : expectedDuration;
+  const showAgents = !plan && activeTrajectory.length > (activeStatus ? 1 : 0);
 
   return (
     <div
@@ -39,47 +50,33 @@ export default function RunningDialog() {
         <div className="shrink-0 w-8 h-8 rounded-full flex items-center justify-center bg-spotify-gray border border-spotify-line">
           <Bot size={16} className="text-spotify-silver" />
         </div>
-        <div className="rounded-2xl rounded-bl-md px-4 py-3 bg-spotify-darkgray border border-spotify-gray max-w-[85%]">
-          {activeRoutingSteps.length > 0 && (
+        <div className="min-w-0 w-full max-w-[85%] md:max-w-md rounded-2xl rounded-bl-md px-4 py-3 bg-spotify-darkgray border border-spotify-gray">
+          {isRouting && (
             <div className="mb-2">
               <RoutingStepList steps={activeRoutingSteps} />
             </div>
           )}
 
-          {activeDocumentProgress && !activeDocumentProgress.done && (
+          {isReading && (
             <div className="mb-2">
               <DocumentReadingProgress progress={activeDocumentProgress} />
             </div>
           )}
 
-          {runStartedAt && expectedDuration && (
+          {runStartedAt && estimate && (
             <div className="mb-2">
               <WorkflowProgressBar
                 startedAt={runStartedAt}
-                expectedDuration={expectedDuration}
+                expectedDuration={estimate}
               />
             </div>
           )}
 
-          <div className="flex items-center justify-between gap-3 mb-1" data-testid="thinking-indicator">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <Brain size={14} className="text-spotify-green shrink-0" />
-              <span className="text-xs font-medium text-spotify-green truncate">
-                {statusLabel}
-              </span>
-              <Loader2 size={10} className="animate-spin text-spotify-green shrink-0" />
-            </div>
-            <div className="flex items-center gap-2">
-              {expectedDuration && (
-                <span className="text-[10px] text-spotify-lightgray whitespace-nowrap">
-                  est. {formatExpectedDuration(expectedDuration)}
-                </span>
-              )}
-              {runStartedAt && <RunTimer startedAt={runStartedAt} />}
-            </div>
-          </div>
+          <RunStatus top="-top-6" label={label} isSaid={isSaidAbove} startedAt={runStartedAt} plan={plan} hasOthers={hasOthers}>
+            {estimate && <span>est. {formatExpectedDuration(estimate)}</span>}
+          </RunStatus>
 
-          {activeTrajectory.length > 0 && (
+          {showAgents && (
             <div className="mt-2">
               <AgentStepList trajectory={activeTrajectory} activeNode={activeNodeName} />
             </div>

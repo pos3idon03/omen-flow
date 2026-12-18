@@ -28,7 +28,8 @@ from langchain_core.messages import AIMessage, ToolMessage
 from langgraph.errors import GraphBubbleUp
 
 from app.features.claims.check import add_to_material, material_of_run
-from app.features.workflow.agent_text import is_failed_text, not_made, said_by_agent
+from app.features.workflow.agent_text import is_failed_text, is_incomplete, links_left_out, not_made, said_by_agent
+from app.features.workflow.live_status import agent_at_work, tell
 from app.features.workflow.llm_provider import fallback_models, model_in_use
 from app.features.workflow.memory_retriever import memories_for
 from app.features.workflow.pause_gate import questions_of_this_step
@@ -54,10 +55,10 @@ from .modes import (
     AgentWork,
     FirstAttempt,
     Outcome,
-    is_solo,
     mode_after_a_pause,
     run_mode,
     with_solo_prompt,
+    works_in_parts,
 )
 from .output_validator import complete_the_answer
 from .rag import load_rag_config, prepend_rag_context
@@ -118,7 +119,10 @@ async def create_agent_node(config: dict[str, Any]) -> Callable:
             with _material(agent, state, templates or "", given, transcript):
                 return await approved_call(state, settings, agent.bound.tool_map)(call)
 
-        with once_it_has_acted(), memories_for(state.get("agent_id"), config.get("extra_skills") or ()):
+        with (
+            once_it_has_acted(), memories_for(state.get("agent_id"), config.get("extra_skills") or ()),
+            agent_at_work(settings.node_name, settings.pii_guard_config),
+        ):
             try:
                 return await run_in_steps(
                     functools.partial(_work, agent, state, templates or ""), run_call, settings.node_name,
@@ -347,10 +351,11 @@ async def _first_attempt(
         transcript=transcript,
         asked=asked,
     )
-    if not is_solo(mode):
+    if works_in_parts(mode):
         return messages, await run_mode(mode, messages, work, first)
 
     messages = await with_solo_prompt(messages, work, first)
+    tell("thinking")  # it may have made a plan for itself
     said, status, waiting = await run_mode(mode, messages, work, first)
     if status == "success" and not waiting:
         said, status, waiting = await complete_the_answer(
@@ -415,6 +420,9 @@ async def _judge_and_report(
         if settings.output_format != "json":
             said = _with_line(said, missing)
 
+    if works_in_parts(settings.execution_mode) and settings.output_format != "json" and (links := links_left_out(said)):
+        said = _with_line(said, links)  # whoever puts the parts together can leave one out
+
     for msg in said:
         if isinstance(msg, AIMessage) and not (msg.additional_kwargs or {}).get("agent"):
             msg.additional_kwargs["agent"] = settings.node_name
@@ -445,6 +453,8 @@ def _tell_the_person(said: list[Any], unknown: list[str]) -> list[Any]:
     if is_failed_text(text):
         text = without_try_again(text)
         content: Any = with_notices(text, unknown) if unknown else f"{text} {CHECK_FIRST}"
+    elif is_incomplete(text) and not unknown:
+        content = joined_content(said[at].content, CHECK_FIRST)
     elif missing := missing_notices(text, unknown):
         content = joined_content(said[at].content, missing)
     else:

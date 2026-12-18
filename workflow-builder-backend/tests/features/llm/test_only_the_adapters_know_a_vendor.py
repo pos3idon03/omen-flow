@@ -46,6 +46,7 @@ ALLOWED: dict[str, tuple[str, set[str] | None]] = {
     "app/features/agents/tool_catalogue.py": ("Google Maps is a tool", {"google"}),
     "app/features/simulator/mock_tool_provider.py": ("Google Maps is a tool", {"google"}),
     "app/features/tools/loaders/google_maps.py": ("Google Maps is a tool", {"google"}),
+    "app/features/workflow/live_status.py": ("Google Maps is a tool", {"google"}),
     "app/features/workflow/tool_relevance.py": ("Google Maps is a tool", {"google"}),
     "app/utils/tool_classifier.py": ("Google Maps is a tool", {"google"}),
 }

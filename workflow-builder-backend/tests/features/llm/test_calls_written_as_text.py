@@ -3,7 +3,7 @@
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 
-from app.features.workflow.agent_text import FAILED
+from app.features.workflow.agent_text import FAILED, NOT_SUMMED_UP
 from app.graph.nodes import crew_agent, final_response_node, plan_execute_agent
 from app.utils.llm_compat import MalformedFunctionCallError, adapter_for, invoke
 from app.utils.llm_compat.written_calls import is_written_call
@@ -84,6 +84,8 @@ async def test_the_summary_at_the_end_is_text(node, script, answer):
         messages=[HumanMessage("Go")], system_prompt="", llm=model, adapter=adapter_for(OPENAI), tool_names=["send_mail"],
         **{results[node]: ["one"]},
     )
+    if answer == FAILED and node is crew_agent:
+        answer = f"{NOT_SUMMED_UP}\n\none"
     assert messages[-1].content == answer and "no tools" in str(model.got[1]) and "DSML" not in str(model.got[1])
 
 
