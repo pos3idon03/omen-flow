@@ -62,7 +62,8 @@ class UpdateSystemSettingsRequest(BaseModel):
         None,
         description=(
             "ID of the config that answers typed decisions, such as which step a router takes: Jev of TypeSafe "
-            "(vendor typesafe, at its own API or any host of it) or any chat model in its place"
+            "(vendor typesafe, at its own API or any host of it), a config of type decision at OpenRouter, or any "
+            "chat model in its place"
         ),
         examples=["cfg_jev"],
     )
