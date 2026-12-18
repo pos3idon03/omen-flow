@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useRef } from 'react';
+import { useState, useMemo, useEffect, useLayoutEffect, useRef } from 'react';
 import Input from '../shared/Input';
 import TextArea from '../shared/TextArea';
 import Select from '../shared/Select';
@@ -53,6 +53,7 @@ interface AgentConfigTabsProps {
   onConfigChange: (config: Record<string, unknown>) => void;
   onDepartmentChange?: (id: string) => void;
   onSave: () => void;
+  saveLabel?: string;
   saving: boolean;
   /** Why the last save was refused. */
   saveError?: string;
@@ -106,6 +107,7 @@ export default function AgentConfigTabs({
   onDescriptionChange,
   onConfigChange,
   onSave,
+  saveLabel = 'Save Changes',
   saving,
   saveError,
   promptFilled,
@@ -140,7 +142,8 @@ export default function AgentConfigTabs({
     fetchRAGStores();
   }, [fetchTools, fetchPrompts, fetchTemplates, fetchRAGStores]);
 
-  useEffect(() => {
+  // Before the screen is painted: the message that names this tab comes with the same change.
+  useLayoutEffect(() => {
     if (promptFilled) setTab('prompt');
   }, [promptFilled]);
 
@@ -1121,7 +1124,7 @@ export default function AgentConfigTabs({
           {canBuild ? (
             <Button onClick={handleSaveWithLibrary} disabled={!name.trim() || saving}>
               <Save size={14} />
-              {saving ? 'Saving...' : 'Save Changes'}
+              {saving ? 'Saving...' : saveLabel}
             </Button>
           ) : (
             <NeedsBuilderRole />

@@ -53,7 +53,7 @@ describe('AgentsPage', () => {
     expect(screen.getAllByText('Create Agent').length).toBeGreaterThan(0);
   });
 
-  it('shows Generate action in create modal', () => {
+  it('offers to plan with AI in the create modal', () => {
     render(
       <MemoryRouter>
         <AgentsPage />
@@ -61,7 +61,8 @@ describe('AgentsPage', () => {
     );
 
     fireEvent.click(screen.getAllByText('Create Agent')[0]);
-    expect(screen.getByText('Generate')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Plan with AI' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Planner Input')).toHaveAttribute('placeholder', expect.stringContaining('Plan with AI'));
   });
 
   it('shows empty state when no agents', () => {

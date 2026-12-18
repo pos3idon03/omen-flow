@@ -77,6 +77,15 @@ describe('AgentChatPanel with a reviewer', () => {
     });
   });
 
+  it('is free again when a new chat begins while the run goes on after the answer', async () => {
+    const user = await startAndWait();
+    await act(async () => follow({ type: 'chunk', content: 'Going on' }));
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /new chat/i }));
+    expect(followed.signal.aborted).toBe(true);
+    expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument();
+  });
+
   it.each(['approvals_page', 'slack'])('waits for the reviewer when it asks through %s', async (channel) => {
     await start();
     await asks((e) => chat(e), { notification_channel: channel });

@@ -3,7 +3,7 @@ import { Send, Paperclip, X, Loader2, AlertCircle, MessageSquarePlus, Bot, User,
 import Button from '../shared/Button';
 import ActionArguments, { VisibleText } from '../shared/ActionArguments';
 import ActionReview, { ActionReviewCard } from '../shared/ActionReview';
-import { useKeptText } from '../../hooks/useKeptText';
+import KeptText from './KeptText';
 import ChatMarkdown from '../shared/ChatMarkdown';
 import MessageAttachments from '../shared/MessageAttachments';
 import MessageExportMenu from '../shared/MessageExportMenu';
@@ -36,6 +36,8 @@ interface AgentChatPanelProps {
   selectedThreadId?: string | null;
   /** Fires when a new thread is created or thread changes during streaming. */
   onThreadChange?: (threadId: string | null) => void;
+  /** False while another panel is shown in its place. */
+  active?: boolean;
 }
 
 function ThinkingBlock({ entries, streaming = false }: { entries: ThinkingEntry[]; streaming?: boolean }) {
@@ -80,9 +82,9 @@ export default function AgentChatPanel({
   agentId,
   selectedThreadId,
   onThreadChange,
+  active = true,
 }: AgentChatPanelProps) {
   const [message, setMessage] = useState('');
-  useKeptText(message, setMessage);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [uploading, setUploading] = useState(false);
   const [running, setRunning] = useState(false);
@@ -108,7 +110,7 @@ export default function AgentChatPanel({
   const deciding = !!question && !waiting;
   const waitingRef = useRef(waiting);
   waitingRef.current = waiting;
-  const followRef = useRef<{ runId: string; controller: AbortController } | null>(null);
+  const followRef = useRef<{ runId: string; controller: AbortController; isRunning?: boolean } | null>(null);
   /**
    * The thread whose messages are on the screen. Null in a new chat, undefined when it is neither:
    * a run that was left still writes, or a history was not loaded.
@@ -134,6 +136,8 @@ export default function AgentChatPanel({
 
   const stopFollowing = useCallback(() => {
     followRef.current?.controller.abort();
+    // Nothing more is heard of it, so nobody else says that it is over.
+    if (followRef.current?.isRunning) setRunning(false);
     followRef.current = null;
   }, []);
 
@@ -252,7 +256,9 @@ export default function AgentChatPanel({
       const controller = waitForReviewer(runId, {
         onEvent: (event) => {
           setQuestion(null);
-          setRunning(!isLastEvent(event.type));
+          const isRunning = !isLastEvent(event.type);
+          setRunning(isRunning);
+          if (followRef.current) followRef.current.isRunning = isRunning;
           handleEventRef.current(event as unknown as AgentChatEvent);
         },
         onError: (err) => {
@@ -473,6 +479,7 @@ export default function AgentChatPanel({
 
   return (
     <div className="flex flex-col h-full bg-spotify-darkgray rounded-lg border border-spotify-gray">
+      {active && <KeptText text={message} setText={setMessage} />}
       {/* Header */}
       <div className="flex items-center justify-between px-4 py-2 border-b border-spotify-gray shrink-0">
         <div className="flex items-center gap-2">

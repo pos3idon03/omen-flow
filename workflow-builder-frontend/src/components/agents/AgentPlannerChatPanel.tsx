@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Bot, ClipboardCheck, Loader2, Send, User, Wrench } from 'lucide-react';
 import Button from '../shared/Button';
-import { useKeptText } from '../../hooks/useKeptText';
+import KeptText from './KeptText';
 import ChatMarkdown from '../shared/ChatMarkdown';
 import MessageExportMenu from '../shared/MessageExportMenu';
 import ConversationExportMenu from '../shared/ConversationExportMenu';
@@ -27,6 +27,8 @@ interface AgentPlannerChatPanelProps {
   conversationId: string | null;
   onConversationCreated?: (id: string) => void;
   onUsePrompt?: (prompt: PlannedPrompt) => void;
+  /** False while another panel is shown in its place. */
+  active?: boolean;
 }
 
 interface ChatLine {
@@ -50,10 +52,10 @@ export default function AgentPlannerChatPanel({
   conversationId,
   onConversationCreated,
   onUsePrompt,
+  active = true,
 }: AgentPlannerChatPanelProps) {
   const [messages, setMessages] = useState<ChatLine[]>([]);
   const [input, setInput] = useState(initialIntent);
-  useKeptText(input, setInput);
   const [running, setRunning] = useState(false);
   const [phase, setPhase] = useState<string>('');
   const [phaseLog, setPhaseLog] = useState<string[]>([]);
@@ -305,6 +307,7 @@ export default function AgentPlannerChatPanel({
 
   return (
     <div className="flex flex-col h-full bg-spotify-darkgray rounded-lg border border-spotify-gray">
+      {active && <KeptText text={input} setText={setInput} />}
       <div className="px-4 py-2 border-b border-spotify-gray flex items-center justify-between">
         <div className="flex items-center gap-2">
           <Bot size={14} className="text-spotify-green" />
@@ -495,7 +498,7 @@ export default function AgentPlannerChatPanel({
               runPlanner(input);
             }
           }}
-          placeholder="Describe the agent you want to create..."
+          placeholder="Describe what the agent should do..."
           className="flex-1 spotify-input text-sm"
           disabled={running || !!toolSelection}
         />
