@@ -13,6 +13,7 @@ import {
 import TopBar from '../components/layout/TopBar';
 import Button from '../components/shared/Button';
 import Modal from '../components/shared/Modal';
+import FirstStartNote from '../components/tools/FirstStartNote';
 import CollapsibleJson from '../components/shared/CollapsibleJson';
 import {
   ArrowLeft,
@@ -220,6 +221,7 @@ export default function ToolInstructionsPage() {
                   {mcpTools.length} tool(s) discovered
                 </span>
               )}
+              <FirstStartNote tool={tool} waiting={loading !== null} />
             </div>
 
             <div className="flex-1 min-h-0 grid grid-cols-3 gap-4 overflow-hidden">

@@ -28,7 +28,7 @@ logger = get_logger(__name__)
 
 def what_went_wrong(exc: Exception) -> str:
     """For the builder of the tool: what its server said, which ``get_custom_tools`` gives without keys. Nothing else."""
-    if isinstance(exc, (ToolException, ConnectionError, httpx.HTTPError)):
+    if isinstance(exc, (ToolException, ConnectionError, TimeoutError, httpx.HTTPError)):
         return str(exc) or type(exc).__name__
     return "The server could not be reached, or did not answer as expected."
 
@@ -65,11 +65,7 @@ async def _get_mcp_tools(cfg: dict[str, Any]) -> list[Any]:
             for tool in tools:
                 names.keep_to_own_files(tool)
         return tools
-    if not cfg.get("url"):
-        raise WorkflowBuilderError(f"Tool '{name}' has no MCP URL configured", status_code=400)
-    return await get_custom_tools(
-        name, cfg["url"], cfg.get("api_key") or "", cfg.get("auth_method") or "api_key_query",
-    )
+    return await get_custom_tools(cfg)
 
 
 async def list_mcp_tools(tool_id: str) -> list[dict[str, str]]:

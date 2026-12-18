@@ -126,7 +126,13 @@ def get_secret(channel: dict[str, Any], field: str) -> str:
 
 
 def scrub(text: str, *secrets: str) -> str:
-    """Replace every non-empty secret in ``text`` with ``***``."""
-    for secret in sorted((s for s in secrets if s), key=len, reverse=True):
-        text = text.replace(secret, "***")
-    return text
+    """Replace every secret in ``text`` with ``***``.
+
+    One of fewer than 4 characters, such as "1", only as a whole word, or the text could not be read any more.
+    ``mcp-runner/runner.py`` has the same rule.
+    """
+    patterns = [
+        re.escape(secret) if len(secret) >= 4 else rf"(?<!\w){re.escape(secret)}(?!\w)"
+        for secret in sorted(set(secrets), key=len, reverse=True) if secret.strip()
+    ]
+    return re.sub("|".join(patterns), "***", text) if patterns else text

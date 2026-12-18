@@ -14,12 +14,14 @@ import httpx
 from app.dal import agent_dal, node_dal, tool_dal
 from app.dal.database import db_manager
 from app.features.approvals.approval_settings import guarded_skills
+from app.features.tools.package_of_command import packages_of
 from app.features.tools.tool_seeder import BUILTIN_BY_SOURCE
 from app.graph.nodes.agent_node.tool_execution import build_guard_lookup
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
+_ANY_PACKAGE = ("a command", None)  # of a command line whose package cannot be told
 _PAGE_SIZE = 1000  # PostgREST gives no more rows at once
 
 
@@ -47,7 +49,18 @@ def _servers(tool: dict[str, Any]) -> set[Any]:
             found.add((url.raw_host.rstrip(b"."), url.port, url.path.strip("/")))
         except httpx.InvalidURL:  # nothing can be reached there
             pass
+    command, args = tool.get("command"), tool.get("args")
+    if command and isinstance(command, str) and isinstance(args, list):
+        packages = packages_of(command, [str(arg) for arg in args])
+        found |= {_ANY_PACKAGE} if packages is None else {("a command", (command, name)) for name in packages}
     return found
+
+
+def _may_be_one_server(one: set[Any], other: set[Any]) -> bool:
+    """A command line whose package cannot be told may start what any other command line starts."""
+    if one & other:
+        return True
+    return _ANY_PACKAGE in one | other and all(any(place[0] == "a command" for place in s) for s in (one, other))
 
 
 def _guarded(entries: list[dict[str, Any]] | None = None) -> set[str]:
@@ -60,10 +73,10 @@ def _guarded(entries: list[dict[str, Any]] | None = None) -> set[str]:
     if not guarded:
         return guarded
     if entries is None:
-        entries = _all_rows(tool_dal.TABLE, "id,source_tool,url")
+        entries = _all_rows(tool_dal.TABLE, "id,source_tool,url,command,args")
     inline = [skill for config in configs for skill in config.get("skills") or [] if isinstance(skill, dict)]
-    servers = set().union(*(_servers(t) for t in [*entries, *inline] if str(t.get("id")) in guarded))
-    return guarded | {str(t["id"]) for t in entries if _servers(t) & servers}
+    servers = [_servers(t) for t in [*entries, *inline] if str(t.get("id")) in guarded]
+    return guarded | {str(t["id"]) for t in entries if any(_may_be_one_server(_servers(t), guard) for guard in servers)}
 
 
 def _is_uuid(text: str) -> bool:

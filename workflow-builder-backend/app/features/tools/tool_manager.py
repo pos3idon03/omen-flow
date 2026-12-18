@@ -3,6 +3,7 @@
 from typing import Any
 
 from app.dal import tool_dal
+from app.features.tools.connection import ONLY_OF_SAVED_TOOLS
 from app.features.tools.loaders import crawl4ai, files, google_maps, mcp, sandbox, searxng
 from app.utils.errors import ToolNotConfiguredError
 from app.utils.logger import get_logger
@@ -59,7 +60,7 @@ async def get_tools_and_instructions_for_node(
     provide a name it is the first one, whose tool ``flatten_tools`` keeps.
     A tool that lacks what somebody has to enter first is in *tool_metadata*
     with the reason in ``not_configured``. One that names neither a source nor an
-    address can never be loaded: ``has_no_loader``.
+    address or a command can never be loaded: ``has_no_loader``.
     """
     from app.features.tools.tool_seeder import BUILTIN_BY_SOURCE
 
@@ -117,7 +118,7 @@ async def get_tools_and_instructions_for_node(
             "reference": reference_text,
             "source_tool": source,
             "tool_names": tool_names,
-            "has_no_loader": not source and not (cfg.get("url") or "").strip(),
+            "has_no_loader": not source and not mcp.has_server(cfg),
         })
 
     if failed_sources:
@@ -157,7 +158,9 @@ async def _resolve_tool_refs(
             ids_to_fetch.append(ref)
         elif isinstance(ref, dict):
             broken = {k: "" for k in ("url", "source_tool") if not isinstance(ref.get(k) or "", str)}
-            direct_configs.append({**ref, **broken})
+            # Who edits a workflow may not have a command run by it, and it is no place for secrets.
+            known = {k: v for k, v in ref.items() if k not in ONLY_OF_SAVED_TOOLS}
+            direct_configs.append({**known, **broken})
 
     fetched = await tool_dal.get_tools_by_ids(ids_to_fetch)
 
@@ -178,10 +181,10 @@ async def _resolve_tool_refs(
 
 
 def _is_gone(cfg: dict[str, Any]) -> bool:
-    """Whether this is a built-in tool that the app no longer has. An MCP server that somebody added has an address."""
+    """Whether this is a built-in tool that the app no longer has. An MCP server that somebody added has an address or a command."""
     _register_builtin_loaders()
     source = cfg.get("source_tool")
-    return bool(source) and source not in BUILTIN_LOADERS and not (cfg.get("url") or "").strip()
+    return bool(source) and source not in BUILTIN_LOADERS and not mcp.has_server(cfg)
 
 
 async def _load_tool_from_config(cfg: dict[str, Any]) -> Any | None:

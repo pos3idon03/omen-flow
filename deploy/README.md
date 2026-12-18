@@ -37,6 +37,7 @@ Enable with `--profile <name>` or `COMPOSE_PROFILES=a,b`:
 | `ollama` | Local LLM (`ollama`) and a model puller (`ollama-pull`) |
 | `mcp` | MCP tool servers, Gotenberg, SearXNG |
 | `crawl` | Crawl4AI: agents read whole web pages with the Web Page Reader tool (up to 3 GB RAM) |
+| `mcp-runner` | Runs MCP servers that start with `uvx` or `npx` (up to 2 GB RAM) |
 | `ocr` | `documents-reader` (PaddleOCR, up to 8 GB RAM) |
 | `graph` | Neo4j for graph RAG |
 | `sandbox` | Code-execution sandbox (build `sandbox-base` first, see compose comments) |
@@ -76,6 +77,45 @@ processes, at most 3 at once in the backend and 3 in the worker. A normal Word f
 PDF 60 MB. Each process may reserve 900 MB of addresses, which is at most about 620 MB of memory. One
 file gets 180 seconds of work and about 10 million characters of text. The agent is told when there
 was more.
+
+## Your own MCP servers
+
+In the builder, under Tools, add a server in one of three ways:
+
+| Connection | For |
+|---|---|
+| HTTP (streamable) | Remote servers, with a bearer token, a key in the address, or headers of your own |
+| SSE | Older remote servers |
+| Command | Servers that start with `uvx` or `npx`. Needs the `mcp-runner` profile, and a `JWT_SECRET` of your own |
+
+"Paste JSON config" reads the `mcpServers` block that most servers have in their documentation.
+For example, for [Alpaca](https://docs.alpaca.markets/us/docs/trading-api-mcp):
+
+```json
+{"mcpServers": {"alpaca": {"command": "uvx", "args": ["alpaca-mcp-server"],
+  "env": {"ALPACA_API_KEY": "...", "ALPACA_SECRET_KEY": "...", "ALPACA_PAPER_TRADE": "true"}}}}
+```
+
+This server can place orders. It trades on paper unless `ALPACA_PAPER_TRADE` is `false`, and
+`ALPACA_TOOLSETS`, for example `account,stock-data`, limits what it offers.
+
+- All commands run in one container, as one user. A harmful package there can read the keys of the
+  other servers in it, so add only packages that you trust, best with a fixed version, as in
+  `some-server==1.2.3`. Everybody with the role Builder or higher can add them.
+- If you no longer trust a package, deleting its tool is not enough, as it may have left a process
+  or files in the container. Run `docker compose up -d --force-recreate mcp-runner`, and replace
+  the keys of all servers that start with a command.
+- The runner can reach the backend. With the public `JWT_SECRET` of the local setup a package
+  could sign itself in as an administrator, so the app refuses commands until you set your own:
+  `JWT_SECRET=` with the output of `openssl rand -hex 32` in the root `.env`. Everybody then signs
+  in again.
+- Keys belong in the environment variables, which are stored encrypted. Every Builder can
+  read the arguments. When the command or a variable changes, the saved keys must be entered again.
+- The first start downloads the package and can take two minutes. A server that is not used for 15
+  minutes stops, and starts again when it is needed.
+- At most 8 run at once, as one can need 200 MB. `MCP_RUNNER_MAX_SERVERS` in `.env` changes that;
+  raise the memory of `mcp-runner` in `docker-compose.yml` with it.
+- Not supported: servers that start with `docker`, and servers that ask for a login with OAuth.
 
 ## Web search for agents
 
@@ -436,6 +476,11 @@ for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16; do
 done
 sudo iptables -I INPUT -i omen-crawl -m conntrack --ctstate NEW -j DROP
 ```
+
+The `mcp-runner` profile runs packages that somebody else wrote. With it these rules are not
+optional: run them once more with `omen-mcp-runner` in place of `omen-crawl`, and give the machine no
+managed identity or IAM role, as above. An MCP server that must reach your own network needs an
+exception above them. The backend stays reachable for the runner, and asks for a login.
 
 ### 6. Redis services
 

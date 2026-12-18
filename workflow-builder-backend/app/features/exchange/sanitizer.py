@@ -6,6 +6,7 @@ from copy import deepcopy
 from typing import Any
 
 from app.dtos.exchange_dto import ImportWarning
+from app.features.tools.connection import ONLY_OF_SAVED_TOOLS
 
 _SENSITIVE_NODE_CONFIG_KEYS = {"api_key"}
 
@@ -139,22 +140,23 @@ def _sanitize_skills(
     entity_name: str,
     warnings: list[ImportWarning],
 ) -> None:
-    """Strip API keys from skill/tool definitions embedded in config."""
+    """Strip secrets from skill/tool definitions embedded in config."""
     skills = config.get("skills")
     if not isinstance(skills, list):
         return
     for skill in skills:
         if not isinstance(skill, dict):
             continue
-        if skill.get("api_key"):
-            skill["api_key"] = None
-            skill_name = skill.get("name", "unknown")
-            warnings.append(ImportWarning(
-                entity_type="node",
-                entity_name=entity_name,
-                field=f"config.skills[{skill_name}].api_key",
-                message=f"Stripped API key from skill '{skill_name}'",
-            ))
+        skill_name = skill.get("name", "unknown")
+        for key in ("api_key", *ONLY_OF_SAVED_TOOLS):
+            if skill.get(key):
+                skill[key] = None
+                warnings.append(ImportWarning(
+                    entity_type="node",
+                    entity_name=entity_name,
+                    field=f"config.skills[{skill_name}].{key}",
+                    message=f"Stripped {'API key' if key == 'api_key' else key} from skill '{skill_name}'",
+                ))
 
 
 def _sanitize_nested_approval_configs(

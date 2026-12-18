@@ -146,6 +146,37 @@ def test_a_server_added_on_screen_is_tested_and_used_and_its_key_stays_secret(sc
         assert "e2e-bank-key" not in json.dumps(answer)
 
 
+def test_a_server_started_with_a_command_is_pasted_tested_and_used_and_its_secret_stays_secret(screen, workshop, user, as_user):
+    """The runner downloads this package, so this test needs the internet."""
+    name, note, secret = f"Clock {tag()}", tag(), f"secret-{tag()}"
+    page = screen(user, BUILDER, "/tools")
+    page.get_by_role("button", name="New Tool").click()
+    form = page.get_by_role("dialog", name="Create Tool")
+    form.get_by_label("Name", exact=True).fill(name)
+    form.get_by_role("button", name="Paste JSON config").click()
+    form.get_by_label("JSON config", exact=True).fill(json.dumps({"mcpServers": {"clock": {
+        "command": "uvx", "args": ["mcp-server-time"], "env": {"CLOCK_KEY": secret},
+    }}}))
+    form.get_by_role("button", name="Fill in the form").click()
+    form.get_by_role("button", name="Create", exact=True).click()
+    expect(form).to_be_hidden()
+
+    everything = as_user.get("/tools")
+    tool = next(t for t in everything["tools"] if t["name"] == name)
+    assert (tool["transport"], tool["command"], tool["args"], tool["env_names"]) == (
+        "stdio", "uvx", ["mcp-server-time"], ["CLOCK_KEY"])
+    tested = as_user.post(f"/tools/{tool['id']}/test")
+    assert tested["success"], tested
+    called = next(t["name"] for t in tested["details"]["tools"] if t["name"].endswith("get_current_time"))
+    model_says(note, call(called, timezone="Europe/Athens"), text(f"Told {note}."))
+    run = as_user.start(workshop.workflow(skills=[tool["id"]]), f"What time is it {note}")
+    run.finished()
+
+    assert run.answer() == f"Told {note}." and "Europe/Athens" in results(note)[0]
+    for answer in (everything, tested, as_user.get(f"/threads/{run.thread_id}/history")):
+        assert secret not in json.dumps(answer)
+
+
 def test_a_wrong_key_is_told_and_not_shown(as_user):
     tool = as_user.post("/tools", {
         "name": f"Wrong {tag()}", "url": "http://fakes:9000/bank/mcp", "tool_type": "mcp",

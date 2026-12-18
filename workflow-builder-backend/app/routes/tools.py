@@ -14,7 +14,8 @@ from app.dtos.tool_dto import (
     TestToolResponse,
 )
 from app.features.auth import AuthContext
-from app.features.auth.dependencies import require_builder_dep
+from app.features.auth.dependencies import get_auth_context, require_builder_dep
+from app.features.tools.connection import NO_AUTH_METHOD, address, connection_fields
 from app.features.tools.tool_seeder import BUILTIN_BY_SOURCE
 from app.features.tools.tool_tester import test_tool_connection
 from app.features.versioning import version_service
@@ -25,37 +26,20 @@ from app.utils.url_validator import check_service_url
 logger = get_logger(__name__)
 router = APIRouter()
 
-_NO_AUTH_METHOD = "api_key_query"  # what a row without one counts as
-
-
-def _ensure_key_stays(existing: dict, url: str, api_key: str | None) -> None:
-    """Refuse a new address for a saved key, unless an ``api_key`` is sent too, or ``""`` to remove it."""
-    if not existing.get("api_key") or _address(url) == _address(existing.get("url")):
-        return
-    if api_key != "" and not (api_key or "").strip():
-        raise WorkflowBuilderError(
-            "The URL was changed, so the saved API key was not used for it. Please enter the API key for the new one.",
-            status_code=422,
-        )
-
 
 def _ensure_server_stays(existing: dict, updates: dict) -> None:
     """Refuse what would lead the key of a built-in tool elsewhere, or make a built-in tool of another one or the reverse."""
     old, new = existing.get("source_tool") or "", updates.get("source_tool", existing.get("source_tool")) or ""
     refused = new != old and (old in BUILTIN_BY_SOURCE or new in BUILTIN_BY_SOURCE)
-    if old in BUILTIN_BY_SOURCE and not _address(existing.get("url")):
-        auth_method = existing.get("auth_method") or _NO_AUTH_METHOD
-        refused |= bool(_address(updates.get("url"))) or updates.get("auth_method", auth_method) != auth_method
+    if old in BUILTIN_BY_SOURCE and not address(existing.get("url")):
+        auth_method = existing.get("auth_method") or NO_AUTH_METHOD
+        refused |= bool(address(updates.get("url"))) or updates.get("auth_method", auth_method) != auth_method
     if refused:
         raise WorkflowBuilderError(
             "The address, the source and the authentication of a built-in tool cannot be changed, "
             "and another tool cannot become a built-in one.",
             status_code=422,
         )
-
-
-def _address(url: str | None) -> str:
-    return (url or "").strip().rstrip("/")
 
 
 @router.post("", response_model=ToolResponse, status_code=201)
@@ -65,10 +49,8 @@ async def create_tool(
 ):
     """Register a new MCP or external tool integration."""
     try:
-        if request.url:
-            if request.source_tool in BUILTIN_BY_SOURCE:
-                raise WorkflowBuilderError("A built-in tool cannot have an address of its own.", status_code=422)
-            check_service_url(request.url)
+        if request.url and request.source_tool in BUILTIN_BY_SOURCE:
+            raise WorkflowBuilderError("A built-in tool cannot have an address of its own.", status_code=422)
         data = {
             "id": str(uuid.uuid4()),
             "name": request.name,
@@ -82,20 +64,24 @@ async def create_tool(
             "auth_method": request.auth_method.value,
             "deep_agents": request.deep_agents,
         }
+        sent = {**data, "command": request.command, "args": request.args, "env": request.env, "headers": request.headers}
+        data |= connection_fields({}, sent, builtin=request.source_tool in BUILTIN_BY_SOURCE)
+        if data["url"]:
+            check_service_url(data["url"])
         row = await tool_dal.create_tool(data)
         await version_service.snapshot_tool(
             row["id"], row, ctx.user_id, "Initial version",
         )
-        return _to_response(row)
+        return _to_response(row, ctx)
     except WorkflowBuilderError as e:
         raise HTTPException(status_code=e.status_code, detail=e.message)
 
 
 @router.get("", response_model=ToolListResponse)
-async def list_tools():
-    """List all registered tool integrations."""
+async def list_tools(ctx: AuthContext = Depends(get_auth_context)):
+    """List all registered tool integrations. How they are reached by a command or with headers is for builders only."""
     rows = await tool_dal.list_tools()
-    return ToolListResponse(tools=[_to_response(r) for r in rows], total=len(rows))
+    return ToolListResponse(tools=[_to_response(r, ctx) for r in rows], total=len(rows))
 
 
 @router.put("/{tool_id}", response_model=ToolResponse)
@@ -104,30 +90,33 @@ async def update_tool(
     request: UpdateToolRequest,
     ctx: AuthContext = Depends(require_builder_dep),
 ):
-    """Update a tool's name, URL, or configuration."""
+    """Update a tool's name, connection, or configuration. A change of the connection type empties the fields of the other."""
     try:
-        updates = {k: v for k, v in request.model_dump(exclude_none=True).items()}
+        updates = request.model_dump(exclude_none=True, exclude={"env", "headers"})
+        for field in ("env", "headers"):  # None for a name in them has a meaning
+            if (values := getattr(request, field)) is not None:
+                updates[field] = values
         if "transport" in updates:
             updates["transport"] = updates["transport"].value
         if "tool_type" in updates:
             updates["tool_type"] = updates["tool_type"].value
         if "auth_method" in updates:
             updates["auth_method"] = updates["auth_method"].value
-        if updates.get("url"):
-            check_service_url(updates["url"])
         existing = await tool_dal.get_tool(tool_id)
         if not existing:
             raise ToolNotFoundError(tool_id)
         _ensure_server_stays(existing, updates)
-        if "url" in updates:
-            _ensure_key_stays(existing, updates["url"], updates.get("api_key"))
+        sources = {existing.get("source_tool"), updates.get("source_tool")}
+        updates |= connection_fields(existing, updates, builtin=not sources.isdisjoint(BUILTIN_BY_SOURCE))
+        if updates.get("url"):
+            check_service_url(updates["url"])
         row = await tool_dal.update_tool(tool_id, updates)
         if not row:
             raise ToolNotFoundError(tool_id)
         await version_service.snapshot_tool(
             tool_id, row, ctx.user_id, request.change_summary or "",
         )
-        return _to_response(row)
+        return _to_response(row, ctx)
     except WorkflowBuilderError as e:
         raise HTTPException(status_code=e.status_code, detail=e.message)
 
@@ -172,11 +161,14 @@ async def delete_tool(
         raise HTTPException(status_code=e.status_code, detail=e.message)
 
 
-def _to_response(row: dict) -> ToolResponse:
+def _to_response(row: dict, ctx: AuthContext) -> ToolResponse:
     tool_type = row.get("tool_type", "mcp")
     if tool_type == "library":  # of old rows and of restored versions
         tool_type = "langchain"
-    auth_method = row.get("auth_method") or _NO_AUTH_METHOD
+    auth_method = row.get("auth_method") or NO_AUTH_METHOD
+    connection = {
+        "command": row.get("command"), "args": row["args"], "env_names": list(row["env"]), "header_names": list(row["headers"]),
+    } if ctx.can_mutate_workflows() else {}
     return ToolResponse(
         id=row["id"],
         name=row.get("name", ""),
@@ -190,4 +182,5 @@ def _to_response(row: dict) -> ToolResponse:
         is_builtin=bool(row.get("source_tool")),
         auth_method=auth_method,
         deep_agents=bool(row.get("deep_agents")),
+        **connection,
     )

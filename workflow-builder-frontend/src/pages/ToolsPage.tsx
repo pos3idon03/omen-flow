@@ -1,5 +1,9 @@
 import { useEffect, useMemo, useState, useRef, useCallback } from 'react';
 import { asAddress } from '../utils/savedKey';
+import {
+  apiKeyFields, connectionChanged, connectionFields, connectionProblem, connectionText, enterAgainReason, rowsOf, savedConnection,
+} from '../utils/toolConnection';
+import type { PastedServer } from '../utils/mcpConfig';
 import { useCanBuild } from '../hooks/useRole';
 import { useNavigate } from 'react-router-dom';
 import { useToolStore } from '../stores/toolStore';
@@ -24,6 +28,10 @@ import {
 } from 'lucide-react';
 import type { Attachment } from '../types/execution';
 import VersionHistoryPanel from '../components/versioning/VersionHistoryPanel';
+import ConnectionFields from '../components/tools/ConnectionFields';
+import FirstStartNote from '../components/tools/FirstStartNote';
+import NameValueRows from '../components/tools/NameValueRows';
+import PasteConfig from '../components/tools/PasteConfig';
 import ToolMemoriesModal from '../components/tools/ToolMemoriesModal';
 import BrandIcon from '../components/shared/BrandIcon';
 import type { ToolResponse, TestToolResponse, AuthMethod, PlaygroundResponse } from '../types/tool';
@@ -63,8 +71,12 @@ function authBadge(tool: ToolResponse) {
       : { label: 'Needs a key', classes: 'bg-amber-500/15 text-amber-400 border border-amber-500/30' };
   }
   if (tool.is_builtin) return { label: 'No Auth', classes };
+  // The server tells only builders what a tool runs, and whether it has variables.
+  if (tool.transport === 'stdio' && !tool.command) return { label: 'Not shown', classes };
+  if (tool.transport === 'stdio') return { label: tool.env_names?.length ? 'Environment' : 'No Auth', classes };
   if (tool.auth_method === 'bearer') return { label: 'Bearer', classes };
   if (tool.auth_method === 'api_key_query') return { label: 'API Key', classes };
+  if (tool.header_names?.length) return { label: 'Headers', classes };
   return { label: 'No Auth', classes };
 }
 
@@ -88,7 +100,9 @@ export default function ToolsPage() {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [instructions, setInstructions] = useState('');
-  const [url, setUrl] = useState('');
+  const [connection, setConnection] = useState(() => savedConnection(null));
+  /** From the first try to save on, the form says what is missing. */
+  const [tried, setTried] = useState(false);
   const [authMethod, setAuthMethod] = useState<AuthMethod>('bearer');
   const [apiKey, setApiKey] = useState('');
   const [deepAgents, setDeepAgents] = useState(false);
@@ -108,9 +122,10 @@ export default function ToolsPage() {
     return tools.filter((t) =>
       t.name.toLowerCase().includes(q) ||
       (t.description ?? '').toLowerCase().includes(q) ||
-      (t.source_tool ?? '').toLowerCase().includes(q)
+      (t.source_tool ?? '').toLowerCase().includes(q) ||
+      (canBuild && connectionText(t).toLowerCase().includes(q))
     );
-  }, [tools, search]);
+  }, [tools, search, canBuild]);
 
   const groupedTools = useMemo(() => {
     const bySource = new Map<string, ToolResponse[]>();
@@ -152,10 +167,14 @@ export default function ToolsPage() {
   const isBuiltin = editing?.is_builtin ?? false;
   const savedDeepAgents = editing?.deep_agents ?? false;
   const googleMaps = !!editing && isGoogleMaps(editing);
+  const isStdio = !isBuiltin && connection.transport === 'stdio';
+  const hasAuthMethod = !isBuiltin && !isStdio;
   const isBearer = !isBuiltin && authMethod === 'bearer';
   /** A saved key is for the address that it was typed for. */
-  const keyStaysBehind = !isBuiltin && !!editing?.has_api_key && asAddress(url) !== asAddress(editing.url);
+  const keyStaysBehind = hasAuthMethod && !!editing?.has_api_key && asAddress(connection.url) !== asAddress(editing.url);
   const needsKey = keyStaysBehind && authMethod !== 'none' && !apiKey.trim();
+  const enterAgain = !isBuiltin && editing ? enterAgainReason(connection, editing) : '';
+  const problem = !isBuiltin && tried ? connectionProblem(connection, authMethod) : null;
 
   useEffect(() => {
     fetchTools();
@@ -164,7 +183,7 @@ export default function ToolsPage() {
   const openCreate = () => {
     setEditing(null);
     setName(''); setDescription(''); setInstructions('');
-    setUrl(''); setAuthMethod('bearer'); setApiKey('');
+    setConnection(savedConnection(null)); setTried(false); setAuthMethod('bearer'); setApiKey('');
     setDeepAgents(false);
     setChangeSummary('');
     setSaveError('');
@@ -174,7 +193,7 @@ export default function ToolsPage() {
   const openEdit = (t: ToolResponse) => {
     setEditing(t);
     setName(t.name); setDescription(t.description);
-    setInstructions(t.instructions); setUrl(t.url);
+    setInstructions(t.instructions); setConnection(savedConnection(t)); setTried(false);
     setAuthMethod(t.auth_method ?? 'api_key_query'); setApiKey('');
     setDeepAgents(t.deep_agents ?? false);
     setChangeSummary('');
@@ -182,8 +201,20 @@ export default function ToolsPage() {
     setModalOpen(true);
   };
 
+  const handlePaste = (pastedName: string, server: PastedServer) => {
+    if (!name.trim()) setName(pastedName);
+    setConnection((c) => (server.transport === 'stdio'
+      ? { ...c, transport: 'stdio', command: server.command, args: server.args.join('\n'), env: rowsOf(server.env) }
+      : { ...c, transport: server.transport, url: server.url, headers: rowsOf(server.headers) }));
+    // A config has no key apart from its headers.
+    if (server.transport !== 'stdio') { setAuthMethod('none'); setApiKey(''); }
+    setTried(false);
+  };
+
   const handleSave = async () => {
     if (!name.trim()) return;
+    setTried(true);
+    if (!isBuiltin && connectionProblem(connection, authMethod)) return;
     setSaving(true);
     setSaveError('');
     try {
@@ -201,20 +232,20 @@ export default function ToolsPage() {
               ...optionalFields,
             }
           : {
-              name, description, instructions, url,
-              auth_method: authMethod,
-              // Without a word about the key, the server keeps the saved one. An empty one removes it.
-              ...(authMethod === 'none' ? (keyStaysBehind ? { api_key: '' } : {}) : apiKey ? { api_key: apiKey } : {}),
+              name, description, instructions,
+              ...connectionFields(connection, editing),
+              ...(isStdio ? {} : { auth_method: authMethod }),
+              ...apiKeyFields(connection, authMethod, apiKey, keyStaysBehind),
               ...optionalFields,
             };
         await updateTool(editing.id, payload);
         addToast('Tool updated', 'success');
       } else {
         await createTool({
-          name, description, instructions, url,
-          auth_method: authMethod,
+          name, description, instructions,
+          ...connectionFields(connection, null),
           deep_agents: deepAgents,
-          ...(apiKey ? { api_key: apiKey } : {}),
+          ...(isStdio ? {} : { auth_method: authMethod, ...(apiKey ? { api_key: apiKey } : {}) }),
         });
         addToast('Tool created', 'success');
       }
@@ -342,6 +373,14 @@ export default function ToolsPage() {
                             <BrandIcon name={t.source_tool || t.name} size={16} className="shrink-0 opacity-80" />
                             {formatToolName(t.name)}
                           </span>
+                          {canBuild && !t.is_builtin && connectionText(t) && (
+                            <span
+                              className="block max-w-[180px] truncate text-xs font-mono font-normal text-spotify-lightgray"
+                              title={connectionText(t)}
+                            >
+                              {connectionText(t)}
+                            </span>
+                          )}
                         </td>
                         <td className="py-3 px-4">
                           {(() => { const b = toolTypeBadge(t); return (
@@ -413,7 +452,7 @@ export default function ToolsPage() {
       size="large"
       hasUnsavedInput={
         name !== (editing?.name ?? '') || description !== (editing?.description ?? '')
-        || instructions !== (editing?.instructions ?? '') || url !== (editing?.url ?? '') || !!apiKey
+        || instructions !== (editing?.instructions ?? '') || connectionChanged(connection, editing) || !!apiKey
         || deepAgents !== savedDeepAgents
       }
     >
@@ -436,6 +475,8 @@ export default function ToolsPage() {
               </p>
             </div>
           )}
+
+          {!isBuiltin && <PasteConfig onFill={handlePaste} />}
 
           <div className="shrink-0 space-y-4">
             <Input
@@ -467,17 +508,17 @@ export default function ToolsPage() {
 
           {!isBuiltin && (
             <div className="shrink-0 space-y-4">
-              <Input label="MCP Server URL" placeholder="https://mcp-server.example.com/mcp" value={url} onChange={(e) => setUrl(e.target.value)} />
-              <Select label="Auth Method" value={authMethod} onChange={(e) => setAuthMethod(e.target.value as AuthMethod)}
+              <ConnectionFields value={connection} onChange={setConnection} enterAgain={enterAgain} invalid={problem} />
+              {hasAuthMethod && <Select label="Auth Method" value={authMethod} onChange={(e) => setAuthMethod(e.target.value as AuthMethod)}
                 options={[
                   { value: 'none', label: 'None' },
                   { value: 'bearer', label: 'Bearer Token' },
                   { value: 'api_key_query', label: 'API Key (query param)' },
-                ]} />
+                ]} />}
             </div>
           )}
 
-          {(googleMaps || (!isBuiltin && authMethod !== 'none')) && (
+          {(googleMaps || (hasAuthMethod && authMethod !== 'none')) && (
             <div ref={keyFieldRef} className="shrink-0 space-y-2">
               <Input
                 label={isBearer ? 'Bearer Token' : 'API Key'}
@@ -501,6 +542,17 @@ export default function ToolsPage() {
             </div>
           )}
 
+          {hasAuthMethod && (
+            <NameValueRows
+              legend="Headers (optional)"
+              noun="header"
+              rows={connection.headers}
+              onChange={(headers) => setConnection({ ...connection, headers })}
+              enterAgain={enterAgain}
+              invalid={problem}
+            />
+          )}
+
           <div className="shrink-0">
             <Toggle
               label="Deep agents may use this tool"
@@ -522,11 +574,11 @@ export default function ToolsPage() {
             </div>
           )}
 
-          <SaveError text={saveError} />
+          <SaveError text={problem?.text ?? saveError} />
 
           <div className="flex justify-end gap-3 pt-2 shrink-0">
             <Button variant="secondary" onClick={() => setModalOpen(false)}>Cancel</Button>
-            <Button onClick={handleSave} disabled={(!isBuiltin && !name.trim()) || saving || needsKey}>
+            <Button onClick={handleSave} disabled={(!isBuiltin && !name.trim()) || saving || needsKey || !!enterAgain}>
               {saving ? 'Saving...' : editing ? 'Update' : 'Create'}
             </Button>
           </div>
@@ -663,6 +715,8 @@ function TestConnectionModal({
             </Button>
           )}
         </div>
+
+        <FirstStartNote tool={tool} waiting={status === 'testing'} />
 
         {status === 'error' && (
           <p role="alert" className="text-sm text-spotify-red break-words">
@@ -854,6 +908,8 @@ function ToolPlaygroundModal({
             </span>
           )}
         </div>
+
+        <FirstStartNote tool={tool} waiting={status === 'running'} />
 
         {result && (
           <div className="flex-1 overflow-y-auto space-y-4 min-h-0">

@@ -129,6 +129,7 @@ describe('whether deep agents may use a tool', () => {
     await userEvent.click(screen.getByRole('button', { name: 'New Tool' }));
     expect(theSwitch()).toHaveAttribute('aria-checked', 'false');
     await userEvent.type(screen.getByLabelText('Name'), 'New');
+    await userEvent.type(screen.getByLabelText('MCP Server URL'), 'https://x.test/mcp');
     if (on) await userEvent.click(theSwitch());
     await userEvent.click(screen.getByRole('button', { name: 'Create' }));
     expect(post.mock.calls[0][1]).toHaveProperty('deep_agents', on);
@@ -139,6 +140,7 @@ describe('whether deep agents may use a tool', () => {
     show(tool());
     await userEvent.click(screen.getByRole('button', { name: 'New Tool' }));
     await userEvent.type(screen.getByLabelText('Name'), 'New');
+    await userEvent.type(screen.getByLabelText('MCP Server URL'), 'https://x.test/mcp');
     await userEvent.click(theSwitch());
     await userEvent.click(screen.getByRole('button', { name: 'Create' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(/^Not now\.$/);

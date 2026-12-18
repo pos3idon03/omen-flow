@@ -1,0 +1,6 @@
+anyio>=4.7
+fastapi>=0.115
+mcp>=1.24,<2  # the same range as workflow-builder-backend
+pydantic-settings>=2.6
+uvicorn>=0.32
+pytest>=8.0.0

@@ -1,11 +1,13 @@
 """Request/Response DTOs for tool management endpoints."""
 
 import uuid
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field
 
 from app.models.enums import AuthMethod, ToolType, TransportType
+
+Command = Literal["uvx", "npx"]
 
 
 class CreateToolRequest(BaseModel):
@@ -43,7 +45,7 @@ class CreateToolRequest(BaseModel):
     )
     transport: TransportType = Field(
         TransportType.HTTP,
-        description="Transport protocol. Allowed values: 'http', 'grpc'",
+        description="Transport protocol. Allowed values: 'http' (streamable HTTP), 'sse', 'stdio' (a command that the runner service starts)",
     )
     tool_type: ToolType = Field(
         ToolType.MCP,
@@ -56,6 +58,23 @@ class CreateToolRequest(BaseModel):
     deep_agents: bool = Field(
         False,
         description="Whether a deep agent's plan may give this tool to a step",
+    )
+    command: Optional[Command] = Field(
+        None,
+        description="What starts a 'stdio' server. Allowed values: 'uvx', 'npx'",
+    )
+    args: list[str] = Field(
+        default_factory=list,
+        description="Arguments of the command of a 'stdio' server",
+        examples=[["alpaca-mcp-server"]],
+    )
+    env: dict[str, str] = Field(
+        default_factory=dict,
+        description="Environment variables of a 'stdio' server (values are never returned)",
+    )
+    headers: dict[str, str] = Field(
+        default_factory=dict,
+        description="Headers sent to an 'http' or 'sse' server (values are never returned)",
     )
 
 
@@ -92,7 +111,7 @@ class UpdateToolRequest(BaseModel):
     )
     transport: Optional[TransportType] = Field(
         None,
-        description="Transport protocol. Allowed values: 'http', 'grpc'",
+        description="Transport protocol. Allowed values: 'http' (streamable HTTP), 'sse', 'stdio' (a command that the runner service starts)",
     )
     tool_type: Optional[ToolType] = Field(
         None,
@@ -105,6 +124,22 @@ class UpdateToolRequest(BaseModel):
     deep_agents: Optional[bool] = Field(
         None,
         description="Whether a deep agent's plan may give this tool to a step",
+    )
+    command: Optional[Command] = Field(
+        None,
+        description="What starts a 'stdio' server. Allowed values: 'uvx', 'npx'",
+    )
+    args: Optional[list[str]] = Field(
+        None,
+        description="Arguments of the command of a 'stdio' server",
+    )
+    env: Optional[dict[str, Optional[str]]] = Field(
+        None,
+        description="All environment variables of a 'stdio' server. null for a name keeps its saved value",
+    )
+    headers: Optional[dict[str, Optional[str]]] = Field(
+        None,
+        description="All headers sent to an 'http' or 'sse' server. null for a name keeps its saved value",
     )
     change_summary: Optional[str] = Field(
         None,
@@ -138,7 +173,7 @@ class ToolResponse(BaseModel):
     )
     transport: TransportType = Field(
         ...,
-        description="Transport protocol. Allowed values: 'http', 'grpc'",
+        description="Transport protocol. Allowed values: 'http' (streamable HTTP), 'sse', 'stdio' (a command that the runner service starts)",
     )
     tool_type: ToolType = Field(
         ...,
@@ -155,6 +190,16 @@ class ToolResponse(BaseModel):
     deep_agents: bool = Field(
         ...,
         description="Whether a deep agent's plan may give this tool to a step",
+    )
+    command: Optional[str] = Field(None, description="What starts a 'stdio' server")
+    args: list[str] = Field(default_factory=list, description="Arguments of that command")
+    env_names: list[str] = Field(
+        default_factory=list,
+        description="Names of the saved environment variables (values are never returned)",
+    )
+    header_names: list[str] = Field(
+        default_factory=list,
+        description="Names of the saved headers (values are never returned)",
     )
 
 

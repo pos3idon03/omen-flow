@@ -13,6 +13,7 @@ from app.features.versioning.serializers import (
     deserialize_snapshot,
     serialize_prompt,
     serialize_tool,
+    tool_texts,
 )
 from app.utils.logger import get_logger
 
@@ -158,6 +159,7 @@ async def revert(
         revert_msg = summary or f"Revert to {sha[:8]}"
         await snapshot_prompt(entity_id, snapshot, user_id, revert_msg)
     elif entity_type == ENTITY_TOOL:
+        snapshot = tool_texts(snapshot)
         await tool_dal.update_tool(entity_id, snapshot)
         revert_msg = summary or f"Revert to {sha[:8]}"
         await snapshot_tool(entity_id, snapshot, user_id, revert_msg)

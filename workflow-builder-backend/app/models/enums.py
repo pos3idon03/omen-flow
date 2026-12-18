@@ -46,7 +46,8 @@ class LLMType(str, Enum):
 
 class TransportType(str, Enum):
     HTTP = "http"
-    GRPC = "grpc"
+    SSE = "sse"
+    STDIO = "stdio"
 
 
 class AuthMethod(str, Enum):

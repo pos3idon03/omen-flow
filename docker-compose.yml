@@ -11,6 +11,7 @@
 #     ollama      local LLM (default model) + model puller
 #     mcp         MCP tool servers, Gotenberg, SearXNG
 #     crawl       Crawl4AI, which reads web pages for agents (up to 3 GB RAM)
+#     mcp-runner  runs MCP servers that start with uvx or npx (up to 2 GB RAM)
 #     ocr         documents-reader (PaddleOCR, ~8 GB RAM)
 #     graph       Neo4j for graph RAG
 #     sandbox     code-execution sandbox (needs the sandbox-base image)
@@ -49,6 +50,7 @@ x-backend-env: &backend-env
   MCP_INTERNAL_API_KEY: ${MCP_INTERNAL_API_KEY:-}
   SANDBOX_API_KEY: ${SANDBOX_API_KEY:-omen-dev-sandbox-key}
   CRAWL4AI_API_TOKEN: ${CRAWL4AI_API_TOKEN-omen-dev-crawl4ai-token}
+  MCP_RUNNER_API_KEY: ${MCP_RUNNER_API_KEY-omen-dev-mcp-runner-key}
   # The tools say whether code in the sandbox has the internet.
   SANDBOX_NETWORK: ${SANDBOX_NETWORK:-none}
   REDIS_PASSWORD: ${REDIS_PASSWORD:-omen-dev-redis-password}
@@ -131,6 +133,7 @@ services:
       - mcp-internal
       - sandbox-internal
       - crawl
+      - mcp-runner
     deploy:
       resources:
         limits:
@@ -164,6 +167,7 @@ services:
       - mcp-internal
       - sandbox-internal
       - crawl
+      - mcp-runner
     deploy:
       resources:
         limits:
@@ -578,6 +582,39 @@ services:
     restart: unless-stopped
 
   # ===========================================================================
+  # Profile: mcp-runner — MCP servers that start with uvx or npx
+  # ===========================================================================
+
+  # It runs packages of strangers, with the keys that people enter for them, so it shares
+  # no network with the databases and tool servers, and its key opens nothing else. The
+  # backend and worker are on it, and it can reach what this computer reaches. On a server,
+  # see "Firewall" in deploy/README.md.
+  mcp-runner:
+    build: ./mcp-runner
+    container_name: mcp-runner
+    profiles: [mcp-runner, all]
+    expose:
+      - "8028"
+    environment:
+      # Without a key it does not start.
+      MCP_RUNNER_API_KEY: ${MCP_RUNNER_API_KEY-omen-dev-mcp-runner-key}
+      # One can need 200 MB. When all places are taken, the server that was idle longest makes room.
+      MCP_RUNNER_MAX_SERVERS: ${MCP_RUNNER_MAX_SERVERS:-8}
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    networks:
+      - mcp-runner
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: 2g
+          pids: 1024
+    restart: unless-stopped
+
+  # ===========================================================================
   # Profile: graph — Neo4j for graph RAG
   # ===========================================================================
 
@@ -827,6 +864,8 @@ networks:
     driver: bridge
     internal: true
   crawl:
+    driver: bridge
+  mcp-runner:
     driver: bridge
 
 volumes:
