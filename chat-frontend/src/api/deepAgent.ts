@@ -36,6 +36,8 @@ export interface DeepAgentRunStatusResponse {
 export interface ClarifyingQuestion {
   question: string;
   options: string[];
+  /** More than one option may be chosen. */
+  multi_select: boolean;
 }
 
 export interface DeepAgentSSEEvent {
@@ -65,7 +67,8 @@ export interface DeepAgentSSEEvent {
   raw_output?: string;
   name?: string;
   /** Older events have plain strings. */
-  questions?: Array<ClarifyingQuestion | string>;
+  /** As the server sends them: older ones are plain strings or lack multi_select. Read through toQuestions. */
+  questions?: Array<Partial<ClarifyingQuestion> | string>;
   paused_at_step?: number;
   remaining_steps?: DeepAgentPlanStep[];
   accumulated_context?: string;

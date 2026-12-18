@@ -133,7 +133,7 @@ Clarification response:
   "type": "clarification",
   "message": "<brief context for why you need more information>",
   "questions": [
-    {{"question": "<question 1>", "options": ["<short choice>", "<another choice>"]}}
+    {{"question": "<question 1>", "options": ["<short choice>", "<another choice>"], "multi_select": false}}
   ]
 }}
 
@@ -158,15 +158,17 @@ Respond ONLY with a JSON object (no markdown fences):
 {{
   "needs_clarification": true/false,
   "message": "<brief context if needs_clarification is true, else empty string>",
-  "questions": [{{"question": "<question 1>", "options": ["<short choice>", ...]}}] // empty array if needs_clarification is false
+  "questions": [{{"question": "<question 1>", "options": ["<short choice>", ...], "multi_select": false}}] // empty array if needs_clarification is false
 }}
 
 {options_rule}"""
 
-# The user picks one of the options of a question, or writes another answer.
+# The user picks one of the options of a question (or several), or writes another answer.
 _OPTIONS_RULE = """\
-For each question give 2 to 4 short options that exclude each other, when the answer can be
-one of a few. Leave "options" empty for an open question, such as a name or an address.
+For each question give 2 to 4 short options, when the answer can be one of a few. Leave
+"options" empty for an open question, such as a name or an address.
+Set "multi_select" to true only when the user may sensibly pick several options at once,
+such as which features or extras to include; false when the options exclude each other.
 NEVER add an option such as "Other": the user can always write their own answer.
 """
 
@@ -174,7 +176,7 @@ _MOST_QUESTIONS, _MOST_OPTIONS = 10, 6
 
 
 def questions_of(raw: Any) -> list[dict[str, Any]]:
-    """The questions of a model as the app shows them: each with its options. What is no question is left out."""
+    """The questions of a model as the app shows them: its options, one or several to pick. Non-questions go."""
     if isinstance(raw, str):
         raw = [raw]
     shown = []
@@ -186,7 +188,10 @@ def questions_of(raw: Any) -> list[dict[str, Any]]:
         if not isinstance(text, str) or not text.strip():
             continue
         options = [o.strip() for o in options if isinstance(o, str) and o.strip()] if isinstance(options, list) else []
-        shown.append({"question": text.strip(), "options": list(dict.fromkeys(options))[:_MOST_OPTIONS]})
+        options = list(dict.fromkeys(options))[:_MOST_OPTIONS]
+        # Choosing several needs at least two options. Mirrors toQuestions in chat-frontend/src/stores/deepAgentStore.ts.
+        multi = isinstance(item, dict) and item.get("multi_select") is True and len(options) >= 2
+        shown.append({"question": text.strip(), "options": options, "multi_select": multi})
     return shown[:_MOST_QUESTIONS]
 
 

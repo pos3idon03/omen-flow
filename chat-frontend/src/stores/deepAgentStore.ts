@@ -131,12 +131,17 @@ function toStr(value: unknown): string {
 export function toQuestions(raw: unknown): ClarifyingQuestion[] {
   if (!Array.isArray(raw)) return [];
   return raw.flatMap((q) => {
-    const { question, options } = (q && typeof q === 'object' ? q : { question: q }) as { question?: unknown; options?: unknown };
+    const { question, options, multi_select } = (q && typeof q === 'object' ? q : { question: q }) as {
+      question?: unknown;
+      options?: unknown;
+      multi_select?: unknown;
+    };
     const text = question == null ? '' : toStr(question).trim();
     if (!text) return [];
     // Each option once: the same one twice could not be told apart.
     const choices = Array.isArray(options) ? [...new Set(options.map(toStr).filter(Boolean))] : [];
-    return [{ question: text, options: choices }];
+    // Choosing several needs at least two to choose from. Mirrors questions_of of the backend (deep_agent_orchestrator.py).
+    return [{ question: text, options: choices, multi_select: multi_select === true && choices.length > 1 }];
   });
 }
 
