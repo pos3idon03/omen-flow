@@ -11,7 +11,8 @@ import resource
 import signal
 import time
 from collections.abc import Callable, Iterable
-from contextlib import suppress
+from contextlib import nullcontext, suppress
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from multiprocessing import get_context
 from multiprocessing.connection import Connection
@@ -32,6 +33,10 @@ class Allowance:
     seconds: float = field(default_factory=lambda: SECONDS_FOR_A_FILE)
     bytes: int = field(default_factory=lambda: 2 * MAX_CHARS)  # two for a Greek letter, one for a Latin one
 
+
+# Of the files of one message, which are read at the same time: one process at once, so that no message takes the
+# memory or the turns of several. It is held only while the process works.
+turn_in_message: ContextVar[asyncio.Lock | None] = ContextVar("turn_in_message", default=None)
 _turns: asyncio.Semaphore | None = None
 
 
@@ -90,7 +95,7 @@ async def in_short_process(
     allowance = allowance or Allowance()
     if allowance.seconds <= 0:
         return [], False
-    async with _get_turns():
+    async with turn_in_message.get() or nullcontext(), _get_turns():
         began = time.monotonic()
         context = get_context("spawn")  # a copy of a process with threads can hang
         here, there = context.Pipe()

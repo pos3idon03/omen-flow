@@ -5,6 +5,7 @@ They come with a plan request, are read once and kept with the conversation in a
 """
 
 import asyncio
+from contextlib import aclosing
 from typing import Any, AsyncIterator
 
 from app.dal import deep_agent_conversation_dal, storage_dal
@@ -58,28 +59,32 @@ async def add_attachments(
 ) -> AsyncIterator[dict[str, Any]]:
     """Read the files that the conversation does not have yet, once, and keep them with it.
 
-    Yields the events of ``file_processor.read_new_files``, the last one with all the files of the conversation.
+    Yields the events of ``file_processor.read_new_files``, with the ``index`` of a file in ``sent``, and the last one
+    with all the files of the conversation.
     A file that cannot be read raises ``FileNotReadError``, and none of them is kept: the steps would go on without it.
     The agents of the steps are not known yet, so no model reads an image here: each step reads it as its guard allows.
     """
-    known, new = {_file_key(file) for file in kept}, []
-    for file in sent:
+    known, new, places = {_file_key(file) for file in kept}, [], []
+    for place, file in enumerate(sent):
         if _file_key(file) not in known:
             known.add(_file_key(file))
             new.append(file)
+            places.append(place)
     if not new:
         yield {"type": "read", "attachments": kept}
         return
     reading = file_processor.read_new_files(new, owner, None, with_images_held_back(None), keep_unreadable=False)
-    async for event in reading:
-        if event["type"] != "read":
-            yield event
-            continue
-        read = event["attachments"]
-        # Not best-effort: without this the steps would go on without the files.
-        await deep_agent_conversation_dal.save_message({
-            "conversation_id": conversation_id, "role": "system", "message_type": "message",
-            "content": "Attached: " + ", ".join(str(file.get("original_name", "file")) for file in read),
-            "metadata": {"type": ATTACHMENTS_NOTE, "attachments": read},
-        })
-        yield {"type": "read", "attachments": kept + read}
+    read = []
+    async with aclosing(reading) as events:
+        async for event in events:
+            if event["type"] == "read":
+                read = event["attachments"]
+            else:
+                yield {**event, "index": places[event["index"]]}
+    # Not best-effort: without this the steps would go on without the files.
+    await deep_agent_conversation_dal.save_message({
+        "conversation_id": conversation_id, "role": "system", "message_type": "message",
+        "content": "Attached: " + ", ".join(str(file.get("original_name", "file")) for file in read),
+        "metadata": {"type": ATTACHMENTS_NOTE, "attachments": read},
+    })
+    yield {"type": "read", "attachments": kept + read}

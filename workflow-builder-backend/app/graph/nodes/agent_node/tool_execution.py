@@ -11,6 +11,7 @@ from langchain_core.messages import ToolMessage
 from pydantic import ValidationError
 
 from app.features.claims.check import add_to_material, seconds_for
+from app.features.claims.corrections import why_not_usable
 from app.features.governance.audit_logger import record_policy_decision, record_tool_invocation
 from app.features.governance.governance_service import evaluate_action as _governance_eval
 from app.features.observability import activity_manager
@@ -221,6 +222,8 @@ async def execute_single_tool(
     if tool is None:
         logger.warning("Agent '%s' called unknown tool '%s'", node_name, tool_name)
         return unknown_tool_answer(call, tool_map)
+    if why := why_not_usable(tool_name, tool_args):
+        return not_run(call, why)
 
     schema = getattr(tool, "args_schema", None)
     if schema and not tool_args:
@@ -401,7 +404,10 @@ async def execute_tool_calls(
     """
     guard_configs = guard_configs or {}
     known = [call.get("name", "") in tool_map for call in tool_calls]
-    guarded = [is_known and call["name"] in guard_configs for call, is_known in zip(tool_calls, known)]
+    guarded = [  # nobody is asked about corrections that cannot be used, as they never run
+        is_known and call["name"] in guard_configs and not why_not_usable(call["name"], call.get("args") or {})
+        for call, is_known in zip(tool_calls, known)
+    ]
     if any(guarded):
         # One after the other means that what follows a guarded call waits for it too.
         first = len(tool_calls) if parallel_tool_calls or not can_wait else guarded.index(True)

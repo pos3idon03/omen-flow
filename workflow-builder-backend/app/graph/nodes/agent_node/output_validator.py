@@ -16,6 +16,7 @@ from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
+from app.features.claims.corrections import made_whole
 from app.features.workflow.agent_text import failed_text
 from app.features.workflow.live_status import tell
 from app.utils.llm_compat import has_tool_calls, invoke_model
@@ -262,9 +263,9 @@ async def _complete_once(messages: list[Any], said: list[Any], retry: HumanMessa
         "available_tool_names": list(work.tool_map.keys()),
     }
     tell("thinking")
-    reply = await invoke_model(
+    reply = made_whole(await invoke_model(
         work.llm_with_tools, work.manuals.added_to(messages + said + [retry], said, work.tool_map), **how,
-    )
+    ), messages + said)
     said.append(retry)
     said.append(reply)
     if not has_tool_calls(reply):

@@ -19,6 +19,7 @@ import {
   afterRefusal, ANSWERED_LONG_AGO, isLastEvent, isQuestionOutdated, keptText, LEFT_QUESTION, questionOf, type Question,
 } from '../../utils/runQuestions';
 import { plansAfter, runSummary, type AgentPlan } from '../../utils/runProgress';
+import { filesAfter } from '../../utils/filesAfter';
 import { isAboutTool } from '../../utils/actionReview';
 import { isConversationGone, isLost, isNotTaken, isTurnedAway, LOST_REQUEST, NO_LAST_EVENT } from '../../utils/failedRequest';
 import type { ApprovalDecision } from '../../types/approval';
@@ -103,8 +104,8 @@ export default function AgentChatPanel({
   const [messages, setMessages] = useState<AgentChatMessage[]>([]);
   const [streamingResponse, setStreamingResponse] = useState('');
   const [streamingThinking, setStreamingThinking] = useState<ThinkingEntry[]>([]);
-  /** The attached file that the server reads now. */
-  const [reading, setReading] = useState('');
+  /** The attached files that the server reads now. */
+  const [reading, setReading] = useState<AgentChatEvent[]>([]);
   const [progress, setProgress] = useState(newRun);
   /** Also for the events that come before the next drawing. */
   const progressRef = useRef(progress);
@@ -168,7 +169,7 @@ export default function AgentChatPanel({
   const clearStreaming = useCallback(() => {
     setStreamingResponse('');
     setStreamingThinking([]);
-    setReading('');
+    setReading([]);
   }, []);
 
   const onThreadChangeRef = useRef(onThreadChange);
@@ -315,7 +316,7 @@ export default function AgentChatPanel({
       if (event.type === 'interrupt') settle();
       else if (isLastEvent(event.type)) reset();
 
-      setReading(event.type === 'doc_progress' ? event.filename ?? '' : '');
+      setReading((open) => filesAfter(open, event.type, event));
       if (event.type === 'thread_id' && event.thread_id) {
         shownThreadRef.current = event.thread_id;
         runThreadRef.current = event.thread_id;
@@ -621,11 +622,13 @@ export default function AgentChatPanel({
                 </div>
               )}
               {streamingResponse && <ChatMarkdown content={streamingResponse} />}
-              {running && (progress.status || plan || reading || !streamingResponse) && (
+              {running && (progress.status || plan || reading.length > 0 || !streamingResponse) && (
                 <div className={`bg-inherit w-[28rem] max-w-full ${streamingResponse ? 'mt-2' : ''}`}>
                   <RunStatus
                     top="-top-3"
-                    label={reading ? `Reading ${reading}...` : progress.status || 'Thinking…'}
+                    label={reading.length > 0
+                      ? `Reading ${reading.length > 1 ? `${reading.length} files` : reading[0].filename}...`
+                      : progress.status || 'Thinking…'}
                     isHidden={!active}
                     startedAt={progress.startedAt}
                     plan={plan}

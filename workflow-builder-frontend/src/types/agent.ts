@@ -61,6 +61,8 @@ export interface AgentChatEvent {
   type: 'thread_id' | 'chunk' | 'tool_call' | 'tool_result' | 'thinking' | 'done' | 'error' | 'guard_pending' | 'interrupt' | 'terminated'
     | 'doc_progress' | 'doc_done' | 'status' | 'plan_progress';
   thread_id?: string;
+  /** Of 'doc_progress' and 'doc_done': the place of the file in the message. None from an older server. */
+  index?: number;
   /** Of 'doc_progress' and 'doc_done'. */
   filename?: string;
   /** Of a 'status': what the agent does now, in words for people. */

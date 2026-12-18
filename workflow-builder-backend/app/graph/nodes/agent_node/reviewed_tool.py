@@ -17,6 +17,7 @@ from langchain_core.tools import BaseTool
 from langgraph.errors import GraphInterrupt
 from langgraph.types import interrupt
 
+from app.features.claims.corrections import why_not_usable
 from app.features.workflow.live_status import tell_tool
 
 from .reviewed_calls import answer_call, ask_key, call_key, is_approval, is_rejected, not_run, refuse
@@ -65,6 +66,8 @@ class ReviewedTool(BaseTool):
         call = input if isinstance(input, dict) and input.get("type") == "tool_call" else None
         if call is None or not self.can_wait:
             return refuse(call or {"name": self.name})
+        if why := why_not_usable(self.name, call.get("args") or {}):
+            return not_run(call, why)
 
         async def run_call(_: dict[str, Any]) -> ToolMessage:
             tell_tool(self.name)

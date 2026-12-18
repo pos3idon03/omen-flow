@@ -58,6 +58,7 @@ utils/actionReview.ts
 utils/approvalText.ts
 utils/closedQuestion.ts
 utils/failedRequest.ts
+utils/filesAfter.ts
 utils/firstPress.ts
 utils/formatApiErrorMessage.ts
 utils/runProgress.ts

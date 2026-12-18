@@ -73,7 +73,7 @@ _REFUSED = re.compile(
     | ["']?[\w.:-]+["']?\ is\ not\ a\ valid\ tool\b .*
     | unknown\ tool:?\ ["']?[\w.:-]+["']?
     | the\ (?:deck|document|workbook|pdf)\ was\ not\ made\.\ .*             # our file services and the check before them
-    | nothing\ was\ changed\.\ (?:(?:slides|parts|pages|sheets\ and\ rows)\ are\ numbered|these\ sentences|the\ service\ that\ prints)\b .*
+    | nothing\ was\ changed\.\ (?:(?:slides|parts|pages|sheets\ and\ rows)\ are\ numbered|these\ (?:sentences|corrections)|the\ service\ that\ prints)\b .*
     | (?:missing|empty)\ required\ (?:argument|parameter|field)s?(?:: [\w\s,"']+)?
     | ["']?\w+["']?\ is\ (?:a\ )?required(?:\ (?:argument|parameter|field|property))?
     | invalid\ (?:argument|parameter)s?(?::\ [\w\s,"']+)?

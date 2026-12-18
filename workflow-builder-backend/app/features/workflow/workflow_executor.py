@@ -202,11 +202,13 @@ async def _ensure_attachments_processed(
         pass
 
     processed = attachments
-    async for event in read_new_files(attachments, requester_user_id, pdf_ocr_mode, guard, keep_unreadable=True):
-        if event["type"] == "read":
-            processed = event["attachments"]
-        elif publish_fn and run_id:
-            await publish_fn(run_id, event)
+    reading = read_new_files(attachments, requester_user_id, pdf_ocr_mode, guard, keep_unreadable=True)
+    async with aclosing(reading) as events:
+        async for event in events:
+            if event["type"] == "read":
+                processed = event["attachments"]
+            elif publish_fn and run_id:
+                await publish_fn(run_id, event)
     return processed
 
 

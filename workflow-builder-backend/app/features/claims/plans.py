@@ -92,7 +92,9 @@ def _words(holder: dict[str, Any]) -> dict[str, Any]:
 def _of_block(block: dict[str, Any], name: str, group: int, *, from_file: bool) -> Iterator[Sentence]:
     words = _words(block)
     if block.get("kind") not in _DATA_ITEMS:
-        words["items"] = [_words(item) for _, item in _dicts(block.get("items"))]
+        items = block.get("items")
+        # Each keeps its number, as the agent corrects an item by that.
+        words["items"] = [_words(item) if isinstance(item, dict) else None for item in items] if isinstance(items, list) else []
     for sentence in _of_part(words, name, group):
         if not _LIVE.search(sentence.text):  # the workbook works the number out
             yield Sentence(sentence.where, sentence.text, group, from_file=from_file)

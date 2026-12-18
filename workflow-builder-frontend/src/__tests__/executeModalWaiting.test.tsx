@@ -59,6 +59,15 @@ describe('ExecuteModal', () => {
     expect(screen.queryByText('Waiting for a reviewer')).not.toBeInTheDocument();
   });
 
+  it('says which file is read and which one is done', async () => {
+    await start();
+    await tell({ type: 'doc_progress', index: 0, filename: 'a.jpg' });
+    await tell({ type: 'doc_progress', index: 1, filename: 'b.jpg' });
+    await tell({ type: 'doc_done', index: 1, filename: 'b.jpg' });
+    expect(screen.getByText('Processing a.jpg...')).toBeInTheDocument();
+    expect(screen.getByText('[doc done] b.jpg')).toBeInTheDocument();
+  });
+
   it('lets the person answer a question that is asked in the chat', async () => {
     const user = await start();
     await tell({ type: 'interrupt', interrupt_prompt: 'Which year?', notification_channel: 'chat', interrupt_id: 'i-year' });

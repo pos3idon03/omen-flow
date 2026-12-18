@@ -212,6 +212,49 @@ it('a file that is read says so once, without "Thinking…" beside it', async ()
   expect(line()).toHaveTextContent('Searching the news');
 });
 
+describe('files that are read at the same time', () => {
+  const read = (index: number | undefined, filename: string) =>
+    ({ type: 'doc_progress', index, filename, step: 'processing', progress: 0, method: 'auto' });
+  const isRead = (index: number | undefined, filename: string) => ({ type: 'doc_done', index, filename });
+
+  it.each([
+    ['their place in the message, also with the same name', [[0, 'a.jpg'], [1, 'a.jpg'], [2, 'c.jpg']]],
+    ['their names, from an older server', [[undefined, 'a.jpg'], [undefined, 'b.jpg'], [undefined, 'c.jpg']]],
+  ] as [string, [number | undefined, string][]][])('are counted in one line by %s', async (_how, files) => {
+    await working();
+    pass(1000);
+    send(...files.map((file) => read(...file)));
+    expect(line()).toHaveTextContent(/^Reading 3 files…$/);
+    expect(screen.queryByText('Processing document…')).toBeNull();
+    pass(1000);
+    send(isRead(...files[1]));
+    expect(line()).toHaveTextContent(/^Reading 2 files…$/);
+    pass(1000);
+    send(isRead(...files[0]));
+    // The last one is shown as a single file is.
+    expect(screen.getByText('c.jpg')).toBeInTheDocument();
+    expect(screen.getByText('Processing document…')).toBeInTheDocument();
+    expect(screen.queryByTestId('run-status')).toBeNull();
+    send(isRead(...files[2]));
+    pass(1000);
+    expect(screen.queryByText('Processing document…')).toBeNull();
+    expect(line()).toHaveTextContent('Thinking…');
+  });
+
+  it.each([
+    ['a stop', { type: 'terminated' }],
+    ['an error', { type: 'error', message: 'No.' }],
+  ])('are not there any more after %s, nor in the next message', async (_what, event) => {
+    await working();
+    send(read(0, 'a.jpg'), read(1, 'b.jpg'), event);
+    expect(screen.queryByTestId('running-dialog')).toBeNull();
+    await act(() => s().sendMessage('Again'));
+    expect(line()).toHaveTextContent('Thinking…');
+    send(read(2, 'c.jpg'));
+    expect(screen.getByText('c.jpg')).toBeInTheDocument();
+  });
+});
+
 describe('when the answer comes', () => {
   it('it all folds into one line at the answer, which is there again after a reload', async () => {
     await working();
@@ -264,6 +307,17 @@ describe('after a reload', () => {
     vi.useFakeTimers();
     render(<MemoryRouter><ChatView /></MemoryRouter>);
   }
+
+  it('counts each file once when its events come again', async () => {
+    await reloaded();
+    const read = (index: number) => ({ type: 'doc_progress', index, filename: 'a.jpg' });
+    send(read(0), read(1), read(0), read(1));
+    pass(1000);
+    expect(line()).toHaveTextContent(/^Reading 2 files…$/);
+    send({ type: 'doc_done', index: 0, filename: 'a.jpg' }, { type: 'doc_done', index: 1, filename: 'a.jpg' });
+    pass(1000);
+    expect(line()).toHaveTextContent('Thinking…');
+  });
 
   it('reads the run from its first event, shows only the newest state, and counts all tools', async () => {
     await reloaded();

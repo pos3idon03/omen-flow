@@ -64,7 +64,7 @@ describe('chatStore routing steps state', () => {
 
   it('sets document progress', () => {
     useChatStore.setState({
-      activeDocumentProgress: {
+      activeDocumentProgress: [{
         filename: 'test.pdf',
         step: 'reading_pages',
         progress: 0.5,
@@ -72,10 +72,10 @@ describe('chatStore routing steps state', () => {
         totalPages: 6,
         method: 'pymupdf',
         done: false,
-      },
+      }],
     });
-    const progress = useChatStore.getState().activeDocumentProgress;
-    expect(progress).not.toBeNull();
+    const progress = useChatStore.getState().activeDocumentProgress?.[0];
+    expect(progress).toBeDefined();
     expect(progress!.filename).toBe('test.pdf');
     expect(progress!.progress).toBe(0.5);
   });

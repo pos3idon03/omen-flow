@@ -172,7 +172,7 @@ class Fields:
             entry = value.get(key)
             if entry is None or (isinstance(entry, str) and not clean_text(entry)):
                 if not kind.optional:
-                    wrong(f'"{join(name, key)}" is missing.')
+                    wrong(f'"{join(name, key)}" is missing.')  # the backend knows these words
                 continue
             entry = kind.clean(entry, join(name, key), wrong)
             if entry is not None:

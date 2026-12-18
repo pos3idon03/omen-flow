@@ -7,6 +7,7 @@ from typing import Any
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
 from app.features.claims.check import CHECKED
+from app.features.claims.corrections import made_whole
 from app.features.workflow.agent_text import failed_text, note, refused_files
 from app.utils.image_upload import MARKDOWN_IMAGE_RE, NOT_STORED, extract_and_upload_images
 from app.utils.llm_content import extract_text_content
@@ -64,9 +65,9 @@ _MAX_INITIAL_EMPTY_RETRIES = 2
 # Holds nothing of the plan or of the answer of the tool: what stands in a message of the user counts as material.
 _REFUSED_FILE_NUDGE = (
     "SYSTEM: Your last call of '{}' was refused, so it made nothing, and the user does not have what they asked for. "
-    "Saying that you will correct it does not correct it. Correct what its answer names and call the tool again NOW with "
-    "the whole plan, then give the user a download link. Only if you cannot or should not do that, tell the user plainly, "
-    "in their language, that the file was not made, and why."
+    "Saying that you will correct it does not correct it. Correct what its answer names NOW, in "
+    "the way that it asks for, then give the user a download link. Only if you cannot or should not do that, tell the user "
+    "plainly, in their language, that the file was not made, and why."
 )
 _MAX_REFUSED_FILE_NUDGES = 2
 
@@ -383,9 +384,9 @@ async def run_solo(
     async def ask(model: Any, given: list[Any], **limits: int) -> AIMessage:
         if manuals:
             given = manuals.added_to(given, new_messages, tool_map)
-        return await invoke_model(
+        return made_whole(await invoke_model(
             model, given, adapter=adapter, node_name=node_name, fallbacks=fallbacks, available_tool_names=list(tool_map), **limits,
-        )
+        ), given)
 
     transcript = transcript or []
     new_messages: list[Any] = list(transcript)

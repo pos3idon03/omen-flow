@@ -47,7 +47,7 @@ def design_workbook(filename: str, title: str, language: str, sheets: list[Any],
         _keep_work(name)
         return _make(name, {"title": title, "language": language, "theme": theme, "sheets": sheets}, _Files())
     except WorkbookError as exc:
-        return [f"The workbook was not made. Correct this and call design_workbook again with the whole plan:\n{exc}"]
+        return [f"The workbook was not made. Correct this and call design_workbook again with the whole plan:\n{exc}"]  # the backend knows these words
 
 
 def read_workbook_plan(filename: str) -> str:
@@ -236,7 +236,7 @@ class _Sheet:
 
 def _draw(plan: dict[str, Any], files: _Files, path: str) -> tuple[dict[str, Any], list[Page], dict[str, str], list[str]]:
     """Writes the file. All problems come together: of the fields, of the formulas, and of what does not fit."""
-    plan, problems, missing = check_plan(plan)
+    plan, problems, missing, renamed = check_plan(plan)
     theme, language = Theme.of(plan["theme"]), plan["language"]
 
     def reporter(number: int) -> Report:
@@ -270,11 +270,16 @@ def _draw(plan: dict[str, Any], files: _Files, path: str) -> tuple[dict[str, Any
                     parts.append(part)
             rows.append(parts)
         drawn.append(({**sheet, **heads}, rows))
+    # The backend knows how these lines begin.
     said = [f"{f'Sheet {number} ({plan['sheets'][number - 1].get('name', '')})' if number else 'Workbook'}: {sentence}"
             for number in sorted(problems) for sentence in problems[number]]
     if said:
         more = [f"... and {len(said) - _MOST_PROBLEMS} more."] if len(said) > _MOST_PROBLEMS else []
         raise WorkbookError("\n".join(said[:_MOST_PROBLEMS] + more))
+
+    if renamed:
+        told = [f'"{_cut(old)}" is now {new}' for old, new in renamed.items()]
+        content.book.remarks.insert(0, f"A name is one word, so these were changed: {'; '.join(told[:20])}.")
 
     tabs = [theme.main, theme.dark, theme.soft, theme.night, theme.mute]
     sheets = []
@@ -568,7 +573,7 @@ def _changed(plan: dict[str, Any], changes: list[Any], files: _Files) -> tuple[d
     if not isinstance(changes, list) or not changes:
         raise WorkbookError('"changes" must be a list with at least one change.')
     for order, change in enumerate(changes, 1):
-        report = lambda sentence, order=order: problems.append(f"Change {order}: {sentence}")  # noqa: E731
+        report = lambda sentence, order=order: problems.append(f"Change {order}: {sentence}")  # noqa: E731  # the backend knows it
         action = change.get("action") if isinstance(change, dict) else None
         if not isinstance(action, str) or action not in ACTIONS:
             report(f'the "action" must be one of: {", ".join(ACTIONS)}.')

@@ -5,9 +5,11 @@ image stays lightweight.  Falls back to a vision-capable LLM when the
 documents-reader call fails or is unavailable.
 """
 
+import asyncio
 import base64
 import os
 from typing import Any
+from weakref import WeakKeyDictionary
 
 from app.features.guardrails.pii_guardrails import holds_back_images
 from app.utils.config import get_documents_reader_url
@@ -18,6 +20,32 @@ logger = get_logger(__name__)
 OCR_ENABLED = os.getenv("OCR_ENABLED", "true").lower() in ("true", "1", "yes")
 OCR_FALLBACK_MODEL = os.getenv("OCR_FALLBACK_MODEL", "")
 MAX_OCR_CHARS = 50_000
+
+READER_SECONDS = 300  # for a request to the documents-reader, and before that for the wait for its turn
+
+
+class _ReaderTurn:
+    """The documents-reader reads one file after the other, and waiting there would count as time of the request.
+
+    Each event loop has a turn of its own: an image of a knowledge base is read in a second one while the first stands
+    still, and could never give its turn back. ``TimeoutError`` when it does not come in time.
+    """
+
+    def __init__(self) -> None:
+        self._turns: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = WeakKeyDictionary()
+
+    def _turn(self) -> asyncio.Semaphore:
+        return self._turns.setdefault(asyncio.get_running_loop(), asyncio.Semaphore(1))
+
+    async def __aenter__(self) -> None:
+        async with asyncio.timeout(READER_SECONDS):
+            await self._turn().acquire()
+
+    async def __aexit__(self, *_: object) -> None:
+        self._turn().release()
+
+
+reader_turn = _ReaderTurn()
 
 _EXT_TO_MIME = {
     "jpg": "image/jpeg", "jpeg": "image/jpeg",
@@ -65,7 +93,7 @@ async def _ocr_via_documents_reader(file_bytes: bytes, filename: str) -> str | N
     url = f"{reader_url}/ocr/image"
 
     try:
-        async with httpx.AsyncClient(timeout=300) as client:
+        async with reader_turn, httpx.AsyncClient(timeout=READER_SECONDS) as client:
             resp = await client.post(
                 url,
                 files={"file": (filename, file_bytes, content_type)},

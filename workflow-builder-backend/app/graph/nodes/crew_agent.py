@@ -29,6 +29,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
+from app.features.claims.corrections import made_whole
 from app.features.tools.attached_document_tool import READ, SEARCH
 from app.features.workflow.agent_text import failed_text, not_summed_up, note, or_what_was_found, what_was_found
 from app.features.workflow.live_status import tell
@@ -317,9 +318,9 @@ async def _run_member_step(
     async def ask(model: Any, given: list[Any]) -> AIMessage:
         if manuals:
             given = manuals.added_to(given, new_messages, tool_map)
-        return await invoke_model(
+        return made_whole(await invoke_model(
             model, given, adapter=adapter, node_name=node_name, fallbacks=fallbacks, available_tool_names=offered,
-        )
+        ), given)
 
     member_name = member["name"]
     member_role = member.get("role", "")

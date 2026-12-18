@@ -135,7 +135,8 @@ export interface ChatStore {
   runStartedAt: number | null;
   evaluations: Record<string, AgentEvaluation>;
   activeRoutingSteps: RoutingStep[];
-  activeDocumentProgress: DocumentProgress | null;
+  /** The files that are being read now. */
+  activeDocumentProgress: DocumentProgress[] | null;
   expectedDuration: number | null;
   completionData: { actualDuration: number; stepsCount: number; expectedDuration: number | null } | null;
   runningConversationIds: Set<string>;

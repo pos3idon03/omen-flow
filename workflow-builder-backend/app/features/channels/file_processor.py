@@ -12,10 +12,10 @@ instead, and a model only sees the pages of a PDF that are scanned.
 import asyncio
 import os
 import unicodedata
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Sequence
 from contextlib import aclosing
 from functools import partial
-from itertools import groupby
+from itertools import groupby, islice
 from typing import Any
 
 from app.dal import storage_dal
@@ -27,7 +27,7 @@ from app.utils.config import get_documents_reader_url, get_pdf_ocr_max_pages
 from app.utils.errors import WorkflowBuilderError
 from app.utils.logger import get_logger
 from app.utils.safe_filename import sanitize_filename
-from app.utils.short_process import Allowance
+from app.utils.short_process import Allowance, turn_in_message
 
 logger = get_logger(__name__)
 
@@ -58,6 +58,7 @@ TEXT_MIMES = set(TEXT_TYPES.values())
 
 ALLOWED_MIMES = IMAGE_MIMES | VOICE_MIMES | EXCEL_MIMES | PPTX_MIMES | PDF_MIMES | DOC_MIMES | TEXT_MIMES
 
+_READ_AT_ONCE = 4  # files of a message: each is held in memory, up to ``MAX_FILE_SIZE``, until it is read
 _DRAWN_AT_ONCE = 4  # pages that are drawn together, and in the mode ``auto`` also read by a model at the same time
 _batches = asyncio.Semaphore(2)  # of these pages in this process: their images stay in its memory until the model has answered
 _GIVE_UP_AFTER = 3  # failures in a row: a model that sees no images fails at every page
@@ -138,7 +139,36 @@ async def read_images_left(
         text = await extract_text_with_fallback_model(file_bytes, sanitize_filename(attachment.get("original_name", "file")))
         return {**attachment, "extracted_text": text, "unread": False}
 
-    return [await read(attachment) for attachment in attachments]
+    done = list(attachments)
+    async with aclosing(_together([partial(read, attachment) for attachment in attachments])) as turns:
+        async for index, ended in turns:
+            if ended:
+                done[index] = ended.result()
+    return done
+
+
+async def _together(
+    reads: Sequence[Callable[[], Coroutine[Any, Any, dict]]],
+) -> AsyncIterator[tuple[int, asyncio.Task[dict] | None]]:
+    """Do these at the same time, ``_READ_AT_ONCE`` at most. Gives the number of each when it begins, and again with its
+    task when that has ended. Whoever does not go on to the end has to close this, which ends all that still runs.
+    """
+    waiting = iter(range(len(reads)))
+    running: dict[asyncio.Task[dict], int] = {}
+    try:
+        while True:
+            for number in islice(waiting, _READ_AT_ONCE - len(running)):
+                yield number, None
+                running[asyncio.create_task(reads[number]())] = number
+            if not running:
+                return
+            ended, _ = await asyncio.wait(running, return_when=asyncio.FIRST_COMPLETED)
+            for task in sorted(ended, key=running.__getitem__):
+                yield running.pop(task), task
+    finally:
+        for task in running:
+            task.cancel()
+        await asyncio.gather(*running, return_exceptions=True)
 
 
 async def _process_image_ocr(file_bytes: bytes, filename: str, pii_guard_config: dict[str, Any] | None) -> str | None:
@@ -318,7 +348,7 @@ async def _read_pdf_here(file_bytes: bytes, filename: str, ask: AskModel | None)
 
 
 async def _read_here(
-    attachment: dict, file_bytes: bytes, filename: str, ask: AskModel | None, room: long_documents.Room | None,
+    attachment: dict, file_bytes: bytes, filename: str, ask: AskModel | None, room: long_documents.Room | long_documents.Place | None,
 ) -> dict:
     """``attachment`` with the text of a document, read without any other service, or marked as unread."""
     file_type = attachment["file_type"]
@@ -380,10 +410,12 @@ async def _process_pdf(
 
     import httpx
 
+    from app.features.channels.ocr_extractor import READER_SECONDS, reader_turn
+
     url = f"{reader_url}/pdf/upload"
 
     try:
-        async with httpx.AsyncClient(timeout=300) as client:
+        async with reader_turn, httpx.AsyncClient(timeout=READER_SECONDS) as client:
             resp = await client.post(
                 url,
                 files={"file": (filename, file_bytes, "application/pdf")},
@@ -425,6 +457,8 @@ async def _process_document(
 
     import httpx
 
+    from app.features.channels.ocr_extractor import READER_SECONDS, reader_turn
+
     mime = (
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         if filename.lower().endswith(".docx")
@@ -433,7 +467,7 @@ async def _process_document(
     url = f"{reader_url}/pdf/upload"
 
     try:
-        async with httpx.AsyncClient(timeout=300) as client:
+        async with reader_turn, httpx.AsyncClient(timeout=READER_SECONDS) as client:
             resp = await client.post(
                 url,
                 files={"file": (filename, file_bytes, mime)},
@@ -519,7 +553,7 @@ async def process_raw_attachment(
     llm_api_key: str | None = None,
     llm_model_type: str = "",
     llm_api_base: str = "",
-    room: long_documents.Room | None = None,
+    room: long_documents.Room | long_documents.Place | None = None,
     pii_guard_config: dict[str, Any] | None = None,
 ) -> dict:
     """Enrich a previously uploaded raw attachment with extracted content.
@@ -553,6 +587,41 @@ class FileNotReadError(WorkflowBuilderError):
         super().__init__(f"The file {name!r} could not be read. Please attach it again, or leave it out.", 422)
 
 
+async def read_files(
+    attachments: list[dict[str, Any]], to_read: Sequence[int], options: dict[str, Any],
+    read: Callable[..., Awaitable[dict]] | None = None,
+) -> AsyncIterator[dict[str, Any]]:
+    """Read these of the ``attachments`` at the same time, and put each in its place there as soon as it is read.
+
+    ``options`` are those of ``reading_options``, and ``read`` is ``process_raw_attachment`` unless it is given. Yields
+    a ``doc_progress`` and a ``doc_done`` event for each file, with its ``index`` in ``attachments``. The first error
+    ends all others: see ``_together``.
+    """
+    read = read or process_raw_attachment
+    turn = asyncio.Lock()
+
+    async def read_one(index: int, place: long_documents.Place) -> dict:
+        turn_in_message.set(turn)  # this is a task of its own
+        try:
+            return await read(attachments[index], **options | {"room": place})
+        finally:
+            place.over.set()
+
+    places = options["room"].places(len(to_read))
+    async with aclosing(_together([partial(read_one, *one) for one in zip(to_read, places, strict=True)])) as turns:
+        async for number, ended in turns:
+            index = to_read[number]
+            name = attachments[index].get("original_name", "file")
+            if ended:
+                attachments[index] = ended.result()
+                yield {"type": "doc_done", "filename": name, "index": index}
+            else:
+                yield {
+                    "type": "doc_progress", "filename": name, "index": index, "step": "processing", "progress": 0,
+                    "method": options["pdf_ocr_mode"],
+                }
+
+
 async def read_new_files(
     attachments: list[dict[str, Any]],
     reader_id: str | None,
@@ -566,7 +635,7 @@ async def read_new_files(
 
     ``mode`` and ``guard`` go to ``reading_options``. Yields a ``doc_progress`` and a ``doc_done`` event for each file,
     and last ``{"type": "read", "attachments": [...]}``: all of them, in their order. A file that cannot be read stays
-    as it was when ``keep_unreadable``, else ``FileNotReadError`` names it.
+    as it was when ``keep_unreadable``, else ``FileNotReadError`` names it. Close this when you do not go on to the end.
     """
     from app.features.shared_files import whose
     from app.features.workflow.pdf_policy import reading_options
@@ -576,16 +645,19 @@ async def read_new_files(
     if to_read:
         whose.check_read(attachments, reader_id, channel_id)
         options = await reading_options(mode, guard)
-    for index in to_read:
-        name = attachments[index].get("original_name", "file")
-        yield {"type": "doc_progress", "filename": name, "step": "processing", "progress": 0, "method": options["pdf_ocr_mode"]}
-        try:
-            read[index] = await process_raw_attachment(attachments[index], **options)
-        except Exception as exc:
-            logger.warning("Failed to process an attachment: %s", type(exc).__name__)
-            if not keep_unreadable:
-                raise FileNotReadError(str(name)) from exc
-        yield {"type": "doc_done", "filename": name}
+
+        async def read_or_keep(attachment: dict[str, Any], **options: Any) -> dict[str, Any]:
+            try:
+                return await process_raw_attachment(attachment, **options)
+            except Exception as exc:
+                logger.warning("Failed to process an attachment: %s", type(exc).__name__)
+                if not keep_unreadable:
+                    raise FileNotReadError(str(attachment.get("original_name", "file"))) from exc
+                return attachment
+
+        async with aclosing(read_files(read, to_read, options, read_or_keep)) as events:
+            async for event in events:
+                yield event
     yield {"type": "read", "attachments": read}
 
 
@@ -598,7 +670,7 @@ async def _read(
     llm_api_key: str | None = None,
     llm_model_type: str = "",
     llm_api_base: str = "",
-    room: long_documents.Room | None = None,
+    room: long_documents.Room | long_documents.Place | None = None,
     pii_guard_config: dict[str, Any] | None = None,
 ) -> dict:
     """``attachment`` with what its file holds. The file tools find the file too."""

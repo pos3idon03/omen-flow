@@ -8,7 +8,7 @@ import asyncio
 import json
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from app.dal import storage_dal
@@ -47,6 +47,34 @@ class Room:
 
     chars: int = MAX_CHARS
 
+    async def take(self, pages: list[str]) -> tuple[str, int, bytes]:
+        """``_lay_out`` in what is left of it."""
+        laid_out = await asyncio.to_thread(_lay_out, pages, max(self.chars, _BEGINNING))
+        self.chars -= len(laid_out[0])
+        return laid_out
+
+    def places(self, count: int) -> list["Place"]:
+        """One for each of so many files that are read at the same time, in their order."""
+        over = [asyncio.Event() for _ in range(count)]
+        return [Place(self, over[:number], over[number]) for number in range(count)]
+
+
+@dataclass
+class Place:
+    """The place of one file in a ``Room``: it takes its part after all files before it, whichever is read first."""
+
+    room: Room
+    before: list[asyncio.Event]
+    over: asyncio.Event = field(default_factory=asyncio.Event)  # it has its part, or needs none
+
+    async def take(self, pages: list[str]) -> tuple[str, int, bytes]:
+        for file in self.before:
+            await file.wait()
+        try:
+            return await self.room.take(pages)
+        finally:
+            self.over.set()
+
 
 def _lay_out(pages: list[str], room: int) -> tuple[str, int, bytes]:
     """The text as a whole, or when that is too long its beginning, how many pages it has and these as JSON."""
@@ -57,15 +85,15 @@ def _lay_out(pages: list[str], room: int) -> tuple[str, int, bytes]:
     return text[:_BEGINNING], len(pages), json.dumps(pages).encode()
 
 
-async def fitted(attachment: dict[str, Any], pages: list[str], note: str = "", room: Room | None = None) -> dict[str, Any]:
+async def fitted(
+    attachment: dict[str, Any], pages: list[str], note: str = "", room: Room | Place | None = None,
+) -> dict[str, Any]:
     """``attachment`` with its text, or when that is too long with its beginning and its pages in the storage.
 
     One page is a text that has no pages. ``note`` is what the agent has to know about the whole.
     ``room`` is the same for all files of a message. One that is no longer than a beginning always stays whole.
     """
-    room = room or Room()
-    text, total, data = await asyncio.to_thread(_lay_out, pages, max(room.chars, _BEGINNING))
-    room.chars -= len(text)
+    text, total, data = await (room or Room()).take(pages)
     beginning = note + text
     if not total:
         return {**attachment, "extracted_text": beginning}

@@ -9,6 +9,7 @@ import { terminateRun } from '../api/runs';
 import { waitForReviewer } from '../api/waitForReviewer';
 import { isConversationGone, isLost, isNotTaken, isRefused, isTurnedAway, CONVERSATION_GONE, LOST_REQUEST, NO_LAST_EVENT } from '../utils/failedRequest';
 import { afterRefusal, isLastEvent, isQuestionOutdated, keptText, questionOf, type Question } from '../utils/runQuestions';
+import { filesAfter } from '../utils/filesAfter';
 import { plansAfter, runSummary } from '../utils/runProgress';
 import { showStop } from '../utils/stopOutcome';
 import { clearActiveRun } from './activeRun';
@@ -455,20 +456,19 @@ export function turnHandlers(get: Get, set: Set, turn: Turn) {
           status: 'active',
         }],
       });
-    } else if (event.type === 'doc_progress' && event.filename) {
+    } else if (event.type === 'doc_progress' || event.type === 'doc_done') {
       show({
-        activeDocumentProgress: {
-          filename: event.filename,
+        activeDocumentProgress: filesAfter(activeDocumentProgress ?? [], event.type, {
+          index: event.index,
+          filename: event.filename ?? '',
           step: event.step ?? 'processing',
           progress: event.progress ?? 0,
           page: event.page,
           totalPages: event.total_pages,
           method: event.method,
           done: false,
-        },
+        }),
       });
-    } else if (event.type === 'doc_done' && activeDocumentProgress) {
-      show({ activeDocumentProgress: { ...activeDocumentProgress, done: true, progress: 1 } });
     }
   };
 
