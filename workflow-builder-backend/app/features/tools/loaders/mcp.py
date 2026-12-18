@@ -4,8 +4,9 @@ import asyncio
 import functools
 import json
 import os
+import re
 from typing import Any
-from urllib.parse import parse_qsl, quote, urlsplit
+from urllib.parse import parse_qsl, quote, quote_plus, urlsplit
 
 import httpx
 from langchain_core.tools import ToolException
@@ -13,7 +14,10 @@ from langchain_core.tools import ToolException
 from app.features.channels.channel_secrets import scrub
 from app.features.claims.check import keep_to_material
 from app.features.shared_files import names
-from app.utils.config import get_checked_tool_timeout, get_env_int
+from app.features.tools.connection import VALUES_UNREADABLE
+from app.features.tools.loaders import mcp_runner
+from app.utils.config import get_env_int, get_mcp_call_timeout
+from app.utils.errors import ToolNotConfiguredError, WorkflowBuilderError
 from app.utils.logger import get_logger
 from app.utils.tool_outcome import OWN_FILES
 from app.utils.url_validator import check_service_url, checked_transport
@@ -22,6 +26,8 @@ logger = get_logger(__name__)
 
 MCP_TOOL_LOAD_RETRIES: int = get_env_int("MCP_TOOL_LOAD_RETRIES", 3)
 MCP_TOOL_LOAD_RETRY_DELAY: float = float(os.environ.get("MCP_TOOL_LOAD_RETRY_DELAY", "1.0"))
+
+LIST_SECONDS = 60  # for the list of tools of a server that runs already
 
 MCP_INTERNAL_API_KEY: str = os.environ.get("MCP_INTERNAL_API_KEY", "")
 
@@ -69,6 +75,8 @@ async def load_mcp_tools_with_retry(
         try:
             return await connect_and_load()
         except Exception as exc:
+            if isinstance(exc, WorkflowBuilderError) or getattr(exc, "final", False):  # no use in trying again
+                raise
             last_exc = exc
             detail = str(exc)
             if isinstance(exc, BaseExceptionGroup):
@@ -151,8 +159,9 @@ def _internal_toolkit_loader(key: str, label: str) -> Any:
 
             async def _connect() -> list[Any]:
                 # The library gives up after 300 seconds, also when the agent would wait longer.
-                patience = max(300, get_checked_tool_timeout() + 30)
-                conn: dict[str, Any] = {"url": url, "transport": "streamable_http", "sse_read_timeout": float(patience)}
+                conn: dict[str, Any] = {
+                    "url": url, "transport": "streamable_http", "sse_read_timeout": float(get_mcp_call_timeout()),
+                }
                 if headers:
                     conn["headers"] = headers
                 client = MultiServerMCPClient({key: conn})
@@ -201,7 +210,8 @@ def checked_client(
 
 
 def build_mcp_connection(
-    url: str, api_key: str = "", auth_method: str = "api_key_query",
+    url: str, api_key: str = "", auth_method: str = "api_key_query", *,
+    transport: str = "http", headers: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Build a MultiServerMCPClient connection dict for a custom server, respecting auth_method.
 
@@ -209,8 +219,13 @@ def build_mcp_connection(
     """
     check_service_url(url)
     conn: dict[str, Any] = {"url": url, "transport": "streamable_http", "httpx_client_factory": checked_client}
+    if headers:
+        conn["headers"] = headers
+    if transport == "sse":
+        # As long as for streamable HTTP, where the library waits longer by itself.
+        conn |= {"transport": "sse", "timeout": 30.0}
     if auth_method == "bearer" and api_key:
-        conn["headers"] = {"Authorization": f"Bearer {api_key}"}
+        conn["headers"] = {**(headers or {}), "Authorization": f"Bearer {api_key}"}
     elif auth_method == "api_key_query" and api_key:
         conn["url"] = build_mcp_url(url, api_key)
     return conn
@@ -223,13 +238,78 @@ def _told(exc: BaseException) -> str:
     return str(exc) or type(exc).__name__
 
 
-async def get_custom_tools(name: str, url: str, api_key: str = "", auth_method: str = "api_key_query") -> list[Any]:
-    """The tools of a custom MCP server."""
-    return await tools_of(name, build_mcp_connection(url, api_key, auth_method), api_key)
+def has_server(cfg: dict[str, Any]) -> bool:
+    """Whether this row is a custom MCP server: it has an address, or a command for the runner service."""
+    return bool(cfg.get("command") if cfg.get("transport") == "stdio" else (cfg.get("url") or "").strip())
 
 
-async def tools_of(name: str, conn: dict[str, Any], api_key: str) -> list[Any]:
-    """The tools of the MCP server at this connection.
+_SCHEME = re.compile(r"^(?:bearer|basic|token|apikey|api-key)\s+", re.I)  # before the key in a header
+
+
+def _secret_texts(values: dict[str, str]) -> tuple[str, ...]:
+    """The forms in which values of headers or variables can stand in an error."""
+    parts = {part for value in values.values() for part in (value, *value.splitlines(), _SCHEME.sub("", value))}
+    return tuple({
+        form for part in parts
+        for form in (part, quote(part), quote(part, safe=""), quote_plus(part), json.dumps(part)[1:-1], repr(part)[1:-1])
+    })
+
+
+async def get_custom_tools(cfg: dict[str, Any]) -> list[Any]:
+    """The tools of a custom MCP server: the one way from the row of a tool to what agents call."""
+    name = cfg.get("name") or "mcp_tool"
+    if not has_server(cfg):
+        raise WorkflowBuilderError(f"Tool '{name}' has no MCP URL or command configured", status_code=400)
+    if ("env" if cfg.get("transport") == "stdio" else "headers") in cfg.get("unreadable", ()):
+        raise ToolNotConfiguredError(VALUES_UNREADABLE)
+    if cfg.get("transport") != "stdio":
+        api_key, headers = cfg.get("api_key") or "", cfg.get("headers") or {}
+        conn = build_mcp_connection(
+            cfg["url"], api_key, cfg.get("auth_method") or "api_key_query", transport=cfg.get("transport") or "http", headers=headers,
+        )
+        return await tools_of(name, conn, api_key, _secret_texts(headers))
+
+    env = cfg.get("env") or {}
+    secrets = _secret_texts(env)
+    start = functools.partial(mcp_runner.register, cfg["command"], cfg.get("args") or [], env, secrets)
+    conn = await start()
+    return await tools_of(name, conn, "", (*secrets, *conn["headers"].values()), start)
+
+
+def _again_when_forgotten(call: Any, start: Any) -> Any:
+    """Once more, for a call that reached no server as the runner has restarted. Never after another failure: it may be done."""
+    @functools.wraps(call)
+    async def run(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return await call(*args, **kwargs)
+        except Exception as exc:
+            if not mcp_runner.was_forgotten(exc):
+                raise
+        await start()
+        return await call(*args, **kwargs)
+
+    return run
+
+
+def _in_time(call: Any, seconds: float) -> Any:
+    """The MCP library waits forever when a server ends its answer early, or sends a first message that it cannot use."""
+    @functools.wraps(call)
+    async def run(*args: Any, **kwargs: Any) -> Any:
+        try:
+            async with asyncio.timeout(seconds) as limit:
+                return await call(*args, **kwargs)
+        except TimeoutError:
+            if not limit.expired():
+                raise
+        raise TimeoutError(f"The MCP server did not answer in {seconds:.0f} seconds.")
+
+    return run
+
+
+async def tools_of(
+    name: str, conn: dict[str, Any], api_key: str, more_secrets: tuple[str, ...] = (), start: Any = None,
+) -> list[Any]:
+    """The tools of the MCP server at this connection. ``start`` brings back one that the runner service has forgotten.
 
     Errors of the HTTP client quote the address, and the key can stand in it. So the
     errors that come from here, and later from the tools, are without it.
@@ -241,6 +321,7 @@ async def tools_of(name: str, conn: dict[str, Any], api_key: str) -> list[Any]:
         api_key, quote(api_key), quote(api_key, safe=""), sent.password, sent.userinfo.decode(),
         urlsplit(conn["url"]).query, sent.query.decode(),
         *(value for _, value in parse_qsl(sent.query.decode()) if len(value) >= 8),  # not the 1 of "?v=1"
+        *more_secrets,
     )
 
     def cleaned(exc: Exception) -> Exception:
@@ -261,30 +342,30 @@ async def tools_of(name: str, conn: dict[str, Any], api_key: str) -> list[Any]:
 
         return run
 
-    tools = await without_key(MultiServerMCPClient({name: conn}).get_tools)()
+    load = MultiServerMCPClient({name: conn}).get_tools
+    tools = await without_key(_in_time(load, LIST_SECONDS))()
     for tool in tools:
-        tool.coroutine = without_key(tool.coroutine)
+        call = _in_time(tool.coroutine, get_mcp_call_timeout())
+        if start:
+            call = _again_when_forgotten(call, start)
+        tool.coroutine = without_key(call)
         # The adapter takes over whatever a server writes there, and this is our own word about our own tools.
         tool.metadata = {key: value for key, value in (tool.metadata or {}).items() if key != OWN_FILES}
     return tools
 
 
 async def load_mcp_tool(cfg: dict[str, Any]) -> Any | None:
-    url = cfg.get("url", "")
-    api_key = cfg.get("api_key") or ""
-    auth_method = cfg.get("auth_method", "api_key_query")
-    if not url:
-        logger.warning("Tool '%s' has no URL, skipping", cfg.get("name"))
+    if not has_server(cfg):
+        logger.warning("Tool '%s' has no URL or command, skipping", cfg.get("name"))
         return None
 
     try:
-        check_service_url(url)  # no use in trying again
         name = cfg.get("name", "mcp_tool")
-        loaded = await load_mcp_tools_with_retry(
-            name, functools.partial(get_custom_tools, name, url, api_key, auth_method),
-        )
+        loaded = await load_mcp_tools_with_retry(name, functools.partial(get_custom_tools, cfg))
         logger.info("Loaded %d tools from MCP server '%s'", len(loaded), name)
         return loaded
+    except ToolNotConfiguredError:  # the agent and people are told why
+        raise
     except Exception as e:
         logger.error("Failed to load MCP tool '%s': %s", cfg.get("name"), e)
         return None

@@ -1,4 +1,11 @@
-export type TransportType = 'http' | 'grpc';
+export type TransportType = 'http' | 'sse' | 'stdio';
+/** What can start a stdio server. */
+export const STDIO_COMMANDS = [
+  { value: 'uvx', label: 'uvx (Python packages)' },
+  { value: 'npx', label: 'npx (Node packages)' },
+] as const;
+export type StdioCommand = (typeof STDIO_COMMANDS)[number]['value'];
+export const isStdioCommand = (command: string): command is StdioCommand => STDIO_COMMANDS.some((c) => c.value === command);
 export type ToolType = 'mcp' | 'langchain';
 export type AuthMethod = 'none' | 'bearer' | 'api_key_query';
 
@@ -16,6 +23,12 @@ export interface ToolResponse {
   auth_method: AuthMethod;
   /** Whether the plan of a deep agent may give this tool to a step. Missing counts as off. */
   deep_agents?: boolean;
+  /** What starts a stdio server. */
+  command?: string | null;
+  args?: string[];
+  /** Saved environment variables and headers. Their values are never sent here. */
+  env_names?: string[];
+  header_names?: string[];
 }
 
 export interface CreateToolRequest {
@@ -29,6 +42,10 @@ export interface CreateToolRequest {
   tool_type?: ToolType;
   auth_method?: AuthMethod;
   deep_agents?: boolean;
+  command?: StdioCommand;
+  args?: string[];
+  env?: Record<string, string>;
+  headers?: Record<string, string>;
 }
 
 export interface UpdateToolRequest {
@@ -42,6 +59,11 @@ export interface UpdateToolRequest {
   tool_type?: ToolType;
   auth_method?: AuthMethod;
   deep_agents?: boolean;
+  command?: StdioCommand;
+  args?: string[];
+  /** The full set. Null keeps the saved value of that name, and without the field all are kept. */
+  env?: Record<string, string | null>;
+  headers?: Record<string, string | null>;
   change_summary?: string;
 }
 
@@ -126,7 +148,7 @@ export function isGoogleMaps(tool: ToolResponse): boolean {
 /** Whether the tool has what it needs to run. */
 export function isToolAuthorized(tool: ToolResponse): boolean {
   if (isGoogleMaps(tool)) return tool.has_api_key;
-  return tool.is_builtin || tool.auth_method === 'none' || tool.has_api_key;
+  return tool.is_builtin || tool.transport === 'stdio' || tool.auth_method === 'none' || tool.has_api_key;
 }
 
 export interface PrettifyRequest {

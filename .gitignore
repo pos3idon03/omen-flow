@@ -20,6 +20,7 @@ tests
 !/word-mcp/tests/
 !/excel-mcp/tests/
 !/pdf-mcp/tests/
+!/mcp-runner/tests/
 .env
 .env.*example
 .env.production

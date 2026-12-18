@@ -72,6 +72,7 @@ services:
     volumes: !override ["${E2E_DIR}/searxng.yml:/etc/searxng/settings.yml:ro"]
 
   crawl4ai: {container_name: !reset null}
+  mcp-runner: {container_name: !reset null}
 
   sandbox-service:
     container_name: !reset null

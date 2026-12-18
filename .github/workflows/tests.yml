@@ -51,7 +51,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [workflow-builder-backend, auth-gateway, documents-reader, sandbox-service]
+        part: [workflow-builder-backend, auth-gateway, documents-reader, sandbox-service, mcp-runner]
     defaults:
       run:
         working-directory: ${{ matrix.part }}

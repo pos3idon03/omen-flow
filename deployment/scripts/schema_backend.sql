@@ -104,6 +104,18 @@ BEGIN
     WHERE btrim(COALESCE(source_tool, '')) <> '' AND btrim(COALESCE(url, '')) = '';
   END IF;
 END $$;
+-- The connection of an MCP server: migrations/087_tool_connections.sql
+ALTER TABLE public.tools
+    ADD COLUMN IF NOT EXISTS command text,
+    ADD COLUMN IF NOT EXISTS args    jsonb NOT NULL DEFAULT '[]',
+    ADD COLUMN IF NOT EXISTS env     text NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS headers text NOT NULL DEFAULT '';
+
+UPDATE public.tools SET transport = 'http' WHERE transport NOT IN ('http', 'sse', 'stdio');
+
+ALTER TABLE public.tools
+    DROP CONSTRAINT IF EXISTS tools_transport_check,
+    ADD CONSTRAINT tools_transport_check CHECK (transport IN ('http', 'sse', 'stdio'));
 
 -- 1g. prompts
 CREATE TABLE IF NOT EXISTS public.prompts (

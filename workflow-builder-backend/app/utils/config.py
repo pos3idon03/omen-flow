@@ -147,6 +147,12 @@ def get_checked_tool_timeout() -> int:
     return max(120, get_tool_timeout())
 
 
+def get_mcp_call_timeout() -> int:
+    """Seconds until a call of an MCP tool is given up, longer than any agent waits for it. The MCP library itself can wait
+    forever for an answer whose connection has ended."""
+    return max(300, get_checked_tool_timeout() + 30)
+
+
 def get_max_tool_result_chars() -> int:
     """Maximum characters for a single tool result. Default 50000; set MAX_TOOL_RESULT_CHARS to override."""
     return max(1000, get_env_int("MAX_TOOL_RESULT_CHARS", 50_000))

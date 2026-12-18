@@ -56,11 +56,13 @@ services:
       MCP_INTERNAL_API_KEY: ${MCP_INTERNAL_API_KEY:?see deploy/server.env.example}
       SANDBOX_API_KEY: ${SANDBOX_API_KEY:?see deploy/server.env.example}
       CRAWL4AI_API_TOKEN: ${CRAWL4AI_API_TOKEN:-}
+      MCP_RUNNER_API_KEY: ${MCP_RUNNER_API_KEY:-}
 
   workflow-worker:
     environment:
       <<: *app-env
       CRAWL4AI_API_TOKEN: ${CRAWL4AI_API_TOKEN:-}
+      MCP_RUNNER_API_KEY: ${MCP_RUNNER_API_KEY:-}
 
   workflow-builder-frontend:
     build:
@@ -107,6 +109,13 @@ services:
     environment:
       CRAWL4AI_API_TOKEN: ${CRAWL4AI_API_TOKEN:-}
 
+  mcp-runner:
+    env_file:
+      - ./deploy/env/mcp-runner.server.env
+    environment:
+      # Else the public default of docker-compose.yml counts as set, and nothing asks for the key.
+      MCP_RUNNER_API_KEY: !reset null
+
   ollama:
     ports: !reset []
 
@@ -146,7 +155,10 @@ services:
     ports: !reset []
 
 networks:
-  # A fixed name, so that a firewall rule can name it: "Firewall" in deploy/README.md.
+  # Fixed names, so that firewall rules can name them: "Firewall" in deploy/README.md.
   crawl:
     driver_opts:
       com.docker.network.bridge.name: omen-crawl
+  mcp-runner:
+    driver_opts:
+      com.docker.network.bridge.name: omen-mcp-runner

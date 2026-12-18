@@ -7,8 +7,10 @@ from app.features.tools.loaders import crawl4ai, google_maps, searxng
 from app.features.tools.loaders.mcp import (
     REMOTE_MCP_SERVERS,
     get_custom_tools,
+    has_server,
     internal_mcp_headers,
 )
+from app.features.tools.tool_seeder import BUILTIN_BY_SOURCE
 from app.features.tracing.tracing_projects import get_playground_project_name, project_scope
 from app.utils.errors import ToolNotConfiguredError, ToolNotFoundError
 from app.utils.logger import get_logger
@@ -31,14 +33,11 @@ async def test_tool_connection(
     source = tool.get("source_tool", "")
 
     with project_scope(get_playground_project_name()):
-        if source:
+        if source and (source in BUILTIN_BY_SOURCE or not has_server(tool)):
             if source == google_maps.SOURCE:
                 return await _test_google_maps(effective_key)
             return await _dispatch_builtin_test(source)
-        auth_method = tool.get("auth_method") or "api_key_query"
-        return await _test_mcp(
-            tool.get("url", ""), tool.get("name", ""), effective_key, auth_method,
-        )
+        return await _test_mcp({**tool, "api_key": effective_key})
 
 
 async def _dispatch_builtin_test(source_tool: str) -> dict[str, Any]:
@@ -109,22 +108,17 @@ _BUILTIN_TESTERS: dict[str, Any] = {
 }
 
 
-async def _test_mcp(
-    url: str,
-    name: str,
-    api_key: str = "",
-    auth_method: str = "api_key_query",
-) -> dict[str, Any]:
-    if not url:
-        return _fail("MCP tool has no URL configured")
+async def _test_mcp(tool: dict[str, Any]) -> dict[str, Any]:
+    if not has_server(tool):
+        return _fail("MCP tool has no URL or command configured")
     try:
-        tools = await get_custom_tools(name, url, api_key, auth_method)
+        tools = await get_custom_tools(tool)
         return _success(
             f"Connected to MCP server, found {len(tools)} tool(s)",
             {"tool_count": len(tools), "tools": _tools_info(tools)},
         )
     except Exception as e:
-        logger.warning("MCP test failed for '%s': %s", name, e)
+        logger.warning("MCP test failed for '%s': %s", tool.get("name"), e)
         return _fail(f"MCP connection failed: {e}")
 
 

@@ -14,6 +14,7 @@ The application is **dockerized** and runs as a set of microservices.
 | **chat-frontend** | React UI for chatting with workflows (route messages, resume threads, manage conversations) |
 | **sandbox-service** | Isolated code execution for workflow nodes (Docker-based sandbox) |
 | **MCP servers** | Excel, Word, PowerPoint, PDF, MarkItDown, Draw.io, web search (SearXNG), web pages (Crawl4AI) — used as tools by workflows |
+| **mcp-runner** | Runs MCP servers of others that start with `uvx` or `npx` |
 | **Infrastructure** | Neo4j (graph DB), Redis (queue + cache), Ollama (local LLM), ARQ UI (queue dashboard) |
 
 ---
@@ -54,7 +55,7 @@ The application is **dockerized** and runs as a set of microservices.
 
 ### 5. Tools & Integrations
 
-- **Tools**: CRUD for tools; test tool connection. They come from the MCP servers above, the code sandbox, and other MCP servers that you add.
+- **Tools**: CRUD for tools; test tool connection. They come from the MCP servers above, the code sandbox, and [other MCP servers that you add](deploy/README.md#your-own-mcp-servers): over HTTP or SSE, or started with `uvx` or `npx`.
 - **Tool instructions**: Per-tool instructions (CRUD) to guide the agent on how to use each tool.
 
 ### 6. LLM & Prompts
@@ -228,7 +229,7 @@ from the repo root.
 | Both frontends | Node 20 | `cd chat-frontend && npm ci && npx tsc -b && npm test`, the same in `workflow-builder-frontend` |
 | Files that both frontends share | | `scripts/check-shared-frontend.sh` |
 | Backend | Python 3.12, Pango and Cairo (below) | `cd workflow-builder-backend && pip install -r requirements-dev.txt && python -m pytest` |
-| `auth-gateway`, `documents-reader`, `sandbox-service` | Python 3.12 | `cd auth-gateway && pip install -r requirements.txt && python -m pytest`, the same in the others |
+| `auth-gateway`, `documents-reader`, `sandbox-service`, `mcp-runner` | Python 3.12 | `cd auth-gateway && pip install -r requirements.txt && python -m pytest`, the same in the others |
 | `mcp-markitdown` | Python 3.12 | `pip install pytest fastapi httpx "uvicorn[standard]" && python -m pytest mcp-markitdown/tests` |
 | Migrations | Docker | `cd workflow-builder-backend && sh tests/migrations/run_078.sh`, the same for each other `run_*.sh` there |
 | Queries in a real Postgres | Docker, the packages of the backend | `cd workflow-builder-backend && PYTHON=python sh tests/postgres/run_old_plan_records.sh` |
