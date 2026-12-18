@@ -33,6 +33,10 @@ class VendorAdapter:
 
     asks_at_a_location = False  # what is entered as its address is a ``LOCATION``, and never an address of the web
     answers_decisions = False  # it has the System One API of TypeSafe, which answers typed questions, and cannot chat
+    # For a vendor that also has chat models: who hosts that API for its models of type ``decision``, and the variable
+    # with the key of this server for it.
+    decisions_host: str | None = None
+    decisions_key_variable = ""
 
     def build_chat_model(
         self, model: str, *, temperature: float, api_key: str | None = None, api_base: str | None = None,

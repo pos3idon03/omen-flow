@@ -2,12 +2,14 @@
 
 The decision models of the settings are asked in order, primary first. A config of a vendor whose adapter
 ``answers_decisions`` (Jev of TypeSafe) is asked at the System One API, at its own address or at any that hosts
-that API, such as Azure AI Foundry. Any other config is a chat model that answers in its place, through the
-adapter of TypeSafe: OpenRouter, Azure, Ollama or any vendor that LiteLLM knows, also Jev where it is served over
-chat completions. Both give the same ``SystemOneResponse``.
+that API, such as Azure AI Foundry. So is a config of type ``decision`` of a vendor with a ``decisions_host``
+(OpenRouter), whose decision models refuse chat completions. Any other config is a chat model that answers in its
+place, through the adapter of TypeSafe: OpenRouter, Azure, Ollama or any vendor that LiteLLM knows. Both give the same
+``SystemOneResponse``.
 """
 
 import asyncio
+import os
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -21,6 +23,7 @@ from typesafe_sdk import AsyncTypeSafeClient, Noul, Question, SystemOneResponse,
 from app.features.guardrails.pii_guardrails import text_to_search_with
 from app.features.settings.settings_manager import get_system_decision_configs
 from app.features.workflow.llm_provider import (
+    NO_KEY,
     _extract_base_url,
     _extract_model_string,
     check_model_address,
@@ -73,7 +76,7 @@ async def test_decision_connection(row: dict[str, Any]) -> dict[str, Any]:
         await asyncio.wait_for(_ask(row, "The sky is blue.", {"probe": Noul(instructions="The text is about the sky.")}, None),
                                TIMEOUT_SECONDS)
     except Exception as exc:
-        logger.error("Decision model test failed: %s", type(exc).__name__)
+        logger.error("Decision model test failed: %s: %s", type(exc).__name__, exc)
         raise LLMConnectionError(str(exc) or type(exc).__name__) from exc
     latency_ms = round((time.perf_counter() - start) * 1000, 1)
     return {"status": "ok", "message": "Decision model answered", "latency_ms": latency_ms}
@@ -82,7 +85,8 @@ async def test_decision_connection(row: dict[str, Any]) -> dict[str, Any]:
 async def _ask(
     row: dict[str, Any], state: str, questions: Mapping[str, Question], pii_guard_config: dict[str, Any] | None,
 ) -> SystemOneResponse:
-    if adapter_for(row).answers_decisions:
+    adapter = adapter_for(row)
+    if adapter.answers_decisions or (adapter.decisions_host and row.get("type") == "decision"):
         return await _ask_system_one(row, text_to_search_with(state, pii_guard_config), questions)
     # The guard of the chat model removes the personal data.
     llm = init_chat_llm_from_db(row, pii_guard_config=pii_guard_config, skip_type_check=True)
@@ -97,8 +101,14 @@ async def _ask_system_one(row: dict[str, Any], state: str, questions: Mapping[st
     base_url = _extract_base_url(row)
     check_model_address(_extract_model_string(row), base_url)
     # Without a key of its own, only TypeSafe gets that of this server (TYPESAFE_API_KEY), never an address entered here.
+    api_key = key_for(base_url, row.get("api_key"))
+    adapter = adapter_for(row)
+    if adapter.decisions_host:
+        # Never None: the SDK would send TYPESAFE_API_KEY to this other vendor.
+        api_key = api_key or (None if base_url else os.getenv(adapter.decisions_key_variable)) or NO_KEY
+        base_url = (base_url or adapter.decisions_host).removesuffix("/v1")  # the SDK adds it
     client = AsyncTypeSafeClient(
-        api_key=key_for(base_url, row.get("api_key")), base_url=base_url, model=row.get("name"),
+        api_key=api_key, base_url=base_url, model=row.get("name"),
         timeout=TIMEOUT_SECONDS, transport=_TRANSPORT,
     )
     async with client:
