@@ -15,8 +15,8 @@ describe('AgentStepList', () => {
 
   it('renders completed steps with check indicators', () => {
     const steps: TrajectoryStep[] = [
-      { node: 'orchestrator', status: 'completed', tools: [] },
-      { node: 'page_user', status: 'completed', tools: ['searxng_search'] },
+      { node: 'orchestrator', status: 'completed' },
+      { node: 'page_user', status: 'completed' },
     ];
     render(<AgentStepList trajectory={steps} activeNode={null} />);
 
@@ -26,8 +26,8 @@ describe('AgentStepList', () => {
 
   it('highlights the active step differently from completed steps', () => {
     const steps: TrajectoryStep[] = [
-      { node: 'orchestrator', status: 'completed', tools: [] },
-      { node: 'crawler', status: 'active', tools: [] },
+      { node: 'orchestrator', status: 'completed' },
+      { node: 'crawler', status: 'active' },
     ];
     render(<AgentStepList trajectory={steps} activeNode="crawler" />);
 
@@ -36,25 +36,5 @@ describe('AgentStepList', () => {
 
     const completedLabel = screen.getByText(/Processing with Orchestrator/);
     expect(completedLabel).toHaveClass('text-spotify-silver');
-  });
-
-  it('does not render tool badges even when step has tools', () => {
-    const steps: TrajectoryStep[] = [
-      {
-        node: 'page_user',
-        status: 'completed',
-        tools: ['searxng_search', 'searxng_news_search'],
-      },
-      {
-        node: 'crawler',
-        status: 'active',
-        tools: ['excel_read_sheet'],
-      },
-    ];
-    render(<AgentStepList trajectory={steps} activeNode="crawler" />);
-
-    expect(screen.queryByText('searxng_search')).not.toBeInTheDocument();
-    expect(screen.queryByText('searxng_news_search')).not.toBeInTheDocument();
-    expect(screen.queryByText('excel_read_sheet')).not.toBeInTheDocument();
   });
 });

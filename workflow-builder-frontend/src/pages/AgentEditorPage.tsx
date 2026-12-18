@@ -8,12 +8,31 @@ import Button from '../components/shared/Button';
 import AgentConfigTabs from '../components/agents/AgentConfigTabs';
 import AgentChatPanel from '../components/agents/AgentChatPanel';
 import AgentChatSidebar from '../components/agents/AgentChatSidebar';
-import { ArrowLeft, Loader2, GripHorizontal } from 'lucide-react';
+import AgentPlannerChatPanel from '../components/agents/AgentPlannerChatPanel';
+import AgentPlannerSidebar from '../components/agents/AgentPlannerSidebar';
+import ReplacePromptModal from '../components/agents/ReplacePromptModal';
+import { useFillPrompt } from '../hooks/useFillPrompt';
+import { useCanBuild } from '../hooks/useRole';
+import { ArrowLeft, Loader2, GripHorizontal, MessageSquare, Sparkles } from 'lucide-react';
 
+const SAVE_LABEL = 'Save Changes';
+
+/**
+ * Out of sight and out of reach, but with its layout, and so its scroll position. Buttons fade `visibility` too
+ * (transition-all): without the other two they would stand over the panel that is shown for a moment.
+ */
+const HIDDEN = { visibility: 'hidden', opacity: 0, pointerEvents: 'none' } as const;
+
+/** Each agent has a page of its own: nothing of the one that was open before is carried over. */
 export default function AgentEditorPage() {
   const { id } = useParams<{ id: string }>();
+  return <AgentEditor key={id} id={id} />;
+}
+
+function AgentEditor({ id }: { id?: string }) {
   const navigate = useNavigate();
   const addToast = useUIStore((s) => s.addToast);
+  const canBuild = useCanBuild();
 
   const [agent, setAgent] = useState<StandaloneAgent | null>(null);
   const [loading, setLoading] = useState(true);
@@ -30,6 +49,13 @@ export default function AgentEditorPage() {
 
   const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
   const [sidebarRefreshKey, setSidebarRefreshKey] = useState(0);
+
+  /** The planner stands in the place of the chat. */
+  const [planning, setPlanning] = useState(false);
+  const [plannerOpened, setPlannerOpened] = useState(false);
+  const [plannerConversationId, setPlannerConversationId] = useState<string | null>(null);
+  const [plannerRefreshKey, setPlannerRefreshKey] = useState(0);
+  const { promptFilled, handleUsePrompt, replaceQuestion } = useFillPrompt(config, setConfig, SAVE_LABEL);
 
   useEffect(() => {
     if (!id) return;
@@ -111,6 +137,16 @@ export default function AgentEditorPage() {
     }
   }, []);
 
+  const handlePlannerConversationCreated = useCallback((conversationId: string) => {
+    setPlannerConversationId(conversationId);
+    setPlannerRefreshKey((k) => k + 1);
+  }, []);
+
+  const handleSwitch = () => {
+    setPlanning(!planning);
+    setPlannerOpened(true);
+  };
+
   if (loading) {
     return (
       <>
@@ -127,19 +163,34 @@ export default function AgentEditorPage() {
   return (
     <>
       <TopBar title={agent.name || 'Agent Editor'}>
+        {canBuild && (
+          <Button variant="secondary" size="sm" onClick={handleSwitch}>
+            {planning ? <MessageSquare size={14} /> : <Sparkles size={14} />}
+            {planning ? 'Back to chat' : 'Plan prompt'}
+          </Button>
+        )}
         <Button variant="ghost" size="sm" onClick={() => navigate('/agents')}>
           <ArrowLeft size={14} /> Back to Agents
         </Button>
       </TopBar>
 
       <div className="flex-1 flex overflow-hidden">
-        <AgentChatSidebar
-          agentId={agent.id}
-          activeThreadId={selectedThreadId}
-          onSelect={handleSelectThread}
-          onNewChat={handleNewChat}
-          refreshKey={sidebarRefreshKey}
-        />
+        {planning ? (
+          <AgentPlannerSidebar
+            activeConversationId={plannerConversationId}
+            onSelect={setPlannerConversationId}
+            onNewChat={() => setPlannerConversationId(null)}
+            refreshKey={plannerRefreshKey}
+          />
+        ) : (
+          <AgentChatSidebar
+            agentId={agent.id}
+            activeThreadId={selectedThreadId}
+            onSelect={handleSelectThread}
+            onNewChat={handleNewChat}
+            refreshKey={sidebarRefreshKey}
+          />
+        )}
 
         <div
           id="agent-editor-container"
@@ -158,8 +209,10 @@ export default function AgentEditorPage() {
               onDescriptionChange={setDescription}
               onConfigChange={setConfig}
               onSave={handleSave}
+              saveLabel={SAVE_LABEL}
               saving={saving}
               saveError={saveError}
+              promptFilled={promptFilled}
             />
           </div>
 
@@ -175,14 +228,32 @@ export default function AgentEditorPage() {
             className="overflow-hidden p-4 pt-2"
             style={{ height: `${100 - splitPercent}%` }}
           >
-            <AgentChatPanel
-              agentId={agent.id}
-              selectedThreadId={selectedThreadId}
-              onThreadChange={handleThreadChange}
-            />
+            {/* Both stay, so that nothing is lost. */}
+            <div className="relative h-full">
+              <div className="absolute inset-0" style={planning ? HIDDEN : undefined}>
+                <AgentChatPanel
+                  agentId={agent.id}
+                  selectedThreadId={selectedThreadId}
+                  onThreadChange={handleThreadChange}
+                  active={!planning}
+                />
+              </div>
+              {plannerOpened && (
+                <div className="absolute inset-0" style={planning ? undefined : HIDDEN}>
+                  <AgentPlannerChatPanel
+                    conversationId={plannerConversationId}
+                    onConversationCreated={handlePlannerConversationCreated}
+                    onUsePrompt={handleUsePrompt}
+                    active={planning}
+                  />
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </div>
+
+      <ReplacePromptModal {...replaceQuestion} />
     </>
   );
 }

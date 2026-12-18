@@ -3,6 +3,7 @@ import type { ChatMessage, Conversation, PendingRouteMatch } from '../types/chat
 import type { ApprovalDecision } from '../types/approval';
 import type { Attachment, RoutingStep, DocumentProgress, SSEEvent } from '../types/execution';
 import type { AgentEvaluation, TrajectoryStep } from '../types/evaluation';
+import type { AgentPlan } from '../utils/runProgress';
 import { uploadAttachment, matchWorkflowRoute, generateChatTitle } from '../api/chat';
 import { fetchWorkflowAvgDuration } from '../api/observability';
 import { resumeAgentChat, streamAgentChat } from '../api/agents';
@@ -113,8 +114,12 @@ export interface ChatStore {
   uploading: boolean;
   streamingContent: string;
   activeNodeName: string | null;
-  activeThinking: string[];
-  activeToolCalls: string[];
+  /** What the agent does now. None from a server that does not say it. */
+  activeStatus: string | null;
+  /** The agents with a plan, the one that reported last at the end. */
+  activePlans: AgentPlan[];
+  /** The agents that were heard of in this run. */
+  activeAgents: string[];
   loadingHistory: boolean;
   /** Why the messages of a conversation could not be loaded. */
   historyErrors: Record<string, string>;
@@ -244,6 +249,7 @@ export function toMessages(records: MessageRecord[]): ChatMessage[] {
       content: r.response,
       timestamp: r.created_at,
       workflowName: r.workflow_name ?? undefined,
+      runSummary: typeof metadata?.run_summary === 'string' ? metadata.run_summary : undefined,
       attachments: Array.isArray(responseAttachments) && responseAttachments.length > 0
         ? responseAttachments : undefined,
       ...(isClarifier ? { ...restoredQuestion(r.response, metadata ?? {}), recordId: r.id } : {}),
@@ -469,12 +475,10 @@ export const useChatStore = create<ChatStore>((set, get) => {
       const turn = turnBefore(run);
       beginRun(get, set, convId, run.startedAt);
       patch(convId, () => ({ activeRunId: runId }));
-      if (get().runningConversationId === convId) {
-        set({ activeNodeName: run.activeNodeName ?? null, activeTrajectory: run.activeTrajectory ?? [] });
-      }
       if (run.workflowId) loadExpectedDuration(convId, run.workflowId);
       const { onEvent, onError, onDone } = turnHandlers(get, set, turn);
-      turn.stream = subscribeRunEvents(runId, onEvent, onError, onDone, status.last_event_id);
+      // From its first event on, so that the steps, the plan and the count of tools are whole again.
+      turn.stream = subscribeRunEvents(runId, onEvent, onError, onDone);
       return;
     }
 

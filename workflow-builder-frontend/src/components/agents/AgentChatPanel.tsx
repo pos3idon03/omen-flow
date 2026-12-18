@@ -3,11 +3,12 @@ import { Send, Paperclip, X, Loader2, AlertCircle, MessageSquarePlus, Bot, User,
 import Button from '../shared/Button';
 import ActionArguments, { VisibleText } from '../shared/ActionArguments';
 import ActionReview, { ActionReviewCard } from '../shared/ActionReview';
-import { useKeptText } from '../../hooks/useKeptText';
+import KeptText from './KeptText';
 import ChatMarkdown from '../shared/ChatMarkdown';
 import MessageAttachments from '../shared/MessageAttachments';
 import MessageExportMenu from '../shared/MessageExportMenu';
 import ConversationExportMenu from '../shared/ConversationExportMenu';
+import RunStatus from '../shared/RunStatus';
 import WaitingForReviewer from '../shared/WaitingForReviewer';
 import { terminateThread, uploadAttachment } from '../../api/execution';
 import { streamAgentChat, resumeAgentChat, getChatHistory } from '../../api/agents';
@@ -17,6 +18,7 @@ import { useStop } from '../../hooks/useStop';
 import {
   afterRefusal, ANSWERED_LONG_AGO, isLastEvent, isQuestionOutdated, keptText, LEFT_QUESTION, questionOf, type Question,
 } from '../../utils/runQuestions';
+import { plansAfter, runSummary, type AgentPlan } from '../../utils/runProgress';
 import { isAboutTool } from '../../utils/actionReview';
 import { isConversationGone, isLost, isNotTaken, isTurnedAway, LOST_REQUEST, NO_LAST_EVENT } from '../../utils/failedRequest';
 import type { ApprovalDecision } from '../../types/approval';
@@ -30,20 +32,30 @@ interface ThinkingEntry {
   content: string;
 }
 
+/** What a run has said about itself. */
+interface Progress {
+  startedAt: number;
+  /** What it does now. None from a server that does not say it. */
+  status: string;
+  /** The plan that was reported last is at the end. */
+  plans: AgentPlan[];
+  tools: string[];
+}
+
+const newRun = (): Progress => ({ startedAt: Date.now(), status: '', plans: [], tools: [] });
+
 interface AgentChatPanelProps {
   agentId: string;
   /** Externally-selected thread; when set, history is loaded from the server. */
   selectedThreadId?: string | null;
   /** Fires when a new thread is created or thread changes during streaming. */
   onThreadChange?: (threadId: string | null) => void;
+  /** False while another panel is shown in its place. */
+  active?: boolean;
 }
 
-function ThinkingBlock({ entries, streaming = false }: { entries: ThinkingEntry[]; streaming?: boolean }) {
-  const [expanded, setExpanded] = useState(streaming);
-
-  useEffect(() => {
-    if (streaming) setExpanded(true);
-  }, [streaming]);
+function ThinkingBlock({ entries }: { entries: ThinkingEntry[] }) {
+  const [expanded, setExpanded] = useState(false);
 
   if (entries.length === 0) return null;
 
@@ -51,12 +63,13 @@ function ThinkingBlock({ entries, streaming = false }: { entries: ThinkingEntry[
     <div className="mb-2">
       <button
         type="button"
+        aria-expanded={expanded}
         onClick={() => setExpanded((v) => !v)}
         className="flex items-center gap-1 text-[10px] font-medium text-purple-400 hover:text-purple-300 transition-colors"
       >
         {expanded ? <ChevronDown size={10} /> : <ChevronRight size={10} />}
         <Brain size={10} />
-        Agent Reasoning {streaming && <Loader2 size={8} className="animate-spin ml-1" />}
+        Agent Reasoning
       </button>
       {expanded && (
         <div className="mt-1 pl-2 border-l-2 border-purple-500/40 space-y-1">
@@ -80,19 +93,25 @@ export default function AgentChatPanel({
   agentId,
   selectedThreadId,
   onThreadChange,
+  active = true,
 }: AgentChatPanelProps) {
   const [message, setMessage] = useState('');
-  useKeptText(message, setMessage);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [uploading, setUploading] = useState(false);
   const [running, setRunning] = useState(false);
   const [threadId, setThreadId] = useState<string | null>(selectedThreadId ?? null);
   const [messages, setMessages] = useState<AgentChatMessage[]>([]);
   const [streamingResponse, setStreamingResponse] = useState('');
-  const [streamingToolCalls, setStreamingToolCalls] = useState<string[]>([]);
   const [streamingThinking, setStreamingThinking] = useState<ThinkingEntry[]>([]);
   /** The attached file that the server reads now. */
   const [reading, setReading] = useState('');
+  const [progress, setProgress] = useState(newRun);
+  /** Also for the events that come before the next drawing. */
+  const progressRef = useRef(progress);
+  const tell = useCallback((change: Partial<Progress>) => {
+    progressRef.current = { ...progressRef.current, ...change };
+    setProgress(progressRef.current);
+  }, []);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [isNotLoaded, setNotLoaded] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -108,7 +127,7 @@ export default function AgentChatPanel({
   const deciding = !!question && !waiting;
   const waitingRef = useRef(waiting);
   waitingRef.current = waiting;
-  const followRef = useRef<{ runId: string; controller: AbortController } | null>(null);
+  const followRef = useRef<{ runId: string; controller: AbortController; isRunning?: boolean } | null>(null);
   /**
    * The thread whose messages are on the screen. Null in a new chat, undefined when it is neither:
    * a run that was left still writes, or a history was not loaded.
@@ -134,6 +153,8 @@ export default function AgentChatPanel({
 
   const stopFollowing = useCallback(() => {
     followRef.current?.controller.abort();
+    // Nothing more is heard of it, so nobody else says that it is over.
+    if (followRef.current?.isRunning) setRunning(false);
     followRef.current = null;
   }, []);
 
@@ -146,7 +167,6 @@ export default function AgentChatPanel({
 
   const clearStreaming = useCallback(() => {
     setStreamingResponse('');
-    setStreamingToolCalls([]);
     setStreamingThinking([]);
     setReading('');
   }, []);
@@ -222,10 +242,12 @@ export default function AgentChatPanel({
     }
   }, []);
 
+  const plan = progress.plans[progress.plans.length - 1];
+  const hasPlan = running && !!plan;
   // Before the effects of a card that comes with the same change: it scrolls its own top into view.
   useLayoutEffect(() => {
     scrollToBottom();
-  }, [messages, streamingResponse, streamingThinking, scrollToBottom]);
+  }, [messages, streamingResponse, streamingThinking, hasPlan, scrollToBottom]);
 
   const handleNewChat = useCallback(() => {
     shownThreadRef.current = running ? undefined : null;
@@ -252,7 +274,10 @@ export default function AgentChatPanel({
       const controller = waitForReviewer(runId, {
         onEvent: (event) => {
           setQuestion(null);
-          setRunning(!isLastEvent(event.type));
+          const isRunning = !isLastEvent(event.type);
+          if (!followRef.current?.isRunning) tell(newRun());
+          setRunning(isRunning);
+          if (followRef.current) followRef.current.isRunning = isRunning;
           handleEventRef.current(event as unknown as AgentChatEvent);
         },
         onError: (err) => {
@@ -268,7 +293,7 @@ export default function AgentChatPanel({
       });
       followRef.current = { runId, controller };
     },
-    [clearStreaming, clearQuestion, stopFollowing],
+    [clearStreaming, clearQuestion, stopFollowing, tell],
   );
 
   /** For an 'error' event and for a request that failed. `open` is the question that is certainly still open. */
@@ -301,9 +326,15 @@ export default function AgentChatPanel({
       } else if (event.type === 'chunk' && event.content) {
         setStreamingResponse((prev) => prev + event.content);
       } else if (event.type === 'tool_call' && event.name) {
-        setStreamingToolCalls((prev) => [...prev, event.name!]);
+        tell({ tools: [...progressRef.current.tools, event.name] });
+      } else if (event.type === 'status' && event.label && typeof event.label === 'string') {
+        tell({ status: event.label });
+      } else if (event.type === 'plan_progress') {
+        const agent = typeof event.node === 'string' ? event.node : '';
+        tell({ plans: plansAfter(progressRef.current.plans, event.steps, agent) });
       } else if (event.type === 'done') {
         clearStreaming();
+        const { plans, tools, startedAt } = progressRef.current;
         if (event.response) {
           setMessages((prev) => [
             ...prev,
@@ -313,6 +344,7 @@ export default function AgentChatPanel({
               content: event.response!,
               tool_calls: [],
               created_at: new Date().toISOString(),
+              run_summary: runSummary(plans, tools.length, Date.now() - startedAt),
             },
           ]);
         }
@@ -326,7 +358,7 @@ export default function AgentChatPanel({
         refuse(event);
       }
     },
-    [onThreadChange, clearStreaming, show, refuse, settle, reset],
+    [onThreadChange, clearStreaming, show, refuse, settle, reset, tell],
   );
   const handleEventRef = useRef(handleEvent);
   handleEventRef.current = handleEvent;
@@ -395,6 +427,7 @@ export default function AgentChatPanel({
     reset();
     runThreadRef.current = threadId;
     setRunning(true);
+    tell(newRun());
     clearStreaming();
     setError('');
     setNotice('');
@@ -429,7 +462,7 @@ export default function AgentChatPanel({
         refuse(reason);
       },
     );
-  }, [message, attachments, running, loadingHistory, agentId, threadId, listen, refuse, clearStreaming, reset]);
+  }, [message, attachments, running, loadingHistory, agentId, threadId, listen, refuse, clearStreaming, reset, tell]);
 
   const handleStop = () => {
     const runThread = runThreadRef.current;
@@ -451,6 +484,7 @@ export default function AgentChatPanel({
       reset();
       runThreadRef.current = threadId;
       setRunning(true);
+      tell(newRun());
       clearStreaming();
       setError('');
       setNotice('');
@@ -461,7 +495,7 @@ export default function AgentChatPanel({
         (reason) => refuse(reason, isNotTaken(reason) && !isConversationGone(reason) ? question : null),
       );
     },
-    [agentId, threadId, running, question, listen, refuse, clearStreaming, reset],
+    [agentId, threadId, running, question, listen, refuse, clearStreaming, reset, tell],
   );
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -473,6 +507,7 @@ export default function AgentChatPanel({
 
   return (
     <div className="flex flex-col h-full bg-spotify-darkgray rounded-lg border border-spotify-gray">
+      {active && <KeptText text={message} setText={setMessage} />}
       {/* Header */}
       <div className="flex items-center justify-between px-4 py-2 border-b border-spotify-gray shrink-0">
         <div className="flex items-center gap-2">
@@ -544,6 +579,7 @@ export default function AgentChatPanel({
               {msg.role === 'assistant' ? (
                 <>
                   <ChatMarkdown content={msg.content} />
+                  {msg.run_summary && <p className="mt-1.5 text-xs text-spotify-lightgray">{msg.run_summary}</p>}
                   {msg.content.trim() && (
                     <div className="mt-1.5">
                       <MessageExportMenu markdown={msg.content} />
@@ -568,13 +604,13 @@ export default function AgentChatPanel({
             <div className="w-6 h-6 rounded-full bg-spotify-green/20 flex items-center justify-center shrink-0 mt-0.5">
               <Bot size={12} className="text-spotify-green" />
             </div>
-            <div className="max-w-[85%] rounded-lg px-3 py-2 text-sm bg-spotify-gray/50 text-spotify-white">
+            <div className="max-w-[85%] rounded-lg px-3 py-2 text-sm bg-spotify-gray text-spotify-white">
               {streamingThinking.length > 0 && (
-                <ThinkingBlock entries={streamingThinking} streaming={running} />
+                <ThinkingBlock entries={streamingThinking} />
               )}
-              {streamingToolCalls.length > 0 && (
+              {running && !progress.status && progress.tools.length > 0 && (
                 <div className="flex flex-wrap gap-1 mb-2">
-                  {streamingToolCalls.map((name, i) => (
+                  {progress.tools.map((name, i) => (
                     <span
                       key={`${name}-${i}`}
                       className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-purple-500/15 text-purple-400 border border-purple-500/30"
@@ -585,12 +621,16 @@ export default function AgentChatPanel({
                 </div>
               )}
               {streamingResponse && <ChatMarkdown content={streamingResponse} />}
-              {running && !streamingResponse && (
-                <div className="flex items-center gap-2 text-purple-400">
-                  <Loader2 size={12} className="animate-spin shrink-0" />
-                  <span className="text-xs [overflow-wrap:anywhere]">
-                    {reading ? `Reading ${reading}...` : streamingThinking.length > 0 ? 'Executing...' : 'Reasoning...'}
-                  </span>
+              {running && (progress.status || plan || reading || !streamingResponse) && (
+                <div className={`bg-inherit w-[28rem] max-w-full ${streamingResponse ? 'mt-2' : ''}`}>
+                  <RunStatus
+                    top="-top-3"
+                    label={reading ? `Reading ${reading}...` : progress.status || 'Thinking…'}
+                    isHidden={!active}
+                    startedAt={progress.startedAt}
+                    plan={plan}
+                    hasOthers={progress.plans.length > 1}
+                  />
                 </div>
               )}
             </div>

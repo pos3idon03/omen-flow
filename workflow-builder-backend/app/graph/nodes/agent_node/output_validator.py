@@ -17,6 +17,7 @@ from typing import Any
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from app.features.workflow.agent_text import failed_text
+from app.features.workflow.live_status import tell
 from app.utils.llm_compat import has_tool_calls, invoke_model
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
@@ -184,6 +185,7 @@ async def _llm_validate(
         "INCOMPLETE means the agent described actions but didn't execute them, "
         "or left the task half-done."
     )
+    tell("checking")
     try:
         # Without the callbacks of the run: an agent's chat shows every answer that they report.
         response = await llm.ainvoke([HumanMessage(content=prompt)], config={"callbacks": []})
@@ -259,6 +261,7 @@ async def _complete_once(messages: list[Any], said: list[Any], retry: HumanMessa
         "fallbacks": work.fallbacks,
         "available_tool_names": list(work.tool_map.keys()),
     }
+    tell("thinking")
     reply = await invoke_model(
         work.llm_with_tools, work.manuals.added_to(messages + said + [retry], said, work.tool_map), **how,
     )

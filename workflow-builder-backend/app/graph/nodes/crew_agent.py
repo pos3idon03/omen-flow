@@ -30,7 +30,8 @@ from pydantic import BaseModel, Field
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
 from app.features.tools.attached_document_tool import READ, SEARCH
-from app.features.workflow.agent_text import failed_text, note
+from app.features.workflow.agent_text import failed_text, not_summed_up, note, or_what_was_found, what_was_found
+from app.features.workflow.live_status import tell
 from app.graph.nodes.agent_node.manuals import Manuals
 from app.graph.nodes.agent_node.tool_recovery_middleware import ToolRecoveryMiddleware
 from app.utils.image_upload import extract_and_upload_images, keep_notice
@@ -143,6 +144,7 @@ async def run_crew(
     fallbacks: list[FallbackModel] | None = None,
     GuardApprovalRequired: type[Exception] | None = None,
     manuals: Manuals | None = None,
+    pii_guard_config: dict[str, Any] | None = None,
 ) -> tuple[list[Any], str, list[dict[str, Any]]]:
     """Run the Team (Crew) loop.
 
@@ -275,10 +277,13 @@ async def run_crew(
             system_prompt=system_prompt,
             llm=llm,
             member_results=member_results,
+            pii_guard_config=pii_guard_config,
             adapter=adapter,
             tool_names=list(tool_map),
         )
         all_new_messages.extend(synth_msgs)
+    elif not pending_guard and "failure" in status and (told := what_was_found(member_results, pii_guard_config)):
+        all_new_messages.append(AIMessage(content=told))  # the status still says that the team has failed
 
     return all_new_messages, status, pending_guard
 
@@ -417,6 +422,7 @@ async def _synthesize_crew(
     member_results: list[str],
     adapter: VendorAdapter,
     tool_names: list[str],
+    pii_guard_config: dict[str, Any] | None = None,
 ) -> list[Any]:
     """Combine all member contributions into a final coherent answer."""
     results_block = "\n\n".join(member_results)
@@ -436,12 +442,14 @@ async def _synthesize_crew(
     synth_context.extend(m for m in messages if not isinstance(m, SystemMessage))
     synth_context.append(synthesis_instruction)
 
+    tell("writing")
     try:
         response = await ask_for_text(llm, synth_context, adapter, tool_names)
+        response = or_what_was_found(response, member_results, pii_guard_config)
         response.content = keep_notice(response.content, member_results)
         return [synthesis_instruction, response]
     except Exception as e:
         logger.error("Crew synthesis failed: %s", name_for_logs(e))
-        return [synthesis_instruction, AIMessage(content=failed_text(e))]
+        return [synthesis_instruction, AIMessage(content=not_summed_up(e, member_results, pii_guard_config))]
 
 

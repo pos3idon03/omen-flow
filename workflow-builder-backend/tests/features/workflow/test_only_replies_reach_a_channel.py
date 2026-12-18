@@ -100,7 +100,7 @@ async def test_a_crew_that_finishes_at_once_has_no_text_to_show(from_slack, deci
 async def test_the_notes_of_a_crew_do_not_hide_what_a_member_said(from_slack, team, decides):  # noqa: F811
     decides(ann(), ENOUGH)
     team.says("The draft", "")  # the synthesis is empty
-    assert await from_slack("crew", crew_config=CREW) == ["The draft"]
+    assert await from_slack("crew", crew_config=CREW) == [f"{agent_text.NOT_SUMMED_UP}\n\n[Ann] The draft"]
 
 
 async def test_the_same_in_the_queue_after_an_approval(begin, answer, said):  # noqa: F811
@@ -251,7 +251,8 @@ async def test_a_failure_is_told_without_its_text(
     monkeypatch.setattr("app.utils.llm_compat.invoke._TRANSIENT_BASE_DELAY", 0)
     decides(*decisions)
     team.says(*script)
-    assert await from_slack(mode, **config) == [FAILED]
+    found = {("member",): "[Ann] member", ("1", "2"): "**Pro**: 1\n\n**Contra**: 2"}.get(tuple(script))
+    assert await from_slack(mode, **config) == [f"{agent_text.NOT_SUMMED_UP}\n\n{found}" if found else FAILED]
     logged = [r.getMessage() for r in caplog.records if r.name.startswith("app.graph")]
     assert any("RuntimeError" in line for line in logged)
     assert not any(SECRET in line for line in logged)

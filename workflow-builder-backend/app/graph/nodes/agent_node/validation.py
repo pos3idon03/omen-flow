@@ -7,6 +7,8 @@ from langchain_core.messages import AIMessage, HumanMessage
 
 from app.features.evaluation.task_judge import validate_agent_task
 from app.features.observability import activity_manager
+from app.features.workflow.agent_text import answer_in, best_answer, is_failed_text, is_incomplete, mark_parts, plain
+from app.features.workflow.live_status import tell
 from app.graph.nodes.node_utils import normalize_node_name, steps_at_work
 from app.utils.image_upload import MARKDOWN_IMAGE_RE, NOT_STORED
 from app.utils.llm_content import extract_text_content
@@ -99,15 +101,23 @@ async def validate_and_retry(
     where *judge_status* is ``"evaluated"``, ``"skipped"``, or ``"error"``. With
     ``waiting`` the retry stopped at calls that a reviewer must see first, and
     *messages* is the conversation to go on from.
-    When a retry has failed, *messages* holds all attempts, as their tools have run.
+    When a retry has failed, *messages* holds all attempts, as their tools have run. At the end is the best answer of them,
+    see ``best_answer``: that the last attempt broke off does not take it away.
     """
     node_name = work.settings.node_name
     tools_available = sorted(work.tool_map)
     current_messages = all_messages = new_messages
     current_status = status
+    attempts: list[AIMessage] = []  # the answer of each
+
+    def with_the_best(messages: list[Any]) -> list[Any]:
+        mark_parts(attempts)  # nobody is shown the others
+        best = best_answer(attempts, in_json=work.settings.output_format == "json")
+        return [*messages, best] if best else messages
 
     for attempt in range(max_retries + 1):
         agent_output = _last_text(current_messages)
+        _add_answer(attempts, current_messages)
         if accepted := await _needs_no_judge(agent_output, current_messages, tools_available, node_name, state, log_event):
             reason, judge_status = accepted
             return True, reason, current_messages, current_status, judge_status, []
@@ -140,6 +150,10 @@ async def validate_and_retry(
                 "Agent '%s' task validation exhausted after %d retries",
                 node_name, max_retries,
             )
+            if _is_whole(current_messages):
+                mark_parts(attempts[:-1])
+            else:
+                all_messages = with_the_best(all_messages)
             return False, result.reason, all_messages, "failure:task_unsatisfied", "evaluated", []
 
         await log_event(state, "task_validation_failed")
@@ -168,16 +182,27 @@ async def validate_and_retry(
 
             if current_status.startswith("failure"):
                 await log_event(state, "task_validation_exhausted")
-                return False, f"retry failed: {current_status}", all_messages, current_status, "evaluated", []
+                _add_answer(attempts, current_messages)
+                return False, f"retry failed: {current_status}", with_the_best(all_messages), current_status, "evaluated", []
 
         except Exception as exc:
             logger.error(
                 "Agent '%s' retry execution failed: %s", node_name, type(exc).__name__,
             )
             reason = type(exc).__name__
-            return False, f"retry error: {reason}", all_messages, f"failure:retry_error:{reason}", "error", []
+            return False, f"retry error: {reason}", with_the_best(all_messages), f"failure:retry_error:{reason}", "error", []
 
     return True, "", current_messages, current_status, "evaluated", []
+
+
+def _add_answer(attempts: list[AIMessage], messages: list[Any]) -> None:
+    if answer := answer_in(messages).message:
+        attempts.append(answer)
+
+
+def _is_whole(messages: list[Any]) -> bool:
+    text = plain(message.content) if (message := answer_in(messages).message) else ""
+    return bool(text) and not is_failed_text(text) and not is_incomplete(text)
 
 
 def _last_text(messages: list[Any]) -> str:
@@ -248,6 +273,7 @@ async def _ask_the_judge(
     plan = state.get("plan") or []
     step_index = steps_at_work(state).get(normalize_node_name(node_name), state.get("step_index", 0))
     context = activity_manager.build_state_context(state)
+    tell("checking")
     result = await validate_agent_task(
         task_instruction=scoped_instruction,
         agent_output=agent_output,

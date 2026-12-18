@@ -24,7 +24,7 @@ BUILDER_PAGES = [
     ("/workflows/{workflow}/nodes/{node}", "Clerk", "Save Changes"),
     ("/agents", "Agents", "Create Agent"),
     ("/agents/{agent}", "{agent_name}", "Save Changes"),
-    ("/agents/planner", "Agent Planner", "New Chat"),
+    ("/agents/planner", "New agent", "New Chat"),
     ("/job-positions", "Job Positions", "Create Job Position"),
     ("/job-positions/{position}", "Position", "Save"),
     ("/approvals", "Approvals", "Refresh"),

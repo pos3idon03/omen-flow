@@ -16,6 +16,7 @@ from langchain_core.messages import AIMessage
 
 from app.features.evaluation.eval_utils import detect_successful_task_completion
 from app.features.evaluation.task_judge import validate_agent_task
+from app.features.workflow.live_status import tell
 from app.graph.nodes.node_utils import handoff_of, normalize_node_name, own_tool_results, steps_at_work
 from app.graph.state import (
     WorkflowState,
@@ -208,6 +209,7 @@ async def create_evaluator_node(config: dict[str, Any]) -> Callable:
                 )
 
             plan_context = _build_plan_context(plan, step_idx)
+            tell("checking")
             validation = await validate_agent_task(
                 task_instruction=task_description,
                 agent_output=agent_output,

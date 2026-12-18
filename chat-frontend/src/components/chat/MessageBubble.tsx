@@ -86,6 +86,10 @@ export default function MessageBubble({ message }: MessageBubbleProps) {
           </p>
         )}
 
+        {message.runSummary && (
+          <p className="mt-1.5 text-xs text-spotify-lightgray break-words">{message.runSummary}</p>
+        )}
+
         {isAssistant && evaluation && (
           <TrustPanel evaluation={evaluation} />
         )}

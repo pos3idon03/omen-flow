@@ -91,9 +91,11 @@ describe('AgentChatPanel attachment display', () => {
     await ask();
     say({ type: 'thread_id', thread_id: 'new-thread-123' });
     say({ type: 'doc_progress', filename: 'report.pdf' });
-    expect(screen.getByText('Reading report.pdf...')).toBeInTheDocument();
+    // Each text of the line stays for a second.
+    const aSecond = { timeout: 3000 };
+    expect(await screen.findByText('Reading report.pdf...', {}, aSecond)).toBeInTheDocument();
     say({ type: 'doc_done', filename: 'report.pdf' });
-    expect(screen.queryByText(/^Reading/)).not.toBeInTheDocument();
+    expect(await screen.findByText('Thinking…', {}, aSecond)).toBeInTheDocument();
 
     say({ type: 'doc_progress', filename: 'report.pdf' });
     say({ type: 'error', message: 'No.' });

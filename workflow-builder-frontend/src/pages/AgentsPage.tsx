@@ -374,7 +374,7 @@ export default function AgentsPage() {
             label="Planner Input"
             value={plannerIntent}
             onChange={(e) => setPlannerIntent(e.target.value)}
-            placeholder="Describe what this agent should do. Use Generate to open the planner page."
+            placeholder="Describe what this agent should do. Use Plan with AI to open the planner page."
             rows={4}
           />
           <div className="flex justify-end gap-2 pt-2">
@@ -386,7 +386,7 @@ export default function AgentsPage() {
               onClick={handleGenerate}
               disabled={!plannerIntent.trim() && !newName.trim() && !newDesc.trim()}
             >
-              Generate
+              Plan with AI
             </Button>
             <Button
               onClick={handleCreate}

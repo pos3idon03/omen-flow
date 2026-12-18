@@ -37,6 +37,9 @@ components/shared/ActionReview.tsx
 components/shared/CopyField.tsx
 components/shared/MessageExportMenu.tsx
 components/shared/ModelImage.tsx
+components/shared/PlanProgress.tsx
+components/shared/RunStatus.tsx
+components/shared/RunTimer.tsx
 components/shared/ShownLink.tsx
 components/shared/VoiceRecorder.tsx
 components/shared/WaitingForReviewer.tsx
@@ -45,6 +48,7 @@ hooks/useDialog.ts
 hooks/useFocusIfLost.ts
 hooks/useKeptText.ts
 hooks/usePicture.ts
+hooks/useSteady.ts
 hooks/useStop.ts
 pages/ForgotPasswordPage.tsx
 pages/ResetPasswordPage.tsx
@@ -56,6 +60,7 @@ utils/closedQuestion.ts
 utils/failedRequest.ts
 utils/firstPress.ts
 utils/formatApiErrorMessage.ts
+utils/runProgress.ts
 utils/runQuestions.ts
 utils/runtimeConfig.ts
 utils/sanitizeRedirect.ts

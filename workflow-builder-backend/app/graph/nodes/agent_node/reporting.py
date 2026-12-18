@@ -9,6 +9,7 @@ from langchain_core.messages import AIMessage
 
 from app.features.observability import activity_manager
 from app.features.workflow.agent_text import is_note, limit_note, plain
+from app.features.workflow.live_status import tell
 from app.graph.state import WorkflowState
 from app.models.agent_feedback import AgentFeedback, _HANDOFF_MAX_LEN, _SUMMARY_MAX_LEN
 from app.utils.agent_status_bus import AgentStatusBus, AgentStatusEvent
@@ -40,6 +41,8 @@ class Reporter:
     bus: AgentStatusBus | None = None
 
     async def status(self, status: str, detail: str = "") -> None:
+        if status == "thinking":  # for the chat. Its tools are told where they run
+            tell(status)
         if self.bus:
             await self.bus.publish(AgentStatusEvent(
                 node_id=self.node_id,

@@ -77,6 +77,15 @@ describe('AgentChatPanel with a reviewer', () => {
     });
   });
 
+  it('is free again when a new chat begins while the run goes on after the answer', async () => {
+    const user = await startAndWait();
+    await act(async () => follow({ type: 'chunk', content: 'Going on' }));
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /new chat/i }));
+    expect(followed.signal.aborted).toBe(true);
+    expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument();
+  });
+
   it.each(['approvals_page', 'slack'])('waits for the reviewer when it asks through %s', async (channel) => {
     await start();
     await asks((e) => chat(e), { notification_channel: channel });
@@ -111,7 +120,7 @@ describe('AgentChatPanel with a reviewer', () => {
     expect(screen.getByText('Waiting for a reviewer')).toBeInTheDocument();
     expect(screen.getByText('Send report')).toBeInTheDocument();
     expect(vi.mocked(followRun).mock.calls.map((c) => c[0])).toEqual(['run-after', 'run-third']);
-    expect(screen.queryByText('Reasoning...')).not.toBeInTheDocument();
+    expect(screen.queryByText('Thinking…')).not.toBeInTheDocument();
   });
 
   it('shows why it could not go on', async () => {
@@ -722,10 +731,11 @@ describe('AgentChatPanel with a reviewer', () => {
   it('shows no spinner beside an error', async () => {
     await start();
     await act(async () => chat({ type: 'thinking', content: 'Let me see.' }));
-    expect(screen.getByText('Executing...')).toBeInTheDocument();
+    expect(screen.getByText('Thinking…')).toBeInTheDocument();
     await act(async () => chat({ type: 'error', message: 'No model.' }));
     expect(screen.getByRole('alert')).toHaveTextContent('No model.');
-    expect(screen.queryByText(/Executing|Reasoning\.\.\./)).not.toBeInTheDocument();
+    expect(screen.queryByTestId('run-status')).not.toBeInTheDocument();
+    act(() => screen.getByRole('button', { name: 'Agent Reasoning' }).click());
     expect(screen.getByText('Let me see.')).toBeInTheDocument();
     await act(async () => chatEnds());
     expect(screen.getByRole('alert')).toHaveTextContent('No model.');

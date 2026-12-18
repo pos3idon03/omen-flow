@@ -58,8 +58,6 @@ function seedAutoConversation() {
     running: false,
     runStartedAt: null,
     streamingContent: '',
-    activeThinking: [],
-    activeToolCalls: [],
     activeTrajectory: [],
     activeRoutingSteps: [],
     activeDocumentProgress: null,

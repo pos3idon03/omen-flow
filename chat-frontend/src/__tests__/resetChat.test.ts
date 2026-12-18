@@ -39,8 +39,6 @@ describe('chatStore.resetChat', () => {
       uploading: false,
       streamingContent: '',
       activeNodeName: null,
-      activeThinking: [],
-      activeToolCalls: [],
       loadingHistory: false,
       hasMore: {},
       pendingRouteMatch: null,
@@ -52,8 +50,6 @@ describe('chatStore.resetChat', () => {
       activeConversationId: 'conv-1',
       streamingContent: 'partial response...',
       activeNodeName: 'agent-1',
-      activeThinking: ['thinking...'],
-      activeToolCalls: ['search'],
       pendingRouteMatch: {
         conversationId: 'conv-1',
         userMessage: 'hello',
@@ -70,8 +66,6 @@ describe('chatStore.resetChat', () => {
     expect(state.activeConversationId).toBeNull();
     expect(state.streamingContent).toBe('');
     expect(state.activeNodeName).toBeNull();
-    expect(state.activeThinking).toEqual([]);
-    expect(state.activeToolCalls).toEqual([]);
     expect(state.pendingRouteMatch).toBeNull();
     expect(state.running).toBe(false);
   });

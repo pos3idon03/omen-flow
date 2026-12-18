@@ -27,7 +27,7 @@ describe('AgentChatPanel thinking display', () => {
     capturedOnDone = null;
   });
 
-  it('shows "Reasoning..." when running with no thinking content yet', async () => {
+  it('says Thinking… when running with no thinking content yet', async () => {
     const user = userEvent.setup();
     render(<AgentChatPanel agentId="a1" />);
 
@@ -35,7 +35,7 @@ describe('AgentChatPanel thinking display', () => {
     await user.type(input, 'Hello');
     await user.click(screen.getByRole('button', { name: /send/i }));
 
-    expect(screen.getByText('Reasoning...')).toBeInTheDocument();
+    expect(screen.getByText('Thinking…')).toBeInTheDocument();
   });
 
   it('renders thinking content from thinking events', async () => {
@@ -50,8 +50,8 @@ describe('AgentChatPanel thinking display', () => {
       capturedOnEvent?.({ type: 'thinking', content: 'Let me analyze the data.' });
     });
 
+    await user.click(screen.getByRole('button', { name: 'Agent Reasoning' }));
     expect(screen.getByText('Let me analyze the data.')).toBeInTheDocument();
-    expect(screen.getByText('Agent Reasoning')).toBeInTheDocument();
   });
 
   it('renders tool calls with purple styling in thinking block', async () => {
@@ -69,7 +69,7 @@ describe('AgentChatPanel thinking display', () => {
     expect(screen.getByText('web_search')).toBeInTheDocument();
   });
 
-  it('shows "Executing..." label when thinking content exists but no response yet', async () => {
+  it('still says Thinking… when thinking content exists but no response yet', async () => {
     const user = userEvent.setup();
     render(<AgentChatPanel agentId="a1" />);
 
@@ -81,7 +81,7 @@ describe('AgentChatPanel thinking display', () => {
       capturedOnEvent?.({ type: 'thinking', content: 'Processing...' });
     });
 
-    expect(screen.getByText('Executing...')).toBeInTheDocument();
+    expect(screen.getByText('Thinking…')).toBeInTheDocument();
   });
 
   it('clears thinking on done event', async () => {
@@ -96,6 +96,7 @@ describe('AgentChatPanel thinking display', () => {
       capturedOnEvent?.({ type: 'thinking', content: 'Working...' });
     });
 
+    await user.click(screen.getByRole('button', { name: 'Agent Reasoning' }));
     expect(screen.getByText('Working...')).toBeInTheDocument();
 
     act(() => {

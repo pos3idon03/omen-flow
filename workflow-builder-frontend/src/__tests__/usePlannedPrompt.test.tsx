@@ -60,7 +60,7 @@ const use = async () => userEvent.click(await screen.findByRole('button', USE));
 async function saved() {
   await tab('General');
   await userEvent.type(field('Name'), 'Planner');
-  await userEvent.click(screen.getByRole('button', { name: /Save Changes/ }));
+  await userEvent.click(screen.getByRole('button', { name: 'Create agent' }));
   await waitFor(() => expect(api.createAgent).toHaveBeenCalled());
   return vi.mocked(api.createAgent).mock.calls[0][0].config as Record<string, never>;
 }
@@ -73,7 +73,7 @@ describe('"Use this prompt"', () => {
     expect((field('Execution Protocol (SOP)') as HTMLTextAreaElement).value).toMatch(/^\*\*Step 1:\*\*[^]*with Word\.$/);
     expect(field('Constraints')).toHaveValue('#### Negative Constraints\n- Never invent a number.');
     expect(field('Output Structure')).toHaveValue(STRUCTURE);
-    expect(said()).toMatch(/not saved yet.*Tools added: Word\..*Not found: Crystal Ball/);
+    expect(said()).toMatch(/not saved yet.*Tools added: Word\..*Not found: Crystal Ball.*Press Create agent to save it\.$/);
     expect(api.createAgent).not.toHaveBeenCalled();
 
     // Also when another tab was opened since. Nothing would be lost, so nothing is asked.
@@ -96,7 +96,7 @@ describe('"Use this prompt"', () => {
     await tab('Skills');
     await userEvent.click(screen.getByRole('button', { name: /Custom/ }));
     await userEvent.click(screen.getByRole('checkbox', { name: /Excel/ }));
-    await userEvent.type(screen.getByPlaceholderText(/Describe the agent/), 'A planner{Enter}');
+    await userEvent.type(screen.getByPlaceholderText('Describe what the agent should do...'), 'A planner{Enter}');
     await act(async () => {
       send({ type: 'awaiting_tool_selection', message: CHOOSE, planner_analysis: {}, recommended_tools: ['Word', 'Reader', 'crawl4ai'].map((name) => ({ name, reason: '' })) });
     });
@@ -110,6 +110,17 @@ describe('"Use this prompt"', () => {
     await use();
     expect(said()).not.toMatch(/Not found/);
     expect((await saved()).skills).toEqual(skills);
+  });
+
+  it('adds no tool when several have its name, and says so; a name goes before a source', async () => {
+    act(() => useToolStore.setState({
+      tools: [tool('w1', 'Word'), tool('w2', 'Word'), tool('c', 'Crystal Ball'), tool('s', 'Other', 'crystal ball')] as never,
+    }));
+    await openOlder();
+    await use();
+    expect(said()).toMatch(/Tools added: Crystal Ball\. More than one tool is called: Word\. Choose in the Skills tab\./);
+    expect(said()).not.toMatch(/Not found/);
+    expect((await saved()).skills).toEqual(['c']);
   });
 
   it('asks before it replaces what the person wrote, and changes nothing on Cancel', async () => {
@@ -157,8 +168,17 @@ describe('"Use this prompt"', () => {
   });
 });
 
+it('the title says that this is a new agent, and follows its name', async () => {
+  expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^New agent$/);
+  await userEvent.type(field('Name'), 'Planner');
+  expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^New agent: Planner$/);
+  await userEvent.clear(field('Name'));
+  await userEvent.type(field('Name'), ' ');
+  expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^New agent$/);
+});
+
 it('an error of the planner is shown in the words of the server', async () => {
-  await userEvent.type(screen.getByPlaceholderText(/Describe the agent/), 'A planner{Enter}');
+  await userEvent.type(screen.getByPlaceholderText('Describe what the agent should do...'), 'A planner{Enter}');
   const why = 'The key of gemini is not valid. Check it in LLM Vendors.';
   await act(async () => send({ type: 'error', content: why }));
   expect(screen.getByRole('alert')).toHaveTextContent(why);

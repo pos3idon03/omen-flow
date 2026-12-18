@@ -49,8 +49,6 @@ describe('hydrate preserves in-memory messages', () => {
       activeDocumentProgress: null,
       expectedDuration: null,
       completionData: null,
-      activeThinking: [],
-      activeToolCalls: [],
       activeTrajectory: [],
     });
   });

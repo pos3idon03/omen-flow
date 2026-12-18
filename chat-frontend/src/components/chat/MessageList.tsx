@@ -19,6 +19,7 @@ export default function MessageList({ children }: MessageListProps) {
   const activeId = useChatStore((s) => s.activeConversationId);
   const hasMore = useChatStore((s) => activeId ? s.hasMore[activeId] ?? false : false);
   const loadMoreMessages = useChatStore((s) => s.loadMoreMessages);
+  const hasPlan = useChatStore((s) => isRunningHere(s) && s.activePlans.length > 0);
   const completionData = useChatStore((s) => s.completionData);
 
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -31,6 +32,17 @@ export default function MessageList({ children }: MessageListProps) {
   useLayoutEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [lastId, completionData]);
+  // The dialog comes after the message that began the run.
+  useLayoutEffect(() => {
+    if (running) bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [running]);
+  // It grows with its plan. Whoever reads further up stays there.
+  useLayoutEffect(() => {
+    const box = scrollContainerRef.current;
+    if (hasPlan && box && box.scrollHeight - box.scrollTop - box.clientHeight < 240) {
+      bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [hasPlan]);
 
   const handleIntersect = useCallback(
     (entries: IntersectionObserverEntry[]) => {

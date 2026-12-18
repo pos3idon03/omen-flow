@@ -1,15 +1,9 @@
 import { useState, useEffect } from 'react';
 import { Clock } from 'lucide-react';
+import { formatElapsed } from '../../utils/runProgress';
 
 interface RunTimerProps {
   startedAt: number;
-}
-
-function formatElapsed(ms: number): string {
-  const totalSec = Math.floor(ms / 1000);
-  const min = Math.floor(totalSec / 60);
-  const sec = totalSec % 60;
-  return `${min}:${sec.toString().padStart(2, '0')}`;
 }
 
 export default function RunTimer({ startedAt }: RunTimerProps) {
@@ -25,10 +19,8 @@ export default function RunTimer({ startedAt }: RunTimerProps) {
 
   return (
     <span className="inline-flex items-center gap-1 text-[10px] text-spotify-lightgray font-medium tabular-nums">
-      <Clock size={10} />
+      <Clock size={10} aria-hidden />
       {formatElapsed(elapsed)}
     </span>
   );
 }
-
-export { formatElapsed };

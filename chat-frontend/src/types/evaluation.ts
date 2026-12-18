@@ -16,5 +16,4 @@ export interface AgentEvaluation {
 export interface TrajectoryStep {
   node: string;
   status: 'active' | 'completed';
-  tools: string[];
 }

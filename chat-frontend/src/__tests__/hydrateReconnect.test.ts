@@ -55,8 +55,6 @@ describe('hydrate reconnection', () => {
       activeDocumentProgress: null,
       expectedDuration: null,
       completionData: null,
-      activeThinking: [],
-      activeToolCalls: [],
       activeTrajectory: [],
     });
   });
@@ -121,15 +119,14 @@ describe('hydrate reconnection', () => {
       expect.any(Function),
       expect.any(Function),
       expect.any(Function),
-      '100-0',
     );
 
     const onEvent = (subscribeRunEvents as Mock).mock.calls[0][1];
     expect(onEvent).not.toBe(expect.any(Function));
     expect(typeof onEvent).toBe('function');
 
-    onEvent({ type: 'thinking', content: 'Pondering...' });
-    expect(useChatStore.getState().activeThinking).toContain('Pondering...');
+    onEvent({ type: 'status', phase: 'tool', label: 'Reading web pages' });
+    expect(useChatStore.getState().activeStatus).toBe('Reading web pages');
   });
 
   it('processes chunk events to build trajectory on reconnect', async () => {

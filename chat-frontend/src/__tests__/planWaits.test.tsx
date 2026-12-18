@@ -68,6 +68,16 @@ async function waiting() {
   return user;
 }
 
+it('a status of an agent changes nothing in a plan, which shows its steps itself', async () => {
+  await start();
+  await execute();
+  await connections[0].push({ type: 'step_start', step: 1 });
+  const before = document.body.textContent;
+  await connections[0].push({ type: 'status', phase: 'tool', label: 'Reading web pages' } as unknown as DeepAgentSSEEvent);
+  expect(document.body.textContent).toBe(before);
+  expect(useDeepAgentStore.getState()).toMatchObject({ activeStep: 1, planStatus: 'executing' });
+});
+
 describe('the end of a plan', () => {
   beforeEach(start);
 

@@ -49,6 +49,13 @@ Run the tests of an app with `npm test` in its folder.
 | A new message does not replace a plan that works or waits | `messageWhilePlanRuns` | - |
 | Only the newest plan can be approved | `approvalAfterReload`, `planCard` | - |
 | A run at its step limit is not called complete | `runEnds` | `LiveViewTable` |
+| While an agent works, one line says what it does now: the newest action, each for at least a second, and after a reload not the old ones one after another | `runProgress` | `agentChatProgress` |
+| The plan of an agent is shown as counts with the step at work, and whole on request; a failed step is called failed in both | `runProgress` | `agentChatProgress` |
+| A hidden test chat goes on without announcing anything, and is right on return; after a reviewer's answer the status, plan and time are of the run that goes on | - | `agentChatProgress` |
+| The test chat shows the reasoning of an agent only on request | - | `agentChatProgress`, `agentThinking` |
+| What a run does now is shown only in its own conversation, and is there again on the way back | `runProgress` | - |
+| A server that does not say what an agent does, or says something unknown, changes nothing else on the screen | `runProgress`, `planWaits` | `agentChatProgress` |
+| The steps, tools and time of an answer are one line at it, in the chat also after a reload; none without a plan and tools | `runProgress` | `agentChatProgress` |
 | A step of a plan that failed is called failed, and its plan "Not complete", also after a reload | `planWaits` | - |
 | A failed test run or tool test is not called a success | - | `SimulatorPage`, `saveRefused` |
 | Where a tool that needs a reviewer is not run (tool playground, instruction test, comparison of models), the whole reason is in sight | - | `guardedToolNotRun` |
@@ -106,7 +113,11 @@ Run the tests of an app with `npm test` in its folder.
 | nginx logs no address that is a key: links to files and those of bots (`nginx.conf`) | `pagePolicy` | `pagePolicy` |
 | The page itself loads pictures only from its own address, is in no frame of another page, and looks up no names of links ahead (`nginx.conf`) | `pagePolicy` | `pagePolicy` |
 | A finished prompt of the planner is divided only at its numbered headings, also when its document has headings of its own; any other answer offers no "Use this prompt" | - | `parsePlannedPrompt`, `usePlannedPrompt` |
-| "Use this prompt" fills the prompt and adds the ticked tools, names those it did not find, asks before it replaces what the person wrote, drops the link to the library, and saves nothing | - | `usePlannedPrompt` |
+| "Use this prompt" fills the prompt and adds the ticked tools, names those it did not find or that several tools are called, leaves no field of the prompt without a value, asks before it replaces what the person wrote, drops the link to the library, names the button that saves, and saves nothing | - | `usePlannedPrompt`, `planPromptOfAgent` |
+| The planner page says in its title that this is a new agent, and its button creates it | - | `usePlannedPrompt` |
+| A Builder can plan the prompt of an agent that exists on its own page: what was not saved stays, saving changes this agent, and nothing of it goes to the next agent | - | `planPromptOfAgent` |
+| Going from the chat of an agent to the planner and back loses nothing: typed text, an open question or choice of tools, a reply that goes on; the sign-in keeps the text of the one that is shown | - | `planPromptOfAgent` |
+| A new chat can begin while a run goes on after the answer of a reviewer | - | `agentChatReviewer` |
 | An error of the planner is shown in the words of the server | - | `usePlannedPrompt` |
 | A message or conversation that cannot be exported says why | `MessageExport` (messages) | `MessageExport`, `ConversationExport` |
 | Nothing but spaces is not sent; a very long text is sent complete | `typedText` | `typedText` |

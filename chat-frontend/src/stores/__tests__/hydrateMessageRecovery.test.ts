@@ -65,8 +65,6 @@ describe('hydrate message recovery', () => {
       activeDocumentProgress: null,
       expectedDuration: null,
       completionData: null,
-      activeThinking: [],
-      activeToolCalls: [],
       activeTrajectory: [],
     });
   });

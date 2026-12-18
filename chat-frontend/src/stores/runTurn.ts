@@ -9,8 +9,9 @@ import { terminateRun } from '../api/runs';
 import { waitForReviewer } from '../api/waitForReviewer';
 import { isConversationGone, isLost, isNotTaken, isRefused, isTurnedAway, CONVERSATION_GONE, LOST_REQUEST, NO_LAST_EVENT } from '../utils/failedRequest';
 import { afterRefusal, isLastEvent, isQuestionOutdated, keptText, questionOf, type Question } from '../utils/runQuestions';
+import { plansAfter, runSummary } from '../utils/runProgress';
 import { showStop } from '../utils/stopOutcome';
-import { clearActiveRun, updatePersistedRunProgress } from './activeRun';
+import { clearActiveRun } from './activeRun';
 import { useApprovalStore } from './approvalStore';
 import { sameSession } from './session';
 
@@ -50,7 +51,24 @@ export interface Turn {
   /** The message of a new request. */
   messageId?: string;
   saving?: Promise<void>;
+  /** How far it is, also while another run is on the screen. */
+  progress?: RunProgress;
+  /** How many tools it has used. */
+  tools?: number;
 }
+
+/** Nothing is known yet about what a run does. */
+const NO_PROGRESS = {
+  activeNodeName: null,
+  activeStatus: null,
+  activePlans: [],
+  activeAgents: [],
+  activeTrajectory: [],
+  activeRoutingSteps: [],
+  activeDocumentProgress: null,
+} satisfies Partial<ChatStore>;
+
+type RunProgress = Pick<ChatStore, keyof typeof NO_PROGRESS>;
 
 /** No run is shown. */
 export const IDLE = {
@@ -58,12 +76,7 @@ export const IDLE = {
   runStartedAt: null,
   runningConversationId: null,
   streamingContent: '',
-  activeNodeName: null,
-  activeThinking: [],
-  activeToolCalls: [],
-  activeTrajectory: [],
-  activeRoutingSteps: [],
-  activeDocumentProgress: null,
+  ...NO_PROGRESS,
 } satisfies Partial<ChatStore>;
 
 /** Whether the conversation on the screen is the one with the run that is shown. */
@@ -360,7 +373,7 @@ export function conversationsOf(get: Get, set: Set) {
 
 /** Shows the run of this conversation as the one that is at work. */
 export const shownRun = (convId: string, startedAt = atWork.get(convId)?.startedAt ?? null) => ({
-  ...IDLE, running: true, runStartedAt: startedAt, runningConversationId: convId,
+  ...IDLE, ...atWork.get(convId)?.progress, running: true, runStartedAt: startedAt, runningConversationId: convId,
 });
 
 /** A run begins in this conversation. It is shown, unless the run on the screen is another one. */
@@ -407,29 +420,33 @@ export function turnHandlers(get: Get, set: Set, turn: Turn) {
     if (turn.runId && !isLost) clearActiveRun(turn.runId);
   };
 
-  /** Steps and thoughts. Another conversation can have taken their place on the screen. */
+  /** Another conversation can have taken the place of this one on the screen: then it is shown on the way back. */
   const showProgress = (event: SSEEvent) => {
-    if (get().runningConversationId !== convId) return;
-    const { activeThinking, activeToolCalls, activeTrajectory, activeRoutingSteps, activeDocumentProgress } = get();
-    if (activeDocumentProgress && !event.type.startsWith('doc_')) set({ activeDocumentProgress: null });
+    const progress = (turn.progress ??= NO_PROGRESS);
+    const { activePlans, activeAgents, activeTrajectory, activeRoutingSteps, activeDocumentProgress } = progress;
+    const show = (change: Partial<RunProgress>) => {
+      turn.progress = { ...(turn.progress ?? progress), ...change };
+      if (get().runningConversationId === convId) set(change);
+    };
+    if (activeDocumentProgress && !event.type.startsWith('doc_')) show({ activeDocumentProgress: null });
+    const agent = typeof event.node === 'string' ? event.node : '';
+    if (agent && ['chunk', 'status', 'plan_progress'].includes(event.type) && !activeAgents.includes(agent)) {
+      show({ activeAgents: [...activeAgents, agent] });
+    }
 
-    if (event.type === 'thinking' && event.content) {
-      set({ activeThinking: [...activeThinking, event.content] });
+    if (event.type === 'status' && event.label && typeof event.label === 'string') {
+      show({ activeStatus: event.label });
+    } else if (event.type === 'plan_progress') {
+      show({ activePlans: plansAfter(activePlans, event.steps, agent) });
     } else if (event.type === 'tool_call' && event.name) {
-      const { name } = event;
-      set({
-        activeToolCalls: [...activeToolCalls, name],
-        activeTrajectory: activeTrajectory.map((step, i) =>
-          i === activeTrajectory.length - 1 ? { ...step, tools: [...step.tools, name] } : step),
-      });
+      turn.tools = (turn.tools ?? 0) + 1;
     } else if (event.type === 'chunk' && event.node) {
       const steps = activeTrajectory.map((s) => (s.status === 'active' ? { ...s, status: 'completed' as const } : s));
-      if (!steps.some((s) => s.node === event.node)) steps.push({ node: event.node, status: 'active', tools: [] });
-      set({ activeNodeName: event.node, activeTrajectory: steps });
-      if (turn.runId) updatePersistedRunProgress(turn.runId, event.node, steps);
+      if (!steps.some((s) => s.node === event.node)) steps.push({ node: event.node, status: 'active' });
+      show({ activeNodeName: event.node, activeTrajectory: steps });
     } else if (event.type === 'routing_step' && event.step && event.detail) {
       const steps = activeRoutingSteps.map((s) => (s.status === 'active' ? { ...s, status: 'completed' as const } : s));
-      set({
+      show({
         activeRoutingSteps: [...steps, {
           step: event.step,
           detail: event.detail,
@@ -439,7 +456,7 @@ export function turnHandlers(get: Get, set: Set, turn: Turn) {
         }],
       });
     } else if (event.type === 'doc_progress' && event.filename) {
-      set({
+      show({
         activeDocumentProgress: {
           filename: event.filename,
           step: event.step ?? 'processing',
@@ -451,7 +468,7 @@ export function turnHandlers(get: Get, set: Set, turn: Turn) {
         },
       });
     } else if (event.type === 'doc_done' && activeDocumentProgress) {
-      set({ activeDocumentProgress: { ...activeDocumentProgress, done: true, progress: 1 } });
+      show({ activeDocumentProgress: { ...activeDocumentProgress, done: true, progress: 1 } });
     }
   };
 
@@ -521,19 +538,20 @@ export function turnHandlers(get: Get, set: Set, turn: Turn) {
     const { activeTrajectory, expectedDuration } = get();
     const onScreen = get().runningConversationId === convId;
     const name = event.workflow_name || turn.name;
+    const actualDuration = Date.now() - turn.startedAt!;
+    const summary = runSummary(turn.progress?.activePlans ?? [], turn.tools ?? 0, actualDuration);
     const message = result('assistant', response, {
       workflowName: name,
+      runSummary: summary,
       attachments: event.attachments?.length ? event.attachments : undefined,
     });
-    if (onScreen) {
-      set({
-        completionData: {
-          actualDuration: Date.now() - turn.startedAt!, stepsCount: activeTrajectory.length, expectedDuration,
-        },
-      });
+    // The line at the answer says it already.
+    if (onScreen && !summary) {
+      set({ completionData: { actualDuration, stepsCount: activeTrajectory.length, expectedDuration } });
     }
     void save(turn, {
-      response, workflow_name: name, message_type: 'exchange', metadata: { response_attachments: event.attachments ?? [] },
+      response, workflow_name: name, message_type: 'exchange',
+      metadata: { response_attachments: event.attachments ?? [], run_summary: summary },
     });
 
     const pathTaken = event.path_taken || (onScreen ? activeTrajectory.map((s) => s.node) : []);
