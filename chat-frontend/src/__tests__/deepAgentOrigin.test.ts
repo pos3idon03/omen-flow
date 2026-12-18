@@ -29,26 +29,25 @@ describe('Deep Agent origin propagation', () => {
 
     expect(streamDeepAgentPlan).toHaveBeenCalledTimes(1);
     const args = (streamDeepAgentPlan as ReturnType<typeof vi.fn>).mock.calls[0];
-    // streamDeepAgentPlan(intent, history, onEvent, onError, onDone, conversationId, agentIds, origin)
-    expect(args[7]).toBe('deep_agent');
+    expect(args[5].origin).toBe('deep_agent');
   });
 
   it('passes free_planning origin when specified', async () => {
-    await useDeepAgentStore.getState().sendMessage('test intent', ['agent-1'], 'free_planning');
+    await useDeepAgentStore.getState().sendMessage('test intent', { agentIds: ['agent-1'], origin: 'free_planning' });
 
     expect(streamDeepAgentPlan).toHaveBeenCalledTimes(1);
     const args = (streamDeepAgentPlan as ReturnType<typeof vi.fn>).mock.calls[0];
-    expect(args[7]).toBe('free_planning');
+    expect(args[5]).toMatchObject({ agentIds: ['agent-1'], origin: 'free_planning' });
   });
 
   it('stores origin in state', async () => {
-    await useDeepAgentStore.getState().sendMessage('test', undefined, 'free_planning');
+    await useDeepAgentStore.getState().sendMessage('test', { origin: 'free_planning' });
 
     expect(useDeepAgentStore.getState().origin).toBe('free_planning');
   });
 
   it('resets origin on reset', async () => {
-    await useDeepAgentStore.getState().sendMessage('test', undefined, 'free_planning');
+    await useDeepAgentStore.getState().sendMessage('test', { origin: 'free_planning' });
     useDeepAgentStore.getState().reset();
 
     expect(useDeepAgentStore.getState().origin).toBeNull();

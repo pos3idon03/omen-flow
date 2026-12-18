@@ -16,7 +16,7 @@ from langgraph.types import Overwrite
 from app.dal import llm_dal, settings_dal
 from app.features.observability import activity_manager
 from app.features.observability.activity_manager import STEP_LIMIT
-from app.features.shared_files import names, whose
+from app.features.shared_files import names
 from app.features.guardrails.pii_guardrails import text_to_search_with
 from app.features.templates.template_manager import begin_with_templates
 from app.features.tracing.tracing_integration import flush_traces
@@ -183,17 +183,11 @@ async def _ensure_attachments_processed(
     if not attachments:
         return attachments
 
-    from app.features.channels.file_processor import needs_processing, process_raw_attachment
-    from app.features.workflow.pdf_policy import (
-        reading_options,
-        resolve_guard_from_manifest,
-        resolve_pdf_ocr_mode_from_manifest,
-    )
+    from app.features.channels.file_processor import needs_processing, read_new_files
+    from app.features.workflow.pdf_policy import resolve_guard_from_manifest, resolve_pdf_ocr_mode_from_manifest
 
-    raw_indices = [i for i, a in enumerate(attachments) if needs_processing(a)]
-    if not raw_indices:
+    if not any(map(needs_processing, attachments)):
         return attachments
-    whose.check_read(attachments, requester_user_id)
 
     pdf_ocr_mode = None
     guard = {"enabled": True, "hold_back_images": True}  # while it is not known
@@ -204,33 +198,13 @@ async def _ensure_attachments_processed(
         guard = resolve_guard_from_manifest(manifest)
     except Exception:
         pass
-    options = await reading_options(pdf_ocr_mode, guard)
 
-    processed = list(attachments)
-    for idx in raw_indices:
-        att = attachments[idx]
-        filename = att.get("original_name", "file")
-
-        if publish_fn and run_id:
-            await publish_fn(run_id, {
-                "type": "doc_progress",
-                "filename": filename,
-                "step": "processing",
-                "progress": 0,
-                "method": options["pdf_ocr_mode"],
-            })
-
-        try:
-            processed[idx] = await process_raw_attachment(att, **options)
-        except Exception as exc:
-            logger.warning("Failed to process an attachment: %s", type(exc).__name__)
-
-        if publish_fn and run_id:
-            await publish_fn(run_id, {
-                "type": "doc_done",
-                "filename": filename,
-            })
-
+    processed = attachments
+    async for event in read_new_files(attachments, requester_user_id, pdf_ocr_mode, guard, keep_unreadable=True):
+        if event["type"] == "read":
+            processed = event["attachments"]
+        elif publish_fn and run_id:
+            await publish_fn(run_id, event)
     return processed
 
 

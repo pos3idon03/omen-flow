@@ -361,21 +361,21 @@ describe('the switch on the home page', () => {
   it('begins with the assistant on each visit, and works with the keyboard', async () => {
     await visit();
     expect(screen.getByRole('radiogroup', { name: 'Who answers' })).toBeInTheDocument();
-    expect(choice('Assistant')).toBeChecked();
-    choice('Assistant').focus();
+    expect(choice('General tasks')).toBeChecked();
+    choice('General tasks').focus();
     await userEvent.keyboard('{ArrowRight}');
-    expect(choice('Deep Agent')).toBeChecked();
+    expect(choice('Complex tasks')).toBeChecked();
     expect(box()).toHaveAttribute('placeholder', expect.stringMatching(/plan and execute/));
     await userEvent.click(screen.getByText('Go to the position'));
     await userEvent.click(screen.getByText('Go home'));
-    expect(choice('Assistant')).toBeChecked();
+    expect(choice('General tasks')).toBeChecked();
   });
 
   it('sends a text to the Deep Agent, whose plan takes the page', async () => {
     vi.mocked(createDeepAgentConversation).mockResolvedValue({ id: 'A' } as never);
     vi.mocked(streamDeepAgentPlan).mockReturnValue(new AbortController());
     await visit();
-    await userEvent.click(choice('Deep Agent'));
+    await userEvent.click(choice('Complex tasks'));
     await userEvent.type(box(), 'Plan it{Enter}');
     await waitFor(() => expect(streamDeepAgentPlan).toHaveBeenCalled());
     expect(vi.mocked(streamDeepAgentPlan).mock.calls[0][0]).toBe('Plan it');
@@ -387,9 +387,9 @@ describe('the switch on the home page', () => {
   it('keeps what was typed for the assistant', async () => {
     await visit();
     await userEvent.type(box(), 'Half a question');
-    await userEvent.click(choice('Deep Agent'));
+    await userEvent.click(choice('Complex tasks'));
     expect(box()).toHaveValue('');
-    await userEvent.click(choice('Assistant'));
+    await userEvent.click(choice('General tasks'));
     expect(box()).toHaveValue('Half a question');
   });
 });
@@ -401,7 +401,7 @@ describe('the button "New thread"', () => {
     act(() => useDeepAgentStore.setState({ conversationId: 'A', planStatus, messages: [SAID], ...more } as never));
   const expectReadyBox = () => {
     expect(path()).toBe('/');
-    expect(screen.getByRole('radio', { name: 'Assistant' })).toBeChecked();
+    expect(screen.getByRole('radio', { name: 'General tasks' })).toBeChecked();
     expect(box()).toHaveFocus();
     expect(box()).toHaveValue('');
   };
@@ -457,10 +457,10 @@ describe('the button "New thread"', () => {
 
     // A text for the Deep Agent would go into that plan, so there is the way to it instead.
     await userEvent.type(box(), 'Half a question');
-    await userEvent.click(screen.getByRole('radio', { name: 'Deep Agent' }));
+    await userEvent.click(screen.getByRole('radio', { name: 'Complex tasks' }));
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Open the plan' })).toHaveAttribute('href', '/deep-agent/A');
-    await userEvent.click(screen.getByRole('radio', { name: 'Assistant' }));
+    await userEvent.click(screen.getByRole('radio', { name: 'General tasks' }));
     await userEvent.type(box(), '{Enter}');
     await waitFor(() => expect(sent()).toMatchObject([{ agent: ASSISTANT, text: 'Half a question' }]));
     expect(useDeepAgentStore.getState()).toEqual(before);
@@ -472,7 +472,7 @@ describe('the button "New thread"', () => {
     await visit('/threads');
     plan('done');
     await press();
-    await userEvent.click(screen.getByRole('radio', { name: 'Deep Agent' }));
+    await userEvent.click(screen.getByRole('radio', { name: 'Complex tasks' }));
     await userEvent.type(box(), 'Another{Enter}');
     await waitFor(() => expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument());
     expect(useDeepAgentStore.getState().conversationId).toBe('B');
@@ -482,7 +482,7 @@ describe('the button "New thread"', () => {
     vi.mocked(createDeepAgentConversation).mockRejectedValue(new Error('No.'));
     await visit('/threads');
     await press();
-    await userEvent.click(screen.getByRole('radio', { name: 'Deep Agent' }));
+    await userEvent.click(screen.getByRole('radio', { name: 'Complex tasks' }));
     await userEvent.type(box(), 'Another{Enter}');
     expect(await screen.findByRole('alert')).toHaveTextContent('Failed to create conversation');
   });

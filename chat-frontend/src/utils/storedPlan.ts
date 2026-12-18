@@ -1,7 +1,10 @@
 import type { DeepAgentConversation, DeepAgentMessage, DeepAgentPlan } from '../api/deepAgent';
 
-/** Types in the metadata of saved messages that are only for the page. */
-export const NOTE = { run: 'run_id', approved: 'plan_approved', dismissed: 'plan_dismissed' } as const;
+/**
+ * Types in the metadata of saved messages that are only for the page.
+ * `attachments` must equal ATTACHMENTS_NOTE of the backend (workflow-builder-backend/app/features/agents/).
+ */
+export const NOTE = { run: 'run_id', approved: 'plan_approved', dismissed: 'plan_dismissed', attachments: 'attachments' } as const;
 const NOTES: unknown[] = Object.values(NOTE);
 
 /**

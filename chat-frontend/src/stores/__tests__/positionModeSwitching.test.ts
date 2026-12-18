@@ -293,8 +293,7 @@ describe('sendMessage free_planning mode', () => {
     await vi.waitFor(() => {
       expect(mockDeepAgentSendMessage).toHaveBeenCalledWith(
         'Plan a research task',
-        ['agent-a', 'agent-b'],
-        'free_planning',
+        { agentIds: ['agent-a', 'agent-b'], origin: 'free_planning', attachments: undefined },
       );
     });
 
@@ -302,6 +301,21 @@ describe('sendMessage free_planning mode', () => {
       .flatMap((c) => c.messages)
       .filter((m) => m.content === 'Please select a workflow first.');
     expect(msgs).toHaveLength(0);
+  });
+
+  it('gives the files of the message to the plan', async () => {
+    const file = { file_url: 'u', file_type: 'pdf' as const, mime_type: 'application/pdf', original_name: 'doc.pdf', storage_path: 'p' };
+    mockPlans.conversationId = null;
+    useChatStore.setState({
+      conversations: [{ id: 'c1', title: 'Chat', mode: 'manual', messages: [], createdAt: 'x' }],
+      activeConversationId: 'c1', positionMode: 'free_planning', selectedJobPositionId: 'jp-1', runningConversationIds: new Set(),
+    });
+
+    await useChatStore.getState().sendMessage('Sum it up', undefined, { preUploadedAttachments: [file] });
+
+    expect(mockDeepAgentSendMessage).toHaveBeenCalledWith(
+      'Sum it up', { agentIds: ['agent-a', 'agent-b'], origin: 'free_planning', attachments: [file] },
+    );
   });
 
   it('makes the plan of its own conversation, whichever is on the screen, and opens it only from there', async () => {

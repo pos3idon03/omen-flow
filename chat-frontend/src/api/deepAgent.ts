@@ -1,6 +1,6 @@
 import apiClient from './client';
 import { followEvents, streamPost } from './sse';
-import type { StopOutcome } from '../types/execution';
+import type { Attachment, StopOutcome } from '../types/execution';
 import { isLastEvent } from '../utils/runQuestions';
 
 // ── Types ────────────────────────────────────────────────────────
@@ -32,6 +32,12 @@ export interface DeepAgentRunStatusResponse {
   last_event?: DeepAgentSSEEvent;
 }
 
+/** A question of a clarification. Without options only a free answer fits. */
+export interface ClarifyingQuestion {
+  question: string;
+  options: string[];
+}
+
 export interface DeepAgentSSEEvent {
   type:
     | 'planning'
@@ -58,7 +64,8 @@ export interface DeepAgentSSEEvent {
   result?: string;
   raw_output?: string;
   name?: string;
-  questions?: string[];
+  /** Older events have plain strings. */
+  questions?: Array<ClarifyingQuestion | string>;
   paused_at_step?: number;
   remaining_steps?: DeepAgentPlanStep[];
   accumulated_context?: string;
@@ -91,15 +98,21 @@ export interface DeepAgentMessage {
 
 // ── Plan / Execute streaming ─────────────────────────────────────
 
+export interface PlanOptions {
+  conversationId?: string;
+  agentIds?: string[];
+  origin?: string;
+  /** Files of the message. The server keeps them for each step of the plan. */
+  attachments?: Attachment[];
+}
+
 export function streamDeepAgentPlan(
   intent: string,
   conversationHistory: { role: string; content: string }[],
   onEvent: (event: DeepAgentSSEEvent) => void,
   onError: (err: Error) => void,
   onDone: () => void,
-  conversationId?: string,
-  agentIds?: string[],
-  origin?: string,
+  { conversationId, agentIds, origin, attachments }: PlanOptions = {},
 ): AbortController {
   const body: Record<string, unknown> = {
     intent,
@@ -109,6 +122,9 @@ export function streamDeepAgentPlan(
   };
   if (agentIds && agentIds.length > 0) {
     body.agent_ids = agentIds;
+  }
+  if (attachments && attachments.length > 0) {
+    body.attachments = attachments;
   }
   return streamPost(
     '/deep-agent/plan/stream',
@@ -203,7 +219,7 @@ export function subscribeDeepAgentRunEvents(
 // ── Conversation CRUD ────────────────────────────────────────────
 
 export async function createDeepAgentConversation(
-  title = 'New Deep Agent Chat',
+  title = 'New complex task',
 ): Promise<DeepAgentConversation> {
   const { data } = await apiClient.post<DeepAgentConversation>(
     '/deep-agent/conversations',

@@ -254,7 +254,7 @@ async def test_the_log_holds_no_name_and_no_text_of_a_file(send, monkeypatch, ca
 
     said = [r.getMessage() for r in caplog.records if r.name.startswith("app.")]
     assert {r.name.rsplit(".", 1)[1] for r in caplog.records if r.name.startswith("app.")} >= {
-        "file_processor", "document_extractor", "ocr_extractor", "pdf_summarizer", "voice_transcriber", "workflow_executor",
+        "file_processor", "document_extractor", "ocr_extractor", "pdf_summarizer", "voice_transcriber",
     }
     assert [line for line in said if "salary" in line.lower()] == []
 

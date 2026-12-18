@@ -56,7 +56,7 @@ beforeEach(() => {
 });
 
 async function makePlan(text = 'Write it') {
-  await act(async () => void (await s().sendMessage(text, undefined, 'free_planning')));
+  await act(async () => void (await s().sendMessage(text, { origin: 'free_planning' })));
   await act(async () => {
     planner({ type: 'plan', plan: planOf(text) });
     planner({ type: 'done' });

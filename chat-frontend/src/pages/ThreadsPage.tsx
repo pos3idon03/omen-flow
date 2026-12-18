@@ -18,16 +18,10 @@ import { useUIStore } from '../stores/uiStore';
 import { listThreads, type UnifiedThreadRecord, type ThreadsFilterParams } from '../api/history';
 import { deleteDeepAgentConversation } from '../api/deepAgent';
 import { endOfDay, startOfDay } from '../utils/dateFilters';
+import { TYPE_LABELS } from '../constants/threadTypes';
 
 const PAGE_SIZE = 20;
 const SEARCH_DEBOUNCE_MS = 300;
-
-const TYPE_LABELS: Record<string, string> = {
-  workflow: 'Workflow',
-  agent: 'Agent',
-  free_planning: 'Free Planning',
-  deep_agent: 'Deep Agent',
-};
 
 const TYPE_LABEL_TO_VALUE: Record<string, string> = Object.fromEntries(
   Object.entries(TYPE_LABELS).map(([k, v]) => [v, k]),

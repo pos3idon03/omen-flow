@@ -20,7 +20,7 @@ from app.utils.errors import ConversationNotFoundError, WorkflowBuilderError
 from app.utils.run_thread import is_path_part
 
 _NAME = re.compile(r"(?!\.+$)[\w.-]{1,300}")  # of a file, in any alphabet. Ids and folders have plain letters
-_SENT_BY_CLIENTS = ("attachments", "input_attachments")
+_SENT_BY_CLIENTS = ("attachments", "input_attachments", "query_attachments")
 _SAID_BY_SERVER = ("document_id", "shared_filename", "long_document", "unread")
 
 

@@ -1,5 +1,5 @@
-import { useRef, useEffect, useState, useCallback, type KeyboardEvent } from 'react';
-import { Send, Loader2, Bot, User, AlertCircle, RotateCcw, Square, ChevronDown, ChevronUp, HelpCircle } from 'lucide-react';
+import { useRef, useEffect, useState } from 'react';
+import { Loader2, Bot, User, AlertCircle, RotateCcw, Square, ChevronDown, ChevronUp, HelpCircle } from 'lucide-react';
 import { useDeepAgentStore, type DeepAgentChatMessage } from '../../stores/deepAgentStore';
 import MarkdownContent from '../shared/MarkdownContent';
 import MessageExportMenu from '../shared/MessageExportMenu';
@@ -8,7 +8,10 @@ import StepWaits from './StepWaits';
 import Button from '../shared/Button';
 import { terminateDeepAgentRun } from '../../api/deepAgent';
 import { useStop } from '../../hooks/useStop';
-import { useKeptText } from '../../hooks/useKeptText';
+import DeepAgentInput from './DeepAgentInput';
+import QuestionStepper from './QuestionStepper';
+import MessageAttachments from '../shared/MessageAttachments';
+import type { Attachment } from '../../types/execution';
 
 function safeString(value: unknown): string {
   if (value == null) return '';
@@ -35,13 +38,13 @@ export default function DeepAgentChat() {
   const activeStep = useDeepAgentStore((s) => s.activeStep);
   const error = useDeepAgentStore((s) => s.error);
   const currentPlan = useDeepAgentStore((s) => s.currentPlan);
-  const sendMessage = useDeepAgentStore((s) => s.sendMessage);
   const reset = useDeepAgentStore((s) => s.reset);
   const runId = useDeepAgentStore((s) => s.runId);
   const conversationId = useDeepAgentStore((s) => s.conversationId);
   const loadConversation = useDeepAgentStore((s) => s.loadConversation);
   const waiting = useDeepAgentStore((s) => s.waiting);
   const leaveWaiting = useDeepAgentStore((s) => s.leaveWaiting);
+  const sendMessage = useDeepAgentStore((s) => s.sendMessage);
 
   /** Whether the plan said so itself. One that cannot be followed any more did not. */
   const last = messages[messages.length - 1];
@@ -74,10 +77,7 @@ export default function DeepAgentChat() {
     if (!running) forgetStop();
   }, [running, forgetStop]);
 
-  const [inputText, setInputText] = useState('');
-  useKeptText(inputText, setInputText);
   const bottomRef = useRef<HTMLDivElement>(null);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -92,23 +92,13 @@ export default function DeepAgentChat() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const canSend = inputText.trim().length > 0 && !running;
-
-  const handleSend = useCallback(() => {
-    if (!canSend) return;
-    sendMessage(inputText.trim());
-    setInputText('');
-    setTimeout(() => textareaRef.current?.focus(), 0);
-  }, [canSend, inputText, sendMessage]);
-
-  const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      handleSend();
-    }
-  };
+  /** The clarification that the plan waits for: its questions are asked one at a time, instead of the message box. */
+  const askedType = { awaiting_clarification: 'clarification', awaiting_step_clarification: 'step_clarification' }[planStatus as string];
+  const asked = [...messages].reverse().find((m) => m.messageType === askedType);
+  const askingId = asked?.questions?.length ? asked.id : undefined;
 
   const showInput =
+    !askingId && (
     (planStatus === 'idle' && !conversationId) ||
     planStatus === 'done' ||
     planStatus === 'stopped' ||
@@ -116,7 +106,7 @@ export default function DeepAgentChat() {
     planStatus === 'unknown' ||
     planStatus === 'error' ||
     planStatus === 'awaiting_clarification' ||
-    planStatus === 'awaiting_step_clarification';
+    planStatus === 'awaiting_step_clarification');
 
   return (
     <div className="flex flex-col h-full">
@@ -124,7 +114,7 @@ export default function DeepAgentChat() {
       <div className="flex items-center justify-between px-4 py-3 low:py-0.5 border-b border-spotify-gray">
         <div className="flex items-center gap-2">
           <Bot size={18} className="text-spotify-green" />
-          <span className="text-sm font-medium text-spotify-white">Deep Agent</span>
+          <span className="text-sm font-medium text-spotify-white">Complex tasks</span>
           {planStatus !== 'idle' && (
             <span className="text-[11px] px-2 py-0.5 rounded-full bg-spotify-gray text-spotify-silver">
               {planStatus === 'planning' && 'Planning...'}
@@ -161,6 +151,8 @@ export default function DeepAgentChat() {
             message={msg}
             isNewestPlan={msg.id === planIds[planIds.length - 1]}
             planNumber={planNumber(msg.planMessageId ?? msg.id)}
+            onAnswer={msg.id === askingId ? (answer) => void sendMessage(answer) : undefined}
+            disabled={running}
           />
         ))}
 
@@ -242,45 +234,7 @@ export default function DeepAgentChat() {
       {/* Input for follow-up after completion or error */}
       {showInput && (
         <div className="px-4 pb-4 pt-2 low:pb-2 border-t border-spotify-gray">
-          <div className="rounded-2xl border border-spotify-gray bg-spotify-darkgray px-4 py-3
-            has-[textarea:focus-visible]:ring-2 has-[textarea:focus-visible]:ring-spotify-green">
-            <textarea
-              ref={textareaRef}
-              value={inputText}
-              onChange={(e) => setInputText(e.target.value)}
-              onKeyDown={handleKeyDown}
-              placeholder={
-                planStatus === 'awaiting_clarification'
-                  ? 'Answer the questions above to continue...'
-                  : planStatus === 'awaiting_step_clarification'
-                    ? 'Provide the requested information to continue execution...'
-                    : 'Ask a follow-up or start a new task...'
-              }
-              aria-label="Message"
-              rows={1}
-              className="w-full resize-none min-h-[36px] max-h-[100px] py-1 px-1
-                bg-transparent text-spotify-white placeholder-spotify-lightgray
-                focus:outline-none text-sm"
-            />
-            {inputText.trim() && (
-              <div className="flex justify-end pt-1">
-                <button
-                  type="button"
-                  aria-label="Send"
-                  onClick={handleSend}
-                  disabled={!canSend}
-                  className="shrink-0 w-11 h-11 md:w-8 md:h-8 flex items-center justify-center rounded-full
-                    focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green focus-visible:ring-offset-2
-                    bg-spotify-green text-white
-                    hover:bg-spotify-green-light active:scale-95
-                    disabled:opacity-50 disabled:pointer-events-none
-                    transition-opacity duration-200"
-                >
-                  <Send size={14} aria-hidden />
-                </button>
-              </div>
-            )}
-          </div>
+          <DeepAgentInput followUp />
         </div>
       )}
     </div>
@@ -292,9 +246,34 @@ interface MessageBubbleProps {
   isNewestPlan: boolean;
   /** Of the plan that this is, or whose end this is. 0 without one, or when it is the only one. */
   planNumber: number;
+  /** Only of the clarification that is open: answers its questions. */
+  onAnswer?: (answer: string) => void;
+  disabled?: boolean;
 }
 
-function MessageBubble({ message, isNewestPlan, planNumber }: MessageBubbleProps) {
+/** The questions of a clarification: asked one at a time while it is open, otherwise listed. */
+function Questions({ message, onAnswer, disabled }: Pick<MessageBubbleProps, 'message' | 'onAnswer' | 'disabled'>) {
+  const questions = message.questions ?? [];
+  if (!questions.length) return null;
+  if (onAnswer) return <QuestionStepper questions={questions} onSubmit={onAnswer} disabled={disabled} />;
+  return (
+    <ul className="space-y-1.5">
+      {questions.map((q, i) => (
+        <li key={i} className="text-sm text-spotify-white flex items-start gap-2">
+          <span className="shrink-0 w-5 h-5 rounded-full bg-amber-500/20
+            flex items-center justify-center text-[10px] text-amber-400 font-medium mt-0.5">
+            {i + 1}
+          </span>
+          <span className="min-w-0 break-words">{q.question}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function MessageBubble({ message, isNewestPlan, planNumber, onAnswer, disabled }: MessageBubbleProps) {
+  // An open clarification takes the width that its choices need on a phone.
+  const width = onAnswer ? 'flex-1 max-w-xl' : 'max-w-[85%]';
   const [showRawOutput, setShowRawOutput] = useState(false);
 
   if (message.messageType === 'plan' && message.plan) {
@@ -318,24 +297,9 @@ function MessageBubble({ message, isNewestPlan, planNumber }: MessageBubbleProps
           flex items-center justify-center">
           <Bot size={14} className="text-amber-400" />
         </div>
-        <div className="min-w-0 max-w-[80%] rounded-xl px-4 py-3 bg-amber-500/10 border border-amber-500/20">
+        <div className={`min-w-0 ${width} rounded-xl px-4 py-3 bg-amber-500/10 border border-amber-500/20`}>
           <p className="text-sm text-spotify-silver mb-2 break-words">{safeString(message.content)}</p>
-          {message.questions && message.questions.length > 0 && (
-            <ul className="space-y-1.5">
-              {message.questions.map((q, i) => (
-                <li
-                  key={i}
-                  className="text-sm text-spotify-white flex items-start gap-2"
-                >
-                  <span className="shrink-0 w-5 h-5 rounded-full bg-amber-500/20
-                    flex items-center justify-center text-[10px] text-amber-400 font-medium mt-0.5">
-                    {i + 1}
-                  </span>
-                  <span className="min-w-0 break-words">{safeString(q)}</span>
-                </li>
-              ))}
-            </ul>
-          )}
+          <Questions message={message} onAnswer={onAnswer} disabled={disabled} />
         </div>
       </div>
     );
@@ -348,29 +312,14 @@ function MessageBubble({ message, isNewestPlan, planNumber }: MessageBubbleProps
           flex items-center justify-center">
           <HelpCircle size={14} className="text-amber-400" />
         </div>
-        <div className="min-w-0 max-w-[85%] rounded-xl px-4 py-3 bg-amber-500/10 border border-amber-500/20">
+        <div className={`min-w-0 ${width} rounded-xl px-4 py-3 bg-amber-500/10 border border-amber-500/20`}>
           {message.metadata?.step != null && (
             <div className="text-[10px] text-amber-400 mb-1.5 font-medium">
               Step {String(message.metadata.step)} — {String(message.metadata.agent_name || 'Agent')} needs more information
             </div>
           )}
           <p className="text-sm text-spotify-silver mb-2 break-words">{safeString(message.content)}</p>
-          {message.questions && message.questions.length > 0 && (
-            <ul className="space-y-1.5">
-              {message.questions.map((q, i) => (
-                <li
-                  key={i}
-                  className="text-sm text-spotify-white flex items-start gap-2"
-                >
-                  <span className="shrink-0 w-5 h-5 rounded-full bg-amber-500/20
-                    flex items-center justify-center text-[10px] text-amber-400 font-medium mt-0.5">
-                    {i + 1}
-                  </span>
-                  <span className="min-w-0 break-words">{safeString(q)}</span>
-                </li>
-              ))}
-            </ul>
-          )}
+          <Questions message={message} onAnswer={onAnswer} disabled={disabled} />
         </div>
       </div>
     );
@@ -427,6 +376,9 @@ function MessageBubble({ message, isNewestPlan, planNumber }: MessageBubbleProps
               <span className="text-amber-400">(partial — stopped, no progress)</span>
             )}
           </div>
+        )}
+        {isUser && Array.isArray(message.metadata?.query_attachments) && (
+          <MessageAttachments attachments={message.metadata.query_attachments as Attachment[]} />
         )}
         {isUser ? (
           <p className="text-sm whitespace-pre-wrap break-words">{safeString(message.content)}</p>

@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Trash2, ArrowUp, ArrowDown, ArrowUpDown } from 'lucide-react';
 import type { UnifiedThreadRecord } from '../../api/history';
+import { TYPE_LABELS } from '../../constants/threadTypes';
 
 export type SortField = 'job_role_name' | 'conversation_type' | 'title' | 'query' | 'date' | 'time';
 export type SortDirection = 'asc' | 'desc';
@@ -10,13 +11,6 @@ interface ThreadsTableProps {
   onSelect: (thread: UnifiedThreadRecord) => void;
   onDelete: (thread: UnifiedThreadRecord) => void;
 }
-
-const TYPE_LABELS: Record<string, string> = {
-  workflow: 'Workflow',
-  agent: 'Agent',
-  free_planning: 'Free Planning',
-  deep_agent: 'Deep Agent',
-};
 
 function formatDate(iso: string): string {
   const d = new Date(iso);

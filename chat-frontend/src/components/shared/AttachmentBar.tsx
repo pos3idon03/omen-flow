@@ -60,7 +60,8 @@ export default function AttachmentBar({ files, onAdd, onRemove, disabled, hideFi
         type="button"
         disabled={disabled}
         onClick={() => inputRef.current?.click()}
-        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs
+        className={`inline-flex min-h-[44px] min-w-[44px] md:min-h-0 md:min-w-0 justify-center items-center gap-1.5 px-3 py-1.5 rounded-full text-xs
+          focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green
           transition-all duration-150 active:scale-95 disabled:opacity-50 disabled:pointer-events-none
           ${
             dragOver
@@ -68,7 +69,7 @@ export default function AttachmentBar({ files, onAdd, onRemove, disabled, hideFi
               : 'bg-spotify-gray text-spotify-silver hover:text-spotify-white hover:bg-spotify-line/30'
           }`}
       >
-        <Paperclip size={12} />
+        <Paperclip size={12} aria-hidden />
         <span>Attach</span>
       </button>
       <input
@@ -98,13 +99,15 @@ export default function AttachmentBar({ files, onAdd, onRemove, disabled, hideFi
                 <span className="truncate">{file.name}</span>
                 <button
                   type="button"
+                  aria-label={`Remove ${file.name}`}
                   onClick={(e) => {
                     e.stopPropagation();
                     onRemove(idx);
                   }}
-                  className="ml-auto hover:text-spotify-white transition-colors"
+                  className="-m-4 p-4 md:-m-2.5 md:p-2.5 rounded-full hover:text-spotify-white transition-colors
+                    focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green"
                 >
-                  <X size={12} />
+                  <X size={12} aria-hidden />
                 </button>
               </div>
             );

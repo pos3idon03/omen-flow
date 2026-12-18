@@ -26,10 +26,11 @@ from app.features.agents.step_tools import ensure_allowed
 from app.features.auth import ownership
 from app.features.auth.context import AuthContext
 from app.features.auth.dependencies import get_auth_context
+from app.features.shared_files import whose
 from app.features.workflow.run_event_stream import set_run_owner
 from app.routes.owned import may_follow, own_plan, own_run, sse_of_run
 from app.routes.refusal import NOT_QUEUED, Refusal
-from app.utils.errors import ConversationNotFoundError, ConversationRefusedError, text_for_people
+from app.utils.errors import ConversationNotFoundError, ConversationRefusedError, WorkflowBuilderError, text_for_people
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -54,6 +55,10 @@ async def _owner_of_plan_to_run(
 # ---------------------------------------------------------------------------
 
 
+# What a client knows of a file is what its upload said. What the file holds the server reads itself.
+_UPLOADED = {"file_url", "file_type", "mime_type", "original_name", "storage_path", "image_url"}
+
+
 @router.post("/plan/stream")
 async def plan_stream(
     request: DeepAgentPlanRequest,
@@ -61,8 +66,9 @@ async def plan_stream(
 ):
     """SSE endpoint: generate an execution plan from user intent."""
     try:
-        if request.conversation_id:
-            await ownership.require_plan(request.conversation_id, ctx)
+        owner = await ownership.require_plan(request.conversation_id, ctx) if request.conversation_id else ctx.user_id
+        attachments = [a.model_dump(include=_UPLOADED) for a in request.attachments]
+        whose.check_read(attachments, owner)
         history = [m.model_dump() for m in request.conversation_history]
         stream = stream_plan(
             intent=request.intent,
@@ -72,13 +78,15 @@ async def plan_stream(
             conversation_id=request.conversation_id,
             agent_ids=request.agent_ids,
             origin=request.origin,
+            owner=owner,
+            attachments=attachments,
         )
         return StreamingResponse(
             stream,
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
         )
-    except ConversationRefusedError as exc:
+    except WorkflowBuilderError as exc:
         raise Refusal(exc)
     except Exception as exc:
         logger.error("Deep agent plan stream error: %s", type(exc).__name__)

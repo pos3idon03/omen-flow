@@ -855,12 +855,16 @@ export const useChatStore = create<ChatStore>((set, get) => {
           giveBack(`${reason} This was not sent.`, known);
           return;
         }
-        const planId = await plans.sendMessage(request, agentIds, 'free_planning');
+        // The box uploads its files first; others still have to be uploaded here.
+        const attachments = preUploaded
+          ?? (uploads && (await Promise.all(uploads.map((f) => uploadAttachment(f)))).map((r) => r.attachment));
+        if (!isHere()) return;
+        const planId = await plans.sendMessage(request, { agentIds, origin: 'free_planning', attachments });
         if (!isHere()) return;
         endRun(convId);
         if (!planId) throw new Error(useDeepAgentStore.getState().error ?? 'The plan could not be started');
         patch(convId, () => ({ planId }));
-        const turn: Turn = { convId, query: request, recordId: messageRecordId, attachments: preUploaded };
+        const turn: Turn = { convId, query: request, recordId: messageRecordId, attachments };
         void save(turn, { metadata: planOfIt() });
         if (get().activeConversationId === convId) _navigate?.(`/deep-agent/${planId}`);
       } catch (err) {

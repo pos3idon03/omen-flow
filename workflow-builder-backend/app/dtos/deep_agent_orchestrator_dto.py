@@ -5,8 +5,10 @@ import uuid
 from datetime import datetime
 from typing import Any, Optional
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
+from app.dtos.agent_dto import MAX_ATTACHMENTS
+from app.dtos.attachment_dto import AttachmentPayload
 from app.dtos.execution_dto import StopOutcome
 
 
@@ -53,6 +55,18 @@ class DeepAgentPlanRequest(BaseModel):
         description="Caller context: 'deep_agent' or 'free_planning'. "
         "Controls the workflow_name used in observability.",
     )
+    attachments: list[AttachmentPayload] = Field(
+        default_factory=list,
+        max_length=MAX_ATTACHMENTS,
+        description="Files of this message, as uploaded. The server reads them once and gives them to every step of the "
+        "conversation's plans, also those of later requests.",
+    )
+
+    @model_validator(mode="after")
+    def _files_need_a_conversation(self) -> "DeepAgentPlanRequest":
+        if self.attachments and not self.conversation_id:
+            raise ValueError("Files can only be attached in a conversation.")
+        return self
 
 
 class DeepAgentStepTool(BaseModel):

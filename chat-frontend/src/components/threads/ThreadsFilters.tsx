@@ -1,13 +1,7 @@
 import { useMemo } from 'react';
 import MultiSelectDropdown from './MultiSelectDropdown';
 import type { UnifiedThreadRecord } from '../../api/history';
-
-const TYPE_LABELS: Record<string, string> = {
-  workflow: 'Workflow',
-  agent: 'Agent',
-  free_planning: 'Free Planning',
-  deep_agent: 'Deep Agent',
-};
+import { TYPE_LABELS } from '../../constants/threadTypes';
 
 const ALL_TYPES = Object.values(TYPE_LABELS);
 
