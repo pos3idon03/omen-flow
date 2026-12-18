@@ -1,11 +1,7 @@
 """Prints SQL: the texts of the changed built-in tools, before and now, and rows of public.tools in each state.
 
 The migration holds only the md5 of the texts before. They come from the first commit, the only other version that was shipped (needs its history,
-not a shallow clone). The texts now come from the JSON files. Once a later migration changes them again,
-read them here from the commit of 086.
-
-Another tool for 086: add it to TOOLS, and put what ``python3 086_fixture.py --rows`` prints between the
-two marks of the migration.
+not a shallow clone). The texts of 086 come from its own commit, as 088 changes one of them again.
 """
 
 import hashlib
@@ -29,11 +25,10 @@ def md5(text: str) -> str:
 
 
 def before_and_now(name: str) -> tuple[tuple[str, str, str], tuple[str, str, str]]:
-    path = f"app/features/tools/instructions/{name}.json"
-    before = subprocess.run(
-        ["git", "-C", str(BACKEND), "show", f"6ad3242:./{path}"], check=True, capture_output=True, text=True, encoding="utf-8",
-    ).stdout
-    return texts(before), texts((BACKEND / path).read_text(encoding="utf-8"))
+    return tuple(texts(subprocess.run(
+        ["git", "-C", str(BACKEND), "show", f"{commit}:./app/features/tools/instructions/{name}.json"],
+        check=True, capture_output=True, text=True, encoding="utf-8",
+    ).stdout) for commit in ("6ad3242", "035c96f"))
 
 
 if "--rows" in sys.argv:

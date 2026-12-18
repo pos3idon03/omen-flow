@@ -9,6 +9,7 @@ from excel_mcp.designer.blocks import BLOCKS, EVERY, Fixed
 from excel_mcp.designer.fields import Choice, Fields, OneKind, Report, Text, clean_text, describe_fields
 from excel_mcp.designer.formulas import FUNCTIONS, fold
 from excel_mcp.designer.illustrations import ILLUSTRATIONS
+from excel_mcp.designer.names import repair
 from excel_mcp.designer.theme import MOODS, PALETTES, move_illustration
 
 MAX_SHEETS, MAX_ROWS, MAX_IN_ROW = 20, 10, 3
@@ -53,8 +54,9 @@ SHEET = {"name": Tab(31), "title": Text(70), "subtitle": Text(140, optional=True
          "illustration": Choice(tuple(ILLUSTRATIONS), optional=True, note="below"), "source": Text(200, optional=True)}
 
 
-def check_plan(plan: dict[str, Any]) -> tuple[dict[str, Any], dict[int, list[str]], set[str]]:
-    """The cleaned plan, the problems of each sheet by its number (0 stands for the workbook), and names that got lost."""
+def check_plan(plan: dict[str, Any]) -> tuple[dict[str, Any], dict[int, list[str]], set[str], dict[str, str]]:
+    """The cleaned plan, the problems of each sheet by its number (0 stands for the workbook), names that got lost, and new
+    names by those that were no single word."""
     problems: dict[int, list[str]] = {}
     missing: set[str] = set()
 
@@ -77,6 +79,7 @@ def check_plan(plan: dict[str, Any]) -> tuple[dict[str, Any], dict[int, list[str
     if not isinstance(sheets, list) or not 1 <= len(sheets) <= MAX_SHEETS:
         whole(f'"sheets" must be a list of 1 to {MAX_SHEETS} sheets.')
         sheets = []
+    sheets, renamed = repair(sheets)
     found = [_check_sheet(sheet, reporter(number), missing) for number, sheet in enumerate(sheets, 1)]
     seen: set[str] = set()
     for number, sheet in enumerate(found, 1):
@@ -84,7 +87,7 @@ def check_plan(plan: dict[str, Any]) -> tuple[dict[str, Any], dict[int, list[str
         if name and name in seen:
             reporter(number)(f'two sheets have the name "{sheet["name"]}".')
         seen.add(name)
-    return {"title": title or "", "language": language, "theme": theme, "sheets": found}, problems, missing
+    return {"title": title or "", "language": language, "theme": theme, "sheets": found}, problems, missing, renamed
 
 
 def _check_sheet(sheet: Any, report: Report, missing: set[str]) -> dict[str, Any]:
@@ -195,4 +198,4 @@ illustration, for the first sheet: {", ".join(ILLUSTRATIONS)}.
 
 EXAMPLE: {EXAMPLE}
 
-If something is wrong, no file is made and you get all problems at once: correct them and call again with the whole plan. To change a finished workbook use read_workbook_plan and revise_workbook."""
+If something is wrong, no file is made and you get all problems at once: correct them in the way that the answer asks for. To change a finished workbook use read_workbook_plan and revise_workbook."""

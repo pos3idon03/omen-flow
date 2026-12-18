@@ -700,11 +700,14 @@ async def run_standalone_agent_stream(
             yield event
 
 
-async def _read(attachment: dict[str, Any], options: dict[str, Any], run_id: str) -> AsyncIterator[dict[str, Any]]:
-    """The attachment with what its file holds, as the only item. ``RunStoppedError`` when the user stops the run."""
-    from app.features.channels.file_processor import process_raw_attachment
+async def _unless_stopped(events: AsyncIterator[dict[str, Any]], run_id: str) -> AsyncIterator[dict[str, Any]]:
+    """These events. ``RunStoppedError`` when the user stops the run, after what makes them has ended."""
+    async def following() -> dict[str, Any] | None:
+        return await anext(events, None)
 
-    yield await run_until_stopped(run_id, process_raw_attachment(attachment, **options))
+    async with aclosing(events):
+        while event := await run_until_stopped(run_id, following()):
+            yield event
 
 
 async def _run_agent_stream(
@@ -722,7 +725,7 @@ async def _run_agent_stream(
     app: pause_gate.AppAnswer,
     channel_id: str | None = None,
 ) -> AsyncIterator[str]:
-    from app.features.channels.file_processor import needs_processing
+    from app.features.channels.file_processor import needs_processing, read_files
     to_read = [index for index, attachment in enumerate(attachments or []) if needs_processing(attachment)]
     if to_read:
         whose.check_read(attachments, requester_user_id, channel_id)
@@ -735,26 +738,16 @@ async def _run_agent_stream(
         options = await reading_options(saved.get("pdf_ocr_mode"), saved.get("pii_guard_config"))
         attachments = list(attachments)
         held = thread_lock.current(thread_id)
-        for index in to_read:
-            filename = attachments[index].get("original_name", "file")
-            yield _sse_event({
-                "type": "doc_progress", "filename": filename, "step": "processing", "progress": 0,
-                "method": options["pdf_ocr_mode"],
-            })
-            reads = _iter_with_heartbeat(_read(attachments[index], options, held.run_id))
-            try:
-                async with aclosing(reads) as reading:
-                    async for read in reading:
-                        if read is _KEEPALIVE_SENTINEL:
-                            yield ": keepalive\n\n"
-                        else:
-                            attachments[index] = read
-            except RunStoppedError:
-                await _save_message(agent_id, thread_id, "user", message, attachments=attachments)
-                await held.release()
-                yield _sse_event({"type": "terminated", "reason": "stopped", "message": "This was stopped."})
-                return
-            yield _sse_event({"type": "doc_done", "filename": filename})
+        reads = _iter_with_heartbeat(_unless_stopped(read_files(attachments, to_read, options), held.run_id))
+        try:
+            async with aclosing(reads) as reading:
+                async for event in reading:
+                    yield ": keepalive\n\n" if event is _KEEPALIVE_SENTINEL else _sse_event(event)
+        except RunStoppedError:
+            await _save_message(agent_id, thread_id, "user", message, attachments=attachments)
+            await held.release()
+            yield _sse_event({"type": "terminated", "reason": "stopped", "message": "This was stopped."})
+            return
 
     agent_name = agent_row.get("name", "standalone_agent")
     try:

@@ -50,12 +50,12 @@ def stream(*files: dict):
 async def test_the_thread_comes_first_and_then_each_file(chat, reading):  # noqa: F811
     events = await chat.say("Go", "Done.", attachments=[attached("a.pdf"), attached("b.pdf"), attached("c.pdf", extracted_text="read")])
     events = [event for event in events if event["type"] != "status"]
-    assert [event["type"] for event in events] == ["thread_id", *["doc_progress", "doc_done"] * 2, "chunk", "done"]
+    assert [event["type"] for event in events] == ["thread_id", *["doc_progress"] * 2, *["doc_done"] * 2, "chunk", "done"]
     assert events[1:5] == [
-        {"type": "doc_progress", "filename": "a.pdf", "step": "processing", "progress": 0, "method": "auto"},
-        {"type": "doc_done", "filename": "a.pdf"},
-        {"type": "doc_progress", "filename": "b.pdf", "step": "processing", "progress": 0, "method": "auto"},
-        {"type": "doc_done", "filename": "b.pdf"},
+        {"type": "doc_progress", "filename": "a.pdf", "index": 0, "step": "processing", "progress": 0, "method": "auto"},
+        {"type": "doc_progress", "filename": "b.pdf", "index": 1, "step": "processing", "progress": 0, "method": "auto"},
+        {"type": "doc_done", "filename": "a.pdf", "index": 0},
+        {"type": "doc_done", "filename": "b.pdf", "index": 1},
     ]
     given = chat.given()
     assert given.index("text of a.pdf") < given.index("text of b.pdf") < given.index("read\n")
@@ -116,7 +116,7 @@ async def test_stop_ends_the_reading_and_the_run(chat, reading, when):  # noqa: 
     await stops
     assert sent[-1] == {"type": "terminated", "reason": "stopped", "message": "This was stopped."}
     assert [e["filename"] for e in sent if e["type"] == "doc_done"] == ([] if reading.seconds else ["a.pdf"])
-    assert reading.ended == 1 and chat.model.calls == []
+    assert reading.ended == 2 and chat.model.calls == []
     thread = sent[0]["thread_id"]
     assert [row["content"] for row in chat.db.rows("agent_chat_history") if row["thread_id"] == thread] == ["Go"]
     reading.seconds = 0

@@ -140,8 +140,9 @@ async def test_the_planner_reads_a_part_of_each_file_as_content(planner):
 
 async def test_files_are_read_once_and_later_ones_are_added(planner, fake_db):
     await planner(upload("a.pdf"))
-    await planner(upload("a.pdf"), upload("b.pdf"))
+    events = await planner(upload("a.pdf"), upload("b.pdf"))
     assert planner.read == ["a.pdf", "b.pdf"]
+    assert [e["index"] for e in events if e["type"].startswith("doc_")] == [1, 1]  # its place in the message
     assert "Text of a.pdf" in planner.asked and "Text of b.pdf" in planner.asked
     kept = await plan_attachments.attachments_of(CONV, "ann")
     assert [a["original_name"] for a in kept] == ["a.pdf", "b.pdf"]
@@ -158,7 +159,7 @@ async def test_the_chat_hears_of_each_file_while_the_planner_reads_it(planner, m
     planner.seconds = 0.3
     events = await planner(upload("a.pdf"))
     assert [e["type"] for e in events][:3] == ["planning", "doc_progress", "doc_done"]
-    assert events[2] == {"type": "doc_done", "filename": "a.pdf"}
+    assert events[2] == {"type": "doc_done", "filename": "a.pdf", "index": 0}
     begin, end = (next(i for i, e in enumerate(planner.sent) if kind in e) for kind in ("doc_progress", "doc_done"))
     assert end - begin > 2 and set(planner.sent[begin + 1:end]) == {": keepalive\n\n"}
 

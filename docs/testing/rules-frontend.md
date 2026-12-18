@@ -50,6 +50,7 @@ Run the tests of an app with `npm test` in its folder.
 | Only the newest plan can be approved | `approvalAfterReload`, `planCard` | - |
 | A run at its step limit is not called complete | `runEnds` | `LiveViewTable` |
 | While an agent works, one line says what it does now: the newest action, each for at least a second, and after a reload not the old ones one after another | `runProgress` | `agentChatProgress` |
+| Files that are read at the same time are one line with their count, which goes down; the last one is shown as a single file, and nothing of them stays after a stop, an error or a new message | `runProgress` | `agentChatProgress` |
 | The plan of an agent is shown as counts with the step at work, and whole on request; a failed step is called failed in both | `runProgress` | `agentChatProgress` |
 | A hidden test chat goes on without announcing anything, and is right on return; after a reviewer's answer the status, plan and time are of the run that goes on | - | `agentChatProgress` |
 | The test chat shows the reasoning of an agent only on request | - | `agentChatProgress`, `agentThinking` |

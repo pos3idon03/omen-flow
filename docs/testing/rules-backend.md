@@ -2,9 +2,9 @@
 
 A name is that of a test file without `test_`, then of its tests without `test_`. Backend tests are in
 `workflow-builder-backend/tests/`, in the folder of their area. The others say so: `gateway` is `auth-gateway/tests/`,
-`reader` is `documents-reader/tests/`, `sandbox` is `sandbox-service/tests/`, `mcp` is `mcp-markitdown/tests/`. What a
-person sees on a screen is in [rules-frontend.md](rules-frontend.md), and what only the real stack can show is in
-[rules-e2e.md](rules-e2e.md).
+`reader` is `documents-reader/tests/`, `sandbox` is `sandbox-service/tests/`, `mcp` is `mcp-markitdown/tests/`,
+`excel` is `excel-mcp/tests/`. What a person sees on a screen is in [rules-frontend.md](rules-frontend.md), and what only
+the real stack can show is in [rules-e2e.md](rules-e2e.md).
 
 Run them with `python -m pytest` in the folder of a service. The backend also needs `requirements-dev.txt`. The backend
 test `the_list_of_rules` fails when a name in this list does not exist.
@@ -270,6 +270,11 @@ app really has, so a new route without a decision fails there.
 | An empty, broken or locked file is refused and not kept | reader `files_people_send`: `what_cannot_be_read_is_refused_and_not_kept` |
 | A name never leaves its folder, and any script can be stored | `messages_files_addresses`: `a_file_name_stays_in_its_folder_and_can_be_written`; `files_of_people`: `any_name_is_stored_in_the_folder_and_nowhere_else`, `nothing_outside_the_shared_folder_is_given`; `attached_files`: `a_shared_file_stays_in_the_shared_folder` |
 | The files of a message stay until its run ends, also while it waits, then they go | `files_stay_until_the_end`: `a_file_is_readable_after_the_answer`, `a_stop_while_it_waits_deletes_the_file`; reader `documents_are_kept`: `a_file_is_readable_after_a_restart` |
+| The files of a message are read at the same time, four at most, and one at a time by the documents-reader. Their order and the room of each stay as if they were read one after the other | `files_are_read_together`: `four_are_read_at_once_and_the_next_when_one_is_done`, `they_keep_their_order_whichever_is_done_first`, `the_agent_gets_them_in_their_order`, `each_reading_knows_for_whom_it_works`, `the_images_of_a_bot_are_read_at_once_too`, `the_documents_reader_gets_one_at_a_time`, `long_documents_get_their_room_in_the_order_of_the_message`, `a_file_that_takes_no_room_keeps_nobody_waiting_for_good` |
+| Who waits for the documents-reader gives up after the time that a request may take, as when it does not answer. An image of a knowledge base and a photo of the chat never wait for each other | `files_are_read_together`: `nobody_waits_for_the_documents_reader_without_end`, `who_leaves_while_a_file_waits_for_the_documents_reader_ends_it`, `an_image_of_a_knowledge_base_does_not_wait_for_a_photo_of_the_chat` |
+| One message has one process at a time that parses its Word, Excel, PowerPoint and PDF files, so this takes no more memory than for one file. It delays no other message, and a file that waits for its room delays no earlier one | `files_are_read_together`: `one_message_has_one_process_that_parses`, `the_files_of_one_person_do_not_delay_those_of_another`, `a_file_that_waits_for_its_room_lets_an_earlier_one_parse` |
+| What the chat hears of the reading of a file says its place in the message, as two can have one name | `files_are_read_together`: `they_keep_their_order_whichever_is_done_first`; `the_chat_hears_of_the_reading`: `the_thread_comes_first_and_then_each_file`; `files_and_choices_of_a_plan`: `files_are_read_once_and_later_ones_are_added` |
+| One file that cannot be read leaves the others, or ends them all and is named. Whoever stops or leaves ends every reading | `files_are_read_together`: `one_that_cannot_be_read_leaves_the_others`, `the_first_that_fails_is_named_and_the_rest_is_ended`, `in_the_chat_of_an_agent_an_error_ends_the_rest_too`, `who_leaves_ends_every_reading`, `a_stream_that_is_closed_between_two_events_ends_every_reading`, `stop_ends_every_reading`, `a_plan_that_is_closed_ends_every_reading`, `a_workflow_that_cannot_tell_of_the_reading_ends_it` |
 | An agent deletes its notes when it is done or fails, and the files only outside a workflow. A simulation keeps both | `files_stay_until_the_end`: `an_agent_deletes_its_notes_and_only_outside_a_workflow_the_files` |
 | What an agent notes about a file stays in its chat | `notes_stay_in_their_chat`: `another_chat_does_not_read_them` |
 | Two uploads with one name never meet, and what is read comes from the storage | `whose_file_it_is`: `two_uploads_with_one_name_never_meet`, `what_is_read_comes_from_the_storage`, `the_model_is_told_the_name_that_the_tools_know`, `a_file_of_a_bot_has_an_owner_and_a_name_of_its_own` |
@@ -314,6 +319,15 @@ app really has, so a new route without a decision fails there.
 | The backend logs neither the token of a link nor its file | `files_kept_here`: `the_access_log_says_neither_the_token_nor_the_file`, `no_other_log_says_them` |
 | Every change of a prompt is kept. The name of a version is no option of git | `versions_of_prompts`: `a_change_is_taken_back_and_that_is_a_version_too`, `another_name_is_not_found_and_changes_nothing` |
 | What the sandbox exports lies below its conversation, and never in the shared folder | `sandbox_sessions`: `an_export_goes_to_its_conversation_and_not_into_the_shared_folder` |
+| After a refused workbook the agent sends only the corrections. The check, the reviewer and the messages see the whole call | `corrections`: `both_refusals_ask_for_the_corrections_alone`, `an_agent_corrects_its_workbook_in_each_mode`, `a_reviewer_sees_the_whole_plan_also_after_a_pause` |
+| A correction is checked as a whole plan is, and gives no further rounds | `corrections`: `an_agent_corrects_its_workbook_in_each_mode`, `a_third_correction_ends_the_rounds_as_a_third_plan_does` |
+| A place that is not there, or is two things, changes nothing and is named | `corrections`: `a_place_that_is_not_there_or_is_two_things_is_named`, `corrections_that_say_too_little_or_too_much` |
+| Only a refused plan of the same conversation and file can be corrected. Without one nothing runs, and the agent is asked for the whole plan | `corrections`: `without_a_refused_plan_the_agent_is_asked_for_the_whole_one`, `corrections_never_reach_the_service` |
+| A name in a workbook that is not one word is repaired wherever it is used, and refused when that is not safe | excel `names_are_repaired`: `each_place_that_names_something_follows`, `what_cannot_be_repaired_is_refused_as_before`, `a_name_that_is_also_a_calculation_is_refused` |
+| Corrections of a hostile plan hold up nobody: the search takes each step once, and is given up at a limit | `corrections`: `a_plan_that_fits_in_many_ways_is_searched_once`, `a_hostile_plan_is_given_up_in_time`, `there_is_a_limit_for_corrections` |
+| One reply corrects a file once, and a whole plan in the same reply counts instead | `corrections`: `one_reply_corrects_a_file_once`, `a_whole_plan_in_the_same_reply_counts_and_not_the_correction` |
+| The sentences of excel-mcp that the app reads are still there | `corrections`: `the_words_of_the_service_are_known_here` |
+| Very many names to repair are refused as before, in time | excel `names_are_repaired`: `very_many_such_names_are_refused_as_before`, `names_are_repaired_in_time` |
 
 ## Sandbox and MCP servers
 

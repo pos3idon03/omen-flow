@@ -30,14 +30,17 @@ function RunProgress() {
   const hasOthers = useChatStore((s) => s.activeAgents.length > 1);
   const runStartedAt = useChatStore((s) => s.runStartedAt);
   const activeRoutingSteps = useChatStore((s) => s.activeRoutingSteps);
-  const activeDocumentProgress = useChatStore((s) => s.activeDocumentProgress);
+  const documents = useChatStore((s) => s.activeDocumentProgress) ?? [];
   const expectedDuration = useChatStore((s) => s.expectedDuration);
-  const label = activeStatus ?? (activeNodeName ? `${activeNodeName} reasoning` : 'Thinking…');
+  const isReadingSeveral = documents.length > 1;
+  const label = isReadingSeveral
+    ? `Reading ${documents.length} files…`
+    : activeStatus ?? (activeNodeName ? `${activeNodeName} reasoning` : 'Thinking…');
 
   // Each thing is said once: these say themselves what happens now, and a plan says more than an estimate.
-  const isReading = !!activeDocumentProgress && !activeDocumentProgress.done;
+  const isReading = documents.length === 1;
   const isRouting = activeRoutingSteps.length > 0 && !activeStatus;
-  const isSaidAbove = isReading || (isRouting && activeRoutingSteps.some((s) => s.status === 'active'));
+  const isSaidAbove = isReading || (!isReadingSeveral && isRouting && activeRoutingSteps.some((s) => s.status === 'active'));
   const estimate = plan ? null : expectedDuration;
   const showAgents = !plan && activeTrajectory.length > (activeStatus ? 1 : 0);
 
@@ -59,7 +62,7 @@ function RunProgress() {
 
           {isReading && (
             <div className="mb-2">
-              <DocumentReadingProgress progress={activeDocumentProgress} />
+              <DocumentReadingProgress progress={documents[0]} />
             </div>
           )}
 

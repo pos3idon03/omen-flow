@@ -16,6 +16,7 @@ from langchain_core.messages import (
 from app.features.workflow.human_message import build_human_message
 
 from app.features.approvals.without_reviewer import why_not_run
+from app.features.claims.corrections import made_whole
 from app.features.tracing.tracing_projects import get_playground_project_name, project_scope
 from app.features.observability import activity_manager
 from app.features.shared_files import names
@@ -371,10 +372,10 @@ async def run_playground(
     with project_scope(get_playground_project_name()):
         for _iteration in range(MAX_REACT_ITERATIONS):
             try:
-                response: AIMessage = await invoke_model(
+                response: AIMessage = made_whole(await invoke_model(
                     llm_with_tools, messages, adapter=adapter, node_name=node_label,
                     fallbacks=fallbacks, available_tool_names=list(tool_map),
-                )
+                ), messages)
             except MalformedFunctionCallError:
                 if nudge_attempts < _MAX_TOOL_NUDGE_RETRIES:
                     nudge_attempts += 1

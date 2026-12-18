@@ -98,6 +98,39 @@ describe('while the agent works', () => {
     expect(line()).toHaveTextContent('Searching the news');
   });
 
+  it.each([
+    ['their place in the message, also with the same name', [[0, 'a.jpg'], [1, 'a.jpg'], [2, 'c.jpg']]],
+    ['their names, from an older server', [[undefined, 'a.jpg'], [undefined, 'b.jpg'], [undefined, 'c.jpg']]],
+  ])('counts the files that are read at the same time by %s', (_how, files) => {
+    const event = (type: string, n: number) => ({ type, index: files[n][0], filename: files[n][1] });
+    start();
+    pass(1000);
+    says(...[0, 1, 2].map((n) => event('doc_progress', n)));
+    expect(line()).toHaveTextContent(/^Reading 3 files\.\.\.$/);
+    pass(1000);
+    says(event('doc_done', 1));
+    expect(line()).toHaveTextContent(/^Reading 2 files\.\.\.$/);
+    pass(1000);
+    says(event('doc_done', 0));
+    expect(line()).toHaveTextContent(/^Reading c\.jpg\.\.\.$/);
+    pass(1000);
+    says(event('doc_done', 2));
+    expect(line()).toHaveTextContent('Thinking…');
+  });
+
+  it('a new message begins without the files of the one before', () => {
+    const reading = (index: number) => ({ type: 'doc_progress', index, filename: `${index}.jpg` });
+    start();
+    says(reading(0), reading(1), { type: 'error', message: 'No.' });
+    expect(screen.queryByTestId('run-status')).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Again' } });
+    fireEvent.click(screen.getByRole('button', { name: /send/i }));
+    expect(line()).toHaveTextContent('Thinking…');
+    pass(1000);
+    says(reading(2));
+    expect(line()).toHaveTextContent(/^Reading 2\.jpg\.\.\.$/);
+  });
+
   it('keeps the reasoning closed until it is asked for', () => {
     start();
     says({ type: 'thinking', content: 'Let me see.' });

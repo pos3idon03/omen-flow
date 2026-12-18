@@ -16,6 +16,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, Tool
 
 from app.dal import llm_dal, prompt_dal
 from app.features.approvals.without_reviewer import why_not_run
+from app.features.claims.corrections import made_whole
 from app.features.workflow.human_message import image_block
 from app.features.workflow.llm_provider import init_chat_llm_from_db
 from app.models.prompt import Prompt
@@ -228,7 +229,7 @@ async def stream_llm_compare(
             thread_id = f"compare-{uuid.uuid4().hex}"
             while rounds < MAX_TOOL_ROUNDS:
                 rounds += 1
-                response: AIMessage = await llm.ainvoke(messages)
+                response: AIMessage = made_whole(await llm.ainvoke(messages), messages)
 
                 text = response.content
                 if isinstance(text, str) and text:

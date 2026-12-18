@@ -37,6 +37,7 @@ from langgraph.errors import GraphBubbleUp
 from pydantic import ValidationError
 
 from app.features.claims.check import add_to_material
+from app.features.claims.corrections import made_whole
 from app.features.guardrails.pii_guardrails import PIIGuardedChatModel
 from app.features.workflow.agent_text import FAILED, NO_DEEP_RESPONSE, failed_text
 from app.features.workflow.live_status import tell, tell_tool
@@ -709,7 +710,9 @@ def _watch_middleware(tool_map: dict[str, Any], reviewed: set[str], before: set[
                     for name in message.additional_kwargs.get(_BEGUN_INSIDE) or [message.name or ""]:
                         if self._acts(name) and outcome_of(message) != "nothing":
                             mark_action_begun(name)
-            return await _with_real_calls(request, handler)
+            reply = await _with_real_calls(request, handler)
+            reply.result = [made_whole(m, request.state["messages"]) for m in reply.result]
+            return reply
 
         async def awrap_tool_call(self, request: Any, handler: Any) -> Any:
             name = request.tool_call["name"]

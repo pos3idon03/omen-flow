@@ -21,6 +21,7 @@ from excel_mcp.designer.fields import Cell, Choice, Fields, Flag, Items, Number,
 from excel_mcp.designer.figures import _COMMA
 from excel_mcp.designer.formulas import BRACES, Err, FormulaError, fold, quoted
 from excel_mcp.designer.layout import Part
+from excel_mcp.designer.names import ONE_WORD
 from excel_mcp.designer.numbers import DAYS, YEAR, is_money, is_no_day, number_format, shown, stored
 from excel_mcp.designer.page import PAD, Area, Live, Pen, content, tall, width
 from excel_mcp.designer.theme import READABLE, WHITE, contrast, is_dark, mix
@@ -35,10 +36,10 @@ EVERY = {"title": Text(60, optional=True), "note": Text(140, optional=True), "wi
 
 
 class Name(Text):
-    """One word, because formulas use it."""
+    """One word, because formulas use it. ``names.repair`` has been here before."""
 
     def clean(self, value: Any, name: str, report: Report) -> str | None:
-        if isinstance(value, str) and re.fullmatch(r"[^\W\d]\w{0,39}", clean_text(value)):
+        if isinstance(value, str) and ONE_WORD.fullmatch(clean_text(value)):
             return clean_text(value)
         return report(f'"{name}" must be one word of letters, digits and _, such as net_income.')
 

@@ -33,6 +33,8 @@ interface StreamChunk extends ToolQuestion {
   node?: string;
   name?: string;
   content?: string;
+  /** Of 'doc_progress' and 'doc_done'. */
+  filename?: string;
   response?: string;
   thread_id?: string;
   message?: string;
@@ -462,11 +464,11 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
               {c.type === 'doc_progress' && (
                 <div>
                   <span className="text-blue-400">[doc]</span>{' '}
-                  <span className="text-spotify-silver">Processing {c.content || ''}...</span>
+                  <span className="text-spotify-silver">Processing {c.filename}...</span>
                 </div>
               )}
               {c.type === 'doc_done' && (
-                <span className="text-blue-400">[doc done]</span>
+                <span className="text-blue-400">[doc done] {c.filename}</span>
               )}
               {c.type === 'interrupt' && (
                 <span className="text-spotify-silver">

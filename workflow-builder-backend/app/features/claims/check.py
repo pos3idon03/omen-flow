@@ -22,7 +22,7 @@ from typing import Any, NamedTuple
 from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage, convert_to_messages
 from langchain_core.tools import ToolException
 
-from app.features.claims import comparisons, figures, plans
+from app.features.claims import comparisons, corrections, figures, plans
 from app.features.claims.figures import Sentence
 from app.features.shared_files import names
 from app.features.tools.web_tools import framed
@@ -87,6 +87,10 @@ _PLAN_OF = re.compile(rf'({re.escape(PLAN_OF_USER)})\n|\[Plan of ("(?:[^"\\]|\\.
 _DATA_FILE = re.compile(r"under the filename [^\n\]]{1,300}\.(?:csv|xlsx|xlsm)\]", re.IGNORECASE)
 
 _ROUND = re.compile(r'(?m)^Check of the claims in (".*": \d+) of ')  # so a run that goes on after a pause knows them
+
+# In a refusal of a service: that it wants the whole call, and that something in the plan is wrong, not the file.
+_WHOLE_AGAIN = re.compile(r" Correct this and call \w+ again with the whole plan:")
+_IN_THE_PLAN = re.compile(r"(?m)^(?:(?:Sheet|Change) \d+|Workbook)\b")
 
 
 def seconds_for(tool_name: str, general: float) -> float:
@@ -239,7 +243,7 @@ class Material:
     def _checks(self, filename: str) -> int:
         return sum(said.startswith(f'"{_in_one_line(filename)}": ') for said in self.refused)
 
-    def refuse(self, filename: str, not_done: str, problems: list[str], *, may_invent: bool) -> ToolException:
+    def refuse(self, filename: str, not_done: str, problems: list[str], *, may_invent: bool, how: str = "") -> ToolException:
         filename = _in_one_line(filename)
         this_round = f'"{filename}": {self._checks(filename) + 1}'
         self.refused.add(this_round)
@@ -248,7 +252,7 @@ class Material:
                 "do not agree with the figures beside them or with what the user gave. Other invented figures are fine."
                 if may_invent else "have no support in your material, or do not agree with the figures."
             ),
-            f"Check of the claims in {this_round} of {MOST_CHECKS}. Correct all of them and make the whole call again:",
+            f"Check of the claims in {this_round} of {MOST_CHECKS}. {how or 'Correct all of them and make the whole call again:'}",
             *map(_in_one_line, problems),
             *([FROM_EXCEL] if not may_invent and self._needs_a_source() else []),
         ]))
@@ -439,15 +443,26 @@ def keep_to_material(tool: Any) -> None:
 
     @functools.wraps(call)
     async def run(*args: Any, **kwargs: Any) -> Any:
-        note = await _compare(sentences_of, not_done, kwargs, is_new="_revise_" not in tool.name)
+        if why := corrections.why_not_usable(tool.name, kwargs):
+            raise ToolException(why)
+        how = corrections.how_to_correct(tool.name, str(kwargs.get("filename")))
+        note = await _compare(sentences_of, not_done, kwargs, is_new="_revise_" not in tool.name, how=how)
         result = await call(*args, **kwargs)
         content, *rest = result if isinstance(result, tuple) else (result,)
         if (text := _text(content)).startswith(not_done):
-            raise ToolException(text)  # else it would count as done, and the agent would be asked for a link
+            raise ToolException(_with_how(text, how))  # else it would count as done, and the agent would be asked for a link
         content = await _with_note(content, note, tool.name in _WORKS_OUT)
         return (content, *rest) if isinstance(result, tuple) else content
 
     tool.coroutine = run
+
+
+def _with_how(text: str, how: str) -> str:
+    """The refusal of the service, which itself only knows whole calls."""
+    first, _, problems = text.partition("\n")
+    if not how or not _IN_THE_PLAN.search(problems):
+        return text
+    return f"{_WHOLE_AGAIN.sub('', first)} {how}\n{problems}"
 
 
 def _name_the_file(tool: Any) -> None:
@@ -488,7 +503,7 @@ def _unmarked(text: str) -> str:
 
 
 async def _compare(
-    sentences_of: Callable[[dict[str, Any]], list[Sentence]], not_done: str, arguments: dict[str, Any], *, is_new: bool,
+    sentences_of: Callable[[dict[str, Any]], list[Sentence]], not_done: str, arguments: dict[str, Any], *, is_new: bool, how: str = "",
 ) -> str:
     """What the agent has to tell the user about this file. Raises ``ToolException`` with what it must correct first."""
     material = _material.get()
@@ -513,7 +528,7 @@ async def _compare(
         problems = [*problems[:_MOST_PROBLEMS], f"... and {len(problems) - _MOST_PROBLEMS} more."]
     filename = str(arguments.get("filename"))
     if material.may_refuse(filename):
-        raise material.refuse(filename, not_done, problems, may_invent=bool(note))
+        raise material.refuse(filename, not_done, problems, may_invent=bool(note), how=how)
     # What to do stands last: the sentence before it can hold the same words.
     return "\n".join([STILL_OPEN, *(re.sub(r"(?s)(.*) (?:Remove|Correct) it.*", r"\1", _in_one_line(line)) for line in problems), *filter(None, [partly])])
 

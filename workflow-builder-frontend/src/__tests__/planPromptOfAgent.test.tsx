@@ -207,7 +207,7 @@ describe('going to the planner and back loses nothing', () => {
 
     page.unmount();
     await open();
-    expect(chatBox()).toHaveValue('For the chat');
+    await waitFor(() => expect(chatBox()).toHaveValue('For the chat'));
     await press('Plan prompt');
     expect(plannerBox()).toHaveValue('');
   });

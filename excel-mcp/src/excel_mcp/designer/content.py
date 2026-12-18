@@ -17,7 +17,7 @@ MAX_CELLS = 300_000
 TOTALS = ("sum", "average", "min", "max", "count")
 TEXT = "text"
 # what Excel would read as the address of a cell
-_ADDRESS = re.compile(r"[a-z]{1,3}\d+|[rc]\d*|r\d*c\d*", re.I)
+ADDRESS = re.compile(r"[a-z]{1,3}\d+|[rc]\d*|r\d*c\d*", re.I)
 
 
 class Kept:
@@ -83,7 +83,7 @@ def build(language: str, places: list[Place], missing: set[str]) -> Content:
 
 
 def excel_name(name: str) -> str:
-    return f"{name}_" if _ADDRESS.fullmatch(name) else name
+    return f"{name}_" if ADDRESS.fullmatch(name) else name
 
 
 def _take(name: str, taken: set[str], report: Report) -> None:

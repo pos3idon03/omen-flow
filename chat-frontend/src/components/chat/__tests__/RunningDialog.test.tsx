@@ -176,7 +176,7 @@ describe('RunningDialog', () => {
       activeAgents: [],
       runStartedAt: null,
       activeRoutingSteps: [],
-      activeDocumentProgress: { filename: 'doc.pdf', done: false, page: 2, totalPages: 10 },
+      activeDocumentProgress: [{ filename: 'doc.pdf', done: false, page: 2, totalPages: 10 }],
       expectedDuration: null,
     };
     render(<RunningDialog />);

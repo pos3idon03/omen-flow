@@ -100,6 +100,8 @@ export interface SSEEvent extends QuestionFields {
   detail?: string;
   step_number?: number;
   total_steps?: number;
+  /** Of a doc_progress and a doc_done: the place of the file in the message. None from an older server. */
+  index?: number;
   filename?: string;
   progress?: number;
   page?: number;
@@ -117,6 +119,7 @@ export interface RoutingStep {
 }
 
 export interface DocumentProgress {
+  index?: number;
   filename: string;
   step: string;
   progress: number;
