@@ -76,7 +76,8 @@ async def test_decision_connection(row: dict[str, Any]) -> dict[str, Any]:
         await asyncio.wait_for(_ask(row, "The sky is blue.", {"probe": Noul(instructions="The text is about the sky.")}, None),
                                TIMEOUT_SECONDS)
     except Exception as exc:
-        logger.error("Decision model test failed: %s: %s", type(exc).__name__, exc)
+        # The host that was entered writes this text, so it stays short and on one line.
+        logger.error("Decision model test failed: %s: %.300r", type(exc).__name__, str(exc))
         raise LLMConnectionError(str(exc) or type(exc).__name__) from exc
     latency_ms = round((time.perf_counter() - start) * 1000, 1)
     return {"status": "ok", "message": "Decision model answered", "latency_ms": latency_ms}
@@ -102,13 +103,15 @@ async def _ask_system_one(row: dict[str, Any], state: str, questions: Mapping[st
     check_model_address(_extract_model_string(row), base_url)
     # Without a key of its own, only TypeSafe gets that of this server (TYPESAFE_API_KEY), never an address entered here.
     api_key = key_for(base_url, row.get("api_key"))
+    name = row.get("name")
     adapter = adapter_for(row)
     if adapter.decisions_host:
+        name = _extract_model_string(row).split("/", 1)[1]  # without the vendor, also when the name begins with it
         # Never None: the SDK would send TYPESAFE_API_KEY to this other vendor.
         api_key = api_key or (None if base_url else os.getenv(adapter.decisions_key_variable)) or NO_KEY
         base_url = (base_url or adapter.decisions_host).removesuffix("/v1")  # the SDK adds it
     client = AsyncTypeSafeClient(
-        api_key=api_key, base_url=base_url, model=row.get("name"),
+        api_key=api_key, base_url=base_url, model=name,
         timeout=TIMEOUT_SECONDS, transport=_TRANSPORT,
     )
     async with client:

@@ -177,6 +177,14 @@ async def test_a_decision_model_at_openrouter_is_not_asked_in_the_apps_own_netwo
     assert not typesafe
 
 
+async def test_the_vendor_before_the_name_is_not_sent_to_openrouter(models, typesafe, fake_db):
+    models({**OPENROUTER, "name": "openrouter/typesafe/jev-1.16", "api_key": "or-key"})
+
+    await decide("Refund", ROUTE)
+
+    assert json.loads(typesafe[0].content)["model"] == "typesafe/jev-1.16"
+
+
 async def test_any_chat_model_answers_in_its_place(models, chat, fake_db):
     """A chat model at OpenRouter, Azure, Ollama or any other vendor: the same typed answer."""
     models({"vendor_name": "openrouter", "name": "openai/gpt-4o-mini", "api_key": "or-key",
@@ -329,7 +337,7 @@ async def test_a_builder_tests_a_decision_model_at_openrouter(client, as_role, m
 async def test_the_log_of_a_failed_test_says_why(client, as_role, models, fake_db, monkeypatch):
     as_role("Builder")
     [jev] = models({"vendor_name": "typesafe", "name": "jev-latest", "api_key": "ts-key"})
-    refuse = httpx2.MockTransport(lambda _: httpx2.Response(400, json={"error": {"message": "no such model"}}))
+    refuse = httpx2.MockTransport(lambda _: httpx2.Response(400, json={"error": {"message": "no such model\nINFO | forged " + "x" * 5000}}))
     monkeypatch.setattr(decision_service, "_TRANSPORT", refuse)
     logged = []
     monkeypatch.setattr(decision_service.logger, "error", lambda text, *args: logged.append(text % args))
@@ -338,6 +346,7 @@ async def test_the_log_of_a_failed_test_says_why(client, as_role, models, fake_d
 
     assert tested.status_code != 200
     assert len(logged) == 1 and "no such model" in logged[0]
+    assert "\n" not in logged[0] and len(logged[0]) < 500  # the host that was entered here writes this text
 
 
 async def test_the_settings_keep_the_decision_models(client, as_role, models, fake_db):
