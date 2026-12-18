@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { useDeepAgentStore } from '../deepAgentStore';
+import { toQuestions, useDeepAgentStore } from '../deepAgentStore';
 import { waitingPlan } from '../../__tests__/waitingPlan';
 
 const mockStreamDeepAgentPlan = vi.fn();
@@ -56,6 +56,19 @@ describe('deepAgentStore', () => {
     expect(state.messages[0].content).toBe('Hello agent');
     expect(state.planStatus).toBe('planning');
     expect(mockStreamDeepAgentPlan).toHaveBeenCalledTimes(1);
+  });
+
+  it('sendMessage gives the files to the plan and keeps them with the message', async () => {
+    const file = { file_url: 'u', file_type: 'pdf' as const, mime_type: 'application/pdf', original_name: 'doc.pdf', storage_path: 'p' };
+    mockCreateConversation.mockResolvedValue({ id: 'conv-1', title: 'Test' });
+    mockStreamDeepAgentPlan.mockReturnValue(new AbortController());
+    mockSaveMessage.mockResolvedValue({});
+
+    await useDeepAgentStore.getState().sendMessage('Sum it up', { attachments: [file] });
+
+    expect(mockStreamDeepAgentPlan.mock.calls[0][5]).toMatchObject({ conversationId: 'conv-1', attachments: [file] });
+    expect(useDeepAgentStore.getState().messages[0].metadata).toEqual({ query_attachments: [file] });
+    expect(mockSaveMessage).toHaveBeenCalledWith('conv-1', 'user', 'Sum it up', 'message', { query_attachments: [file] });
   });
 
   it('sendMessage does not send empty text', async () => {
@@ -199,7 +212,10 @@ describe('deepAgentStore', () => {
     const clarifyMsg = state.messages.find((m) => m.messageType === 'clarification');
     expect(clarifyMsg).toBeDefined();
     expect(clarifyMsg!.content).toBe('Need more info');
-    expect(clarifyMsg!.questions).toEqual(['What specifically?', 'Which format?']);
+    expect(clarifyMsg!.questions).toEqual([
+      { question: 'What specifically?', options: [] },
+      { question: 'Which format?', options: [] },
+    ]);
   });
 
   it('handles plan SSE event with type field correctly', async () => {
@@ -255,7 +271,7 @@ describe('deepAgentStore', () => {
     capturedOnEvent!({
       type: 'clarification',
       message: 'Need details',
-      questions: ['Which city?', 'Cuisine type?'],
+      questions: [{ question: 'Which city?', options: ['Athens', 'Patras'] }, { question: 'Cuisine type?', options: [] }],
     });
     capturedOnEvent!({ type: 'done' });
 
@@ -643,6 +659,38 @@ describe('deepAgentStore', () => {
     const clarifyMsg = state.messages.find((m) => m.messageType === 'clarification');
     expect(clarifyMsg).toBeDefined();
     expect(typeof clarifyMsg!.content).toBe('string');
-    expect(clarifyMsg!.questions!.every((q) => typeof q === 'string')).toBe(true);
+    expect(clarifyMsg!.questions!.every((q) => typeof q.question === 'string')).toBe(true);
+  });
+});
+
+describe('toQuestions', () => {
+  it('turns old string questions into questions without options', () => {
+    expect(toQuestions(['Which city?', 'Budget?'])).toEqual([
+      { question: 'Which city?', options: [] },
+      { question: 'Budget?', options: [] },
+    ]);
+  });
+
+  it('keeps questions with options, and makes odd option values text', () => {
+    expect(toQuestions([{ question: 'Which city?', options: ['Athens', 2] }, { question: 'Why?' }])).toEqual([
+      { question: 'Which city?', options: ['Athens', '2'] },
+      { question: 'Why?', options: [] },
+    ]);
+  });
+
+  it('drops questions without text and things that are no question', () => {
+    expect(toQuestions(['', '  ', null, { question: ' ' }, { query: 'x' }, 'Budget?'])).toEqual([
+      { question: 'Budget?', options: [] },
+    ]);
+  });
+
+  it('offers each option once', () => {
+    expect(toQuestions([{ question: 'Which city?', options: ['Athens', 'Patras', 'Athens', '', 2, '2'] }])).toEqual([
+      { question: 'Which city?', options: ['Athens', 'Patras', '2'] },
+    ]);
+  });
+
+  it('has none when there are none', () => {
+    expect(toQuestions(undefined)).toEqual([]);
   });
 });

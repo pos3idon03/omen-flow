@@ -80,6 +80,20 @@ describe('MessageAttachments', () => {
     expect(screen.queryByText('quarterly_financial_report_2026.pdf')).not.toBeInTheDocument();
   });
 
+  it.each(['javascript:alert(1)', 'data:text/html,<script>alert(1)</script>', 'JAVASCRIPT:alert(1)'])(
+    'shows the file of the address %s without a link',
+    (file_url) => {
+      const { container } = render(<MessageAttachments attachments={[makeAttachment({ file_url })]} />);
+      expect(screen.getByText('report.pdf')).toBeInTheDocument();
+      expect(container.querySelector('a')).toBeNull();
+    },
+  );
+
+  it('links a file of a web address', () => {
+    render(<MessageAttachments attachments={[makeAttachment({ file_url: 'https://cdn.example.com/a.pdf' })]} />);
+    expect(screen.getByRole('link')).toHaveAttribute('href', 'https://cdn.example.com/a.pdf');
+  });
+
   describe('signed URL refresh on click', () => {
     const SIGNED_URL =
       'https://abc.supabase.co/storage/v1/object/sign/attachments/pdf/report.pdf?token=OLD';

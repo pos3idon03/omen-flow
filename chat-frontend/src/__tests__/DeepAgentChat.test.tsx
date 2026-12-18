@@ -48,9 +48,9 @@ describe('DeepAgentChat', () => {
     mockCurrentPlan = null;
   });
 
-  it('renders the Deep Agent header', () => {
+  it('renders the Complex tasks header', () => {
     render(<DeepAgentChat />);
-    expect(screen.getByText('Deep Agent')).toBeInTheDocument();
+    expect(screen.getByText('Complex tasks')).toBeInTheDocument();
   });
 
   it('renders the New button', () => {
@@ -215,11 +215,11 @@ describe('DeepAgentChat', () => {
         role: 'assistant',
         content: 'I need some details:',
         messageType: 'clarification',
-        questions: ['What is the target audience?', 'Which format?'],
+        questions: [{ question: 'What is the target audience?', options: [] }, { question: 'Which format?', options: [] }],
         timestamp: new Date().toISOString(),
       },
     ];
-    mockPlanStatus = 'awaiting_clarification';
+    mockPlanStatus = 'done';
     render(<DeepAgentChat />);
     expect(screen.getByText('I need some details:')).toBeInTheDocument();
     expect(screen.getByText('What is the target audience?')).toBeInTheDocument();
@@ -292,6 +292,51 @@ describe('DeepAgentChat', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('No model.');
     fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), { target: { value: 'Again' } });
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    expect(mockSendMessage).toHaveBeenCalledWith('Again');
+    expect(mockSendMessage).toHaveBeenCalledWith('Again', { attachments: [] });
+  });
+
+  describe('questions of a clarification', () => {
+    const asked = (id: string, messageType: 'clarification' | 'step_clarification', question: string): DeepAgentChatMessage => ({
+      id, role: 'assistant', content: 'I need some details:', messageType, timestamp: '',
+      questions: [{ question, options: ['Yes', 'No'] }],
+    });
+
+    it('asks only the newest open one, one question at a time, instead of the message box', async () => {
+      mockMessages = [asked('1', 'clarification', 'Old question?'), asked('2', 'clarification', 'New question?')];
+      mockPlanStatus = 'awaiting_clarification';
+      render(<DeepAgentChat />);
+      expect(screen.getAllByRole('radiogroup')).toHaveLength(1);
+      expect(screen.getByText('Old question?')).toBeInTheDocument();
+      expect(screen.queryByRole('textbox', { name: 'Message' })).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('radio', { name: 'No' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+      expect(mockSendMessage).toHaveBeenCalledWith('1. New question?\nAnswer: No');
+    });
+
+    it('asks the questions of an agent while the plan waits for the answer', () => {
+      mockMessages = [asked('1', 'step_clarification', 'Which file?')];
+      mockPlanStatus = 'awaiting_step_clarification';
+      render(<DeepAgentChat />);
+      expect(screen.getByRole('radiogroup')).toBeInTheDocument();
+    });
+
+    it('only lists answered questions', () => {
+      mockMessages = [asked('1', 'clarification', 'Old question?'), asked('2', 'step_clarification', 'Which file?')];
+      mockPlanStatus = 'executing';
+      render(<DeepAgentChat />);
+      expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument();
+      expect(screen.getByText('Which file?')).toBeInTheDocument();
+    });
+  });
+
+  it('shows the files of a message of the person', () => {
+    mockPlanStatus = 'done';
+    mockMessages = [{
+      id: 'u1', role: 'user', content: 'Sum it up', messageType: 'message', timestamp: 'x',
+      metadata: { query_attachments: [{ file_url: '', file_type: 'pdf', mime_type: 'application/pdf', original_name: 'report.pdf' }] },
+    }];
+    render(<DeepAgentChat />);
+    expect(screen.getByText('report.pdf')).toBeInTheDocument();
   });
 });

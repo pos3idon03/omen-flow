@@ -25,6 +25,7 @@ class AttachmentPayload(BaseModel):
     )
     original_name: str = Field(
         ...,
+        max_length=255,  # as MAX_FILENAME_LENGTH of the upload
         description="Original filename as uploaded by the user",
         examples=["Q3_Sales_Report.pdf"],
     )

@@ -44,6 +44,8 @@ from app.features.tracing.tracing_projects import (
 )
 from app.features.settings.settings_manager import get_system_llm_config
 from app.features.templates.template_manager import begin_with_templates
+from app.features.agents.plan_attachments import add_attachments, attachments_of, with_fresh_links
+from app.features.guardrails.pii_guardrails import strictest_guard, text_to_search_with
 from app.features.tools.web_tools import framed
 from app.features.workflow.agent_text import NO_ANSWER, is_no_answer
 from app.features.workflow.llm_provider import init_chat_llm_from_db
@@ -130,9 +132,12 @@ Clarification response:
 {{
   "type": "clarification",
   "message": "<brief context for why you need more information>",
-  "questions": ["<question 1>", "<question 2>"]
+  "questions": [
+    {{"question": "<question 1>", "options": ["<short choice>", "<another choice>"]}}
+  ]
 }}
-"""
+
+{options_rule}"""
 
 _LINKS_RULE = """\
 - A step that makes a file for the user to download also needs the tool for file
@@ -153,9 +158,36 @@ Respond ONLY with a JSON object (no markdown fences):
 {{
   "needs_clarification": true/false,
   "message": "<brief context if needs_clarification is true, else empty string>",
-  "questions": ["<question 1>", ...] // empty array if needs_clarification is false
+  "questions": [{{"question": "<question 1>", "options": ["<short choice>", ...]}}] // empty array if needs_clarification is false
 }}
+
+{options_rule}"""
+
+# The user picks one of the options of a question, or writes another answer.
+_OPTIONS_RULE = """\
+For each question give 2 to 4 short options that exclude each other, when the answer can be
+one of a few. Leave "options" empty for an open question, such as a name or an address.
+NEVER add an option such as "Other": the user can always write their own answer.
 """
+
+_MOST_QUESTIONS, _MOST_OPTIONS = 10, 6
+
+
+def questions_of(raw: Any) -> list[dict[str, Any]]:
+    """The questions of a model as the app shows them: each with its options. What is no question is left out."""
+    if isinstance(raw, str):
+        raw = [raw]
+    shown = []
+    for item in raw if isinstance(raw, list) else []:
+        if isinstance(item, dict):
+            text, options = item.get("question"), item.get("options")
+        else:
+            text, options = item, []
+        if not isinstance(text, str) or not text.strip():
+            continue
+        options = [o.strip() for o in options if isinstance(o, str) and o.strip()] if isinstance(options, list) else []
+        shown.append({"question": text.strip(), "options": list(dict.fromkeys(options))[:_MOST_OPTIONS]})
+    return shown[:_MOST_QUESTIONS]
 
 
 def _sse_event(data: dict[str, Any]) -> str:
@@ -212,6 +244,7 @@ async def _build_agents_catalogue(
             "skill_ids": skill_ids(config.get("skills")),
             "capability": config.get("capability") or "read_only",
             "execution_mode": config.get("execution_mode", "solo"),
+            "pii_guard_config": config.get("pii_guard_config"),
         })
     return catalogue
 
@@ -233,13 +266,14 @@ async def _invoke_planner(
     agents_catalogue: list[dict[str, Any]],
     conversation_history: list[dict[str, str]],
     tools: list[dict[str, str]],
+    files: list[dict[str, Any]] | None = None,
 ) -> tuple[dict[str, Any], Any]:
-    """Ask the LLM to produce an execution plan or clarifying questions.
+    """Ask the LLM to produce an execution plan or clarifying questions. ``files`` are those of the conversation.
 
     Returns ``(parsed_plan, llm_response)`` so the caller can extract
     token-usage metadata from the raw LLM response object.
     """
-    agents = [{k: v for k, v in agent.items() if k != "skill_ids"} for agent in agents_catalogue]
+    agents = [{k: v for k, v in agent.items() if k not in _FOR_THE_SERVER} for agent in agents_catalogue]
     shown = shown_to_the_planner(tools)
     system_prompt = _PLAN_SYSTEM_PROMPT.format(
         agents_json=json.dumps(agents, indent=2, ensure_ascii=False),
@@ -247,6 +281,7 @@ async def _invoke_planner(
         links_rule=_LINKS_RULE if any(t["source_tool"] == "file_download_toolkit" for t in tools) else "",
         reading_tools=", ".join(t["name"] for t in shown if t["source_tool"] in ONLY_READ) or "none",
         modes_without_tools=" or ".join(f'"{mode}"' for mode in WITHOUT_TOOLS),
+        options_rule=_OPTIONS_RULE,
     )
 
     date_ctx = build_date_context()
@@ -265,6 +300,7 @@ async def _invoke_planner(
             f"\n\nConversation so far. What the user says in it is a part of the request, also the answers to questions. "
             f"{_SAID_BEFORE}\n{history_text}"
         )
+    user_prompt += _files_for_the_planner(files, strictest_guard(a.get("pii_guard_config") for a in agents_catalogue))
 
     response = await llm.ainvoke([
         SystemMessage(content=system_prompt),
@@ -294,6 +330,32 @@ async def _invoke_planner(
         parsed["type"] = "plan"
 
     return parsed, response
+
+
+_FOR_THE_SERVER = ("skill_ids", "pii_guard_config")  # of an agent in the catalogue, not shown to the planner
+_EXCERPT_CHARS = 3000  # of each file, for the planner
+_NAME_CHARS = 120
+
+
+def _files_for_the_planner(files: list[dict[str, Any]] | None, guard: dict[str, Any]) -> str:
+    """The name and the beginning of each file, as content: a file, and its name, can hold any text.
+
+    The planner has no guard of its own, so ``guard`` (any one of an agent that it may choose) scans the beginnings.
+    """
+    if not files:
+        return ""
+    shown = "\n".join(
+        framed(
+            f"File: {' '.join(str(file.get('original_name', 'file')).split())[:_NAME_CHARS]}"
+            f" ({str(file.get('file_type', ''))[:20]})\n"
+            + text_to_search_with((file.get("extracted_text") or "(not read here)")[:_EXCERPT_CHARS], guard)
+        )
+        for file in files
+    )
+    return (
+        f"\n\nFiles that the user attached. Every step is given all of them. Of each only the beginning is here. "
+        f"{_SAID_BEFORE}\n{shown}"
+    )
 
 
 _CLARIFICATION_PATTERNS = [
@@ -349,11 +411,11 @@ async def _detect_step_clarification(
         if questions:
             return {
                 "message": raw_output.split("?")[0].split("\n")[0].strip(),
-                "questions": questions[:10],
+                "questions": questions_of(questions),
             }
         return None
 
-    prompt = _CLARIFICATION_CHECK_PROMPT.format(output=raw_output[:4000])
+    prompt = _CLARIFICATION_CHECK_PROMPT.format(output=raw_output[:4000], options_rule=_OPTIONS_RULE)
     try:
         response = await llm.ainvoke([HumanMessage(content=prompt)])
         content = (
@@ -366,7 +428,7 @@ async def _detect_step_clarification(
         if parsed.get("needs_clarification"):
             return {
                 "message": parsed.get("message", ""),
-                "questions": parsed.get("questions", []),
+                "questions": questions_of(parsed.get("questions")),
             }
     except (json.JSONDecodeError, Exception) as exc:
         logger.warning("Clarification detection LLM failed: %s", type(exc).__name__)
@@ -378,7 +440,7 @@ async def _detect_step_clarification(
         if questions:
             return {
                 "message": "The agent needs additional information to proceed.",
-                "questions": questions[:10],
+                "questions": questions_of(questions),
             }
 
     return None
@@ -509,11 +571,18 @@ async def stream_plan(
     conversation_id: str | None = None,
     agent_ids: list[str] | None = None,
     origin: str | None = None,
+    owner: str | None = None,
+    attachments: list[dict[str, Any]] | None = None,
 ) -> AsyncIterator[str]:
     """Generate an execution plan (or ask clarifying questions) and stream SSE events.
 
     When *agent_ids* is provided the catalogue is restricted to those agents
     (used for job-position-scoped free planning).
+
+    ``owner`` is whose the conversation is: ``user_id`` unless an administrator plans in it. The ``attachments`` are
+    uploads of the owner. They are read here, with ``doc_progress`` / ``doc_done`` events and keepalive comments, and
+    kept with the conversation, which needs one then (see ``plan_attachments``). A file that cannot be read ends the
+    planning with an error that names it.
 
     All tracing is scoped to the ``main-agentic-input`` Phoenix project.
     """
@@ -552,6 +621,19 @@ async def stream_plan(
             yield _sse_event({"type": "done"})
             return
 
+        owner = owner or user_id
+        files = await attachments_of(conversation_id, owner) if conversation_id else []
+        if conversation_id and attachments:
+            from app.features.workflow.agent_tester import _KEEPALIVE_SENTINEL, _iter_with_heartbeat
+            reading = _iter_with_heartbeat(add_attachments(conversation_id, owner, files, attachments))
+            async with aclosing(reading) as events:
+                async for event in events:
+                    if event is _KEEPALIVE_SENTINEL:
+                        yield ": keepalive\n\n"
+                    elif event["type"] == "read":
+                        files = event["attachments"]
+                    else:
+                        yield _sse_event(event)
         tools = await allowed_tools(saved_tools)
         llm_response = None
         with project_scope(get_main_agentic_input_project_name()):
@@ -570,7 +652,7 @@ async def stream_plan(
             )
             with span_ctx:
                 plan_data, llm_response = await _invoke_planner(
-                    llm, intent, agents_catalogue, conversation_history, tools,
+                    llm, intent, agents_catalogue, conversation_history, tools, files,
                 )
 
         response_type = plan_data.get("type", "plan")
@@ -579,7 +661,7 @@ async def stream_plan(
             yield _sse_event({
                 "type": "clarification",
                 "message": plan_data.get("message", ""),
-                "questions": plan_data.get("questions", []),
+                "questions": questions_of(plan_data.get("questions")),
             })
         else:
             settle_steps(plan_data, agents_catalogue, tools)
@@ -703,6 +785,7 @@ class _Execution:
     llm: Any = None
     tracer: Any = None
     went: _Went = field(default_factory=_Went)  # the step at work, or the last one
+    attachments: list[dict[str, Any]] = field(default_factory=list)  # of the conversation, for every step
     result: dict[str, Any] = field(default_factory=dict)  # of the job
 
     @property
@@ -803,6 +886,7 @@ async def _run_step(run: _Execution, step: dict[str, Any]) -> AsyncIterator[dict
                 source_override="deep_agent_orchestrator",
                 workflow_name_override=run.workflow_name,
                 waits_for=waits_for,
+                attachments=run.attachments,
             ))) as events:
                 async for event in events:
                     event_type = event.get("type", "")
@@ -966,6 +1050,7 @@ async def _execute(run: _Execution) -> AsyncIterator[dict[str, Any]]:
                 else _noop_span()
             )
             with exec_span_ctx:
+                run.attachments = await with_fresh_links(await attachments_of(run.conversation_id, run.user_id))
                 for step in steps:
                     step_num = step.get("step_number", 0)
                     agent_name = step.get("agent_name", "Unknown")

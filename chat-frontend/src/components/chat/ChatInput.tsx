@@ -1,27 +1,15 @@
 import { useState, useRef, useCallback, KeyboardEvent, useEffect, useId } from 'react';
-import { Send, Square, Loader2, Paperclip, X, Check, AlertCircle } from 'lucide-react';
+import { Send, Square, Loader2 } from 'lucide-react';
 import { useChatStore } from '../../stores/chatStore';
 import { isRunningHere } from '../../stores/runTurn';
-import AttachmentBar, { TYPE_ICONS } from '../shared/AttachmentBar';
+import AttachmentBar from '../shared/AttachmentBar';
+import PendingFiles from '../shared/PendingFiles';
 import VoiceRecorder from '../shared/VoiceRecorder';
-import { uploadAttachment } from '../../api/chat';
 import { isAboutTool } from '../../utils/actionReview';
 import type { ChatMessage } from '../../types/chat';
-import type { Attachment } from '../../types/execution';
-import { classifyFile } from '../../utils/attachmentDisplay';
-import { isRefused } from '../../utils/failedRequest';
 import { firstPress } from '../../utils/firstPress';
 import { useKeptText } from '../../hooks/useKeptText';
-
-type UploadStatus = 'uploading' | 'uploaded' | 'error';
-
-interface PendingFile {
-  file: File;
-  status: UploadStatus;
-  attachment?: Attachment;
-  error?: Error;
-  abortController?: AbortController;
-}
+import { usePendingFiles } from '../../hooks/usePendingFiles';
 
 interface ChatInputProps {
   disabled?: boolean;
@@ -35,7 +23,8 @@ interface ChatInputProps {
 export default function ChatInput({ disabled = false, question, newThreadAgentId, autoFocus }: ChatInputProps) {
   const [text, setText] = useState('');
   useKeptText(text, setText);
-  const [pendingFiles, setPendingFiles] = useState<PendingFile[]>([]);
+  const { pendingFiles, setPendingFiles, addFiles, retryFile, removeFile, failedCount, anyUploading, hasFiles, attachments } =
+    usePendingFiles();
   /** A new thread is being made. */
   const [starting, setStarting] = useState(false);
   const [failure, setFailure] = useState('');
@@ -52,43 +41,10 @@ export default function ChatInput({ disabled = false, question, newThreadAgentId
   const takeReturned = useChatStore((s) => s.takeReturned);
   const onlyButtons = !!question && isAboutTool(question.question?.metadata);
 
-  const hasAttachments = pendingFiles.length > 0;
-  const failedCount = pendingFiles.filter((p) => p.status === 'error').length;
-  const anyUploading = pendingFiles.some((p) => p.status === 'uploading');
-  const hasContent = text.trim().length > 0 || pendingFiles.some((p) => p.status !== 'error');
+  const hasContent = text.trim().length > 0 || hasFiles;
   const busy = running || starting || disabled || onlyButtons;
   // A message never goes without a file that the person attached to it.
   const canSend = hasContent && !busy && !anyUploading && failedCount === 0;
-
-  const uploadFile = useCallback(async (file: File) => {
-    try {
-      const res = await uploadAttachment(file);
-      setPendingFiles((prev) =>
-        prev.map((p) => (p.file === file ? { ...p, status: 'uploaded' as const, attachment: res.attachment } : p)),
-      );
-    } catch (err) {
-      setPendingFiles((prev) =>
-        prev.map((p) => (p.file === file ? { ...p, status: 'error' as const, error: err as Error } : p)),
-      );
-    }
-  }, []);
-
-  const handleAddFiles = useCallback(
-    (newFiles: File[]) => {
-      const entries: PendingFile[] = newFiles.map((f) => ({
-        file: f,
-        status: 'uploading' as const,
-      }));
-      setPendingFiles((prev) => [...prev, ...entries]);
-      newFiles.forEach(uploadFile);
-    },
-    [uploadFile],
-  );
-
-  const handleRetry = (file: File) => {
-    setPendingFiles((prev) => prev.map((p) => (p.file === file ? { file, status: 'uploading' } : p)));
-    void uploadFile(file);
-  };
 
   // What the server did not take can be sent again, or not.
   useEffect(() => {
@@ -98,28 +54,13 @@ export default function ChatInput({ disabled = false, question, newThreadAgentId
       file: new File([], attachment.original_name, { type: attachment.mime_type }), status: 'uploaded', attachment,
     }))));
     takeReturned();
-  }, [returned, activeId, takeReturned, newThreadAgentId]);
-
-  const handleRemoveFile = useCallback((index: number) => {
-    setPendingFiles((prev) => prev.filter((_, i) => i !== index));
-  }, []);
-
-  const handleVoiceRecorded = useCallback(
-    (file: File) => {
-      handleAddFiles([file]);
-    },
-    [handleAddFiles],
-  );
+  }, [returned, activeId, takeReturned, newThreadAgentId, setPendingFiles]);
 
   const handleSend = useCallback(() => {
     if (!canSend) return;
     const trimmed = text.trim();
 
-    const uploadedAttachments = pendingFiles
-      .filter((p) => p.status === 'uploaded' && p.attachment)
-      .map((p) => p.attachment!);
-
-    const options = { preUploadedAttachments: uploadedAttachments.length > 0 ? uploadedAttachments : undefined };
+    const options = { preUploadedAttachments: attachments.length > 0 ? attachments : undefined };
     const focus = () => setTimeout(() => textareaRef.current?.focus(), 0);
 
     if (newThreadAgentId) {
@@ -139,7 +80,7 @@ export default function ChatInput({ disabled = false, question, newThreadAgentId
     setText('');
     setPendingFiles([]);
     focus();
-  }, [canSend, text, pendingFiles, sendMessage, newThreadAgentId]);
+  }, [canSend, text, attachments, sendMessage, newThreadAgentId, setPendingFiles]);
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -170,80 +111,7 @@ export default function ChatInput({ disabled = false, question, newThreadAgentId
       <div className="rounded-2xl border border-spotify-gray bg-spotify-darkgray shadow-lg px-4 py-3 low:py-1
         flat:flex flat:flex-wrap flat:items-center flat:gap-3
         has-[textarea:focus-visible]:ring-2 has-[textarea:focus-visible]:ring-spotify-green">
-        {hasAttachments && (
-          <div className="mb-3 flat:mb-0 flat:w-full space-y-2">
-            <div className="flex flex-wrap gap-2 max-h-[30dvh] overflow-y-auto">
-              {pendingFiles.map((pending, idx) => {
-                const kind = classifyFile(pending.file);
-                const Icon = TYPE_ICONS[kind] || Paperclip;
-                if (pending.status === 'error') {
-                  const button = `shrink-0 min-h-[32px] min-w-[32px] flex items-center justify-center
-                    rounded-full hover:text-spotify-white focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green`;
-                  return (
-                    <div
-                      key={`${pending.file.name}-${idx}`}
-                      className="flex w-full items-center gap-2 rounded-xl border border-red-500/20 bg-red-500/10 pl-3 pr-1 py-1
-                        text-xs text-spotify-silver"
-                    >
-                      <AlertCircle size={14} className="shrink-0 text-spotify-red" aria-hidden />
-                      <p role="alert" className="min-w-0 flex-1 py-1 [overflow-wrap:anywhere]">
-                        <span className="font-medium text-spotify-red">{pending.file.name} was not attached.</span>{' '}
-                        {pending.error?.message}
-                      </p>
-                      {!isRefused(pending.error) && (
-                        <button
-                          type="button"
-                          aria-label={`Try again: ${pending.file.name}`}
-                          onClick={() => handleRetry(pending.file)}
-                          className={`${button} px-2 font-medium underline`}
-                        >
-                          Try again
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        aria-label={`Remove ${pending.file.name}`}
-                        onClick={() => handleRemoveFile(idx)}
-                        className={button}
-                      >
-                        <X size={14} />
-                      </button>
-                    </div>
-                  );
-                }
-                return (
-                  <div
-                    key={`${pending.file.name}-${idx}`}
-                    className="flex items-center gap-1.5 rounded-full px-3 py-1 text-xs max-w-[200px] bg-spotify-gray text-spotify-silver"
-                  >
-                    <Icon size={12} className="shrink-0" />
-                    <span className="truncate">{pending.file.name}</span>
-                    {pending.status === 'uploading'
-                      ? <Loader2 size={10} className="animate-spin text-spotify-green shrink-0" />
-                      : <Check size={10} className="text-spotify-green shrink-0" />}
-                    <button
-                      type="button"
-                      aria-label={`Remove ${pending.file.name}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleRemoveFile(idx);
-                      }}
-                      className="ml-auto flex shrink-0 items-center justify-center rounded-full hover:text-spotify-white transition-colors
-                        focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green"
-                    >
-                      <X size={12} />
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-            {failedCount > 0 && (
-              <p id={heldId} className="px-1 text-xs text-spotify-silver">
-                To send your message, remove the {failedCount > 1 ? 'files that were' : 'file that was'} not attached.
-              </p>
-            )}
-          </div>
-        )}
+        <PendingFiles files={pendingFiles} onRetry={retryFile} onRemove={removeFile} heldId={heldId} />
 
         <textarea
           ref={textareaRef}
@@ -266,15 +134,15 @@ export default function ChatInput({ disabled = false, question, newThreadAgentId
           <div className="flex items-center gap-1">
             <AttachmentBar
               files={pendingFiles.map((p) => p.file)}
-              onAdd={handleAddFiles}
-              onRemove={handleRemoveFile}
+              onAdd={addFiles}
+              onRemove={removeFile}
               disabled={busy}
               hideFiles
             />
           </div>
 
           <div className="flex items-center gap-1">
-            <VoiceRecorder onRecorded={handleVoiceRecorded} disabled={busy} />
+            <VoiceRecorder onRecorded={(file) => addFiles([file])} disabled={busy} />
 
             {running ? (
               <button

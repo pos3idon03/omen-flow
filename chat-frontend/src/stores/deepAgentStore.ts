@@ -1,9 +1,11 @@
 import { create } from 'zustand';
 import type {
+  ClarifyingQuestion,
   DeepAgentPlan,
   DeepAgentPlanStep,
   DeepAgentSSEEvent,
   DeepAgentConversation,
+  PlanOptions,
 } from '../api/deepAgent';
 import {
   streamDeepAgentPlan,
@@ -44,13 +46,15 @@ export interface DeepAgentChatMessage {
   content: string;
   messageType: 'message' | 'plan' | 'plan_feedback' | 'step_result' | 'clarification' | 'step_clarification' | 'execution_done';
   plan?: DeepAgentPlan;
-  questions?: string[];
+  questions?: ClarifyingQuestion[];
   rawOutput?: string;
   metadata?: Record<string, unknown>;
   timestamp: string;
   /** Of the end of a plan: the message with that plan, when it is known. */
   planMessageId?: string;
 }
+
+export type SendOptions = Omit<PlanOptions, 'conversationId'>;
 
 interface PausedExecutionState {
   pausedAtStep: number;
@@ -91,7 +95,7 @@ interface DeepAgentState {
   waiting: WaitingStep | null;
 
   /** Returns the conversation of the plan. None when it could not be made, or when another one is on the screen by now. */
-  sendMessage: (text: string, agentIds?: string[], origin?: string) => Promise<string | null>;
+  sendMessage: (text: string, options?: SendOptions) => Promise<string | null>;
   approvePlan: () => Promise<void>;
   rejectPlan: (feedback: string) => void;
   answerStepClarification: (answer: string) => Promise<void>;
@@ -121,6 +125,19 @@ function toStr(value: unknown): string {
   } catch {
     return String(value);
   }
+}
+
+/** Questions of an event or a saved message: older ones are plain strings. */
+export function toQuestions(raw: unknown): ClarifyingQuestion[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((q) => {
+    const { question, options } = (q && typeof q === 'object' ? q : { question: q }) as { question?: unknown; options?: unknown };
+    const text = question == null ? '' : toStr(question).trim();
+    if (!text) return [];
+    // Each option once: the same one twice could not be told apart.
+    const choices = Array.isArray(options) ? [...new Set(options.map(toStr).filter(Boolean))] : [];
+    return [{ question: text, options: choices }];
+  });
 }
 
 /** The step that waits after this event, if one does. Who answers is in the list of approvals. */
@@ -165,7 +182,7 @@ function sameView(): () => boolean {
 export const useDeepAgentStore = create<DeepAgentState>((set, get) => ({
   ...NOTHING,
 
-  sendMessage: async (text: string, agentIds?: string[], origin?: string) => {
+  sendMessage: async (text: string, { agentIds, origin, attachments }: SendOptions = {}) => {
     const trimmed = text.trim();
     if (!trimmed) return null;
 
@@ -179,7 +196,7 @@ export const useDeepAgentStore = create<DeepAgentState>((set, get) => ({
     if (!conversationId) {
       try {
         const conv = await createDeepAgentConversation(
-          trimmed.slice(0, 60) || 'Deep Agent Chat',
+          trimmed.slice(0, 60) || 'Complex task',
         );
         if (!isHere()) return null;
         conversationId = conv.id;
@@ -197,6 +214,7 @@ export const useDeepAgentStore = create<DeepAgentState>((set, get) => ({
       content: trimmed,
       messageType: 'message',
       timestamp: new Date().toISOString(),
+      ...(attachments?.length ? { metadata: { query_attachments: attachments } } : {}),
     };
 
     const resolvedOrigin = origin || 'deep_agent';
@@ -213,10 +231,10 @@ export const useDeepAgentStore = create<DeepAgentState>((set, get) => ({
 
     const intent = get().originalIntent || trimmed;
 
-    _makePlan(intent, conversationId, agentIds, resolvedOrigin);
+    _makePlan(intent, { conversationId, agentIds, origin: resolvedOrigin, attachments });
 
     try {
-      await _save(conversationId, 'user', trimmed);
+      await _save(conversationId, 'user', trimmed, 'message', userMsg.metadata);
     } catch {
       // non-critical
     }
@@ -256,7 +274,7 @@ export const useDeepAgentStore = create<DeepAgentState>((set, get) => ({
 
     const intent = get().originalIntent || feedback;
 
-    _makePlan(intent, conversationId, undefined, get().origin || undefined);
+    _makePlan(intent, { conversationId: conversationId ?? undefined, origin: get().origin || undefined });
 
     if (conversationId) {
       _save(conversationId, 'user', feedback, 'plan_feedback').catch(() => {});
@@ -332,7 +350,7 @@ export const useDeepAgentStore = create<DeepAgentState>((set, get) => ({
       let askedAt: number | undefined;
       const hydrated: DeepAgentChatMessage[] = conv.messages.map((m) => {
         let plan: DeepAgentPlan | undefined;
-        let questions: string[] | undefined;
+        let questions: ClarifyingQuestion[] | undefined;
         let rawOutput: string | undefined;
         let messageType = (m.message_type || 'message') as DeepAgentChatMessage['messageType'];
 
@@ -346,7 +364,7 @@ export const useDeepAgentStore = create<DeepAgentState>((set, get) => ({
           try {
             const parsed = JSON.parse(m.content);
             if (parsed.questions) {
-              questions = parsed.questions;
+              questions = toQuestions(parsed.questions);
               messageType = 'clarification';
             }
           } catch { /* normal message */ }
@@ -535,19 +553,19 @@ function _keepText(err: unknown, text?: string): void {
 }
 
 /** Asks for a plan, with all that was said before. */
-function _makePlan(intent: string, conversationId: string | null, agentIds?: string[], origin?: string): void {
+function _makePlan(intent: string, options: PlanOptions): void {
   const { getState, setState } = useDeepAgentStore;
   const history = getState().messages.map((m) => ({
     role: m.role,
     content:
       m.messageType === 'clarification' && m.questions?.length
-        ? `${m.content}\n${m.questions.map((q, i) => `${i + 1}. ${q}`).join('\n')}`
+        ? `${m.content}\n${m.questions.map((q, i) => `${i + 1}. ${q.question}`).join('\n')}`
         : m.content,
   }));
   _listen((isHere) => streamDeepAgentPlan(
     intent,
     history,
-    _whileHere(isHere, (event: DeepAgentSSEEvent) => _handlePlanEvent(event, conversationId)),
+    _whileHere(isHere, (event: DeepAgentSSEEvent) => _handlePlanEvent(event, options.conversationId ?? null)),
     _whileHere(isHere, (err: Error) => {
       _keepText(err);
       setState({
@@ -557,9 +575,7 @@ function _makePlan(intent: string, conversationId: string | null, agentIds?: str
       });
     }),
     _whileHere(isHere, () => setState({ running: false })),
-    conversationId ?? undefined,
-    agentIds,
-    origin,
+    options,
   ));
 }
 
@@ -647,7 +663,7 @@ function _handlePlanEvent(event: DeepAgentSSEEvent, conversationId: string | nul
       break;
 
     case 'clarification': {
-      const questions = (event.questions || []).map(toStr);
+      const questions = toQuestions(event.questions);
       const clarifyMsg: DeepAgentChatMessage = {
         id: nextId(),
         role: 'assistant',
@@ -727,7 +743,7 @@ function _handleExecuteEvent(event: DeepAgentSSEEvent): void {
     }
 
     case 'step_clarification': {
-      const questions = (event.questions || []).map(toStr);
+      const questions = toQuestions(event.questions);
       const clarifyMsg: DeepAgentChatMessage = {
         id: nextId(),
         role: 'assistant',

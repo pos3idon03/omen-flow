@@ -24,6 +24,7 @@ from app.features.channels import long_documents, office_text, pdf_pages
 from app.features.guardrails.pii_guardrails import holds_back_images, with_images_held_back
 from app.features.shared_files import names
 from app.utils.config import get_documents_reader_url, get_pdf_ocr_max_pages
+from app.utils.errors import WorkflowBuilderError
 from app.utils.logger import get_logger
 from app.utils.safe_filename import sanitize_filename
 from app.utils.short_process import Allowance
@@ -543,6 +544,49 @@ def _is_read_here(attachment: dict, pdf_ocr_mode: str) -> bool:
     """A text file is, in every mode."""
     file_type = attachment.get("file_type")
     return file_type == "text" or pdf_ocr_mode == "auto" and file_type not in ("image", "voice")
+
+
+class FileNotReadError(WorkflowBuilderError):
+    """A file that a request needs could not be read."""
+
+    def __init__(self, name: str) -> None:
+        super().__init__(f"The file {name!r} could not be read. Please attach it again, or leave it out.", 422)
+
+
+async def read_new_files(
+    attachments: list[dict[str, Any]],
+    reader_id: str | None,
+    mode: str | None,
+    guard: dict[str, Any] | None,
+    *,
+    keep_unreadable: bool,
+    channel_id: str | None = None,
+) -> AsyncIterator[dict[str, Any]]:
+    """Read the files of a message that are not read yet, for a run of ``reader_id``: ``whose.check_read`` first.
+
+    ``mode`` and ``guard`` go to ``reading_options``. Yields a ``doc_progress`` and a ``doc_done`` event for each file,
+    and last ``{"type": "read", "attachments": [...]}``: all of them, in their order. A file that cannot be read stays
+    as it was when ``keep_unreadable``, else ``FileNotReadError`` names it.
+    """
+    from app.features.shared_files import whose
+    from app.features.workflow.pdf_policy import reading_options
+
+    to_read = [index for index, attachment in enumerate(attachments) if needs_processing(attachment)]
+    read = list(attachments)
+    if to_read:
+        whose.check_read(attachments, reader_id, channel_id)
+        options = await reading_options(mode, guard)
+    for index in to_read:
+        name = attachments[index].get("original_name", "file")
+        yield {"type": "doc_progress", "filename": name, "step": "processing", "progress": 0, "method": options["pdf_ocr_mode"]}
+        try:
+            read[index] = await process_raw_attachment(attachments[index], **options)
+        except Exception as exc:
+            logger.warning("Failed to process an attachment: %s", type(exc).__name__)
+            if not keep_unreadable:
+                raise FileNotReadError(str(name)) from exc
+        yield {"type": "doc_done", "filename": name}
+    yield {"type": "read", "attachments": read}
 
 
 async def _read(

@@ -14,7 +14,7 @@ from app.utils.llm_compat import detect_vendor, is_written_call
 from app.features.tracing.tracing_projects import get_testing_project_name, project_scope
 from app.features.guardrails.pii_guardrails import guard_in_run, output_to_show
 from app.features.observability import activity_manager
-from app.features.shared_files import names, whose
+from app.features.shared_files import names
 from app.features.workflow.agent_text import NO_RESPONSE, doubts_told
 from app.features.workflow.human_message import build_human_message
 from app.features.workflow.llm_provider import model_in_use
@@ -83,17 +83,14 @@ async def run_agent_node_test_stream(
         nodes = await node_dal.list_nodes_by_workflow(workflow_id)
         config["pii_guard_config"] = guard_in_run(workflow.get("pii_guard_config"), nodes, config.get("pii_guard_config"))
 
-    from app.features.channels.file_processor import needs_processing, process_raw_attachment
-    if attachments and any(needs_processing(a) for a in attachments):
-        whose.check_read(attachments, requester_user_id)
-        from app.features.workflow.pdf_policy import reading_options
-        options = await reading_options(config.get("pdf_ocr_mode"), config.get("pii_guard_config"))
-        enriched: list[dict[str, Any]] = []
-        for att in attachments:
-            if needs_processing(att):
-                att = await process_raw_attachment(att, **options)
-            enriched.append(att)
-        attachments = enriched
+    from app.features.channels.file_processor import read_new_files
+    if attachments:
+        reading = read_new_files(
+            attachments, requester_user_id, config.get("pdf_ocr_mode"), config.get("pii_guard_config"),
+            keep_unreadable=False,
+        )
+        async for event in reading:
+            attachments = event.get("attachments", attachments)
 
     try:
         agent_callable = await create_agent_node(config)

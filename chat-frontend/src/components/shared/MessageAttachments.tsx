@@ -18,6 +18,16 @@ function truncateName(name: string, max = 20): string {
   return name.length > max ? name.slice(0, max) + '...' : name;
 }
 
+/** Only a web address may be a link: another scheme, like javascript:, could run in the page. */
+function webAddress(url?: string | null): string {
+  if (!url) return '';
+  try {
+    return ['http:', 'https:'].includes(new URL(url, window.location.href).protocol) ? url : '';
+  } catch {
+    return '';
+  }
+}
+
 interface MessageAttachmentsProps {
   attachments: Attachment[];
 }
@@ -26,28 +36,29 @@ function AttachmentChip({ att }: { att: Attachment }) {
   const [refreshing, setRefreshing] = useState(false);
   const Icon = TYPE_ICONS[att.file_type] || Paperclip;
 
-  const needsRefresh = att.file_url && isSignedAddress(att.file_url);
+  const url = webAddress(att.file_url);
+  const needsRefresh = url && isSignedAddress(url);
 
   const handleClick = async (e: React.MouseEvent) => {
-    if (!att.file_url) return;
+    if (!url) return;
     e.preventDefault();
     if (refreshing) return;
     setRefreshing(true);
-    await openStoredFile(att.file_url, att.storage_path || undefined);
+    await openStoredFile(url, att.storage_path || undefined);
     setRefreshing(false);
   };
 
   const chip = (
     <span
       className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] border ${
-        att.file_url
+        url
           ? 'bg-spotify-green/15 border-spotify-green/30 hover:bg-spotify-green/25 cursor-pointer transition-colors'
           : 'bg-black/15 border-white/15'
       }`}
     >
       <Icon size={10} className="shrink-0" />
       {truncateName(att.original_name)}
-      {att.file_url && (
+      {url && (
         refreshing
           ? <Loader2 size={9} className="shrink-0 opacity-70 animate-spin" />
           : <Download size={9} className="shrink-0 opacity-70" />
@@ -55,12 +66,12 @@ function AttachmentChip({ att }: { att: Attachment }) {
     </span>
   );
 
-  if (!att.file_url) return chip;
+  if (!url) return chip;
 
   if (needsRefresh) {
     return (
       <a
-        href={att.file_url}
+        href={url}
         onClick={handleClick}
         title={`Download ${att.original_name}`}
       >
@@ -71,7 +82,7 @@ function AttachmentChip({ att }: { att: Attachment }) {
 
   return (
     <a
-      href={att.file_url}
+      href={url}
       target="_blank"
       rel="noopener noreferrer"
       download={att.original_name}

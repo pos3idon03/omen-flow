@@ -9,7 +9,8 @@ import DeepAgentInput from '../components/deepAgent/DeepAgentInput';
 import DeepAgentChat from '../components/deepAgent/DeepAgentChat';
 import { GENERAL_ASSISTANT_ID } from '../constants/agents';
 
-const ANSWERERS = ['Assistant', 'Deep Agent'] as const;
+const ANSWERERS = { general: 'General tasks', complex: 'Complex tasks' } as const;
+type Answerer = keyof typeof ANSWERERS;
 
 export default function HomePage() {
   const user = useAuthStore((s) => s.user);
@@ -20,7 +21,7 @@ export default function HomePage() {
   const location = useLocation();
   /** Set when the person came for a new thread. The plan that was open then does not take the page. */
   const [newThread] = useState(() => (location.state?.newThread ? { besidePlan: planId } : null));
-  const [answerer, setAnswerer] = useState<(typeof ANSWERERS)[number]>('Assistant');
+  const [answerer, setAnswerer] = useState<Answerer>('general');
 
   useEffect(() => {
     setChatNavigate(navigate);
@@ -80,13 +81,13 @@ export default function HomePage() {
             aria-label="Who answers"
             className="inline-flex gap-1 mb-2 p-1 rounded-full border border-spotify-gray bg-spotify-darkgray"
           >
-            {ANSWERERS.map((name) => (
-              <label key={name} className="relative cursor-pointer">
+            {(Object.keys(ANSWERERS) as Answerer[]).map((id) => (
+              <label key={id} className="relative cursor-pointer">
                 <input
                   type="radio"
                   name="answerer"
-                  checked={answerer === name}
-                  onChange={() => setAnswerer(name)}
+                  checked={answerer === id}
+                  onChange={() => setAnswerer(id)}
                   className="peer sr-only"
                 />
                 <span
@@ -94,19 +95,19 @@ export default function HomePage() {
                     hover:text-spotify-white transition-colors peer-checked:bg-spotify-green peer-checked:text-white
                     peer-focus-visible:ring-2 peer-focus-visible:ring-spotify-green peer-focus-visible:ring-offset-2"
                 >
-                  {name}
+                  {ANSWERERS[id]}
                 </span>
               </label>
             ))}
           </div>
 
           {/* Only hidden, so that what was typed and uploaded is still there after a look at the other one. */}
-          <div hidden={answerer !== 'Assistant'} className="-mx-4 text-left">
+          <div hidden={answerer !== 'general'} className="-mx-4 text-left">
             <ChatInput newThreadAgentId={GENERAL_ASSISTANT_ID} autoFocus={!!newThread} />
           </div>
-          {answerer === 'Deep Agent' && (isPlanBeside ? (
+          {answerer === 'complex' && (isPlanBeside ? (
             <p role="status" className="py-4 text-sm text-spotify-silver">
-              The Deep Agent still has a plan that is not over.{' '}
+              A complex task still has a plan that is not over.{' '}
               <Link
                 to={`/deep-agent/${planId}`}
                 className="inline-flex min-h-[44px] md:min-h-0 items-center font-medium text-spotify-green underline rounded
