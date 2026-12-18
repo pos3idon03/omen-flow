@@ -187,12 +187,13 @@ def test_long_texts_in_a_chart_are_problems():
         assert f'"parts 1 {name}" is too long (149 characters). Use at most' in said
 
 
-def test_the_largest_plan_is_drawn_in_time():
-    start = time.monotonic()
+@pytest.mark.parametrize("form", FORMATS)
+def test_the_largest_plan_is_drawn_in_time(form):
+    """The app waits 120 seconds for a file, and comparing its claims can take 75 of them."""
     parts = [part("text", text=(WORDS["en"] * 20)[:1990]), part("table"), part("row"), part("timeline"), part("gallery"), part("comparison")]
-    for form in FORMATS:
-        design(*[page(*parts, *parts)] * 40, format=form)
-    assert time.monotonic() - start < 60
+    start = time.monotonic()
+    design(*[page(*parts, *parts)] * 40, format=form)
+    assert time.monotonic() - start < 45
 
 
 def test_too_many_parts_and_too_few_are_problems():
