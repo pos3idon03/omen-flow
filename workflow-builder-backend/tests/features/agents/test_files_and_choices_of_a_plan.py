@@ -29,19 +29,32 @@ def upload(name: str, user: str = "ann", **more) -> dict:
 
 
 @pytest.mark.parametrize("raw,shown", [
-    (["Which city?", "  "], [{"question": "Which city?", "options": []}]),
+    (["Which city?", "  "], [{"question": "Which city?", "options": [], "multi_select": False}]),
     (
         [{"question": " Which format? ", "options": ["PDF", " Word ", "", 5, None]}],
-        [{"question": "Which format?", "options": ["PDF", "Word"]}],
+        [{"question": "Which format?", "options": ["PDF", "Word"], "multi_select": False}],
     ),
     ([{"question": "Open?"}, {"question": "x", "options": "PDF"}], [
-        {"question": "Open?", "options": []}, {"question": "x", "options": []},
+        {"question": "Open?", "options": [], "multi_select": False},
+        {"question": "x", "options": [], "multi_select": False},
     ]),
-    ("Only one?", [{"question": "Only one?", "options": []}]),
+    ("Only one?", [{"question": "Only one?", "options": [], "multi_select": False}]),
     ([None, 5, [], {}, {"question": ""}, {"question": 7}, {"options": ["a"]}], []),
     (None, []),
     ({"question": "a dict alone"}, []),
-    ([{"question": "q", "options": ["A", "B", "A", " B "]}], [{"question": "q", "options": ["A", "B"]}]),
+    ([{"question": "q", "options": ["A", "B", "A", " B "]}], [{"question": "q", "options": ["A", "B"], "multi_select": False}]),
+    (
+        [{"question": "Extras?", "options": ["Charts", "Tables"], "multi_select": True}],
+        [{"question": "Extras?", "options": ["Charts", "Tables"], "multi_select": True}],
+    ),
+    (
+        [{"question": "One?", "options": ["Charts"], "multi_select": True}],
+        [{"question": "One?", "options": ["Charts"], "multi_select": False}],
+    ),
+    (
+        [{"question": "Yes?", "options": ["A", "B"], "multi_select": "yes"}],
+        [{"question": "Yes?", "options": ["A", "B"], "multi_select": False}],
+    ),
 ])
 def test_questions_come_with_their_choices_whatever_the_model_wrote(raw, shown):
     assert deep_agent_orchestrator.questions_of(raw) == shown
@@ -56,7 +69,7 @@ async def test_a_step_that_asks_without_a_model_still_asks_questions():
     asked = await deep_agent_orchestrator._detect_step_clarification(
         None, "Before I go on I need more information.\n1. Which address should I send it to?",
     )
-    assert asked["questions"] == [{"question": "Which address should I send it to?", "options": []}]
+    assert asked["questions"] == [{"question": "Which address should I send it to?", "options": [], "multi_select": False}]
 
 
 async def test_the_choices_that_a_step_asks_with_reach_the_app():
@@ -68,7 +81,7 @@ async def test_the_choices_that_a_step_asks_with_reach_the_app():
     asked = await deep_agent_orchestrator._detect_step_clarification(
         SimpleNamespace(ainvoke=ainvoke), "I need more information. Could you please specify which one?",
     )
-    assert asked["questions"] == [{"question": "Which one?", "options": ["A", "B"]}]
+    assert asked["questions"] == [{"question": "Which one?", "options": ["A", "B"], "multi_select": False}]
 
 
 # -- planning -------------------------------------------------------------------------------------------------------------
@@ -113,7 +126,8 @@ def planner(fake_db, monkeypatch):
 async def test_the_planner_asks_with_choices(planner):
     [asked] = [e for e in await planner() if e["type"] == "clarification"]
     assert asked["questions"] == [
-        {"question": "Plain?", "options": []}, {"question": "Which one?", "options": ["A", "B"]},
+        {"question": "Plain?", "options": [], "multi_select": False},
+        {"question": "Which one?", "options": ["A", "B"], "multi_select": False},
     ]
 
 

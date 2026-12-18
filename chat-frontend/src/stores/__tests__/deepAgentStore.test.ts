@@ -213,8 +213,8 @@ describe('deepAgentStore', () => {
     expect(clarifyMsg).toBeDefined();
     expect(clarifyMsg!.content).toBe('Need more info');
     expect(clarifyMsg!.questions).toEqual([
-      { question: 'What specifically?', options: [] },
-      { question: 'Which format?', options: [] },
+      { question: 'What specifically?', options: [], multi_select: false },
+      { question: 'Which format?', options: [], multi_select: false },
     ]);
   });
 
@@ -666,28 +666,39 @@ describe('deepAgentStore', () => {
 describe('toQuestions', () => {
   it('turns old string questions into questions without options', () => {
     expect(toQuestions(['Which city?', 'Budget?'])).toEqual([
-      { question: 'Which city?', options: [] },
-      { question: 'Budget?', options: [] },
+      { question: 'Which city?', options: [], multi_select: false },
+      { question: 'Budget?', options: [], multi_select: false },
     ]);
   });
 
   it('keeps questions with options, and makes odd option values text', () => {
     expect(toQuestions([{ question: 'Which city?', options: ['Athens', 2] }, { question: 'Why?' }])).toEqual([
-      { question: 'Which city?', options: ['Athens', '2'] },
-      { question: 'Why?', options: [] },
+      { question: 'Which city?', options: ['Athens', '2'], multi_select: false },
+      { question: 'Why?', options: [], multi_select: false },
     ]);
   });
 
   it('drops questions without text and things that are no question', () => {
     expect(toQuestions(['', '  ', null, { question: ' ' }, { query: 'x' }, 'Budget?'])).toEqual([
-      { question: 'Budget?', options: [] },
+      { question: 'Budget?', options: [], multi_select: false },
     ]);
   });
 
   it('offers each option once', () => {
     expect(toQuestions([{ question: 'Which city?', options: ['Athens', 'Patras', 'Athens', '', 2, '2'] }])).toEqual([
-      { question: 'Which city?', options: ['Athens', 'Patras', '2'] },
+      { question: 'Which city?', options: ['Athens', 'Patras', '2'], multi_select: false },
     ]);
+  });
+
+  it('keeps multi select only when it is true and there are two options or more', () => {
+    expect(
+      toQuestions([
+        { question: 'Which cities?', options: ['Athens', 'Patras'], multi_select: true },
+        { question: 'One city?', options: ['Athens', 'Athens'], multi_select: true },
+        { question: 'Which cuisines?', options: ['Greek', 'Italian'], multi_select: 'true' },
+        { question: 'Budget?', multi_select: true },
+      ]).map((q) => q.multi_select),
+    ).toEqual([true, false, false, false]);
   });
 
   it('has none when there are none', () => {
