@@ -79,7 +79,9 @@ export default function VoiceRecorder({ onRecorded, disabled }: VoiceRecorderPro
       type="button"
       disabled={disabled}
       onClick={firstPress(recording ? stop : start)}
-      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs
+      aria-label={recording ? `Stop recording, ${fmt(elapsed)}` : undefined}
+      className={`inline-flex min-h-[44px] min-w-[44px] md:min-h-0 md:min-w-0 justify-center items-center gap-1.5 px-3 py-1.5
+        rounded-full text-xs focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green
         transition-all duration-150 active:scale-95 disabled:opacity-50 disabled:pointer-events-none
         ${
           recording
@@ -89,12 +91,12 @@ export default function VoiceRecorder({ onRecorded, disabled }: VoiceRecorderPro
     >
       {recording ? (
         <>
-          <Square size={12} />
+          <Square size={12} aria-hidden />
           <span>{fmt(elapsed)}</span>
         </>
       ) : (
         <>
-          <Mic size={12} />
+          <Mic size={12} aria-hidden />
           <span>Record</span>
         </>
       )}

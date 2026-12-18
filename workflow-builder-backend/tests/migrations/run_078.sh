@@ -42,7 +42,7 @@ psql_in() { # name args... (stdin passes through)
 }
 
 migrate() { # name dir
-  $DOCKER exec -e PGOPTIONS="-c client_min_messages=warning" -e PGUSER=omen -e PGDATABASE=omen -e MIGRATIONS_DIR="$2" "$1" sh /tmp/migrate.sh
+  $DOCKER exec -e AUTH_DB_PASSWORD=x -e PGOPTIONS="-c client_min_messages=warning" -e PGUSER=omen -e PGDATABASE=omen -e MIGRATIONS_DIR="$2" "$1" sh /tmp/migrate.sh
 }
 
 stage() { # name dir upto-exclusive-or-empty
