@@ -118,6 +118,16 @@ describe('LLMConfigsPage', () => {
     })));
   });
 
+  it('shows a passed connection test as a success', async () => {
+    useLLMStore.setState({ configs: [await mockCreateConfig()] });
+    mockTestConnection.mockResolvedValue({ status: 'ok', message: 'Connection successful', latency_ms: 12 });
+    render(<LLMConfigsPage />);
+
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Test' }));
+
+    await waitFor(() => expect(mockAddToast).toHaveBeenCalledWith('ok: Connection successful (12ms)', 'success'));
+  });
+
   it('disables creation when the vendor catalog is empty', async () => {
     const user = userEvent.setup();
     useLLMVendorsStore.setState({ vendors: [] });

@@ -16,12 +16,13 @@ from typesafe_sdk import Choice
 from app.dal import llm_dal
 from app.dtos.settings_dto import UpdateSystemSettingsRequest
 from app.features.decisions import decision_service
-from app.features.decisions.decision_service import NoDecisionModelError, decide
+from app.features.decisions.decision_service import DecisionFailedError, NoDecisionModelError, decide
 from app.features.settings import settings_manager
 from app.features.workflow import workflow_compiler
 from app.utils.errors import WorkflowBuilderError, WorkflowCompilationError
 
 ROUTE = {"route": Choice(criteria={"billing": "Money matters", "support": "Anything else"})}
+OPENROUTER = {"vendor_name": "openrouter", "name": "typesafe/jev-1.16"}
 
 
 @pytest.fixture
@@ -133,15 +134,58 @@ async def test_jev_gets_no_personal_data_when_the_guard_is_on(models, typesafe, 
     assert "ann@example.com" not in json.loads(typesafe[0].content)["state"]
 
 
+@pytest.mark.parametrize("base_url", [None, "https://openrouter.ai/api/v1", "https://openrouter.ai/api/v1/"])
+async def test_a_decision_model_at_openrouter_is_asked_at_its_decisions_api(models, typesafe, chat, fake_db, base_url):
+    models({**OPENROUTER, "api_key": "or-key", "base_url": base_url})
+
+    answer = (await decide("Refund ann@example.com", ROUTE, pii_guard_config={"enabled": True, "pii_types": ["email"]}))
+
+    assert answer.answers["route"].choice == "billing" and not chat
+    assert str(typesafe[0].url) == "https://openrouter.ai/api/v1/systemone"
+    assert typesafe[0].headers["authorization"] == "Bearer or-key"
+    body = json.loads(typesafe[0].content)
+    assert body["model"] == "typesafe/jev-1.16" and "ann@example.com" not in body["state"]
+
+
+@pytest.mark.parametrize(("base_url", "server_key", "sent"), [
+    (None, "openrouter-key-of-this-server", "openrouter-key-of-this-server"),
+    (None, None, "none"),
+    ("https://openrouter.ai/api/v1", "openrouter-key-of-this-server", "none"),
+    ("http://ollama:11434/v1", "openrouter-key-of-this-server", "none"),  # also at a model server of our own
+])
+async def test_openrouter_never_gets_the_typesafe_key_of_this_server(
+    models, typesafe, fake_db, monkeypatch, base_url, server_key, sent,
+):
+    monkeypatch.setenv("TYPESAFE_API_KEY", "typesafe-key-of-this-server")
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    if server_key:
+        monkeypatch.setenv("OPENROUTER_API_KEY", server_key)
+    monkeypatch.setattr("app.features.workflow.llm_provider.get_model_servers", lambda: ["http://ollama:11434"])
+    models({**OPENROUTER, "base_url": base_url})
+
+    await decide("Refund", ROUTE)
+
+    assert typesafe[0].headers["authorization"] == f"Bearer {sent}"
+
+
+async def test_a_decision_model_at_openrouter_is_not_asked_in_the_apps_own_network(models, typesafe, fake_db):
+    models({**OPENROUTER, "api_key": "or-key", "base_url": "http://redis:6379/v1"})
+
+    with pytest.raises(DecisionFailedError):
+        await decide("Refund", ROUTE)
+
+    assert not typesafe
+
+
 async def test_any_chat_model_answers_in_its_place(models, chat, fake_db):
-    """OpenRouter, Azure, Ollama, or Jev where it is served over chat completions: the same typed answer."""
-    models({"vendor_name": "openrouter", "name": "typesafe/jev", "api_key": "or-key",
+    """A chat model at OpenRouter, Azure, Ollama or any other vendor: the same typed answer."""
+    models({"vendor_name": "openrouter", "name": "openai/gpt-4o-mini", "api_key": "or-key",
             "base_url": "https://openrouter.ai/api/v1", "type": "read_only"})
 
     answer = (await decide("Refund my last invoice", ROUTE)).answers["route"]
 
     assert answer.choice == "billing" and answer.confidence == pytest.approx(0.8)  # the adapter's: 0.9 ahead of 0.1
-    assert (chat[0]["model"], chat[0]["api_key"]) == ("openrouter/typesafe/jev", "or-key")
+    assert (chat[0]["model"], chat[0]["api_key"]) == ("openrouter/openai/gpt-4o-mini", "or-key")
 
 
 async def test_the_secondary_model_answers_when_the_primary_one_fails(models, chat, typesafe, fake_db):
@@ -269,6 +313,31 @@ async def test_a_builder_saves_jev_and_tests_it(client, as_role, fake_db, typesa
     assert tested.status_code == 200, tested.text
     assert tested.json()["status"] == "ok"
     assert str(typesafe[0].url) == "https://my-foundry.example.com/typesafe/v1/systemone"
+
+
+async def test_a_builder_tests_a_decision_model_at_openrouter(client, as_role, models, fake_db, typesafe):
+    as_role("Builder")
+    [jev] = models({**OPENROUTER, "api_key": "or-key"})
+    typesafe.answer = "noul"
+
+    tested = await client.post(f"/llm/configs/{jev}/test")
+
+    assert tested.status_code == 200, tested.text
+    assert str(typesafe[0].url) == "https://openrouter.ai/api/v1/systemone"
+
+
+async def test_the_log_of_a_failed_test_says_why(client, as_role, models, fake_db, monkeypatch):
+    as_role("Builder")
+    [jev] = models({"vendor_name": "typesafe", "name": "jev-latest", "api_key": "ts-key"})
+    refuse = httpx2.MockTransport(lambda _: httpx2.Response(400, json={"error": {"message": "no such model"}}))
+    monkeypatch.setattr(decision_service, "_TRANSPORT", refuse)
+    logged = []
+    monkeypatch.setattr(decision_service.logger, "error", lambda text, *args: logged.append(text % args))
+
+    tested = await client.post(f"/llm/configs/{jev}/test")
+
+    assert tested.status_code != 200
+    assert len(logged) == 1 and "no such model" in logged[0]
 
 
 async def test_the_settings_keep_the_decision_models(client, as_role, models, fake_db):

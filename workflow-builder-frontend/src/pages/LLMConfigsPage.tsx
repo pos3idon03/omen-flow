@@ -216,7 +216,7 @@ export default function LLMConfigsPage() {
     try {
       const result = await testConnection(id);
       addToast(`${result.status}: ${result.message} (${result.latency_ms}ms)`,
-        result.status === 'success' ? 'success' : 'error');
+        result.status === 'ok' ? 'success' : 'error');
     } catch (err) {
       addToast((err as Error).message, 'error');
     } finally {

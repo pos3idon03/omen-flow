@@ -12,7 +12,10 @@ class OpenAIAdapter(VendorAdapter):
 
 
 class OpenRouterAdapter(VendorAdapter):
-    """It draws in its chat, also when its address was entered."""
+    """It draws in its chat, also when its address was entered. Its decision models cannot chat."""
+
+    decisions_host = "https://openrouter.ai/api"  # /v1/systemone is added to it
+    decisions_key_variable = "OPENROUTER_API_KEY"
 
     def draws_over_images_api(self, name: str, api_base: str | None) -> bool:
         return False
