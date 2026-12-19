@@ -28,6 +28,13 @@ def choice_of(workflow: str, hold: str) -> dict:
 # -- Free planning ------------------------------------------------------------
 
 
+def opened(page: Page, title: str) -> Page:
+    """The conversation with this title, from the list on the page."""
+    page.get_by_role("row").filter(has_text=title).get_by_role("button").first.click()
+    expect(page.get_by_role("heading", name=title)).to_be_visible(timeout=SLOW)
+    return page
+
+
 class Planning:
     """Somebody asks for a plan, and the model thinks about it until ``release``."""
 
@@ -46,10 +53,7 @@ class Planning:
         wait_until(lambda: records("model", "plan", self.word), "the model is asked for a plan")
 
     def open_elsewhere(self) -> Page:
-        page = self.screen(self.person, CHAT, "/threads")
-        page.get_by_role("row").filter(has_text=self.word).get_by_role("button").first.click()
-        expect(page.get_by_role("heading", name=f"Pay for {self.word}")).to_be_visible(timeout=SLOW)
-        return page
+        return opened(self.screen(self.person, CHAT, "/threads"), f"Pay for {self.word}")
 
 
 @pytest.fixture
@@ -94,6 +98,42 @@ def test_a_plan_that_is_stopped_while_it_is_made_stays_away(planning):
     planning.page.reload()
     expect(planning.page.get_by_role("textbox", name="Message")).to_be_enabled(timeout=SLOW)
     expect(approve(planning.page)).to_have_count(0)
+
+
+def test_a_plan_shows_what_the_agent_of_its_step_does_also_when_it_is_opened_again(workshop, screen):
+    word, person = tag(), someone("Builder")
+    names = [f"Looker {word}", f"Writer {word}"]
+    looker = workshop.agent(names[0])
+    writer = workshop.api.post("/agents", {
+        "name": names[1], "description": "Made by a test", "config": workshop.agent_config([], None, execution_mode="plan_execute"),
+    })["id"]
+    steps = [{"step_number": n, "agent_id": agent, "agent_name": name, "description": f"Part {n} of {word}",
+              "expected_input": f"{word}-{n}"} for n, (agent, name) in enumerate(zip([looker, writer], names), 1)]
+    model_says(word, text(json.dumps({"type": "plan", "reasoning": "Two steps", "steps": steps})), kind="plan")
+    model_says(f"{word}-1", text(f"Looked {word}."))
+    model_says([f"{word}-2", "You are a planning agent"], {**call("PlanResult", steps=["Write it"]), "hold": word})
+    model_says([f"{word}-2", "Execute step 1: Write it"], text("A draft."))
+    model_says([f"{word}-2", "All plan steps have been executed"], text(f"Written {word}."))
+    page = screen(person, CHAT, "/", size=(360, 740))
+    page.get_by_text("Complex tasks", exact=True).click()
+    page.get_by_role("textbox", name="Message").fill(f"Do {word}")
+    page.keyboard.press("Enter")
+    approve(page).click(timeout=SLOW)
+
+    def shows_its_step(page: Page) -> None:
+        now = page.get_by_test_id("step-status")
+        expect(now).to_contain_text("Step 2 of 2", timeout=SLOW)
+        for said in (names[1], f"Part 2 of {word}", "Planning"):
+            expect(now).to_contain_text(said)
+        expect(now).not_to_contain_text(names[0])
+
+    shows_its_step(page)
+    page.context.close()
+    page = opened(screen(person, CHAT, "/threads"), f"Do {word}")
+    shows_its_step(page)
+    release(word)
+    expect(page.get_by_text(f"Written {word}.")).to_be_visible(timeout=SLOW)
+    expect(page.get_by_test_id("step-status")).to_have_count(0)
 
 
 # -- The choice of a workflow ---------------------------------------------------

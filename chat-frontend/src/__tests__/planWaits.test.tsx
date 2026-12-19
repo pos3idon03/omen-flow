@@ -66,14 +66,21 @@ async function waiting() {
   return user;
 }
 
-it('a status of an agent changes nothing in a plan, which shows its steps itself', async () => {
+it('a status that does not say of which step it is changes nothing', async () => {
   await start();
   await execute();
   await connections[0].push({ type: 'step_start', step: 1 });
   const before = document.body.textContent;
-  await connections[0].push({ type: 'status', phase: 'tool', label: 'Reading web pages' } as unknown as DeepAgentSSEEvent);
+  await connections[0].push({ type: 'status', phase: 'tool', label: 'Reading web pages' } as DeepAgentSSEEvent);
   expect(document.body.textContent).toBe(before);
-  expect(useDeepAgentStore.getState()).toMatchObject({ activeStep: 1, planStatus: 'executing' });
+  expect(useDeepAgentStore.getState()).toMatchObject({ activeStep: { step: 1, label: 'Thinking' }, planStatus: 'executing' });
+});
+
+it('the time of a step counts from when it began, also on a page that reads its events later', async () => {
+  await start();
+  await execute();
+  await connections[0].push({ type: 'step_start', step: 1 }, `${Date.now() - 42_000}-0`);
+  expect(screen.getByTestId('step-status')).toHaveTextContent(/0:4[2-4]/);
 });
 
 describe('the end of a plan', () => {

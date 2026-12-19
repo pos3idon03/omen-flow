@@ -4,6 +4,7 @@ import { useDeepAgentStore, type DeepAgentChatMessage } from '../../stores/deepA
 import MarkdownContent from '../shared/MarkdownContent';
 import MessageExportMenu from '../shared/MessageExportMenu';
 import PlanCard from './PlanCard';
+import StepStatus from './StepStatus';
 import StepWaits from './StepWaits';
 import Button from '../shared/Button';
 import { terminateDeepAgentRun } from '../../api/deepAgent';
@@ -86,7 +87,7 @@ export default function DeepAgentChat() {
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, streamingContent]);
+  }, [messages, streamingContent, activeStep?.step]);
 
   useEffect(() => {
     // The stream was lost, the plan was left or could not be loaded: the server may know more by now.
@@ -169,20 +170,9 @@ export default function DeepAgentChat() {
           />
         ))}
 
-        {/* Step progress indicator during execution */}
-        {planStatus === 'executing' && activeStep !== null && (
-          <div className="flex items-start gap-3">
-            <div className="shrink-0 w-7 h-7 rounded-full bg-spotify-green/20
-              flex items-center justify-center">
-              <Loader2 size={14} aria-hidden className="text-spotify-green animate-spin motion-reduce:animate-none" />
-            </div>
-            <div className="min-w-0 flex-1">
-              <div role="status" className="text-sm text-spotify-silver">
-                Running step {activeStep}...
-                <span className="inline-block w-1.5 h-4 bg-spotify-green/60 animate-pulse ml-1" />
-              </div>
-            </div>
-          </div>
+        {/* A new one for each step: nothing of the step before it stays. */}
+        {planStatus === 'executing' && activeStep && (
+          <StepStatus key={activeStep.step} active={activeStep} total={currentPlan?.steps?.length ?? 0} />
         )}
 
         {now && (
