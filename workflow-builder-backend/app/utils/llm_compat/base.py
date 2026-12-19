@@ -114,5 +114,16 @@ class FallbackModel:
     build: Callable[[], Awaitable[Any]] = field(repr=False)  # holds it too
 
 
+class Fallbacks(list[FallbackModel]):
+    """The models to ask in the place of the main one, in this order, for one run of an agent.
+
+    The main model has several bindings in a run, so what is known of it is kept here: after it was silent once, the one
+    of these that answered is asked first.
+    """
+
+    main_was_silent = False
+    answered = 0  # which of them did last
+
+
 class MalformedFunctionCallError(RuntimeError):
     """A model kept making tool calls that cannot be read. Another model often can, so the fallbacks are tried."""

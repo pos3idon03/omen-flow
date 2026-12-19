@@ -11,6 +11,10 @@ from .context import unanswered
 
 logger = get_logger(__name__)
 
+# Of each end of a long query: most embedding models take no more. A question often stands before a pasted text, and the
+# task of a plan's step after the results of the steps before it.
+_QUERY_CHARS = 4_000
+
 
 async def load_rag_config(
     rag_config: dict[str, Any] | None,
@@ -89,6 +93,8 @@ async def prepend_rag_context(
 ) -> list:
     """Query the RAG store and prepend retrieved context to messages."""
     query = text_to_search_with(extract_rag_query(messages), pii_guard_config)
+    if len(query) > 2 * _QUERY_CHARS:
+        query = f"{query[:_QUERY_CHARS]}\n...\n{query[-_QUERY_CHARS:]}"
     if not query:
         logger.warning("Agent '%s': no query found for RAG lookup", node_name)
         return messages

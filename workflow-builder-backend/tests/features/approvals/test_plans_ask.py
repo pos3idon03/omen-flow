@@ -85,6 +85,15 @@ async def test_the_answer_ends_the_step_and_the_plan_goes_on(plan, team, answer,
     assert any("Looked." in str(m.content) and "Mail sent." in str(m.content) for m in last_task)
 
 
+async def test_a_long_result_is_still_there_after_the_answer(plan, team, answer):
+    found = ("Lamps. " * 9 + "\n") * 400
+    team.says(found, asks(call("send_mail", "c1", to="a@example.com")), "Mail sent.", "Noted.")
+    await plan()
+    await answer()
+    await plan.go_on()
+    assert len(found) > 25_000 and any(found.strip() in str(m.content) for m in team.model.seen[-1])
+
+
 @pytest.mark.parametrize("end,details", [
     ("done", {"step_count": 3, "completed_count": 3}), ("stopped", {}), ("failed", {"error": True}),
 ])

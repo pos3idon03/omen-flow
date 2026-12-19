@@ -25,7 +25,7 @@ class Report:
         self.titles = [f"Look at part {n} {self.word}" for n in range(1, STEPS + 1)]
         self.agent = workshop.api.post("/agents", {
             "name": self.name, "description": "Made by a test",
-            "config": workshop.agent_config([workshop.bank], None, execution_mode="plan_execute"),
+            "config": workshop.agent_config([workshop.bank], None, execution_mode="plan_execute", plan_config={"max_plan_steps": STEPS}),
         })["id"]
         model_says([self.word, "You are a planning agent"], call("PlanResult", steps=self.titles))
         for n, title in enumerate(self.titles, 1):

@@ -8,7 +8,8 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from app.features.evaluation.task_judge import TaskValidationResult
 from app.features.guardrails.pii_guardrails import wrap_with_pii_guard
 from app.features.tools import tool_playground
-from app.features.workflow.agent_text import FAILED
+from app.features.workflow.agent_text import FAILED, NOT_SUMMED_UP, TOOLS_WORKED
+from app.utils.actions_begun import CHECK_FIRST
 from app.graph.nodes import crew_agent, plan_execute_agent
 from app.graph.nodes.agent_node import factory, solo_loop
 from app.graph.nodes.supervisor_node.state_inspection import build_iteration_status
@@ -270,7 +271,10 @@ def silent(_messages):
 async def test_a_step_whose_model_says_nothing_has_failed(work, team, mode, config, after_a_tool):  # noqa: F811
     team.says(*[asks(call("create_note", "c1", text="x"))] * after_a_tool, *[silent] * 3)
     result = await work(mode, config)
-    assert result["messages"][-1].content == (FAILED_AFTER_IT_ACTED if after_a_tool else FAILED)
+    told = FAILED_AFTER_IT_ACTED if after_a_tool else FAILED
+    if after_a_tool and mode in ("plan_execute", "crew"):  # what the tool has done is not lost
+        told = f"{NOT_SUMMED_UP}\n\n{'[Ann] ' * (mode == 'crew')}Already done: Create Note.\n{TOOLS_WORKED}\n\n{CHECK_FIRST}"
+    assert result["messages"][-1].content == told
     assert status(result).startswith("failure") and team.model.script == []
     feedback = result["agent_feedback"]
     assert [f["tools_used"] for f in feedback.values()] == [["create_note"] * after_a_tool]

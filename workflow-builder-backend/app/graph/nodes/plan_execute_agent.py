@@ -28,17 +28,19 @@ from app.features.workflow.agent_text import failed_text, not_summed_up, note, o
 from app.features.workflow.live_status import tell, tell_plan, titles_to_show
 from app.graph.nodes.agent_node.manuals import Manuals
 from app.graph.nodes.agent_node.tool_recovery_middleware import ToolRecoveryMiddleware
+from app.graph.nodes.step_results import StepResult, result_of, told_within, write_down_findings
+from app.models.nodes import PlanExecuteConfig
+from app.utils.errors import PIIDetectedError
 from app.utils.image_upload import extract_and_upload_images, keep_notice
-from app.utils.llm_compat import FallbackModel, VendorAdapter, ask_for_text, extract_last_ai_text, invoke_model
+from app.utils.llm_compat import FallbackModel, VendorAdapter, ask_for_form, ask_for_text, invoke_model
 from app.utils.logger import get_logger
 from app.utils.model_errors import name_for_logs
-from app.utils.tool_outcome import changes_outside, names_of, notices, writes_by_outcome
+from app.utils.tool_outcome import names_of, notices, writes_by_outcome
 
 logger = get_logger(__name__)
 
-DEFAULT_MAX_PLAN_STEPS = 10
+DEFAULT_MAX_PLAN_STEPS = PlanExecuteConfig().max_plan_steps
 MAX_TOOL_ROUNDS_PER_STEP = 10
-_MAX_PRIOR_STEP_SUMMARY_CHARS = 30_000
 
 _DOWNLOAD_TOOLS = frozenset({
     "get_excel_download_link",
@@ -46,8 +48,6 @@ _DOWNLOAD_TOOLS = frozenset({
     "get_pdf_download_link",
     "get_document_download_link",
 })
-
-_CREATION_PREFIXES = ("excel_", "powerpoint_", "pdf_", "word_", "document_")
 
 
 def _has_download_link_tool(completed: list[str]) -> bool:
@@ -66,12 +66,16 @@ class PlanResult(BaseModel):
 
 PLANNING_INSTRUCTIONS = (
     "You are a planning agent. Analyze the user's request and break it down "
-    "into a concise, ordered list of atomic steps that a tool-using agent "
-    "can execute one-by-one. Each step should be a single, clear action. "
-    "Do NOT include steps that are purely observational — every step should "
-    "advance toward the goal. Keep the plan as short as possible while "
-    "being complete."
+    "into an ordered list of steps that a tool-using agent can execute "
+    "one-by-one. Make at most {most} steps, and as few as the task needs: one is "
+    "often enough. Everything that can be looked up together is ONE step. Do NOT "
+    "add a step that only checks, compiles or sums up: the final answer is "
+    "written after the last step. Plan only what the request needs, not "
+    "everything that you could do."
 )
+
+# The plan when none could be made. The request itself is in the messages before it, and can be very long.
+WHOLE_REQUEST = "Carry out the whole request above"
 
 
 # The prompt of the agent describes its whole answer, so without this each step writes all of it.
@@ -81,7 +85,10 @@ STEP_INSTRUCTIONS = (
     "nothing but the findings of this step, as short as you can: each figure with its source, and each link and file "
     "name in full, as later steps know only what you write. Do not write the final answer or report, its headings or "
     "its format, and do not repeat the results of earlier steps: the final answer is written after the last step. "
-    "A file that this step has to make is made whole, with everything that the task asks of it."
+    "A file that this step has to make is made whole, with everything that the task asks of it.\n"
+    "Make all calls that do not depend on each other in ONE reply, such as several searches, and read several pages with "
+    "one call of read_web_pages when you have it. Stop as soon as the findings answer this step, and do not look up again "
+    "what earlier steps have found."
 )
 
 
@@ -104,8 +111,9 @@ async def run_plan_execute(
     tool_name_to_skill_id: dict[str, str] | None = None,
     manuals: Manuals | None = None,
     pii_guard_config: dict[str, Any] | None = None,
+    in_app: bool = False,
 ) -> tuple[list[Any], str, list[dict[str, Any]]]:
-    """Run the Plan & Execute loop.
+    """Run the Plan & Execute loop. Only ``in_app`` the person may see what tools have answered.
 
     Returns ``(new_messages, status, pending_guard)`` so the caller can
     build the final state update dict.
@@ -120,23 +128,19 @@ async def run_plan_execute(
         max_plan_steps=max_plan_steps,
         adapter=adapter,
         tool_names=list(tool_map),
+        node_name=node_name,
+        fallbacks=fallbacks,
     )
 
-    if not plan_steps:
-        logger.warning(
-            "Agent '%s': planner produced no steps, falling back to solo",
-            node_name,
-        )
+    if not plan_steps:  # blocked by the guard for personal data
         return plan_messages, "success:plan_empty_fallback", []
 
-    step_results: list[str] = []
+    results: list[StepResult] = []
     found: list[str] = []
     all_new_messages: list[Any] = list(plan_messages)
     pending_guard: list[dict[str, Any]] = []
     succeeded_count = 0
     failed_count = 0
-    prior_step_summaries: list[str] = []
-    completed_tools_across_steps: list[str] = []
     titles, states = titles_to_show(plan_steps), ["pending"] * len(plan_steps)
 
     for idx, step in enumerate(plan_steps, 1):
@@ -163,42 +167,29 @@ async def run_plan_execute(
             adapter=adapter,
             fallbacks=fallbacks,
             GuardApprovalRequired=GuardApprovalRequired,
-            prior_step_summaries=[*prior_step_summaries, *notices(writes_by_outcome(all_new_messages)[1])],
-            completed_tools_across_steps=completed_tools_across_steps,
+            prior_results="\n\n".join(filter(None, (
+                told_within(results), *notices(writes_by_outcome(all_new_messages)[1]),
+            ))),
             tool_name_to_skill_id=tool_name_to_skill_id,
             manuals=manuals,
         )
         all_new_messages.extend(step_msgs)
 
         step_tool_names = names_of("done", step_msgs)
-        for name in step_tool_names:
-            if name not in completed_tools_across_steps:
-                completed_tools_across_steps.append(name)
-
         if step_guard:
             pending_guard.extend(step_guard)
             break
 
-        last_content = extract_last_ai_text(step_msgs)
-
-        if "failure" in step_status:
+        result = result_of(f"Step {idx} ({step}):", step_msgs, step_status, pii_guard_config)
+        results.append(result)
+        found.append(result.found(in_app=in_app))
+        if result.failed:
             failed_count += 1
             states[idx - 1] = "failed"
-            step_results.append(
-                f"Step {idx} ({step}): FAILED — {last_content}"
-            )
-            prior_step_summaries.append(
-                f"Step {idx} ({step}): FAILED — {last_content}"
-            )
             continue
 
         succeeded_count += 1
         states[idx - 1] = "done"
-        found.append(last_content)
-        step_results.append(f"Step {idx} ({step}): {last_content}")
-        prior_step_summaries.append(
-            f"Step {idx} ({step}): {last_content}"
-        )
 
         if _has_download_link_tool(step_tool_names):
             logger.info(
@@ -220,16 +211,17 @@ async def run_plan_execute(
     else:
         status = "success"
 
-    if not pending_guard and step_results:
+    if not pending_guard and results:
         tell("writing")
         synth_msgs = await _synthesize(
             messages=messages,
             system_prompt=system_prompt,
             llm=llm,
-            step_results=step_results,
+            step_results=[result.told() for result in results],
             found=found,
             pii_guard_config=pii_guard_config,
             adapter=adapter,
+            fallbacks=fallbacks,
             tool_names=list(tool_map),
         )
         all_new_messages.extend(synth_msgs)
@@ -245,35 +237,35 @@ async def _generate_plan(
     max_plan_steps: int,
     adapter: VendorAdapter,
     tool_names: list[str],
+    node_name: str,
+    fallbacks: list[FallbackModel] | None,
 ) -> tuple[list[Any], list[str]]:
-    """Ask the LLM to produce a structured plan."""
-    planning_prompt = (
-        f"{system_prompt}\n\n{PLANNING_INSTRUCTIONS}"
-        if system_prompt
-        else PLANNING_INSTRUCTIONS
-    )
+    """Ask the models for a structured plan. Without one the whole request is the only step.
+
+    There are no steps only when the guard for personal data blocks the request: nothing is done then.
+    """
+    planning_prompt = f"{system_prompt}\n\n{PLANNING_INSTRUCTIONS.format(most=max_plan_steps)}".lstrip()
 
     plan_messages = [SystemMessage(content=planning_prompt)] + [
         m for m in messages if not isinstance(m, SystemMessage)
     ]
 
-    new_messages: list[Any] = []
+    steps: list[str] = []
     try:
-        planner_llm = llm.with_structured_output(PlanResult, method="function_calling")
-        result: PlanResult = await planner_llm.ainvoke(adapter.prepare_messages(plan_messages, tool_names))
-        steps = result.steps[:max_plan_steps]
-
-        plan_text = "Plan:\n" + "\n".join(
-            f"  {i}. {s}" for i, s in enumerate(steps, 1)
-        )
-        logger.info("Agent generated plan with %d steps", len(steps))
-        new_messages.append(note(plan_text))
-        return new_messages, steps
-
+        result = await ask_for_form(llm, PlanResult, plan_messages, adapter, tool_names, node_name=node_name, fallbacks=fallbacks)
+        steps = [step for step in result.steps if step.strip()][:max_plan_steps]
+    except PIIDetectedError as e:
+        logger.error("Planning phase failed: %s", name_for_logs(e))
+        return [AIMessage(content=failed_text(e))], []
     except Exception as e:
         logger.error("Planning phase failed: %s", name_for_logs(e))
-        new_messages.append(AIMessage(content=failed_text(e)))
-        return new_messages, []
+
+    if not steps:
+        logger.warning("No plan was made, the whole request is the only step")
+        steps = [WHOLE_REQUEST]
+    logger.info("Agent generated plan with %d steps", len(steps))
+    plan_text = "Plan:\n" + "\n".join(f"  {i}. {s}" for i, s in enumerate(steps, 1))
+    return [note(plan_text)], steps
 
 
 async def _execute_step(
@@ -292,21 +284,16 @@ async def _execute_step(
     adapter: VendorAdapter,
     fallbacks: list[FallbackModel] | None = None,
     GuardApprovalRequired: type[Exception] | None = None,
-    prior_step_summaries: list[str] | None = None,
-    completed_tools_across_steps: list[str] | None = None,
+    prior_results: str = "",
     tool_name_to_skill_id: dict[str, str] | None = None,
     manuals: Manuals | None = None,
 ) -> tuple[list[Any], str, list[dict[str, Any]]]:
     """Execute a single plan step via a mini ReAct loop.
 
-    When *prior_step_summaries* is provided, the results of earlier plan
+    When *prior_results* is provided, the results of earlier plan
     steps are added to the system prompt so the LLM can reuse data
     (e.g. document content) obtained in previous steps instead of
     redundantly calling tools again.
-
-    When *completed_tools_across_steps* is provided, the names of tools
-    that already succeeded in earlier steps are listed so the LLM does
-    not redundantly re-call creation tools.
 
     Returns ``(step_messages, status, pending_guard)``.
     """
@@ -322,31 +309,11 @@ async def _execute_step(
     )
 
     step_prompt = system_prompt
-    if prior_step_summaries:
-        summary_block = "\n\n".join(prior_step_summaries)
-        if len(summary_block) > _MAX_PRIOR_STEP_SUMMARY_CHARS:
-            summary_block = summary_block[-_MAX_PRIOR_STEP_SUMMARY_CHARS:]
-
-        tools_warning = ""
-        if completed_tools_across_steps:
-            creation_tools = [
-                t for t in completed_tools_across_steps
-                if t.startswith(_CREATION_PREFIXES) and changes_outside(t)
-            ]
-            if creation_tools:
-                tools_warning = (
-                    f"\n\nTools already executed successfully in prior steps: "
-                    f"{', '.join(completed_tools_across_steps)}. "
-                    f"Do NOT re-call these creation/editing tools: "
-                    f"{', '.join(creation_tools)}. "
-                    f"The files they produced already exist."
-                )
-
+    if prior_results:
         step_prompt = (
             f"{step_prompt}\n\n"
             f"[Results from prior plan steps — use this data instead of "
-            f"re-calling tools that were already executed]\n\n{summary_block}"
-            f"{tools_warning}"
+            f"re-calling tools that were already executed]\n\n{prior_results}"
         ).lstrip()
 
     step_prompt = f"{step_prompt}\n\n{STEP_INSTRUCTIONS}".lstrip()
@@ -407,6 +374,11 @@ async def _execute_step(
             response = await extract_and_upload_images(response)
             new_messages.append(response)
 
+        await write_down_findings(
+            llm_followup, step_context, new_messages, adapter=adapter, tool_names=list(tool_map), node_name=node_name,
+            fallbacks=fallbacks,
+        )
+
     except Exception as e:
         if GuardApprovalRequired and isinstance(e, GuardApprovalRequired):
             new_messages.extend(e.results)
@@ -429,6 +401,7 @@ async def _synthesize(
     step_results: list[str],
     adapter: VendorAdapter,
     tool_names: list[str],
+    fallbacks: list[FallbackModel] | None = None,
     found: Sequence[str] = (),
     pii_guard_config: dict[str, Any] | None = None,
 ) -> list[Any]:
@@ -452,7 +425,7 @@ async def _synthesize(
     synth_context.append(synthesis_instruction)
 
     try:
-        response = await ask_for_text(llm, synth_context, adapter, tool_names)
+        response = await ask_for_text(llm, synth_context, adapter, tool_names, fallbacks=fallbacks)
         response = or_what_was_found(response, found, pii_guard_config)
         response.content = keep_notice(response.content, step_results)
         return [synthesis_instruction, response]

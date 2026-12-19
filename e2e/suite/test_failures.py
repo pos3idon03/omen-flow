@@ -249,3 +249,31 @@ def test_a_workflow_is_chosen_among_a_thousand(workshop, many):
         return None if row["message_type"] == "pending" else row
 
     assert workflow in json.dumps(wait_until(over, "the search is over"))
+
+
+# -- The model says nothing ---------------------------------------------------------------------------------------
+
+
+def test_a_model_that_says_nothing_is_asked_again_and_the_next_step_gets_the_whole_result(workshop, screen):
+    word, found = tag(), "A house costs 100 euros. " * 450  # 11,000 characters
+    names = [f"Looker {word}", f"Writer {word}"]
+    looker = workshop.api.post("/agents", {
+        "name": names[0], "description": "Made by a test", "config": workshop.agent_config([], None, execution_mode="plan_execute"),
+    })["id"]
+    steps = [{"step_number": n, "agent_id": agent, "agent_name": name, "description": f"Part {n}", "expected_input": f"{word}-{n}"}
+             for n, (agent, name) in enumerate(zip([looker, workshop.agent(names[1])], names), 1)]
+    model_says(word, text(json.dumps({"type": "plan", "reasoning": "Two steps", "steps": steps})), kind="plan")
+    model_says([f"{word}-1", "You are a planning agent"], call("PlanResult", steps=["Look"]))
+    model_says([f"{word}-1", "Execute step 1: Look"], text("Some notes."))
+    model_says([f"{word}-1", "All plan steps have been executed"], text("", times=1), text(f"{found}The end of {word}."))
+    model_says(f"{word}-2", text(f"Written {word}."))
+    page = screen(someone("Builder"), CHAT, "/")
+    page.get_by_text("Complex tasks", exact=True).click()
+    page.get_by_role("textbox", name="Message").fill(f"Do {word}")
+    page.keyboard.press("Enter")
+    approve(page).click(timeout=SLOW)
+    expect(page.get_by_text(f"Written {word}.")).to_be_visible(timeout=SLOW)
+    expect(page.get_by_text("All 2 steps completed.")).to_be_visible()
+    [asked] = records("model", "agent", f"{word}-2")
+    given = "".join(m["text"] for m in asked["messages"])
+    assert found.strip() in given and f"The end of {word}." in given, "The second step did not get all of the first one"

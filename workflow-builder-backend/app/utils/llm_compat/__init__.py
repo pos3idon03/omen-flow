@@ -5,7 +5,7 @@
 
 from app.utils.llm_compat.base import FallbackModel, MalformedFunctionCallError, VendorAdapter
 from app.utils.llm_compat.image_models import is_image_generation_model
-from app.utils.llm_compat.invoke import ask_for_text, invoke_model
+from app.utils.llm_compat.invoke import ask_for_form, ask_for_text, invoke_model
 from app.utils.llm_compat.registry import adapter_for, detect_vendor, langchain_model
 from app.utils.llm_compat.shared import (
     extract_last_ai_text,
@@ -19,6 +19,7 @@ __all__ = [
     "MalformedFunctionCallError",
     "VendorAdapter",
     "adapter_for",
+    "ask_for_form",
     "ask_for_text",
     "detect_vendor",
     "extract_last_ai_text",

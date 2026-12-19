@@ -29,6 +29,7 @@ FAILED = "This could not be finished because of an error. Please try again."
 NOT_PLANNED = "This request could not be planned because of an error. Please try again."
 CLOSING = "closing"  # the "node_type" of a text that ends the run: nobody sums it up
 NOT_SUMMED_UP = "The final answer could not be written because of an error. This is what was found:"
+TOOLS_WORKED = "The tools have worked, but the answer could not be written."  # in the place of what they have said
 NOT_BETTER = "Another attempt to improve this answer failed, so it may not be complete."
 # To the app when there is no reply, and to a channel, which is never left without an answer.
 NO_RESPONSE = "No response generated"

@@ -15,6 +15,10 @@ from app.dtos.execution_dto import StopOutcome
 # By these the server decides what waits for an approval or an answer, and what belongs to a run.
 _SERVER_KEYS = {"step", "run_id", "for_run", "taken_by", "taken_at", "saves_approval"}
 _REQUEST_ID = "Made by the client for one press. A second request with it starts nothing and gets the first answer"
+# Far more than any model reads, so nobody is refused who could be answered. The context holds the request and the answers
+# whole, and about 100,000 characters of results (``deep_agent_orchestrator._within_limit``).
+_MOST_TEXT = 1_000_000
+_MOST_CONTEXT = 5_000_000
 _RUNNING = "The run that is queued or at work for this conversation, a planning or a plan. Null also while it waits for a person"
 
 
@@ -127,6 +131,7 @@ class StartDeepAgentRunRequest(BaseModel):
     )
     original_intent: str = Field(
         "",
+        max_length=_MOST_TEXT,
         description="The original user intent (passed to each agent)",
     )
     origin: Optional[str] = Field(
@@ -149,6 +154,7 @@ class ResumeDeepAgentRunRequest(BaseModel):
     )
     original_intent: str = Field(
         "",
+        max_length=_MOST_TEXT,
         description="The original user intent",
     )
     resume_from_step: int = Field(
@@ -159,6 +165,7 @@ class ResumeDeepAgentRunRequest(BaseModel):
     user_answer: str = Field(
         ...,
         min_length=1,
+        max_length=_MOST_TEXT,
         description="User's response to the clarification questions",
     )
     asked_by: Optional[str] = Field(
@@ -167,6 +174,7 @@ class ResumeDeepAgentRunRequest(BaseModel):
     )
     prior_context: str = Field(
         "",
+        max_length=_MOST_CONTEXT,
         description="Accumulated context from previous steps",
     )
     origin: Optional[str] = Field(

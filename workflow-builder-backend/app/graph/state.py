@@ -151,6 +151,9 @@ def _replace_dicts(left: dict, right: dict) -> dict:
     return merged
 
 
+IN_APP = "chat"  # by a signed-in user, who may see what the tools have answered. Whoever starts a run says it
+
+
 class WorkflowState(TypedDict):
     """State shared across all nodes during a workflow execution.
 
@@ -170,7 +173,7 @@ class WorkflowState(TypedDict):
     files_of: NotRequired[str]  # the thread whose files this agent works with, when it began as a step of a plan
     workflow_name: NotRequired[str]
     channel_id: NotRequired[str]
-    channel_type: NotRequired[str]
+    channel_type: NotRequired[str]  # where the run was started: ``IN_APP``, or a channel, or empty when nobody said it
     soul_summary: NotRequired[str]
     memory_context: NotRequired[str]
     next_nodes: NotRequired[List[str]]

@@ -212,10 +212,13 @@ async def after_answer(
     if status == "already_resumed":
         return
     if status == "completed":
+        ran = deep_agent_orchestrator.tools_that_ran(
+            step["step_number"], step["agent_name"], ended.get("acted") or [], check=bool(ended.get("unfinished")),
+        )
         try:
             await queue_manager.enqueue_deep_agent_resume(
                 **{k: step[k] for k in ("run_id", "plan", "conversation_id", "user_id", "original_intent", "origin")},
-                resume_from_step=step["step_number"], user_answer="", prior_context=step["context"],
+                resume_from_step=step["step_number"], user_answer="", prior_context=step["context"] + ran,
                 step_response=ended.get("response") or "", completed_before=step["completed"],
                 step_error=ended.get("unfinished"), job_id=f"plan_step:{approval_id}", rights=step.get("rights"),
             )
@@ -281,14 +284,18 @@ def _pause_id(plan: dict[str, Any], conversation_id: str, step_number: int) -> s
 
 async def begin_pause(
     run_id: str, plan: dict[str, Any], conversation_id: str, user_id: str, origin: str | None, step_number: int,
+    ran: list[str] | None = None,
 ) -> None:
     """Remember that this run waits for the user, before the app is told.
 
     A failure is only logged: the plan can go on without this, but ``stop_if_paused`` cannot stop it.
     The answer is checked by the record of the pause, so that comes first: a stop then never
-    claims to have ended a pause that an answer would still find open.
+    claims to have ended a pause that an answer would still find open. ``ran`` are the lines of ``tools_that_ran``: what
+    the browser sends back with the answer is not relied on for them.
     """
     try:
+        if ran:
+            await pause_gate.set_plan_run(run_id, ran=ran)
         await pause_gate.set_pause_run(_pause_id(plan, conversation_id, step_number), run_id)
         await pause_gate.set_plan_run(
             run_id, paused={"conversation_id": conversation_id, "user_id": user_id, "origin": origin},
@@ -339,6 +346,8 @@ async def take_pause(run_id: str, plan: dict[str, Any], conversation_id: str, st
     if stopped:  # this run itself, since it began to prepare: it does nothing, and says so
         await give_answer_back(asker, run_id)
         return
+    if ran := (await pause_gate.plan_run(asker)).get("ran"):
+        await pause_gate.set_plan_run(run_id, ran=ran)
     await pause_gate.set_plan_run(asker, paused={})
     await pause_gate.set_pause_run(_pause_id(plan, conversation_id, step_number), run_id)
 

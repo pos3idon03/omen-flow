@@ -555,6 +555,7 @@ class _PlanRun(TypedDict):
     open_step: int | None
     paused: dict[str, Any]  # who to tell when it is stopped while it waits for the user; empty once that has answered
     stopped: bool
+    ran: list[str]  # of one that asked the user: a line for each step with tools that may have changed something
 
 
 class _PlanPause(TypedDict):

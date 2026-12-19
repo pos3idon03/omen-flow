@@ -20,7 +20,7 @@ from app.features.workflow.human_message import build_human_message
 from app.features.workflow.llm_provider import model_in_use
 from app.graph.nodes.agent_node import create_agent_node
 from app.graph.nodes.agent_node.modes import works_in_parts
-from app.graph.state import WorkflowState
+from app.graph.state import IN_APP, WorkflowState
 from app.utils.errors import NodeNotFoundError, PIIDetectedError, WorkflowBuilderError, text_for_people
 from app.utils.image_upload import extract_and_upload_images
 from app.utils.llm_content import extract_text_content
@@ -51,6 +51,7 @@ def _build_initial_state(
         "actions": [],
         "current_turn": 0,
         "next_nodes": [],
+        "channel_type": IN_APP,
     }
 
 

@@ -29,7 +29,7 @@ class ApprovalConfig(BaseModel):
 
 class PlanExecuteConfig(BaseModel):
     """Settings specific to the Plan & Execute execution mode."""
-    max_plan_steps: int = 10
+    max_plan_steps: int = 5
 
 
 class CrewMember(BaseModel):

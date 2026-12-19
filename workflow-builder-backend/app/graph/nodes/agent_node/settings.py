@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.models.agent_feedback import _SUMMARY_MAX_LEN
+from app.models.nodes import PlanExecuteConfig
 from app.models.prompt import prompt_of
 from app.utils.config import capped_iterations, get_env_bool, get_env_int
 from app.utils.llm_compat import is_image_generation_model
@@ -97,7 +98,7 @@ def read_settings(config: dict[str, Any], llm_config: dict[str, Any]) -> AgentSe
         skill_approval_configs=config.get("skill_approval_configs", {}),
         tools_optional=tools_optional,
         execution_mode=execution_mode,
-        max_plan_steps=(config.get("plan_config") or {}).get("max_plan_steps", 10),
+        max_plan_steps=(config.get("plan_config") or {}).get("max_plan_steps") or PlanExecuteConfig().max_plan_steps,
         crew_config=config.get("crew_config") or {},
         debate_config=config.get("debate_config") or {},
         code_exec_config=(config.get("code_exec_config") or {}) | {"_simulator_dry_run": dry_run},

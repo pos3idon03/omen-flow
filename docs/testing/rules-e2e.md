@@ -55,6 +55,7 @@ agent does outside is counted by a stand-in, so "nothing happens" means that no 
 | A workflow is chosen among a thousand | `test_failures`: `a_workflow_is_chosen_among_a_thousand` |
 | "New" without a connection still stops the plan that is left | `test_failures`: `a_new_plan_without_a_connection_still_stops_the_old_one` |
 | An old page cannot run a proposal again whose run was stopped | `test_failures`: `a_proposal_whose_run_was_stopped_is_not_run_again_by_an_old_page` |
+| A model that says nothing is asked again, and the next step of a plan gets the whole result | `test_failures`: `a_model_that_says_nothing_is_asked_again_and_the_next_step_gets_the_whole_result` |
 | An error of the model is told, a busy model is asked again | `test_runs`: `an_error_of_the_model_is_told`, `a_busy_model_is_asked_again` |
 | A plan runs each step once, also through reload and reopening from Threads | `test_plans`: `a_plan_runs_each_step_once_also_when_the_page_is_left` |
 | An agent with a plan shows its steps while it works, and its report is there once, also after a reload | `test_live_status`: `the_chat_shows_the_plan_and_the_report_once`, `the_test_chat_of_the_builder_does_so_too` |

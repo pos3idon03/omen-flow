@@ -20,6 +20,7 @@ from app.utils.errors import (
     LLMConnectionError,
 )
 from app.utils.llm_compat import FallbackModel, adapter_for, is_image_generation_model
+from app.utils.llm_compat.base import Fallbacks
 from app.utils.llm_compat.base import LOCATION
 from app.utils.logger import get_logger
 from app.utils.url_validator import check_service_url
@@ -359,13 +360,13 @@ async def build_llm_from_config_row(
 
 def fallback_models(
     rows: list[dict[str, Any]], tools: Sequence[Any] = (), *, pii_guard_config: dict[str, Any] | None = None,
-) -> list[FallbackModel]:
+) -> Fallbacks:
     """The models of these rows of the settings, to ask in this order. Each gets the tools when it is built."""
     async def build(row: dict[str, Any]) -> Any:
         llm = await build_llm_from_config_row(row, pii_guard_config=pii_guard_config)
         return adapter_for(row).bind_tools(llm, list(tools))
 
-    return [FallbackModel(row, functools.partial(build, row)) for row in rows]
+    return Fallbacks(FallbackModel(row, functools.partial(build, row)) for row in rows)
 
 
 async def test_connection(config: dict[str, Any]) -> dict[str, Any]:

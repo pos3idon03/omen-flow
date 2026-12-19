@@ -68,6 +68,7 @@ class AgentWork:
     call_tools: Callable
     publish_status: Callable
     deep_review: Callable
+    in_app: bool = False  # started by a signed-in user in our own app
 
 
 @dataclass(frozen=True)
@@ -156,6 +157,7 @@ async def _plan_execute(messages: list[Any], work: AgentWork, first: FirstAttemp
         tool_name_to_skill_id=work.skill_ids,
         manuals=work.manuals,
         pii_guard_config=work.settings.pii_guard_config,
+        in_app=work.in_app,
     )
 
 
@@ -178,6 +180,7 @@ async def _crew(messages: list[Any], work: AgentWork, _first: FirstAttempt | Non
         GuardApprovalRequired=GuardApprovalRequired,
         manuals=work.manuals,
         pii_guard_config=work.settings.pii_guard_config,
+        in_app=work.in_app,
     )
 
 
@@ -189,6 +192,8 @@ async def _debate(messages: list[Any], work: AgentWork, _first: FirstAttempt | N
         node_name=work.settings.node_name,
         debate_config=work.settings.debate_config,
         pii_guard_config=work.settings.pii_guard_config,
+        adapter=work.adapter,
+        fallbacks=work.fallbacks,
     )
 
 
@@ -199,6 +204,8 @@ async def _code_exec(messages: list[Any], work: AgentWork, _first: FirstAttempt 
         llm=work.llm,
         node_name=work.settings.node_name,
         code_exec_config=work.settings.code_exec_config,
+        adapter=work.adapter,
+        fallbacks=work.fallbacks,
     )
 
 
