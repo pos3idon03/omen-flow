@@ -3,7 +3,7 @@
 import re
 
 import pytest
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Locator, Page, expect
 
 from app import tag
 from outside import call, model_says, release, text
@@ -41,7 +41,7 @@ class Report:
         expect(page.get_by_text(f"{STEPS - HELD} steps left")).to_be_visible()
         expect(page.get_by_text(REPORT)).to_have_count(0)
 
-    def is_told_once(self, page: Page) -> None:
+    def is_told_once(self, page: Page | Locator) -> None:
         expect(page.get_by_text(f"Final {self.word}.")).to_be_visible(timeout=SLOW)
         expect(page.get_by_text(REPORT)).to_have_count(1)
         expect(page.get_by_text("Draft")).to_have_count(0)
@@ -86,5 +86,5 @@ def test_the_test_chat_of_the_builder_does_so_too(report, screen):
 
     report.shows_its_progress(page)
     release(report.word)
-    report.is_told_once(page)
+    report.is_told_once(page.locator("#agent-editor-container"))  # the list beside it shows the last message too
     report.folds(page)

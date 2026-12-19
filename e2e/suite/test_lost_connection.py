@@ -175,6 +175,7 @@ def test_the_test_chat_of_the_builder_finds_its_run_after_a_reload(workshop, scr
     page.get_by_text(f"Pay {word}").first.click()
     expect(page.get_by_role("button", name=re.compile("^Stop"))).to_be_visible(timeout=SLOW)
     release(word)
-    expect(page.get_by_text(f"That was {word}.")).to_be_visible(timeout=SLOW)
-    expect(page.get_by_text(f"That was {word}.")).to_have_count(1)
+    answer = page.locator("#agent-editor-container").get_by_text(f"That was {word}.")  # the list beside it shows it too
+    expect(answer).to_be_visible(timeout=SLOW)
+    expect(answer).to_have_count(1)
     assert len(transfers(word)) == 1
