@@ -1,10 +1,11 @@
 """Standalone agent CRUD and chat endpoints."""
 
 import uuid
+from collections.abc import Awaitable, Callable
+from functools import partial
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import StreamingResponse
 
 from app.dal import agent_dal, agent_chat_dal
 from app.dtos.agent_dto import (
@@ -18,33 +19,32 @@ from app.dtos.agent_dto import (
     AgentThreadListResponse,
     AgentThreadSummary,
     CreateAgentRequest,
-    CreatePlannerConversationRequest,
+
     PlannerConversationListResponse,
     PlannerConversationResponse,
     PlannerMessageResponse,
-    SavePlannerMessageRequest,
+
+    StartAgentPlannerResponse,
     UpdateAgentRequest,
     UpdatePlannerConversationRequest,
 )
-from app.features.agents.agent_planner_manager import stream_agent_planner
-from app.features.agents import agent_planner_history
+from app.dtos.execution_dto import StartRunResponse
+from app.features.agents import agent_planner_history, agent_planner_turns, planning_runs
 from app.features.agents.agent_access_manager import ensure_may_use
 from app.features.agents.general_agent import GENERAL_AGENT_ID
 from app.features.approvals.approval_settings import validate_approval_settings
 from app.features.auth import ownership
 from app.features.auth.context import AuthContext
 from app.features.auth.dependencies import get_auth_context, require_builder_dep
+from app.features.queue import queue_manager
 from app.features.rag.conversation_stores import check_connection
-from app.features.workflow import deleted_conversations
-from app.features.workflow.agent_tester import (
-    new_chat_id,
-    run_standalone_agent_stream,
-    resume_standalone_agent_stream,
-)
+from app.features.workflow import chat_turns, deleted_conversations, reviewer_questions
+from app.features.workflow.agent_tester import new_chat_id, save_question
 from app.features.workflow.llm_provider import validate_model_address
-from app.features.workflow.pause_gate import AppAnswer
 from app.routes.owned import own_thread
+from app.routes.queue_once import queue_once, sent
 from app.routes.refusal import Refusal
+from app.routes.start_run import start_run
 from app.models.prompt import prompt_of
 from app.utils.errors import WorkflowBuilderError
 from app.utils.logger import get_logger
@@ -58,51 +58,28 @@ router = APIRouter()
 # ---------------------------------------------------------------------------
 
 
-@router.post("/planner/stream")
-async def planner_stream(request: AgentPlannerRequest):
-    """SSE endpoint for standalone agent planner.
+@router.post("/planner/start", response_model=StartAgentPlannerResponse)
+async def start_planner(request: AgentPlannerRequest, ctx: AuthContext = Depends(get_auth_context)):
+    """Save the request, or the chosen tools, and enqueue the planner. Its events come on ``/runs/{run_id}/events``."""
+    async def caller() -> str:
+        return ctx.user_id
 
-    When include_tool_recommendations is True (default), uses the enhanced
-    two-phase planner that analyzes intent and recommends tools.
-    """
-    stream = stream_agent_planner(
-        intent=request.intent,
-        conversation_history=[m.model_dump() for m in request.conversation_history],
-        include_tool_recommendations=request.include_tool_recommendations,
-        skip_tool_selection=request.skip_tool_selection,
-        planner_analysis=request.planner_analysis,
-        selected_tool_names=request.selected_tool_names,
-    )
-    return StreamingResponse(
-        stream,
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
-    )
+    async def queue(run_id: str, user_id: str) -> StartAgentPlannerResponse:
+        async with agent_planner_turns.asked(
+            run_id, user_id, request.conversation_id, request.intent, request.selected_tool_names,
+        ) as conversation_id:
+            await sent(run_id, queue_manager.enqueue_planning(
+                "run_agent_planner", run_id, conversation_id,
+                include_tool_recommendations=request.include_tool_recommendations,
+            ))
+        return StartAgentPlannerResponse(run_id=run_id, conversation_id=conversation_id)
+
+    return await queue_once(StartAgentPlannerResponse, request.request_id, ctx, caller, queue)
 
 
 # ---------------------------------------------------------------------------
 # Planner conversation persistence
 # ---------------------------------------------------------------------------
-
-
-@router.post(
-    "/planner/conversations",
-    response_model=PlannerConversationResponse,
-    status_code=201,
-)
-async def create_planner_conversation(
-    body: CreatePlannerConversationRequest,
-    ctx: AuthContext = Depends(get_auth_context),
-):
-    """Create a new agent planner conversation."""
-    try:
-        conv = await agent_planner_history.create_conversation(
-            user_id=ctx.user_id,
-            title=body.title,
-        )
-        return _to_planner_conv_response(conv)
-    except WorkflowBuilderError as e:
-        raise HTTPException(status_code=e.status_code, detail=e.message)
 
 
 @router.get(
@@ -118,8 +95,9 @@ async def list_planner_conversations(
     convs = await agent_planner_history.list_conversations(
         user_id=ctx.user_id, limit=limit, offset=offset,
     )
+    running = await planning_runs.running([c["id"] for c in convs])
     return PlannerConversationListResponse(
-        conversations=[_to_planner_conv_response(c) for c in convs],
+        conversations=[_to_planner_conv_response({**c, "running_run_id": running.get(c["id"])}) for c in convs],
         total=len(convs),
     )
 
@@ -132,12 +110,15 @@ async def get_planner_conversation(
     conversation_id: str,
     ctx: AuthContext = Depends(get_auth_context),
 ):
-    """Return a planner conversation with its messages."""
+    """Return a planner conversation with its messages, and the run or the choice of tools that it waits for."""
     try:
-        conv = await agent_planner_history.get_conversation_with_messages(
-            conversation_id, user_id=ctx.user_id,
-        )
-        return _to_planner_conv_response(conv)
+        conv = await agent_planner_history.get_conversation(conversation_id, user_id=ctx.user_id)
+        running = (await planning_runs.running([conversation_id])).get(conversation_id)  # first: see ``get_chat_history``
+        messages = await agent_planner_turns.settled(conversation_id)
+        return _to_planner_conv_response({
+            **conv, "messages": messages, "running_run_id": running,
+            "tool_selection": None if running else agent_planner_turns.open_selection(messages, conversation_id),
+        })
     except WorkflowBuilderError as e:
         raise HTTPException(status_code=e.status_code, detail=e.message)
 
@@ -167,38 +148,14 @@ async def delete_planner_conversation(
     conversation_id: str,
     ctx: AuthContext = Depends(get_auth_context),
 ):
-    """Delete a planner conversation."""
+    """Delete a planner conversation, and stop what runs for it."""
     try:
         await agent_planner_history.delete_conversation(
             conversation_id, user_id=ctx.user_id,
         )
     except WorkflowBuilderError as e:
         raise HTTPException(status_code=e.status_code, detail=e.message)
-
-
-@router.post(
-    "/planner/conversations/{conversation_id}/messages",
-    response_model=PlannerMessageResponse,
-    status_code=201,
-)
-async def save_planner_message(
-    conversation_id: str,
-    body: SavePlannerMessageRequest,
-    ctx: AuthContext = Depends(get_auth_context),
-):
-    """Persist a message in a planner conversation."""
-    try:
-        msg = await agent_planner_history.save_message(
-            conversation_id=conversation_id,
-            user_id=ctx.user_id,
-            role=body.role,
-            content=body.content,
-            message_type=body.message_type,
-            metadata=body.metadata,
-        )
-        return PlannerMessageResponse(**msg)
-    except WorkflowBuilderError as e:
-        raise HTTPException(status_code=e.status_code, detail=e.message)
+    await planning_runs.forget(conversation_id)
 
 
 # ---------------------------------------------------------------------------
@@ -293,67 +250,55 @@ async def delete_agent(agent_id: str):
 
 
 # ---------------------------------------------------------------------------
-# Chat / streaming execution
+# Chat
 # ---------------------------------------------------------------------------
 
-@router.post("/{agent_id}/chat/stream")
-async def chat_stream(
+async def _own(agent_id: str, own: Callable[[str, AuthContext], Awaitable[str]], thread_id: str, ctx: AuthContext) -> str:
+    """``own`` the thread, for who may use the agent."""
+    await ensure_may_use([agent_id], ctx)
+    if not await agent_dal.get_agent(agent_id):
+        raise HTTPException(status_code=404, detail="Agent not found")
+    return await own(thread_id, ctx)
+
+
+@router.post("/{agent_id}/chat/start", response_model=StartRunResponse)
+async def start_chat(
     agent_id: str,
     request: AgentChatRequest,
     ctx: AuthContext = Depends(get_auth_context),
 ):
-    """Stream standalone agent chat responses as server-sent events."""
-    try:
-        attachments = (
-            [a.model_dump() for a in request.attachments]
-            if request.attachments
-            else None
-        )
-        await ensure_may_use([agent_id], ctx)
-        thread_id = request.thread_id or new_chat_id(agent_id)
-        await ownership.claim(thread_id, ctx)
-        stream = run_standalone_agent_stream(
-            agent_id=agent_id,
-            message=request.message,
-            thread_id=thread_id,
-            attachments=attachments,
-            requester_user_id=ctx.user_id,
-            app=AppAnswer(request.interrupt_id, ctx.can_manage_roles()),
-        )
-        return StreamingResponse(
-            stream,
-            media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
-        )
-    except WorkflowBuilderError as exc:
-        raise Refusal(exc)
+    """Enqueue a message to a standalone agent. Its answer comes on ``/runs/{run_id}/events``."""
+    thread_id = request.thread_id or new_chat_id(agent_id)
+    attachments = [a.model_dump() for a in request.attachments] or None
+
+    async def enqueue(run_id: str, **job: Any) -> None:
+        if not request.conversation_id:  # only this history shows the message then, so it is there from now on
+            await save_question(agent_id, thread_id, request.message, attachments, run_id)
+        await queue_manager.enqueue_user_workflow(run_id=run_id, message=request.message, **job)
+
+    return await start_run(
+        request, ctx, thread_id, partial(_own, agent_id, ownership.claim),
+        enqueue,
+        text=request.message, target_type="agent", target_id=agent_id, attachments=attachments,
+    )
 
 
-@router.post("/{agent_id}/chat/{thread_id}/resume", dependencies=[Depends(own_thread)])
-async def resume_chat_stream(
+@router.post("/{agent_id}/chat/{thread_id}/resume", response_model=StartRunResponse, dependencies=[Depends(own_thread)])
+async def resume_chat(
     agent_id: str,
     thread_id: str,
     request: AgentResumeRequest,
     ctx: AuthContext = Depends(get_auth_context),
 ):
-    """Resume a paused agent after a guard (tool-approval) interrupt."""
-    try:
-        await ensure_may_use([agent_id], ctx)
-        stream = resume_standalone_agent_stream(
-            agent_id=agent_id,
-            thread_id=thread_id,
-            decision=request.decision,
-            feedback=request.feedback,
-            requester_user_id=ctx.user_id,
-            app=AppAnswer(request.interrupt_id, ctx.can_manage_roles()),
-        )
-        return StreamingResponse(
-            stream,
-            media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
-        )
-    except WorkflowBuilderError as exc:
-        raise Refusal(exc)
+    """Enqueue the answer to a question of a standalone agent that needs no reviewer."""
+    answer = "approved" if request.decision == "approved" else "rejected"
+    if request.feedback and answer == "rejected":
+        answer = f"rejected: {request.feedback}"
+    return await start_run(
+        request, ctx, thread_id, partial(_own, agent_id, ownership.require),
+        partial(queue_manager.enqueue_user_resume, human_input=answer),
+        text=answer, target_type="agent", target_id=agent_id,
+    )
 
 
 @router.get("/{agent_id}/chat/threads", response_model=AgentThreadListResponse)
@@ -367,8 +312,11 @@ async def list_chat_threads(agent_id: str, ctx: AuthContext = Depends(get_auth_c
         shown = await ownership.only_usable([t["thread_id"] for t in threads], ctx)
     except WorkflowBuilderError as exc:
         raise Refusal(exc)
+    running = await chat_turns.running_on(list(shown))
     return AgentThreadListResponse(
-        threads=[AgentThreadSummary(**t) for t in threads if t["thread_id"] in shown],
+        threads=[
+            AgentThreadSummary(**t, running_run_id=running.get(t["thread_id"])) for t in threads if t["thread_id"] in shown
+        ],
     )
 
 
@@ -378,10 +326,14 @@ async def list_chat_threads(agent_id: str, ctx: AuthContext = Depends(get_auth_c
     dependencies=[Depends(own_thread)],
 )
 async def get_chat_history(agent_id: str, thread_id: str):
-    """Return message history for an agent chat thread."""
+    """Return message history for an agent chat thread, and the run or the question that it waits for."""
+    running = (await chat_turns.running_on([thread_id])).get(thread_id)  # first: what it says is among the messages then
+    question = None if running else await reviewer_questions.open_question(thread_id, agent_id)
     messages = await agent_chat_dal.get_thread_messages(agent_id, thread_id)
     return AgentChatHistoryResponse(
         thread_id=thread_id,
+        running_run_id=running,
+        open_question=question,
         messages=[
             AgentChatMessage(
                 id=m["id"],
@@ -427,5 +379,7 @@ def _to_planner_conv_response(row: dict[str, Any]) -> PlannerConversationRespons
         user_id=row.get("user_id"),
         title=row.get("title", ""),
         created_at=row.get("created_at"),
+        running_run_id=row.get("running_run_id"),
+        tool_selection=row.get("tool_selection"),
         messages=messages,
     )

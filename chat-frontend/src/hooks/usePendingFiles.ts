@@ -9,6 +9,11 @@ export interface PendingFile {
   error?: Error;
 }
 
+/** The files of a message that came back. They are uploaded already. */
+export const toPending = (attachments: Attachment[]): PendingFile[] => attachments.map((attachment) => ({
+  file: new File([], attachment.original_name, { type: attachment.mime_type }), status: 'uploaded', attachment,
+}));
+
 /** Files of a message that is not sent yet. Each one is uploaded as soon as it is added. */
 export function usePendingFiles() {
   const [pendingFiles, setPendingFiles] = useState<PendingFile[]>([]);

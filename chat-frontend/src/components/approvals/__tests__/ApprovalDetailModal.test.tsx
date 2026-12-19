@@ -213,7 +213,7 @@ describe('ApprovalDetailModal', () => {
     await user.click(screen.getByText('Approve'));
 
     await waitFor(() => {
-      expect(mockSubscribeToApprovalRun).toHaveBeenCalledWith('run-xyz-123', 't-1', 'wf-1');
+      expect(mockSubscribeToApprovalRun).toHaveBeenCalledWith('run-xyz-123', 't-1');
     });
   });
 

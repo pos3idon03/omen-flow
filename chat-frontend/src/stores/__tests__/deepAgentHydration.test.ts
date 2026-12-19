@@ -5,14 +5,13 @@ const mockGetConversation = vi.fn();
 const mockGetRunStatus = vi.fn();
 
 vi.mock('../../api/deepAgent', () => ({
-  streamDeepAgentPlan: vi.fn(),
+  startPlanning: vi.fn(),
   startDeepAgentRun: vi.fn(),
   resumeDeepAgentRun: vi.fn(),
   subscribeDeepAgentRunEvents: vi.fn(),
   getDeepAgentRunStatus: (...args: unknown[]) => mockGetRunStatus(...args),
   terminateDeepAgentRun: vi.fn().mockResolvedValue({ terminated: true }),
   createDeepAgentConversation: vi.fn(),
-  saveDeepAgentMessage: vi.fn().mockResolvedValue({}),
   getDeepAgentConversation: (...args: unknown[]) => mockGetConversation(...args),
 }));
 

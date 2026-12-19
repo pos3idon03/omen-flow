@@ -26,6 +26,7 @@ async def _process_due_schedules() -> int:
 
 async def _process(sched: dict[str, Any]) -> bool:
     """Queue the run that is due and set the next time. False when it was queued before, or the schedule is over."""
+    from app.features.queue.queue_manager import ensure_stored
     from app.features.queue.redis_pool import redis_manager
 
     schedule_id = sched["id"]
@@ -43,14 +44,16 @@ async def _process(sched: dict[str, Any]) -> bool:
     )
     # The id names the due time, so queueing it again, because it could not be
     # marked or by another process, finds the same job (arq then returns None).
+    job_id = f"scheduled:{schedule_id}:{sched['next_run_at']}"
     job = await redis_manager.arq_pool.enqueue_job(
         "run_scheduled_workflow",
         workflow_id,
         schedule_id,
         sched.get("prompt", ""),
         sched.get("created_by") or "",
-        _job_id=f"scheduled:{schedule_id}:{sched['next_run_at']}",
+        _job_id=job_id,
     )
+    await ensure_stored(job, job_id)  # else it stays due, and the next cycle tries again
     await schedule_dal.mark_executed(schedule_id, next_run)
     logger.info(
         "Scheduled run enqueued: workflow=%s schedule=%s next_run=%s",

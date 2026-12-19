@@ -250,7 +250,7 @@ async def test_no_client_can_say_what_the_server_finds_out(client, as_role, fake
     as_role("Builder", "ben")
     sent = {"file_url": "https://x", "file_type": "pdf", "mime_type": "application/pdf", "original_name": "a.pdf",
             "storage_path": f"people/ben/pdf/{'a' * 32}_a.pdf", field: True}
-    for url in ("/runs/start", "/agents/a-1/chat/stream"):
+    for url in ("/runs/start", "/agents/a-1/chat/start"):
         answer = await client.post(url, json={"workflow_id": "wf-1", "message": "go", "thread_id": "t-1", "attachments": [sent]})
         assert answer.status_code == 422 and "not one of your uploads" in answer.text
     assert fake_redis.jobs == []

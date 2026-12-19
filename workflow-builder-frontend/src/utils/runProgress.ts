@@ -29,20 +29,3 @@ export function formatElapsed(ms: number): string {
   const sec = totalSec % 60;
   return `${min}:${sec.toString().padStart(2, '0')}`;
 }
-
-const counted = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`;
-
-/** One line about a run that has answered. None for a quick answer without a plan and without tools. */
-export function runSummary(plans: AgentPlan[], tools: number, ms: number): string | undefined {
-  const steps = plans.flatMap((plan) => plan.steps);
-  if (steps.length === 0 && tools === 0) return undefined;
-  const failed = steps.filter((step) => step.status === 'failed').length;
-  // The answer is here, so the step that was at work is done, whether the server still says so or not.
-  const done = steps.filter((step) => step.status === 'done' || step.status === 'active').length;
-  return [
-    steps.length > 0 && `${done < steps.length ? `${done} of ` : ''}${counted(steps.length, 'step')}`,
-    failed > 0 && `${failed} failed`,
-    tools > 0 && counted(tools, 'tool'),
-    formatElapsed(ms),
-  ].filter(Boolean).join(' · ');
-}

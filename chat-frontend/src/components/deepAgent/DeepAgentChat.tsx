@@ -8,6 +8,9 @@ import StepWaits from './StepWaits';
 import Button from '../shared/Button';
 import { terminateDeepAgentRun } from '../../api/deepAgent';
 import { useStop } from '../../hooks/useStop';
+import { sendStop } from '../../stores/unsentStops';
+import { useWaitsForPlace, WAITS_FOR_PLACE } from '../../hooks/useWaitsForPlace';
+import LostConnection from '../shared/LostConnection';
 import DeepAgentInput from './DeepAgentInput';
 import QuestionStepper from './QuestionStepper';
 import MessageAttachments from '../shared/MessageAttachments';
@@ -43,6 +46,8 @@ export default function DeepAgentChat() {
   const conversationId = useDeepAgentStore((s) => s.conversationId);
   const loadConversation = useDeepAgentStore((s) => s.loadConversation);
   const waiting = useDeepAgentStore((s) => s.waiting);
+  const connection = useDeepAgentStore((s) => s.connection);
+  const waitsForPlace = useWaitsForPlace(useDeepAgentStore((s) => s.isQueued));
   const leaveWaiting = useDeepAgentStore((s) => s.leaveWaiting);
   const sendMessage = useDeepAgentStore((s) => s.sendMessage);
 
@@ -70,7 +75,7 @@ export default function DeepAgentChat() {
   const handleStop = () => {
     if (!runId) return;
     setNotice({ text: '', failed: false });
-    void stop(() => terminateDeepAgentRun(runId));
+    void stop(() => sendStop(() => terminateDeepAgentRun(runId)));
   };
 
   useEffect(() => {
@@ -95,11 +100,12 @@ export default function DeepAgentChat() {
   /** The clarification that the plan waits for: its questions are asked one at a time, instead of the message box. */
   const askedType = { awaiting_clarification: 'clarification', awaiting_step_clarification: 'step_clarification' }[planStatus as string];
   const asked = [...messages].reverse().find((m) => m.messageType === askedType);
-  const askingId = asked?.questions?.length ? asked.id : undefined;
+  // An answer that the server did not take is in the message box, as it was sent.
+  const askingId = asked?.questions?.length && !error ? asked.id : undefined;
 
   const showInput =
     !askingId && (
-    (planStatus === 'idle' && !conversationId) ||
+    (planStatus === 'idle' && !running) ||
     planStatus === 'done' ||
     planStatus === 'stopped' ||
     planStatus === 'left' ||
@@ -107,6 +113,13 @@ export default function DeepAgentChat() {
     planStatus === 'error' ||
     planStatus === 'awaiting_clarification' ||
     planStatus === 'awaiting_step_clarification');
+
+  const isAtWork = planStatus === 'planning' || planStatus === 'executing';
+  let now = '';
+  if (planStatus === 'idle' && running) now = 'Loading the plan...';
+  else if (isAtWork && waitsForPlace) now = WAITS_FOR_PLACE;
+  else if (planStatus === 'planning') now = 'Analyzing your request and planning execution...';
+  else if (planStatus === 'executing' && activeStep === null && !waiting) now = 'Executing plan...';
 
   return (
     <div className="flex flex-col h-full">
@@ -161,10 +174,10 @@ export default function DeepAgentChat() {
           <div className="flex items-start gap-3">
             <div className="shrink-0 w-7 h-7 rounded-full bg-spotify-green/20
               flex items-center justify-center">
-              <Loader2 size={14} className="text-spotify-green animate-spin" />
+              <Loader2 size={14} aria-hidden className="text-spotify-green animate-spin motion-reduce:animate-none" />
             </div>
             <div className="min-w-0 flex-1">
-              <div className="text-sm text-spotify-silver">
+              <div role="status" className="text-sm text-spotify-silver">
                 Running step {activeStep}...
                 <span className="inline-block w-1.5 h-4 bg-spotify-green/60 animate-pulse ml-1" />
               </div>
@@ -172,23 +185,16 @@ export default function DeepAgentChat() {
           </div>
         )}
 
-        {/* Planning spinner */}
-        {planStatus === 'planning' && !streamingContent && (
-          <div className="flex items-center gap-2 text-spotify-silver text-sm">
-            <Loader2 size={16} className="animate-spin text-spotify-green" />
-            Analyzing your request and planning execution...
+        {now && (
+          <div role="status" className="flex items-center gap-2 text-spotify-silver text-sm">
+            <Loader2 size={16} aria-hidden className="shrink-0 animate-spin motion-reduce:animate-none text-spotify-green" />
+            {now}
           </div>
         )}
 
-        {/* Execution spinner when between steps */}
-        {planStatus === 'executing' && activeStep === null && !waiting && (
-          <div className="flex items-center gap-2 text-spotify-silver text-sm">
-            <Loader2 size={16} className="animate-spin text-spotify-green" />
-            Executing plan...
-          </div>
-        )}
+        {isAtWork && <LostConnection connection={connection} goesOn="The server keeps working on it." />}
 
-        {planStatus === 'executing' && runId && !waiting && (
+        {isAtWork && runId && !waiting && (
           <Button size="sm" variant="secondary" onClick={handleStop} disabled={stopping}>
             <Square size={12} aria-hidden /> {stopping ? 'Stopping...' : 'Stop'}
           </Button>
@@ -224,7 +230,7 @@ export default function DeepAgentChat() {
             <p className="text-xs text-red-400">{error}</p>
           </div>
         )}
-        {error && conversationId && messages.length === 0 && (
+        {error && planStatus === 'error' && conversationId && messages.length === 0 && (
           <Button size="sm" variant="secondary" onClick={() => void loadConversation(conversationId)}>Try again</Button>
         )}
 
@@ -358,7 +364,7 @@ function MessageBubble({ message, isNewestPlan, planNumber, onAnswer, disabled }
           <Bot size={14} className="text-spotify-green" />
         )}
       </div>
-      <div className={`min-w-0 max-w-[85%] rounded-xl px-3 py-2 ${
+      <div role={message.metadata?.type === 'plan_error' ? 'alert' : undefined} className={`min-w-0 max-w-[85%] rounded-xl px-3 py-2 ${
         isUser
           ? 'bg-spotify-green/20 text-spotify-white'
           : isSystem

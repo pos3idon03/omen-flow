@@ -143,10 +143,10 @@ async def test_the_planner_tells_it_and_logs_the_kind(fake_db, monkeypatch, capl
 
     monkeypatch.setattr(agent_planner_manager, "init_chat_llm_from_db", lambda config: Model())
     monkeypatch.setattr(agent_planner_manager, "build_tool_catalogue", none)
-    events = [json.loads(line[6:]) async for line in agent_planner_manager.stream_agent_planner(
+    events = [event async for event in agent_planner_manager.plan_agent(
         "go", [], include_tool_recommendations=recommends,
     )]
-    assert {"type": "error", "content": SENTENCES[kind]} in events
+    assert events[-1] == {"type": "error", "content": SENTENCES[kind]}
     assert f"Agent planner failed: {type(error).__name__} ({kind}, {error.status_code})" in caplog.text
     assert "ollama:11434" not in caplog.text and "$2.00" not in caplog.text
 

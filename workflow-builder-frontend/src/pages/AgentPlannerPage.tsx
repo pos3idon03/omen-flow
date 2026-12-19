@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import TopBar from '../components/layout/TopBar';
@@ -16,6 +16,8 @@ interface PlannerLocationState {
   initialIntent?: string;
   initialName?: string;
   initialDescription?: string;
+  /** The one that was open before the page was loaded again. */
+  conversationId?: string | null;
 }
 
 const SAVE_LABEL = 'Create agent';
@@ -34,11 +36,18 @@ export default function AgentPlannerPage() {
   const [saveError, setSaveError] = useState('');
   const [splitPercent, setSplitPercent] = useState(66);
   const [dragging, setDragging] = useState(false);
-  const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
+  const [activeConversationId, setActiveConversationId] = useState(state.conversationId ?? null);
   const { promptFilled, handleUsePrompt, replaceQuestion } = useFillPrompt(config, setConfig, SAVE_LABEL);
   const [sidebarRefreshKey, setSidebarRefreshKey] = useState(0);
 
-  const plannerIntent = useMemo(() => state.initialIntent || '', [state.initialIntent]);
+  const [plannerIntent] = useState(state.initialIntent);
+
+  // The browser keeps the state of the page when it is loaded again: the wish must not be sent a second time then.
+  useEffect(() => {
+    const { initialName, initialDescription } = state;
+    navigate(location.pathname, { replace: true, state: { initialName, initialDescription, conversationId: activeConversationId } });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- it only writes what has changed here
+  }, [activeConversationId]);
 
   const handleSave = useCallback(async () => {
     if (!name.trim()) {

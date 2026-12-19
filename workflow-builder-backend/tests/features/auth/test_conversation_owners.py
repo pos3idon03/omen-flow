@@ -1,6 +1,7 @@
 """A run and a conversation belong to the person who started them. Nobody else but an administrator finds them."""
 
 import asyncio
+import copy
 import json
 import uuid
 
@@ -11,9 +12,9 @@ from app.features.auth import ownership
 from app.features.observability import activity_manager
 from app.features.queue import worker
 from app.features.workflow import (
-    agent_tester, pause_gate, routing_agent, run_event_stream, stop, workflow_executor,
+    agent_tester, pause_gate, routing_agent, run_event_stream, run_publisher, stop, workflow_executor,
 )
-from app.routes import agents, deep_agent
+from tests.features.agents.plan_story import waits
 
 WF = "00000000-0000-0000-0000-0000000000f1"
 AGENT = "00000000-0000-0000-0000-0000000000a1"
@@ -24,7 +25,7 @@ RESUME_PLAN = {**ON_PLAN, "resume_from_step": 1, "user_answer": "blue"}
 
 START = [
     ("/runs/start", {"workflow_id": WF, "message": "hi"}),
-    (f"/agents/{AGENT}/chat/stream", {"message": "hi"}),
+    (f"/agents/{AGENT}/chat/start", {"message": "hi"}),
 ]
 USE = [
     ("POST", "/threads/{}/terminate", None),
@@ -38,14 +39,14 @@ USE = [
 PLANS = [
     ("POST", "/deep-agent/runs/start", ON_PLAN),
     ("POST", "/deep-agent/runs/resume", RESUME_PLAN),
-    ("POST", "/deep-agent/plan/stream", {"intent": "go", "conversation_id": CONV}),
+    ("POST", "/deep-agent/plan/start", {"intent": "go", "conversation_id": CONV}),
     ("GET", f"/deep-agent/conversations/{CONV}", None),
     ("PATCH", f"/deep-agent/conversations/{CONV}", {"title": "new"}),
     ("POST", f"/deep-agent/conversations/{CONV}/messages", {"role": "user", "content": "x"}),
     ("DELETE", f"/deep-agent/conversations/{CONV}", None),
     ("POST", f"/threads/deep-agent-exec-{CONV}/terminate", None),
 ]
-NOT_THEIRS = {"detail": "Conversation not found", "code": "conversation_not_found"}
+NOT_THEIRS = {"detail": "Conversation not found", "code": "conversation_not_found", "refused": True}
 RUN_ROUTES = ["/runs/{}", "/deep-agent/runs/{}"]
 
 
@@ -54,6 +55,7 @@ def began(fake_db, fake_redis, monkeypatch):
     """The names and arguments of what the routes started. Nothing of it runs."""
     started: list[tuple[str, dict]] = []
     fake_db.seed("standalone_agents", {"id": AGENT, "name": "Mailer", "config": {}})
+    waits(fake_db, CONV, PLAN, asks=1)
 
     def answers(name, owner, result=None):
         async def call(*args, **kwargs):
@@ -64,17 +66,6 @@ def began(fake_db, fake_redis, monkeypatch):
             }
 
         monkeypatch.setattr(owner, name, call)
-
-    def streams(name, owner):
-        async def call(**kwargs):
-            started.append((name, kwargs))
-            yield "data: {}\n\n"
-
-        monkeypatch.setattr(owner, name, call)
-
-    for name in ("run_standalone_agent_stream", "resume_standalone_agent_stream"):
-        streams(name, agents)
-    streams("stream_plan", deep_agent)
 
     for name in ("stop_thread", "stop_run", "stop_plan"):
         async def stopped(id, name=name):
@@ -113,8 +104,7 @@ async def test_a_conversation_belongs_to_who_starts_it(client, fake_db, fake_red
     assert (await client.post(path, json=body)).status_code == 200
     [(thread, owner)] = owners(fake_db).items()
     assert owner == "ann"
-    used = [k["thread_id"] for _, k in began] or [j.args[3] for j in fake_redis.jobs]
-    assert used == [thread]
+    assert [j.args[3] for j in fake_redis.jobs] == [thread]
 
 
 @pytest.mark.parametrize("path,body", START)
@@ -170,19 +160,19 @@ async def test_an_admin_who_writes_in_a_conversation_does_not_take_it(client, fa
 
 
 @pytest.mark.parametrize("thread", ["documents-t-1", "plan-run-r1", "plan-pause-x", f"deep-agent-exec-{CONV}"])
-async def test_records_of_the_app_are_no_conversations(client, fake_db, began, as_role, thread):
+async def test_records_of_the_app_are_no_conversations(client, fake_db, fake_redis, began, as_role, thread):
     as_role("Builder", "bob")
     response = await client.post("/runs/start", json={"workflow_id": WF, "message": "hi", "thread_id": thread})
-    assert response.status_code == 404 and began == []
+    assert response.status_code == 404 and began == fake_redis.jobs == []
 
 
 @pytest.mark.parametrize("path,body", START)
-async def test_nobody_takes_the_conversation_of_a_bot_before_it_begins(client, fake_db, began, as_role, path, body):
+async def test_nobody_takes_the_conversation_of_a_bot_before_it_begins(client, fake_db, fake_redis, began, as_role, path, body):
     """Its id could be worked out. Not even an administrator may start one under it."""
     as_role("Admin", "boss")
     thread = routing_agent.channel_thread_id("chan-1", "1001")
     response = await client.post(path, json={**body, "thread_id": thread})
-    assert response.status_code == 404 and began == [] and owners(fake_db) == {}
+    assert response.status_code == 404 and began == fake_redis.jobs == [] and owners(fake_db) == {}
 
 
 # ---------------------------------------------------------------------------
@@ -259,14 +249,14 @@ async def test_an_older_conversation_belongs_to_who_its_run_acts_for(
     assert owners(fake_db) == {"t-old": owner}
 
 
-async def test_nothing_is_given_away_while_the_store_is_down(client, fake_db, began, as_role, monkeypatch):
+async def test_nothing_is_given_away_while_the_store_is_down(client, fake_db, fake_redis, began, as_role, monkeypatch):
     async def down():
         return True
 
     monkeypatch.setattr(ownership, "is_store_down", down)
     as_role("Builder", "bob")
     response = await client.post("/runs/start", json={"workflow_id": WF, "message": "hi", "thread_id": "t-old"})
-    assert response.status_code == 503 and began == [] and owners(fake_db) == {}
+    assert response.status_code == 503 and began == fake_redis.jobs == [] and owners(fake_db) == {}
 
 
 # ---------------------------------------------------------------------------
@@ -277,12 +267,13 @@ async def test_nothing_is_given_away_while_the_store_is_down(client, fake_db, be
 @pytest.mark.parametrize("method,path,body", PLANS)
 async def test_others_do_not_find_a_plan(client, fake_db, fake_redis, began, as_role, method, path, body):
     as_role("Builder", "bob")
+    before = copy.deepcopy(fake_db.rows("deep_agent_messages"))
     missing = await client.request(method, path, json=body)
     fake_db.seed("deep_agent_conversations", {"id": CONV, "user_id": "ann", "title": "old"})
     theirs = await client.request(method, path, json=body)
     assert missing.status_code == theirs.status_code == 404
     assert missing.json() == theirs.json() == NOT_THEIRS
-    assert began == [] and fake_redis.jobs == [] and fake_db.rows("deep_agent_messages") == []
+    assert began == [] and fake_redis.jobs == [] and fake_db.rows("deep_agent_messages") == before
     assert [c["title"] for c in fake_db.rows("deep_agent_conversations")] == ["old"]
 
 
@@ -294,7 +285,7 @@ async def test_the_owner_and_administrators_use_a_plan(
     fake_db.seed("deep_agent_conversations", {"id": CONV, "user_id": "ann", "title": "old"})
     as_role(role, user)
     assert (await client.request(method, path, json=body)).status_code in (200, 201, 204)
-    acts_for = [k["user_id"] for _, k in began if "user_id" in k] + [j.args[3] for j in fake_redis.jobs]
+    acts_for = [k["user_id"] for _, k in began if "user_id" in k] + [j.kwargs.get("user_id") or j.args[3] for j in fake_redis.jobs]
     if path.startswith("/deep-agent/plan"):
         assert acts_for == [user]  # the agents that may be planned with are those of who asks
     else:
@@ -310,7 +301,7 @@ async def test_the_owner_and_administrators_use_a_plan(
 async def run_of_ann(client, fake_db, fake_redis, began, as_role):
     as_role("Builder", "ann")
     run_id = (await client.post("/runs/start", json={"workflow_id": WF, "message": "hi"})).json()["run_id"]
-    await run_event_stream.publish_event(run_id, {"type": "done", "response": "secret"})
+    await run_publisher.publish_event(run_id, {"type": "done", "response": "secret"})
     return run_id
 
 
@@ -333,7 +324,7 @@ async def test_others_do_not_find_a_run(client, began, as_role, run_of_ann, even
     as_role("Builder", "bob")
     for method, what in (("GET", "events"), ("GET", "status"), ("POST", "terminate")):
         response = await client.request(method, f"{base.format(run_of_ann)}/{what}")
-        assert response.status_code == 404 and response.json() == {"detail": "Run not found", "code": "run_not_found"}, what
+        assert response.status_code == 404 and response.json() == {"detail": "Run not found", "code": "run_not_found", "refused": True}, what
     assert [name for name, _ in began if name.startswith("stop")] == []
 
 
@@ -349,7 +340,7 @@ async def test_the_owner_and_administrators_follow_a_run(client, as_role, run_of
 @pytest.mark.parametrize("base", RUN_ROUTES)
 async def test_a_run_without_an_owner_record_looks_expired(client, fake_redis, began, as_role, events, base):
     """Whoever asks: its stream may still be there, and nobody can tell whose it is."""
-    await run_event_stream.publish_event("r-old", {"type": "done", "response": "secret"})
+    await run_publisher.publish_event("r-old", {"type": "done", "response": "secret"})
     as_role("Builder", "bob")
     assert (await client.get(f"{base.format('r-old')}/status")).json()["status"] == "pending"
     response = await client.get(f"{base.format('r-old')}/events")
@@ -394,7 +385,7 @@ async def test_the_run_after_an_approval_belongs_to_the_owner_of_the_conversatio
     run_id = approval.replace("-", "")
     as_role("Builder", "bob")
     assert (await client.get(f"/runs/{run_id}/status")).status_code == 404
-    await run_event_stream.publish_event(run_id, {"type": "done", "response": "secret"})
+    await run_publisher.publish_event(run_id, {"type": "done", "response": "secret"})
     assert (await client.get(f"/runs/{run_id}/events")).status_code == 404
     as_role("Viewer", "ann")
     assert "secret" in (await client.get(f"/runs/{run_id}/events")).text
@@ -448,7 +439,7 @@ async def test_the_step_of_a_plan_belongs_to_the_owner_of_the_plan(fake_db, fake
     fake_db.seed("standalone_agents", {"id": AGENT, "name": "Mailer", "config": {}})
 
     async def events(*args, **kwargs):
-        yield "data: {}\n\n"
+        yield {"type": "done"}
 
     monkeypatch.setattr(agent_tester, "_run_agent_stream", events)
     assert [e async for e in agent_tester.run_standalone_agent_stream(AGENT, "go", requester_user_id="ann")]

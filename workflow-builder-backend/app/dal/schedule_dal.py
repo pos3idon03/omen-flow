@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 from app.dal.database import db_manager
+from app.dal.many_rows import rows_for
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -33,15 +34,7 @@ async def get_schedule(workflow_id: str) -> Optional[dict[str, Any]]:
 
 
 async def get_schedules_for_workflows(workflow_ids: list[str]) -> list[dict[str, Any]]:
-    if not workflow_ids:
-        return []
-    result = (
-        db_manager.table(TABLE)
-        .select("*")
-        .in_("workflow_id", workflow_ids)
-        .execute()
-    )
-    return result.data
+    return rows_for(workflow_ids, lambda ids: db_manager.table(TABLE).select("*").in_("workflow_id", ids))
 
 
 async def delete_schedule(workflow_id: str) -> bool:

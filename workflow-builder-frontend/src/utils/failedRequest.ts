@@ -15,6 +15,15 @@ export function isLost(err: unknown): boolean {
   return err instanceof TypeError || NO_REPLY.has(codeOf(err));
 }
 
+/**
+ * Whether a request for a run may have begun it, although there is no run in the reply: none came, or the server failed
+ * and does not say that it `refused`, which means that nothing was taken.
+ */
+export function mayHaveBegun(err: unknown): boolean {
+  if ((err as { refused?: boolean } | null)?.refused) return false;
+  return isLost(err) || statusOf(err) >= 500;
+}
+
 /** Whether the server has answered the request itself with an error, so that it has not taken what was sent. */
 export function isNotTaken(err: unknown): boolean {
   return statusOf(err) >= 400 && !isLost(err);
@@ -40,16 +49,6 @@ export function inOtherWords(code: unknown): string | undefined {
 /** Whether the server has refused the conversation itself, so that only a new one can go on. */
 export function isConversationGone(err: unknown): boolean {
   return codeOf(err) === 'conversation_not_found';
-}
-
-/** The refusals before anything was done. An event of a stream has only the code, and no status. */
-const TURNED_AWAY = new Set([
-  'conversation_not_found', 'conversation_owner_unknown', 'agent_not_allowed', 'rights_not_checked',
-]);
-
-/** Whether the server cannot do this now, not for this person or not in this form: what was sent can be sent again. */
-export function isTurnedAway(err: unknown): boolean {
-  return [401, 403, 422, 503].includes(statusOf(err)) || TURNED_AWAY.has(codeOf(err));
 }
 
 export const NO_LAST_EVENT =

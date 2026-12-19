@@ -174,3 +174,19 @@ class WorkflowManifestResponse(BaseModel):
         None,
         description="PII guardrail settings if configured",
     )
+
+
+class LatestRunResponse(BaseModel):
+    """The latest run that the caller has started from the dialog of a workflow."""
+
+    run_id: str = Field(..., description="The run to follow. Its events are kept for an hour after it has ended")
+    thread_id: str = Field(..., description="Its thread, for a next message or an answer")
+    is_running: bool = Field(..., description="Whether it is queued or at work. False also while it waits for a person")
+    is_waiting: bool = Field(..., description="Whether a person has to answer its question. Then ``open_question`` has it")
+    open_question: Optional[dict[str, Any]] = Field(
+        None, description="The question that it waits with, as the interrupt event had it, like that of an agent's chat",
+    )
+    message: str = Field(..., description="What the person asked")
+    response: Optional[str] = Field(None, description="The answer, once it is done")
+    error: Optional[str] = Field(None, description="Why there is no answer: it failed, was stopped, or nobody knows")
+    started_at: datetime = Field(..., description="When the person asked (UTC)")

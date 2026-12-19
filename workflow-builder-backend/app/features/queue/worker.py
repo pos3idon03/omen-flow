@@ -7,12 +7,13 @@ import asyncio
 import logging
 import os
 import uuid
+from collections.abc import Awaitable, Callable
 from functools import partial
 from typing import Any, Coroutine
 
 from arq import Retry, func
-from arq.connections import RedisSettings
-from arq.constants import expires_extra_ms
+from arq.connections import ArqRedis, RedisSettings
+from arq.constants import expires_extra_ms, in_progress_key_prefix
 
 from app.utils.actions_begun import sentence_for_channel
 from app.utils.errors import (
@@ -38,20 +39,35 @@ guard_redirects()
 
 
 def _redis_settings() -> RedisSettings:
-    from app.features.queue.redis_pool import redis_settings
+    from app.features.queue.redis_pool import worker_redis_settings
 
-    return redis_settings()
+    return worker_redis_settings()
 
 
 # ---------------------------------------------------------------------------
 # Lifecycle hooks
 # ---------------------------------------------------------------------------
 
+async def _free_jobs_of_a_killed_worker(pool: ArqRedis) -> None:
+    """Remove the marks of jobs at work. Else they count as that for hours, and arq does not try them again before.
+
+    The threads of their runs are freed too: a run would find its thread busy with itself.
+
+    shortcut: one worker only, as compose starts it. With several, each needs marks of its own.
+    """
+    from app.features.workflow import thread_lock
+
+    await thread_lock.free_those_of_runs()
+    if left := [key async for key in pool.scan_iter(f"{in_progress_key_prefix}*", count=1000)]:
+        await pool.delete(*left)
+        logger.warning("Jobs of a worker that was killed are tried again: %d", len(left))
+
+
 async def startup(ctx: dict) -> None:
-    """Initialise shared resources once when the worker process starts."""
+    """Initialise shared resources once when the worker process starts. arq takes the first job only after this."""
     from app.dal.database import db_manager
     from app.features.tracing.tracing_integration import init_tracing
-    from app.features.queue.redis_pool import redis_manager
+    from app.features.queue.redis_pool import outlive_lost_connections, redis_manager
     from app.features.workflow import pause_gate
 
     await pause_gate.check_library()
@@ -61,6 +77,8 @@ async def startup(ctx: dict) -> None:
     logger.info("Worker startup: database connected")
     await redis_manager.connect()
     logger.info("Worker startup: Redis connected")
+    outlive_lost_connections(ctx["redis"])
+    await _free_jobs_of_a_killed_worker(ctx["redis"])
 
 
 async def shutdown(ctx: dict) -> None:
@@ -150,8 +168,8 @@ class _HideTriggerArguments(logging.Filter):
 
     _HIDDEN = "<hidden>"
     _JOBS = (
-        ":run_routed_trigger", ":run_scheduled_workflow", ":run_user_workflow", ":run_user_resume",
-        ":run_deep_agent_execute", ":run_deep_agent_resume", ":run_evaluation",
+        ":run_routed_trigger", ":run_scheduled_workflow", ":run_user_workflow", ":run_user_resume", ":run_chat_route",
+        ":run_deep_agent_execute", ":run_deep_agent_resume", ":run_evaluation", ":run_deep_agent_plan", ":run_agent_planner",
         ":run_memory_extraction", ":run_playground_memory_extraction",
     )
 
@@ -410,45 +428,122 @@ async def run_user_workflow(
     user_id: str | None = None,
     interrupt_id: str | None = None,
     is_admin: bool = False,
+    target_type: str = "workflow",
+    may_use_all: bool | None = None,
 ) -> dict[str, Any]:
     """Execute a user-initiated workflow via the Redis Streams event bus.
+
+    With ``target_type`` "agent" it is the standalone agent with the id ``workflow_id``.
 
     A retry (``job_try`` > 1, after a worker shutdown) runs only when the graph
     had not begun and the user had not stopped the run. Otherwise, and after
     ``RUN_TRIES``, it tells the user, who can ask again. ``interrupt_id`` and
-    ``is_admin`` are as in ``pause_gate.AppAnswer``.
+    ``is_admin`` are as in ``pause_gate.AppAnswer``, and ``may_use_all`` as in
+    ``owner_rights.ensure_may_still_run``.
     """
-    from app.features.workflow import pause_gate, workflow_executor
+    from app.features.workflow import chat_turns, deleted_conversations
+
+    async with chat_turns.remembered(run_id):
+        result = await _run_user_workflow(
+            ctx, run_id, workflow_id, message, thread_id, attachments, user_id, interrupt_id, is_admin, target_type, may_use_all,
+        )
+    await deleted_conversations.finish(thread_id)
+    return result
+
+
+async def _run_user_workflow(
+    ctx: dict,
+    run_id: str,
+    workflow_id: str,
+    message: str,
+    thread_id: str | None,
+    attachments: list[dict[str, Any]] | None,
+    user_id: str | None,
+    interrupt_id: str | None,
+    is_admin: bool,
+    target_type: str,
+    may_use_all: bool | None,
+) -> dict[str, Any]:
+    from app.features.auth import owner_rights
+    from app.features.workflow import agent_tester, deleted_conversations, pause_gate, workflow_executor
     from app.features.workflow.run_event_stream import begun_thread, terminal_status
 
+    run = (
+        partial(agent_tester.run_agent_to_stream, agent_id=workflow_id) if target_type == "agent"
+        else partial(workflow_executor.execute_workflow_to_stream, workflow_id=workflow_id)
+    )
     job_try = ctx.get("job_try", 1)
     if job_try > 1:
         begun = await begun_thread(run_id)
         if begun or job_try > RUN_TRIES or await terminal_status(run_id):
             logger.warning("User workflow retried, not run: run=%s thread=%s", run_id, begun)
-            return {"status": await _record_cut_off(ctx, run_id, workflow_id, begun or thread_id or "")}
+            return {"status": await _record_cut_off(ctx, run_id, workflow_id, begun or thread_id or "", target_type)}
 
     try:
-        result = await _within(_RUN_LIMIT, workflow_executor.execute_workflow_to_stream(
+        await deleted_conversations.stop_if_deleted(run_id, thread_id)
+        now = await owner_rights.ensure_may_still_run(user_id, target_type, workflow_id, may_use_all)
+        result = await _within(_RUN_LIMIT, run(
             run_id=run_id,
-            workflow_id=workflow_id,
             message=message,
             thread_id=thread_id,
             attachments=attachments,
             requester_user_id=user_id,
-            app=pause_gate.AppAnswer(interrupt_id, is_admin),
+            app=pause_gate.AppAnswer(interrupt_id, now.can_manage_roles() if now else is_admin),
         ))
-        logger.info("User workflow complete: run=%s workflow=%s", run_id, workflow_id)
+        logger.info("User workflow complete: run=%s %s=%s", run_id, target_type, workflow_id)
         return result
     except Exception as exc:
         if ended := await _ended_before(exc, run_id):
             return ended
-        logger.error("User workflow failed: run=%s workflow=%s error=%s", run_id, workflow_id, type(exc).__name__)
-        from app.features.workflow.run_event_stream import publish_event
+        logger.error("User workflow failed: run=%s %s=%s error=%s", run_id, target_type, workflow_id, type(exc).__name__)
+        from app.features.workflow.run_publisher import publish_event
 
         said = await _text_of(exc, thread_id)
         await publish_event(run_id, {"type": "error", "message": said, **code_of(exc)})
         return {"status": "error", "detail": said}
+
+
+async def run_chat_route(
+    ctx: dict,
+    run_id: str,
+    workflow_id: None,
+    message: str,
+    thread_id: str,
+    attachments: list[dict[str, Any]] | None = None,
+    user_id: str | None = None,
+    *,
+    route: dict[str, Any],
+    target_type: str = "workflow",
+    **more: Any,
+) -> dict[str, Any]:
+    """Find the workflow that a chat message is for and propose it, or run it at once (``route``) as this same run.
+
+    A retry looks again, unless the workflow was chosen: then it is one of ``run_user_workflow``.
+    """
+    from app.features.workflow import chat_route, chat_turns, deleted_conversations
+    from app.features.workflow.run_event_stream import begun_thread, terminal_status
+    from app.features.workflow.run_publisher import publish_event
+
+    job_try = ctx.get("job_try", 1)
+    async with chat_turns.remembered(run_id):
+        try:
+            chosen = await chat_route.chosen_before(run_id, **route) if job_try > 1 else None
+            if not chosen and job_try > 1 and await terminal_status(run_id):
+                return {"status": "already_finished"}
+            if not chosen and (job_try > RUN_TRIES or (job_try > 1 and await begun_thread(run_id))):
+                await publish_event(run_id, {"type": "error", "message": RESTARTED_MESSAGE})
+                return {"status": "restarted"}
+            if not chosen:
+                await deleted_conversations.stop_if_deleted(run_id, thread_id)
+                result = await _within(_RUN_LIMIT, chat_route.find(run_id, thread_id, message, attachments, **route))
+                if not (chosen := result.get("workflow_id")):
+                    return result
+        except Exception as exc:
+            logger.error("Workflow for a message not found out: run=%s error=%s", run_id, name_for_logs(exc))
+            said = text_for_people(exc)
+            await publish_event(run_id, {"type": "error", "message": said, **code_of(exc)})
+            return {"status": "error", "detail": said}
+    return await run_user_workflow(ctx, run_id, chosen, message, thread_id, attachments, user_id, **more)
 
 
 async def run_evaluation(
@@ -499,7 +594,7 @@ async def _answer_out_of_date(
     """Tell everyone who thinks the answer counted. Only a repeated job says nothing."""
     from app.features.approvals import approval_resume
     from app.features.channels.slack_approval import send_out_of_date_notice
-    from app.features.workflow.run_event_stream import publish_event
+    from app.features.workflow.run_publisher import publish_event
 
     approval = None
     if approval_id:
@@ -543,16 +638,18 @@ async def run_user_resume(
     interrupt_id: str | None = None,
     target_type: str = "workflow",
     is_admin: bool = False,
+    may_use_all: bool | None = None,
 ) -> dict[str, Any]:
     """Resume an interrupted workflow via the Redis Streams event bus.
 
     With ``target_type`` "agent" it is the standalone agent with the id
-    ``workflow_id``, which only an approval resumes here. A plan that waits for
-    that agent then goes on in a job of its own.
+    ``workflow_id``. A plan that waits for that agent goes on in a job of its
+    own after an approval.
 
     ``approval_id`` and ``interrupt_id`` name the approval this answers and the
     only pause it may answer. Without an approval the answer was typed, and
-    ``interrupt_id`` and ``is_admin`` are as in ``pause_gate.AppAnswer``.
+    ``interrupt_id`` and ``is_admin`` are as in ``pause_gate.AppAnswer``, and
+    ``may_use_all`` as in ``owner_rights.ensure_may_still_run``.
 
     A retry (``job_try`` > 1, after a worker shutdown) resumes nothing, because
     the first try may already have acted on the answer, unless the approval shows
@@ -561,13 +658,15 @@ async def run_user_resume(
 
     A workflow that was started in a channel tells the outcome of an approval there.
     """
-    from app.features.workflow import run_origin
+    from app.features.workflow import chat_turns, deleted_conversations, run_origin
 
-    result = await _run_user_resume(
-        ctx, run_id, workflow_id, thread_id, human_input, attachments, user_id,
-        approval_id, interrupt_id, target_type, is_admin,
-    )
-    if target_type == "agent":
+    async with chat_turns.remembered(run_id):
+        result = await _run_user_resume(
+            ctx, run_id, workflow_id, thread_id, human_input, attachments, user_id,
+            approval_id, interrupt_id, target_type, is_admin, may_use_all,
+        )
+    await deleted_conversations.finish(thread_id)
+    if target_type == "agent" and approval_id:
         await after_answer(workflow_id, thread_id, run_id, approval_id, result)
     elif approval_id:  # what a typed answer leads to stays in the app
         await run_origin.deliver_resumed_result(thread_id=thread_id, human_input=human_input, result=result)
@@ -586,14 +685,16 @@ async def _run_user_resume(
     interrupt_id: str | None,
     target_type: str,
     is_admin: bool,
+    may_use_all: bool | None,
 ) -> dict[str, Any]:
     from app.features.approvals import approval_resume
-    from app.features.workflow import agent_tester, reviewer_questions, workflow_executor
+    from app.features.auth import owner_rights
+    from app.features.workflow import agent_tester, deleted_conversations, reviewer_questions, workflow_executor
     from app.features.workflow.run_event_stream import terminal_status, was_stopped
 
     resume = (
         partial(agent_tester.resume_agent_to_stream, agent_id=workflow_id) if target_type == "agent"
-        else partial(workflow_executor.resume_workflow_to_stream, workflow_id=workflow_id, is_admin=is_admin)
+        else partial(workflow_executor.resume_workflow_to_stream, workflow_id=workflow_id)
     )
     try:
         if approval_id and not await was_stopped(run_id):  # a stopped run says so itself, below
@@ -616,6 +717,10 @@ async def _run_user_resume(
         return {"status": status}
 
     try:
+        if not approval_id:
+            await deleted_conversations.stop_if_deleted(run_id, thread_id)
+            if now := await owner_rights.ensure_may_still_run(user_id, target_type, workflow_id, may_use_all):
+                is_admin = now.can_manage_roles()
         result = await _within(_RUN_LIMIT, resume(
             run_id=run_id,
             thread_id=thread_id,
@@ -624,6 +729,7 @@ async def _run_user_resume(
             requester_user_id=user_id,
             approval_id=approval_id,
             interrupt_id=interrupt_id,
+            is_admin=is_admin,
         ))
         if approval_id and result.get("status") == "terminated":
             await approval_resume.give_up_unstarted(approval_id)
@@ -647,7 +753,7 @@ async def _run_user_resume(
         logger.error(
             "User resume failed: run=%s thread=%s error=%s", run_id, thread_id, type(exc).__name__,
         )
-        from app.features.workflow.run_event_stream import publish_event
+        from app.features.workflow.run_publisher import publish_event
 
         said = await _text_of(exc, thread_id)
         await publish_event(run_id, {"type": "error", "message": said, **code_of(exc)})
@@ -884,15 +990,18 @@ async def run_deep_agent_execute(
     user_id: str,
     original_intent: str = "",
     origin: str | None = None,
+    rights: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Execute a deep-agent plan via the Redis Streams event bus.
 
     Like ``run_user_workflow``, a retry after a worker shutdown runs only when
-    no step had begun, and not after ``RUN_TRIES``.
+    no step had begun, and not after ``RUN_TRIES``. For ``rights`` see ``ensure_may_begin``.
     """
     from app.features.agents.deep_agent_orchestrator import (
+        ensure_may_begin,
         execute_plan_to_stream,
         record_interrupted_resume,
+        record_not_run,
     )
     from app.features.workflow.run_event_stream import begun_thread, get_run_status
 
@@ -904,6 +1013,7 @@ async def run_deep_agent_execute(
         return await _record_plan_cut_off(ctx, run_id, plan, conversation_id, user_id, origin)
 
     try:
+        await ensure_may_begin(run_id, plan, conversation_id, 1, rights)
         result = await _within(_DEEP_AGENT_LIMIT, execute_plan_to_stream(
             run_id=run_id,
             plan=plan,
@@ -911,6 +1021,7 @@ async def run_deep_agent_execute(
             user_id=user_id,
             original_intent=original_intent,
             origin=origin,
+            **({"rights": rights} if rights else {}),
         ))
         logger.info("Deep agent execute complete: run=%s conversation=%s", run_id, conversation_id)
         return result
@@ -922,9 +1033,7 @@ async def run_deep_agent_execute(
         return {"status": "error", "detail": str(exc)}
     except Exception as exc:
         logger.error("Deep agent execute failed: run=%s error=%s", run_id, name_for_logs(exc))
-        from app.features.workflow.run_event_stream import publish_event
-
-        await publish_event(run_id, {"type": "error", "message": text_for_people(exc), **code_of(exc)})
+        await record_not_run(run_id, conversation_id, user_id, origin, exc, has_begun=False)
         return {"status": "error", "detail": text_for_people(exc)}
 
 
@@ -942,15 +1051,18 @@ async def run_deep_agent_resume(
     step_response: str | None = None,
     completed_before: int = 0,
     step_error: str | None = None,
+    rights: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Resume a paused deep-agent plan via the Redis Streams event bus.
 
-    Retries are as in ``run_deep_agent_execute``. After a reviewer's answer
+    Retries and ``rights`` are as in ``run_deep_agent_execute``. After a reviewer's answer
     (``step_response``) the plan goes on as the same run, which has begun long
     ago, so this job has a mark of its own: a step is answered once.
     """
     from app.features.agents.deep_agent_orchestrator import (
+        ensure_may_begin,
         record_interrupted_resume,
+        record_not_run,
         resume_execute_to_stream,
     )
     from app.features.workflow.run_event_stream import begun_thread
@@ -967,6 +1079,8 @@ async def run_deep_agent_resume(
         return await _record_plan_cut_off(ctx, run_id, plan, conversation_id, user_id, origin, answered_step)
 
     try:
+        first = resume_from_step if step_response is None else resume_from_step + 1
+        await ensure_may_begin(run_id, plan, conversation_id, first, rights)
         result = await _within(_DEEP_AGENT_LIMIT, resume_execute_to_stream(
             run_id=run_id,
             plan=plan,
@@ -981,6 +1095,7 @@ async def run_deep_agent_resume(
                 "step_response": step_response, "completed_before": completed_before, "begun_id": begun_id,
                 **({"step_error": step_error} if step_error else {}),
             }),
+            **({"rights": rights} if rights else {}),
         ))
         logger.info("Deep agent resume complete: run=%s conversation=%s", run_id, conversation_id)
         return result
@@ -992,10 +1107,64 @@ async def run_deep_agent_resume(
         return {"status": "error", "detail": str(exc)}
     except Exception as exc:
         logger.error("Deep agent resume failed: run=%s error=%s", run_id, name_for_logs(exc))
-        from app.features.workflow.run_event_stream import publish_event
-
-        await publish_event(run_id, {"type": "error", "message": text_for_people(exc), **code_of(exc)})
+        await record_not_run(run_id, conversation_id, user_id, origin, exc, has_begun=step_response is not None)
         return {"status": "error", "detail": text_for_people(exc)}
+
+
+async def _make(
+    ctx: dict, run_id: str, make: Callable[[], Coroutine[Any, Any, str]], save: Callable[[dict[str, Any]], Awaitable[bool]],
+) -> dict[str, Any]:
+    """Run a planning once. One that had begun is not repeated after a worker shutdown: its end says so.
+
+    ``save`` is as in ``planning_runs``.
+    """
+    from app.features.agents import planning_runs
+    from app.features.workflow.run_event_stream import get_run_status
+
+    job_try = ctx.get("job_try", 1)
+    if job_try > RUN_TRIES or (job_try > 1 and await get_run_status(run_id)):
+        logger.warning("Planning retried, not run: run=%s", run_id)
+        await planning_runs.end(run_id, save, {"type": "error", "content": planning_runs.RESTARTED})
+        return {"status": "restarted"}
+    try:
+        return {"status": await _within(_DEEP_AGENT_LIMIT, make())}
+    except Exception as exc:
+        logger.error("Planning failed: run=%s error=%s", run_id, name_for_logs(exc))
+        await planning_runs.end(run_id, save, {"type": "error", "content": text_for_people(exc), **code_of(exc)})
+        return {"status": "error", "detail": type(exc).__name__}
+
+
+async def run_deep_agent_plan(
+    ctx: dict, run_id: str, conversation_id: str, owner: str, user_id: str, has_full_agent_access: bool,
+    agent_ids: list[str] | None = None, origin: str | None = None,
+) -> dict[str, Any]:
+    """Make the plan that the newest message of a conversation asks for (``plan_to_stream``)."""
+    from app.features.agents import deep_agent_orchestrator, plan_conversation
+
+    return await _make(
+        ctx, run_id,
+        partial(
+            deep_agent_orchestrator.plan_to_stream,
+            run_id, conversation_id, owner, user_id, has_full_agent_access, agent_ids, origin,
+        ),
+        partial(plan_conversation.save_result, run_id, conversation_id, origin),
+    )
+
+
+async def run_agent_planner(
+    ctx: dict, run_id: str, conversation_id: str, include_tool_recommendations: bool = True,
+) -> dict[str, Any]:
+    """Make what a conversation with the agent planner waits for (``planner_to_stream``)."""
+    from app.features.agents import agent_planner_manager, agent_planner_turns
+
+    return await _make(
+        ctx, run_id,
+        partial(
+            agent_planner_manager.planner_to_stream,
+            run_id, conversation_id, include_tool_recommendations,
+        ),
+        partial(agent_planner_turns.save_result, run_id, conversation_id),
+    )
 
 
 _WORKFLOW_TIMEOUT = int(os.environ.get("WORKFLOW_JOB_TIMEOUT", "14400"))  # 4 hours default
@@ -1040,6 +1209,7 @@ class WorkerSettings:
         func(run_routed_trigger, timeout=_WORKFLOW_TIMEOUT),
         func(run_scheduled_workflow, timeout=_WORKFLOW_TIMEOUT, max_tries=_ALL_TRIES),
         func(run_user_workflow, timeout=_WORKFLOW_TIMEOUT, max_tries=_ALL_TRIES),
+        func(run_chat_route, timeout=_WORKFLOW_TIMEOUT, max_tries=_ALL_TRIES),
         # A resume for an approval also uses its tries to wait (_resume_later).
         func(
             run_user_resume, timeout=_WORKFLOW_TIMEOUT,
@@ -1051,12 +1221,15 @@ class WorkerSettings:
         run_playground_memory_extraction,
         run_memory_consolidation,
         run_tool_memory_consolidation,
+        func(run_deep_agent_plan, timeout=_DEEP_AGENT_TIMEOUT, max_tries=_ALL_TRIES),
+        func(run_agent_planner, timeout=_DEEP_AGENT_TIMEOUT, max_tries=_ALL_TRIES),
         func(run_deep_agent_execute, timeout=_DEEP_AGENT_TIMEOUT, max_tries=_ALL_TRIES),
         func(run_deep_agent_resume, timeout=_DEEP_AGENT_TIMEOUT, max_tries=_ALL_TRIES),
     ]
     on_startup = startup
     on_shutdown = shutdown
     redis_settings = _redis_settings()
+    poll_delay = 0.1  # how long a job waits to be seen. A look costs one command, and four for each job at work
     max_jobs = int(os.environ.get("QUEUE_MAX_CONCURRENT", "10"))
     job_timeout = 600
     max_tries = 2

@@ -88,9 +88,7 @@ def events(request, chat, reading):  # noqa: F811
         sent = [attached(name) for name in names]
         if request.param == "read_new_files":
             return file_processor.read_new_files(sent, ME, None, None, keep_unreadable=False)
-        return agent_tester.agent_events(
-            agent_tester.run_standalone_agent_stream(GENERAL_AGENT_ID, "Go", attachments=sent, requester_user_id=ME),
-        )
+        return agent_tester.run_standalone_agent_stream(GENERAL_AGENT_ID, "Go", attachments=sent, requester_user_id=ME)
 
     return events
 
@@ -482,7 +480,7 @@ async def test_a_stream_that_is_closed_between_two_events_ends_every_reading(eve
 async def test_stop_ends_every_reading(chat, reading):  # noqa: F811
     sent = [attached(name) for name in NAMES]
     stream = agent_tester.run_standalone_agent_stream(GENERAL_AGENT_ID, "Go", attachments=sent, requester_user_id=ME)
-    seen, task = follow(agent_tester.agent_events(stream))
+    seen, task = follow(stream)
     await reading.until_begun(4)
     reading.open("b.pdf")
     await reading.until_begun(5)

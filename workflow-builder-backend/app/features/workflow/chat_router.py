@@ -1,6 +1,6 @@
 """ChatRouter: routes web-chat messages via workflows_liaison_internal.
 
-Used by the ``/chat`` REST endpoints. The app starts the run itself (``/runs/start``).
+Used by the list of workflows and, on the worker, by ``chat_route``.
 """
 
 from __future__ import annotations

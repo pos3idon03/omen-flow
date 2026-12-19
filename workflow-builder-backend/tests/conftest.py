@@ -33,6 +33,13 @@ def no_dns(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def no_waiting_for_redis(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An event that Redis did not take is tried again at once."""
+    for name in ("WAITS", "WAITS_FOR_THE_LAST"):
+        monkeypatch.setattr(f"app.features.workflow.run_publisher.{name}", (0, 0))
+
+
+@pytest.fixture(autouse=True)
 def no_old_records(monkeypatch: pytest.MonkeyPatch) -> None:
     """The repair cycle finds no store to clean, except in the tests of that: the stores of the tests know no SQL."""
     async def none() -> None:

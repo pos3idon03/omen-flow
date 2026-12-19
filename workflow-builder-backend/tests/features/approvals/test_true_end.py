@@ -12,7 +12,7 @@ from app.features.approvals import approval_manager, unasked_questions
 from app.features.observability import activity_manager
 from app.features.queue import worker
 from app.features.scheduler import scheduler_loop
-from app.features.workflow import checkpoint_pool, pause_gate, reviewer_questions, run_event_stream, workflow_executor
+from app.features.workflow import checkpoint_pool, pause_gate, reviewer_questions, run_event_stream, run_publisher, workflow_executor
 from app.utils.errors import ThreadBusyError, WorkflowCompilationError
 from tests.features.approvals.agent_kit import asks, call
 from tests.features.approvals.test_nobody_asked import down, first_pass, not_asked, statuses  # noqa: F401
@@ -366,7 +366,7 @@ async def test_a_job_that_handed_the_plan_over_is_done(plan, team, answer, fake_
     await answer()
     await plan.go_on()
     await answer()
-    await run_event_stream.publish_event("r1", {"type": "tool_result", "name": "x", "step": 3})
+    await run_publisher.publish_event("r1", {"type": "tool_result", "name": "x", "step": 3})
     fake_db.rows("logger_activity").clear()
     older = next(j for j in fake_redis.jobs if j.name == "run_deep_agent_resume")
     assert await worker.run_deep_agent_resume({"job_try": 2}, *older.args, **older.kwargs) == {"status": "already_finished"}

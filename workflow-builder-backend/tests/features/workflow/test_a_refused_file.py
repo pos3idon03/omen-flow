@@ -84,7 +84,7 @@ async def test_the_chat_says_it_and_shows_no_nudge(agents, team, files, fake_db)
     files[WORD] = [REFUSED]
     team.says(makes(WORD, "w1"), PROMISE, "One.", "Two.")
     events = [e async for e in agent_tester.run_standalone_agent_stream("a-1", "go", requester_user_id="u")]
-    assert NOT_MADE.replace('"', '\\"') in events[-1] and '"unfinished"' in events[-1]
+    assert NOT_MADE in events[-1]["response"] and events[-1]["unfinished"]
     assert "SYSTEM" not in str(events)
     assert all("SYSTEM" not in row["content"] for row in fake_db.rows("agent_chat_history"))
 

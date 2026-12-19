@@ -149,8 +149,8 @@ async def test_everyone_may_still_read_the_roles(client, stored, sign_in):
 def test_no_route_of_these_files_is_forgotten():
     """A new route that changes something needs a check, or a place in the list of exceptions."""
     free = {  # running an agent, and the caller's own planner history
-        "planner_stream", "create_planner_conversation", "update_planner_conversation", "delete_planner_conversation",
-        "save_planner_message", "chat_stream", "resume_chat_stream", "delete_chat_thread",
+        "start_planner", "create_planner_conversation", "update_planner_conversation", "delete_planner_conversation",
+        "save_planner_message", "start_chat", "resume_chat", "delete_chat_thread",
     }
     for router in (
         *(m.router for m in (
@@ -166,13 +166,9 @@ def test_no_route_of_these_files_is_forgotten():
                 assert needed in checks or route.endpoint.__name__ in free, route.path
 
 
-async def test_chat_users_still_run_workflows_and_agents(client, stored, fake_redis, sign_in, monkeypatch):
+async def test_chat_users_still_run_workflows_and_agents(client, stored, fake_redis, sign_in):
     sign_in("Viewer", [{"workflow_id": ID, "access_level": "Executor"}])
     stored.seed("agent_access", {"user_id": ID, "agent_id": ID})
-
-    async def stream(**kwargs):
-        yield "data: {}\n\n"
-
-    monkeypatch.setattr(agents, "run_standalone_agent_stream", stream)
+    stored.seed("standalone_agents", {"id": ID, "name": "Mailer", "config": {}})
     assert (await client.post("/runs/start", json={"workflow_id": ID, "message": "hi"})).status_code == 200
-    assert (await client.post(f"/agents/{ID}/chat/stream", json={"message": "hi"})).status_code == 200
+    assert (await client.post(f"/agents/{ID}/chat/start", json={"message": "hi"})).status_code == 200

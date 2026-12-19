@@ -2,29 +2,23 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import AgentChatPanel from '../components/agents/AgentChatPanel';
-import type { AgentChatEvent } from '../types/agent';
+import { agentRuns, chat } from './agentRun';
 
 vi.mock('../api/execution', () => ({
   uploadAttachment: vi.fn(),
 }));
 
-let capturedOnEvent: ((event: AgentChatEvent) => void) | null = null;
-let capturedOnDone: (() => void) | null = null;
-
+vi.mock('../api/runs', () => ({ followRun: vi.fn(), getRunStatus: vi.fn(), terminateRun: vi.fn() }));
 vi.mock('../api/agents', () => ({
-  streamAgentChat: vi.fn((_id, _msg, _thread, _att, onEvent, _onErr, onDone) => {
-    capturedOnEvent = onEvent;
-    capturedOnDone = onDone;
-    return new AbortController();
-  }),
+  startAgentRun: vi.fn(),
+  resumeAgentRun: vi.fn(),
   getChatHistory: vi.fn(),
 }));
 
 describe('AgentChatPanel thinking display', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    capturedOnEvent = null;
-    capturedOnDone = null;
+    agentRuns();
   });
 
   it('says Thinking… when running with no thinking content yet', async () => {
@@ -46,8 +40,8 @@ describe('AgentChatPanel thinking display', () => {
     await user.type(input, 'Test query');
     await user.click(screen.getByRole('button', { name: /send/i }));
 
-    act(() => {
-      capturedOnEvent?.({ type: 'thinking', content: 'Let me analyze the data.' });
+    await act(async () => {
+      chat({ type: 'thinking', content: 'Let me analyze the data.' });
     });
 
     await user.click(screen.getByRole('button', { name: 'Agent Reasoning' }));
@@ -62,8 +56,8 @@ describe('AgentChatPanel thinking display', () => {
     await user.type(input, 'Search for something');
     await user.click(screen.getByRole('button', { name: /send/i }));
 
-    act(() => {
-      capturedOnEvent?.({ type: 'tool_call', name: 'web_search' });
+    await act(async () => {
+      chat({ type: 'tool_call', name: 'web_search' });
     });
 
     expect(screen.getByText('web_search')).toBeInTheDocument();
@@ -77,8 +71,8 @@ describe('AgentChatPanel thinking display', () => {
     await user.type(input, 'Process something');
     await user.click(screen.getByRole('button', { name: /send/i }));
 
-    act(() => {
-      capturedOnEvent?.({ type: 'thinking', content: 'Processing...' });
+    await act(async () => {
+      chat({ type: 'thinking', content: 'Processing...' });
     });
 
     expect(screen.getByText('Thinking…')).toBeInTheDocument();
@@ -92,16 +86,15 @@ describe('AgentChatPanel thinking display', () => {
     await user.type(input, 'Done test');
     await user.click(screen.getByRole('button', { name: /send/i }));
 
-    act(() => {
-      capturedOnEvent?.({ type: 'thinking', content: 'Working...' });
+    await act(async () => {
+      chat({ type: 'thinking', content: 'Working...' });
     });
 
     await user.click(screen.getByRole('button', { name: 'Agent Reasoning' }));
     expect(screen.getByText('Working...')).toBeInTheDocument();
 
-    act(() => {
-      capturedOnEvent?.({ type: 'done', response: 'Final answer.' });
-      capturedOnDone?.();
+    await act(async () => {
+      chat({ type: 'done', response: 'Final answer.' });
     });
 
     expect(screen.queryByText('Working...')).not.toBeInTheDocument();
@@ -116,8 +109,8 @@ describe('AgentChatPanel thinking display', () => {
     await user.type(input, 'Test');
     await user.click(screen.getByRole('button', { name: /send/i }));
 
-    act(() => {
-      capturedOnEvent?.({ type: 'tool_call', name: 'my_tool' });
+    await act(async () => {
+      chat({ type: 'tool_call', name: 'my_tool' });
     });
 
     const toolPill = screen.getByText('my_tool');

@@ -1,8 +1,10 @@
 """Request/Response DTOs for chat history persistence endpoints."""
 
-from typing import Any, Literal, Optional
+from typing import Annotated, Any, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
+
+from app.features.workflow.turn_results import MESSAGE_TYPES, SERVER_KEYS, ClientMessageType
 
 
 ConversationType = Literal["workflow", "agent", "free_planning"]
@@ -125,6 +127,28 @@ class ConversationResponse(BaseModel):
         default=None,
         description="UUID of the standalone agent used in this conversation.",
     )
+    running_run_id: Optional[str] = Field(
+        default=None,
+        description="The run that is queued or at work for the conversation, as the lists know it.",
+    )
+
+
+def _without_server_keys(metadata: dict[str, Any] | None) -> dict[str, Any] | None:
+    if found := sorted(set(metadata or {}) & set(SERVER_KEYS)):
+        raise ValueError(f"only the server writes {', '.join(found)}")
+    return metadata
+
+
+ClientMetadata = Annotated[Optional[dict[str, Any]], AfterValidator(_without_server_keys)]
+
+
+class CloseQuestionRequest(BaseModel):
+    """Leave a question without an answer."""
+
+    reason: str = Field(
+        ..., min_length=1, max_length=2000, description="Why nobody can answer it any more. It is shown with the question.",
+        examples=["You left this question."],
+    )
 
 
 class UpdateMessageRequest(BaseModel):
@@ -139,14 +163,14 @@ class UpdateMessageRequest(BaseModel):
         description="Name of the workflow that produced this response.",
         examples=["Customer Support Agent"],
     )
-    message_type: Optional[str] = Field(
+    message_type: Optional[ClientMessageType] = Field(
         default=None,
-        description="Updated message type. Allowed values: 'exchange', 'clarifier'.",
+        description="Updated message type. Only the server says 'pending'.",
         examples=["exchange"],
     )
-    metadata: Optional[dict[str, Any]] = Field(
+    metadata: ClientMetadata = Field(
         default=None,
-        description="Arbitrary metadata dict. Common keys: 'tokens', 'latency_ms', 'model'.",
+        description="Arbitrary metadata dict. Common keys: 'tokens', 'latency_ms', 'model'. The server keeps its own.",
     )
 
 
@@ -168,14 +192,14 @@ class CreateMessageRequest(BaseModel):
         description="Name of the workflow that generated the response.",
         examples=["Finance Assistant"],
     )
-    message_type: str = Field(
+    message_type: ClientMessageType = Field(
         default="exchange",
-        description="Message type. Allowed values: 'exchange', 'clarifier'.",
+        description="Message type. Only the server says 'pending'.",
         examples=["exchange"],
     )
-    metadata: Optional[dict[str, Any]] = Field(
+    metadata: ClientMetadata = Field(
         default=None,
-        description="Arbitrary metadata dict. Common keys: 'tokens', 'latency_ms', 'model'.",
+        description="Arbitrary metadata dict. Common keys: 'tokens', 'latency_ms', 'model'. The server keeps its own.",
     )
 
 
@@ -209,7 +233,7 @@ class MessageResponse(BaseModel):
     )
     message_type: str = Field(
         default="exchange",
-        description="Message type. Values: 'exchange', 'clarifier'.",
+        description=f"What came of it: one of {', '.join(sorted(MESSAGE_TYPES))}.",
         examples=["exchange"],
     )
     metadata: Optional[dict[str, Any]] = Field(
@@ -247,6 +271,10 @@ class UnifiedThreadResponse(BaseModel):
     entity_name: Optional[str] = Field(
         default=None,
         description="Display name of the agent or workflow. 'Free Planning' / 'Deep Agent' for those types.",
+    )
+    running_run_id: Optional[str] = Field(
+        default=None,
+        description="The run that is queued or at work for it. Always null for a thread of the deep agent.",
     )
 
 

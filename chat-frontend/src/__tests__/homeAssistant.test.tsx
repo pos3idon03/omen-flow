@@ -2,11 +2,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
-import { streamAgentChat } from '../api/agents';
-import { terminateThread, uploadAttachment } from '../api/chat';
-import { createDeepAgentConversation, getDeepAgentConversation, streamDeepAgentPlan, terminateDeepAgentRun } from '../api/deepAgent';
+import { startAgentRun } from '../api/agents';
+import { uploadAttachment } from '../api/chat';
+import { createDeepAgentConversation, getDeepAgentConversation, startPlanning, terminateDeepAgentRun } from '../api/deepAgent';
 import { listThreads } from '../api/history';
-import { getRunStatus, subscribeRunEvents } from '../api/runs';
+import { terminateRun } from '../api/runs';
 import DeepAgentPage from '../pages/DeepAgentPage';
 import HomePage from '../pages/HomePage';
 import PositionChatPage from '../pages/PositionChatPage';
@@ -23,12 +23,10 @@ vi.mock('../api/history', async () => ({
   listThreads: vi.fn().mockResolvedValue({ threads: [], total: 0, has_more: false }),
 }));
 vi.mock('../api/chat', () => ({
-  uploadAttachment: vi.fn(), terminateThread: vi.fn(), matchWorkflowRoute: vi.fn(), generateChatTitle: vi.fn().mockResolvedValue('Title'),
+  uploadAttachment: vi.fn(), terminateThread: vi.fn(), startRoute: vi.fn(), generateChatTitle: vi.fn().mockResolvedValue('Title'),
 }));
-vi.mock('../api/runs', () => ({
-  startRun: vi.fn(), resumeRun: vi.fn(), getRunStatus: vi.fn(), terminateRun: vi.fn(), subscribeRunEvents: vi.fn(), followRun: vi.fn(),
-}));
-vi.mock('../api/agents', () => ({ streamAgentChat: vi.fn(), resumeAgentChat: vi.fn() }));
+vi.mock('../api/runs', async () => (await import('./chatServer')).runs);
+vi.mock('../api/agents', async () => (await import('./chatServer')).agents);
 vi.mock('../api/approvals', () => ({ listApprovals: vi.fn().mockResolvedValue({ to_give: [], to_receive: [], done: [] }) }));
 vi.mock('../api/llm', () => ({ listLLMConfigs: vi.fn().mockResolvedValue([]) }));
 vi.mock('../api/jobPositions', () => ({
@@ -36,7 +34,7 @@ vi.mock('../api/jobPositions', () => ({
 }));
 vi.mock('../api/workflows', () => ({ listWorkflows: vi.fn().mockResolvedValue([]) }));
 vi.mock('../api/deepAgent', () => ({
-  streamDeepAgentPlan: vi.fn(), createDeepAgentConversation: vi.fn(), saveDeepAgentMessage: vi.fn().mockResolvedValue({}),
+  startPlanning: vi.fn(), createDeepAgentConversation: vi.fn(),
   getDeepAgentConversation: vi.fn(), terminateDeepAgentRun: vi.fn(),
 }));
 
@@ -51,7 +49,7 @@ const s = () => useChatStore.getState();
 const flush = () => act(() => new Promise((r) => setTimeout(r, 0)));
 const box = () => screen.getByRole('textbox', { name: 'Message' });
 /** Agent, text, conversation of the server and files of each message that was sent. */
-const sent = () => vi.mocked(streamAgentChat).mock.calls.map((c) => ({ agent: c[0], text: c[1], thread: c[5], files: c[6] }));
+const sent = () => vi.mocked(startAgentRun).mock.calls.map((c) => ({ agent: c[0], text: c[1], thread: c[2], files: c[3] }));
 
 function Where() {
   return <output aria-label="path">{useLocation().pathname}</output>;
@@ -80,8 +78,10 @@ async function visit(at = '/') {
 /** The page is loaded again while a run of an older conversation is at work. */
 function leaveARunAtWork() {
   history.listConversations.mockResolvedValue([OLD]);
-  localStorage.setItem('chat-active-run', JSON.stringify([{ conversationId: 'old', runId: 'run-1', startedAt: Date.now(), workflowId: 'wf' }]));
-  vi.mocked(getRunStatus).mockResolvedValue({ run_id: 'run-1', status: 'running' });
+  records.push({
+    id: 'r1', chat_id: 'old', query: 'Write it', response: '', order_number: 1, workflow_name: null, message_type: 'pending', created_at: 'x',
+    metadata: { run_id: 'run-1', workflow_id: 'wf', started_at: new Date().toISOString() },
+  });
 }
 
 beforeEach(() => {
@@ -94,8 +94,6 @@ beforeEach(() => {
   history.listConversations.mockResolvedValue([]);
   history.createConversation.mockImplementation(async (data: object) => ({ ...NEW, thread_id: null, ...data }));
   vi.mocked(uploadAttachment).mockResolvedValue({ attachment: FILE } as never);
-  vi.mocked(subscribeRunEvents).mockImplementation((id, e, f, d) => open(id, e as never, f, d));
-  vi.mocked(streamAgentChat).mockImplementation((_a, _m, e, f, d) => open('agent', e as never, f, d));
 });
 
 describe('a question on the home page', () => {
@@ -138,10 +136,9 @@ describe('a question on the home page', () => {
   });
 
   it('can be sent again to the assistant when the server has turned it away', async () => {
+    vi.mocked(startAgentRun).mockRejectedValueOnce(Object.assign(new Error('Not now.'), { status: 503, refused: true }));
     await visit();
     await userEvent.type(box(), 'Hello{Enter}');
-    await waitFor(() => expect(streams).toHaveLength(1));
-    act(() => last().fail(Object.assign(new Error('Not now.'), { status: 503 })));
     await flush();
     expect(screen.getByRole('alert')).toHaveTextContent('Not now.');
     expect(box()).toHaveValue('Hello');
@@ -155,10 +152,9 @@ describe('a question on the home page', () => {
     const { container } = await visit();
     const names = Array.from({ length: 11 }, (_, i) => `${i}.pdf`);
     await userEvent.upload(container.querySelector<HTMLInputElement>('input[type=file]')!, names.map((name) => new File(['x'], name)));
-    await userEvent.type(box(), 'Read these{Enter}');
-    await waitFor(() => expect(streams).toHaveLength(1));
     const reason = 'You can attach at most 10 files to one message. 11 are attached.';
-    act(() => last().fail(Object.assign(new Error(reason), { status: 422 })));
+    vi.mocked(startAgentRun).mockRejectedValueOnce(Object.assign(new Error(reason), { status: 422 }));
+    await userEvent.type(box(), 'Read these{Enter}');
     await flush();
     expect(screen.getByRole('alert')).toHaveTextContent(reason);
     expect(box()).toHaveValue('Read these');
@@ -173,9 +169,8 @@ describe('a question on the home page', () => {
     vi.mocked(uploadAttachment).mockResolvedValue({ attachment: { ...FILE, long_document: false, unread: false } } as never);
     const { container } = await visit();
     await userEvent.upload(container.querySelector<HTMLInputElement>('input[type=file]')!, new File(['x'], 'doc.pdf'));
+    vi.mocked(startAgentRun).mockRejectedValueOnce(Object.assign(new Error('Not now.'), { status: 503, refused: true }));
     await userEvent.type(box(), 'Read this{Enter}');
-    await waitFor(() => expect(streams).toHaveLength(1));
-    act(() => last().fail(Object.assign(new Error('Not now.'), { status: 503 })));
     await flush();
     await userEvent.click(screen.getByRole('button', { name: 'Send' }));
     await waitFor(() => expect(sent()).toHaveLength(2));
@@ -241,10 +236,10 @@ describe('while the assistant reads the attached files', () => {
   });
 
   it('can be stopped', async () => {
-    vi.mocked(terminateThread).mockResolvedValue({ status: 'stopping' } as never);
+    vi.mocked(terminateRun).mockResolvedValue({ status: 'stopping' } as never);
     await reading();
     await userEvent.click(screen.getByRole('button', { name: 'Stop' }));
-    expect(terminateThread).toHaveBeenCalledWith('thread-new');
+    expect(terminateRun).toHaveBeenCalledWith('agent');
     act(() => last().send({ type: 'terminated' }));
     expect(box()).toBeEnabled();
   });
@@ -259,17 +254,19 @@ describe('while the assistant reads the attached files', () => {
     expect(progress()).not.toBeInTheDocument();
   });
 
-  it('has the text and can go on after a reload', async () => {
+  it('is shown again after a reload, and goes on', async () => {
     const page = await reading();
     page.unmount();
     emptyPage();
     history.listConversations.mockResolvedValue([NEW]);
     await visit('/threads/new-1');
     expect(await screen.findByText('Read this')).toBeInTheDocument();
-    expect(progress()).not.toBeInTheDocument();
-    await userEvent.type(box(), 'And now?{Enter}');
-    await waitFor(() => expect(sent()).toHaveLength(2));
-    expect(sent()[1]).toMatchObject({ text: 'And now?', thread: 'thread-new' });
+    expect(streams).toHaveLength(2);
+    act(() => last().send(READING));
+    expect(progress()).toBeInTheDocument();
+    act(() => last().send({ type: 'done', response: 'It says no.' }));
+    expect(contents('new-1')).toEqual(['user: Read this', 'assistant: It says no.']);
+    expect(box()).toBeEnabled();
   });
 });
 
@@ -277,29 +274,27 @@ describe('an older conversation behind the home page', () => {
   it('with a run at work neither blocks the box nor gets the question', async () => {
     leaveARunAtWork();
     await visit();
+    await act(() => s().switchConversation('old'));
     expect(s()).toMatchObject({ activeConversationId: 'old', running: true });
     expect(box()).toBeEnabled();
     expect(screen.queryByRole('button', { name: /stop/i })).not.toBeInTheDocument();
     await userEvent.type(box(), 'Hello{Enter}');
     await waitFor(() => expect(sent()).toMatchObject([{ agent: ASSISTANT, text: 'Hello', thread: undefined }]));
     expect(path()).toBe('/threads/new-1');
-    expect(contents('old')).toEqual([]);
+    expect(contents('old')).toEqual(['user: Write it']);
     expect(contents('new-1')).toEqual(['user: Hello']);
   });
 
-  it('that is picked up while the question is sent does not keep the new thread from opening', async () => {
+  it('that is opened while the question is sent does not keep the new thread from opening', async () => {
     leaveARunAtWork();
-    let status!: (value: never) => void;
-    vi.mocked(getRunStatus).mockReturnValue(new Promise((r) => { status = r; }));
     let reply!: (value: unknown) => void;
     history.createConversation.mockReturnValueOnce(new Promise((r) => { reply = r; }));
     await visit();
     await userEvent.type(box(), 'Hello{Enter}');
-    await act(async () => status({ run_id: 'run-1', status: 'running' } as never));
-    expect(s().activeConversationId).toBe('old');
+    await act(() => s().switchConversation('old'));
     await act(async () => reply({ ...NEW, thread_id: null }));
     await waitFor(() => expect(path()).toBe('/threads/new-1'));
-    expect(contents('old')).toEqual([]);
+    expect(contents('old')).toEqual(['user: Write it']);
   });
 
   it('with an open question does not get the text as its answer', async () => {
@@ -373,12 +368,12 @@ describe('the switch on the home page', () => {
 
   it('sends a text to the Deep Agent, whose plan takes the page', async () => {
     vi.mocked(createDeepAgentConversation).mockResolvedValue({ id: 'A' } as never);
-    vi.mocked(streamDeepAgentPlan).mockReturnValue(new AbortController());
+    vi.mocked(startPlanning).mockReturnValue(new Promise(() => {}));
     await visit();
     await userEvent.click(choice('Complex tasks'));
     await userEvent.type(box(), 'Plan it{Enter}');
-    await waitFor(() => expect(streamDeepAgentPlan).toHaveBeenCalled());
-    expect(vi.mocked(streamDeepAgentPlan).mock.calls[0][0]).toBe('Plan it');
+    await waitFor(() => expect(startPlanning).toHaveBeenCalled());
+    expect(vi.mocked(startPlanning).mock.calls[0][1]).toBe('Plan it');
     expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument();
     expect(sent()).toEqual([]);
     expect(history.createConversation).not.toHaveBeenCalled();
@@ -468,7 +463,7 @@ describe('the button "New thread"', () => {
 
   it('lets a new plan take the page', async () => {
     vi.mocked(createDeepAgentConversation).mockResolvedValue({ id: 'B' } as never);
-    vi.mocked(streamDeepAgentPlan).mockReturnValue(new AbortController());
+    vi.mocked(startPlanning).mockReturnValue(new Promise(() => {}));
     await visit('/threads');
     plan('done');
     await press();

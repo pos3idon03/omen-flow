@@ -27,7 +27,7 @@ function whatNow(goesOnHere: boolean, state?: ReviewState): string {
   if (state === 'missing') {
     return 'This question is not in your list of approvals. You can keep waiting, or leave it and go on here.';
   }
-  return 'The rest appears here after the answer. Keep this page open.';
+  return 'The rest appears here after the answer. You can close this page: the run goes on without it.';
 }
 
 export default function WaitingForReviewer({

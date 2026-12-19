@@ -1,5 +1,5 @@
-import { useCallback, useRef, useState } from 'react';
-import type { StopOutcome } from '../types/execution';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { stopBehind, type StopAnswer } from '../stores/unsentStops';
 import { showStop, type StopScreen } from '../utils/stopOutcome';
 
 interface StopButtonScreen extends StopScreen {
@@ -10,7 +10,8 @@ interface StopButtonScreen extends StopScreen {
 /**
  * The state of a Stop button. The last event of a run often arrives before the answer to the stop:
  * call `settle` when a run asks a question, and `reset` when it ends or starts, so that a late
- * answer does not touch the next run.
+ * answer does not touch the next run. What goes wrong with a stop after that, or after its page is gone, the whole
+ * app says.
  */
 export function useStop(screen: StopButtonScreen) {
   const [stopping, setStopping] = useState(false);
@@ -25,24 +26,27 @@ export function useStop(screen: StopButtonScreen) {
     setStopping(false);
   }, []);
 
-  /** The person pressed Stop, but the run has no id yet. */
-  const begin = useCallback(() => setStopping(true), []);
+  useEffect(() => () => {
+    latest.current += 1;
+  }, []);
 
-  const stop = useCallback(async (request: () => Promise<{ outcome: StopOutcome; message: string }>) => {
+  /** `request` gives null when there was nothing to stop. */
+  const stop = useCallback(async (request: () => Promise<StopAnswer | null>) => {
     latest.current += 1;
     const mine = latest.current;
     setStopping(true);
+    const asked = request();
     try {
-      const answer = await request();
-      if (mine !== latest.current) return;
+      const answer = await asked;
+      if (mine !== latest.current) return void stopBehind(asked);
       const { current } = screenRef;
-      if (!showStop(answer, current.isWaiting(), current)) return;
+      if (answer && !showStop(answer, current.isWaiting(), current)) return;
     } catch (err) {
-      if (mine !== latest.current) return;
+      if (mine !== latest.current) return void stopBehind(asked);
       screenRef.current.onMessage((err as Error).message, true);
     }
     setStopping(false);
   }, []);
 
-  return { stopping, begin, stop, settle, reset };
+  return { stopping, stop, settle, reset };
 }

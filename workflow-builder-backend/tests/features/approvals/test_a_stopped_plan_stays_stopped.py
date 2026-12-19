@@ -4,16 +4,18 @@ import asyncio
 
 import pytest
 
+from app.dal.database import db_manager
 from app.features.agents import deep_agent_orchestrator, waiting_steps
 from app.features.approvals import approval_manager, approval_resume
 from app.features.auth.context import AuthContext
 from app.features.auth.dependencies import get_auth_context
 from app.features.queue import worker
 from app.features.scheduler import scheduler_loop
-from app.features.workflow import run_event_stream, workflow_executor
+from app.features.workflow import run_event_stream, run_publisher, workflow_executor
 from app.features.workflow.run_event_stream import request_cancellation
 from app.main import app
 from app.utils.errors import RunStoppedError
+from tests.features.agents.plan_story import waits
 from tests.features.approvals.agent_kit import asks, call
 from tests.features.approvals.test_a_stopped_run_never_acts import (
     DELETE, MAIL, PLAN_THREAD, THREAD_ROUTES, for_the_sender, press, run_job, send,
@@ -42,6 +44,7 @@ async def answer_plan(client, text: str = "The first one"):
 
 
 async def start_plan(client) -> str:
+    waits(db_manager._client, "conv-1", REQUEST["plan"])
     response = await client.post("/deep-agent/runs/start", json=REQUEST)
     assert response.status_code == 200
     return response.json()["run_id"]
@@ -101,7 +104,7 @@ async def test_a_stop_is_not_lost_when_the_job_is_cut_off_just_after_it_waits(
     monkeypatch.setattr(run_event_stream, "STOP_CHECK_SECONDS", 5)
     if cut == "time":
         monkeypatch.setattr(worker, "_DEEP_AGENT_LIMIT", 0.5)
-    told, real = asyncio.Event(), run_event_stream.publish_event
+    told, real = asyncio.Event(), run_publisher.publish_event
 
     async def publish(run_id, event):
         result = await real(run_id, event)
@@ -112,7 +115,7 @@ async def test_a_stop_is_not_lost_when_the_job_is_cut_off_just_after_it_waits(
         return result
 
     with monkeypatch.context() as patch:
-        patch.setattr(run_event_stream, "publish_event", publish)
+        patch.setattr(run_publisher, "publish_event", publish)
         patch.setattr(waiting_steps, "publish_event", publish)
         task = asyncio.create_task(plan())
         await asyncio.wait_for(told.wait(), 3)

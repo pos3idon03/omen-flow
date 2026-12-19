@@ -10,12 +10,12 @@ import {
   reviewerWaitsError, reviewerWaitsEvent, RUN_OF_ROW, TOO_LONG,
 } from './approvalRow';
 import { terminateThread } from '../api/execution';
-import { followRun, getRunStatus, resumeRun, startRun, terminateRun } from '../api/runs';
+import { followRun, getRunStatus, resumeRun, startRun, terminateRun, withdrawRequest } from '../api/runs';
 
 vi.mock('../api/execution', () => ({ uploadAttachment: vi.fn(), terminateThread: vi.fn() }));
 vi.mock('../api/approvals', () => ({ listApprovals: vi.fn() }));
 vi.mock('../api/runs', () => ({
-  startRun: vi.fn(), resumeRun: vi.fn(), followRun: vi.fn(), terminateRun: vi.fn(), getRunStatus: vi.fn(),
+  startRun: vi.fn(), resumeRun: vi.fn(), followRun: vi.fn(), terminateRun: vi.fn(), getRunStatus: vi.fn(), getLatestRun: vi.fn(), withdrawRequest: vi.fn(),
 }));
 
 type Event = { type: string; [key: string]: unknown };
@@ -27,7 +27,7 @@ async function start() {
   const user = userEvent.setup();
   render(<MemoryRouter><ExecuteModal open workflowId="wf" onClose={vi.fn()} /></MemoryRouter>);
   await user.type(screen.getByLabelText('Message'), 'Go');
-  await user.click(screen.getByRole('button', { name: /run/i }));
+  await user.click(screen.getByRole('button', { name: 'Run' }));
   return user;
 }
 
@@ -75,7 +75,7 @@ describe('ExecuteModal', () => {
 
     await user.type(screen.getByLabelText('Your answer'), '2026');
     await user.click(screen.getByRole('button', { name: /answer/i }));
-    expect(resumeRun).toHaveBeenCalledWith('wf', 't1', '2026', undefined, 'i-year');
+    expect(resumeRun).toHaveBeenCalledWith('wf', 't1', '2026', undefined, 'i-year', expect.any(String));
     expect(vi.mocked(followRun).mock.calls.at(-1)![0]).toBe('r2');
   });
 
@@ -101,14 +101,15 @@ describe('ExecuteModal', () => {
     expect(screen.getByLabelText('Your answer')).toHaveValue('2026');
   });
 
-  it('says that the server may have received a request when the connection was lost', async () => {
+  it('says that the server may have received a request when nobody can tell', async () => {
+    vi.mocked(withdrawRequest).mockRejectedValue(Object.assign(new Error('Not Found'), { status: 404 }));
     const lost = Object.assign(new Error('Network Error'), { code: 'ERR_NETWORK' });
     vi.mocked(startRun).mockRejectedValueOnce(lost);
     const user = await start();
     expect(await screen.findByRole('alert')).toHaveTextContent('The server may have received this');
     expect(screen.getByLabelText('Message')).toHaveValue('Go');
-    vi.mocked(startRun).mockRejectedValueOnce(Object.assign(new Error('The queue is full.'), { status: 503 }));
-    await user.click(screen.getByRole('button', { name: /run/i }));
+    vi.mocked(startRun).mockRejectedValueOnce(Object.assign(new Error('The queue is full.'), { status: 503, refused: true }));
+    await user.click(screen.getByRole('button', { name: 'Run' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(/^The queue is full.$/);
   });
 
@@ -116,7 +117,7 @@ describe('ExecuteModal', () => {
     await start();
     await tell({ type: 'error', message: 'The model is not reachable.' });
     expect(screen.getByRole('alert')).toHaveTextContent('The model is not reachable.');
-    expect(screen.getByRole('button', { name: /run/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Run' })).toBeInTheDocument();
   });
 
   it('shows why a question was closed, and does not call it stopped', async () => {
@@ -151,8 +152,8 @@ describe('ExecuteModal', () => {
     expect(screen.queryByText('Waiting for a reviewer')).not.toBeInTheDocument();
 
     await user.type(screen.getByLabelText('Message'), ' again');
-    await user.click(screen.getByRole('button', { name: /run/i }));
-    expect(startRun).toHaveBeenLastCalledWith('wf', 'Go again', undefined, undefined);
+    await user.click(screen.getByRole('button', { name: 'Run' }));
+    expect(startRun).toHaveBeenLastCalledWith('wf', 'Go again', undefined, undefined, expect.any(String));
     expect(screen.queryByText(sentence)).not.toBeInTheDocument();
   });
 
@@ -171,8 +172,8 @@ describe('ExecuteModal', () => {
     )).toBeInTheDocument();
 
     await user.type(screen.getByLabelText('Message'), ' again');
-    await user.click(screen.getByRole('button', { name: /run/i }));
-    expect(startRun).toHaveBeenLastCalledWith('wf', 'Go again', undefined, undefined);
+    await user.click(screen.getByRole('button', { name: 'Run' }));
+    expect(startRun).toHaveBeenLastCalledWith('wf', 'Go again', undefined, undefined, expect.any(String));
   });
 
   it('starts a new conversation after it was closed with an open question', async () => {
@@ -197,7 +198,7 @@ describe('ExecuteModal', () => {
     expect(screen.queryByText('t1')).not.toBeInTheDocument();
     await user.type(screen.getByLabelText('Message'), 'yes');
     await user.click(screen.getByRole('button', { name: 'Run' }));
-    expect(startRun).toHaveBeenLastCalledWith('wf', 'yes', undefined, undefined);
+    expect(startRun).toHaveBeenLastCalledWith('wf', 'yes', undefined, undefined, expect.any(String));
     expect(resumeRun).not.toHaveBeenCalled();
   });
 
@@ -224,7 +225,7 @@ describe('ExecuteModal', () => {
     const { unmount } = render(<MemoryRouter><ExecuteModal open workflowId="wf" onClose={vi.fn()} /></MemoryRouter>);
     const followed = new AbortController();
     await user.type(screen.getByLabelText('Message'), 'Go');
-    await user.click(screen.getByRole('button', { name: /run/i }));
+    await user.click(screen.getByRole('button', { name: 'Run' }));
     vi.mocked(followRun).mockReturnValue(followed);
     await tell({ type: 'interrupt', notification_channel: 'slack', resume_run_id: 'r9' });
     expect(followed.signal.aborted).toBe(false);
@@ -249,7 +250,7 @@ describe('ExecuteModal', () => {
       expect(screen.queryByLabelText('Your answer')).not.toBeInTheDocument();
       if (comment) await user.type(screen.getByLabelText('Comment (optional)'), comment);
       await user.click(screen.getByRole('button', { name }));
-      expect(resumeRun).toHaveBeenCalledWith('wf', 't1', answer, undefined, 'i1');
+      expect(resumeRun).toHaveBeenCalledWith('wf', 't1', answer, undefined, 'i1', expect.any(String));
       expect(vi.mocked(followRun).mock.calls.at(-1)![0]).toBe('r2');
     });
 
@@ -280,7 +281,7 @@ describe('ExecuteModal', () => {
       expect(screen.getByText(/keeps failing. Should the agent try it again/)).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Go on without it' })).toBeEnabled();
       await user.click(screen.getByRole('button', { name: 'Try again' }));
-      expect(resumeRun).toHaveBeenCalledWith('wf', 't1', 'approved', undefined, 'i2');
+      expect(resumeRun).toHaveBeenCalledWith('wf', 't1', 'approved', undefined, 'i2', expect.any(String));
     });
   });
 
@@ -311,7 +312,7 @@ describe('ExecuteModal', () => {
       vi.mocked(startRun).mockClear().mockRejectedValue(refused);
       await user.clear(screen.getByLabelText('Message'));
       await user.type(screen.getByLabelText('Message'), text);
-      await user.click(screen.getByRole('button', { name: /run/i }));
+      await user.click(screen.getByRole('button', { name: 'Run' }));
       return user;
     }
 
@@ -322,7 +323,7 @@ describe('ExecuteModal', () => {
       expect(startRun).toHaveBeenCalledTimes(1);
       expect(resumeRun).not.toHaveBeenCalled();
       await user.click(screen.getByRole('button', { name: 'Approve' }));
-      expect(resumeRun).toHaveBeenCalledWith('wf', 't1', 'approved', undefined, 'i-open');
+      expect(resumeRun).toHaveBeenCalledWith('wf', 't1', 'approved', undefined, 'i-open', expect.any(String));
       // The typed approval is not left in the box for later.
       await tell({ type: 'done', response: 'Sent.' });
       expect(screen.getByLabelText('Message')).toHaveValue('');
@@ -411,7 +412,7 @@ describe('ExecuteModal', () => {
       vi.mocked(terminateRun).mockResolvedValue({ terminated: true, outcome: 'not_begun', message: '' });
       render(<MemoryRouter><ExecuteModal open workflowId="wf" onClose={vi.fn()} /></MemoryRouter>);
       await user.type(screen.getByLabelText('Message'), 'Go');
-      await user.click(screen.getByRole('button', { name: /run/i }));
+      await user.click(screen.getByRole('button', { name: 'Run' }));
       await user.click(screen.getByRole('button', { name: 'Stop' }));
       await user.click(screen.getByRole('button', { name: 'Close' }));
       await act(async () => started({ run_id: 'r-new', thread_id: 't1', status: 'queued' }));
@@ -430,7 +431,7 @@ describe('ExecuteModal', () => {
       if (order === 'reply first') { await reply(); await event(); } else { await event(); await reply(); }
 
       await user.type(screen.getByLabelText('Message'), 'Again');
-      await user.click(screen.getByRole('button', { name: /run/i }));
+      await user.click(screen.getByRole('button', { name: 'Run' }));
       expect(screen.getByRole('button', { name: 'Stop' })).toBeEnabled();
     });
 
@@ -440,7 +441,7 @@ describe('ExecuteModal', () => {
       let started!: (run: Awaited<ReturnType<typeof startRun>>) => void;
       vi.mocked(startRun).mockReturnValue(new Promise((r) => { started = r; }));
       vi.mocked(terminateRun).mockResolvedValue({ terminated: true, outcome: 'not_begun', message: 'Cancellation requested' });
-      await user.click(screen.getByRole('button', { name: /run/i }));
+      await user.click(screen.getByRole('button', { name: 'Run' }));
       await user.click(screen.getByRole('button', { name: 'Stop' }));
       expect(screen.getByRole('button', { name: 'Stopping...' })).toBeDisabled();
       expect(terminateRun).not.toHaveBeenCalled();
@@ -456,10 +457,10 @@ describe('ExecuteModal', () => {
       await tell({ type: 'done' });
       let fails!: (err: Error) => void;
       vi.mocked(startRun).mockReturnValueOnce(new Promise((_r, reject) => { fails = reject; }));
-      await user.click(screen.getByRole('button', { name: /run/i }));
+      await user.click(screen.getByRole('button', { name: 'Run' }));
       await user.click(screen.getByRole('button', { name: 'Stop' }));
       await act(async () => fails(new Error('busy')));
-      await user.click(screen.getByRole('button', { name: /run/i }));
+      await user.click(screen.getByRole('button', { name: 'Run' }));
       expect(screen.getByRole('button', { name: 'Stop' })).toBeEnabled();
       expect(terminateRun).not.toHaveBeenCalled();
     });

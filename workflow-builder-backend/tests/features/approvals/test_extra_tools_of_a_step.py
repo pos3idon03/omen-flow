@@ -53,14 +53,14 @@ def plan(agents, team, fake_db, fake_redis, slack, slack_channel, monkeypatch):
              **({} if tools is None else {"tools": tools}), **more}
             for n, tools in enumerate(steps_tools, 1)
         ]
-        return await worker.run_deep_agent_execute({}, "r1", {"steps": steps}, "conv-1", "u", "Do it all")
+        return await worker.run_deep_agent_execute({}, go.run_id, {"steps": steps}, "conv-1", "u", "Do it all")
 
     async def go_on():
         jobs = [j for j in fake_redis.jobs if j.name == "run_deep_agent_resume"]
         fake_redis.jobs.clear()
         return [await worker.run_deep_agent_resume({}, *j.args, **j.kwargs) for j in jobs]
 
-    go.had, go.go_on, go.config = [], go_on, config
+    go.had, go.go_on, go.config, go.run_id = [], go_on, config, "r1"
     go.events = lambda: fake_redis.events("r1")
     go.switch_off = lambda: fake_db.rows("tools")[0].update(deep_agents=False)
     return go
@@ -86,7 +86,7 @@ async def test_every_mode_of_an_agent_is_built_with_them(plan, monkeypatch):
 
     monkeypatch.setattr(agent_tester, "create_agent_node", build)
     for mode in MODES:
-        plan.config["execution_mode"] = mode
+        plan.config["execution_mode"], plan.run_id = mode, mode
         await plan([NOTES])
     assert built == [(mode, [] if mode in ("debate", "code_exec") else ["notes"]) for mode in MODES]
 
@@ -193,7 +193,7 @@ async def test_the_memories_of_an_extra_tool_are_not_for_the_agent(plan, team, m
     monkeypatch.setattr(agent_tester, "_retrieve_agent_memories_safe", remember)
     team.says("Done.", "Done.")
     await plan([NOTES], [NOTES])
-    plan.config["skills"] = None
+    plan.config["skills"], plan.run_id = None, "r2"
     await plan([NOTES])
     assert asked == [["mail"], ["mail"], []]
 

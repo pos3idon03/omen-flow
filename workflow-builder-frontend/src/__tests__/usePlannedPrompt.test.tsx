@@ -1,25 +1,26 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
+import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-dom';
 import AgentPlannerPage from '../pages/AgentPlannerPage';
 import * as api from '../api/agents';
 import apiClient from '../api/client';
 import { usePromptStore } from '../stores/promptStore';
 import { useToolStore } from '../stores/toolStore';
 import { useUIStore } from '../stores/uiStore';
-import type { AgentPlannerStreamEvent } from '../types/agent';
 import { AGENT_DEFAULT_PROMPT } from '../utils/nodeDefaults';
 import { asRole } from './asRole';
 import { ANSWER, STRUCTURE } from './plannedPrompt';
+import { planner, plannerEvent, plannerRuns } from './plannerRun';
+import { followRun } from '../api/runs';
 
 vi.mock('../api/agents');
+vi.mock('../api/runs', () => ({ followRun: vi.fn(), getRunStatus: vi.fn(), terminateRun: vi.fn() }));
 
 const CHOOSE = 'Select which of the proposed MCP tools to include.';
 const USE = { name: 'Use this prompt' };
 const tool = (id: string, name: string, source_tool = '') => ({ id, name, source_tool, description: '' });
 
-let send: (event: AgentPlannerStreamEvent) => void;
 const updatePrompt = vi.fn();
 
 beforeEach(() => {
@@ -34,8 +35,6 @@ beforeEach(() => {
     fetchPrompts: vi.fn(), updatePrompt,
   });
   vi.mocked(api.createAgent).mockResolvedValue({ id: 'a' } as never);
-  vi.mocked(api.createPlannerConversation).mockResolvedValue({ id: 'new' } as never);
-  vi.mocked(api.savePlannerMessage).mockResolvedValue({} as never);
   vi.mocked(api.listPlannerConversations).mockResolvedValue({
     conversations: [{ id: 'old', title: 'Older chat', updated_at: '2026-01-01' }],
   } as never);
@@ -44,10 +43,8 @@ beforeEach(() => {
       { role: 'user', content: ANSWER }, { role: 'assistant', content: CHOOSE }, { role: 'assistant', content: ANSWER },
     ] : [],
   }) as never);
-  vi.mocked(api.streamAgentPlanner).mockImplementation((_request, onEvent) => {
-    send = onEvent;
-    return new AbortController();
-  });
+  const follow = plannerRuns();
+  vi.mocked(followRun).mockImplementation((_id, onEvent) => follow(onEvent as never));
   render(<MemoryRouter><AgentPlannerPage /></MemoryRouter>);
 });
 
@@ -98,14 +95,15 @@ describe('"Use this prompt"', () => {
     await userEvent.click(screen.getByRole('checkbox', { name: /Excel/ }));
     await userEvent.type(screen.getByPlaceholderText('Describe what the agent should do...'), 'A planner{Enter}');
     await act(async () => {
-      send({ type: 'awaiting_tool_selection', message: CHOOSE, planner_analysis: {}, recommended_tools: ['Word', 'Reader', 'crawl4ai'].map((name) => ({ name, reason: '' })) });
+      planner(plannerEvent('awaiting_tool_selection', { message: CHOOSE, recommended_tools: ['Word', 'Reader', 'crawl4ai'].map((name) => ({ name, reason: '' })) }));
+      planner({ type: 'done' });
     });
     await userEvent.click(screen.getByRole('button', { name: 'Clear all' }));
     // The last one is that of the chat; the Skills tab has one as well.
     for (const name of ticked) await userEvent.click(screen.getAllByRole('checkbox', { name }).at(-1)!);
     await userEvent.click(screen.getByRole('button', { name: 'Generate prompt' }));
     await act(async () => {
-      send({ type: 'result', content: ANSWER, recommended_tools: ticked.map((name) => ({ name, reason: '' })) });
+      planner(plannerEvent('result', { content: ANSWER, recommended_tools: ticked.map((name) => ({ name, reason: '' })) }));
     });
     await use();
     expect(said()).not.toMatch(/Not found/);
@@ -180,6 +178,24 @@ it('the title says that this is a new agent, and follows its name', async () => 
 it('an error of the planner is shown in the words of the server', async () => {
   await userEvent.type(screen.getByPlaceholderText('Describe what the agent should do...'), 'A planner{Enter}');
   const why = 'The key of gemini is not valid. Check it in LLM Vendors.';
-  await act(async () => send({ type: 'error', content: why }));
+  await act(async () => planner({ type: 'error', content: why }));
   expect(screen.getByRole('alert')).toHaveTextContent(why);
+});
+
+describe('a wish that was given with the page', () => {
+  it('is sent once, also when the page is loaded again: then its conversation is open', async () => {
+    cleanup();
+    const entries = [{ pathname: '/agents/new', state: { initialIntent: 'A planner', initialName: 'Trips' } }];
+    const router = createMemoryRouter([{ path: '*', element: <AgentPlannerPage /> }], { initialEntries: entries });
+    const { unmount } = render(<RouterProvider router={router} />);
+    await waitFor(() => expect(api.startAgentPlanner).toHaveBeenCalledWith(
+      expect.objectContaining({ intent: 'A planner' }), null, expect.any(String),
+    ));
+    await waitFor(() => expect(router.state.location.state).toMatchObject({ conversationId: 'new', initialName: 'Trips' }));
+    unmount();
+
+    render(<RouterProvider router={router} />);
+    await waitFor(() => expect(api.getPlannerConversation).toHaveBeenCalledWith('new'));
+    expect(api.startAgentPlanner).toHaveBeenCalledTimes(1);
+  });
 });

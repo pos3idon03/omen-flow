@@ -18,9 +18,11 @@ async def save_message(
     content: str,
     tool_calls: list[Any] | None = None,
     attachments: list[Any] | None = None,
+    message_id: str | None = None,
 ) -> dict[str, Any]:
+    """With ``message_id`` a message that is there already is replaced."""
     row = {
-        "id": str(uuid.uuid4()),
+        "id": message_id or str(uuid.uuid4()),
         "agent_id": agent_id,
         "thread_id": thread_id,
         "role": role,
@@ -28,7 +30,8 @@ async def save_message(
         "tool_calls": tool_calls or [],
         "attachments": attachments or [],
     }
-    result = db_manager.table(TABLE).insert(row).execute()
+    table = db_manager.table(TABLE)
+    result = (table.upsert(row, on_conflict="id") if message_id else table.insert(row)).execute()
     return result.data[0]
 
 
@@ -74,6 +77,15 @@ async def list_threads(agent_id: str) -> list[dict[str, Any]]:
                 "last_at": row["created_at"],
             })
     return threads
+
+
+async def delete_message(message_id: str) -> None:
+    db_manager.table(TABLE).delete().eq("id", message_id).execute()
+
+
+async def delete_on_thread(thread_id: str) -> None:
+    """Delete what any agent and its people have said on this thread."""
+    db_manager.table(TABLE).delete().eq("thread_id", thread_id).execute()
 
 
 async def delete_thread(agent_id: str, thread_id: str) -> int:

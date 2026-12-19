@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { AxiosError, type InternalAxiosRequestConfig } from 'axios';
 import apiClient from '../api/client';
-import { resumeAgentChat } from '../api/agents';
+import { resumeAgentRun, startAgentRun } from '../api/agents';
 import { resumeRun, startRun } from '../api/runs';
 import { notShownBody, openQuestion } from './approvalRow';
 
@@ -22,17 +22,14 @@ describe('an answer names the question on the screen', () => {
     expect(post.mock.calls[1][1]).not.toHaveProperty('interrupt_id');
   });
 
-  it('in the resume of an agent chat, whose refusal brings the open question', async () => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response(JSON.stringify(refusal), { status: 409, headers: { 'Content-Type': 'application/json' } }),
-    );
-    const onError = vi.fn();
-    resumeAgentChat('a', 't', 'approved', undefined, vi.fn(), onError, vi.fn(), 'i1');
-    expect(JSON.parse(fetchSpy.mock.calls[0][1]!.body as string)).toEqual({ decision: 'approved', interrupt_id: 'i1' });
-    await vi.waitFor(() => expect(onError).toHaveBeenCalled());
-    expect(onError.mock.calls[0][0]).toMatchObject({
-      message: refusal.detail, code: 'question_not_shown', question: { interrupt_id: 'i-open' },
-    });
+  it('in the resume of an agent chat, and never in its start', async () => {
+    const post = vi.spyOn(apiClient, 'post').mockResolvedValue({ data: {} });
+    await resumeAgentRun('a', 't', 'rejected', 'No', 'i1');
+    await startAgentRun('a', 'Hello', null, []);
+    expect(post.mock.calls).toEqual([
+      ['/agents/a/chat/t/resume', { decision: 'rejected', feedback: 'No', interrupt_id: 'i1' }],
+      ['/agents/a/chat/start', { message: 'Hello', thread_id: null, attachments: [] }],
+    ]);
   });
 
   it('and a refused request keeps the open question', async () => {
@@ -42,8 +39,10 @@ describe('an answer names the question on the screen', () => {
         status: 409, statusText: '', headers: {}, config: request, data: refusal,
       });
     };
-    await expect(startRun('wf', 'yes', 't')).rejects.toMatchObject({
+    const open = {
       message: refusal.detail, code: 'question_not_shown', question: { interrupt_id: 'i-open' },
-    });
+    };
+    await expect(startRun('wf', 'yes', 't')).rejects.toMatchObject(open);
+    await expect(resumeAgentRun('a', 't', 'approved')).rejects.toMatchObject(open);
   });
 });

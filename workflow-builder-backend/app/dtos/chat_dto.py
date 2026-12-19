@@ -1,23 +1,12 @@
 """Request/Response DTOs for the chat routing endpoints."""
 
+import uuid
 from typing import Optional
 
 from pydantic import BaseModel, Field
 
-
-class ConversationHistoryEntry(BaseModel):
-    """A single message in a multi-turn conversation context."""
-
-    role: str = Field(
-        ...,
-        description="Message author role. Allowed values: 'user', 'assistant'",
-        examples=["user", "assistant"],
-    )
-    content: str = Field(
-        ...,
-        description="Plain-text or markdown message body",
-        examples=["What is our refund policy?"],
-    )
+from app.dtos.attachment_dto import AttachmentPayload
+from app.dtos.turn_dto import TurnRequest
 
 
 class ChatWorkflowSummary(BaseModel):
@@ -40,7 +29,7 @@ class ChatWorkflowSummary(BaseModel):
     )
 
 
-class ChatRouteMatchRoutingContext(BaseModel):
+class ChatRoutingContext(BaseModel):
     """Optional follow-up context when re-running match after reject or clarify."""
 
     prior_suggested_workflow_id: Optional[str] = Field(
@@ -65,74 +54,33 @@ class ChatRouteMatchRoutingContext(BaseModel):
     )
 
 
-class ChatRouteMatchRequest(BaseModel):
-    """Request body for POST /chat/route/match — find the best workflow without executing."""
+class ChatRouteStartRequest(TurnRequest):
+    """Request body for POST /chat/route/start — let the server find the workflow for a message."""
 
+    conversation_id: uuid.UUID = Field(..., description="The caller's chat conversation that keeps the message and what comes of it")
+    message_id: Optional[uuid.UUID] = Field(
+        None, description="The message whose proposed workflow was refused: it is looked for again, with routing_context",
+    )
     message: str = Field(
         ...,
         description="User chat message to match against workflows",
         examples=["Process this invoice"],
     )
+    attachments: list[AttachmentPayload] = Field(
+        default_factory=list, description="Files of the message. Without any, those of message_id are used",
+    )
     llm_config_id: Optional[str] = Field(
         None,
         description="LLM config to use for routing decisions",
     )
-    document_context: Optional[str] = Field(
-        None,
-        description="Optional document / attachment summary (legacy; prefer attachment_summaries)",
-    )
-    attachment_summaries: Optional[str] = Field(
-        None,
-        description="User description of attachment content for routing",
-    )
-    routing_context: Optional[ChatRouteMatchRoutingContext] = Field(
-        None,
-        description="Prior suggestion and clarification for follow-up routing",
-    )
-    conversation_history: list[ConversationHistoryEntry] = Field(
-        default_factory=list,
-        description="Previous messages for multi-turn context",
-    )
     job_position_id: Optional[str] = Field(
         None,
-        description="Scope routing to workflows allocated to this job position",
+        description="Scope routing to workflows allocated to this job position. The matching one is then run at once",
         examples=["pos_recruiter_01"],
     )
-
-
-class WorkflowMatch(BaseModel):
-    """A single workflow match returned by the route-match endpoint."""
-
-    id: str = Field(
-        ...,
-        description="Matched workflow unique identifier",
-        examples=["a1b2c3d4-e5f6-7890-abcd-ef1234567890"],
-    )
-    name: str = Field(
-        ...,
-        description="Workflow display name",
-        examples=["Invoice Processor"],
-    )
-    description: str = Field(
-        ...,
-        description="Short summary of what the workflow does",
-        examples=["Extracts line items from PDF invoices"],
-    )
-
-
-class ChatRouteMatchResponse(BaseModel):
-    """Response for POST /chat/route/match."""
-
-    matched_workflow: Optional[WorkflowMatch] = Field(
-        None, description="Best-matching workflow, or null if none found"
-    )
-    alternatives: list[WorkflowMatch] = Field(
-        default_factory=list,
-        description="Up to 3 next-best alternative workflows",
-    )
-    available_workflows: list[WorkflowMatch] = Field(
-        default_factory=list,
-        description="All chat-trigger workflows available to the user",
+    routing_context: Optional[ChatRoutingContext] = Field(
+        None,
+        description="Prior suggestion and clarification for follow-up routing",
     )
 
 

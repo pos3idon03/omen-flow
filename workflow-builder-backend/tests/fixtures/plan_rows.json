@@ -1,0 +1,582 @@
+{
+  "about": [
+    "From the events of a run of a plan to the rows that it leaves in deep_agent_messages. Read by the tests of the backend and of the chat.",
+    "'kind' is 'planning' (a plan is made) or 'execution' (an approved plan is carried out). The run is 'r1'.",
+    "'events' are all that its stream has, in order. 'rows' are those that come after the message, or the approval, which began the run.",
+    "An end of a planning has the type 'message' and says in metadata.type what it is. One of an execution is an 'execution_done'."
+  ],
+  "cases": [
+    {
+      "name": "a plan",
+      "kind": "planning",
+      "events": [
+        {
+          "type": "planning"
+        },
+        {
+          "type": "plan",
+          "plan": {
+            "type": "plan",
+            "reasoning": "Because.",
+            "steps": [
+              {
+                "step_number": 1,
+                "agent_id": "a-1",
+                "agent_name": "A",
+                "description": "d",
+                "expected_input": "i",
+                "tools": []
+              }
+            ]
+          }
+        },
+        {
+          "type": "done"
+        }
+      ],
+      "rows": [
+        {
+          "role": "assistant",
+          "message_type": "plan",
+          "content": "{\"type\": \"plan\", \"reasoning\": \"Because.\", \"steps\": [{\"step_number\": 1, \"agent_id\": \"a-1\", \"agent_name\": \"A\", \"description\": \"d\", \"expected_input\": \"i\", \"tools\": []}]}",
+          "metadata": {
+            "saves_approval": true,
+            "run_id": "r1"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a question of the planner",
+      "kind": "planning",
+      "events": [
+        {
+          "type": "planning"
+        },
+        {
+          "type": "clarification",
+          "message": "Tell me",
+          "questions": [
+            {
+              "question": "Which city?",
+              "options": [],
+              "multi_select": false
+            },
+            {
+              "question": "When?",
+              "options": [],
+              "multi_select": false
+            }
+          ]
+        },
+        {
+          "type": "done"
+        }
+      ],
+      "rows": [
+        {
+          "role": "assistant",
+          "message_type": "message",
+          "content": "{\"message\": \"Tell me\", \"questions\": [{\"question\": \"Which city?\", \"options\": [], \"multi_select\": false}, {\"question\": \"When?\", \"options\": [], \"multi_select\": false}]}",
+          "metadata": {
+            "run_id": "r1"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a planning that fails",
+      "kind": "planning",
+      "events": [
+        {
+          "type": "planning"
+        },
+        {
+          "type": "error",
+          "content": "Something went wrong. Please try again."
+        }
+      ],
+      "rows": [
+        {
+          "role": "system",
+          "message_type": "message",
+          "content": "Something went wrong. Please try again.",
+          "metadata": {
+            "type": "plan_error",
+            "run_id": "r1"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a planning that is stopped",
+      "kind": "planning",
+      "events": [
+        {
+          "type": "planning"
+        },
+        {
+          "type": "terminated",
+          "message": "Planning was stopped."
+        }
+      ],
+      "rows": [
+        {
+          "role": "system",
+          "message_type": "message",
+          "content": "Planning was stopped.",
+          "metadata": {
+            "type": "plan_stopped",
+            "run_id": "r1"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a planning that is lost",
+      "kind": "planning",
+      "events": [
+        {
+          "type": "error",
+          "content": "The server does not know any more what came of this request, so nothing was made. Please ask again."
+        }
+      ],
+      "rows": [
+        {
+          "role": "system",
+          "message_type": "message",
+          "content": "The server does not know any more what came of this request, so nothing was made. Please ask again.",
+          "metadata": {
+            "type": "plan_error",
+            "run_id": "r1"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a plan that is done",
+      "kind": "execution",
+      "events": [
+        {
+          "type": "step_start",
+          "step": 1,
+          "agent_name": "A",
+          "description": "d"
+        },
+        {
+          "type": "tool_call",
+          "name": "search",
+          "step": 1
+        },
+        {
+          "type": "tool_result",
+          "name": "search",
+          "step": 1
+        },
+        {
+          "type": "step_done",
+          "step": 1,
+          "result": "Looked.",
+          "raw_output": "Looked."
+        },
+        {
+          "type": "step_start",
+          "step": 2,
+          "agent_name": "B",
+          "description": "d"
+        },
+        {
+          "type": "step_done",
+          "step": 2,
+          "result": "Sent.",
+          "raw_output": "Sent."
+        },
+        {
+          "type": "done",
+          "summary": "All 2 steps completed.",
+          "step_count": 2,
+          "completed_count": 2
+        }
+      ],
+      "rows": [
+        {
+          "role": "assistant",
+          "message_type": "step_result",
+          "content": "Looked.",
+          "metadata": {
+            "step": 1,
+            "agent_name": "A",
+            "raw_output": "Looked."
+          }
+        },
+        {
+          "role": "assistant",
+          "message_type": "step_result",
+          "content": "Sent.",
+          "metadata": {
+            "step": 2,
+            "agent_name": "B",
+            "raw_output": "Sent."
+          }
+        },
+        {
+          "role": "assistant",
+          "message_type": "execution_done",
+          "content": "All 2 steps completed.",
+          "metadata": {
+            "step_count": 2,
+            "completed_count": 2,
+            "run_id": "r1"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a step that fails",
+      "kind": "execution",
+      "events": [
+        {
+          "type": "step_start",
+          "step": 1,
+          "agent_name": "A",
+          "description": "d"
+        },
+        {
+          "type": "tool_call",
+          "name": "search",
+          "step": 1
+        },
+        {
+          "type": "tool_result",
+          "name": "search",
+          "step": 1
+        },
+        {
+          "type": "step_done",
+          "step": 1,
+          "result": "Looked.",
+          "raw_output": "Looked."
+        },
+        {
+          "type": "step_start",
+          "step": 2,
+          "agent_name": "B",
+          "description": "d"
+        },
+        {
+          "type": "step_error",
+          "step": 2,
+          "content": "The model did not answer."
+        },
+        {
+          "type": "done",
+          "summary": "Completed 1 of 2 steps.",
+          "step_count": 2,
+          "completed_count": 1
+        }
+      ],
+      "rows": [
+        {
+          "role": "assistant",
+          "message_type": "step_result",
+          "content": "Looked.",
+          "metadata": {
+            "step": 1,
+            "agent_name": "A",
+            "raw_output": "Looked."
+          }
+        },
+        {
+          "role": "system",
+          "message_type": "step_result",
+          "content": "Step 2 error: The model did not answer.",
+          "metadata": {
+            "step": 2,
+            "error": true
+          }
+        },
+        {
+          "role": "assistant",
+          "message_type": "execution_done",
+          "content": "Completed 1 of 2 steps.",
+          "metadata": {
+            "step_count": 2,
+            "completed_count": 1,
+            "run_id": "r1"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a step that asks the person",
+      "kind": "execution",
+      "events": [
+        {
+          "type": "step_start",
+          "step": 1,
+          "agent_name": "A",
+          "description": "d"
+        },
+        {
+          "type": "tool_call",
+          "name": "search",
+          "step": 1
+        },
+        {
+          "type": "tool_result",
+          "name": "search",
+          "step": 1
+        },
+        {
+          "type": "step_done",
+          "step": 1,
+          "result": "Looked.",
+          "raw_output": "Looked."
+        },
+        {
+          "type": "step_start",
+          "step": 2,
+          "agent_name": "B",
+          "description": "d"
+        },
+        {
+          "type": "step_clarification",
+          "step": 2,
+          "agent_name": "B",
+          "message": "The agent needs additional information to proceed.",
+          "questions": [
+            {
+              "question": "Could you please specify which customer you mean?",
+              "options": [],
+              "multi_select": false
+            }
+          ],
+          "raw_output": "Could you please specify which customer you mean?"
+        },
+        {
+          "type": "execution_paused",
+          "paused_at_step": 2,
+          "remaining_steps": [],
+          "accumulated_context": "What the steps before have said"
+        }
+      ],
+      "rows": [
+        {
+          "role": "assistant",
+          "message_type": "step_result",
+          "content": "Looked.",
+          "metadata": {
+            "step": 1,
+            "agent_name": "A",
+            "raw_output": "Looked."
+          }
+        },
+        {
+          "role": "assistant",
+          "message_type": "message",
+          "content": "{\"message\": \"The agent needs additional information to proceed.\", \"questions\": [{\"question\": \"Could you please specify which customer you mean?\", \"options\": [], \"multi_select\": false}], \"step\": 2}",
+          "metadata": {
+            "step": 2,
+            "agent_name": "B",
+            "run_id": "r1"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a step that waits for a reviewer",
+      "kind": "execution",
+      "events": [
+        {
+          "type": "step_start",
+          "step": 1,
+          "agent_name": "A",
+          "description": "d"
+        },
+        {
+          "type": "tool_call",
+          "name": "search",
+          "step": 1
+        },
+        {
+          "type": "tool_result",
+          "name": "search",
+          "step": 1
+        },
+        {
+          "type": "step_done",
+          "step": 1,
+          "result": "Looked.",
+          "raw_output": "Looked."
+        },
+        {
+          "type": "step_start",
+          "step": 2,
+          "agent_name": "B",
+          "description": "d"
+        },
+        {
+          "type": "step_clarification",
+          "message": "This step is waiting for a reviewer's approval. It will continue once they answer.",
+          "questions": [],
+          "step": 2,
+          "agent_name": "B",
+          "waits_for_reviewer": {
+            "agent_id": "a-1",
+            "thread_id": "t1"
+          }
+        }
+      ],
+      "rows": [
+        {
+          "role": "assistant",
+          "message_type": "step_result",
+          "content": "Looked.",
+          "metadata": {
+            "step": 1,
+            "agent_name": "A",
+            "raw_output": "Looked."
+          }
+        }
+      ]
+    },
+    {
+      "name": "a plan that fails",
+      "kind": "execution",
+      "events": [
+        {
+          "type": "step_start",
+          "step": 1,
+          "agent_name": "A",
+          "description": "d"
+        },
+        {
+          "type": "tool_call",
+          "name": "search",
+          "step": 1
+        },
+        {
+          "type": "tool_result",
+          "name": "search",
+          "step": 1
+        },
+        {
+          "type": "step_done",
+          "step": 1,
+          "result": "Looked.",
+          "raw_output": "Looked."
+        },
+        {
+          "type": "step_start",
+          "step": 2,
+          "agent_name": "B",
+          "description": "d"
+        },
+        {
+          "type": "error",
+          "content": "This step asked a question that can only be answered in the agent's own chat, so the plan was stopped. Nothing was done without an answer. Choose a reviewer in the agent's approval settings."
+        }
+      ],
+      "rows": [
+        {
+          "role": "assistant",
+          "message_type": "step_result",
+          "content": "Looked.",
+          "metadata": {
+            "step": 1,
+            "agent_name": "A",
+            "raw_output": "Looked."
+          }
+        },
+        {
+          "role": "system",
+          "message_type": "execution_done",
+          "content": "Execution failed: This step asked a question that can only be answered in the agent's own chat, so the plan was stopped. Nothing was done without an answer. Choose a reviewer in the agent's approval settings.",
+          "metadata": {
+            "error": true,
+            "run_id": "r1"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a plan that is stopped",
+      "kind": "execution",
+      "events": [
+        {
+          "type": "step_start",
+          "step": 1,
+          "agent_name": "A",
+          "description": "d"
+        },
+        {
+          "type": "tool_call",
+          "name": "search",
+          "step": 1
+        },
+        {
+          "type": "tool_result",
+          "name": "search",
+          "step": 1
+        },
+        {
+          "type": "step_done",
+          "step": 1,
+          "result": "Looked.",
+          "raw_output": "Looked."
+        },
+        {
+          "type": "step_start",
+          "step": 2,
+          "agent_name": "B",
+          "description": "d"
+        },
+        {
+          "type": "terminated",
+          "message": "Run was cancelled by user."
+        }
+      ],
+      "rows": [
+        {
+          "role": "assistant",
+          "message_type": "step_result",
+          "content": "Looked.",
+          "metadata": {
+            "step": 1,
+            "agent_name": "A",
+            "raw_output": "Looked."
+          }
+        },
+        {
+          "role": "system",
+          "message_type": "execution_done",
+          "content": "Run was cancelled by user.",
+          "metadata": {
+            "run_id": "r1"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a plan that is lost",
+      "kind": "execution",
+      "events": [
+        {
+          "type": "error",
+          "content": "The server does not know any more how this ended. It may be done, in part or not at all. Please check what was done before you ask again."
+        }
+      ],
+      "rows": [
+        {
+          "role": "system",
+          "message_type": "execution_done",
+          "content": "Execution failed: The server does not know any more how this ended. It may be done, in part or not at all. Please check what was done before you ask again.",
+          "metadata": {
+            "error": true,
+            "run_id": "r1"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -4,10 +4,12 @@ A guarded tool pauses the agent as it does in a workflow, and a reviewer is aske
 in the same way: the approval has this agent as its target, and the worker goes on
 after the answer (``resume_agent_to_stream``). Only a pause that needs no reviewer
 is answered in the chat itself.
+
+A chat runs in the worker (``run_agent_to_stream``), as a workflow does: whether its
+reader is connected makes no difference.
 """
 
 import asyncio
-import json
 import uuid
 from contextlib import aclosing
 from datetime import UTC, datetime
@@ -29,7 +31,7 @@ from app.features.guardrails.pii_guardrails import output_to_show, text_to_searc
 from app.features.observability import activity_manager
 from app.features.shared_files import names, whose
 from app.features.templates.template_manager import begin_with_templates
-from app.features.workflow import pause_gate, reviewer_questions, run_origin, stop, thread_lock
+from app.features.workflow import agent_history, pause_gate, reviewer_questions, run_origin, stop, thread_lock
 from app.features.workflow.agent_text import NO_ANSWER, NO_RESPONSE, answer_in, doubts_told, plain, reply_in, unfinished
 from app.features.workflow.checkpoint_pool import get_async_postgres_saver
 from app.features.workflow.human_message import build_human_message
@@ -38,16 +40,16 @@ from app.features.workflow.llm_provider import model_in_use
 from app.features.workflow.run_event_stream import (
     KEEPALIVE_EVENT_TYPE,
     mark_begun,
-    publish_event,
     run_until_stopped,
-    set_run_ttl,
     was_stopped,
 )
+from app.features.workflow.run_publisher import publish_event
 from app.features.workflow.workflow_executor import (
     _hold,
     _is_expected_interrupt_error,
     _typed_turn,
     _until_stopped,
+    _with_note,
     new_graph_run_id,
     told_of_failure,
 )
@@ -57,7 +59,7 @@ from app.graph.nodes.agent_node import create_agent_node
 from app.graph.nodes.agent_node.modes import works_in_parts
 from app.graph.nodes.agent_node.reviewed_calls import is_approval
 from app.graph.state import WorkflowState
-from app.utils.config import capped_iterations
+from app.utils.config import capped_iterations, get_checked_tool_timeout
 from app.utils.errors import (
     AgentNotLoadedError,
     ApprovalOutOfDateError,
@@ -77,23 +79,21 @@ from app.utils.run_thread import FILES_OF, as_run
 
 logger = get_logger(__name__)
 
+
+STALLED = "This was stopped because it made no progress. Please check what was done before you ask again."
 REJECTED_WITHOUT_AGENT = (
     "The action was rejected, so it was not run. The agent could not be loaded, so it did not go on."
 )
 
 
-def _sse_event(data: dict[str, Any]) -> str:
-    return f"data: {json.dumps(data, ensure_ascii=False)}\n\n"
-
-
-async def _refusals_as_events(events: AsyncIterator[str]) -> AsyncIterator[str]:
+async def _refusals_as_events(events: AsyncIterator[dict[str, Any]]) -> AsyncIterator[dict[str, Any]]:
     """A stream has no status code to refuse with, so the reason is its last event."""
     try:
         async with aclosing(events):
             async for event in events:
                 yield event
     except (ConversationRefusedError, ApprovalOutOfDateError) as exc:
-        yield _sse_event({"type": "error", "message": exc.message, **code_of(exc)})
+        yield {"type": "error", "message": exc.message, **code_of(exc)}
 
 
 _KEEPALIVE_SENTINEL = object()
@@ -190,11 +190,14 @@ async def _use_files_of_plan(run_config: dict[str, Any], thread_id: str, query: 
 async def _load_chat_history(
     agent_id: str,
     thread_id: str,
+    run_id: str | None = None,
 ) -> list[HumanMessage | AIMessage]:
-    """Load previous messages from persistent storage into LangChain message objects."""
+    """Load previous messages from persistent storage into LangChain message objects. Not the one of this run."""
     rows = await agent_chat_dal.get_thread_messages(agent_id, thread_id)
     messages: list[HumanMessage | AIMessage] = []
     for row in rows:
+        if run_id and row["id"] == agent_history.id_of(run_id):
+            continue
         if row["role"] == "user":
             messages.append(HumanMessage(content=row["content"]))
         else:
@@ -470,9 +473,9 @@ async def _agent_events(
         notice = "\n\n" + "\n".join(missing)
         final_text += notice
         yield {"type": "chunk", "content": notice}
+    await save_reply(agent_id, thread_id, final_text, tool_names)  # while nobody else has the thread
     await held.release()
     yield {"type": "done", "response": final_text, **({"unfinished": why_unfinished} if why_unfinished else {})}
-    await save_reply(agent_id, thread_id, final_text, tool_names)
 
     try:
         await _log_agent_test_activity(
@@ -499,18 +502,27 @@ def _part_to_tell(text: str, config: dict[str, Any]) -> str:
 
 async def save_reply(agent_id: str, thread_id: str, text: str, tool_names: list[str]) -> None:
     """Add what the agent said to its chat's history."""
-    await _save_message(agent_id, thread_id, "assistant", text, tool_calls=tool_names)
+    await agent_history.save(agent_id, thread_id, "assistant", text, tool_calls=tool_names)
 
 
-async def _save_message(agent_id: str, thread_id: str, role: str, text: str, **details: Any) -> None:
-    """Add a message to the chat's history. A failure is only logged: the run does not need it."""
-    try:
-        await agent_chat_dal.save_message(
-            agent_id=agent_id, thread_id=thread_id, role=role, content=text, **details,
-        )
-    except Exception as exc:
-        # The text of a database error can repeat the message.
-        logger.warning("Message not saved: agent=%s role=%s error=%s", agent_id, role, type(exc).__name__)
+async def save_question(
+    agent_id: str, thread_id: str, text: str, attachments: list[dict[str, Any]] | None, run_id: str | None,
+) -> None:
+    """Add the message of a person to the chat's history. The same one for its run is there once, however often it is saved."""
+    await agent_history.save(
+        agent_id, thread_id, "user", text, attachments=list(attachments or []), message_id=agent_history.id_of(run_id),
+    )
+
+
+async def _question_left(
+    compiled: Any, run_config: dict[str, Any], agent_id: str, thread_id: str, held: thread_lock.Hold, last: str,
+) -> list[dict[str, Any]]:
+    """What a run that is cancelled still has to tell: the question that it had asked when ``last`` was its last event."""
+    question = await held.finish(lambda: reviewer_questions.question_left(compiled, run_config, thread_id))
+    if not question or last in ("interrupt", "done") or await was_stopped(held.run_id):
+        return []
+    await held.release()
+    return _question_events(question, agent_id, thread_id)
 
 
 def _question_events(question: dict[str, Any], agent_id: str, thread_id: str) -> list[dict[str, Any]]:
@@ -523,37 +535,45 @@ def _question_events(question: dict[str, Any], agent_id: str, thread_id: str) ->
 async def _stream_graph_events(
     compiled: Any, query: Any, run_config: dict[str, Any], project_name: str, *, agent_id: str,
     idle_seconds: float | None = None, **options: Any,
-) -> AsyncIterator[str]:
-    """``_agent_events`` as SSE text for the chat, where an error is an event too.
+) -> AsyncIterator[dict[str, Any]]:
+    """``_agent_events`` for whoever follows the agent, where an error is an event too.
 
     Ends with ``terminated`` when the agent did nothing for ``idle_seconds``. That is
     only while the graph runs, so never in place of a question. Its ``reason`` says
-    why it ended: ``idle``, ``disconnected`` or ``stopped``. An error has
-    ``may_wait`` when nobody knows whether the agent asks something.
+    why it ended: ``idle`` or ``stopped``. An error has ``may_wait`` when nobody knows
+    whether the agent asks something.
+
+    A run that is cancelled tells no end: whoever cut it off does that, or tries it again. If it has asked,
+    but could not say so before, it says it now.
     """
+    held = thread_lock.current(options["thread_id"])
+    last = ""
     try:
         async with aclosing(_agent_events(
             compiled, query, run_config, project_name, agent_id=agent_id, idle_seconds=idle_seconds, **options,
         )) as events:
             async for event in events:
-                yield ": keepalive\n\n" if event["type"] == KEEPALIVE_EVENT_TYPE else _sse_event(event)
+                last = event["type"]
+                if last != KEEPALIVE_EVENT_TYPE:
+                    yield event
     except _NoProgress:
         logger.warning("Agent stopped: no progress for %ss: agent=%s", idle_seconds, agent_id)
-        yield _sse_event({"type": "terminated", "reason": "idle", "message": f"Stopped: no progress for {idle_seconds:g}s"})
+        yield {"type": "terminated", "reason": "idle", "message": f"Stopped: no progress for {idle_seconds:g}s"}
     except asyncio.CancelledError:
         logger.info("Agent stream cancelled: agent_id=%s", agent_id)
-        yield _sse_event({"type": "terminated", "reason": "disconnected", "message": "Client disconnected"})
+        for event in await _question_left(compiled, run_config, agent_id, options["thread_id"], held, last):
+            yield event
         raise  # or a plan would go on with its next step
     except RunStoppedError:
-        await thread_lock.current(options["thread_id"]).release()
-        yield _sse_event({"type": "terminated", "reason": "stopped", "message": "This was stopped."})
+        await held.release()
+        yield {"type": "terminated", "reason": "stopped", "message": "This was stopped."}
     except (ApprovalOutOfDateError, ConversationRefusedError):
         raise
     except Exception as exc:
         logger.error("Standalone agent execution failed: %s", name_for_logs(exc))
         unknown = {"may_wait": True} if isinstance(exc, QuestionUnknownError) else {}
         action_note, _ = await stop.end_failed_step(options["thread_id"])
-        yield _sse_event({"type": "error", "message": told_of_failure(exc, action_note), **unknown})
+        yield {"type": "error", "message": told_of_failure(exc, action_note), **unknown}
 
 
 # ---------------------------------------------------------------------------
@@ -630,16 +650,17 @@ def new_chat_id(agent_id: str) -> str:
     return thread_id_for(agent_id, uuid.uuid4().hex[:8])
 
 
-async def agent_events(stream: AsyncIterator[str]) -> AsyncIterator[dict[str, Any]]:
-    """The events of ``run_standalone_agent_stream`` as dicts. Keep-alives and what is no JSON are left out."""
-    async with aclosing(stream) as lines:
-        async for line in lines:
-            if not line.startswith("data: "):
-                continue
-            try:
-                yield json.loads(line[6:])
-            except json.JSONDecodeError:
-                continue
+def _idle_seconds() -> float:
+    """How long the agent of a chat may do nothing: as that of a plan's step, and longer than any tool may take."""
+    from app.features.agents.deep_agent_orchestrator import _step_idle_seconds  # which runs agents with this module
+
+    return max(_step_idle_seconds(), get_checked_tool_timeout() + _HEARTBEAT_INTERVAL_S)
+
+
+def _idle_for(config: dict[str, Any], idle_seconds: float | None) -> float | None:
+    """``idle_seconds``, or longer for an agent whose own setting lets its tools take as long."""
+    own = config.get("tool_timeout")
+    return max(idle_seconds, own + _HEARTBEAT_INTERVAL_S) if idle_seconds and own and own >= idle_seconds else idle_seconds
 
 
 async def run_standalone_agent_stream(
@@ -655,10 +676,11 @@ async def run_standalone_agent_stream(
     waits_for: dict[str, Any] | None = None,
     app: pause_gate.AppAnswer = pause_gate.AppAnswer(),
     channel_id: str | None = None,
-) -> AsyncIterator[str]:
-    """Run a standalone agent with persistent chat and stream the response via SSE.
+    run_id: str | None = None,
+) -> AsyncIterator[dict[str, Any]]:
+    """Run a standalone agent with persistent chat and yield its events.
 
-    A route claims its ``thread_id`` first. Without one, as for a step of a plan, this gives the
+    Whoever starts a run on a ``thread_id`` claims it first. Without one, as for a step of a plan, this gives the
     requester a new conversation.
 
     Reuses ``create_agent_node`` for identical behaviour to workflow execution.
@@ -676,6 +698,7 @@ async def run_standalone_agent_stream(
     ``waits_for`` is the plan step this run belongs to (see ``waiting_steps``).
     ``app`` says which question the message answers (see ``pause_gate.app_answer``).
     ``channel_id`` is the bot that the message came to: the run may read the files sent to it, as a workflow may.
+    ``run_id`` is the run of a job, which watches for a stop itself. On it is stored that the graph began.
     """
     agent_row = await agent_dal.get_agent(agent_id)
     if not agent_row:
@@ -685,12 +708,13 @@ async def run_standalone_agent_stream(
         thread_id = new_chat_id(agent_id)
         await ownership.record(thread_id, requester_user_id)
 
-    async def events() -> AsyncIterator[str]:
-        async with _typed_turn(thread_id):
+    async def events() -> AsyncIterator[dict[str, Any]]:
+        async with _typed_turn(thread_id, run_id) as held:
+            held.watched = bool(run_id)
             async with aclosing(_run_agent_stream(
                 agent_row, agent_id, message, thread_id, attachments, requester_user_id,
                 project_name_override, idle_seconds, source_override, workflow_name_override,
-                waits_for, app, channel_id,
+                waits_for, app, channel_id, run_id,
             )) as run:
                 async for event in run:
                     yield event
@@ -724,13 +748,14 @@ async def _run_agent_stream(
     waits_for: dict[str, Any] | None,
     app: pause_gate.AppAnswer,
     channel_id: str | None = None,
-) -> AsyncIterator[str]:
+    run_id: str | None = None,
+) -> AsyncIterator[dict[str, Any]]:
     from app.features.channels.file_processor import needs_processing, read_files
     to_read = [index for index, attachment in enumerate(attachments or []) if needs_processing(attachment)]
     if to_read:
         whose.check_read(attachments, requester_user_id, channel_id)
 
-    yield _sse_event({"type": "thread_id", "thread_id": thread_id})
+    yield {"type": "thread_id", "thread_id": thread_id}
 
     if to_read:
         from app.features.workflow.pdf_policy import reading_options
@@ -738,15 +763,17 @@ async def _run_agent_stream(
         options = await reading_options(saved.get("pdf_ocr_mode"), saved.get("pii_guard_config"))
         attachments = list(attachments)
         held = thread_lock.current(thread_id)
-        reads = _iter_with_heartbeat(_unless_stopped(read_files(attachments, to_read, options), held.run_id))
+        files = read_files(attachments, to_read, options)
+        reads = _iter_with_heartbeat(files if held.watched else _unless_stopped(files, held.run_id))
         try:
             async with aclosing(reads) as reading:
                 async for event in reading:
-                    yield ": keepalive\n\n" if event is _KEEPALIVE_SENTINEL else _sse_event(event)
+                    if event is not _KEEPALIVE_SENTINEL:
+                        yield event
         except RunStoppedError:
-            await _save_message(agent_id, thread_id, "user", message, attachments=attachments)
+            await save_question(agent_id, thread_id, message, attachments, run_id)
             await held.release()
-            yield _sse_event({"type": "terminated", "reason": "stopped", "message": "This was stopped."})
+            yield {"type": "terminated", "reason": "stopped", "message": "This was stopped."}
             return
 
     agent_name = agent_row.get("name", "standalone_agent")
@@ -775,7 +802,7 @@ async def _run_agent_stream(
     else:
         await run_origin.hand_over_to_app(thread_id)
     if note := answer.note if answer else thread_lock.current(thread_id).note:
-        yield _sse_event({"type": "chunk", "content": note})
+        yield {"type": "chunk", "content": note}
     if answer is not None:
         query: Any = answer.query
     elif has_checkpointer:
@@ -799,7 +826,7 @@ async def _run_agent_stream(
             channel_id=channel_id,
         )
     else:
-        history = await _load_chat_history(agent_id, thread_id)
+        history = await _load_chat_history(agent_id, thread_id, run_id)
         own_ids = _extract_skill_ids_from_config(agent_row.get("config"))
         memory_context, soul_summary = await asyncio.gather(
             _retrieve_agent_memories_safe(
@@ -820,7 +847,9 @@ async def _run_agent_stream(
             channel_id=channel_id,
         )
 
-    await _save_message(agent_id, thread_id, "user", message, attachments=[a for a in (attachments or [])])
+    if run_id:
+        await mark_begun(run_id, thread_id)
+    await save_question(agent_id, thread_id, message, attachments, run_id)
 
     await _use_files_of_plan(run_config, thread_id, query)
     if answer is None and waits_for is None:  # a plan does it once, before its first step
@@ -839,7 +868,7 @@ async def _run_agent_stream(
         user_message=message,
         source_override=source_override,
         workflow_name_override=workflow_name_override,
-        idle_seconds=idle_seconds,
+        idle_seconds=_idle_for(config, idle_seconds),
         tells_parts=waits_for is not None,  # the plan reads this stream itself
     )
     async with aclosing(stream):
@@ -850,15 +879,16 @@ async def _run_agent_stream(
 async def resume_standalone_agent_stream(
     agent_id: str,
     thread_id: str,
-    decision: str,
-    feedback: str | None = None,
+    human_input: str,
     requester_user_id: str | None = None,
     app: pause_gate.AppAnswer = pause_gate.AppAnswer(),
-) -> AsyncIterator[str]:
+    run_id: str | None = None,
+    idle_seconds: float | None = None,
+) -> AsyncIterator[dict[str, Any]]:
     """Answer, in the chat, a question of a standalone agent that needs no reviewer.
 
     Rebuilds the same graph, loads the checkpoint for *thread_id*, and resumes
-    with the decision. A reviewer's answer comes through ``resume_agent_to_stream``.
+    with the answer. ``run_id`` and ``idle_seconds`` are as in ``run_standalone_agent_stream``.
     """
     agent_row = await agent_dal.get_agent(agent_id)
     if not agent_row:
@@ -866,10 +896,13 @@ async def resume_standalone_agent_stream(
             f"Standalone agent '{agent_id}' not found", status_code=404,
         )
 
-    async def events() -> AsyncIterator[str]:
-        async with _typed_turn(thread_id):
+    async def events() -> AsyncIterator[dict[str, Any]]:
+        async with _typed_turn(thread_id, run_id) as held:
+            held.watched, held.answers = bool(run_id), True
             async with aclosing(
-                _resume_agent_stream(agent_row, agent_id, thread_id, decision, feedback, requester_user_id, app),
+                _resume_agent_stream(
+                    agent_row, agent_id, thread_id, human_input, requester_user_id, app, run_id, idle_seconds,
+                ),
             ) as run:
                 async for event in run:
                     yield event
@@ -883,11 +916,12 @@ async def _resume_agent_stream(
     agent_row: dict[str, Any],
     agent_id: str,
     thread_id: str,
-    decision: str,
-    feedback: str | None,
+    human_input: str,
     requester_user_id: str | None,
     app: pause_gate.AppAnswer,
-) -> AsyncIterator[str]:
+    run_id: str | None,
+    idle_seconds: float | None,
+) -> AsyncIterator[dict[str, Any]]:
     agent_name = agent_row.get("name", "standalone_agent")
     try:
         config = {**await config_for_step(agent_row, await _what_waits_on(thread_id)), "node_name": agent_name}
@@ -906,18 +940,13 @@ async def _resume_agent_stream(
     project_name = get_agent_testing_project_name(agent_name, agent_id)
     run_config = _build_agent_run_config(thread_id, config.get("max_iterations", 10))
 
-    if decision == "approved":
-        human_input = "approved"
-    elif feedback:
-        human_input = f"rejected: {feedback}"
-    else:
-        human_input = "rejected"
-
     answer = await pause_gate.app_resume(compiled, run_config, human_input, app, requester_user_id)
     await run_origin.hand_over_to_app(thread_id)
     await _use_files_of_plan(run_config, thread_id, answer.query)
+    if run_id:
+        await mark_begun(run_id, thread_id)
     if answer.note:
-        yield _sse_event({"type": "chunk", "content": answer.note})
+        yield {"type": "chunk", "content": answer.note}
 
     async for chunk in _stream_graph_events(
         compiled,
@@ -930,8 +959,38 @@ async def _resume_agent_stream(
         config=config,
         requester_user_id=requester_user_id,
         user_message=human_input,
+        idle_seconds=_idle_for(config, idle_seconds),
     ):
         yield chunk
+
+
+async def run_agent_to_stream(
+    run_id: str,
+    agent_id: str,
+    message: str,
+    thread_id: str,
+    attachments: list[dict[str, Any]] | None = None,
+    requester_user_id: str | None = None,
+    app: pause_gate.AppAnswer = pause_gate.AppAnswer(),
+) -> dict[str, Any]:
+    """``execute_workflow_to_stream`` for agents: the chat of ``run_standalone_agent_stream`` in a job."""
+    return await _until_stopped(run_id, thread_id, _publish(run_id, thread_id, run_standalone_agent_stream(
+        agent_id, message, thread_id, attachments, requester_user_id, app=app, run_id=run_id,
+        idle_seconds=_idle_seconds(),
+    )))
+
+
+async def _publish(run_id: str, thread_id: str, stream: AsyncIterator[dict[str, Any]]) -> dict[str, Any]:
+    """Publish the events of a chat to the Redis Stream of its run. Returns how it ended."""
+    last: dict[str, Any] = {}
+    async with aclosing(stream) as events:
+        async for event in events:
+            if event["type"] in ("guard_pending", "interrupt") and await was_stopped(run_id):
+                raise RunStoppedError()  # the question has been ended with the release
+            last = event
+            await publish_event(run_id, event)
+    status = {"done": "completed", "interrupt": "interrupted"}.get(last["type"], last["type"])
+    return {**last, "status": status, "thread_id": thread_id}
 
 
 async def resume_agent_to_stream(
@@ -941,16 +1000,24 @@ async def resume_agent_to_stream(
     human_input: str,
     attachments: list[dict[str, Any]] | None,
     requester_user_id: str | None,
-    approval_id: str,
-    interrupt_id: str,
+    approval_id: str | None,
+    interrupt_id: str | None,
+    is_admin: bool = False,
 ) -> dict[str, Any]:
-    """Pass a reviewer's answer on to an agent and publish the rest of its run to a Redis Stream.
+    """Pass an answer on to an agent and publish the rest of its run to a Redis Stream.
 
-    ``resume_workflow_to_stream`` for agents: the answer is for the pause
-    ``interrupt_id`` only, and ``ApprovalOutOfDateError`` is raised, with nothing
-    run, when that has ended or the agent is gone. An approval has no ``attachments``.
+    ``resume_workflow_to_stream`` for agents: with ``approval_id`` the answer is for the
+    pause ``interrupt_id`` only, and ``ApprovalOutOfDateError`` is raised, with nothing
+    run, when that has ended or the agent is gone. Without it the answer was typed.
+    Neither has ``attachments``.
     """
     from app.features.agents import waiting_steps
+
+    if not approval_id:
+        return await _until_stopped(run_id, thread_id, _publish(run_id, thread_id, resume_standalone_agent_stream(
+            agent_id, thread_id, human_input, requester_user_id, pause_gate.AppAnswer(interrupt_id, is_admin), run_id,
+            _idle_seconds(),
+        )))
 
     async def run() -> dict[str, Any]:
         async with _hold(thread_id, run_id) as held:
@@ -984,8 +1051,8 @@ async def _reject_without_agent(
     await pause_gate.end_questions(thread_id)
     await thread_lock.current(thread_id).release()
     await publish_event(run_id, {"type": "thread_id", "thread_id": thread_id})
-    await publish_event(run_id, {"type": "done", "response": REJECTED_WITHOUT_AGENT})
     await save_reply(agent_id, thread_id, REJECTED_WITHOUT_AGENT, [])
+    await publish_event(run_id, {"type": "done", "response": REJECTED_WITHOUT_AGENT})
     return {"status": "completed", "thread_id": thread_id, "response": REJECTED_WITHOUT_AGENT}
 
 
@@ -1029,7 +1096,7 @@ async def _resume_agent_to_stream(
         async with aclosing(_agent_events(
             compiled, answer.query, run_config, get_agent_testing_project_name(agent_name, agent_id),
             agent_id=agent_id, agent_name=agent_name, thread_id=thread_id, config=config,
-            requester_user_id=requester_user_id, user_message=human_input,
+            requester_user_id=requester_user_id, user_message=human_input, idle_seconds=_idle_for(config, _idle_seconds()),
         )) as events:
             await publish_event(run_id, {"type": "thread_id", "thread_id": thread_id})
             async for event in events:
@@ -1039,11 +1106,8 @@ async def _resume_agent_to_stream(
                     last = event
                     await publish_event(run_id, event)
     except asyncio.CancelledError:
-        question = await held.finish(lambda: reviewer_questions.question_left(compiled, run_config, thread_id))
-        if question and last.get("type") not in ("interrupt", "done") and not await was_stopped(run_id):
-            await held.release()
-            for event in _question_events(question, agent_id, thread_id):
-                await publish_event(run_id, event)
+        for event in await _question_left(compiled, run_config, agent_id, thread_id, held, last.get("type", "")):
+            await publish_event(run_id, event)
         raise
     except RunStoppedError:
         raise
@@ -1053,10 +1117,9 @@ async def _resume_agent_to_stream(
     except Exception as exc:
         logger.error("Agent resume failed: agent=%s thread=%s error=%s", agent_id, thread_id, name_for_logs(exc))
         action_note, _ = await stop.end_failed_step(thread_id)
-        said = told_of_failure(exc, action_note)
+        said = _with_note(STALLED, action_note) if isinstance(exc, _NoProgress) else told_of_failure(exc, action_note)
         await held.release()
         await publish_event(run_id, {"type": "error", "message": said, **code_of(exc)})
-        await set_run_ttl(run_id)
         return {"status": "error", "thread_id": thread_id, "error": said, "cut_off": action_note}
     if last["type"] == "done":
         return {**{k: v for k, v in last.items() if k != "type"}, "status": "completed", "thread_id": thread_id}

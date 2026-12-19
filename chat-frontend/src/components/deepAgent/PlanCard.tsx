@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check, X, MessageSquare, Send, Bot, ChevronDown, ChevronUp } from 'lucide-react';
 import type { DeepAgentPlan } from '../../api/deepAgent';
 import { useDeepAgentStore } from '../../stores/deepAgentStore';
@@ -39,6 +39,16 @@ export default function PlanCard({ plan, isNewest, number = 0 }: PlanCardProps) 
   const changesRef = useRef<HTMLButtonElement>(null);
 
   const isActive = isNewest && planStatus === 'awaiting_approval';
+
+  const returned = useDeepAgentStore((s) => s.returned);
+  const takeReturned = useDeepAgentStore((s) => s.takeReturned);
+  // The server did not take the changes that were asked for.
+  useEffect(() => {
+    if (!isActive || !returned) return;
+    setFeedback(returned.text);
+    setShowFeedback(true);
+    takeReturned();
+  }, [isActive, returned, takeReturned]);
 
   const handleReject = () => {
     if (feedback.trim()) {

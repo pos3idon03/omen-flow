@@ -272,7 +272,7 @@ async def test_a_request_to_an_agent_on_the_thread_clears_the_origin_too(agents,
     fake_db.seed("run_origins", {"thread_id": "trigger_1", "event_payload": {}})
     team.says(asks(call("send_mail", "c1", to="a@example.com")))  # it waits for its reviewer, so the turn's end keeps an origin
     events = [e async for e in agent_tester.run_standalone_agent_stream("a-1", "go", thread_id="trigger_1")]
-    assert any('"interrupt"' in e or '"guard_pending"' in e for e in events), events
+    assert any(e["type"] in ("interrupt", "guard_pending") for e in events), events
     assert origins() == []
 
 

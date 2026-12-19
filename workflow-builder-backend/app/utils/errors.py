@@ -36,14 +36,17 @@ def text_for_people(exc: BaseException) -> str:
 
 
 def code_of(exc: BaseException) -> dict[str, Any]:
-    """The ``code`` of ``exc`` as a field, to add to the response or the event that has its text. Empty without one.
+    """What the screens know ``exc`` by, as fields to add to the response or the event that has its text.
 
+    ``refused`` says that certainly nothing was started and nothing will be, so the same text may be sent again.
     ``QuestionNotShownError`` adds the question that is to be shown, when it has one.
     """
     code = exc.code if isinstance(exc, WorkflowBuilderError) else ""
-    if isinstance(exc, QuestionNotShownError) and exc.question:
-        return {"code": code, "question": exc.question}
-    return {"code": code} if code else {}
+    return {
+        **({"code": code} if code else {}),
+        **({"refused": True} if isinstance(exc, ConversationRefusedError) and exc.is_certain else {}),
+        **({"question": exc.question} if isinstance(exc, QuestionNotShownError) and exc.question else {}),
+    }
 
 
 OUT_OF_DATE_MESSAGE = "This request is out of date, so nothing was approved."
@@ -137,6 +140,8 @@ class QuestionUnknownError(WorkflowBuilderError):
 
 class ConversationRefusedError(WorkflowBuilderError):
     """A message was refused before anything changed. The text is meant for its sender."""
+
+    is_certain = True  # that this message started nothing, and never will
 
 
 class ReviewerRequiredError(ConversationRefusedError):
@@ -299,6 +304,33 @@ class AgentNotAllowedError(ConversationRefusedError):
         super().__init__("Not allowed to use this agent", status_code=403)
 
 
+class WorkflowNotAllowedError(ConversationRefusedError):
+    """The caller has no grant for the workflow that they want to run."""
+
+    code = "workflow_not_allowed"
+
+    def __init__(self) -> None:
+        super().__init__("Not allowed to run this workflow", status_code=403)
+
+
+class MessageAnsweredError(ConversationRefusedError):
+    """A run was to begin in the row of a question or of an answer, which stay as they are."""
+
+    code = "message_has_answer"
+
+    def __init__(self) -> None:
+        super().__init__("This message has its answer already. Please send a new one.", status_code=409)
+
+
+class NotAQuestionError(ConversationRefusedError):
+    """Somebody leaves a question, but the message asks none."""
+
+    code = "not_a_question"
+
+    def __init__(self) -> None:
+        super().__init__("This message does not wait for an answer.", status_code=409)
+
+
 class ToolNotAllowedError(ConversationRefusedError):
     """A plan names an extra tool that is gone, or whose setting ``deep_agents`` is off."""
 
@@ -327,6 +359,50 @@ class ThreadBusyError(ConversationRefusedError):
 
     def __init__(self) -> None:
         super().__init__("This conversation is still working on your last message.", status_code=409)
+
+
+class PlanNotWaitingError(ConversationRefusedError):
+    """Another page has approved, answered or replaced this plan."""
+
+    code = "plan_not_waiting"
+
+    def __init__(self) -> None:
+        super().__init__("This plan does not wait for you any more, so nothing was started.", status_code=409)
+
+
+class ChoiceNotOpenError(ConversationRefusedError):
+    """The tools of the agent planner were chosen already, or the person has asked for something else since."""
+
+    code = "choice_not_open"
+
+    def __init__(self) -> None:
+        super().__init__("This choice of tools is not open any more, so nothing was started.", status_code=409)
+
+
+class RequestWithdrawnError(ConversationRefusedError):
+    """The client gave up on this request before it arrived."""
+
+    code = "request_withdrawn"
+
+    def __init__(self) -> None:
+        super().__init__("This message was withdrawn, so it was not sent.", status_code=409)
+
+
+class RequestBeingStartedError(ConversationRefusedError):
+    """Nobody can say yet whether this request, or an earlier one with its id, has started a run. It may still come."""
+
+    code = "request_being_started"
+    is_certain = False
+
+    def __init__(self) -> None:
+        super().__init__("This cannot be started right now. Please try again in a moment.", status_code=503)
+
+
+class NotQueuedError(ConversationRefusedError):
+    """The queue has certainly not taken the job, and what was kept for it is taken back."""
+
+    def __init__(self) -> None:
+        super().__init__("This cannot be started right now. Please try again in a moment.", status_code=503)
 
 
 class RunLockUnavailableError(ConversationRefusedError):

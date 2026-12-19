@@ -305,7 +305,7 @@ ROUTES = sorted(_routes_that_take_files())
 
 
 def test_the_routes_that_take_files_are_found():
-    assert {("POST", "/runs/start"), ("POST", "/runs/resume"), ("POST", "/agents/{agent_id}/chat/stream"),
+    assert {("POST", "/runs/start"), ("POST", "/runs/resume"), ("POST", "/agents/{agent_id}/chat/start"),
             ("POST", "/tools/{tool_id}/playground"), ("POST", "/simulator/suites")} <= set(ROUTES)
 
 
@@ -600,7 +600,7 @@ def begun(monkeypatch, fake_db):
     async def node(config):
         return nothing
 
-    for name in ("create_agent_node", "_compile_agent_graph", "_save_message", "_retrieve_soul_context_safe"):
+    for name in ("create_agent_node", "_compile_agent_graph", "save_question", "_retrieve_soul_context_safe"):
         monkeypatch.setattr(agent_tester, name, nothing)
     monkeypatch.setattr(agent_tester, "_stream_graph_events", graph)
     monkeypatch.setattr(workflow_executor, "_get_or_compile", compiled)

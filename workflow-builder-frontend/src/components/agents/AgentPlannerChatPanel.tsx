@@ -1,26 +1,37 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Bot, ClipboardCheck, Loader2, Send, User, Wrench } from 'lucide-react';
 import Button from '../shared/Button';
 import KeptText from './KeptText';
 import ChatMarkdown from '../shared/ChatMarkdown';
 import MessageExportMenu from '../shared/MessageExportMenu';
 import ConversationExportMenu from '../shared/ConversationExportMenu';
-import {
-  streamAgentPlanner,
-  getPlannerConversation,
-  savePlannerMessage,
-  createPlannerConversation,
-} from '../../api/agents';
+import LostConnection, { type RunConnection } from '../shared/LostConnection';
+import { getPlannerConversation, startAgentPlanner } from '../../api/agents';
+import { askForRun } from '../../api/askForRun';
+import { lookForEnd } from '../../api/lookForEnd';
+import { followRun, terminateRun } from '../../api/runs';
+import { useStop } from '../../hooks/useStop';
+import { sendStop, stopAsked } from '../../stores/unsentStops';
+import { useWaitsForPlace, WAITS_FOR_PLACE } from '../../hooks/useWaitsForPlace';
 import { parsePlannedPrompt, type PlannedPrompt } from '../../utils/parsePlannedPrompt';
-import { NO_LAST_EVENT } from '../../utils/failedRequest';
+import { isLastEvent } from '../../utils/runQuestions';
+import { LOST_REQUEST, mayHaveBegun } from '../../utils/failedRequest';
+import { tookNothing } from '../../utils/tookNothing';
 import type {
   AgentPlannerRequest,
   AgentPlannerStreamEvent,
-  PlannerMessage,
-  PlannerRecommendedTool,
   PlannerAnalysis,
+  PlannerConversation,
+  PlannerRecommendedTool,
+  PlannerToolSelection,
 } from '../../types/agent';
 import { firstPress } from '../../utils/firstPress';
+
+/** The request for a run that is on its way. `stop`: the person does not want that run any more. */
+interface Asked {
+  stop: boolean;
+  run?: ReturnType<typeof askForRun>;
+}
 
 interface AgentPlannerChatPanelProps {
   initialIntent?: string;
@@ -34,19 +45,33 @@ interface AgentPlannerChatPanelProps {
 interface ChatLine {
   role: 'user' | 'assistant';
   content: string;
-  /** The tools that the person ticked for this answer. Not known in an older conversation. */
-  tools?: string[];
+  /** The tools that the person ticked for this answer, and what it was made from. Not known in an older conversation. */
+  tools?: PlannerRecommendedTool[];
+  analysis?: PlannerAnalysis;
 }
 
-interface PendingToolSelection {
-  message: string;
-  plannerAnalysis: Record<string, unknown>;
-  recommendedTools: PlannerRecommendedTool[];
+const PHASES: Record<string, string> = {
+  prompt_generator: 'Generating Prompt',
+  analysis: 'Analyzing Intent',
+  synthesis: 'Synthesizing Prompt',
+};
+
+/** The open conversation is not as it is on the screen. */
+const OUT_OF_DATE = new Set(['thread_busy', 'choice_not_open']);
+
+const NOT_FOLLOWED = 'This run can no longer be followed here, so its saved messages are shown.';
+
+/** With this answer at the end, also when it was saved and read already. */
+function withAnswer(lines: ChatLine[], answer: ChatLine): ChatLine[] {
+  const last = lines[lines.length - 1];
+  const isThere = last?.role === 'assistant' && last.content === answer.content;
+  return [...(isThere ? lines.slice(0, -1) : lines), answer];
 }
 
-/** After one of these nothing more has to come. */
-const LAST_EVENTS = new Set<AgentPlannerStreamEvent['type']>(['awaiting_tool_selection', 'result', 'error', 'done']);
-
+/**
+ * Shows what the planner does on the server, which keeps the conversation. Without this page its run goes on, and it is
+ * followed again when the conversation is opened.
+ */
 export default function AgentPlannerChatPanel({
   initialIntent = '',
   conversationId,
@@ -57,234 +82,244 @@ export default function AgentPlannerChatPanel({
   const [messages, setMessages] = useState<ChatLine[]>([]);
   const [input, setInput] = useState(initialIntent);
   const [running, setRunning] = useState(false);
-  const [phase, setPhase] = useState<string>('');
+  const [isQueued, setQueued] = useState(false);
+  const [connection, setConnection] = useState<RunConnection>('open');
+  const [phase, setPhase] = useState('');
   const [phaseLog, setPhaseLog] = useState<string[]>([]);
-  const [history, setHistory] = useState<PlannerMessage[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
-  const [recommendedTools, setRecommendedTools] = useState<PlannerRecommendedTool[]>([]);
-  const [analysis, setAnalysis] = useState<PlannerAnalysis | null>(null);
-  const [toolSelection, setToolSelection] = useState<PendingToolSelection | null>(null);
+  const [isNotLoaded, setNotLoaded] = useState(false);
+  const [toolSelection, setToolSelection] = useState<PlannerToolSelection | null>(null);
   const [selectedToolSet, setSelectedToolSet] = useState<Set<string>>(new Set());
-  /** Why the last request gave nothing. It is no answer, so it is not saved and not sent to the planner. */
-  const [problem, setProblem] = useState<{ text: string; conversationId: string | null } | null>(null);
+  /** Why the last request gave nothing. */
+  const [problem, setProblem] = useState('');
+  const [notice, setNotice] = useState('');
   const scrollRef = useRef<HTMLDivElement>(null);
-  const controllerRef = useRef<AbortController | null>(null);
   const autoStartedRef = useRef(false);
-  const activeConvIdRef = useRef<string | null>(conversationId);
-  const lastIntentRef = useRef('');
-  const historyRef = useRef<PlannerMessage[]>([]);
+  /** Ends the reading for the conversation on the screen: its history, its request and its run. */
+  const readingRef = useRef(new AbortController());
+  /** The conversation on the screen. Null for a new one, undefined for none yet. */
+  const shownRef = useRef<string | null>();
+  const runIdRef = useRef<string | null>(null);
+  const startRef = useRef<Asked>({ stop: false });
+  const onCreatedRef = useRef(onConversationCreated);
+  onCreatedRef.current = onConversationCreated;
 
-  activeConvIdRef.current = conversationId;
+  const { stopping, stop, reset } = useStop({
+    isWaiting: () => false,
+    onStopped: () => {},
+    onLeave: setProblem,
+    onMessage: (text, failed) => (failed ? setProblem(text) : setNotice(text)),
+  });
 
-  useEffect(() => {
-    historyRef.current = history;
-  }, [history]);
+  const waitsForPlace = useWaitsForPlace(running && isQueued && connection === 'open');
+  const last = messages[messages.length - 1];
+  const analysis = toolSelection?.analysis ?? last?.analysis;
+  const proposedTools = toolSelection?.recommended_tools ?? [];
+  const usedTools = last?.tools ?? [];
 
-  const phaseLabel = useMemo(() => {
-    if (!phase) return '';
-    if (phase === 'prompt_generator') return 'Generating Prompt';
-    if (phase === 'analysis') return 'Analyzing Intent';
-    if (phase === 'synthesis') return 'Synthesizing Prompt';
-    return phase;
-  }, [phase]);
+  useLayoutEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+  }, [messages, phaseLog, problem, notice, toolSelection]);
 
-  const scrollToBottom = useCallback(() => {
-    if (scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-    }
+  const newReading = useCallback(() => {
+    readingRef.current.abort();
+    readingRef.current = new AbortController();
+    return readingRef.current.signal;
   }, []);
 
-  useEffect(() => {
-    scrollToBottom();
-  }, [messages, phaseLog, problem, scrollToBottom, toolSelection]);
-
-  useEffect(() => {
-    if (!conversationId) {
-      setMessages([]);
-      setHistory([]);
-      return;
-    }
-    let cancelled = false;
-    setLoadingHistory(true);
-    getPlannerConversation(conversationId)
-      .then((conv) => {
-        if (cancelled) return;
-        const lines: ChatLine[] = conv.messages.map((m) => ({
-          role: m.role,
-          content: m.content,
-        }));
-        const hist: PlannerMessage[] = conv.messages.map((m) => ({
-          role: m.role,
-          content: m.content,
-        }));
-        setMessages(lines);
-        setHistory(hist);
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setMessages([]);
-          setHistory([]);
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingHistory(false);
-      });
-    return () => { cancelled = true; };
-  }, [conversationId]);
-
-  const persistMessage = useCallback(async (role: 'user' | 'assistant', content: string) => {
-    let convId = activeConvIdRef.current;
-    if (!convId) {
-      try {
-        const titlePreview = content.slice(0, 60) || 'New Planner Chat';
-        const conv = await createPlannerConversation(titlePreview);
-        convId = conv.id;
-        activeConvIdRef.current = convId;
-        onConversationCreated?.(convId);
-      } catch {
-        return;
-      }
-    }
-    try {
-      await savePlannerMessage(convId, { role, content });
-    } catch {
-      /* best effort */
-    }
-  }, [onConversationCreated]);
-
-  const appendAssistant = useCallback((content: string, tools?: string[]) => {
-    setMessages((prev) => [...prev, { role: 'assistant' as const, content, tools }]);
-    setHistory((prev) => {
-      const next: PlannerMessage[] = [...prev, { role: 'assistant', content }];
-      historyRef.current = next;
-      return next;
-    });
-    persistMessage('assistant', content);
-  }, [persistMessage]);
-
-  const fail = useCallback((text: string) => {
-    setProblem({ text, conversationId: activeConvIdRef.current });
+  const choose = useCallback((selection: PlannerToolSelection | null) => {
+    setToolSelection(selection);
+    setSelectedToolSet(new Set(selection?.recommended_tools?.map((t) => t.name)));
   }, []);
 
-  const handleEvent = useCallback((event: AgentPlannerStreamEvent) => {
-    if (event.type === 'phase_start') {
-      setPhase(event.phase || '');
-      setPhaseLog((prev) => [...prev, `Start: ${event.phase || 'unknown'}`]);
-      return;
-    }
-    if (event.type === 'phase_update') {
-      if (event.content) {
-        setPhaseLog((prev) => [...prev, event.content || '']);
+  /** `intent` is what was sent. It goes back into the box when the server has taken nothing. */
+  const fail = useCallback((reason: { message?: string; content?: string }, intent = '') => {
+    setRunning(false);
+    setProblem(mayHaveBegun(reason) ? LOST_REQUEST : reason.content || reason.message || 'The planner failed.');
+    if (!intent || !tookNothing(reason)) return;
+    setMessages((prev) => (prev[prev.length - 1]?.role === 'user' ? prev.slice(0, -1) : prev));
+    setInput((now) => now || intent);
+  }, []);
+
+  const loadRef = useRef<(id: string, isUnseen?: boolean) => void>(() => {});
+
+  /** Follows a run from its first event. */
+  const follow = useCallback((runId: string, id: string, signal: AbortSignal, intent?: string) => {
+    runIdRef.current = runId;
+    setRunning(true);
+    setQueued(true);
+    setConnection('open');
+    setPhase('');
+    setPhaseLog([]);
+    let hasResult = false;
+    const end = lookForEnd(runId, () => loadRef.current(id, true), Date.now());
+    const log = (line: string) => setPhaseLog((prev) => [...prev, line]);
+    const onEvent = (event: AgentPlannerStreamEvent) => {
+      end.onEvent(event.type);
+      setQueued(false);
+      if (event.type === 'phase_start') {
+        setPhase(event.phase || '');
+        log(`Start: ${event.phase || 'unknown'}`);
+      } else if (event.type === 'phase_update') {
+        if (event.content) log(event.content);
+      } else if (event.type === 'phase_done') {
+        log(`Done: ${event.phase || 'unknown'}`);
+      } else if (event.type === 'awaiting_tool_selection') {
+        hasResult = true;
+        choose(event);
+      } else if (event.type === 'result' && event.content) {
+        hasResult = true;
+        choose(null);
+        const answer: ChatLine = {
+          role: 'assistant', content: event.content, tools: event.recommended_tools, analysis: event.analysis,
+        };
+        setMessages((prev) => withAnswer(prev, answer));
+      } else if (event.type === 'terminated') {
+        setNotice(event.message || 'This was stopped.');
+      } else if (event.type === 'error') {
+        fail(event, intent);
       }
-      return;
-    }
-    if (event.type === 'phase_done') {
-      setPhaseLog((prev) => [...prev, `Done: ${event.phase || 'unknown'}`]);
-      return;
-    }
-    if (event.type === 'awaiting_tool_selection') {
-      const rec = event.recommended_tools ?? [];
-      setToolSelection({
-        message: event.message || '',
-        plannerAnalysis: event.planner_analysis ?? {},
-        recommendedTools: rec,
-      });
-      setSelectedToolSet(new Set(rec.map((t) => t.name)));
-      if (event.analysis) {
-        setAnalysis(event.analysis);
-      }
+      if (!isLastEvent(event.type)) return;
+      reset();
       setRunning(false);
-      appendAssistant(
-        `${event.message || 'Select which MCP tools to include in the agent prompt, then confirm.'}`,
-      );
-      return;
-    }
-    if (event.type === 'result' && event.content) {
-      setToolSelection(null);
-      appendAssistant(event.content, event.recommended_tools?.map((t) => t.name));
-      if (event.recommended_tools?.length) {
-        setRecommendedTools(event.recommended_tools);
-      }
-      if (event.analysis) {
-        setAnalysis(event.analysis);
-      }
-      return;
-    }
-    if (event.type === 'error') {
-      fail(event.content || 'The planner failed.');
-    }
-  }, [appendAssistant, fail]);
-
-  const ask = useCallback((request: AgentPlannerRequest) => {
-    let isOver = false;
-    setProblem(null);
-    controllerRef.current = streamAgentPlanner(
-      request,
-      (event) => {
-        isOver ||= LAST_EVENTS.has(event.type);
-        handleEvent(event);
-      },
-      (err) => {
-        if (!isOver) fail(err.message);
-        // The sign-in has ended: the text waits in the box for the next one.
-        if ((err as { status?: number }).status === 401) setInput((now) => now || lastIntentRef.current);
-        setRunning(false);
-      },
-      () => {
-        if (!isOver) fail(NO_LAST_EVENT);
-        setRunning(false);
-      },
-    );
-  }, [fail, handleEvent]);
-
-  const runPlanner = useCallback((intent: string) => {
-    const trimmed = intent.trim();
-    if (!trimmed || running) return;
-
-    lastIntentRef.current = trimmed;
-    setRunning(true);
-    setPhase('');
-    setPhaseLog([]);
-    setRecommendedTools([]);
-    setAnalysis(null);
-    setToolSelection(null);
-    const nextHistory = [...historyRef.current, { role: 'user' as const, content: trimmed }];
-    setHistory(nextHistory);
-    historyRef.current = nextHistory;
-    setMessages((prev) => [...prev, { role: 'user' as const, content: trimmed }]);
-    persistMessage('user', trimmed);
-    setInput('');
-
-    ask({ intent: trimmed, conversation_history: nextHistory, include_tool_recommendations: true });
-  }, [ask, persistMessage, running]);
-
-  const runPlannerSynthesis = useCallback(() => {
-    if (!toolSelection || running) return;
-    const intent = lastIntentRef.current.trim();
-    if (!intent) return;
-
-    setRunning(true);
-    setPhase('');
-    setPhaseLog([]);
-
-    ask({
-      intent,
-      conversation_history: historyRef.current,
-      include_tool_recommendations: true,
-      planner_analysis: toolSelection.plannerAnalysis,
-      selected_tool_names: Array.from(selectedToolSet),
+      // It was stopped when its result was saved already.
+      if (event.type === 'done' && !hasResult) loadRef.current(id);
+    };
+    const controller = followRun(runId, (event) => onEvent(event as AgentPlannerStreamEvent), fail, undefined, undefined, (next) => {
+      setConnection(next);
+      end.onConnection(next, signal);
     });
-  }, [ask, running, selectedToolSet, toolSelection]);
+    signal.addEventListener('abort', () => controller.abort());
+  }, [choose, fail, reset]);
+
+  /** Reads a conversation, and the run or the choice of tools that is open in it. `isUnseen`: its run ended meanwhile. */
+  const load = useCallback((id: string, isUnseen = false) => {
+    const signal = newReading();
+    setRunning(false);
+    setNotLoaded(false);
+    setLoadingHistory(true);
+    getPlannerConversation(id).then((conv: PlannerConversation) => {
+      if (signal.aborted) return;
+      setLoadingHistory(false);
+      // A choice of tools is shown as such while it is open, and how the last run ended below it.
+      const lines = conv.messages.filter((m) => m.metadata?.type !== 'tool_selection');
+      const end = lines[lines.length - 1]?.metadata?.type;
+      if (end === 'error') setProblem(lines.pop()!.content);
+      if (end === 'stopped') setNotice(lines.pop()!.content);
+      setMessages(lines.map(({ role, content, metadata }) => ({
+        role, content, tools: metadata?.recommended_tools, analysis: metadata?.analysis,
+      })));
+      choose(conv.tool_selection ?? null);
+      if (conv.running_run_id) follow(conv.running_run_id, id, signal);
+      else if (isUnseen && !conv.tool_selection && !end) setNotice(NOT_FOLLOWED);
+    }, (err: Error) => {
+      if (signal.aborted) return;
+      setLoadingHistory(false);
+      setNotLoaded(true);
+      setProblem(err.message || 'The conversation could not be loaded.');
+    });
+  }, [choose, follow, newReading]);
+  loadRef.current = load;
+
+  useEffect(() => {
+    // What was begun here is on the screen already.
+    if (conversationId === shownRef.current) return;
+    shownRef.current = conversationId;
+    newReading();
+    reset();
+    setRunning(false);
+    setLoadingHistory(false);
+    setNotLoaded(false);
+    setMessages([]);
+    choose(null);
+    setPhaseLog([]);
+    setProblem('');
+    setNotice('');
+    if (conversationId) load(conversationId);
+  }, [conversationId, choose, load, newReading, reset]);
+
+  useEffect(() => () => {
+    readingRef.current.abort();
+    shownRef.current = undefined;
+  }, []);
+
+  /** Asks the server for a run, once, and follows it. */
+  const ask = useCallback(async (request: AgentPlannerRequest, isNewIntent: boolean) => {
+    const signal = newReading();
+    const starting: Asked = { stop: false };
+    const intent = isNewIntent ? request.intent : undefined;
+    const askedIn = shownRef.current ?? null;
+    startRef.current = starting;
+    runIdRef.current = null;
+    reset();
+    setRunning(true);
+    setQueued(false);
+    setConnection('open');
+    setPhase('');
+    setPhaseLog([]);
+    setProblem('');
+    setNotice('');
+    try {
+      starting.run = askForRun(
+        (requestId) => startAgentPlanner(request, askedIn, requestId),
+        // A stop that was pressed is also for a request whose panel is closed.
+        () => !signal.aborted || starting.stop,
+        () => setConnection('unsent'),
+      );
+      const run = await starting.run;
+      if (!run || signal.aborted) return;
+      const id = run.conversation_id!;
+      shownRef.current = id;
+      if (id !== askedIn) onCreatedRef.current?.(id);
+      follow(run.run_id, id, signal, intent);
+    } catch (err) {
+      if (!signal.aborted) {
+        reset();
+        fail(err as Error, intent);
+        // For example one from another tab.
+        if (askedIn && OUT_OF_DATE.has((err as { code?: string }).code ?? '')) loadRef.current(askedIn);
+      } else if (intent && tookNothing(err)) setInput((now) => now || intent);
+    }
+  }, [fail, follow, newReading, reset]);
+
+  const runPlanner = useCallback((text: string) => {
+    const intent = text.trim();
+    if (!intent || running || loadingHistory) return;
+    choose(null);
+    setMessages((prev) => [...prev, { role: 'user', content: intent }]);
+    setInput('');
+    void ask({ intent, include_tool_recommendations: true }, true);
+  }, [ask, choose, loadingHistory, running]);
+
+  const runPlannerSynthesis = () => {
+    const intent = messages.filter((m) => m.role === 'user').pop()?.content;
+    if (!toolSelection || running || !intent) return;
+    void ask({
+      intent,
+      include_tool_recommendations: true,
+      selected_tool_names: Array.from(selectedToolSet),
+    }, false);
+  };
 
   useEffect(() => {
     if (!initialIntent.trim() || autoStartedRef.current) return;
-    autoStartedRef.current = true;
-    runPlanner(initialIntent);
+    // Not from an effect that React runs twice: the first request would be one that nobody follows.
+    const timer = setTimeout(() => {
+      autoStartedRef.current = true;
+      runPlanner(initialIntent);
+    });
+    return () => clearTimeout(timer);
   }, [initialIntent, runPlanner]);
 
   const handleStop = () => {
-    controllerRef.current?.abort();
-    setRunning(false);
+    const runId = runIdRef.current;
+    setProblem('');
+    if (runId) void stop(() => sendStop(() => terminateRun(runId)));
+    else {
+      const asked = startRef.current;
+      asked.stop = true;
+      void stop(() => stopAsked(asked.run, terminateRun));
+    }
   };
 
   const toggleTool = (name: string) => {
@@ -297,8 +332,7 @@ export default function AgentPlannerChatPanel({
   };
 
   const selectAllTools = () => {
-    if (!toolSelection) return;
-    setSelectedToolSet(new Set(toolSelection.recommendedTools.map((t) => t.name)));
+    setSelectedToolSet(new Set(proposedTools.map((t) => t.name)));
   };
 
   const clearAllTools = () => {
@@ -312,12 +346,15 @@ export default function AgentPlannerChatPanel({
         <div className="flex items-center gap-2">
           <Bot size={14} className="text-spotify-green" />
           <span className="text-xs font-medium text-spotify-white">Agent Planner</span>
-          {running && (
-            <span className="text-[10px] text-spotify-green flex items-center gap-1">
-              <Loader2 size={10} className="animate-spin" />
-              {phaseLabel || 'Running'}
-            </span>
-          )}
+          {/* Always there, so that a change in it is read aloud. */}
+          <span role={active ? 'status' : undefined} className="text-xs text-spotify-green flex items-center gap-1">
+            {running && (
+              <>
+                <Loader2 size={12} aria-hidden className="shrink-0 animate-spin motion-reduce:animate-none" />
+                {waitsForPlace ? WAITS_FOR_PLACE : PHASES[phase] || phase || 'Thinking…'}
+              </>
+            )}
+          </span>
         </div>
         {messages.length > 0 && (
           <ConversationExportMenu
@@ -328,8 +365,9 @@ export default function AgentPlannerChatPanel({
 
       <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-3 space-y-3 min-h-0">
         {loadingHistory && (
-          <div className="flex justify-center py-4">
-            <Loader2 size={16} className="animate-spin text-spotify-lightgray" />
+          <div role="status" className="flex items-center justify-center gap-2 py-4 text-xs text-spotify-silver">
+            <Loader2 size={16} aria-hidden className="animate-spin" />
+            Loading the conversation...
           </div>
         )}
         {messages.map((msg, idx) => {
@@ -353,7 +391,7 @@ export default function AgentPlannerChatPanel({
                         <Button
                           size="sm"
                           type="button"
-                          onClick={() => onUsePrompt?.({ ...planned, tools: msg.tools ?? planned.tools })}
+                          onClick={() => onUsePrompt?.({ ...planned, tools: msg.tools?.map((t) => t.name) ?? planned.tools })}
                         >
                           <ClipboardCheck size={12} />
                           Use this prompt
@@ -389,14 +427,14 @@ export default function AgentPlannerChatPanel({
               <Wrench size={12} className="text-spotify-green" />
               <p className="text-xs font-medium text-spotify-green">Confirm MCP tools</p>
             </div>
-            <p className="text-[11px] text-spotify-silver">{toolSelection.message}</p>
+            <p className="text-[11px] text-spotify-silver">{toolSelection.message || 'Select which MCP tools to include in the agent prompt, then confirm.'}</p>
             <div className="space-y-2 max-h-48 overflow-y-auto">
-              {toolSelection.recommendedTools.length === 0 ? (
+              {proposedTools.length === 0 ? (
                 <p className="text-[11px] text-spotify-silver">
                   No tools were proposed for this intent. You can still generate a prompt without MCP tools.
                 </p>
               ) : (
-                toolSelection.recommendedTools.map((tool) => (
+                proposedTools.map((tool) => (
                 <label
                   key={tool.name}
                   className="flex items-start gap-2 cursor-pointer rounded border border-spotify-gray/40 bg-spotify-darkgray/50 p-2"
@@ -466,14 +504,14 @@ export default function AgentPlannerChatPanel({
           </div>
         )}
 
-        {!toolSelection && recommendedTools.length > 0 && (
+        {!toolSelection && usedTools.length > 0 && (
           <div className="rounded-lg border border-spotify-green/30 bg-spotify-green/5 p-3 space-y-2">
             <div className="flex items-center gap-1.5">
               <Wrench size={12} className="text-spotify-green" />
               <p className="text-xs font-medium text-spotify-green">Tools in this prompt</p>
             </div>
             <div className="space-y-1.5">
-              {recommendedTools.map((tool, idx) => (
+              {usedTools.map((tool, idx) => (
                 <div key={idx} className="flex flex-col gap-0.5">
                   <span className="text-[11px] font-medium text-spotify-white">{tool.name}</span>
                   <span className="text-[11px] text-spotify-silver">{tool.reason}</span>
@@ -483,8 +521,22 @@ export default function AgentPlannerChatPanel({
           </div>
         )}
 
-        {problem && (!problem.conversationId || problem.conversationId === conversationId) && (
-          <p role="alert" className="text-sm text-spotify-red break-words">{problem.text}</p>
+        {running && (
+          <LostConnection connection={connection} goesOn="The planner keeps working on the server." isHidden={!active} />
+        )}
+        {notice && <p role="status" className="text-xs text-spotify-silver">{notice}</p>}
+        {problem && <p role="alert" className="text-sm text-spotify-red break-words">{problem}</p>}
+        {isNotLoaded && conversationId && (
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => {
+              setProblem('');
+              load(conversationId);
+            }}
+          >
+            Try again
+          </Button>
         )}
       </div>
 
@@ -498,17 +550,20 @@ export default function AgentPlannerChatPanel({
               runPlanner(input);
             }
           }}
+          aria-label="What the agent should do"
           placeholder="Describe what the agent should do..."
           className="flex-1 spotify-input text-sm"
-          disabled={running || !!toolSelection}
+          disabled={running || loadingHistory || isNotLoaded || !!toolSelection}
         />
         {running ? (
-          <Button size="sm" variant="danger" onClick={firstPress(handleStop)}>Stop</Button>
+          <Button size="sm" variant="danger" onClick={firstPress(handleStop)} disabled={stopping}>
+            {stopping ? 'Stopping...' : 'Stop'}
+          </Button>
         ) : (
           <Button
             size="sm"
             onClick={() => runPlanner(input)}
-            disabled={!input.trim() || !!toolSelection}
+            disabled={!input.trim() || loadingHistory || isNotLoaded || !!toolSelection}
           >
             <Send size={12} />
             Generate

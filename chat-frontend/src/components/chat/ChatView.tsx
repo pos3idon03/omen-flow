@@ -7,7 +7,7 @@ import Button from '../shared/Button';
 import InterruptPrompt from './InterruptPrompt';
 import WorkflowConfirmation from './WorkflowConfirmation';
 import { useChatStore } from '../../stores/chatStore';
-import { isRunningHere, openQuestionIn } from '../../stores/runTurn';
+import { isRunningHere, openProposalIn, openQuestionIn } from '../../stores/runTurn';
 import { useFocusAfterQuestion } from '../../hooks/useFocusAfterQuestion';
 import { useAuthStore } from '../../stores/authStore';
 
@@ -17,7 +17,6 @@ export default function ChatView() {
   const messages = useChatStore((s) => s.getActiveMessages());
   const running = useChatStore(isRunningHere);
   const loadingHistory = useChatStore((s) => s.loadingHistory);
-  const proposal = useChatStore((s) => (s.pendingRouteMatch?.conversationId === s.activeConversationId ? s.pendingRouteMatch : null));
   const loadError = useChatStore((s) => (activeId ? s.historyErrors[activeId] : undefined));
   const isLoaded = useChatStore((s) => !!activeId && activeId in s.hasMore);
   const reloadHistory = useChatStore((s) => s.reloadHistory);
@@ -25,11 +24,12 @@ export default function ChatView() {
   const user = useAuthStore((s) => s.user);
   const boxRef = useRef<HTMLDivElement>(null);
   const question = openQuestionIn(messages);
+  const proposal = openProposalIn(messages);
   useFocusAfterQuestion(!!question, running, boxRef);
 
   const hasJobPosition = !!selectedJobPositionId;
   const canSend = hasJobPosition || !!activeId;
-  const isEmpty = messages.length === 0 && !running && !proposal;
+  const isEmpty = messages.length === 0 && !running;
   const isLoading = isEmpty && !loadError && (activeId ? !isLoaded : loadingHistory);
   const isWelcome = isEmpty && !activeId && !isLoading;
 
@@ -38,7 +38,7 @@ export default function ChatView() {
   if (isLoading) {
     return (
       <div role="status" className="flex-1 flex items-center justify-center bg-white">
-        <Loader2 size={28} className="text-spotify-green animate-spin" aria-hidden />
+        <Loader2 size={28} className="text-spotify-green animate-spin motion-reduce:animate-none" aria-hidden />
         <span className="sr-only">Loading the conversation...</span>
       </div>
     );
@@ -52,6 +52,26 @@ export default function ChatView() {
   );
   // Nobody knows here what was asked last, so nothing can be sent.
   if (isEmpty && failedLoad) return <div className="flex-1 flex items-center justify-center bg-white">{failedLoad}</div>;
+
+  const shownNotice = notice && notice.conversationId === activeId && (
+    <p
+      role={notice.failed ? 'alert' : 'status'}
+      className={`shrink-0 px-5 pt-3 text-sm break-words ${notice.failed ? 'text-spotify-red' : 'text-spotify-silver'}`}
+    >
+      {notice.text}
+      {notice.planId && (
+        <>
+          {' '}
+          <Link
+            to={`/deep-agent/${notice.planId}`}
+            className="font-medium text-spotify-green underline rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green"
+          >
+            Open the plan
+          </Link>
+        </>
+      )}
+    </p>
+  );
 
   if (isWelcome && hasJobPosition) {
     return (
@@ -68,6 +88,7 @@ export default function ChatView() {
           </p>
         </div>
         <div className="w-full max-w-[720px] shrink-0 animate-fadeIn" style={{ animationDelay: '0.15s' }}>
+          {shownNotice}
           <ChatInput disabled={!canSend} />
         </div>
         <div className="flex-1" />
@@ -98,29 +119,11 @@ export default function ChatView() {
 
       {proposal && !running && (
         <div className="min-h-[96px] max-h-[60%] overflow-y-auto border-t border-spotify-gray">
-          <WorkflowConfirmation pending={proposal} />
+          <WorkflowConfirmation key={proposal.id} proposal={proposal.proposal!} />
         </div>
       )}
 
-      {notice && notice.conversationId === activeId && (
-        <p
-          role={notice.failed ? 'alert' : 'status'}
-          className={`shrink-0 px-5 pt-3 text-sm break-words ${notice.failed ? 'text-spotify-red' : 'text-spotify-silver'}`}
-        >
-          {notice.text}
-          {notice.planId && (
-            <>
-              {' '}
-              <Link
-                to={`/deep-agent/${notice.planId}`}
-                className="font-medium text-spotify-green underline rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green"
-              >
-                Open the plan
-              </Link>
-            </>
-          )}
-        </p>
-      )}
+      {shownNotice}
 
       {/* A reviewer answers, not the person here. */}
       {!(question?.question?.forReviewer && !running) && (

@@ -4,16 +4,17 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import AgentChatPanel from '../components/agents/AgentChatPanel';
 import ExecuteModal from '../components/modals/ExecuteModal';
-import { streamAgentChat } from '../api/agents';
+import { startAgentRun } from '../api/agents';
 import { startRun } from '../api/runs';
 
 vi.mock('../api/execution', () => ({ uploadAttachment: vi.fn(), terminateThread: vi.fn() }));
 vi.mock('../api/approvals', () => ({ listApprovals: vi.fn() }));
 vi.mock('../api/runs', () => ({
   startRun: vi.fn(), resumeRun: vi.fn(), followRun: vi.fn(), terminateRun: vi.fn(), getRunStatus: vi.fn(),
+  getLatestRun: vi.fn().mockResolvedValue(null),
 }));
 vi.mock('../api/agents', () => ({
-  streamAgentChat: vi.fn(), resumeAgentChat: vi.fn(), getChatHistory: vi.fn().mockResolvedValue({ thread_id: 't', messages: [] }),
+  startAgentRun: vi.fn(), resumeAgentRun: vi.fn(), getChatHistory: vi.fn().mockResolvedValue({ thread_id: 't', messages: [] }),
 }));
 
 describe('a text that is typed for an agent or a workflow', () => {
@@ -21,12 +22,12 @@ describe('a text that is typed for an agent or a workflow', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(streamAgentChat).mockReturnValue(new AbortController());
+    vi.mocked(startAgentRun).mockReturnValue(new Promise(() => {}));
     vi.mocked(startRun).mockReturnValue(new Promise(() => {}));
   });
 
   it.each([
-    ['an agent', () => <AgentChatPanel agentId="a1" />, 'Type a message...', () => vi.mocked(streamAgentChat).mock.calls],
+    ['an agent', () => <AgentChatPanel agentId="a1" />, 'Type a message...', () => vi.mocked(startAgentRun).mock.calls],
     ['a workflow', () => <ExecuteModal open workflowId="wf" onClose={vi.fn()} />, 'Enter your message...', () => vi.mocked(startRun).mock.calls],
   ] as [string, () => JSX.Element, string, () => unknown[][]][])('is sent complete to %s, and not at all when it is only spaces', async (_what, page, name, sent) => {
     const user = userEvent.setup();

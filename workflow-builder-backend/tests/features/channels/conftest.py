@@ -1,16 +1,11 @@
 """The General Assistant that a personal bot without workflows answers with."""
 
-import json
 from typing import Any
 
 import pytest
 
 from app.features.agents.general_agent import _SOURCES, GENERAL_AGENT_ID
 from app.features.workflow import agent_tester, pause_gate
-
-
-def sse(**event: Any) -> str:
-    return f"data: {json.dumps(event)}\n\n"
 
 
 class Assistant:
@@ -31,15 +26,14 @@ class Assistant:
     async def __call__(self, **kwargs: Any):
         self.calls.append(kwargs)
         thread = kwargs["thread_id"]
-        yield sse(type="thread_id", thread_id=thread)
-        yield ": keepalive\n\n"
+        yield {"type": "thread_id", "thread_id": thread}
         if thread in self.questions:
-            yield sse(type="error", message="This conversation waits for an answer.")
+            yield {"type": "error", "message": "This conversation waits for an answer."}
             return
         for event in self.ends:
             if event["type"] == "interrupt":
                 self.questions.add(thread)
-            yield sse(**event)
+            yield event
         if self.raises:
             raise self.raises
 

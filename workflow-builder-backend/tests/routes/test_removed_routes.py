@@ -41,6 +41,8 @@ async def test_removed_get_routes_are_gone(client, path):
         "/chat/route",
         "/chat/route/stream",
         "/chat/threads/t-1/resume/stream",
+        "/deep-agent/plan/stream",
+        "/agents/planner/stream",
         "/deep-agent/execute/stream",
         "/deep-agent/execute/resume/stream",
         "/governance/kill/w1",

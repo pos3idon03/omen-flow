@@ -1,8 +1,6 @@
 """Reading files can take minutes. The chat hears at once that it goes on, and when the person leaves it stops."""
 
 import asyncio
-import json
-from contextlib import aclosing
 
 import pytest
 
@@ -61,28 +59,6 @@ async def test_the_thread_comes_first_and_then_each_file(chat, reading):  # noqa
     assert given.index("text of a.pdf") < given.index("text of b.pdf") < given.index("read\n")
 
 
-async def test_the_connection_stays_alive_while_a_file_is_read(chat, reading, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(agent_tester, "_HEARTBEAT_INTERVAL_S", 0.05)
-    reading.seconds = 0.3
-    chat.model.script[:] = ["Done."]
-    async with aclosing(stream(attached("a.pdf"))) as chunks:
-        sent = [chunk async for chunk in chunks]
-    begin, end = (next(i for i, chunk in enumerate(sent) if kind in chunk) for kind in ("doc_progress", "doc_done"))
-    assert end - begin > 2 and set(sent[begin + 1:end]) == {": keepalive\n\n"}
-
-
-async def test_who_leaves_stops_the_reading(chat, reading, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(agent_tester, "_HEARTBEAT_INTERVAL_S", 0.05)
-    reading.seconds = 5
-    chunks = stream(attached("a.pdf"))
-    async for chunk in chunks:
-        if "keepalive" in chunk:
-            break
-    assert reading.ended == 0
-    await asyncio.wait_for(chunks.aclose(), 2)
-    assert reading.ended == 1 and chat.model.calls == []
-
-
 async def test_a_stopped_request_stops_the_reading(chat, reading):  # noqa: F811
     reading.seconds = 5
 
@@ -107,8 +83,8 @@ async def test_stop_ends_the_reading_and_the_run(chat, reading, when):  # noqa: 
         await asyncio.sleep(0.2 if reading.seconds else 0)
         assert (await stop.stop_thread(sent[0]["thread_id"])).stopped
 
-    async for chunk in stream(attached("a.pdf"), attached("b.pdf")):
-        sent.append(json.loads(chunk[6:]))
+    async for event in stream(attached("a.pdf"), attached("b.pdf")):
+        sent.append(event)
         if sent[-1]["type"] == ("doc_progress" if reading.seconds else "doc_done") and not stops:
             stops = asyncio.create_task(stop_it())
             if not reading.seconds:
@@ -134,6 +110,6 @@ async def test_an_error_of_the_reading_is_still_raised(chat, reading):  # noqa: 
 async def test_a_file_of_somebody_else_is_refused_before_anything_is_sent(chat, reading):  # noqa: F811
     sent = []
     with pytest.raises(WorkflowBuilderError):
-        async for chunk in stream(attached("a.pdf", owner="ben")):
-            sent.append(chunk)
+        async for event in stream(attached("a.pdf", owner="ben")):
+            sent.append(event)
     assert sent == [] and reading.ended == 0

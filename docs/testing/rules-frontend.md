@@ -14,7 +14,7 @@ Run the tests of an app with `npm test` in its folder.
 | The person who waits sees who must answer | `chatReviewer` | `agentChatReviewer`, `executeModalWaiting` |
 | While a reviewer is asked, no text can be typed, so typing never answers for them | `chatReviewer` | `agentChatReviewer`, `executeModalWaiting` |
 | A tool is approved only with a button, never with a typed "yes" | `chatQuestions` | `agentChatReviewer`, `executeModalWaiting` |
-| An answer names its question | `chatQuestions`, `resumeInterrupt` | `answerNamesQuestion` |
+| An answer names its question | `chatQuestions` | `answerNamesQuestion` |
 | An answer to an outdated question approves nothing: the open question is shown instead | `chatQuestions`, `runQuestions` | `agentChatReviewer`, `executeModalWaiting`, `runQuestions` |
 | One press is one answer, also with a double click | `onePress` | `onePress` |
 | Two tabs: a question that was answered in one is replaced or closed in the other | `chatQuestions`, `approvalRowDialog` | `agentChatReviewer`, `executeModalWaiting` |
@@ -23,8 +23,9 @@ Run the tests of an app with `npm test` in its folder.
 | What is not shown in full cannot be approved, only rejected | `chatQuestions`, `components/approvals/__tests__/ApprovalDetailModal` | `ApprovalsPage`, `executeModalWaiting` |
 | A warning that the action may be partly done stands above the action | `components/approvals/__tests__/ApprovalDetailModal` | `ApprovalsPage`, `agentChatGuards` |
 | A tool that keeps failing: "Try again" or "Go on without it", never "Approved" | `chatReviewer`, `components/approvals/__tests__/ApprovalDetailModal` | `ApprovalsPage`, `executeModalWaiting` |
+| A question that was left or closed stays closed after a reload and on another device; the server is told until it has heard it | `chatReviewer` | - |
 | A closed question says why, and is not called stopped or answered | `chatReviewer`, `approvalText` | `ApprovalsPage`, `executeModalWaiting`, `approvalText` |
-| A question that was answered so long ago that the rest has expired can be left | `chatReviewer` | `agentChatReviewer`, `executeModalWaiting` |
+| A question that was answered so long ago that the rest has expired can be left | `chatReviewer` | `executeModalWaiting`; the test chat shows what is saved: `agentChatReviewer` |
 | A waiting page asks for the state once a minute, not while it is hidden, and stops with the first event | `waitForReviewer` | `waitForReviewer` |
 | A list stays on its page when it is read again | `components/approvals/__tests__/ApprovalColumn` | - |
 
@@ -32,19 +33,28 @@ Run the tests of an app with `npm test` in its folder.
 
 | Rule | Test in the chat | Test in the builder |
 | --- | --- | --- |
-| Stop while it works, while it waits, and before the run has an id | `runEnds`, `chatReviewer`, `planWaits` | `agentChatReviewer`, `executeModalWaiting` |
+| Stop while it works, while it waits, before the run has an id, and after the connection was lost | `runEnds`, `chatReviewer`, `planWaits`, `lostConnection` | `agentChatReviewer`, `executeModalWaiting`, `lostConnection` |
 | Stop just when the run ends: the last event says how it ended, in either order | `runEnds` | `agentChatReviewer`, `executeModalWaiting` |
 | The second press of a double click on Send does not reach Stop, which takes its place | `onePress`, `VoiceRecorder` | `onePress`, `VoiceRecorder` |
 | A late answer to a stop does not touch the next run | `runEnds` | `agentChatReviewer` |
 | After a stop the person is told that an action may be partly done | `runEnds` | `executeModalWaiting` |
-| A reload shows each state again: at work, waiting, asking, ended, failed, not known | `reloadedRuns`, `reloadedPlans`, `chatReviewer`, `chatQuestions`, `approvalAfterReload` | `agentChatReviewer` |
-| An event that comes twice is shown once | `doneEventDedup`, `conversationRuns`, `olderServer` | `agentChatReviewer` |
+| A reload shows each state again: at work, waiting, asking, ended, failed, not known | `reloadedRuns`, `reloadedPlans`, `plansOnTheServer`, `chatReviewer`, `chatQuestions`, `approvalAfterReload` | `lostConnection` (the test chat and the planner when a conversation is opened, the dialog of a workflow when it is opened) |
+| An event that comes twice is shown once | `doneEventDedup`, `conversationRuns`, `olderServer` | `agentChatReviewer`, `lostConnection` (also when the history has it already) |
 | Nothing is shown after the last event, and nothing is connected again | `sse` | `sse` |
 | Events are whole wherever the connection cuts them, also inside a letter | `sse` | `sse` |
-| A lost connection goes on after the last event that was read, and gives up after a few empty tries | `sse`, `sseReconnect` | `sse`, `runs` |
-| A stream that ends without a last event is called neither complete nor failed | `runEnds`, `planWaits` | `plannerStreamEnd`, `agentChatReviewer`, `SimulatorPage` |
-| Connection lost before the server took a request: the text is back in the box | `reloadedRuns`, `refusals` | `executeModalWaiting`, `agentChatReviewer`, `refusals` |
-| Connection lost when the server may have taken it: the person is told to check first | `reloadedRuns`, `reloadedPlans` | `executeModalWaiting`, `agentChatReviewer` |
+| A lost connection goes on after the last event that was read. A run or plan is never given up: the pauses stay short, and it is tried at once when the network or the page is back | `sse`, `sseReconnect`, `lostConnection` | `sse`, `runs`, `lostConnection` |
+| While the connection is lost, one quiet line says that the agent or workflow goes on on the server; it is no error, and the progress stays | `lostConnection` | `lostConnection` |
+| A run that ended while nobody was connected shows its result, also when its events are gone | `lostConnection`, `chatReviewer` | `lostConnection`, `agentChatReviewer` |
+| The server keeps the turns of a run: the browser writes no request, result or question of it and remembers no run, so another device shows the same; this is true of plans too | `reloadedRuns`, `chatQuestions`, `lostConnection`, `plansOnTheServer` | - |
+| The rows that the tests give the page are those that the server writes: both are held to `workflow-builder-backend/tests/fixtures/chat_rows.json`, and what is shown live is what a reload shows | `chatRows` | - |
+| A workflow is searched for on the server, also while the page is closed. What it proposes is a row of the conversation, so it can be confirmed, changed or dismissed on every device | `proposals` | - |
+| Leaving the page, another conversation and signing out stop only the reading, never the run | `conversationRuns`, `lostConnection` | `lostConnection` (leaving the page, another thread) |
+| Each press of Send or of a decision has an id of its own, also on a page without https | `lostConnection` | `lostConnection` |
+| Conversations with a run at work are marked as running after a reload and on another device, until the run ends; no run is read for that, and the list is asked for lightly and not while the page is hidden | `runningThreads`; plans, when the list is read: `ThreadsPage` | `lostConnection` (the threads of an agent) |
+| A run that was begun on another device is shown in the open conversation, and a message sent beside it goes back into the box with the reason | `runningThreads`, `refusals` | `lostConnection` (the test chat, when its thread is opened or is busy) |
+| A stream that ends without a last event is called neither complete nor failed | `planWaits` | `SimulatorPage` |
+| Connection lost before the server took a request: the text is back in the box, and it is never sent again without the person | `lostConnection` | `lostConnection`, `refusals` |
+| Connection lost when the server may have taken it, or a 5xx answer without `refused`: the app gives up on the request by its id, and follows the run when it had begun. Both apps use the same `api/askForRun.ts` | `askForRun`, `lostConnection`, `plansOnTheServer` | `askForRun`, `lostConnection`; nobody can tell: `executeModalWaiting`, `agentChatReviewer` |
 | A run or plan stays in its conversation, also when another one is on the screen | `conversationRuns`, `conversationPlans` | `agentChatReviewer` |
 | A new message does not replace a plan that works or waits | `messageWhilePlanRuns` | - |
 | Only the newest plan can be approved | `approvalAfterReload`, `planCard` | - |
@@ -103,7 +113,7 @@ Run the tests of an app with `npm test` in its folder.
 | Rule | Test in the chat | Test in the builder |
 | --- | --- | --- |
 | A refusal is known by its code, not by its sentence | `sse`, `refusals` | `sse`, `refusals` |
-| After a refusal the text is kept and the person can go on | `refusals` | `refusals`, `saveRefused` |
+| After a refusal the text is kept and the person can go on; a refused approval or change leaves the plan as it was | `refusals`, `plansOnTheServer` | `refusals`, `saveRefused` |
 | A refused save is shown at its form, which stays open | `components/settings/__tests__/ConnectedAccounts` | `saveRefused`, `AddChannelModal`, `modelKey` |
 | A name that is taken (vendor, job position, department) is told at its form, which keeps what was typed | - | `refusedValues` |
 | An impossible size of a knowledge base is told at its field and is not sent; after a refused configuration no extraction begins | - | `refusedValues` |
@@ -119,6 +129,9 @@ Run the tests of an app with `npm test` in its folder.
 | A Builder can plan the prompt of an agent that exists on its own page: what was not saved stays, saving changes this agent, and nothing of it goes to the next agent | - | `planPromptOfAgent` |
 | Going from the chat of an agent to the planner and back loses nothing: typed text, an open question or choice of tools, a reply that goes on; the sign-in keeps the text of the one that is shown | - | `planPromptOfAgent` |
 | A new chat can begin while a run goes on after the answer of a reviewer | - | `agentChatReviewer` |
+| The planner works on the server: the browser saves no message and makes no conversation, a choice of tools or a result is there again after a reload, and a wish that came with the page is sent once, also when the page is loaded again | - | `lostConnection`, `usePlannedPrompt` |
+| The dialog of a workflow shows the latest run when it is opened: one at work is followed and can be stopped, one that has ended says how. What was typed stays, and "New run" leaves a run without stopping it | - | `lostConnection` |
+| A run that has said nothing for 3 seconds is called waiting for a free place, not while the connection is lost | `lostConnection`, `plansOnTheServer` | `lostConnection` |
 | An error of the planner is shown in the words of the server | - | `usePlannedPrompt` |
 | A message or conversation that cannot be exported says why | `MessageExport` (messages) | `MessageExport`, `ConversationExport` |
 | Nothing but spaces is not sent; a very long text is sent complete | `typedText` | `typedText` |
@@ -175,20 +188,20 @@ Each has a test that fails without its repair.
 | `3e93d94` | An answered approval does not come back with an older list | chat `stores/__tests__/approvalStore` |
 | `e76656f` | Only the newest plan can be approved | chat `components/deepAgent/__tests__/DeepAgentChat` |
 | `b8180c3` | A conversation that could not be loaded says so | chat `historyLoad` |
-| `fb19576` | A lost request and an unfinished stream are called so | builder `executeModalWaiting`, `agentChatReviewer` |
+| `fb19576` | A lost request and an unfinished stream are called so | builder `executeModalWaiting`, `agentChatReviewer`, `lostConnection` |
 | `e3fa4ed` | A role that could not be changed says why | builder `RolesManagement` |
 | `11749ea` | Sign-out loads the page anew | builder `Sidebar` |
 | `a773611` | A plan can be approved after a reload, once | chat `approvalAfterReload` |
 | `c77a697` | A plan that is made or waits is kept | chat `messageWhilePlanRuns` |
 | `e24ca94` | The X of the box for changes closes it and sends nothing | chat `planCard` |
-| `1838ab3` | A plan for an agent that ends without a last word is called so | builder `plannerStreamEnd` |
+| `1838ab3` | A plan for an agent that ends without a last word is called so (it is a run now, which always ends with one) | builder `lostConnection` |
 | `b930634` | A role is made once, and opens with the keyboard | builder `RolesManagement` |
 | `ae0223a` | The collapsed sidebar names its buttons | builder `Sidebar` |
 | `d7f840d` | The button that deletes a role keeps its name | builder `RolesManagement` |
 | `e37aedf` | The key is asked for when the address of a model changes | builder `modelKey` |
 | `e216158` | The buttons of the menu have names | chat `sidebarNames` |
 | `1f2784c` | The links of a closed menu group are not in the tab order | builder `Sidebar` |
-| `d0beb49` | The planner says below the choice of tools why it stopped | builder `plannerStreamEnd` |
+| `d0beb49` | The planner says below the choice of tools why it stopped | builder `lostConnection` |
 | `dfef266` | A failed test run is not called complete | builder `SimulatorPage` |
 | `4609c33` | The text stays after a refusal | chat `refusals` |
 | `6fb3e30` | The text stays after a refusal | builder `refusals` |

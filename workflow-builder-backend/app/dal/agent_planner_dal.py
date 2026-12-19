@@ -66,6 +66,28 @@ async def list_messages(conversation_id: str) -> list[dict[str, Any]]:
     return result.data
 
 
+async def get_message(message_id: str, conversation_id: str) -> Optional[dict[str, Any]]:
+    result = (
+        db_manager.table(MESSAGES_TABLE).select("*").eq("id", message_id).eq("conversation_id", conversation_id).execute()
+    )
+    return result.data[0] if result.data else None
+
+
+async def update_message(
+    message_id: str, conversation_id: str, data: dict[str, Any], only: dict[str, str | None],
+) -> Optional[dict[str, Any]]:
+    """The changed message. None, with nothing changed, when its columns are not those of ``only`` any more."""
+    query = db_manager.table(MESSAGES_TABLE).update(data).eq("id", message_id).eq("conversation_id", conversation_id)
+    for column, value in only.items():
+        query = query.is_(column, "null") if value is None else query.eq(column, value)
+    result = query.execute()
+    return result.data[0] if result.data else None
+
+
+async def delete_message(message_id: str, conversation_id: str) -> None:
+    db_manager.table(MESSAGES_TABLE).delete().eq("id", message_id).eq("conversation_id", conversation_id).execute()
+
+
 async def update_conversation(
     conversation_id: str,
     user_id: str,

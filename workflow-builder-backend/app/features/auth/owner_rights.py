@@ -1,7 +1,7 @@
-"""What the owner of a personal bot may do now.
+"""What a person may do now who is not signed in here: the owner of a personal bot, or whoever queued a run.
 
-Nobody is signed in when a message arrives, so the auth-gateway is asked, again for every
-decision. Its answer becomes an ``AuthContext``, so a bot follows the same rule as the app.
+The auth-gateway is asked, again for every decision. Its answer becomes an ``AuthContext``,
+so a bot and the worker follow the same rule as the app.
 """
 
 from typing import Any
@@ -13,7 +13,7 @@ from pydantic import BaseModel
 from app.features.auth.context import AuthContext
 from app.features.auth.settings import enforce_auth
 from app.utils.config import get_auth_gateway_url, get_env
-from app.utils.errors import RightsNotCheckedError
+from app.utils.errors import RightsNotCheckedError, WorkflowNotAllowedError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -65,3 +65,27 @@ async def _ask_gateway(user_id: str) -> AuthContext:
         logger.error("Rights not checked: error=%s", type(exc).__name__)
         raise RightsNotCheckedError() from None
     return AuthContext.from_claims({"sub": user_id, **rights.model_dump()})
+
+
+async def ensure_may_still_run(
+    user_id: str | None, target_type: str, target_id: str, may_use_all: bool | None,
+) -> AuthContext | None:
+    """Refuse a run whose person has lost the right to it while it was queued. Raises a ``ConversationRefusedError``.
+
+    Returns what the gateway says of the person now, or None when it was not asked.
+
+    ``may_use_all`` is what the route knew of their access to every agent: it is used when the gateway cannot be
+    asked, as it has no key here. Then only the grants for agents are looked up again, because those for workflows
+    are known to the gateway alone. None is of a job from before this check.
+    """
+    from app.features.agents.agent_access_manager import ensure_may_use
+
+    if not user_id or may_use_all is None or not enforce_auth():
+        return None
+    can_ask = bool(get_env("AUTH_SERVICE_KEY").strip())
+    ctx = await _ask_gateway(user_id) if can_ask else AuthContext(unrestricted=may_use_all, user_id=user_id)
+    if target_type == "agent":
+        await ensure_may_use([target_id], ctx)
+    elif can_ask and not ctx.can_run_workflow(target_id):
+        raise WorkflowNotAllowedError()
+    return ctx if can_ask else None

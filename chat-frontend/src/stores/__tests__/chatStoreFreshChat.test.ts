@@ -9,10 +9,6 @@ vi.mock('../../api/history', () => ({
   updateConversation: vi.fn().mockResolvedValue({}),
   deleteConversation: vi.fn(),
   fetchMessages: vi.fn().mockResolvedValue({ messages: [], has_more: false }),
-  saveMessage: vi.fn().mockResolvedValue({
-    id: 'msg-db-1', chat_id: 'c1', query: '', response: '',
-    order_number: 1, message_type: 'pending', created_at: new Date().toISOString(),
-  }),
   updateMessage: vi.fn().mockResolvedValue({}),
 }));
 
@@ -21,17 +17,13 @@ vi.mock('../../api/runs', () => ({
   resumeRun: vi.fn(),
   getRunStatus: vi.fn(),
   terminateRun: vi.fn(),
-  subscribeRunEvents: vi.fn().mockReturnValue(new AbortController()),
+  followRun: vi.fn().mockReturnValue(new AbortController()),
 }));
 
 vi.mock('../../api/chat', () => ({
   uploadAttachment: vi.fn(),
   terminateThread: vi.fn(),
-  matchWorkflowRoute: vi.fn().mockResolvedValue({
-    matched_workflow: { id: 'wf-1', name: 'Test Workflow', description: 'A test workflow' },
-    alternatives: [{ id: 'wf-2', name: 'Alt Workflow', description: 'Alternative' }],
-    available_workflows: [],
-  }),
+  startRoute: vi.fn().mockResolvedValue({ run_id: 'route', thread_id: 'th-1', status: 'queued' }),
   generateChatTitle: vi.fn().mockResolvedValue('Generated Title'),
 }));
 
@@ -45,7 +37,7 @@ vi.mock('../../api/evaluations', () => ({
 
 import { useChatStore } from '../chatStore';
 import { startRun } from '../../api/runs';
-import { matchWorkflowRoute } from '../../api/chat';
+import { startRoute } from '../../api/chat';
 
 function seedConversation() {
   useChatStore.setState({
@@ -63,12 +55,10 @@ function seedConversation() {
     selectedJobPositionId: 'jp-1',
     running: false,
     runStartedAt: null,
-    streamingContent: '',
     activeTrajectory: [],
     activeRoutingSteps: [],
     activeDocumentProgress: null,
     completionData: null,
-    pendingRouteMatch: null,
     evaluations: {},
     expectedDuration: null,
     runningConversationIds: new Set(),
@@ -84,7 +74,6 @@ describe('startFreshChat', () => {
   it('clears activeConversationId and UI state', () => {
     seedConversation();
     useChatStore.setState({
-      streamingContent: 'partial',
       activeNodeName: 'agent',
       activeTrajectory: [{ node: 'n1', status: 'active' }],
       activeRoutingSteps: [{ step: 'analyzing', detail: 'test', stepNumber: 1, totalSteps: 3, status: 'active' }],
@@ -96,14 +85,12 @@ describe('startFreshChat', () => {
 
     const s = useChatStore.getState();
     expect(s.activeConversationId).toBeNull();
-    expect(s.streamingContent).toBe('');
     expect(s.activeNodeName).toBeNull();
     expect(s.activeTrajectory).toEqual([]);
     expect(s.activeRoutingSteps).toEqual([]);
     expect(s.activeDocumentProgress).toBeNull();
     expect(s.expectedDuration).toBeNull();
     expect(s.completionData).toBeNull();
-    expect(s.pendingRouteMatch).toBeNull();
   });
 
   it('preserves runningConversationIds so sidebar keeps showing running threads', () => {
@@ -160,14 +147,6 @@ describe('startFreshChat', () => {
     expect(useChatStore.getState().conversations[0].id).toBe('c1');
   });
 
-  it('clears pendingRouteMatch from localStorage', () => {
-    seedConversation();
-    localStorage.setItem('chat-pending-route-match', JSON.stringify({ userMessage: 'test' }));
-
-    useChatStore.getState().startFreshChat();
-
-    expect(localStorage.getItem('chat-pending-route-match')).toBeNull();
-  });
 });
 
 describe('setSelectedJobPositionId idempotency', () => {
@@ -231,12 +210,10 @@ describe('sendMessage skips routing when workflow is explicitly selected on a po
       selectedJobPositionId: 'jp-1',
       running: false,
       runStartedAt: null,
-      streamingContent: '',
       activeTrajectory: [],
       activeRoutingSteps: [],
       activeDocumentProgress: null,
       completionData: null,
-      pendingRouteMatch: null,
       evaluations: {},
       expectedDuration: null,
       runningConversationIds: new Set(),
@@ -244,8 +221,8 @@ describe('sendMessage skips routing when workflow is explicitly selected on a po
 
     await useChatStore.getState().sendMessage('Process invoices');
 
-    expect(matchWorkflowRoute).not.toHaveBeenCalled();
-    expect(startRun).toHaveBeenCalledWith('wf-1', 'Process invoices', undefined, undefined);
+    expect(startRoute).not.toHaveBeenCalled();
+    expect(startRun).toHaveBeenCalledWith('wf-1', 'Process invoices', undefined, undefined, { conversation_id: expect.any(String), message_id: undefined, request_id: expect.any(String) });
   });
 
   it('skips routing even when mode is auto but workflow is selected', async () => {
@@ -260,12 +237,10 @@ describe('sendMessage skips routing when workflow is explicitly selected on a po
       selectedJobPositionId: 'jp-1',
       running: false,
       runStartedAt: null,
-      streamingContent: '',
       activeTrajectory: [],
       activeRoutingSteps: [],
       activeDocumentProgress: null,
       completionData: null,
-      pendingRouteMatch: null,
       evaluations: {},
       expectedDuration: null,
       runningConversationIds: new Set(),
@@ -273,8 +248,8 @@ describe('sendMessage skips routing when workflow is explicitly selected on a po
 
     await useChatStore.getState().sendMessage('Process invoices');
 
-    expect(matchWorkflowRoute).not.toHaveBeenCalled();
-    expect(startRun).toHaveBeenCalledWith('wf-1', 'Process invoices', undefined, undefined);
+    expect(startRoute).not.toHaveBeenCalled();
+    expect(startRun).toHaveBeenCalledWith('wf-1', 'Process invoices', undefined, undefined, { conversation_id: expect.any(String), message_id: undefined, request_id: expect.any(String) });
   });
 
   it('falls through to auto-routing when no workflow is selected', async () => {
@@ -289,12 +264,10 @@ describe('sendMessage skips routing when workflow is explicitly selected on a po
       selectedJobPositionId: 'jp-1',
       running: false,
       runStartedAt: null,
-      streamingContent: '',
       activeTrajectory: [],
       activeRoutingSteps: [],
       activeDocumentProgress: null,
       completionData: null,
-      pendingRouteMatch: null,
       evaluations: {},
       expectedDuration: null,
       runningConversationIds: new Set(),
@@ -302,7 +275,7 @@ describe('sendMessage skips routing when workflow is explicitly selected on a po
 
     await useChatStore.getState().sendMessage('Find EU tenders');
 
-    expect(matchWorkflowRoute).toHaveBeenCalled();
+    expect(startRoute).toHaveBeenCalled();
   });
 
   it('uses workflow/position captured before createConversation even if state is cleared during await', async () => {
@@ -327,12 +300,10 @@ describe('sendMessage skips routing when workflow is explicitly selected on a po
       selectedJobPositionId: 'jp-1',
       running: false,
       runStartedAt: null,
-      streamingContent: '',
       activeTrajectory: [],
       activeRoutingSteps: [],
       activeDocumentProgress: null,
       completionData: null,
-      pendingRouteMatch: null,
       evaluations: {},
       expectedDuration: null,
       runningConversationIds: new Set(),
@@ -340,8 +311,8 @@ describe('sendMessage skips routing when workflow is explicitly selected on a po
 
     await useChatStore.getState().sendMessage('Process invoices');
 
-    expect(matchWorkflowRoute).not.toHaveBeenCalled();
-    expect(startRun).toHaveBeenCalledWith('wf-1', 'Process invoices', undefined, undefined);
+    expect(startRoute).not.toHaveBeenCalled();
+    expect(startRun).toHaveBeenCalledWith('wf-1', 'Process invoices', undefined, undefined, { conversation_id: expect.any(String), message_id: undefined, request_id: expect.any(String) });
   });
 
   it('auto-route passes captured jobPositionId even if cleared during createConversation', async () => {
@@ -366,12 +337,10 @@ describe('sendMessage skips routing when workflow is explicitly selected on a po
       selectedJobPositionId: 'jp-1',
       running: false,
       runStartedAt: null,
-      streamingContent: '',
       activeTrajectory: [],
       activeRoutingSteps: [],
       activeDocumentProgress: null,
       completionData: null,
-      pendingRouteMatch: null,
       evaluations: {},
       expectedDuration: null,
       runningConversationIds: new Set(),
@@ -379,10 +348,8 @@ describe('sendMessage skips routing when workflow is explicitly selected on a po
 
     await useChatStore.getState().sendMessage('Find EU tenders');
 
-    expect(matchWorkflowRoute).toHaveBeenCalledWith(
-      'Find EU tenders',
-      undefined,
-      expect.objectContaining({ jobPositionId: 'jp-1' }),
+    expect(startRoute).toHaveBeenCalledWith(
+      'Find EU tenders', undefined, expect.anything(), expect.objectContaining({ job_position_id: 'jp-1' }),
     );
   });
 });

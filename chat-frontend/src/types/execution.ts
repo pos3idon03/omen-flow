@@ -1,5 +1,6 @@
 import type { ApprovalMetadata } from './approval';
 import type { PlanStep } from '../utils/runProgress';
+import type { WorkflowMatch } from './chat';
 
 export interface Attachment {
   file_url: string;
@@ -76,6 +77,7 @@ export interface SSEEvent extends QuestionFields {
     | 'status'
     | 'plan_progress'
     | 'routing_step'
+    | 'route_proposal'
     | 'doc_progress'
     | 'doc_done';
   node?: string;
@@ -91,7 +93,16 @@ export interface SSEEvent extends QuestionFields {
   /** Of an error: what a screen can do about it, with the question that is open now. */
   code?: string;
   question?: QuestionFields;
+  /** Of an error: nothing was taken, so what was sent can be sent again. */
+  refused?: boolean;
   response?: string;
+  /** Of a done: how the answer came about, in one line. */
+  run_summary?: string;
+  /** Of a done: the answer speaks of the results that came before it. */
+  partial_results?: boolean;
+  /** Of a route_proposal. */
+  matched_workflow?: WorkflowMatch;
+  alternatives?: WorkflowMatch[];
   workflow_name?: string;
   trace_id?: string;
   path_taken?: string[];

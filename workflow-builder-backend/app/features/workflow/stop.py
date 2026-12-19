@@ -35,7 +35,6 @@ from app.features.workflow.run_event_stream import (
     begun_thread,
     get_run_status,
     owner_of,
-    publish_event,
     queued_for,
     queued_on,
     request_cancellation,
@@ -43,6 +42,7 @@ from app.features.workflow.run_event_stream import (
     was_stopped,
     was_thread_stopped,
 )
+from app.features.workflow.run_publisher import publish_event
 from app.utils import run_records
 from app.utils.actions_begun import CHECK_FIRST
 from app.utils.errors import OUT_OF_DATE_MESSAGE, RunLockUnavailableError, ThreadBusyError
@@ -354,8 +354,8 @@ async def _end(thread_id: str, run_id: str | None) -> str | None:
     for step in (
         close_approvals,
         lambda: _end_questions(thread_id, note),
+        tell_the_chat,  # before the end of the run is told, which does not repeat it
         record,
-        tell_the_chat,
         tell_the_sender,
         lambda: workflow_executor.delete_leftovers(thread_id),
     ):

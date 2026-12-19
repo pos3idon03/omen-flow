@@ -7,8 +7,8 @@ from typing import Any, Optional
 from pydantic import BaseModel, Field, field_validator
 from pydantic_core import PydanticCustomError
 
-from app.dtos.answer_dto import AnswerRequest
 from app.dtos.attachment_dto import AttachmentPayload
+from app.dtos.turn_dto import TurnRequest
 
 
 class CreateAgentRequest(BaseModel):
@@ -94,7 +94,7 @@ class AgentListResponse(BaseModel):
 MAX_ATTACHMENTS = 10  # each can be a PDF with many pages that a model reads
 
 
-class AgentChatRequest(AnswerRequest):
+class AgentChatRequest(TurnRequest):
     """Send a message to an agent's chat thread."""
 
     message: str = Field(
@@ -125,7 +125,7 @@ class AgentChatRequest(AnswerRequest):
         return attachments
 
 
-class AgentResumeRequest(AnswerRequest):
+class AgentResumeRequest(TurnRequest):
     """Resume an agent paused at a guard checkpoint."""
 
     decision: str = Field(
@@ -170,6 +170,12 @@ class AgentChatHistoryResponse(BaseModel):
         examples=["thrd_abc123"],
     )
     messages: list[AgentChatMessage] = Field(..., description="Ordered list of messages in the thread")
+    running_run_id: Optional[str] = Field(
+        None, description="The run that is queued or at work on the thread. Null when there is none, or nobody can tell",
+    )
+    open_question: Optional[dict[str, Any]] = Field(
+        None, description="The question that the thread waits with, as the interrupt event had it. Null while a run is at work",
+    )
 
 
 class AgentThreadSummary(BaseModel):
@@ -187,27 +193,15 @@ class AgentThreadSummary(BaseModel):
         examples=["assistant"],
     )
     last_at: Optional[datetime] = Field(None, description="Timestamp of the most recent message (UTC)")
+    running_run_id: Optional[str] = Field(
+        None, description="The run that is queued or at work on the thread. Null when there is none, or nobody can tell",
+    )
 
 
 class AgentThreadListResponse(BaseModel):
     """List of chat threads for an agent."""
 
     threads: list[AgentThreadSummary] = Field(..., description="Thread summaries")
-
-
-class AgentPlannerMessage(BaseModel):
-    """Single message in the agent-planner conversation."""
-
-    role: str = Field(
-        ...,
-        description="Message role: user or assistant",
-        examples=["user"],
-    )
-    content: str = Field(
-        ...,
-        description="Message content",
-        examples=["I want an agent that monitors Slack and summarises threads."],
-    )
 
 
 class AgentPlannerRequest(BaseModel):
@@ -219,49 +213,46 @@ class AgentPlannerRequest(BaseModel):
         description="User intent for creating an agent",
         examples=["Build an agent that triages GitHub issues"],
     )
-    conversation_history: list[AgentPlannerMessage] = Field(
-        default_factory=list,
-        description="Prior messages in this planner conversation for multi-turn context",
+    conversation_id: Optional[str] = Field(
+        None,
+        description="The planner conversation that keeps the request and what comes of it. Without it one is made",
+    )
+    request_id: Optional[uuid.UUID] = Field(
+        None,
+        description="Made by the client for one press. A second request with it starts nothing and gets the first answer",
     )
     include_tool_recommendations: bool = Field(
         default=True,
         description="When True, uses the enhanced two-phase planner with tool recommendations",
     )
-    skip_tool_selection: bool = Field(
-        default=False,
-        description=(
-            "When True with include_tool_recommendations, runs analysis and synthesis "
-            "in one stream (legacy one-shot). Ignored when planner_analysis is set."
-        ),
-    )
-    planner_analysis: Optional[dict[str, Any]] = Field(
-        None,
-        description=(
-            "Echo of the analysis JSON from a prior awaiting_tool_selection event; "
-            "when set, only synthesis runs using selected_tool_names."
-        ),
-    )
+
     selected_tool_names: Optional[list[str]] = Field(
         None,
         description=(
-            "MCP tool display names chosen by the user; required with planner_analysis "
-            "(empty list means no tools). Ignored on the first planner leg."
+            "The tools that the person chose for the open tool_selection of the conversation; empty means none. "
+            "Only the prompt is written then, and the intent is not saved as a new message."
         ),
     )
 
 
+class StartAgentPlannerResponse(BaseModel):
+    """A queued run of the agent planner. Its events come on ``/runs/{run_id}/events``."""
+
+    run_id: str = Field(..., description="The queued run")
+    conversation_id: str = Field(..., description="The conversation that keeps it, also when the server has made it")
+    status: str = Field("queued", description="Always 'queued'")
+
+
+class PlannerToolSelection(BaseModel):
+    """The choice of tools that waits for the person: the fields of the ``awaiting_tool_selection`` event."""
+
+    message: str
+    planner_analysis: dict[str, Any] = Field(default_factory=dict)
+    recommended_tools: list[Any] = Field(default_factory=list)
+    analysis: Optional[dict[str, Any]] = None
+
+
 # ── Planner conversation persistence DTOs ─────────────────────────
-
-
-class CreatePlannerConversationRequest(BaseModel):
-    """Start a new planner conversation."""
-
-    title: str = Field(
-        default="New Planner Chat",
-        max_length=255,
-        description="Display title for the planner conversation",
-        examples=["Email Agent Planning"],
-    )
 
 
 class UpdatePlannerConversationRequest(BaseModel):
@@ -272,30 +263,6 @@ class UpdatePlannerConversationRequest(BaseModel):
         max_length=255,
         description="New title for the conversation",
         examples=["Email Agent Planning (v2)"],
-    )
-
-
-class SavePlannerMessageRequest(BaseModel):
-    """Append a message to a planner conversation."""
-
-    role: str = Field(
-        ...,
-        description="Message role: 'user' or 'assistant'",
-        examples=["user"],
-    )
-    content: str = Field(
-        ...,
-        min_length=1,
-        description="Message body text",
-    )
-    message_type: str = Field(
-        default="message",
-        description="Message sub-type: 'message' or 'agent_config'",
-        examples=["message", "agent_config"],
-    )
-    metadata: Optional[dict[str, Any]] = Field(
-        None,
-        description="Arbitrary key-value metadata attached to the message (e.g. generated agent config)",
     )
 
 
@@ -328,6 +295,10 @@ class PlannerConversationResponse(BaseModel):
     user_id: Optional[str] = Field(None, description="Owner user ID")
     title: str = Field(..., description="Conversation display title")
     created_at: Optional[datetime] = Field(None, description="Creation timestamp (UTC)")
+    running_run_id: Optional[str] = Field(None, description="The run that is queued or at work for it")
+    tool_selection: Optional[PlannerToolSelection] = Field(
+        None, description="The choice of tools, while it is open. Not in the list of conversations",
+    )
     messages: list[PlannerMessageResponse] = Field(
         default_factory=list,
         description="Messages in chronological order",

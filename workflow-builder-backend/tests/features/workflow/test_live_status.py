@@ -51,8 +51,7 @@ def chat(agents, team, fake_db, monkeypatch):  # noqa: F811
     async def say(mode: str = "solo", steps: list[str] | None = None, text: str = "go", **config) -> list[dict]:
         fills_in_forms(monkeypatch, team.model, steps=steps or ["Look", "Write"], next_member="Ann", instruction="Go", finish=False)
         fake_db.rows("standalone_agents")[0]["config"] = agent_config(mode, **{"guard": IN_APP, **config})
-        sent = [e async for e in agent_tester.run_standalone_agent_stream("a-1", text, "t-1")]
-        return [json.loads(e[6:]) for e in sent if e.startswith("data: ")]
+        return [e async for e in agent_tester.run_standalone_agent_stream("a-1", text, "t-1")]
 
     return say
 

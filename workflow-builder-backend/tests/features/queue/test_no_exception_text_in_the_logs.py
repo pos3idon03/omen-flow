@@ -60,7 +60,7 @@ async def test_a_plan_that_fails(fake_db, fake_redis, monkeypatch, caplog, broke
     async def agent(**kwargs):
         if broken == "agent":
             await fails()
-        yield 'data: {"type": "done", "response": "Done."}\n\n'
+        yield {"type": "done", "response": "Done."}
 
     monkeypatch.setattr(agent_tester, "run_standalone_agent_stream", agent)
     monkeypatch.setattr(deep_agent_orchestrator, "get_system_llm_config", fails)

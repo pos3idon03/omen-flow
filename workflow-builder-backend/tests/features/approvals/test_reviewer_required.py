@@ -17,7 +17,7 @@ from app.utils.errors import ReviewerRequiredError
 from tests.features.approvals.test_stopped_runs import type_answer
 
 WAITING = "This is waiting for a reviewer's approval. It will continue once they answer."
-EVENT = {"type": "error", "message": WAITING, "code": "waiting_for_reviewer"}
+EVENT = {"type": "error", "message": WAITING, "code": "waiting_for_reviewer", "refused": True}
 SEND = ("send_mail", {"to": "a@example.com"})
 DELETE = ("delete_record", {"id": "7"})
 
@@ -31,12 +31,8 @@ def user(monkeypatch, fake_db, role) -> None:
 
 def kept(fake_db) -> str:
     """Every row but those of the activity log and of the owners, which the first look at an older thread stores."""
-    others = {k: v for k, v in fake_db.tables.items() if k not in ("logger_activity", "conversation_owners")}
+    others = {k: v for k, v in fake_db.tables.items() if v and k not in ("logger_activity", "conversation_owners")}
     return json.dumps(others, default=str)
-
-
-def events(response) -> list[dict]:
-    return [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
 
 
 @pytest.fixture
@@ -60,9 +56,7 @@ ANSWER = {"workflow_id": "wf-1", "input": "yes"}
 JSON_ROUTES = {
     "runs/resume": ("/runs/resume", {**ANSWER, "thread_id": "t-1"}),
     "runs/start": ("/runs/start", {"workflow_id": "wf-1", "message": "yes", "thread_id": "t-1"}),
-}
-STREAM_ROUTES = {
-    "agent": ("/agents/a-1/chat/stream", {"message": "yes", "thread_id": "t-1"}),
+    "agent": ("/agents/a-1/chat/start", {"message": "yes", "thread_id": "t-1"}),
     "agent resume": ("/agents/a-1/chat/t-1/resume", {"decision": "approved"}),
 }
 
@@ -83,18 +77,11 @@ async def unchanged(run, fake_db, fake_redis, slack):
 
 @pytest.mark.parametrize("name", JSON_ROUTES)
 @pytest.mark.parametrize("text", ["yes", "approved", "no", "please change the address"])
-async def test_a_typed_answer_is_refused(unchanged, client, name, text):
+async def test_a_typed_answer_is_refused(agent, unchanged, client, name, text):
     path, body = JSON_ROUTES[name]
     body = {k: text if v == "yes" else v for k, v in body.items()}
     r = await client.post(path, json=body)
-    assert (r.status_code, r.json().get("detail")) == (409, WAITING)
-
-
-@pytest.mark.parametrize("name", STREAM_ROUTES)
-async def test_a_typed_answer_is_refused_in_a_stream(agent, unchanged, client, name):
-    path, body = STREAM_ROUTES[name]
-    r = await client.post(path, json=body)
-    assert r.status_code == 200 and events(r)[-1] == EVENT
+    assert (r.status_code, r.json()) == (409, {"detail": WAITING, "code": "waiting_for_reviewer", "refused": True})
 
 
 @pytest.mark.parametrize("role", ["Builder", "Admin", "SuperAdmin"])
@@ -141,7 +128,7 @@ async def test_a_missing_row_does_not_open_the_gate(run, fake_db, client):
     assert (await client.post(path, json=body)).status_code == 409 and run.ran == []
 
 
-async def test_naming_another_workflow_does_not_replace_the_pause(unchanged, run, monkeypatch, client):
+async def test_naming_another_workflow_does_not_replace_the_pause(agent, unchanged, run, monkeypatch, client):
     """A graph without the paused step sees no pause, but its run would overwrite it."""
     async def other(state):
         raise AssertionError("the other workflow ran")
@@ -240,7 +227,7 @@ async def test_a_deep_agent_never_continues_a_paused_thread(fake_db, fake_redis,
 
     async def agent(**kwargs):
         given.append(kwargs)
-        yield f"data: {json.dumps({'type': 'done', 'response': 'Done.'})}\n\n"
+        yield {"type": "done", "response": "Done."}
 
     async def no_model():
         raise RuntimeError

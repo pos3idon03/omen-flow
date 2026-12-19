@@ -378,7 +378,7 @@ async def test_an_agent_chat_is_not_told_the_text(agents, monkeypatch):  # noqa:
 
 async def test_the_planner_is_not_either(monkeypatch):
     monkeypatch.setattr(agent_planner_manager, "get_system_llm_config", fail)
-    events = "".join([e async for e in agent_planner_manager._stream_legacy_planner("x", [])])
+    events = json.dumps([e async for e in agent_planner_manager._plan_in_one_phase("x", [])])
     assert SECRET not in events and NO_IDEA in events
 
 
@@ -395,7 +395,7 @@ async def test_a_queued_plan_is_not_either(plan, fake_db, monkeypatch, broken, t
 
 async def test_nor_who_asks_for_a_plan(client, fake_db, monkeypatch):
     monkeypatch.setattr(deep_agent_orchestrator, "_get_llm_with_fallback", fail)
-    shown = (await client.post("/deep-agent/plan/stream", json={"intent": "x"})).text
+    shown = json.dumps([e async for e in deep_agent_orchestrator.make_plan("x", [], "u")])
     assert SECRET not in shown and NO_IDEA in shown
     monkeypatch.setattr("app.dal.deep_agent_conversation_dal.create_conversation", fail)
     response = await client.post("/deep-agent/conversations", json={"title": "x"})

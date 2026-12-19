@@ -52,4 +52,4 @@ async def test_a_plan_fails(history, plan, team, rows, fake_db, fake_redis):  # 
 async def test_an_agents_chat_is_answered(history, agents, team, rows):
     team.says(asks(call("create_note", "c1", text="hi")), "Noted.")
     said = [c async for c in agent_tester.run_standalone_agent_stream("a-1", "go", thread_id="t-1")]
-    assert team.ran == [NOTE] and '"type": "done"' in said[-1] and "Noted." in said[-1]
+    assert team.ran == [NOTE] and said[-1]["type"] == "done" and "Noted." in said[-1]["response"]

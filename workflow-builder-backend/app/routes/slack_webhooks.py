@@ -161,6 +161,8 @@ async def slack_events(
         p = message.event_payload
         dedup_key = f"slack:{channel_id}:{p['slack_channel']}:{p['ts']}"
         if not await event_dedup.claim(dedup_key, CLAIM_TTL_SECONDS):
+            if not await event_dedup.is_handled(dedup_key, CLAIM_TTL_SECONDS):
+                raise ConnectionError("nobody knows yet whether it is queued")
             return SlackEventAck()
         if not await pairing.admit(channel, "slack", message.text, p, private=p["is_dm"]):
             await event_dedup.extend(dedup_key, QUEUED_TTL_SECONDS)
@@ -171,6 +173,7 @@ async def slack_events(
         raise HTTPException(status_code=503, detail="Temporarily unavailable") from None
 
     if message.bare_answer_hint:
+        await _keep(dedup_key, channel_id)
         background_tasks.add_task(_send_hint, channel, message)
         return SlackEventAck()
 
@@ -186,6 +189,7 @@ async def slack_events(
         background_tasks.add_task(
             rate_limit_notice.tell_sender, channel, "slack", message.event_payload,
         )
+        await _keep(dedup_key, channel_id)
         return SlackEventAck()
     except Exception as exc:
         logger.error("Slack event not queued: channel=%s error=%s", channel_id, type(exc).__name__)
@@ -197,11 +201,16 @@ async def slack_events(
                 channel_id, type(release_exc).__name__,
             )
         raise HTTPException(status_code=503, detail="Temporarily unavailable") from None
+    await _keep(dedup_key, channel_id)
+    return SlackEventAck()
+
+
+async def _keep(dedup_key: str, channel_id: str) -> None:
+    """The event is done with. Never raises: the id of its job still blocks a second job."""
     try:
         await event_dedup.extend(dedup_key, QUEUED_TTL_SECONDS)
-    except Exception as exc:  # queued already: the job id still blocks a second job
+    except Exception as exc:
         logger.warning("Slack dedup key not extended: channel=%s error=%s", channel_id, type(exc).__name__)
-    return SlackEventAck()
 
 
 def _parse_interaction(body: bytes) -> dict[str, Any]:

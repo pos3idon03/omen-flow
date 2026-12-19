@@ -16,7 +16,7 @@ counts as a failure, so a run always ends before its key does.
 
 import asyncio
 import uuid
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from typing import Any, AsyncIterator, Awaitable, Callable
 
 from redis.asyncio.lock import Lock
@@ -253,8 +253,29 @@ def _start_undo(taking: asyncio.Task, lock: Lock) -> asyncio.Task:
 
 async def holder_of(thread_id: str) -> str | None:
     """The run that has the thread. None when it is free, or held only to look at it or to end something."""
-    token = await _answered(redis_manager.redis.get(f"{KEY_PREFIX}{thread_id}")) or ""
-    return (token.decode() if isinstance(token, bytes) else token).rpartition(":")[0] or None
+    return run_of(await _answered(redis_manager.redis.get(f"{KEY_PREFIX}{thread_id}")))
+
+
+def run_of(token: str | bytes | None) -> str | None:
+    """The run in the value of a lock, which ``holder_of`` reads."""
+    return (token.decode() if isinstance(token, bytes) else token or "").rpartition(":")[0] or None
+
+
+async def free_those_of_runs() -> None:
+    """Let go of the threads that runs of a killed worker still hold. Only as the worker starts.
+
+    What only looks at a thread, also in the API, keeps it.
+    shortcut: one worker only. With several, each needs to name itself in its locks.
+    """
+    async for key in redis_manager.redis.scan_iter(f"{KEY_PREFIX}*", count=1000):
+        token = await redis_manager.redis.get(key)
+        if not run_of(token):
+            continue
+        lock = redis_manager.redis.lock(key, thread_local=False)
+        lock.local.token = token
+        with suppress(LockError):  # it has expired, and somebody else has the thread now
+            await lock.release()
+            logger.warning("Thread of a killed run freed: thread=%s", lock.name)
 
 
 async def _acquire(thread_id: str, settle: Settle | None, run_id: str | None) -> Hold:

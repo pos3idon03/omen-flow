@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Trash2, ArrowUp, ArrowDown, ArrowUpDown } from 'lucide-react';
+import { Trash2, ArrowUp, ArrowDown, ArrowUpDown, Loader2 } from 'lucide-react';
 import type { UnifiedThreadRecord } from '../../api/history';
 import { TYPE_LABELS } from '../../constants/threadTypes';
 
@@ -169,6 +169,12 @@ export default function ThreadsTable({ threads, onSelect, onDelete }: ThreadsTab
                     focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green"
                 >
                   {getDisplayTitle(t)}
+                  {t.running_run_id && (
+                    <span className="flex items-center gap-1 text-xs text-spotify-green">
+                      <Loader2 size={12} aria-hidden className="shrink-0 animate-spin motion-reduce:animate-none" />
+                      Running
+                    </span>
+                  )}
                   <span className="block truncate text-xs text-spotify-silver md:hidden">{summarizeQuery(t.query)}</span>
                   <span className="block truncate text-xs text-spotify-silver md:hidden">
                     {[TYPE_LABELS[t.conversation_type] || t.conversation_type, t.job_role_name].filter(Boolean).join(' · ')}

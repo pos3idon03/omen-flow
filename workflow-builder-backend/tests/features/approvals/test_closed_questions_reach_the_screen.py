@@ -12,7 +12,8 @@ from app.features.agents import deep_agent_orchestrator
 from app.features.approvals import approval_manager, approval_resume
 from app.features.scheduler import scheduler_loop
 from app.features.workflow import pause_gate, reviewer_questions, thread_lock
-from app.features.workflow.run_event_stream import TERMINAL_EVENT_TYPES, publish_event
+from app.features.workflow.run_event_stream import TERMINAL_EVENT_TYPES
+from app.features.workflow.run_publisher import publish_event
 from app.graph.state import WorkflowState
 from app.utils.errors import ApprovalOutOfDateError
 from tests.features.approvals.agent_kit import asks, call

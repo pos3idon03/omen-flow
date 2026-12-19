@@ -1,6 +1,7 @@
 """Workflow compilation, execution, streaming, and thread management endpoints."""
 
 import uuid
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
@@ -16,18 +17,17 @@ from app.dtos.execution_dto import (
     StartRunResponse,
     ThreadHistoryResponse,
     TerminateResponse,
+    WithdrawRequestResponse,
 )
-from app.features.workflow import workflow_executor
+from app.features.workflow import dialog_runs, run_requests, workflow_executor
 from app.features.workflow.agent_text import conversation, last_agent_text
-from app.features.workflow.pause_gate import AppAnswer, state_of
-from app.features.workflow.run_event_stream import set_run_owner
+from app.features.workflow.pause_gate import state_of
 from app.features.workflow.workflow_compiler import compile_workflow
 from app.routes.owned import may_follow, own_run, own_thread, sse_of_run
-from app.routes.refusal import NOT_QUEUED, Refusal
-from app.utils.errors import ConversationRefusedError, WorkflowBuilderError
-from app.utils.logger import get_logger
+from app.routes.refusal import Refusal
+from app.routes.start_run import start_run as queue_run
+from app.utils.errors import WorkflowBuilderError, WorkflowNotAllowedError
 
-logger = get_logger(__name__)
 router = APIRouter()
 
 
@@ -76,6 +76,13 @@ async def get_thread_history(thread_id: str):
 # ---------------------------------------------------------------------------
 
 
+async def _ensure_of_job_position(workflow_id: str, job_position_id: str | None) -> None:
+    from app.dal import job_position_dal
+
+    if job_position_id and workflow_id not in await job_position_dal.get_workflow_ids(job_position_id):
+        raise HTTPException(status_code=400, detail="Workflow not allocated to the selected job position")
+
+
 @router.post("/runs/start", response_model=StartRunResponse)
 async def start_run(
     request: StartRunRequest,
@@ -84,42 +91,24 @@ async def start_run(
     """Enqueue a workflow execution. Returns immediately with a run_id."""
     from app.features.queue.queue_manager import enqueue_user_workflow
 
-    if not ctx.can_run_workflow(request.workflow_id):
-        raise HTTPException(status_code=403, detail="Not allowed to run this workflow")
+    async def own(thread_id: str, ctx: AuthContext) -> str:
+        if not ctx.can_run_workflow(request.workflow_id):
+            raise WorkflowNotAllowedError()
+        await _ensure_of_job_position(request.workflow_id, request.job_position_id)
+        return await ownership.claim(thread_id, ctx)
 
-    if request.job_position_id:
-        from app.dal import job_position_dal
-
-        jp_wf_ids = await job_position_dal.get_workflow_ids(request.job_position_id)
-        if request.workflow_id not in jp_wf_ids:
-            raise HTTPException(
-                status_code=400,
-                detail="Workflow not allocated to the selected job position",
-            )
-
-    run_id = uuid.uuid4().hex
     thread_id = request.thread_id or workflow_executor.new_thread_id()
-    attachments = [a.model_dump() for a in request.attachments] if request.attachments else None
 
-    try:
-        await set_run_owner(run_id, await ownership.claim(thread_id, ctx))
-        await enqueue_user_workflow(
-            run_id=run_id,
-            workflow_id=request.workflow_id,
-            message=request.message,
-            thread_id=thread_id,
-            attachments=attachments,
-            user_id=ctx.user_id,
-            interrupt_id=request.interrupt_id,
-            is_admin=ctx.can_manage_roles(),
-        )
-    except ConversationRefusedError as exc:
-        raise Refusal(exc)
-    except Exception as exc:
-        logger.error("Run not queued: %s", type(exc).__name__)
-        raise HTTPException(status_code=503, detail=NOT_QUEUED)
+    async def enqueue(run_id: str, **job: Any) -> None:
+        await enqueue_user_workflow(run_id=run_id, message=request.message, **job)
+        if not request.conversation_id:
+            await dialog_runs.note_started(ctx.user_id, request.workflow_id, run_id, thread_id, request.message)
 
-    return StartRunResponse(run_id=run_id, thread_id=thread_id, status="queued")
+    return await queue_run(
+        request, ctx, thread_id, own, enqueue,
+        text=request.message, target_type="workflow", target_id=request.workflow_id,
+        attachments=[a.model_dump() for a in request.attachments] or None,
+    )
 
 
 @router.post("/runs/resume", response_model=StartRunResponse)
@@ -130,31 +119,27 @@ async def resume_run(
     """Enqueue a workflow resume. Returns immediately with a run_id."""
     from app.features.queue.queue_manager import enqueue_user_resume
 
-    if not ctx.can_run_workflow(request.workflow_id):
-        raise HTTPException(status_code=403, detail="Not allowed to run this workflow")
+    async def own(thread_id: str, ctx: AuthContext) -> str:
+        if not ctx.can_run_workflow(request.workflow_id):
+            raise WorkflowNotAllowedError()
+        return await ownership.require(thread_id, ctx)
 
-    run_id = uuid.uuid4().hex
-    attachments = [a.model_dump() for a in request.attachments] if request.attachments else None
+    async def enqueue(run_id: str, **job: Any) -> None:
+        await enqueue_user_resume(run_id=run_id, human_input=request.input, **job)
+        if not request.conversation_id:
+            await dialog_runs.note_resumed(ctx.user_id, request.workflow_id, run_id, request.thread_id)
 
-    try:
-        await set_run_owner(run_id, await ownership.require(request.thread_id, ctx))
-        await enqueue_user_resume(
-            run_id=run_id,
-            workflow_id=request.workflow_id,
-            thread_id=request.thread_id,
-            human_input=request.input,
-            attachments=attachments,
-            user_id=ctx.user_id,
-            interrupt_id=request.interrupt_id,
-            is_admin=ctx.can_manage_roles(),
-        )
-    except ConversationRefusedError as exc:
-        raise Refusal(exc)
-    except Exception as exc:
-        logger.error("Run not queued: %s", type(exc).__name__)
-        raise HTTPException(status_code=503, detail=NOT_QUEUED)
+    return await queue_run(
+        request, ctx, request.thread_id, own, enqueue,
+        text=request.input, target_type="workflow", target_id=request.workflow_id,
+        attachments=[a.model_dump() for a in request.attachments] or None,
+    )
 
-    return StartRunResponse(run_id=run_id, thread_id=request.thread_id, status="queued")
+
+@router.post("/runs/requests/{request_id}/withdraw", response_model=WithdrawRequestResponse)
+async def withdraw_request(request_id: uuid.UUID, ctx: AuthContext = Depends(get_auth_context)):
+    """Give up on a request to start a run. It never starts then, or the answer names the run that it has started."""
+    return await run_requests.withdraw(ctx.user_id, str(request_id))
 
 
 @router.get("/runs/{run_id}/events")
@@ -193,7 +178,7 @@ async def terminate_run(run_id: str):
     from app.features.workflow.run_event_stream import get_run_status as _get_status
 
     status = await _get_status(run_id)
-    if status and status.get("status") in ("done", "terminated", "error"):
+    if status and status.get("status") in ("done", "terminated", "error", "route_proposal"):
         return TerminateResponse(
             terminated=False, thread_id="", message="Run already finished", outcome=stop.Outcome.OVER.code,
         )

@@ -67,4 +67,4 @@ async def test_the_screen_of_a_plan(plan, team, rows, work, client):  # noqa: F8
     assert (await press(client, "/deep-agent/runs/r1/terminate"))[0]
     await ended(task)
     last = plan.events()[-1]
-    assert last["type"] == "terminated" and last["message"].startswith("Run cancelled by user. ") and PARTLY in last["message"]
+    assert last["type"] == "terminated" and last["message"].startswith("Run was cancelled by user. ") and PARTLY in last["message"]

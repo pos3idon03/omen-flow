@@ -3,11 +3,6 @@ import { AUTH_TOKEN_KEY } from '../constants/auth';
 import type { TokenUser } from '../api/auth';
 import * as authApi from '../api/auth';
 import { forgetEnd, forgetKept, noteEnd } from '../utils/signInEnd';
-import { useChatStore } from './chatStore';
-import { useBotStore } from './botStore';
-import { useWorkflowStore } from './workflowStore';
-import { useApprovalStore } from './approvalStore';
-import { useDeepAgentStore } from './deepAgentStore';
 import { endSession } from './session';
 
 interface AuthState {
@@ -37,13 +32,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   clearSession: () => {
     localStorage.removeItem(AUTH_TOKEN_KEY);
     forgetKept();
-    endSession();
     set({ accessToken: null, user: null });
-    useDeepAgentStore.getState().clear();
-    useChatStore.getState().clearAll();
-    useWorkflowStore.getState().reset();
-    useApprovalStore.getState().reset();
-    useBotStore.getState().reset();
+    endSession();
   },
 
   hydrateFromStorage: async () => {

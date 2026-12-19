@@ -3,6 +3,7 @@
 from typing import Any, Optional
 
 from app.dal.database import db_manager
+from app.dal.many_rows import rows_for
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -39,6 +40,14 @@ async def list_conversations(user_id: str, limit: int = 50, offset: int = 0) -> 
     return result.data
 
 
+async def get_conversations(chat_ids: list[str], user_id: str) -> list[dict[str, Any]]:
+    """Those of these conversations that are this person's, the newest first."""
+    rows = rows_for(chat_ids, lambda ids: (
+        db_manager.table(CONVERSATIONS_TABLE).select("*").in_("id", ids).eq("user_id", user_id)
+    ))
+    return sorted(rows, key=lambda row: row["created_at"], reverse=True)
+
+
 async def update_conversation(chat_id: str, user_id: str, data: dict[str, Any]) -> Optional[dict[str, Any]]:
     result = (
         db_manager.table(CONVERSATIONS_TABLE)
@@ -50,7 +59,8 @@ async def update_conversation(chat_id: str, user_id: str, data: dict[str, Any]) 
     return result.data[0] if result.data else None
 
 
-async def delete_conversation(chat_id: str, user_id: str) -> bool:
+async def delete_conversation(chat_id: str, user_id: str) -> Optional[dict[str, Any]]:
+    """The conversation as it was at the end."""
     result = (
         db_manager.table(CONVERSATIONS_TABLE)
         .delete()
@@ -58,7 +68,7 @@ async def delete_conversation(chat_id: str, user_id: str) -> bool:
         .eq("user_id", user_id)
         .execute()
     )
-    return len(result.data) > 0
+    return result.data[0] if result.data else None
 
 
 async def create_message(data: dict[str, Any]) -> dict[str, Any]:
@@ -82,15 +92,51 @@ async def list_messages(
     return result.data
 
 
-async def update_message(message_id: str, chat_id: str, data: dict[str, Any]) -> Optional[dict[str, Any]]:
+_OF_A_TURN = "id,chat_id,message_type,metadata,created_at"
+_MOST_UNFINISHED = 500  # of some conversations
+
+
+async def list_unfinished(chat_ids: list[str]) -> list[dict[str, Any]]:
+    """What is needed of the messages of these conversations that wait for a run, or for what follows a reviewer's answer."""
+    def newest(ids: list[str], message_type: str) -> Any:
+        return (
+            db_manager.table(MESSAGES_TABLE).select(_OF_A_TURN).in_("chat_id", ids).eq("message_type", message_type)
+            .order("created_at", desc=True).limit(_MOST_UNFINISHED)
+        )
+
+    def asked(ids: list[str]) -> Any:
+        return newest(ids, "clarifier").not_.is_("metadata->>resume_run_id", "null").is_("metadata->>closed_reason", "null")
+
+    return [*rows_for(chat_ids, asked), *rows_for(chat_ids, lambda ids: newest(ids, "pending"))]
+
+
+async def list_questions(chat_id: str) -> list[dict[str, Any]]:
+    """The questions in this conversation that are not closed, the newest first."""
     result = (
-        db_manager.table(MESSAGES_TABLE)
-        .update(data)
-        .eq("id", message_id)
-        .eq("chat_id", chat_id)
-        .execute()
+        db_manager.table(MESSAGES_TABLE).select(_OF_A_TURN).eq("chat_id", chat_id).eq("message_type", "clarifier")
+        .is_("metadata->>closed_reason", "null").order("order_number", desc=True).limit(_MOST_UNFINISHED).execute()
     )
+    return result.data
+
+
+async def get_message(message_id: str, chat_id: str) -> Optional[dict[str, Any]]:
+    result = db_manager.table(MESSAGES_TABLE).select("*").eq("id", message_id).eq("chat_id", chat_id).execute()
     return result.data[0] if result.data else None
+
+
+async def update_message(
+    message_id: str, chat_id: str, data: dict[str, Any], only: dict[str, str | None] | None = None,
+) -> Optional[dict[str, Any]]:
+    """The changed message. None, with nothing changed, when its columns are not those of ``only`` any more."""
+    query = db_manager.table(MESSAGES_TABLE).update(data).eq("id", message_id).eq("chat_id", chat_id)
+    for column, value in (only or {}).items():
+        query = query.is_(column, "null") if value is None else query.eq(column, value)
+    result = query.execute()
+    return result.data[0] if result.data else None
+
+
+async def delete_message(message_id: str, chat_id: str) -> None:
+    db_manager.table(MESSAGES_TABLE).delete().eq("id", message_id).eq("chat_id", chat_id).execute()
 
 
 async def count_messages(chat_id: str) -> int:

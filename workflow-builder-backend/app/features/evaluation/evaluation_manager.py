@@ -40,10 +40,12 @@ async def trigger_evaluation(
     )
 
     try:
+        from app.features.queue.queue_manager import ensure_stored
         from app.features.queue.redis_pool import redis_manager
 
         pool = redis_manager.arq_pool
-        await pool.enqueue_job(
+        job_id = f"evaluation:{eval_id}"
+        job = await pool.enqueue_job(
             "run_evaluation",
             str(eval_id),
             trace_id,
@@ -55,7 +57,9 @@ async def trigger_evaluation(
             workflow_name,
             phoenix_project,
             node_outputs or [],
+            _job_id=job_id,
         )
+        await ensure_stored(job, job_id)
         logger.info("Evaluation job enqueued: eval_id=%s", eval_id)
     except Exception as exc:
         logger.warning(

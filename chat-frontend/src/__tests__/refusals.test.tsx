@@ -2,30 +2,28 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import ChatView from '../components/chat/ChatView';
-import { streamAgentChat } from '../api/agents';
-import { followRun, getRunStatus, resumeRun, startRun, subscribeRunEvents } from '../api/runs';
-import { getPersistedRuns, persistActiveRun } from '../stores/activeRun';
-import { stopWatching } from '../stores/runTurn';
+import { startAgentRun } from '../api/agents';
+import { startRoute } from '../api/chat';
+import { resumeRun, startRun } from '../api/runs';
+import { dropRuns, stopWatching } from '../stores/runTurn';
 import { useChatStore } from '../stores/chatStore';
 import { formatApiErrorMessage } from '../utils/formatApiErrorMessage';
-import { AGENT_CONVERSATION, contents, CONVERSATION, openPage } from './chatPage';
-import { forget, history, last, open, records, streams } from './chatServer';
+import { AGENT_CONVERSATION, contents, CONVERSATION, emptyPage, openPage } from './chatPage';
+import { forget, history, last, records } from './chatServer';
 
 vi.mock('../api/history', async () => (await import('./chatServer')).history);
 vi.mock('../api/chat', () => ({
-  uploadAttachment: vi.fn(), terminateThread: vi.fn(), matchWorkflowRoute: vi.fn(), generateChatTitle: vi.fn().mockResolvedValue('Title'),
+  uploadAttachment: vi.fn(), terminateThread: vi.fn(), startRoute: vi.fn(), generateChatTitle: vi.fn().mockResolvedValue('Title'),
 }));
 vi.mock('../api/observability', () => ({ fetchWorkflowAvgDuration: vi.fn().mockResolvedValue({}) }));
 vi.mock('../api/evaluations', () => ({ pollEvaluation: vi.fn().mockResolvedValue(null) }));
 vi.mock('../api/approvals', () => ({ listApprovals: vi.fn().mockResolvedValue({ to_give: [], to_receive: [], done: [] }) }));
-vi.mock('../api/runs', () => ({
-  startRun: vi.fn(), resumeRun: vi.fn(), getRunStatus: vi.fn(), terminateRun: vi.fn(), subscribeRunEvents: vi.fn(), followRun: vi.fn(),
-}));
-vi.mock('../api/agents', () => ({ streamAgentChat: vi.fn(), resumeAgentChat: vi.fn() }));
+vi.mock('../api/runs', async () => (await import('./chatServer')).runs);
+vi.mock('../api/agents', async () => (await import('./chatServer')).agents);
 
 /** An error as the client makes it from the answer of the server. */
 const refused = (status: number, code: string, detail = 'x') =>
-  Object.assign(new Error(formatApiErrorMessage({ detail, code })!), { status, code });
+  Object.assign(new Error(formatApiErrorMessage({ detail, code })!), { status, code, refused: true });
 const GONE = () => refused(404, 'conversation_not_found');
 const BUSY = () => refused(503, 'conversation_owner_unknown', 'This conversation cannot be opened right now. Please try again in a moment.');
 const FORBIDDEN = () => refused(403, 'agent_not_allowed');
@@ -45,9 +43,6 @@ beforeEach(() => {
   stopWatching();
   forget();
   Element.prototype.scrollIntoView = vi.fn();
-  vi.mocked(subscribeRunEvents).mockImplementation((id, e, f, d) => open(id, e as never, f, d));
-  vi.mocked(followRun).mockImplementation((id, e, f) => open(id, e as never, f));
-  vi.mocked(streamAgentChat).mockImplementation((_a, _m, e, f, d) => open('agent', e as never, f, d));
   vi.mocked(startRun).mockResolvedValue({ run_id: 'run-1', thread_id: 'thread-new', status: 'queued' });
 });
 
@@ -78,22 +73,22 @@ describe('a conversation that the server does not continue', () => {
   });
 
   it('does the same for an agent', async () => {
+    vi.mocked(startAgentRun).mockRejectedValueOnce(GONE());
     await page(AGENT_CONVERSATION);
     await send('Hi');
-    await act(async () => last().fail(GONE()));
     expect(box()).toHaveValue('Hi');
     await send('Hi');
-    expect(vi.mocked(streamAgentChat).mock.calls[1][5]).toBeUndefined();
+    expect(vi.mocked(startAgentRun).mock.calls[1][2]).toBeUndefined();
   });
 
   it('does so too when the stream says it, where there is no status', async () => {
     await page(AGENT_CONVERSATION);
     await send('Hi');
-    await act(async () => last().send({ type: 'error', message: 'Gone.', code: 'conversation_not_found' }));
+    await act(async () => last().send({ type: 'error', message: 'Gone.', code: 'conversation_not_found', refused: true }));
     expect(box()).toHaveValue('Hi');
     expect(saved()).toEqual(['withdrawn: ']);
     await send('Hi');
-    expect(vi.mocked(streamAgentChat).mock.calls[1][5]).toBeUndefined();
+    expect(vi.mocked(startAgentRun).mock.calls[1][2]).toBeUndefined();
   });
 
   it('closes a question that cannot be answered there', async () => {
@@ -124,31 +119,31 @@ it.each([
   ['a server that cannot say it now', BUSY, /try again in a moment/i],
   ['an agent that is not for this person', FORBIDDEN, /may not use this agent.*administrator/],
 ])('keeps the text after the refusal of %s', async (_what, error, text) => {
+  vi.mocked(startAgentRun).mockRejectedValueOnce(error());
   await page(AGENT_CONVERSATION);
   await send('Hi');
-  await act(async () => last().fail(error()));
   expect(screen.getByRole('alert')).toHaveTextContent(text);
   expect(box()).toHaveValue('Hi');
   expect(s().running).toBe(false);
-  expect(saved()).toEqual(['withdrawn: ']);
+  expect(saved()).toEqual([]);
   expect(s().conversations[0].threadId).toBe('thread-1');
 });
 
 describe('a run that the server does not show', () => {
-  it('is forgotten after a reload, and the request says so', async () => {
-    await openPage(CONVERSATION);
-    const record = await history.saveMessage('c1', { query: 'Write it', response: '', message_type: 'pending' });
-    persistActiveRun({ conversationId: 'c1', runId: 'run-1', messageRecordId: record.id, message: 'Write it' });
-    vi.mocked(getRunStatus).mockRejectedValue(refused(404, 'run_not_found'));
-    await act(() => s().hydrate());
-    expect(getPersistedRuns()).toEqual([]);
-    expect(saved()).toEqual([expect.stringMatching(/^error: .*cannot be shown/)]);
-    await act(() => s().hydrate());
-    expect(getRunStatus).toHaveBeenCalledTimes(1);
+  it('is told in its conversation, where the person can go on', async () => {
+    records.push({
+      id: 'r', chat_id: 'c1', query: 'Write it', response: '', order_number: 1, workflow_name: null, message_type: 'pending',
+      created_at: 'x', metadata: { run_id: 'run-1', workflow_id: 'wf' },
+    });
+    await page();
+    await act(async () => last().fail(refused(404, 'run_not_found')));
+    expect(contents()).toEqual(['user: Write it', expect.stringMatching(/^system: Error: .*cannot be shown/)]);
     expect(s().running).toBe(false);
+    expect(box()).toBeEnabled();
+    expect(history.updateMessage).not.toHaveBeenCalled();
   });
 
-  it('does not bring its error back each time when it waits for a reviewer', async () => {
+  it('says so in the place of a question for a reviewer, and the person can go on', async () => {
     records.push({
       id: 'r', chat_id: 'c1', query: 'Pay', response: 'Pay?', order_number: 1, workflow_name: null, message_type: 'clarifier',
       created_at: 'x', metadata: { interrupt_id: 'q', workflow_id: 'wf', notification_channel: 'approvals_page', resume_run_id: 'run-9' },
@@ -156,8 +151,103 @@ describe('a run that the server does not show', () => {
     await page();
     await act(async () => last().fail(refused(404, 'run_not_found')));
     expect(screen.getByText(/cannot be shown/)).toBeInTheDocument();
-    await act(() => openPage(CONVERSATION));
-    expect(streams).toHaveLength(1);
     expect(box()).toBeEnabled();
+  });
+});
+
+describe('a conversation that is still at work, for example from another device', () => {
+  it('does not take the row of that run away, and follows the run', async () => {
+    records.push({
+      id: 'r', chat_id: 'c1', query: 'Write it', response: '', order_number: 1, workflow_name: null, message_type: 'pending',
+      created_at: 'x', metadata: { run_id: 'run-7', workflow_id: 'wf' },
+    });
+    vi.mocked(startRun).mockRejectedValueOnce(refused(409, 'thread_busy', 'This conversation is still working on your last message.'));
+    await openPage(CONVERSATION);
+    dropRuns();
+    await act(() => s()._executeWorkflow('wf', 'Write it', { recordId: 'r' }));
+    expect(history.updateMessage).not.toHaveBeenCalled();
+    expect(last().id).toBe('run-7');
+    expect(s().notice?.text).toMatch(/still working/);
+  });
+
+  it.each([['an agent', AGENT_CONVERSATION], ['a workflow', CONVERSATION]])('gives the text back when its run says so: %s', async (_what, conversation) => {
+    await page(conversation);
+    await send('Hi');
+    await act(async () => last().send({ type: 'error', message: 'This conversation is still working.', code: 'thread_busy', refused: true }));
+    expect(box()).toHaveValue('Hi');
+    expect(contents()).toEqual([]);
+  });
+
+  it('gives the text back after a reload too', async () => {
+    await page();
+    await send('Hi');
+    await act(() => openPage(CONVERSATION));
+    await act(async () => last().send({ type: 'error', message: 'Busy.', code: 'thread_busy', refused: true }));
+    expect(box()).toHaveValue('Hi');
+    expect(contents()).toEqual([]);
+  });
+});
+
+describe('a new chat that the server does not make', () => {
+  const FILE = { original_name: 'a.pdf', mime_type: 'application/pdf', file_url: 'u', file_type: 'pdf' as const };
+
+  it.each([
+    ['a workflow', { positionMode: 'workflows' as const, selectedWorkflowId: 'wf' }],
+    ['an agent', { positionMode: 'agents' as const, selectedAgentId: 'a1' }],
+    ['a plan', { positionMode: 'free_planning' as const }],
+    ['a search', { mode: 'auto' as const }],
+  ])('starts nothing, and gives the text and the files back with the reason: %s', async (_what, selected) => {
+    history.createConversation.mockRejectedValueOnce(Object.assign(new Error('Network Error'), { code: 'ERR_NETWORK' }));
+    emptyPage();
+    useChatStore.setState({ selectedJobPositionId: 'jp', ...selected });
+    render(<MemoryRouter><ChatView /></MemoryRouter>);
+    await act(() => s().sendMessage('Write it', undefined, { preUploadedAttachments: [FILE] }));
+    expect(screen.getByRole('alert')).toHaveTextContent('This was not sent. Network Error');
+    expect(box()).toHaveValue('Write it');
+    expect(screen.getByText('a.pdf')).toBeInTheDocument();
+    expect(s()).toMatchObject({ conversations: [], activeConversationId: null, running: false });
+    expect([startRun, startAgentRun, startRoute].flatMap((start) => vi.mocked(start).mock.calls)).toEqual([]);
+  });
+});
+
+describe('a message that the worker refused', () => {
+  const row = (id: string, message_type: string, query: string, response = '', metadata: object = {}) => ({
+    id, chat_id: 'c1', query, response, order_number: records.length + 1, workflow_name: null, message_type, created_at: 'x',
+    metadata: { workflow_id: 'wf', ...metadata },
+  });
+
+  it('is there after a reload, with the reason, when nobody was connected', async () => {
+    records.push(row('r', 'withdrawn', 'Send 100 EUR', '', { error: 'You may not use this workflow.' }));
+    await page();
+    expect(contents()).toEqual(['user: Send 100 EUR', 'system: Not started: You may not use this workflow.']);
+    expect(screen.getByText('Not started: You may not use this workflow.')).toBeInTheDocument();
+    expect(box()).toBeEnabled();
+  });
+
+  it('is not there when the text went back to the person', async () => {
+    records.push(row('r', 'withdrawn', 'Send 100 EUR'));
+    await page();
+    expect(contents()).toEqual([]);
+  });
+
+  it('is only in the box of the page that got it back, also when that reads the conversation again', async () => {
+    await page();
+    await send('Hi');
+    await act(async () => last().send({ type: 'error', message: 'Busy.', code: 'thread_busy', refused: true }));
+    await act(() => s().switchConversation('c1'));
+    expect(box()).toHaveValue('Hi');
+    expect(contents()).toEqual([]);
+    await act(() => openPage(CONVERSATION));
+    expect(contents()).toEqual(['user: Hi', 'system: Not started: Busy.']);
+  });
+
+  it('leaves the question before it open', async () => {
+    records.push(
+      row('q', 'clarifier', 'Pay', 'To whom?', { interrupt_id: 'i1' }),
+      row('r', 'withdrawn', 'Bob', '', { error: 'The server was restarted.' }),
+    );
+    await page();
+    await send('Bob');
+    expect(vi.mocked(resumeRun).mock.calls[0].slice(2, 5)).toEqual(['Bob', undefined, 'i1']);
   });
 });

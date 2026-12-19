@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import type { WorkflowSummary, LLMConfig } from '../types/workflow';
 import { listWorkflows } from '../api/workflows';
 import { listLLMConfigs } from '../api/llm';
-import { sameSession } from './session';
+import { onSignOut, sameSession } from './session';
 
 interface WorkflowStore {
   workflows: WorkflowSummary[];
@@ -46,3 +46,5 @@ export const useWorkflowStore = create<WorkflowStore>((set) => ({
     set({ workflows: [], llmConfigs: [], loading: false });
   },
 }));
+
+onSignOut(() => useWorkflowStore.getState().reset());

@@ -91,8 +91,7 @@ SAYS = {"content": f"Write to {MAIL}"}
 async def chat(fake_db, guard: dict | None, **more) -> tuple[list[dict], list[str]]:
     """The events of the chat with the agent, and what its history keeps of the reply."""
     fake_db.seed("standalone_agents", {"id": AGENT, "name": "a", "config": config(guard, **more)})
-    sent = [event async for event in agent_tester.run_standalone_agent_stream(AGENT, "Who?", "t-1")]
-    events = [json.loads(e[6:]) for e in sent if e.startswith("data: ")]
+    events = [event async for event in agent_tester.run_standalone_agent_stream(AGENT, "Who?", "t-1")]
     return events, [row["content"] for row in fake_db.rows("agent_chat_history") if row["role"] == "assistant"]
 
 

@@ -46,10 +46,24 @@ def test_which_refusals_mean_it():
         errors.RunLockUnavailableError(), errors.QuestionUnknownError(), approval_manager.ApprovalNotQueuedError(),
         approval_manager.ApprovalNotAllowedError(), approval_manager.ApprovalNotFoundError("a"), ValueError("x"),
     ]
-    assert [errors.code_of(e) for e in gone] == [{"code": CODE}] * len(gone)
-    assert [errors.code_of(e) for e in other] == [{}] * len(other)
-    assert errors.code_of(errors.ReviewerRequiredError()) == {"code": "waiting_for_reviewer"}
-    assert errors.code_of(errors.ThreadBusyError()) == {"code": "thread_busy"}
+    assert [errors.code_of(e).get("code") for e in gone] == [CODE] * len(gone)
+    assert [errors.code_of(e).get("code") for e in other] == [None] * len(other)
+    assert errors.code_of(errors.ReviewerRequiredError())["code"] == "waiting_for_reviewer"
+    assert errors.code_of(errors.ThreadBusyError())["code"] == "thread_busy"
+
+
+def test_refused_means_that_certainly_nothing_was_started_and_nothing_will_be():
+    """So the same text may be sent again. Any other error may have begun something."""
+    certain = [
+        errors.NoQuestionError(), errors.ThreadBusyError(), errors.RunLockUnavailableError(), errors.NotQueuedError(),
+        errors.RequestWithdrawnError(), errors.AgentNotAllowedError(), errors.WorkflowNotAllowedError(),
+    ]
+    open_ = [
+        errors.RequestBeingStartedError(), errors.RunLockLostError(), errors.ApprovalOutOfDateError("why"),
+        errors.ApprovedToolGoneError(), ValueError("x"),
+    ]
+    assert all(errors.code_of(e)["refused"] is True for e in certain)
+    assert not any("refused" in errors.code_of(e) for e in open_)
 
 
 @pytest.mark.parametrize("why", ["answered", "out of date", "stopped"])
@@ -114,7 +128,7 @@ async def test_other_refusals_do_not_have_this_code(run, client):
         response = await client.post(path, json=BODY)
         assert response.status_code == 409 and response.json() == {
             "detail": "This is waiting for a reviewer's approval. It will continue once they answer.",
-            "code": "waiting_for_reviewer",
+            "code": "waiting_for_reviewer", "refused": True,
         }
     missing = await client.post("/approvals/00000000-0000-0000-0000-000000000009/resolve", json={"decision": "approved"})
     assert missing.status_code == 404 and "code" not in missing.json()

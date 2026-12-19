@@ -2,17 +2,19 @@
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from app.features.auth.dependencies import require_builder_dep
+from app.features.auth.context import AuthContext
+from app.features.auth.dependencies import get_auth_context, require_builder_dep
 from app.dal import schedule_dal
 from app.dtos.workflow_dto import (
     CreateWorkflowRequest,
+    LatestRunResponse,
     UpdateWorkflowRequest,
     UpdateGuardrailsRequest,
     WorkflowSummaryResponse,
     WorkflowDetailResponse,
     WorkflowManifestResponse,
 )
-from app.features.workflow import workflow_manager
+from app.features.workflow import dialog_runs, workflow_manager
 from app.utils.errors import WorkflowBuilderError
 from app.utils.logger import get_logger
 
@@ -49,6 +51,14 @@ async def list_workflows(limit: int = 50, offset: int = 0):
         ]
     except WorkflowBuilderError as e:
         raise HTTPException(status_code=e.status_code, detail=e.message)
+
+
+@router.get("/{workflow_id}/my-latest-run", response_model=LatestRunResponse | None)
+async def get_my_latest_run(workflow_id: str, ctx: AuthContext = Depends(get_auth_context)):
+    """The run that the caller has started last from the dialog of this workflow, or null. Never one of somebody else."""
+    if not ctx.can_run_workflow(workflow_id):
+        raise HTTPException(status_code=403, detail="Not allowed to run this workflow")
+    return await dialog_runs.latest_run(ctx.user_id, workflow_id)
 
 
 @router.get("/{workflow_id}", response_model=WorkflowDetailResponse)

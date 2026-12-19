@@ -111,7 +111,7 @@ async def test_the_writer_is_not_given_the_notes(monkeypatch):
 
 async def chat(text: str) -> str:
     events = [e async for e in agent_tester.run_standalone_agent_stream("a-1", text, thread_id="t-9")]
-    return events[-1]
+    return events[-1]["response"]
 
 
 async def test_the_history_of_a_chat_holds_no_note(agents, team, decides, fake_db):  # noqa: F811

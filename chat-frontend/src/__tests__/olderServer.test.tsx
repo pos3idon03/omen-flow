@@ -3,7 +3,7 @@ import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { resolveApproval } from '../api/approvals';
-import { resumeRun, startRun, subscribeRunEvents } from '../api/runs';
+import { resumeRun, startRun } from '../api/runs';
 import { getTriggerStatus } from '../api/userTriggers';
 import ApprovalColumn from '../components/approvals/ApprovalColumn';
 import ChatView from '../components/chat/ChatView';
@@ -14,14 +14,12 @@ import { forget, last, open, records } from './chatServer';
 
 vi.mock('../api/history', async () => (await import('./chatServer')).history);
 vi.mock('../api/chat', () => ({
-  uploadAttachment: vi.fn(), terminateThread: vi.fn(), matchWorkflowRoute: vi.fn(), generateChatTitle: vi.fn().mockResolvedValue('T'),
+  uploadAttachment: vi.fn(), terminateThread: vi.fn(), startRoute: vi.fn(), generateChatTitle: vi.fn().mockResolvedValue('T'),
 }));
 vi.mock('../api/approvals', () => ({
   listApprovals: vi.fn().mockResolvedValue({ to_give: [], to_receive: [], done: [] }), resolveApproval: vi.fn(),
 }));
-vi.mock('../api/runs', () => ({
-  startRun: vi.fn(), resumeRun: vi.fn(), getRunStatus: vi.fn(), terminateRun: vi.fn(), subscribeRunEvents: vi.fn(), followRun: vi.fn(),
-}));
+vi.mock('../api/runs', async () => (await import('./chatServer')).runs);
 vi.mock('../api/userTriggers', () => ({
   getTriggerStatus: vi.fn(), activateTrigger: vi.fn(), deactivateTrigger: vi.fn(), deleteTrigger: vi.fn(), makePairingCode: vi.fn(),
 }));
@@ -32,7 +30,6 @@ beforeEach(() => {
   Element.prototype.scrollIntoView = vi.fn();
   vi.mocked(startRun).mockResolvedValue({ run_id: 'run-1', thread_id: 'thread-1', status: 'queued' });
   vi.mocked(resumeRun).mockResolvedValue({ run_id: 'run-2', thread_id: 'thread-1', status: 'queued' });
-  vi.mocked(subscribeRunEvents).mockImplementation((id, e, f, d) => open(id, e as never, f, d));
 });
 
 describe('fields that an older server does not send', () => {
@@ -61,7 +58,6 @@ describe('fields that an older server does not send', () => {
     render(<MemoryRouter><ChatView /></MemoryRouter>);
     await act(async () => { await useChatStore.getState().sendMessage('Go'); });
     await act(async () => last().send({ type: 'interrupt', interrupt_prompt: 'Which year?' } as never));
-    await act(async () => last().end());
     await userEvent.type(screen.getByRole('textbox', { name: 'Message' }), '2026{Enter}');
     expect(vi.mocked(resumeRun).mock.calls[0].slice(0, 3)).toEqual(['wf', 'thread-1', '2026']);
   });
@@ -82,7 +78,6 @@ it('a question that is sent twice is shown and saved once', async () => {
   await act(async () => { await useChatStore.getState().sendMessage('Go'); });
   const question = { type: 'interrupt', interrupt_id: 'i1', interrupt_prompt: 'Which year?', notification_channel: 'chat' } as never;
   await act(async () => { last().send(question); last().send(question); });
-  await act(async () => last().end());
   expect(contents()).toEqual(['user: Go', 'interrupt: Which year?']);
   expect(records).toHaveLength(1);
 });

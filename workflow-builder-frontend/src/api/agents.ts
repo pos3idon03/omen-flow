@@ -1,19 +1,17 @@
 import apiClient from './client';
-import { streamPost } from './sse';
+import type { StartRunResponse } from './runs';
 import type {
   StandaloneAgent,
   AgentListResponse,
   CreateAgentRequest,
   UpdateAgentRequest,
   AgentChatHistoryResponse,
-  AgentChatEvent,
   AgentThreadSummary,
   AgentPlannerRequest,
-  AgentPlannerStreamEvent,
   PlannerConversation,
   PlannerConversationListResponse,
-  PlannerConversationMessage,
 } from '../types/agent';
+import type { ApprovalDecision } from '../types/approval';
 import type { Attachment } from '../types/execution';
 
 export async function listAgents(): Promise<AgentListResponse> {
@@ -67,42 +65,36 @@ export async function deleteChatThread(
   await apiClient.delete(`/agents/${agentId}/chat/${threadId}`);
 }
 
-export function streamAgentChat(
+/** Gives a message to an agent, which works on a run. `requestId` is as in `startRun`. */
+export async function startAgentRun(
   agentId: string,
   message: string,
   threadId: string | null,
   attachments: Attachment[],
-  onEvent: (event: AgentChatEvent) => void,
-  onError: (err: Error) => void,
-  onDone: () => void,
-): AbortController {
-  const body = { message, thread_id: threadId, attachments };
-  return streamPost(`/agents/${agentId}/chat/stream`, body, onEvent, onError, onDone, 'Agent chat stream failed');
-}
-
-/** Answers the question `interruptId`, which is on the screen. */
-export function resumeAgentChat(
-  agentId: string,
-  threadId: string,
-  decision: 'approved' | 'rejected',
-  feedback: string | undefined,
-  onEvent: (event: AgentChatEvent) => void,
-  onError: (err: Error) => void,
-  onDone: () => void,
-  interruptId?: string,
-): AbortController {
-  const body = { decision, feedback, interrupt_id: interruptId };
-  return streamPost(`/agents/${agentId}/chat/${threadId}/resume`, body, onEvent, onError, onDone, 'Agent resume stream failed');
-}
-
-// ── Planner conversation persistence ──────────────────────────────
-
-export async function createPlannerConversation(
-  title = 'New Planner Chat',
-): Promise<PlannerConversation> {
-  const { data } = await apiClient.post('/agents/planner/conversations', { title });
+  requestId?: string,
+): Promise<StartRunResponse> {
+  const { data } = await apiClient.post<StartRunResponse>(`/agents/${agentId}/chat/start`, {
+    message, thread_id: threadId, attachments, request_id: requestId,
+  });
   return data;
 }
+
+/** Answers the question `interruptId`, which is on the screen. The rest is on a new run. */
+export async function resumeAgentRun(
+  agentId: string,
+  threadId: string,
+  decision: ApprovalDecision,
+  feedback?: string,
+  interruptId?: string,
+  requestId?: string,
+): Promise<StartRunResponse> {
+  const { data } = await apiClient.post<StartRunResponse>(`/agents/${agentId}/chat/${threadId}/resume`, {
+    decision, feedback, interrupt_id: interruptId, request_id: requestId,
+  });
+  return data;
+}
+
+// ── Planner ───────────────────────────────────────────────────────
 
 export async function listPlannerConversations(): Promise<PlannerConversationListResponse> {
   const { data } = await apiClient.get('/agents/planner/conversations');
@@ -116,41 +108,18 @@ export async function getPlannerConversation(
   return data;
 }
 
-export async function updatePlannerConversation(
-  conversationId: string,
-  updates: { title?: string },
-): Promise<PlannerConversation> {
-  const { data } = await apiClient.patch(
-    `/agents/planner/conversations/${conversationId}`,
-    updates,
-  );
-  return data;
-}
-
 export async function deletePlannerConversation(
   conversationId: string,
 ): Promise<void> {
   await apiClient.delete(`/agents/planner/conversations/${conversationId}`);
 }
 
-export async function savePlannerMessage(
-  conversationId: string,
-  msg: { role: string; content: string; message_type?: string; metadata?: Record<string, unknown> },
-): Promise<PlannerConversationMessage> {
-  const { data } = await apiClient.post(
-    `/agents/planner/conversations/${conversationId}/messages`,
-    msg,
-  );
+/** Gives a wish, or the tools that were chosen for the last one, to the planner, which works on a run. `requestId` is as in `startRun`. */
+export async function startAgentPlanner(
+  request: AgentPlannerRequest, conversationId: string | null, requestId: string,
+): Promise<{ run_id: string; conversation_id: string }> {
+  const { data } = await apiClient.post('/agents/planner/start', {
+    ...request, conversation_id: conversationId, request_id: requestId,
+  });
   return data;
-}
-
-// ── Planner streaming ─────────────────────────────────────────────
-
-export function streamAgentPlanner(
-  request: AgentPlannerRequest,
-  onEvent: (event: AgentPlannerStreamEvent) => void,
-  onError: (err: Error) => void,
-  onDone: () => void,
-): AbortController {
-  return streamPost('/agents/planner/stream', { ...request }, onEvent, onError, onDone, 'Agent planner stream failed');
 }

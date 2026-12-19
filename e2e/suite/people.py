@@ -8,6 +8,7 @@ from typing import Any
 
 import jwt
 
+from outside import has_rights
 from stack import SETTINGS
 
 
@@ -20,6 +21,10 @@ class Person:
     workflows: tuple[str, ...] = ()  # those that a Viewer may start
 
     @property
+    def access(self) -> list[dict[str, str]]:
+        return [{"workflow_id": w, "access_level": "Executor"} for w in self.workflows]
+
+    @property
     def email(self) -> str:
         return f"{self.name}@e2e.example"
 
@@ -28,7 +33,7 @@ class Person:
         now = datetime.now(UTC)
         claims: dict[str, Any] = {
             "sub": self.id, "username": self.name, "email": self.email, "platform_role": self.role,
-            "workflow_access": [{"workflow_id": w, "access_level": "Executor"} for w in self.workflows],
+            "workflow_access": self.access,
             "display_name": "", "avatar_url": "", "auth_time": (now - signed_in).timestamp(),
             "iat": int((now + min(valid_for, timedelta())).timestamp()), "exp": int((now + valid_for).timestamp()),
         }
@@ -37,7 +42,9 @@ class Person:
 
 def someone(role: str | None, *, workflows: tuple[str, ...] = ()) -> Person:
     """A new person, whom no other test knows."""
-    return Person(f"{(role or 'nobody').lower()}-{uuid.uuid4().hex[:8]}", role, workflows=workflows)
+    person = Person(f"{(role or 'nobody').lower()}-{uuid.uuid4().hex[:8]}", role, workflows=workflows)
+    has_rights(person)
+    return person
 
 
 # Those whom the gateway knows: they can sign in on screen, and own a bot

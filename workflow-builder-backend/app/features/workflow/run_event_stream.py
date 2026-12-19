@@ -32,7 +32,9 @@ QUEUE_PREFIX = "thread_queue:"
 PLANS_PREFIX = "plan_runs:"
 PLAN_ASKED_PREFIX = "plan_asked:"
 PLANS_BEGUN_PREFIX = "plans_begun:"
+ANSWERED_PREFIX = "plan_answered:"
 RUN_OWNER_PREFIX = "run_owner:"
+DELETED_PREFIX = "thread_deleted:"
 RUN_TTL_SECONDS = 3600
 # Longer than a job can live: an answer is queued up to a day after it was given
 # (approval_resume.REQUEUE_UNTIL), arq starts a job up to a day after it was
@@ -42,7 +44,7 @@ PLANS_TTL_SECONDS = 30 * 24 * 3600  # a plan may wait for its reviewer much long
 RUN_OWNER_TTL_SECONDS = PLANS_TTL_SECONDS  # no record of a run is kept for longer
 STOP_CHECK_SECONDS = 0.5
 STOP_ANSWER_SECONDS = 5
-TERMINAL_EVENT_TYPES = frozenset({"done", "interrupted", "interrupt", "terminated", "error"})
+TERMINAL_EVENT_TYPES = frozenset({"done", "interrupted", "interrupt", "terminated", "error", "route_proposal"})
 KEEPALIVE_EVENT_TYPE = "__keepalive__"
 
 
@@ -54,17 +56,27 @@ def _cancel_key(run_id: str) -> str:
     return f"{CANCEL_PREFIX}{run_id}"
 
 
-async def publish_event(run_id: str, event: dict[str, Any]) -> str:
-    """Append *event* to the run's Redis Stream. Returns the stream entry ID."""
-    redis = redis_manager.redis
+async def append_event(run_id: str, event: dict[str, Any], expires_in: int | None = None) -> str:
+    """Append *event* to the run's Redis Stream. Returns the stream entry ID. See ``run_publisher.publish_event``.
+
+    Without ``expires_in`` a stream keeps the time it has. A new one gets a long one, as its run may never tell its end.
+    One that ends in a question to a reviewer stays until the answer, which is refused without it.
+    """
     key = _stream_key(run_id)
-    payload = json.dumps(event, default=str)
-    entry_id: str = await redis.xadd(key, {"data": payload})
-    event_type = event.get("type", "")
-    if event_type in TERMINAL_EVENT_TYPES:
-        await redis.expire(key, RUN_TTL_SECONDS)
-    elif event_type == "execution_paused":  # maybe the user never answers. For a reviewer it stays: see is_wanted
-        await redis.expire(key, PLANS_TTL_SECONDS)
+    call = redis_manager.redis.pipeline(transaction=True)
+    call.xadd(key, {"data": json.dumps(event, default=str)})
+    if expires_in:
+        call.expire(key, expires_in)
+    elif event.get("waits_for_reviewer"):
+        call.persist(key)
+    else:
+        call.ttl(key)
+    entry_id, left = await call.execute()
+    if left == -1:
+        try:
+            await redis_manager.redis.expire(key, PLANS_TTL_SECONDS)
+        except Exception as exc:  # the event is stored, and the next one does this again
+            logger.warning("Events of a run not given a time: run=%s error=%s", run_id, type(exc).__name__)
     return entry_id
 
 
@@ -148,20 +160,25 @@ async def terminal_status(run_id: str) -> str | None:
     return {"done": "completed", "interrupt": "interrupted"}.get(last["status"], last["status"])
 
 
+async def events_of(run_id: str) -> list[dict[str, Any]]:
+    """All that was published for a run, in order."""
+    entries = await redis_manager.redis.xrevrange(_stream_key(run_id))
+    return [json.loads(fields.get("data", "{}")) for _, fields in reversed(entries)]
+
+
 async def steps_that_waited(run_id: str) -> set[int]:
     """The steps of a plan's run of which its stream says that they waited for a reviewer."""
-    entries = await redis_manager.redis.xrevrange(_stream_key(run_id))
-    events = [json.loads(fields.get("data", "{}")) for _, fields in entries]
-    return {event["step"] for event in events if event.get("waits_for_reviewer")}
+    return {event["step"] for event in await events_of(run_id) if event.get("waits_for_reviewer")}
 
 
 async def mark_begun(run_id: str, thread_id: str, started_at: datetime | None = None) -> None:
     """Store that the graph of a run begins. From here on the run must not be repeated.
 
-    ``started_at`` is the time that the run's activity records have.
+    ``started_at`` is the time that the run's activity records have. It is kept for as long as a request that
+    started the run (``run_requests.claim``): whoever withdraws that one must not read that nothing has begun.
     """
     mark = f"{(started_at or datetime.now(UTC)).isoformat()}|{thread_id}"
-    await redis_manager.redis.set(f"{BEGUN_PREFIX}{run_id}", mark, ex=BEGUN_TTL_SECONDS)
+    await redis_manager.redis.set(f"{BEGUN_PREFIX}{run_id}", mark, ex=RUN_OWNER_TTL_SECONDS)
 
 
 async def _begun(run_id: str) -> tuple[str | None, str | None]:
@@ -193,6 +210,15 @@ async def run_owner(run_id: str) -> str | None:
     return await redis_manager.redis.get(f"{RUN_OWNER_PREFIX}{run_id}")
 
 
+async def mark_deleted(thread_id: str) -> None:
+    """Store that the conversation of this thread is deleted: its runs write no more to it, for as long as one can live."""
+    await redis_manager.redis.set(f"{DELETED_PREFIX}{thread_id}", "1", ex=BEGUN_TTL_SECONDS)
+
+
+async def is_deleted(thread_id: str) -> bool:
+    return await redis_manager.redis.exists(f"{DELETED_PREFIX}{thread_id}") > 0
+
+
 async def mark_queued(run_id: str, thread_id: str, asker: str | None = None) -> None:
     """Store where a run will begin, and the run whose question it answers. Before its job is queued."""
     key = f"{QUEUE_PREFIX}{thread_id}"
@@ -205,6 +231,18 @@ async def queued_on(run_id: str) -> tuple[str | None, str | None]:
     """The thread of ``mark_queued``, and the run whose question this one answers."""
     asker, _, thread_id = (await redis_manager.redis.get(f"{QUEUED_PREFIX}{run_id}") or "").partition("|")
     return thread_id or None, asker or None
+
+
+async def queued_or_held(thread_ids: list[str]) -> dict[str, tuple[set[str], str | None]]:
+    """By thread, in one call: the runs of ``mark_queued``, of which some may be over, and the value of its lock."""
+    from app.features.workflow.thread_lock import KEY_PREFIX  # which uses the flags here
+
+    calls = redis_manager.redis.pipeline(transaction=False)
+    for thread_id in thread_ids:
+        calls.smembers(f"{QUEUE_PREFIX}{thread_id}")
+        calls.get(f"{KEY_PREFIX}{thread_id}")
+    found = await calls.execute()
+    return {thread_id: (found[2 * i], found[2 * i + 1]) for i, thread_id in enumerate(thread_ids)}
 
 
 async def queued_for(thread_id: str) -> set[str]:
@@ -241,6 +279,30 @@ async def claim_thread(thread_id: str, run_id: str, *, answers: bool) -> str | N
         CLAIM_SCRIPT, 2, f"{OWNER_PREFIX}{thread_id}", _cancel_key(run_id),
         run_id, int(answers), CANCEL_PREFIX, BEGUN_TTL_SECONDS,
     )
+
+
+async def take_answer(pause: str, run_id: str) -> bool:
+    """Let this run be the only one that goes on from this pause of a plan. True again for the same run."""
+    key = f"{ANSWERED_PREFIX}{pause}"
+    await redis_manager.redis.set(key, run_id, nx=True, ex=PLANS_TTL_SECONDS)
+    return await redis_manager.redis.get(key) == run_id
+
+
+async def has_answer(pause: str, run_id: str) -> bool:
+    """Whether ``take_answer`` has given this run the pause."""
+    return await redis_manager.redis.get(f"{ANSWERED_PREFIX}{pause}") == run_id
+
+
+async def give_answer_back(pause: str, run_id: str) -> None:
+    """Undo ``take_answer``, for a run that does nothing. Nobody else changes what this run has."""
+    if await has_answer(pause, run_id):
+        await redis_manager.redis.delete(f"{ANSWERED_PREFIX}{pause}")
+
+
+async def give_thread_back(thread_id: str, run_id: str, owner: str) -> None:
+    """Make ``owner`` the owner of the thread again, if ``run_id`` is it, which does nothing."""
+    if await owner_of(thread_id) == run_id:
+        await redis_manager.redis.set(f"{OWNER_PREFIX}{thread_id}", owner, ex=BEGUN_TTL_SECONDS)
 
 
 async def adopt_thread(thread_id: str, run_id: str) -> str:
@@ -311,12 +373,6 @@ async def secret_of_job(job_id: str) -> uuid.UUID:
     key = f"{SCHEDULED_PREFIX}{job_id}"
     await redis_manager.redis.set(key, str(uuid.uuid4()), nx=True, ex=BEGUN_TTL_SECONDS)
     return uuid.UUID(await redis_manager.redis.get(key))
-
-
-async def set_run_ttl(run_id: str, seconds: int = RUN_TTL_SECONDS) -> None:
-    """Set TTL on the run stream so it auto-expires after completion."""
-    redis = redis_manager.redis
-    await redis.expire(_stream_key(run_id), seconds)
 
 
 async def request_cancellation(run_id: str) -> None:

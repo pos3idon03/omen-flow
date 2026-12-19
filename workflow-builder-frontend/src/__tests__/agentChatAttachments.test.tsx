@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import AgentChatPanel from '../components/agents/AgentChatPanel';
+import { agentRuns, chat } from './agentRun';
 import type { AgentChatEvent } from '../types/agent';
 import type { Attachment } from '../types/execution';
 
@@ -23,25 +24,19 @@ const mockAttachment: Attachment = {
   original_name: 'report.pdf',
 };
 
-let capturedOnEvent: ((event: AgentChatEvent) => void) | null = null;
-let capturedOnDone: (() => void) | null = null;
-
 const mockGetChatHistory = vi.fn();
 
+vi.mock('../api/runs', () => ({ followRun: vi.fn(), getRunStatus: vi.fn(), terminateRun: vi.fn() }));
 vi.mock('../api/agents', () => ({
-  streamAgentChat: vi.fn((_id, _msg, _thread, _att, onEvent, _onErr, onDone) => {
-    capturedOnEvent = onEvent;
-    capturedOnDone = onDone;
-    return new AbortController();
-  }),
+  startAgentRun: vi.fn(),
+  resumeAgentRun: vi.fn(),
   getChatHistory: (...args: unknown[]) => mockGetChatHistory(...args),
 }));
 
 describe('AgentChatPanel attachment display', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    capturedOnEvent = null;
-    capturedOnDone = null;
+    agentRuns();
     mockGetChatHistory.mockResolvedValue({ thread_id: 'thread-1', messages: [] });
   });
 
@@ -73,8 +68,8 @@ describe('AgentChatPanel attachment display', () => {
 
     mockGetChatHistory.mockClear();
 
-    act(() => {
-      capturedOnEvent?.({ type: 'thread_id', thread_id: 'new-thread-123' });
+    await act(async () => {
+      chat({ type: 'thread_id', thread_id: 'thread-1' });
     });
 
     expect(mockGetChatHistory).not.toHaveBeenCalled();
@@ -87,18 +82,18 @@ describe('AgentChatPanel attachment display', () => {
       await user.type(screen.getByPlaceholderText('Type a message...'), 'Read it');
       await user.click(screen.getByRole('button', { name: /send/i }));
     };
-    const say = (event: AgentChatEvent) => act(() => capturedOnEvent?.(event));
+    const say = (event: AgentChatEvent) => act(async () => chat(event));
     await ask();
-    say({ type: 'thread_id', thread_id: 'new-thread-123' });
-    say({ type: 'doc_progress', filename: 'report.pdf' });
+    await say({ type: 'thread_id', thread_id: 'thread-1' });
+    await say({ type: 'doc_progress', filename: 'report.pdf' });
     // Each text of the line stays for a second.
     const aSecond = { timeout: 3000 };
     expect(await screen.findByText('Reading report.pdf...', {}, aSecond)).toBeInTheDocument();
-    say({ type: 'doc_done', filename: 'report.pdf' });
+    await say({ type: 'doc_done', filename: 'report.pdf' });
     expect(await screen.findByText('Thinking…', {}, aSecond)).toBeInTheDocument();
 
-    say({ type: 'doc_progress', filename: 'report.pdf' });
-    say({ type: 'error', message: 'No.' });
+    await say({ type: 'doc_progress', filename: 'report.pdf' });
+    await say({ type: 'error', message: 'No.' });
     expect(screen.queryByText(/^Reading/)).not.toBeInTheDocument();
     await ask();
     expect(screen.queryByText(/^Reading/)).not.toBeInTheDocument();
@@ -119,21 +114,20 @@ describe('AgentChatPanel attachment display', () => {
     await user.type(input, 'Read this');
     await user.click(screen.getByRole('button', { name: /send/i }));
 
-    act(() => {
-      capturedOnEvent?.({ type: 'thread_id', thread_id: 'thread-xyz' });
+    await act(async () => {
+      chat({ type: 'thread_id', thread_id: 'thread-1' });
     });
 
     expect(screen.getByText('report.pdf')).toBeInTheDocument();
 
-    act(() => {
-      capturedOnEvent?.({ type: 'chunk', content: 'Processing your file...' });
+    await act(async () => {
+      chat({ type: 'chunk', content: 'Processing your file...' });
     });
 
     expect(screen.getByText('report.pdf')).toBeInTheDocument();
 
-    act(() => {
-      capturedOnEvent?.({ type: 'done', response: 'Here is the analysis.' });
-      capturedOnDone?.();
+    await act(async () => {
+      chat({ type: 'done', response: 'Here is the analysis.' });
     });
 
     expect(screen.getByText('report.pdf')).toBeInTheDocument();

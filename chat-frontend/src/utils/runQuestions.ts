@@ -2,8 +2,8 @@ import type { ReviewState } from '../api/waitForReviewer';
 import type { ApprovalMetadata } from '../types/approval';
 import { toolQuestionOf, type ToolQuestion } from './actionReview';
 
-/** The last event of a run. Nothing follows it on the same stream. */
-const LAST_EVENTS = new Set(['done', 'interrupted', 'interrupt', 'terminated', 'error']);
+/** The last event of a run. Nothing follows it on the same stream: after a question or a proposal the person goes on with a new run. */
+export const LAST_EVENTS = new Set(['done', 'interrupted', 'interrupt', 'terminated', 'error', 'route_proposal']);
 
 export function isLastEvent(type: string): boolean {
   return LAST_EVENTS.has(type);

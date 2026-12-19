@@ -162,6 +162,8 @@ services:
       supabase-gateway:
         condition: service_started
     command: ["python", "-m", "arq", "app.features.queue.worker.WorkerSettings"]
+    # There may be only one: at its start it takes over every job that was at work (worker.py).
+    stop_grace_period: 60s  # to store how far its runs were. Docker kills it after 10 s by itself
     networks:
       - default
       - mcp-internal

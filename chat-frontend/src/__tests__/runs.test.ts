@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi, type MockInstance } from 'vitest';
 import { AUTH_TOKEN_KEY } from '../constants/auth';
-import { followRun, subscribeRunEvents } from '../api/runs';
+import { followRun } from '../api/runs';
 
 function mockFetchStream(events: string[] = ['data: {"type":"done"}\n']) {
   const stream = new ReadableStream({
@@ -21,7 +21,7 @@ function extractHeaders(spy: MockInstance): Record<string, string> {
   return init.headers as Record<string, string>;
 }
 
-describe('subscribeRunEvents', () => {
+describe('the events of a run', () => {
   let fetchSpy: MockInstance;
 
   beforeEach(() => {
@@ -35,23 +35,15 @@ describe('subscribeRunEvents', () => {
 
   it('sends Authorization header', async () => {
     fetchSpy = mockFetchStream();
-    const ctrl = subscribeRunEvents('run-1', () => {}, () => {}, () => {});
+    const ctrl = followRun('run-1', () => {}, () => {});
     await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalled());
     expect(extractHeaders(fetchSpy)['Authorization']).toBe('Bearer test-token');
     ctrl.abort();
   });
 
-  it('sends Last-Event-ID header when provided', async () => {
-    fetchSpy = mockFetchStream();
-    const ctrl = subscribeRunEvents('run-1', () => {}, () => {}, () => {}, '1234-0');
-    await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalled());
-    expect(extractHeaders(fetchSpy)['Last-Event-ID']).toBe('1234-0');
-    ctrl.abort();
-  });
-
   it('uses GET method on /runs/{id}/events', async () => {
     fetchSpy = mockFetchStream();
-    const ctrl = subscribeRunEvents('run-abc', () => {}, () => {}, () => {});
+    const ctrl = followRun('run-abc', () => {}, () => {});
     await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalled());
     const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
     expect(url).toContain('/runs/run-abc/events');
@@ -65,10 +57,9 @@ describe('subscribeRunEvents', () => {
       'data: {"type":"done","response":"ok"}\n',
     ]);
     const events: any[] = [];
-    const ctrl = subscribeRunEvents(
+    const ctrl = followRun(
       'run-1',
       (e) => events.push(e),
-      () => {},
       () => {},
     );
     await vi.waitFor(() => expect(events.length).toBeGreaterThanOrEqual(2));
@@ -77,17 +68,17 @@ describe('subscribeRunEvents', () => {
     ctrl.abort();
   });
 
-  it('calls onDone when stream ends', async () => {
+  it('says when it is connected', async () => {
     fetchSpy = mockFetchStream();
-    const doneFn = vi.fn();
-    subscribeRunEvents('run-1', () => {}, () => {}, doneFn);
-    await vi.waitFor(() => expect(doneFn).toHaveBeenCalled());
+    const connection = vi.fn();
+    followRun('run-1', () => {}, () => {}, undefined, undefined, connection);
+    await vi.waitFor(() => expect(connection).toHaveBeenCalledWith('open'));
   });
 
   it('calls onError when the server refuses', async () => {
     fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('', { status: 404 }));
     const errorFn = vi.fn();
-    subscribeRunEvents('run-1', () => {}, errorFn, () => {});
+    followRun('run-1', () => {}, errorFn);
     await vi.waitFor(() => expect(errorFn).toHaveBeenCalled());
     expect(errorFn.mock.calls[0][0].message).toContain('404');
   });

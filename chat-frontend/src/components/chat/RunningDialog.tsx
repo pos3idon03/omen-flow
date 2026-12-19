@@ -3,6 +3,8 @@ import { useChatStore } from '../../stores/chatStore';
 import { isRunningHere } from '../../stores/runTurn';
 import AgentStepList from './AgentStepList';
 import RunStatus from '../shared/RunStatus';
+import LostConnection from '../shared/LostConnection';
+import { useWaitsForPlace, WAITS_FOR_PLACE } from '../../hooks/useWaitsForPlace';
 import RoutingStepList from './RoutingStepList';
 import DocumentReadingProgress from './DocumentReadingProgress';
 import WorkflowProgressBar from './WorkflowProgressBar';
@@ -32,10 +34,12 @@ function RunProgress() {
   const activeRoutingSteps = useChatStore((s) => s.activeRoutingSteps);
   const documents = useChatStore((s) => s.activeDocumentProgress) ?? [];
   const expectedDuration = useChatStore((s) => s.expectedDuration);
+  const connection = useChatStore((s) => s.connection);
+  const waitsForPlace = useWaitsForPlace(useChatStore((s) => s.isQueued && s.connection === 'open'));
   const isReadingSeveral = documents.length > 1;
   const label = isReadingSeveral
     ? `Reading ${documents.length} files…`
-    : activeStatus ?? (activeNodeName ? `${activeNodeName} reasoning` : 'Thinking…');
+    : activeStatus ?? (activeNodeName ? `${activeNodeName} reasoning` : waitsForPlace ? WAITS_FOR_PLACE : 'Thinking…');
 
   // Each thing is said once: these say themselves what happens now, and a plan says more than an estimate.
   const isReading = documents.length === 1;
@@ -78,6 +82,8 @@ function RunProgress() {
           <RunStatus top="-top-6" label={label} isSaid={isSaidAbove} startedAt={runStartedAt} plan={plan} hasOthers={hasOthers}>
             {estimate && <span>est. {formatExpectedDuration(estimate)}</span>}
           </RunStatus>
+
+          <LostConnection connection={connection} goesOn="The agent keeps working on the server." />
 
           {showAgents && (
             <div className="mt-2">

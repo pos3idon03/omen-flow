@@ -1,10 +1,13 @@
 import { Outlet } from 'react-router-dom';
 import AppSidebar, { MobileSidebarToggle } from './AppSidebar';
 import ToastContainer from '../shared/Toast';
+import UnsentStops from '../shared/UnsentStops';
+import { useRunningThreads } from '../../hooks/useRunningThreads';
 import { useUIStore } from '../../stores/uiStore';
 
 export default function AppLayout() {
   const isMobile = useUIStore((s) => s.isMobile);
+  useRunningThreads();
 
   return (
     <div className="flex h-dvh overflow-hidden bg-spotify-black">
@@ -18,6 +21,7 @@ export default function AppLayout() {
             </span>
           </div>
         )}
+        <UnsentStops />
         <main className="relative flex-1 overflow-hidden">
           <Outlet />
         </main>

@@ -2,8 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import '@testing-library/jest-dom';
-import { streamAgentChat } from '../api/agents';
-import { getRunStatus, startRun, subscribeRunEvents } from '../api/runs';
+import { startRun } from '../api/runs';
 import ChatView from '../components/chat/ChatView';
 import { useChatStore } from '../stores/chatStore';
 import type { SSEEvent } from '../types/execution';
@@ -12,15 +11,13 @@ import { forget, history, last, open, records, streams } from './chatServer';
 
 vi.mock('../api/history', async () => (await import('./chatServer')).history);
 vi.mock('../api/chat', () => ({
-  uploadAttachment: vi.fn(), terminateThread: vi.fn(), matchWorkflowRoute: vi.fn(), generateChatTitle: vi.fn().mockResolvedValue('Title'),
+  uploadAttachment: vi.fn(), terminateThread: vi.fn(), startRoute: vi.fn(), generateChatTitle: vi.fn().mockResolvedValue('Title'),
 }));
 vi.mock('../api/observability', () => ({ fetchWorkflowAvgDuration: vi.fn().mockResolvedValue({}) }));
 vi.mock('../api/evaluations', () => ({ pollEvaluation: vi.fn().mockResolvedValue(null) }));
 vi.mock('../api/approvals', () => ({ listApprovals: vi.fn().mockResolvedValue({ to_give: [], to_receive: [], done: [] }) }));
-vi.mock('../api/runs', () => ({
-  startRun: vi.fn(), resumeRun: vi.fn(), getRunStatus: vi.fn(), terminateRun: vi.fn(), subscribeRunEvents: vi.fn(), followRun: vi.fn(),
-}));
-vi.mock('../api/agents', () => ({ streamAgentChat: vi.fn(), resumeAgentChat: vi.fn() }));
+vi.mock('../api/runs', async () => (await import('./chatServer')).runs);
+vi.mock('../api/agents', async () => (await import('./chatServer')).agents);
 
 const s = () => useChatStore.getState();
 const OTHER = { ...AGENT_CONVERSATION, id: 'c2', threadId: 'thread-2' };
@@ -56,8 +53,6 @@ beforeEach(() => {
   forget();
   emptyPage();
   Element.prototype.scrollIntoView = vi.fn();
-  vi.mocked(subscribeRunEvents).mockImplementation((id, e, f, d) => open(id, e as never, f, d));
-  vi.mocked(streamAgentChat).mockImplementation((_a, _m, e, f, d) => open('agent', e as never, f, d));
   vi.mocked(startRun).mockResolvedValue({ run_id: 'run-1', thread_id: 'thread-1', status: 'queued' });
 });
 afterEach(() => { vi.useRealTimers(); });
@@ -256,11 +251,9 @@ describe('files that are read at the same time', () => {
 });
 
 describe('when the answer comes', () => {
-  it('it all folds into one line at the answer, which is there again after a reload', async () => {
+  it('it all folds into the one line that the server keeps with the answer', async () => {
     await working();
-    send(...times(14, tool), plan('ddddddddda'));
-    pass(520_000);
-    send(done);
+    send(...times(14, tool), plan('ddddddddda'), { ...done, run_summary: '10 steps · 14 tools · 8:40' });
     expect(screen.getByText('10 steps · 14 tools · 8:40')).toBeInTheDocument();
     expect(screen.queryByTestId('running-dialog')).toBeNull();
     expect(screen.queryByText(/Completed in/)).toBeNull();
@@ -269,19 +262,6 @@ describe('when the answer comes', () => {
     expect(records).toHaveLength(1);
     await act(() => openPage(AGENT_CONVERSATION));
     expect(screen.getByText('10 steps · 14 tools · 8:40')).toBeInTheDocument();
-  });
-
-  it.each([
-    ['1 tool · 0:05', [tool]],
-    ['1 step · 0:05', [plan('d')]],
-    ['2 of 4 steps · 1 failed · 0:05', [plan('ddf.')]],
-    ['5 steps · 2 tools · 0:05', [plan('dd', 'Researcher'), tool, plan('dda', 'Writer'), tool]],
-  ])('the line leaves out what is not known: %s', async (text, events) => {
-    await working();
-    send(...events);
-    pass(5000);
-    send(done);
-    expect(screen.getByText(text)).toBeInTheDocument();
   });
 
   it('there is no line without a plan and without tools', async () => {
@@ -302,8 +282,8 @@ describe('after a reload', () => {
     history.listConversations.mockResolvedValueOnce([
       { id: 'c1', title: 'Memo', mode: 'manual', workflow_id: 'wf', thread_id: 'thread-1', created_at: 'x' },
     ]);
-    vi.mocked(getRunStatus).mockResolvedValue({ run_id: 'run-1', status: 'running', last_event_id: '90-0' });
     await s().hydrate();
+    await s().switchConversation('c1');
     vi.useFakeTimers();
     render(<MemoryRouter><ChatView /></MemoryRouter>);
   }
@@ -319,15 +299,12 @@ describe('after a reload', () => {
     expect(line()).toHaveTextContent('Thinking…');
   });
 
-  it('reads the run from its first event, shows only the newest state, and counts all tools', async () => {
+  it('reads the run from its first event, and shows only the newest state', async () => {
     await reloaded();
-    expect(vi.mocked(subscribeRunEvents).mock.lastCall![4]).toBeUndefined();
     send(status('One'), tool, plan('a..'), status('Two'), tool, plan('da.'), status('Three'));
     expect(screen.getByText('Step 2 of 3')).toBeInTheDocument();
     const seen = new Set<string | null>();
     for (let i = 0; i < 40; i++) { seen.add(line().textContent); pass(100); }
     expect([...seen]).toEqual(['Thinking…', 'Three']);
-    send(done);
-    expect(screen.getByText(/^2 of 3 steps · 2 tools/)).toBeInTheDocument();
   });
 });

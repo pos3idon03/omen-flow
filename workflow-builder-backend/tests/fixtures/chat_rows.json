@@ -1,0 +1,738 @@
+{
+  "about": [
+    "From the events of a run to its row in chat_messages. Read by the tests of the backend and of the chat.",
+    "'run_id' is the run whose events these are. 'saved' holds the columns that change: null when the row stays as it is.",
+    "A row keeps its query, its order and its workflow_name.",
+    "When an answer is refused with the code no_question_waiting, the row of the question gets metadata.closed_reason too."
+  ],
+  "cases": [
+    {
+      "name": "an answer",
+      "row": {
+        "message_type": "pending",
+        "response": "",
+        "workflow_name": "Mailer",
+        "metadata": {
+          "query_attachments": [
+            {
+              "original_name": "a.txt",
+              "storage_path": "people/u/text/a.txt"
+            }
+          ],
+          "run_id": "r1",
+          "started_at": "2026-01-01T10:00:00+00:00",
+          "request_id": "q1",
+          "agent_id": "a1"
+        }
+      },
+      "run_id": "r1",
+      "events": [
+        {
+          "type": "thread_id",
+          "thread_id": "t1"
+        },
+        {
+          "type": "done",
+          "response": "Hello.",
+          "attachments": []
+        }
+      ],
+      "saved": {
+        "message_type": "exchange",
+        "response": "Hello.",
+        "metadata": {
+          "query_attachments": [
+            {
+              "original_name": "a.txt",
+              "storage_path": "people/u/text/a.txt"
+            }
+          ],
+          "run_id": "r1",
+          "started_at": "2026-01-01T10:00:00+00:00",
+          "request_id": "q1",
+          "agent_id": "a1",
+          "response_attachments": []
+        }
+      }
+    },
+    {
+      "name": "an answer with a file and a summary",
+      "row": {
+        "message_type": "pending",
+        "response": "",
+        "workflow_name": "Mailer",
+        "metadata": {
+          "query_attachments": [
+            {
+              "original_name": "a.txt",
+              "storage_path": "people/u/text/a.txt"
+            }
+          ],
+          "run_id": "r1",
+          "started_at": "2026-01-01T10:00:00+00:00",
+          "request_id": "q1",
+          "workflow_id": "w1"
+        }
+      },
+      "run_id": "r1",
+      "events": [
+        {
+          "type": "tool_call",
+          "name": "make_file"
+        },
+        {
+          "type": "done",
+          "response": "Here.",
+          "attachments": [
+            {
+              "original_name": "b.pdf"
+            }
+          ],
+          "run_summary": "1 tool · 0:05"
+        }
+      ],
+      "saved": {
+        "message_type": "exchange",
+        "response": "Here.",
+        "metadata": {
+          "query_attachments": [
+            {
+              "original_name": "a.txt",
+              "storage_path": "people/u/text/a.txt"
+            }
+          ],
+          "run_id": "r1",
+          "started_at": "2026-01-01T10:00:00+00:00",
+          "request_id": "q1",
+          "workflow_id": "w1",
+          "response_attachments": [
+            {
+              "original_name": "b.pdf"
+            }
+          ],
+          "run_summary": "1 tool · 0:05"
+        }
+      }
+    },
+    {
+      "name": "partial results",
+      "row": {
+        "message_type": "pending",
+        "response": "",
+        "workflow_name": "Mailer",
+        "metadata": {
+          "query_attachments": [
+            {
+              "original_name": "a.txt",
+              "storage_path": "people/u/text/a.txt"
+            }
+          ],
+          "run_id": "r1",
+          "started_at": "2026-01-01T10:00:00+00:00",
+          "request_id": "q1",
+          "workflow_id": "w1"
+        }
+      },
+      "run_id": "r1",
+      "events": [
+        {
+          "type": "chunk",
+          "node": "A",
+          "content": "One"
+        },
+        {
+          "type": "chunk",
+          "node": "__system__",
+          "content": "The workflow reached its maximum complexity limit. Partial results from completed agents are included above."
+        },
+        {
+          "type": "done",
+          "response": "The workflow reached its maximum complexity limit. Partial results from completed agents are included above.",
+          "attachments": [],
+          "partial_results": true
+        }
+      ],
+      "saved": {
+        "message_type": "exchange",
+        "response": "One\n\nThe workflow reached its maximum complexity limit. Partial results from completed agents are included above.",
+        "metadata": {
+          "query_attachments": [
+            {
+              "original_name": "a.txt",
+              "storage_path": "people/u/text/a.txt"
+            }
+          ],
+          "run_id": "r1",
+          "started_at": "2026-01-01T10:00:00+00:00",
+          "request_id": "q1",
+          "workflow_id": "w1",
+          "response_attachments": []
+        }
+      }
+    },
+    {
+      "name": "a limit without results",
+      "row": {
+        "message_type": "pending",
+        "response": "",
+        "workflow_name": "Mailer",
+        "metadata": {
+          "query_attachments": [
+            {
+              "original_name": "a.txt",
+              "storage_path": "people/u/text/a.txt"
+            }
+          ],
+          "run_id": "r1",
+          "started_at": "2026-01-01T10:00:00+00:00",
+          "request_id": "q1",
+          "workflow_id": "w1"
+        }
+      },
+      "run_id": "r1",
+      "events": [
+        {
+          "type": "chunk",
+          "node": "__system__",
+          "content": "The workflow reached its maximum complexity limit. Partial results from completed agents are included above."
+        },
+        {
+          "type": "done",
+          "response": "The workflow reached its maximum complexity limit. Partial results from completed agents are included above.",
+          "attachments": [],
+          "partial_results": true
+        }
+      ],
+      "saved": {
+        "message_type": "exchange",
+        "response": "The workflow reached its maximum complexity limit.",
+        "metadata": {
+          "query_attachments": [
+            {
+              "original_name": "a.txt",
+              "storage_path": "people/u/text/a.txt"
+            }
+          ],
+          "run_id": "r1",
+          "started_at": "2026-01-01T10:00:00+00:00",
+          "request_id": "q1",
+          "workflow_id": "w1",
+          "response_attachments": []
+        }
+      }
+    },
+    {
+      "name": "a question",
+      "row": {
+        "message_type": "pending",
+        "response": "",
+        "workflow_name": "Mailer",
+        "metadata": {
+          "query_attachments": [
+            {
+              "original_name": "a.txt",
+              "storage_path": "people/u/text/a.txt"
+            }
+          ],
+          "run_id": "r1",
+          "started_at": "2026-01-01T10:00:00+00:00",
+          "request_id": "q1",
+          "agent_id": "a1"
+        }
+      },
+      "run_id": "r1",
+      "events": [
+        {
+          "type": "interrupt",
+          "agent_id": "a1",
+          "interrupt_prompt": "Send this mail?",
+          "tool_args": {
+            "to": "a@example.com"
+          },
+          "interrupt_id": "i1",
+          "interrupt_type": "guard_approval",
+          "notification_channel": "slack",
+          "thread_id": "t1",
+          "interrupt_node": "Mailer",
+          "interrupt_content": "Mail to a@example.com",
+          "resume_run_id": "r2"
+        }
+      ],
+      "saved": {
+        "message_type": "clarifier",
+        "response": "Send this mail?",
+        "metadata": {
+          "query_attachments": [
+            {
+              "original_name": "a.txt",
+              "storage_path": "people/u/text/a.txt"
+            }
+          ],
+          "run_id": "r1",
+          "started_at": "2026-01-01T10:00:00+00:00",
+          "request_id": "q1",
+          "agent_id": "a1",
+          "interrupt_id": "i1",
+          "interrupt_type": "guard_approval",
+          "notification_channel": "slack",
+          "thread_id": "t1",
+          "interrupt_node": "Mailer",
+          "interrupt_content": "Mail to a@example.com",
+          "resume_run_id": "r2"
+        }
+      }
+    },
+    {
+      "name": "an answer after a reviewer",
+      "row": {
+        "message_type": "clarifier",
+        "response": "Send this mail?",
+        "workflow_name": "Mailer",
+        "metadata": {
+          "query_attachments": [
+            {
+              "original_name": "a.txt",
+              "storage_path": "people/u/text/a.txt"
+            }
+          ],
+          "run_id": "r1",
+          "started_at": "2026-01-01T10:00:00+00:00",
+          "request_id": "q1",
+          "agent_id": "a1",
+          "interrupt_id": "i1",
+          "interrupt_type": "guard_approval",
+          "notification_channel": "slack",
+          "thread_id": "t1",
+          "interrupt_node": "Mailer",
+          "interrupt_content": "Mail to a@example.com",
+          "resume_run_id": "r2"
+        }
+      },
+      "run_id": "r2",
+      "events": [
+        {
+          "type": "done",
+          "response": "All sent.",
+          "attachments": []
+        }
+      ],
+      "saved": {
+        "message_type": "exchange",
+        "response": "All sent.",
+        "metadata": {
+          "query_attachments": [
+            {
+              "original_name": "a.txt",
+              "storage_path": "people/u/text/a.txt"
+            }
+          ],
+          "run_id": "r2",
+          "started_at": "2026-01-01T10:00:00+00:00",
+          "request_id": "q1",
+          "agent_id": "a1",
+          "response_attachments": []
+        }
+      }
+    },
+    {
+      "name": "a question that is out of date when a reviewer answers",
+      "row": {
+        "message_type": "clarifier",
+        "response": "Send this mail?",
+        "workflow_name": "Mailer",
+        "metadata": {
+          "query_attachments": [
+            {
+              "original_name": "a.txt",
+              "storage_path": "people/u/text/a.txt"
+            }
+          ],
+          "run_id": "r1",
+          "started_at": "2026-01-01T10:00:00+00:00",
+          "request_id": "q1",
+          "agent_id": "a1",
+          "interrupt_id": "i1",
+          "interrupt_type": "guard_approval",
+          "notification_channel": "slack",
+          "thread_id": "t1",
+          "interrupt_node": "Mailer",
+          "interrupt_content": "Mail to a@example.com",
+          "resume_run_id": "r2"
+        }
+      },
+      "run_id": "r2",
+      "events": [
+        {
+          "type": "error",
+          "message": "This request is out of date, so nothing was approved.",
+          "code": "no_question_waiting"
+        }
+      ],
+      "saved": {
+        "metadata": {
+          "query_attachments": [
+            {
+              "original_name": "a.txt",
+              "storage_path": "people/u/text/a.txt"
+            }
+          ],
+          "run_id": "r1",
+          "started_at": "2026-01-01T10:00:00+00:00",
+          "request_id": "q1",
+          "agent_id": "a1",
+          "interrupt_id": "i1",
+          "interrupt_type": "guard_approval",
+          "notification_channel": "slack",
+          "thread_id": "t1",
+          "interrupt_node": "Mailer",
+          "interrupt_content": "Mail to a@example.com",
+          "resume_run_id": "r2",
+          "closed_reason": "This request is out of date, so nothing was approved."
+        }
+      }
+    },
+    {
+      "name": "a reviewer's answer that is refused leaves the question",
+      "row": {
+        "message_type": "clarifier",
+        "response": "Send this mail?",
+        "workflow_name": "Mailer",
+        "metadata": {
+          "query_attachments": [
+            {
+              "original_name": "a.txt",
+              "storage_path": "people/u/text/a.txt"
+            }
+          ],
+          "run_id": "r1",
+          "started_at": "2026-01-01T10:00:00+00:00",
+          "request_id": "q1",
+          "agent_id": "a1",
+          "interrupt_id": "i1",
+          "interrupt_type": "guard_approval",
+          "notification_channel": "slack",
+          "thread_id": "t1",
+          "interrupt_node": "Mailer",
+          "interrupt_content": "Mail to a@example.com",
+          "resume_run_id": "r2"
+        }
+      },
+      "run_id": "r2",
+      "events": [
+        {
+          "type": "error",
+          "message": "This conversation is still working on your last message.",
+          "code": "thread_busy",
+          "refused": true
+        }
+      ],
+      "saved": null
+    },
+    {
+      "name": "an error",
+      "row": {
+        "message_type": "pending",
+        "response": "",
+        "workflow_name": "Mailer",
+        "metadata": {
+          "query_attachments": [
+            {
+              "original_name": "a.txt",
+              "storage_path": "people/u/text/a.txt"
+            }
+          ],
+          "run_id": "r1",
+          "started_at": "2026-01-01T10:00:00+00:00",
+          "request_id": "q1",
+          "agent_id": "a1"
+        }
+      },
+      "run_id": "r1",
+      "events": [
+        {
+          "type": "error",
+          "message": "The model did not answer."
+        }
+      ],
+      "saved": {
+        "message_type": "error",
+        "response": "Error: The model did not answer.",
+        "metadata": {
+          "query_attachments": [
+            {
+              "original_name": "a.txt",
+              "storage_path": "people/u/text/a.txt"
+            }
+          ],
+          "run_id": "r1",
+          "started_at": "2026-01-01T10:00:00+00:00",
+          "request_id": "q1",
+          "agent_id": "a1",
+          "error": "The model did not answer."
+        }
+      }
+    },
+    {
+      "name": "stopped",
+      "row": {
+        "message_type": "pending",
+        "response": "",
+        "workflow_name": "Mailer",
+        "metadata": {
+          "query_attachments": [
+            {
+              "original_name": "a.txt",
+              "storage_path": "people/u/text/a.txt"
+            }
+          ],
+          "run_id": "r1",
+          "started_at": "2026-01-01T10:00:00+00:00",
+          "request_id": "q1",
+          "agent_id": "a1"
+        }
+      },
+      "run_id": "r1",
+      "events": [
+        {
+          "type": "terminated",
+          "thread_id": "t1"
+        }
+      ],
+      "saved": {
+        "message_type": "terminated",
+        "response": "This was stopped before it ended. An action that was at work may already be partly done.",
+        "metadata": {
+          "query_attachments": [
+            {
+              "original_name": "a.txt",
+              "storage_path": "people/u/text/a.txt"
+            }
+          ],
+          "run_id": "r1",
+          "started_at": "2026-01-01T10:00:00+00:00",
+          "request_id": "q1",
+          "agent_id": "a1"
+        }
+      }
+    },
+    {
+      "name": "stopped with a reason",
+      "row": {
+        "message_type": "pending",
+        "response": "",
+        "workflow_name": "Mailer",
+        "metadata": {
+          "query_attachments": [
+            {
+              "original_name": "a.txt",
+              "storage_path": "people/u/text/a.txt"
+            }
+          ],
+          "run_id": "r1",
+          "started_at": "2026-01-01T10:00:00+00:00",
+          "request_id": "q1",
+          "agent_id": "a1"
+        }
+      },
+      "run_id": "r1",
+      "events": [
+        {
+          "type": "terminated",
+          "reason": "idle",
+          "message": "Stopped: no progress for 600s"
+        }
+      ],
+      "saved": {
+        "message_type": "terminated",
+        "response": "Stopped: no progress for 600s",
+        "metadata": {
+          "query_attachments": [
+            {
+              "original_name": "a.txt",
+              "storage_path": "people/u/text/a.txt"
+            }
+          ],
+          "run_id": "r1",
+          "started_at": "2026-01-01T10:00:00+00:00",
+          "request_id": "q1",
+          "agent_id": "a1"
+        }
+      }
+    },
+    {
+      "name": "a refusal in the worker",
+      "row": {
+        "message_type": "pending",
+        "response": "",
+        "workflow_name": "Mailer",
+        "metadata": {
+          "query_attachments": [
+            {
+              "original_name": "a.txt",
+              "storage_path": "people/u/text/a.txt"
+            }
+          ],
+          "run_id": "r1",
+          "started_at": "2026-01-01T10:00:00+00:00",
+          "request_id": "q1",
+          "agent_id": "a1"
+        }
+      },
+      "run_id": "r1",
+      "events": [
+        {
+          "type": "error",
+          "message": "This conversation is still working on your last message.",
+          "code": "thread_busy",
+          "refused": true
+        }
+      ],
+      "saved": {
+        "message_type": "withdrawn",
+        "response": "",
+        "metadata": {
+          "query_attachments": [
+            {
+              "original_name": "a.txt",
+              "storage_path": "people/u/text/a.txt"
+            }
+          ],
+          "run_id": "r1",
+          "started_at": "2026-01-01T10:00:00+00:00",
+          "request_id": "q1",
+          "agent_id": "a1",
+          "error": "This conversation is still working on your last message."
+        }
+      }
+    },
+    {
+      "name": "a proposed workflow",
+      "row": {
+        "message_type": "pending",
+        "response": "",
+        "workflow_name": "Mailer",
+        "metadata": {
+          "query_attachments": [
+            {
+              "original_name": "a.txt",
+              "storage_path": "people/u/text/a.txt"
+            }
+          ],
+          "run_id": "r1",
+          "started_at": "2026-01-01T10:00:00+00:00",
+          "request_id": "q1"
+        }
+      },
+      "run_id": "r1",
+      "events": [
+        {
+          "type": "routing_step",
+          "step": "analyzing",
+          "detail": "Analyzing your request…",
+          "step_number": 1,
+          "total_steps": 3
+        },
+        {
+          "type": "routing_step",
+          "step": "evaluating",
+          "detail": "Evaluating available workflows…",
+          "step_number": 2,
+          "total_steps": 3
+        },
+        {
+          "type": "routing_step",
+          "step": "matched",
+          "detail": "Selected: Invoices",
+          "step_number": 3,
+          "total_steps": 3
+        },
+        {
+          "type": "route_proposal",
+          "matched_workflow": {
+            "id": "w1",
+            "name": "Invoices",
+            "description": "Invoices things"
+          },
+          "alternatives": [
+            {
+              "id": "w2",
+              "name": "Letters",
+              "description": "Letters things"
+            }
+          ]
+        }
+      ],
+      "saved": {
+        "message_type": "route_proposal",
+        "response": "",
+        "metadata": {
+          "query_attachments": [
+            {
+              "original_name": "a.txt",
+              "storage_path": "people/u/text/a.txt"
+            }
+          ],
+          "run_id": "r1",
+          "started_at": "2026-01-01T10:00:00+00:00",
+          "request_id": "q1",
+          "matched_workflow": {
+            "id": "w1",
+            "name": "Invoices",
+            "description": "Invoices things"
+          },
+          "alternatives": [
+            {
+              "id": "w2",
+              "name": "Letters",
+              "description": "Letters things"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "no workflow fits",
+      "row": {
+        "message_type": "pending",
+        "response": "",
+        "workflow_name": "Mailer",
+        "metadata": {
+          "query_attachments": [
+            {
+              "original_name": "a.txt",
+              "storage_path": "people/u/text/a.txt"
+            }
+          ],
+          "run_id": "r1",
+          "started_at": "2026-01-01T10:00:00+00:00",
+          "request_id": "q1"
+        }
+      },
+      "run_id": "r1",
+      "events": [
+        {
+          "type": "done",
+          "response": "There are no workflows available at the moment. Please contact your administrator to set up workflows.",
+          "attachments": [],
+          "message_type": "no_match"
+        }
+      ],
+      "saved": {
+        "message_type": "no_match",
+        "response": "There are no workflows available at the moment. Please contact your administrator to set up workflows.",
+        "metadata": {
+          "query_attachments": [
+            {
+              "original_name": "a.txt",
+              "storage_path": "people/u/text/a.txt"
+            }
+          ],
+          "run_id": "r1",
+          "started_at": "2026-01-01T10:00:00+00:00",
+          "request_id": "q1",
+          "response_attachments": []
+        }
+      }
+    }
+  ]
+}

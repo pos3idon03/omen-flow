@@ -36,12 +36,15 @@ async def telegram_webhook(webhook_secret: str, request: Request):
     # Telegram sends an update again when the answer was lost or took too long.
     key = f"telegram:{channel['id']}:{update.get('update_id')}"
     if not await event_dedup.claim(key, CLAIM_TTL_SECONDS):
+        if not await event_dedup.is_handled(key, CLAIM_TTL_SECONDS):
+            raise HTTPException(status_code=503, detail="Temporarily unavailable")  # it comes again
         return {"status": "ignored", "detail": "this update came before"}
     try:
         answer = await handle_telegram_webhook(channel, update)
-    except Exception:
+    except Exception as exc:  # Telegram sends it again
+        logger.error("Telegram update not accepted: channel=%s error=%s", channel["id"], type(exc).__name__)
         await event_dedup.release(key)
-        raise
+        raise HTTPException(status_code=503, detail="Temporarily unavailable") from None
     await event_dedup.extend(key, HANDLED_TTL_SECONDS)
     return answer
 

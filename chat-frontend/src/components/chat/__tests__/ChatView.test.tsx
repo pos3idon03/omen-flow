@@ -10,7 +10,6 @@ let mockActiveConversationId: string | null = null;
 let mockLoadingHistory = false;
 let mockSelectedJobPositionId: string | null = 'jp-1';
 let mockRunning = false;
-let mockPendingRouteMatch: Record<string, unknown> | null = null;
 
 vi.mock('../MessageList', () => ({
   default: ({ children }: { children?: React.ReactNode }) => <div data-testid="message-list">{children}</div>,
@@ -36,7 +35,6 @@ vi.mock('../../../stores/chatStore', () => ({
       loadingHistory: mockLoadingHistory,
       historyErrors: {},
       hasMore: {},
-      pendingRouteMatch: mockPendingRouteMatch,
       getActiveMessages: () => mockMessages,
       uploading: false,
       sendMessage: vi.fn(),
@@ -60,7 +58,6 @@ describe('ChatView', () => {
     mockLoadingHistory = false;
     mockSelectedJobPositionId = 'jp-1';
     mockRunning = false;
-    mockPendingRouteMatch = null;
   });
 
   it('shows welcome greeting when job position is selected and no messages', () => {
@@ -141,8 +138,7 @@ describe('ChatView', () => {
 
   it('renders WorkflowConfirmation at the bottom when pending', () => {
     mockActiveConversationId = 'c-1';
-    mockPendingRouteMatch = { conversationId: 'c-1' };
-    mockMessages = [{ id: 'm1', role: 'user', content: 'hello' }];
+    mockMessages = [{ id: 'm1', role: 'user', content: 'hello' }, { id: 'p1', role: 'system', content: '', proposal: { matchedWorkflow: {}, alternatives: [] } }];
     render(
       <MemoryRouter>
         <ChatView />

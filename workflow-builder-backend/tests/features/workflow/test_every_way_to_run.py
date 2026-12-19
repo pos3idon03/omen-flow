@@ -23,7 +23,7 @@ from app.features.channels import sender_question
 from app.features.observability import activity_manager
 from app.features.queue import worker
 from app.features.workflow import (
-    interrupt_notify, pause_gate, reviewer_questions, run_event_stream, thread_lock, workflow_executor,
+    interrupt_notify, pause_gate, reviewer_questions, run_event_stream, run_publisher, thread_lock, workflow_executor,
 )
 from app.graph.nodes.agent_node.reviewed_calls import answer_call
 from app.graph.nodes.agent_node.tool_execution import build_guard_data
@@ -194,6 +194,7 @@ class Story:
 
 
 _ID = re.compile(r"run_[0-9a-f]{12}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\b[0-9a-f]{32,64}\b")
+_TOOK = re.compile(r"(tools? \\u00b7 )\d+:\d\d")
 _TIME = re.compile(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(\.\d+)?([+-]\d\d:\d\d|Z)?")
 
 
@@ -205,7 +206,7 @@ def tidy(lines: list[str]) -> list[str]:
         plain = found.group().replace("-", "")  # the run of an answer has the id of its approval
         return names.setdefault(plain, f"<id {len(names)}>")
 
-    return [_ID.sub(name, _TIME.sub("<time>", line)) for line in lines]
+    return [_ID.sub(name, _TOOK.sub(r"\1<time>", _TIME.sub("<time>", line))) for line in lines]
 
 
 @pytest.fixture
@@ -517,7 +518,7 @@ async def stopped_as_it_tells_its_question(story, way):
     for module in (run_event_stream, thread_lock):
         story.patch.setattr(module, "STOP_CHECK_SECONDS", 60)
     await at_the_call(
-        run_event_stream, "publish_event", "elsewhere", ("ask", REVIEWER), only="interrupt", go_on=True,
+        run_publisher, "publish_event", "elsewhere", ("ask", REVIEWER), only="interrupt", go_on=True,
     )(story, way)
     if way in ("queue", "scheduled"):
         assert story.redis.events("r1")[-1]["type"] == "terminated"
@@ -556,9 +557,9 @@ FROM_THE_START = {
     "shutdown at the question": at_the_record("workflow_interrupted", "shutdown"),
     "shutdown at the check": at_the_call(CHECK, CHECK_NAME, "shutdown", ("ask", REVIEWER), go_on=True),
     "shutdown after the end": at_the_call(workflow_executor, "_dispatch_memory_extraction", "shutdown"),
-    "shutdown as the end is told": at_the_call(run_event_stream, "publish_event", "shutdown", only="done", go_on=True),
+    "shutdown as the end is told": at_the_call(run_publisher, "publish_event", "shutdown", only="done", go_on=True),
     "shutdown as it tells its question": at_the_call(
-        run_event_stream, "publish_event", "shutdown", ("ask", REVIEWER), only="interrupt", go_on=True,
+        run_publisher, "publish_event", "shutdown", ("ask", REVIEWER), only="interrupt", go_on=True,
     ),
     "stop as it tells its question": stopped_as_it_tells_its_question,
     "shutdown before its first step": at_the_call(workflow_executor, "_keep_documents", "shutdown"),

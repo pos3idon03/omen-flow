@@ -6,6 +6,8 @@ import type { AgentThreadSummary } from '../../types/agent';
 import ConversationRow from './ConversationRow';
 import ListFailed from './ListFailed';
 
+const LOOK_MS = 15_000;
+
 interface AgentChatSidebarProps {
   agentId: string;
   activeThreadId: string | null;
@@ -41,6 +43,16 @@ export default function AgentChatSidebar({
   useEffect(() => {
     load();
   }, [load, refreshKey]);
+
+  const isAnyWorking = threads.some((t) => t.running_run_id);
+  // Their ends are not heard of here. A list that cannot be read now stays as it is.
+  useEffect(() => {
+    if (!isAnyWorking) return;
+    const timer = setInterval(() => {
+      if (!document.hidden) listChatThreads(agentId).then(setThreads).catch(() => {});
+    }, LOOK_MS);
+    return () => clearInterval(timer);
+  }, [isAnyWorking, agentId]);
 
   const handleDelete = async (threadId: string) => {
     try {
@@ -78,6 +90,7 @@ export default function AgentChatSidebar({
             key={t.thread_id}
             title={t.last_message}
             active={t.thread_id === activeThreadId}
+            working={!!t.running_run_id}
             onSelect={() => onSelect(t.thread_id)}
             onDelete={() => handleDelete(t.thread_id)}
           />

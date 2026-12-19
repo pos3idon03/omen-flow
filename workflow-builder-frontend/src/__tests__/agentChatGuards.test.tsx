@@ -2,39 +2,28 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, act, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import AgentChatPanel from '../components/agents/AgentChatPanel';
+import { resumeAgentRun } from '../api/agents';
+import { agentRuns, chat } from './agentRun';
 import { guardEvent, NOT_IN_FULL, PARTLY_DONE, TOO_LONG } from './approvalRow';
 import type { AgentChatEvent } from '../types/agent';
 
-let capturedOnEvent: ((event: AgentChatEvent) => void) | null = null;
-let capturedOnDone: (() => void) | null = null;
-
 const mockGetChatHistory = vi.fn();
-const mockResume = vi.fn();
 
 vi.mock('../api/execution', () => ({
   uploadAttachment: vi.fn(),
 }));
 
+vi.mock('../api/runs', () => ({ followRun: vi.fn(), getRunStatus: vi.fn(), terminateRun: vi.fn() }));
 vi.mock('../api/agents', () => ({
-  streamAgentChat: vi.fn((_id, _msg, _thread, _att, onEvent, _onErr, onDone) => {
-    capturedOnEvent = onEvent;
-    capturedOnDone = onDone;
-    return new AbortController();
-  }),
-  resumeAgentChat: vi.fn((_agentId, _threadId, _decision, _feedback, onEvent, _onErr, onDone, interruptId) => {
-    mockResume(_agentId, _threadId, _decision, _feedback, interruptId);
-    capturedOnEvent = onEvent;
-    capturedOnDone = onDone;
-    return new AbortController();
-  }),
+  startAgentRun: vi.fn(),
+  resumeAgentRun: vi.fn(),
   getChatHistory: (...args: unknown[]) => mockGetChatHistory(...args),
 }));
 
 describe('AgentChatPanel guard approval', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    capturedOnEvent = null;
-    capturedOnDone = null;
+    agentRuns();
     mockGetChatHistory.mockResolvedValue({ thread_id: 'thread-1', messages: [] });
   });
 
@@ -50,17 +39,11 @@ describe('AgentChatPanel guard approval', () => {
     const sendBtn = screen.getByRole('button', { name: /send/i });
     await user.click(sendBtn);
 
-    expect(capturedOnEvent).not.toBeNull();
-
     await act(async () => {
-      capturedOnEvent!({ type: 'thread_id', thread_id: 'thread-abc' });
-      capturedOnEvent!({ type: 'thinking', content: 'Let me execute send_email...' });
-      capturedOnEvent!({ ...asked, type: 'guard_pending' });
-      capturedOnEvent!({ ...asked, type: 'interrupt' });
-    });
-
-    await act(async () => {
-      capturedOnDone!();
+      chat({ type: 'thread_id', thread_id: 'thread-1' });
+      chat({ type: 'thinking', content: 'Let me execute send_email...' });
+      chat({ ...asked, type: 'guard_pending' });
+      chat({ ...asked, type: 'interrupt' });
     });
   }
 
@@ -81,24 +64,24 @@ describe('AgentChatPanel guard approval', () => {
     expect(input).toBeDisabled();
   });
 
-  it('calls resumeAgentChat with approved on approve click', async () => {
+  it('calls resumeAgentRun with approved on approve click', async () => {
     const user = userEvent.setup();
     await sendMessageAndTriggerGuard();
 
     const approveBtn = screen.getByRole('button', { name: /approve/i });
     await user.click(approveBtn);
 
-    expect(mockResume).toHaveBeenCalledWith('a1', 'thread-abc', 'approved', undefined, 'i1');
+    expect(resumeAgentRun).toHaveBeenCalledWith('a1', 'thread-1', 'approved', undefined, 'i1', expect.any(String));
   });
 
-  it('calls resumeAgentChat with rejected on reject click', async () => {
+  it('calls resumeAgentRun with rejected on reject click', async () => {
     const user = userEvent.setup();
     await sendMessageAndTriggerGuard();
 
     const rejectBtn = screen.getByRole('button', { name: /reject/i });
     await user.click(rejectBtn);
 
-    expect(mockResume).toHaveBeenCalledWith('a1', 'thread-abc', 'rejected', undefined, 'i1');
+    expect(resumeAgentRun).toHaveBeenCalledWith('a1', 'thread-1', 'rejected', undefined, 'i1', expect.any(String));
   });
 
   it('includes feedback when rejecting with feedback', async () => {
@@ -111,7 +94,7 @@ describe('AgentChatPanel guard approval', () => {
     const rejectBtn = screen.getByRole('button', { name: /reject/i });
     await user.click(rejectBtn);
 
-    expect(mockResume).toHaveBeenCalledWith('a1', 'thread-abc', 'rejected', 'Not appropriate', 'i1');
+    expect(resumeAgentRun).toHaveBeenCalledWith('a1', 'thread-1', 'rejected', 'Not appropriate', 'i1', expect.any(String));
   });
 
   it('clears guard state on new chat', async () => {
@@ -134,12 +117,8 @@ describe('AgentChatPanel guard approval', () => {
     await user.click(approveBtn);
 
     await act(async () => {
-      capturedOnEvent!({ type: 'chunk', content: 'Email sent successfully!' });
-      capturedOnEvent!({ type: 'done', response: 'Email sent successfully!' });
-    });
-
-    await act(async () => {
-      capturedOnDone!();
+      chat({ type: 'chunk', content: 'Email sent successfully!' });
+      chat({ type: 'done', response: 'Email sent successfully!' });
     });
 
     await waitFor(() => {
@@ -176,7 +155,7 @@ describe('AgentChatPanel guard approval', () => {
     expect(approve).toHaveAccessibleDescription(reason);
     expect(screen.getByText('board')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Reject' }));
-    expect(mockResume).toHaveBeenCalledWith('a1', 'thread-abc', 'rejected', undefined, 'i1');
+    expect(resumeAgentRun).toHaveBeenCalledWith('a1', 'thread-1', 'rejected', undefined, 'i1', expect.any(String));
   });
 
   it('starts at the top of the request, not at its buttons', async () => {
@@ -190,7 +169,7 @@ describe('AgentChatPanel guard approval', () => {
     const card = screen.getByRole('group', { name: 'Tool Approval Required' });
     expect(scrolled).toHaveBeenLastCalledWith(card, { block: 'start' });
     await userEvent.setup().click(screen.getByRole('button', { name: 'Approve' }));
-    expect(mockResume).toHaveBeenCalled();
+    expect(resumeAgentRun).toHaveBeenCalled();
     expect(card).not.toBeInTheDocument();
     Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
   });

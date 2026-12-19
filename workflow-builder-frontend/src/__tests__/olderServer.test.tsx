@@ -11,6 +11,7 @@ vi.mock('../api/execution', () => ({ uploadAttachment: vi.fn(), terminateThread:
 vi.mock('../api/approvals', () => ({ listApprovals: vi.fn(), resolveApproval: vi.fn() }));
 vi.mock('../api/runs', () => ({
   startRun: vi.fn(), resumeRun: vi.fn(), followRun: vi.fn(), terminateRun: vi.fn(), getRunStatus: vi.fn(),
+  getLatestRun: vi.fn().mockResolvedValue(null),
 }));
 
 const inPage = (page: JSX.Element) => render(<MemoryRouter>{page}</MemoryRouter>);

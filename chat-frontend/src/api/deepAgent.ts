@@ -1,5 +1,5 @@
 import apiClient from './client';
-import { followEvents, streamPost } from './sse';
+import { followEvents, type Connection } from './sse';
 import type { Attachment, StopOutcome } from '../types/execution';
 import { isLastEvent } from '../utils/runQuestions';
 
@@ -23,6 +23,8 @@ export interface DeepAgentPlan {
 export interface StartDeepAgentRunResponse {
   run_id: string;
   status: string;
+  /** The row of the chat that the plan is for. */
+  message_id?: string | null;
 }
 
 export interface DeepAgentRunStatusResponse {
@@ -66,7 +68,6 @@ export interface DeepAgentSSEEvent {
   result?: string;
   raw_output?: string;
   name?: string;
-  /** Older events have plain strings. */
   /** As the server sends them: older ones are plain strings or lack multi_select. Read through toQuestions. */
   questions?: Array<Partial<ClarifyingQuestion> | string>;
   paused_at_step?: number;
@@ -85,6 +86,8 @@ export interface DeepAgentConversation {
   user_id?: string;
   title: string;
   status: string;
+  /** The planning or the run of a plan that is queued or at work. None while one waits for a reviewer. */
+  running_run_id?: string | null;
   created_at?: string;
   messages: DeepAgentMessage[];
 }
@@ -102,40 +105,31 @@ export interface DeepAgentMessage {
 // ── Plan / Execute streaming ─────────────────────────────────────
 
 export interface PlanOptions {
-  conversationId?: string;
   agentIds?: string[];
   origin?: string;
   /** Files of the message. The server keeps them for each step of the plan. */
   attachments?: Attachment[];
+  /** It asks for changes of the plan that waits. */
+  isFeedback?: boolean;
+  /** The chat that the plan is for. The server keeps the message there too, with the plan. */
+  chatConversationId?: string;
 }
 
-export function streamDeepAgentPlan(
-  intent: string,
-  conversationHistory: { role: string; content: string }[],
-  onEvent: (event: DeepAgentSSEEvent) => void,
-  onError: (err: Error) => void,
-  onDone: () => void,
-  { conversationId, agentIds, origin, attachments }: PlanOptions = {},
-): AbortController {
-  const body: Record<string, unknown> = {
-    intent,
-    conversation_history: conversationHistory,
+/** Says something in the conversation, which a plan is made for on a run. The server knows what was said before. */
+export async function startPlanning(
+  conversationId: string, text: string, requestId: string, { agentIds, origin, attachments, isFeedback, chatConversationId }: PlanOptions = {},
+): Promise<StartDeepAgentRunResponse> {
+  const { data } = await apiClient.post<StartDeepAgentRunResponse>('/deep-agent/plan/start', {
+    intent: text,
     conversation_id: conversationId,
+    request_id: requestId,
     origin: origin || 'deep_agent',
-  };
-  if (agentIds && agentIds.length > 0) {
-    body.agent_ids = agentIds;
-  }
-  if (attachments && attachments.length > 0) {
-    body.attachments = attachments;
-  }
-  return streamPost(
-    '/deep-agent/plan/stream',
-    body,
-    onEvent,
-    onError,
-    onDone,
-  );
+    ...(isFeedback ? { message_type: 'plan_feedback' } : {}),
+    ...(agentIds?.length ? { agent_ids: agentIds } : {}),
+    ...(attachments?.length ? { attachments } : {}),
+    ...(chatConversationId ? { chat_conversation_id: chatConversationId } : {}),
+  });
+  return data;
 }
 
 // ── Queue-based durable runs ─────────────────────────────────────
@@ -144,7 +138,8 @@ export async function startDeepAgentRun(
   plan: DeepAgentPlan,
   conversationId: string,
   originalIntent: string,
-  origin?: string,
+  origin: string | undefined,
+  requestId: string,
 ): Promise<StartDeepAgentRunResponse> {
   const { data } = await apiClient.post<StartDeepAgentRunResponse>(
     '/deep-agent/runs/start',
@@ -153,11 +148,13 @@ export async function startDeepAgentRun(
       conversation_id: conversationId,
       original_intent: originalIntent,
       origin: origin || 'deep_agent',
+      request_id: requestId,
     },
   );
   return data;
 }
 
+/** `askedBy` is the run whose question the person has seen: the server takes the answer for no other one. */
 export async function resumeDeepAgentRun(
   plan: DeepAgentPlan,
   conversationId: string,
@@ -165,7 +162,9 @@ export async function resumeDeepAgentRun(
   resumeFromStep: number,
   userAnswer: string,
   priorContext: string,
-  origin?: string,
+  origin: string | undefined,
+  requestId: string,
+  askedBy?: string,
 ): Promise<StartDeepAgentRunResponse> {
   const { data } = await apiClient.post<StartDeepAgentRunResponse>(
     '/deep-agent/runs/resume',
@@ -177,6 +176,8 @@ export async function resumeDeepAgentRun(
       user_answer: userAnswer,
       prior_context: priorContext,
       origin: origin || 'deep_agent',
+      request_id: requestId,
+      asked_by: askedBy,
     },
   );
   return data;
@@ -198,24 +199,19 @@ export async function terminateDeepAgentRun(
   return data;
 }
 
-/** Shows a plan that is at work, until its last event or until it asks the person. */
+/** Shows a planning or a plan at work from its first event on, until its last one or until it asks the person. */
 export function subscribeDeepAgentRunEvents(
   runId: string,
   onEvent: (event: DeepAgentSSEEvent) => void,
   onError: (err: Error) => void,
-  onDone: () => void,
-  lastEventId?: string,
-  /** Whether the run only waits: that can take days, and the server closes a quiet stream before. */
-  isWaiting?: () => boolean,
+  onConnection: (connection: Connection) => void,
 ): AbortController {
   return followEvents<DeepAgentSSEEvent>(`/deep-agent/runs/${runId}/events`, {
     onEvent,
     onError,
-    onDone,
+    onDone: () => {},
     isLast: (event) => isLastEvent(event.type) || event.type === 'execution_paused',
-    lastEventId,
-    isWaiting,
-    lost: 'The connection to the server was lost. The plan may still be at work: open it again to see how it goes on.',
+    onConnection,
   });
 }
 
@@ -240,20 +236,19 @@ export async function getDeepAgentConversation(
   return data;
 }
 
+/** The newest plans that are being made or carried out, by their conversation. The list of threads does not say it. */
+export async function listRunningPlans(): Promise<Map<string, string>> {
+  const { data } = await apiClient.get<{ conversations: DeepAgentConversation[] }>('/deep-agent/conversations', { params: { limit: 200 } });
+  return new Map(data.conversations.flatMap((c) => (c.running_run_id ? [[c.id, c.running_run_id] as const] : [])));
+}
+
 export async function deleteDeepAgentConversation(id: string): Promise<void> {
   await apiClient.delete(`/deep-agent/conversations/${id}`);
 }
 
-export async function saveDeepAgentMessage(
-  conversationId: string,
-  role: string,
-  content: string,
-  messageType = 'message',
-  metadata?: Record<string, unknown>,
-): Promise<DeepAgentMessage> {
-  const { data } = await apiClient.post<DeepAgentMessage>(
-    `/deep-agent/conversations/${conversationId}/messages`,
-    { role, content, message_type: messageType, metadata },
-  );
-  return data;
+/** The person does not want the plan that waits. */
+export async function dismissDeepAgentPlan(conversationId: string): Promise<void> {
+  await apiClient.post(`/deep-agent/conversations/${conversationId}/messages`, {
+    role: 'system', content: 'Plan dismissed.', message_type: 'message', metadata: { type: 'plan_dismissed' },
+  });
 }

@@ -1,10 +1,11 @@
-"""SSE orchestration for the enhanced two-phase Agent Planner."""
+"""The enhanced two-phase Agent Planner, and its work on the worker."""
 
 from __future__ import annotations
 
 import copy
 import json
-from typing import Any, AsyncIterator
+from functools import partial
+from typing import Any, AsyncGenerator
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
@@ -36,10 +37,6 @@ _TOOL_SELECTION_MESSAGE = (
     "Select which of the proposed MCP tools to include in the agent prompt "
     "(all, a subset, or none). Confirm to generate the final prompt."
 )
-
-
-def _sse_event(data: dict[str, Any]) -> str:
-    return f"data: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
 async def _invoke_llm(llm: Any, system_prompt: str, user_prompt: str) -> str:
@@ -143,28 +140,24 @@ async def _run_synthesis_leg(
     return await _invoke_llm(llm, synthesis_system, synthesis_user)
 
 
-async def stream_agent_planner(
+async def plan_agent(
     intent: str,
     conversation_history: list[dict[str, str]],
     *,
     include_tool_recommendations: bool = True,
-    skip_tool_selection: bool = False,
     planner_analysis: dict[str, Any] | None = None,
     selected_tool_names: list[str] | None = None,
-) -> AsyncIterator[str]:
-    """Run the two-phase planner and stream progress + final result.
+) -> AsyncGenerator[dict[str, Any], None]:
+    """Run the two-phase planner and yield progress + final result. An error is the last event.
 
     When *include_tool_recommendations* is False, falls back to the legacy
     single-phase behavior for backward compatibility.
 
-    Interactive flow (default): analysis only, then ``awaiting_tool_selection``;
-    client echoes *planner_analysis* and *selected_tool_names* for synthesis.
-
-    *skip_tool_selection* True: one-shot analysis + synthesis with full catalogue
-    (when *planner_analysis* is None).
+    Otherwise it ends with ``awaiting_tool_selection`` after the analysis. The run that writes the prompt
+    gets that *planner_analysis* from the conversation, with the *selected_tool_names* of the person.
     """
     if not include_tool_recommendations:
-        async for event in _stream_legacy_planner(intent, conversation_history):
+        async for event in _plan_in_one_phase(intent, conversation_history):
             yield event
         return
 
@@ -187,7 +180,7 @@ async def stream_agent_planner(
                     planner_analysis, names_set
                 )
 
-                yield _sse_event({"type": "phase_start", "phase": "synthesis"})
+                yield {"type": "phase_start", "phase": "synthesis"}
                 markdown = await _run_synthesis_leg(
                     llm=llm,
                     intent=intent,
@@ -195,13 +188,13 @@ async def stream_agent_planner(
                     analysis=analysis_for_llm,
                     catalogue_text=catalogue_text,
                 )
-                yield _sse_event({
+                yield {
                     "type": "phase_update",
                     "phase": "synthesis",
                     "content": "Agent prompt synthesized.",
-                })
-                yield _sse_event({"type": "phase_done", "phase": "synthesis"})
-                yield _sse_event({
+                }
+                yield {"type": "phase_done", "phase": "synthesis"}
+                yield {
                     "type": "result",
                     "content": markdown,
                     "analysis": _result_analysis_view(planner_analysis),
@@ -209,13 +202,13 @@ async def stream_agent_planner(
                         "recommended_tools", []
                     ),
                     "selected_tool_names": sorted(names_set),
-                })
+                }
             else:
                 catalogue = await build_tool_catalogue()
                 catalogue_text = format_catalogue_for_prompt(catalogue)
 
                 # --- Phase A: Analysis ---
-                yield _sse_event({"type": "phase_start", "phase": "analysis"})
+                yield {"type": "phase_start", "phase": "analysis"}
 
                 analysis_system = ANALYSIS_SYSTEM_PROMPT.format(
                     tools_catalogue=catalogue_text
@@ -237,55 +230,33 @@ async def stream_agent_planner(
                     )
                     analysis = _default_analysis()
 
-                yield _sse_event({
+                yield {
                     "type": "phase_update",
                     "phase": "analysis",
                     "content": "Intent analysis complete.",
-                })
-                yield _sse_event({"type": "phase_done", "phase": "analysis"})
+                }
+                yield {"type": "phase_done", "phase": "analysis"}
 
-                if not skip_tool_selection:
-                    yield _sse_event({
-                        "type": "awaiting_tool_selection",
-                        "message": _TOOL_SELECTION_MESSAGE,
-                        "planner_analysis": analysis,
-                        "recommended_tools": analysis.get("recommended_tools", []),
-                        "analysis": _result_analysis_view(analysis),
-                    })
-                else:
-                    # --- Phase B: Synthesis (one-shot) ---
-                    yield _sse_event({"type": "phase_start", "phase": "synthesis"})
-                    markdown = await _run_synthesis_leg(
-                        llm=llm,
-                        intent=intent,
-                        history_text=history_text,
-                        analysis=analysis,
-                        catalogue_text=catalogue_text,
-                    )
-                    yield _sse_event({
-                        "type": "phase_update",
-                        "phase": "synthesis",
-                        "content": "Agent prompt synthesized.",
-                    })
-                    yield _sse_event({"type": "phase_done", "phase": "synthesis"})
-                    yield _sse_event({
-                        "type": "result",
-                        "content": markdown,
-                        "analysis": _result_analysis_view(analysis),
-                        "recommended_tools": analysis.get("recommended_tools", []),
-                    })
+                yield {
+                    "type": "awaiting_tool_selection",
+                    "message": _TOOL_SELECTION_MESSAGE,
+                    "planner_analysis": analysis,
+                    "recommended_tools": analysis.get("recommended_tools", []),
+                    "analysis": _result_analysis_view(analysis),
+                }
 
     except Exception as exc:
         logger.error("Agent planner failed: %s", name_for_logs(exc))
-        yield _sse_event({"type": "error", "content": text_for_people(exc)})
+        yield {"type": "error", "content": text_for_people(exc)}
+        return
 
-    yield _sse_event({"type": "done"})
+    yield {"type": "done"}
 
 
-async def _stream_legacy_planner(
+async def _plan_in_one_phase(
     intent: str,
     conversation_history: list[dict[str, str]],
-) -> AsyncIterator[str]:
+) -> AsyncGenerator[dict[str, Any], None]:
     """Legacy single-phase planner for backward compatibility."""
     try:
         llm_config = await get_system_llm_config("primary")
@@ -294,7 +265,7 @@ async def _stream_legacy_planner(
         history_text = _build_history_text(conversation_history)
 
         with project_scope(get_agent_planner_project_name()):
-            yield _sse_event({"type": "phase_start", "phase": "prompt_generator"})
+            yield {"type": "phase_start", "phase": "prompt_generator"}
 
             user_prompt = (
                 f"User intent:\n{intent}\n\n"
@@ -308,15 +279,31 @@ async def _stream_legacy_planner(
                 llm, AGENT_PLANNER_SYSTEM_PROMPT, user_prompt
             )
 
-            yield _sse_event({
+            yield {
                 "type": "phase_update",
                 "phase": "prompt_generator",
                 "content": "Agent prompt generated.",
-            })
-            yield _sse_event({"type": "phase_done", "phase": "prompt_generator"})
-            yield _sse_event({"type": "result", "content": markdown})
+            }
+            yield {"type": "phase_done", "phase": "prompt_generator"}
+            yield {"type": "result", "content": markdown}
     except Exception as exc:
         logger.error("Agent planner failed: %s", name_for_logs(exc))
-        yield _sse_event({"type": "error", "content": text_for_people(exc)})
+        yield {"type": "error", "content": text_for_people(exc)}
+        return
 
-    yield _sse_event({"type": "done"})
+    yield {"type": "done"}
+
+
+async def planner_to_stream(run_id: str, conversation_id: str, include_tool_recommendations: bool) -> str:
+    """Do what the conversation waits for, on the worker: analyse a request, or write the prompt with the chosen tools.
+
+    The conversation has the result before its event is told. Returns how the run ended.
+    """
+    from app.features.agents import agent_planner_turns, planning_runs
+
+    found = await agent_planner_turns.request_of(run_id, conversation_id)
+    if not found:
+        return await planning_runs.end_taken_back(run_id)
+    return await planning_runs.tell(run_id, plan_agent(
+        **found, include_tool_recommendations=include_tool_recommendations,
+    ), partial(agent_planner_turns.save_result, run_id, conversation_id))

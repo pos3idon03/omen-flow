@@ -44,6 +44,7 @@ from app.features.workflow.run_event_stream import (
     was_stopped,
 )
 from app.features.workflow.soul_rag import retrieve_soul_context
+from app.features.workflow.turn_results import PARTIAL_RESULTS
 from app.features.workflow.workflow_compiler import compile_workflow
 from app.graph.nodes.agent_node.documents import cleanup_document_resources
 from app.graph.nodes.node_utils import open_tasks
@@ -1054,6 +1055,7 @@ async def _end(run: _Run, way: _Way) -> AsyncIterator[dict[str, Any]]:
         "trace_id": run.trace_id,
         "path_taken": [output["node"] for output in run.outputs if output.get("node")],
         **({"attachments": run.files} if run.files else {}),
+        **_results_above(run.outputs),
     }
     if way.evaluates:
         await _evaluate(run)
@@ -1064,7 +1066,7 @@ async def _end(run: _Run, way: _Way) -> AsyncIterator[dict[str, Any]]:
 
 async def _mark_end(run: _Run) -> None:
     """Record the end of a run, or that it asks, for a retry of its job too."""
-    from app.features.workflow.run_event_stream import publish_event
+    from app.features.workflow.run_publisher import publish_event
 
     await run.record_end(**({"event_type": "workflow_interrupted"} if run.interrupt else _end_of(run.outputs)))
     if run.run_id:
@@ -1195,12 +1197,14 @@ def _for_channel(messages: list[Any], response: Any) -> dict[str, str]:
 # The last output of a run that the graph has cut off at its step limit.
 _CUT_OFF = {
     "node": "__system__",
-    "response": (
-        "The workflow reached its maximum complexity limit. "
-        "Partial results from completed agents are included above."
-    ),
+    "response": f"The workflow reached its maximum complexity limit. {PARTIAL_RESULTS}",
     "agent_response": AT_LIMIT,
 }
+
+
+def _results_above(node_outputs: list[dict[str, Any]]) -> dict[str, bool]:
+    """What the ``done`` event says when its answer speaks of results that only the events before it have."""
+    return {"partial_results": True} if _CUT_OFF in node_outputs else {}
 
 
 async def _left_open(compiled: Any, config: dict[str, Any], node_outputs: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1262,12 +1266,8 @@ async def _until_stopped(
 ) -> dict[str, Any]:
     """The result of ``run``, which the user can stop. What it waits for is ended then."""
     from app.features.workflow import stop
-    from app.features.workflow.run_event_stream import (
-        publish_event,
-        run_until_stopped,
-        set_run_ttl,
-        terminal_status,
-    )
+    from app.features.workflow.run_event_stream import run_until_stopped, terminal_status
+    from app.features.workflow.run_publisher import publish_event
 
     try:
         return await run_until_stopped(run_id, run)
@@ -1277,7 +1277,6 @@ async def _until_stopped(
         if status is None:
             status = "terminated"
             await publish_event(run_id, {"type": "terminated", "thread_id": thread_id})
-            await set_run_ttl(run_id)
         return {"status": status, "thread_id": thread_id}
 
 
@@ -1290,7 +1289,8 @@ async def _execute_workflow_to_stream(
     requester_user_id: str | None,
     app: pause_gate.AppAnswer,
 ) -> dict[str, Any]:
-    from app.features.workflow.run_event_stream import mark_begun, publish_event
+    from app.features.workflow.run_event_stream import mark_begun
+    from app.features.workflow.run_publisher import publish_event
 
     attachments = await _ensure_attachments_processed(
         attachments, workflow_id, requester_user_id,
@@ -1347,7 +1347,8 @@ async def _resume_workflow_to_stream(
     is_admin: bool,
 ) -> dict[str, Any]:
     from app.features.approvals import approval_resume
-    from app.features.workflow.run_event_stream import mark_begun, publish_event
+    from app.features.workflow.run_event_stream import mark_begun
+    from app.features.workflow.run_publisher import publish_event
 
     try:
         run = await _load(workflow_id, thread_id, human_input, attachments, requester_user_id, run_id=run_id)
@@ -1385,7 +1386,7 @@ async def _run_graph_to_stream(run: _Run) -> dict[str, Any]:
     caller knows whether the user stopped it or the worker will try it again.
     """
     from app.features.workflow import stop
-    from app.features.workflow.run_event_stream import publish_event, set_run_ttl
+    from app.features.workflow.run_publisher import publish_event
 
     run_id, thread_id = run.run_id, run.thread_id
     held = thread_lock.current(thread_id)
@@ -1418,7 +1419,6 @@ async def _run_graph_to_stream(run: _Run) -> dict[str, Any]:
         said = told_of_failure(exc, action_note)
         await held.release()
         await publish_event(run_id, {"type": "error", "message": said, **code_of(exc)})
-        await set_run_ttl(run_id)
         return {"status": "error", "thread_id": thread_id, "error": said, "cut_off": action_note}
 
 

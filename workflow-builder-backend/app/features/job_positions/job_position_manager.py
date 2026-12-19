@@ -163,30 +163,18 @@ async def _fetch_department_names(dept_ids: list[str]) -> dict[str, str]:
 
 
 async def _fetch_workflow_summaries(wf_ids: list[str]) -> list[dict[str, Any]]:
-    summaries: list[dict[str, Any]] = []
-    for wid in wf_ids:
-        wf = await workflow_dal.get_workflow(wid)
-        if wf:
-            summaries.append({
-                "id": str(wf["id"]),
-                "name": wf.get("name", ""),
-                "description": wf.get("description", ""),
-            })
-    return summaries
+    return [_summary(row) for row in await workflow_dal.list_workflows_by_ids(wf_ids)]
 
 
 async def _fetch_agent_summaries(ag_ids: list[str]) -> list[dict[str, Any]]:
     from app.dal.database import db_manager
+    from app.dal.many_rows import rows_for
 
-    if not ag_ids:
-        return []
-    result = (
-        db_manager.table("standalone_agents")
-        .select("id, name, description")
-        .in_("id", ag_ids)
-        .execute()
-    )
-    return [
-        {"id": str(r["id"]), "name": r.get("name", ""), "description": r.get("description", "")}
-        for r in result.data
-    ]
+    rows = rows_for(ag_ids, lambda ids: (
+        db_manager.table("standalone_agents").select("id, name, description").in_("id", ids)
+    ))
+    return [_summary(row) for row in rows]
+
+
+def _summary(row: dict[str, Any]) -> dict[str, Any]:
+    return {"id": str(row["id"]), "name": row.get("name", ""), "description": row.get("description", "")}

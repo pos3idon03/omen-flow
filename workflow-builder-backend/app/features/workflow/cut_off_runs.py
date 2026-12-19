@@ -72,7 +72,7 @@ async def record_interrupted_resume(
     ``event_type`` is what the activity log gets; with None only the run's stream is told.
     With ``stopped`` the stream says that the user stopped it, not ``message``.
     """
-    from app.features.workflow.run_event_stream import publish_event
+    from app.features.workflow.run_publisher import publish_event
 
     is_agent = target_type == "agent"
     workflow_name = ""

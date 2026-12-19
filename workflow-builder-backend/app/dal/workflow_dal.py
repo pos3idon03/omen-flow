@@ -3,6 +3,7 @@
 from typing import Any, Optional
 
 from app.dal.database import db_manager
+from app.dal.many_rows import rows_for
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -65,13 +66,8 @@ async def delete_workflow(workflow_id: str) -> bool:
 async def list_workflows_by_ids(
     workflow_ids: list[str],
 ) -> list[dict[str, Any]]:
-    """Return lightweight workflow rows (id, name, description) for the given IDs."""
-    if not workflow_ids:
-        return []
-    result = (
-        db_manager.table(TABLE)
-        .select("id, name, description")
-        .in_("id", workflow_ids)
-        .execute()
-    )
-    return result.data
+    """Return lightweight workflow rows (id, name, description) for the given IDs, by name."""
+    rows = rows_for(workflow_ids, lambda ids: (
+        db_manager.table(TABLE).select("id, name, description").in_("id", ids)
+    ))
+    return sorted(rows, key=lambda row: (row["name"], str(row["id"])))

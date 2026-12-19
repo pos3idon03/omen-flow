@@ -9,10 +9,6 @@ vi.mock('../../api/history', () => ({
   updateConversation: vi.fn().mockResolvedValue({}),
   deleteConversation: vi.fn(),
   fetchMessages: vi.fn().mockResolvedValue({ messages: [], has_more: false }),
-  saveMessage: vi.fn().mockResolvedValue({
-    id: 'msg-db-1', chat_id: 'c1', query: '', response: '',
-    order_number: 1, message_type: 'pending', created_at: new Date().toISOString(),
-  }),
   updateMessage: vi.fn().mockResolvedValue({}),
 }));
 
@@ -21,17 +17,13 @@ vi.mock('../../api/runs', () => ({
   resumeRun: vi.fn(),
   getRunStatus: vi.fn(),
   terminateRun: vi.fn(),
-  subscribeRunEvents: vi.fn().mockReturnValue(new AbortController()),
+  followRun: vi.fn().mockReturnValue(new AbortController()),
 }));
 
 vi.mock('../../api/chat', () => ({
   uploadAttachment: vi.fn(),
   terminateThread: vi.fn(),
-  matchWorkflowRoute: vi.fn().mockResolvedValue({
-    matched_workflow: { id: 'wf-1', name: 'Test Workflow', description: 'A test workflow' },
-    alternatives: [],
-    available_workflows: [],
-  }),
+  startRoute: vi.fn().mockResolvedValue({ run_id: 'route', thread_id: 'th-1', status: 'queued' }),
   generateChatTitle: vi.fn().mockResolvedValue('Generated Title'),
 }));
 
@@ -44,7 +36,7 @@ vi.mock('../../api/evaluations', () => ({
 }));
 
 vi.mock('../../api/agents', () => ({
-  streamAgentChat: vi.fn().mockReturnValue(new AbortController()),
+  startAgentRun: vi.fn().mockResolvedValue({ run_id: 'run-a', thread_id: 'th-agent', status: 'queued' }),
 }));
 
 vi.mock('../../api/jobPositions', () => ({
@@ -73,7 +65,7 @@ vi.mock('../deepAgentStore', () => ({
 }));
 
 import { clearChatNavigate, setChatNavigate, useChatStore } from '../chatStore';
-import { streamAgentChat } from '../../api/agents';
+import { startAgentRun } from '../../api/agents';
 
 describe('positionMode state management', () => {
   beforeEach(() => {
@@ -153,7 +145,7 @@ describe('sendMessage agent mode branching', () => {
     localStorage.clear();
   });
 
-  it('calls streamAgentChat when positionMode is agents and an agent is selected', async () => {
+  it('calls startAgentRun when positionMode is agents and an agent is selected', async () => {
     useChatStore.setState({
       conversations: [{
         id: 'c1', title: 'Chat', mode: 'manual',
@@ -181,14 +173,13 @@ describe('sendMessage agent mode branching', () => {
     await useChatStore.getState().sendMessage('Analyze this document');
 
     await vi.waitFor(() => {
-      expect(streamAgentChat).toHaveBeenCalledWith(
+      expect(startAgentRun).toHaveBeenCalledWith(
         'agent-1',
         'Analyze this document',
-        expect.any(Function),
-        expect.any(Function),
-        expect.any(Function),
         undefined,
         undefined,
+        undefined,
+        { conversation_id: 'c1', message_id: undefined, request_id: expect.any(String) },
       );
     });
   });
@@ -233,14 +224,13 @@ describe('sendMessage agent mode branching', () => {
     await useChatStore.getState().sendMessage('Hello agent');
 
     await vi.waitFor(() => {
-      expect(streamAgentChat).toHaveBeenCalledWith(
+      expect(startAgentRun).toHaveBeenCalledWith(
         'agent-1',
         'Hello agent',
-        expect.any(Function),
-        expect.any(Function),
-        expect.any(Function),
         undefined,
         undefined,
+        undefined,
+        { conversation_id: 'c-new', message_id: undefined, request_id: expect.any(String) },
       );
     });
 
@@ -287,7 +277,7 @@ describe('sendMessage free_planning mode', () => {
     await vi.waitFor(() => {
       expect(mockDeepAgentSendMessage).toHaveBeenCalledWith(
         'Plan a research task',
-        { agentIds: ['agent-a', 'agent-b'], origin: 'free_planning', attachments: undefined },
+        { agentIds: ['agent-a', 'agent-b'], origin: 'free_planning', attachments: undefined, chatConversationId: 'c1', onAnswer: expect.any(Function) },
       );
     });
 
@@ -308,7 +298,7 @@ describe('sendMessage free_planning mode', () => {
     await useChatStore.getState().sendMessage('Sum it up', undefined, { preUploadedAttachments: [file] });
 
     expect(mockDeepAgentSendMessage).toHaveBeenCalledWith(
-      'Sum it up', { agentIds: ['agent-a', 'agent-b'], origin: 'free_planning', attachments: [file] },
+      'Sum it up', { agentIds: ['agent-a', 'agent-b'], origin: 'free_planning', attachments: [file], chatConversationId: 'c1', onAnswer: expect.any(Function) },
     );
   });
 

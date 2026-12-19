@@ -6,16 +6,13 @@ import type { DeepAgentConversation, DeepAgentSSEEvent } from '../api/deepAgent'
 import DeepAgentChat from '../components/deepAgent/DeepAgentChat';
 import { useAuthStore } from '../stores/authStore';
 import { useChatStore } from '../stores/chatStore';
+import { restart } from './planServer';
 import { waitingPlan } from './waitingPlan';
 import { useDeepAgentStore } from '../stores/deepAgentStore';
 import DeepAgentPage from '../pages/DeepAgentPage';
 import ThreadsPage from '../pages/ThreadsPage';
 
-vi.mock('../api/deepAgent', () => ({
-  streamDeepAgentPlan: vi.fn(), startDeepAgentRun: vi.fn(), resumeDeepAgentRun: vi.fn(), subscribeDeepAgentRunEvents: vi.fn(),
-  getDeepAgentRunStatus: vi.fn(), terminateDeepAgentRun: vi.fn(), createDeepAgentConversation: vi.fn(),
-  saveDeepAgentMessage: vi.fn(), getDeepAgentConversation: vi.fn(),
-}));
+vi.mock('../api/deepAgent', async () => (await import('./planServer')).planApi);
 vi.mock('../api/llm', () => ({ listLLMConfigs: vi.fn().mockResolvedValue([]) }));
 vi.mock('../api/history', () => ({
   listThreads: vi.fn().mockResolvedValue({ threads: [{ id: 'A', kind: 'deep_agent', title: 'A', conversation_type: 'deep_agent' }], has_more: false, total: 1 }),
@@ -29,16 +26,15 @@ const runOf = (id: string) => ({
   id: 'r', conversation_id: 'A', role: 'system', content: id, message_type: 'message', metadata: { type: 'run_id', run_id: id },
   created_at: new Date().toISOString(),
 });
-const saves = () => vi.mocked(api.saveDeepAgentMessage).mock.calls.map(([conversation, , content]) => [conversation, content]);
 
 /** Whether the server has a run of plan A. */
 let isApproved: boolean;
 
 /** Each stream that was opened, with the conversation that was asked about. It goes on after an abort, as a late event does. */
-let streams: { id: string; send: (event: DeepAgentSSEEvent) => void; fail: (err: Error) => void; end: () => void; controller: AbortController }[];
-const open = (id: string, send: never, fail: (err: Error) => void, end: () => void) => {
+let streams: { id: string; send: (event: DeepAgentSSEEvent) => void; fail: (err: Error) => void; lose: () => void; controller: AbortController }[];
+const open: typeof api.subscribeDeepAgentRunEvents = (id, send, fail, onConnection) => {
   const controller = new AbortController();
-  streams.push({ id, send, fail, end, controller });
+  streams.push({ id, send, fail, lose: () => onConnection('reconnecting'), controller });
   return controller;
 };
 
@@ -50,15 +46,13 @@ function later<T>() {
 }
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  restart();
   streams = [];
   Element.prototype.scrollIntoView = vi.fn();
   useDeepAgentStore.setState(useDeepAgentStore.getInitialState(), true);
-  vi.mocked(api.saveDeepAgentMessage).mockResolvedValue({} as never);
   vi.mocked(api.terminateDeepAgentRun).mockResolvedValue({} as never);
   vi.mocked(api.startDeepAgentRun).mockResolvedValue({ run_id: 'run-A', status: 'queued' });
-  vi.mocked(api.subscribeDeepAgentRunEvents).mockImplementation((id, e, f, d) => open(id, e as never, f, d));
-  vi.mocked(api.streamDeepAgentPlan).mockImplementation((_i, _h, e, f, d) => open('plan', e as never, f, d));
+  vi.mocked(api.subscribeDeepAgentRunEvents).mockImplementation(open);
   vi.mocked(api.getDeepAgentRunStatus).mockResolvedValue({ run_id: 'run-A', status: 'running', last_event_id: '1-0' });
   isApproved = true;
   vi.mocked(api.getDeepAgentConversation).mockImplementation(async (id) => (id === 'A' && !isApproved ? waitingPlan(PLAN) : {
@@ -70,7 +64,7 @@ const onA = (over = {}) => {
   isApproved = false;
   useDeepAgentStore.setState({ conversationId: 'A', currentPlan: PLAN, planStatus: 'awaiting_approval', originalIntent: 'x', ...over });
 };
-const onlyB = () => expect(s()).toMatchObject({ conversationId: 'B', planStatus: 'done', running: false, runId: null, messages: [], error: null, waiting: null });
+const onlyB = () => expect(s()).toMatchObject({ conversationId: 'B', planStatus: 'done', running: false, runId: null, messages: [], error: null, waiting: null, connection: 'open' });
 
 describe('a plan that is not on the screen any more', () => {
   it('does not come into the one that is there, when its status arrives late', async () => {
@@ -102,34 +96,31 @@ describe('a plan that is not on the screen any more', () => {
     onlyB();
   });
 
-  it('neither shows nor saves late events there', async () => {
+  it('shows none of its late events there', async () => {
     onA();
     await s().approvePlan();
     await s().loadConversation('B');
     expect(streams[0].controller.signal.aborted).toBe(true);
-    vi.mocked(api.saveDeepAgentMessage).mockClear();
     streams[0].send({ type: 'step_done', step: 1, result: 'secret of A' });
     streams[0].send({ type: 'step_clarification', step: 2, message: 'A asks', questions: [] });
     streams[0].fail(new Error('lost'));
-    streams[0].end();
+    streams[0].lose();
     onlyB();
-    expect(saves()).toEqual([]);
   });
 
   it.each([
     ['a new text', () => s().sendMessage('Next')],
     ['a change', () => { s().rejectPlan('Shorter'); }],
-  ])('neither shows nor saves a late plan there: %s', async (_what, ask) => {
+  ])('shows no late plan there: %s', async (_what, ask) => {
     onA();
     await ask();
+    await flush();
     await s().loadConversation('B');
-    vi.mocked(api.saveDeepAgentMessage).mockClear();
     streams[0].send({ type: 'plan', plan: PLAN });
     streams[0].send({ type: 'clarification', message: 'A asks', questions: [] });
     streams[0].fail(new Error('lost'));
-    streams[0].end();
+    streams[0].lose();
     onlyB();
-    expect(saves()).toEqual([]);
   });
 
   it.each([
@@ -143,7 +134,7 @@ describe('a plan that is not on the screen any more', () => {
     await s().loadConversation('B');
     started.reply({ run_id: 'run-A', status: 'queued' });
     await acted;
-    expect(saves()).toContainEqual(['A', 'run-A']);
+    expect(api.terminateDeepAgentRun).not.toHaveBeenCalled();
     expect(streams).toEqual([]);
     onlyB();
   });
@@ -226,13 +217,6 @@ describe('a plan that is on the screen', () => {
     expect(api.getDeepAgentConversation).not.toHaveBeenCalled();
     expect(screen.getByText('No model')).toBeInTheDocument();
   });
-
-  it('leaves the question of a step to the server, which saves it', async () => {
-    onA();
-    await s().approvePlan();
-    streams[0].send({ type: 'step_clarification', step: 1, message: 'Which city?', questions: [] });
-    expect(saves()).toEqual([['A', 'Plan approved.'], ['A', 'run-A']]);
-  });
 });
 
 describe('signing out', () => {
@@ -245,7 +229,7 @@ describe('signing out', () => {
     expect(s()).toMatchObject({ conversationId: null, planStatus: 'idle', messages: [], runId: null });
   });
 
-  it('saves nothing of a plan that was started just before', async () => {
+  it('shows nothing of a plan that was started just before', async () => {
     onA();
     const started = later<api.StartDeepAgentRunResponse>();
     vi.mocked(api.startDeepAgentRun).mockReturnValue(started.promise);
@@ -253,7 +237,6 @@ describe('signing out', () => {
     useAuthStore.getState().clearSession();
     started.reply({ run_id: 'run-A', status: 'queued' });
     await approved;
-    expect(saves()).toEqual([]);
     expect(streams).toEqual([]);
     expect(s().planStatus).toBe('idle');
   });

@@ -4,7 +4,8 @@ import pytest
 
 from app.features.agents import deep_agent_orchestrator, waiting_steps
 from app.features.queue import worker
-from app.features.workflow import agent_tester, checkpoint_pool, pause_gate, run_event_stream, stop
+from app.features.workflow import agent_tester, checkpoint_pool, pause_gate, run_event_stream, run_publisher, stop
+from tests.features.agents.plan_story import waits
 from tests.features.approvals.agent_kit import asks, call
 from tests.features.approvals.test_a_stopped_plan_stays_stopped import (  # noqa: F401 (fixtures)
     ASKS, BY_RUN, REQUEST, STOPPED, answer_plan, messages, paused, run_plan_job, start_plan,
@@ -23,11 +24,12 @@ def live(fake_db) -> list[str]:
 
 # -- 1: the pause is stored in two steps ----------------------------------------------------------------------------------------
 
-async def test_a_stop_claims_nothing_when_only_half_of_the_pause_was_stored(paused, client, monkeypatch):  # noqa: F811
+async def test_a_stop_claims_nothing_when_only_half_of_the_pause_was_stored(paused, client, fake_db, monkeypatch):  # noqa: F811
     """The answer is looked up by the pause. Without that record a stop could not refuse it."""
     async def fail(*args):
         raise ConnectionError("purple elephant")
 
+    waits(fake_db, "conv-1", REQUEST["plan"])
     with monkeypatch.context() as patch:
         patch.setattr(pause_gate, "set_pause_run", fail)
         await paused()
@@ -66,8 +68,9 @@ async def test_an_answer_is_refused_for_now_while_the_store_is_down(
     assert fake_redis.jobs == [] and len(team.model.seen) == seen
 
 
-async def test_without_a_store_an_answer_still_counts(paused, plan, client, store_down):  # noqa: F811
+async def test_without_a_store_an_answer_still_counts(paused, plan, client, fake_db, store_down):  # noqa: F811
     """Nothing can be stopped for good then, as before."""
+    waits(fake_db, "conv-1", REQUEST["plan"])
     await paused()
     store_down(configured=False)
     assert (await answer_plan(client)).status_code == 200
@@ -87,7 +90,9 @@ async def test_the_route_says_so_when_the_store_cannot_be_read(paused, team, cli
 
 
 @pytest.mark.parametrize("path,body", [("runs/start", REQUEST), ("runs/resume", ANSWER)])
-async def test_a_queue_that_is_down_is_not_described(paused, client, fake_redis, monkeypatch, path, body):  # noqa: F811
+async def test_a_queue_that_is_down_is_not_described(paused, client, fake_db, fake_redis, monkeypatch, path, body):  # noqa: F811
+    waits(fake_db, "conv-1", REQUEST["plan"], asks=2)
+
     async def fail(*args, **kwargs):
         raise ConnectionError("purple elephant")
 
@@ -132,14 +137,14 @@ async def test_the_pause_is_stored_before_the_app_is_told(paused, team, client, 
     await paused()
     assert (await press(client, BY_RUN))[0]
     team.model.script[:] = ["Looked.", ASKS]
-    real, askers = run_event_stream.publish_event, []
+    real, askers = run_publisher.publish_event, []
 
     async def publish(run_id, event):
         if event["type"] == "execution_paused":
             askers.append(await waiting_steps.asker_of(PLAN, "conv-1", 2))  # raises for a stopped plan
         return await real(run_id, event)
 
-    monkeypatch.setattr(run_event_stream, "publish_event", publish)
+    monkeypatch.setattr(run_publisher, "publish_event", publish)
     await worker.run_deep_agent_execute({}, "r2", PLAN, "conv-1", "u", "Do it all")
     assert askers == ["r2"]
 

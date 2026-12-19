@@ -52,7 +52,7 @@ async def test_of_a_run_of_an_agent(agents, team, said):
     async with aclosing(agent_tester.run_standalone_agent_stream(
         "a-1", f"What is a {WORDS}?", thread_id="t-1", requester_user_id="ann",
     )) as events:
-        told = "".join([event async for event in events])
+        told = str([event async for event in events])
     assert f"It is a {WORDS}." in told and WORDS in team.told()[-1]
     assert "create_note" in said() and "empty text" in said() and WORDS not in said()
 
