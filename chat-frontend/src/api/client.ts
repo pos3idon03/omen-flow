@@ -32,6 +32,7 @@ apiClient.interceptors.response.use(
       status: error.response?.status,
       code: error.response?.data?.code ?? error.code,
       question: error.response?.data?.question,
+      refused: error.response?.data?.refused,
     }));
   }
 );
@@ -57,10 +58,12 @@ export async function fetchSignedIn(url: string, init: RequestInit = {}): Promis
 export async function refusal(
   response: Response,
   fallback: string,
-): Promise<Error & { status: number; code?: string; question?: object }> {
+): Promise<Error & { status: number; code?: string; question?: object; refused?: boolean }> {
   const body = await response.json().catch(() => null);
   const message = formatApiErrorMessage(body) ?? `${fallback}: ${response.status}`;
-  return Object.assign(new Error(message), { status: response.status, code: body?.code, question: body?.question });
+  return Object.assign(new Error(message), {
+    status: response.status, code: body?.code, question: body?.question, refused: body?.refused,
+  });
 }
 
 export default apiClient;

@@ -40,6 +40,21 @@ agent does outside is counted by a stand-in, so "nothing happens" means that no 
 | After Stop no tool runs, and a later approval does nothing | `test_runs`: `stopped_while_the_model_thinks_no_tool_runs`, `stopped_while_it_waits_a_later_approval_does_nothing` |
 | A question outlives a restart of the worker | `test_runs`: `a_question_outlives_a_restart_of_the_worker` |
 | A restart during the work is told, and nothing is done twice | `test_runs`: `a_restart_during_the_work_is_told_and_repeats_nothing` |
+| Without a connection an agent and a workflow work on; back again, the chat shows the work or the answer once, and can stop it | `test_lost_connection`: `offline_while_it_works_the_answer_comes_when_the_person_is_back`, `offline_for_a_moment_it_goes_on_to_show_the_work`, `with_the_connection_broken_off_it_works_on_and_the_page_connects_again`, `back_again_it_can_still_be_stopped` |
+| Another device shows the same work, and the answer stays after the events of the run are gone | `test_lost_connection`: `with_the_page_closed_it_works_on_and_another_device_shows_it`, `the_answer_is_there_long_after_the_events_of_the_run` |
+| What follows a reviewer's answer is saved while nobody looks | `test_lost_connection`: `the_rest_after_a_reviewer_is_saved_while_nobody_looks` |
+| Nobody else can read, follow, stop or write into a conversation at work | `test_lost_connection`: `nobody_else_can_write_into_or_follow_it` |
+| The test chat of the builder finds its run after a reload | `test_lost_connection`: `the_test_chat_of_the_builder_finds_its_run_after_a_reload` |
+| A plan is made while the person is offline or away, runs once when two pages approve it, and stays away when it was stopped | `test_planning_goes_on`: `a_plan_is_made_while_the_person_is_offline`, `a_plan_is_made_with_the_page_closed_and_approved_on_two_pages_it_runs_once`, `a_plan_that_is_stopped_while_it_is_made_stays_away` |
+| A workflow is chosen while nobody looks; a proposal is on every device and runs once | `test_planning_goes_on`: `closed_while_a_workflow_is_chosen_it_is_chosen_and_run`, `a_proposed_workflow_is_there_on_every_device_and_runs_once` |
+| The agent planner and the window of a workflow show their run again | `test_planning_goes_on`: `the_agent_planner_goes_on_through_a_reload_and_a_lost_connection`, `the_window_of_a_workflow_shows_its_run_again` |
+| After a killed worker no plan and no search stays at work, and nothing is paid twice | `test_failures`: `a_plan_that_was_made_by_a_killed_worker_does_not_stay_at_work`, `a_plan_at_work_in_a_killed_worker_is_over_and_pays_once`, `a_search_in_a_killed_worker_goes_on_or_is_over` |
+| After a moment without Redis the worker takes new work | `test_failures`: `after_a_moment_without_redis_the_worker_takes_new_work_while_another_run_is_at_work` |
+| Who lost a right while the message waited reads why nothing was done | `test_failures`: `who_lost_the_right_while_the_message_waited_reads_why_nothing_was_done` |
+| A deleted plan works no more | `test_failures`: `a_deleted_plan_works_no_more` |
+| A workflow is chosen among a thousand | `test_failures`: `a_workflow_is_chosen_among_a_thousand` |
+| "New" without a connection still stops the plan that is left | `test_failures`: `a_new_plan_without_a_connection_still_stops_the_old_one` |
+| An old page cannot run a proposal again whose run was stopped | `test_failures`: `a_proposal_whose_run_was_stopped_is_not_run_again_by_an_old_page` |
 | An error of the model is told, a busy model is asked again | `test_runs`: `an_error_of_the_model_is_told`, `a_busy_model_is_asked_again` |
 | A plan runs each step once, also through reload and reopening from Threads | `test_plans`: `a_plan_runs_each_step_once_also_when_the_page_is_left` |
 | An agent with a plan shows its steps while it works, and its report is there once, also after a reload | `test_live_status`: `the_chat_shows_the_plan_and_the_report_once`, `the_test_chat_of_the_builder_does_so_too` |

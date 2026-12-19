@@ -6,9 +6,10 @@ import { MemoryRouter } from 'react-router-dom';
 import AgentChatPanel from '../components/agents/AgentChatPanel';
 import AgentChatSidebar from '../components/agents/AgentChatSidebar';
 import ExecuteModal from '../components/modals/ExecuteModal';
-import { deleteChatThread, getChatHistory, listChatThreads, streamAgentChat } from '../api/agents';
+import { deleteChatThread, getChatHistory, listChatThreads, startAgentRun } from '../api/agents';
 import { uploadAttachment } from '../api/execution';
 import { followRun, startRun } from '../api/runs';
+import { agentRuns, chat, chatFails as fail } from './agentRun';
 import { useUIStore } from '../stores/uiStore';
 import { formatApiErrorMessage } from '../utils/formatApiErrorMessage';
 
@@ -16,19 +17,19 @@ vi.mock('../api/execution', () => ({ uploadAttachment: vi.fn(), terminateThread:
 vi.mock('../api/approvals', () => ({ listApprovals: vi.fn().mockResolvedValue({ to_give: [], to_receive: [], done: [] }) }));
 vi.mock('../api/runs', () => ({
   startRun: vi.fn(), resumeRun: vi.fn(), followRun: vi.fn(), terminateRun: vi.fn(), getRunStatus: vi.fn(),
+  getLatestRun: vi.fn().mockResolvedValue(null),
 }));
 vi.mock('../api/agents', () => ({
-  streamAgentChat: vi.fn(), resumeAgentChat: vi.fn(), getChatHistory: vi.fn(), listChatThreads: vi.fn(), deleteChatThread: vi.fn(),
+  startAgentRun: vi.fn(), resumeAgentRun: vi.fn(), getChatHistory: vi.fn(), listChatThreads: vi.fn(), deleteChatThread: vi.fn(),
 }));
 
 /** An error as the client makes it from the answer of the server. */
 const refused = (status: number, code: string, detail = 'x') =>
-  Object.assign(new Error(formatApiErrorMessage({ detail, code })!), { status, code });
+  Object.assign(new Error(formatApiErrorMessage({ detail, code })!), { status, code, refused: true });
 const GONE = () => refused(404, 'conversation_not_found');
 const BUSY = () => refused(503, 'conversation_owner_unknown', 'This conversation cannot be opened right now. Please try again in a moment.');
 const HELLO = { id: 'm', role: 'assistant', content: 'Hello again', tool_calls: [], created_at: 'x' };
 
-let fail: (err: Error) => void;
 const box = () => screen.getByRole('textbox', { name: 'Message' });
 
 function Chat({ thread = null }: { thread?: string | null }) {
@@ -45,10 +46,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   useUIStore.setState({ toasts: [] });
   vi.mocked(getChatHistory).mockResolvedValue({ thread_id: 't', messages: [HELLO] } as never);
-  vi.mocked(streamAgentChat).mockImplementation((_a, _m, _t, _f, _e, onError) => {
-    fail = onError;
-    return new AbortController();
-  });
+  agentRuns();
 });
 
 describe('the chat with an agent', () => {
@@ -66,7 +64,7 @@ describe('the chat with an agent', () => {
     expect(box()).toHaveValue('Hi');
     expect(screen.getByText('new')).toBeInTheDocument();
     await send('');
-    expect(vi.mocked(streamAgentChat).mock.calls.map((c) => c[2])).toEqual(['t', null]);
+    expect(vi.mocked(startAgentRun).mock.calls.map((c) => c[2])).toEqual(['t', null]);
     expect(getChatHistory).toHaveBeenCalledTimes(1);
   });
 
@@ -98,14 +96,14 @@ describe('the chat with an agent', () => {
     render(<Chat thread="t" />);
     await screen.findByText('Hello again');
     await send('Hi');
-    const onEvent = vi.mocked(streamAgentChat).mock.calls[0][4];
-    await act(async () => onEvent({ type: 'error', message: 'Gone.', code: 'conversation_not_found' } as never));
+    await act(async () => chat({ type: 'error', message: 'Gone.', refused: true, code: 'conversation_not_found' } as never));
     expect(box()).toHaveValue('Hi');
     expect(screen.getByText('new')).toBeInTheDocument();
   });
 
   it.each([
     ['503', BUSY, /try again in a moment/i], ['403', () => refused(403, 'agent_not_allowed'), /may not use this agent/],
+    ['409', () => refused(409, 'busy', 'This conversation is busy.'), /is busy/],
   ])('keeps the text after a %s', async (_status, error, text) => {
     render(<Chat />);
     await send('Hi');

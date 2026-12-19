@@ -42,12 +42,16 @@ export interface AgentChatMessage {
   attachments?: Attachment[];
   created_at?: string | null;
   /** How an answer of this session came about, in one line. */
-  run_summary?: string;
+  run_summary?: string | null;
 }
 
 export interface AgentChatHistoryResponse {
   thread_id: string;
   messages: AgentChatMessage[];
+  /** The run that is queued or at work on the thread. */
+  running_run_id?: string | null;
+  /** The question that the thread waits with. None while a run is at work. */
+  open_question?: AgentChatEvent | null;
 }
 
 export interface AgentThreadSummary {
@@ -55,6 +59,8 @@ export interface AgentThreadSummary {
   last_message: string;
   last_role: string;
   last_at?: string | null;
+  /** The run that is queued or at work on the thread. */
+  running_run_id?: string | null;
 }
 
 export interface AgentChatEvent {
@@ -75,6 +81,10 @@ export interface AgentChatEvent {
   name?: string;
   response?: string;
   message?: string;
+  /** Of 'done': one line about the run, as it is saved. */
+  run_summary?: string | null;
+  /** Of an 'error': the server has taken nothing of what was sent. */
+  refused?: boolean;
   /** Which refusal an 'error' is, when it has a name. */
   code?: string;
   /** With the code 'question_not_shown': the open question, for who may read it. */
@@ -98,16 +108,8 @@ export interface AgentChatEvent {
 
 export interface AgentPlannerRequest {
   intent: string;
-  conversation_history: PlannerMessage[];
   include_tool_recommendations?: boolean;
-  skip_tool_selection?: boolean;
-  planner_analysis?: Record<string, unknown>;
   selected_tool_names?: string[];
-}
-
-export interface PlannerMessage {
-  role: 'user' | 'assistant';
-  content: string;
 }
 
 export interface PlannerRecommendedTool {
@@ -137,15 +139,19 @@ export interface AgentPlannerStreamEvent {
     | 'awaiting_tool_selection'
     | 'result'
     | 'error'
+    | 'terminated'
     | 'done';
   phase?: 'prompt_generator' | 'analysis' | 'synthesis';
   content?: string;
   message?: string;
   analysis?: PlannerAnalysis;
-  planner_analysis?: Record<string, unknown>;
   recommended_tools?: PlannerRecommendedTool[];
-  selected_tool_names?: string[];
 }
+
+/** The tools that the planner proposes, while the person has not chosen. */
+export type PlannerToolSelection = Pick<
+  AgentPlannerStreamEvent, 'message' | 'recommended_tools' | 'analysis'
+>;
 
 // Planner conversation persistence types
 
@@ -155,7 +161,10 @@ export interface PlannerConversationMessage {
   role: 'user' | 'assistant';
   content: string;
   message_type: string;
-  metadata?: Record<string, unknown> | null;
+  /** `type` is what came of a run. Older messages have none. */
+  metadata?: Pick<AgentPlannerStreamEvent, 'recommended_tools' | 'analysis'> & {
+    type?: 'tool_selection' | 'result' | 'error' | 'stopped';
+  } | null;
   created_at?: string | null;
 }
 
@@ -165,6 +174,9 @@ export interface PlannerConversation {
   title: string;
   created_at?: string | null;
   messages: PlannerConversationMessage[];
+  /** The run that is queued or at work for it. */
+  running_run_id?: string | null;
+  tool_selection?: PlannerToolSelection | null;
 }
 
 export interface PlannerConversationListResponse {

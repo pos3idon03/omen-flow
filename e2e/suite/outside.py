@@ -43,3 +43,9 @@ def release(hold: str) -> None:
 def transfers(note: str) -> list[dict[str, Any]]:
     """How often the money of this test was really sent."""
     return records("bank", "send_money", note)
+
+
+def has_rights(person: Any) -> None:
+    """What the gateway tells the worker about somebody who was made up here."""
+    known = {"platform_role": person.role, "workflow_access": person.access}
+    _http.put(f"/control/people/{person.id}", json=known).raise_for_status()

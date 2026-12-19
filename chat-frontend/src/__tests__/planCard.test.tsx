@@ -70,7 +70,7 @@ it('a page without a plan has a box to ask for one', () => {
   const { unmount } = render(<MemoryRouter><DeepAgentChat /></MemoryRouter>);
   expect(screen.getByRole('textbox', { name: 'Message' })).toBeInTheDocument();
   unmount();
-  useDeepAgentStore.setState({ conversationId: 'A' }); // it is being loaded
+  useDeepAgentStore.setState({ conversationId: 'A', running: true }); // it is being loaded
   render(<MemoryRouter><DeepAgentChat /></MemoryRouter>);
   expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
 });

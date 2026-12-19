@@ -1,5 +1,6 @@
 """Telegram is the only channel type that runs: inbound, activation, replies."""
 
+import contextlib
 from types import SimpleNamespace
 from typing import Any
 
@@ -8,6 +9,7 @@ import pytest
 
 from app.features.channels import attachment_fetcher, channel_manager, channel_replier
 from app.graph.nodes.agent_node.triggers import build_trigger_reply_instructions
+from app.features.queue import backpressure
 from app.utils.encryption import encrypt_value
 from app.models.enums import TriggerService
 from app.features.workflow import workflow_compiler
@@ -322,19 +324,70 @@ async def test_an_update_that_comes_twice_is_one_message(client, telegram_channe
     assert len(fake_redis.jobs) == 2
 
 
+@pytest.mark.parametrize("trouble", [
+    "the queue is gone", "the queue is full", "the connection broke", "stored, but the answer was lost",
+])
 async def test_an_update_that_could_not_be_queued_is_taken_the_next_time(
-    client, telegram_channel, fake_redis, monkeypatch,
+    client, telegram_channel, fake_redis, monkeypatch, trouble,
 ):
-    from app.routes import webhooks
+    """Telegram sends it again when the answer is no success."""
+    real, update = fake_redis.arq_pool.enqueue_job, telegram_update("hi")
 
-    update, works = telegram_update("hi"), webhooks.handle_telegram_webhook
+    async def enqueue(*args, **kwargs):
+        if trouble == "the queue is gone":
+            raise RuntimeError(trouble)
+        if trouble == "stored, but the answer was lost":
+            await real(*args, **kwargs)
+            raise ConnectionError(trouble)
+        # else the connection broke as it was stored, and arq says None
 
-    async def fails(*_):
-        raise RuntimeError("the queue is gone")
+    async def full():
+        return trouble == "the queue is full"
 
-    monkeypatch.setattr(webhooks, "handle_telegram_webhook", fails)
-    with pytest.raises(RuntimeError):
-        await client.post("/webhooks/telegram/secret1", json=update, headers=telegram_headers("secret1"))
-    monkeypatch.setattr(webhooks, "handle_telegram_webhook", works)
-    await client.post("/webhooks/telegram/secret1", json=update, headers=telegram_headers("secret1"))
+    async def post():
+        return (await client.post("/webhooks/telegram/secret1", json=update, headers=telegram_headers("secret1"))).status_code
+
+    with monkeypatch.context() as patch:
+        patch.setattr(fake_redis.arq_pool, "enqueue_job", enqueue)
+        patch.setattr(backpressure, "is_overloaded", full)
+        assert await post() == 503
+    assert await post() == 200
     assert len(fake_redis.jobs) == 1
+
+
+async def test_an_update_is_no_duplicate_while_nobody_knows_that_it_is_queued(client, telegram_channel, fake_redis, monkeypatch):
+    """Redis is away, so the claim of the first try cannot be released either."""
+    update = telegram_update("hi")
+
+    async def post():
+        return (await client.post("/webhooks/telegram/secret1", json=update, headers=telegram_headers("secret1"))).status_code
+
+    async def away(*args, **kwargs):
+        raise ConnectionError("away")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(fake_redis.arq_pool, "enqueue_job", away)
+        patch.setattr("app.features.channels.event_dedup.release", away)
+        with contextlib.suppress(ConnectionError):
+            await post()
+    assert await post() == 503 and fake_redis.jobs == []
+    fake_redis.redis.expiry[next(k for k in fake_redis.redis.store if k.startswith("event_dedup:"))] = 0
+    assert await post() == 200 and len(fake_redis.jobs) == 1
+
+
+async def test_what_telegram_sends_again_while_the_queue_is_full_does_not_count_for_the_limit(
+    client, telegram_channel, fake_redis, telegram_api, monkeypatch,
+):
+    update = telegram_update("hi")
+
+    async def post():
+        return (await client.post("/webhooks/telegram/secret1", json=update, headers=telegram_headers("secret1"))).json()
+
+    async def full():
+        return True
+
+    with monkeypatch.context() as patch:
+        patch.setattr(backpressure, "is_overloaded", full)
+        for _ in range(30):
+            assert await post() == {"detail": "Temporarily unavailable"}
+    assert (await post())["status"] == "accepted" and telegram_api.posts == []

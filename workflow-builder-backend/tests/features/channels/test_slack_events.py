@@ -387,6 +387,18 @@ async def test_queue_failure_releases_the_key_and_returns_503(slack, fake_redis,
     assert len(fake_redis.jobs) == 1
 
 
+async def test_an_event_is_no_duplicate_while_nobody_knows_that_it_is_queued(slack, fake_redis, monkeypatch):
+    """Redis is away, so the claim of the first try cannot be released either."""
+    async def away(*a, **k):
+        raise ConnectionError("away")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(fake_redis.arq_pool, "enqueue_job", away)
+        patch.setattr(event_dedup, "release", away)
+        assert (await slack.dm(ts="9.45", text="hello")).status_code == 503
+    assert (await slack.dm(ts="9.45", text="hello")).status_code == 503 and fake_redis.jobs == []
+
+
 async def test_a_successful_queue_keeps_the_key(slack, fake_redis):
     await slack.dm(ts="9.5", text="hello")
     assert any(k.endswith(":D1:9.5") for k in fake_redis.redis.store)

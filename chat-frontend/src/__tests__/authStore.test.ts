@@ -11,14 +11,14 @@ vi.mock('../api/chat', () => ({
   streamChatRoute: vi.fn(),
   uploadAttachment: vi.fn(),
   terminateThread: vi.fn(),
-  matchWorkflowRoute: vi.fn(),
+  startRoute: vi.fn(),
   generateChatTitle: vi.fn().mockResolvedValue('Generated Title'),
 }));
 
 vi.mock('../api/runs', () => ({
   startRun: vi.fn(),
   resumeRun: vi.fn(),
-  subscribeRunEvents: vi.fn(),
+  followRun: vi.fn(),
   terminateRun: vi.fn(),
   getRunStatus: vi.fn(),
 }));
@@ -29,7 +29,6 @@ vi.mock('../api/history', () => ({
   updateConversation: vi.fn(),
   deleteConversation: vi.fn(),
   fetchMessages: vi.fn(),
-  saveMessage: vi.fn(),
 }));
 
 vi.mock('../api/workflows', () => ({
@@ -163,13 +162,11 @@ describe('AuthStore', () => {
 
   it.each([
     ['the network', undefined], ['the server', 503], ['another refusal', 429],
-  ])('keeps the session and the saved runs when the first question fails: %s', async (_what, status) => {
+  ])('keeps the session when the first question fails: %s', async (_what, status) => {
     localStorage.setItem(AUTH_TOKEN_KEY, 'tok');
-    localStorage.setItem('chat-active-run', '[{"runId":"r"}]');
     vi.mocked(authApi.fetchMe).mockRejectedValue(Object.assign(new Error('x'), { status }));
     await useAuthStore.getState().hydrateFromStorage();
     expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBe('tok');
-    expect(localStorage.getItem('chat-active-run')).toBe('[{"runId":"r"}]');
     expect(useAuthStore.getState()).toMatchObject({ accessToken: 'tok', hydrated: false, unreachable: true });
 
     vi.mocked(authApi.fetchMe).mockResolvedValue({ user: mockUser as never });
@@ -177,13 +174,11 @@ describe('AuthStore', () => {
     expect(useAuthStore.getState()).toMatchObject({ user: mockUser, hydrated: true, unreachable: false });
   });
 
-  it.each([401, 403])('signs out and forgets the saved runs on %s', async (status) => {
+  it.each([401, 403])('signs out on %s', async (status) => {
     localStorage.setItem(AUTH_TOKEN_KEY, 'tok');
-    localStorage.setItem('chat-active-run', '[{"runId":"r"}]');
     vi.mocked(authApi.fetchMe).mockRejectedValue(Object.assign(new Error('x'), { status }));
     await useAuthStore.getState().hydrateFromStorage();
     expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBeNull();
-    expect(localStorage.getItem('chat-active-run')).toBeNull();
     expect(useAuthStore.getState()).toMatchObject({ accessToken: null, user: null, hydrated: true });
   });
 

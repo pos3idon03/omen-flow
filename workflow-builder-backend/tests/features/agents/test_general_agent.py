@@ -8,6 +8,7 @@ from app.features.agents.deep_agent_orchestrator import _build_agents_catalogue
 from app.features.agents.general_agent import seed_general_agent
 from app.features.tools.tool_manager import get_tools_and_instructions_for_node
 from app.features.tools.tool_seeder import seed_builtin_tools
+from tests.features.agents.plan_story import waits
 from tests.features.auth.test_conversation_owners import AGENT, CONV, ON_PLAN, PLAN, began  # noqa: F401
 from tests.features.queue.test_redis_comes_later import server  # noqa: F401
 
@@ -84,7 +85,8 @@ async def test_everybody_may_use_it_and_no_other_agent(client, fake_db, began, a
     fake_db.seed("deep_agent_conversations", {"id": CONV, "user_id": "ann"})
     as_role("Viewer", "ann")
     for agent_id, status in ((AGENT, 403), (GENERAL, 200)):
-        chat = await client.post(f"/agents/{agent_id}/chat/stream", json={"message": "hi"})
+        chat = await client.post(f"/agents/{agent_id}/chat/start", json={"message": "hi"})
+        waits(fake_db, CONV, plan_of(agent_id)["plan"])
         plan = await client.post("/deep-agent/runs/start", json=plan_of(agent_id))
         assert (chat.status_code, plan.status_code) == (status, status)
     assert [a["id"] for a in await _build_agents_catalogue("ann", has_full_access=False)] == [GENERAL]

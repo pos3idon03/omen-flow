@@ -7,22 +7,21 @@ import * as api from '../api/agents';
 import apiClient from '../api/client';
 import { useToolStore } from '../stores/toolStore';
 import { useUIStore } from '../stores/uiStore';
-import type { AgentChatEvent, AgentPlannerStreamEvent } from '../types/agent';
 import { asRole } from './asRole';
 import { guardEvent } from './approvalRow';
+import { agentRuns, chat } from './agentRun';
 import { ANSWER, STRUCTURE } from './plannedPrompt';
+import { planner, plannerEvent, plannerRuns } from './plannerRun';
 import { noteEnd } from '../utils/signInEnd';
 
 vi.mock('../api/agents');
+vi.mock('../api/runs', () => ({ followRun: vi.fn(), getRunStatus: vi.fn(), terminateRun: vi.fn() }));
 
 const PLAN = { name: 'Plan prompt' };
 const USE = { name: 'Use this prompt' };
 const REPLACE = { name: 'Replace the prompt?' };
 const OWN = { role: 'My own role', task: 'My own task' };
 
-/** The stream that was opened last, of either panel. */
-let send: (event: AgentChatEvent | AgentPlannerStreamEvent) => void;
-let ends: () => void;
 /** The settings of agent a. Agent b has a prompt of its own. */
 let config: Record<string, unknown>;
 
@@ -41,22 +40,13 @@ beforeEach(() => {
   }) as never);
   vi.mocked(api.updateAgent).mockImplementation(async (id, changes) => ({ id, ...changes }) as never);
   vi.mocked(api.listChatThreads).mockResolvedValue([]);
-  vi.mocked(api.createPlannerConversation).mockResolvedValue({ id: 'new' } as never);
-  vi.mocked(api.savePlannerMessage).mockResolvedValue({} as never);
   vi.mocked(api.listPlannerConversations).mockResolvedValue({
     conversations: [{ id: 'old', title: 'Older plan', updated_at: '2026-01-01' }],
   } as never);
   vi.mocked(api.getPlannerConversation).mockImplementation(async (id) => ({
     id, messages: id === 'old' ? [{ role: 'assistant', content: ANSWER }] : [],
   }) as never);
-  vi.mocked(api.streamAgentPlanner).mockImplementation((_request, onEvent, _onError, onDone) => {
-    [send, ends] = [onEvent as typeof send, onDone];
-    return new AbortController();
-  });
-  vi.mocked(api.streamAgentChat).mockImplementation((_a, _m, _t, _f, onEvent, _onError, onDone) => {
-    [send, ends] = [onEvent as typeof send, onDone];
-    return new AbortController();
-  });
+  agentRuns(plannerRuns() as never);
 });
 
 async function open() {
@@ -112,7 +102,7 @@ describe('"Plan prompt" of an agent', () => {
     expect(plannerBox()).toHaveValue('');
     expect(chatBox()).not.toBeVisible();
     expect(screen.queryByRole('textbox', { name: 'Message' })).not.toBeInTheDocument();
-    expect(api.streamAgentPlanner).not.toHaveBeenCalled();
+    expect(api.startAgentPlanner).not.toHaveBeenCalled();
   });
 
   it('asks before it replaces the text of a prompt that lacks some fields', async () => {
@@ -173,11 +163,10 @@ describe('going to the planner and back loses nothing', () => {
     await press('Plan prompt');
     await userEvent.type(plannerBox(), 'A planner{Enter}');
     await act(async () => {
-      send({
-        type: 'awaiting_tool_selection', message: 'Which?', planner_analysis: {},
-        recommended_tools: [{ name: 'Word', reason: '' }, { name: 'Excel', reason: '' }],
-      });
-      ends();
+      planner(plannerEvent('awaiting_tool_selection', {
+        message: 'Which?', recommended_tools: [{ name: 'Word', reason: '' }, { name: 'Excel', reason: '' }],
+      }));
+      planner({ type: 'done' });
     });
     await userEvent.click(screen.getByRole('checkbox', { name: 'Excel' }));
     await press('Back to chat');
@@ -185,8 +174,8 @@ describe('going to the planner and back loses nothing', () => {
     await press('Plan prompt');
     expect(screen.getByRole('checkbox', { name: 'Excel' })).not.toBeChecked();
     await press('Generate prompt');
-    expect(api.streamAgentPlanner).toHaveBeenLastCalledWith(
-      expect.objectContaining({ selected_tool_names: ['Word'] }), expect.anything(), expect.anything(), expect.anything(),
+    expect(api.startAgentPlanner).toHaveBeenLastCalledWith(
+      expect.objectContaining({ selected_tool_names: ['Word'] }), 'new', expect.any(String),
     );
   });
 
@@ -216,16 +205,15 @@ describe('going to the planner and back loses nothing', () => {
     await open();
     await userEvent.type(chatBox(), 'Write it{Enter}');
     await act(async () => {
-      send({ type: 'thread_id', thread_id: 'thread-1' } as never);
-      send({ type: 'interrupt', ...guardEvent({ to: 'board' }) } as never);
-      ends();
+      chat({ type: 'thread_id', thread_id: 'thread-1' } as never);
+      chat({ type: 'interrupt', ...guardEvent({ to: 'board' }) } as never);
     });
     expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument();
     await press('Plan prompt');
     expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
     await press('Back to chat');
     await press('Approve');
-    expect(api.resumeAgentChat).toHaveBeenCalled();
+    expect(api.resumeAgentRun).toHaveBeenCalled();
   });
 
   it('of a reply that goes on meanwhile', async () => {
@@ -233,8 +221,7 @@ describe('going to the planner and back loses nothing', () => {
     await userEvent.type(chatBox(), 'Hello{Enter}');
     await press('Plan prompt');
     await act(async () => {
-      send({ type: 'done', response: 'Good morning' } as never);
-      ends();
+      chat({ type: 'done', response: 'Good morning' } as never);
     });
     expect(screen.getByText('Good morning')).not.toBeVisible();
     await press('Back to chat');

@@ -56,7 +56,7 @@ function ApprovalDetail({ approval, onClose, readOnly }: { approval: Approval; o
       const resolved = await resolveApproval(approval.id, decision, feedback);
       onClose();
       const convId = resolved.run_id
-        && subscribeToApprovalRun(resolved.run_id, approval.thread_id, approval.workflow_id);
+        && subscribeToApprovalRun(resolved.run_id, approval.thread_id);
       if (convId) navigate(`/threads/${convId}`);
     } catch (err) {
       setError((err as Error).message || 'The answer could not be sent.');

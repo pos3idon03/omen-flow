@@ -13,9 +13,9 @@ too (``marks``), so they are closed at the same time.
 
 A step can also ask the user. Then the run is over, and the answer starts a new run
 that does not say which one it goes on from. So the pause is stored under the plan,
-its step and its conversation (``begin_pause``). The answer takes it over in one
-step with the check that the run that asked was not stopped (``take_pause``), as a
-run does with a thread (``run_event_stream.claim_thread``).
+its step and its conversation (``begin_pause``). One answer takes it over
+(``take_pause``), in one step with the check that the run that asked was not stopped,
+as a run does with a thread (``run_event_stream.claim_thread``).
 
 A stop of a plan that waits is stored with the plan's run, not only as a flag in
 Redis, because the answer may come after that has expired.
@@ -39,13 +39,19 @@ from app.features.workflow.run_event_stream import (
     adopt_thread,
     claim_thread,
     get_run_status,
+    give_answer_back,
+    give_thread_back,
+    has_answer,
     is_cancellation_requested,
+    owner_of,
     plan_runs,
-    publish_event,
     queued_for,
+    queued_on,
+    take_answer,
     was_stopped,
 )
-from app.utils.errors import ApprovalOutOfDateError, QuestionNotReadError, QuestionStoppedError
+from app.features.workflow.run_publisher import publish_event
+from app.utils.errors import ApprovalOutOfDateError, PlanNotWaitingError, QuestionNotReadError, QuestionStoppedError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -211,7 +217,7 @@ async def after_answer(
                 **{k: step[k] for k in ("run_id", "plan", "conversation_id", "user_id", "original_intent", "origin")},
                 resume_from_step=step["step_number"], user_answer="", prior_context=step["context"],
                 step_response=ended.get("response") or "", completed_before=step["completed"],
-                step_error=ended.get("unfinished"), job_id=f"plan_step:{approval_id}",
+                step_error=ended.get("unfinished"), job_id=f"plan_step:{approval_id}", rights=step.get("rights"),
             )
             return
         except queue_manager.QueueReplyLostError:
@@ -291,31 +297,69 @@ async def begin_pause(
         logger.error("Pause of a plan not stored: run=%s error=%s", run_id, type(exc).__name__)
 
 
-async def asker_of(plan: dict[str, Any], conversation_id: str, step_number: int) -> str | None:
+async def asker_of(
+    plan: dict[str, Any], conversation_id: str, step_number: int, named: str | None = None,
+) -> str | None:
     """The run that asked the user this, or the last one that took the answer. ``QuestionStoppedError`` when it was stopped.
 
+    ``named`` is the run that is known to have asked. Otherwise the record of the pause says it.
     ``QuestionNotReadError`` when the store is down, so that a stopped one could not be told apart.
     """
     if await is_store_down():
         raise QuestionNotReadError()
-    run_id = await pause_gate.pause_run(_pause_id(plan, conversation_id, step_number))
+    run_id = named or await pause_gate.pause_run(_pause_id(plan, conversation_id, step_number))
     if run_id and (await pause_gate.plan_run(run_id)).get("stopped"):
         raise QuestionStoppedError()
     return run_id
 
 
+async def still_waits(run_id: str) -> bool:
+    """Whether the record of this run says that it waits for the user, and that nobody has gone on from there."""
+    return bool((await pause_gate.plan_run(run_id)).get("paused"))
+
+
 async def take_pause(run_id: str, plan: dict[str, Any], conversation_id: str, step_number: int) -> None:
     """Let this run go on with a plan that waits for the user. Nothing may begin when this raises.
 
-    ``QuestionStoppedError`` when the plan was stopped. Safe to repeat for the same run.
+    ``PlanNotWaitingError`` when another run has the pause, ``QuestionStoppedError`` when the plan was
+    stopped. Safe to repeat for the same run.
     """
-    asker = await asker_of(plan, conversation_id, step_number)
-    if asker is None or asker == run_id:  # from before this was stored, or this is a second try
+    asker = await asker_of(plan, conversation_id, step_number, (await queued_on(run_id))[1])
+    if asker == run_id:  # this is a second try
         return
-    if await claim_thread(pause_gate.plan_run_thread(asker), run_id, answers=True) == asker:
+    if not await take_answer(asker or _pause_id(plan, conversation_id, step_number), run_id):
+        raise PlanNotWaitingError()
+    if asker is None:  # from before this was stored
+        return
+    if await owner_of(pause_gate.plan_run_thread(asker)) not in (None, asker, run_id):  # all that an older version leaves
+        raise PlanNotWaitingError()
+    stopped = await claim_thread(pause_gate.plan_run_thread(asker), run_id, answers=True)
+    if stopped == asker:
         raise QuestionStoppedError()
+    if stopped:  # this run itself, since it began to prepare: it does nothing, and says so
+        await give_answer_back(asker, run_id)
+        return
     await pause_gate.set_plan_run(asker, paused={})
     await pause_gate.set_pause_run(_pause_id(plan, conversation_id, step_number), run_id)
+
+
+async def give_pause_back(
+    run_id: str, plan: dict[str, Any], conversation_id: str, user_id: str | None, origin: str | None,
+) -> None:
+    """Undo ``take_pause``, for a run that never begins: the question waits for an answer again. Safe to repeat."""
+    asker = (await queued_on(run_id))[1]
+    pauses = [_pause_id(plan, conversation_id, step.get("step_number", 0)) for step in plan.get("steps", [])]
+    if asker and await has_answer(asker, run_id):
+        for pause_id in pauses:
+            if await pause_gate.pause_run(pause_id) == run_id:
+                await pause_gate.set_pause_run(pause_id, asker)
+        if not await still_waits(asker):
+            await pause_gate.set_plan_run(
+                asker, paused={"conversation_id": conversation_id, "user_id": user_id, "origin": origin},
+            )
+        await give_thread_back(pause_gate.plan_run_thread(asker), run_id, asker)
+    for pause in filter(None, (asker, *pauses)):  # last: it says that the rest is still to do
+        await give_answer_back(pause, run_id)
 
 
 async def stop_if_paused(run_id: str) -> bool | None:

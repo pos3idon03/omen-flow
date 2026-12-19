@@ -1,21 +1,21 @@
-"""Chat endpoints: find the workflow for a message, list available workflows, and chat history CRUD."""
+"""Chat endpoints: start the search for the workflow of a message, list available workflows, and chat history CRUD."""
 
+from functools import partial
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.features.auth.context import AuthContext
 from app.features.auth.dependencies import get_auth_context
-from app.dal import job_position_dal, workflow_dal
+from app.dal import chat_dal, job_position_dal, workflow_dal
 from app.dtos.chat_dto import (
-    ChatRouteMatchRequest,
-    ChatRouteMatchResponse,
+    ChatRouteStartRequest,
     ChatWorkflowSummary,
     GenerateTitleRequest,
     GenerateTitleResponse,
-    WorkflowMatch,
 )
 from app.dtos.chat_history_dto import (
+    CloseQuestionRequest,
     ConversationResponse,
     CreateConversationRequest,
     CreateMessageRequest,
@@ -26,11 +26,13 @@ from app.dtos.chat_history_dto import (
     UpdateConversationRequest,
     UpdateMessageRequest,
 )
-from app.features.workflow import chat_router
-from app.features.workflow import chat_history
-from app.features.workflow import chat_title_generator
-from app.features.workflow.workflows_liaison_internal.types import RoutingContextInput
+from app.dtos.execution_dto import StartRunResponse
+from app.features.auth import ownership
+from app.features.queue.queue_manager import enqueue_user_workflow
+from app.features.workflow import chat_history, chat_router, chat_title_generator, chat_turns
+from app.features.workflow.workflow_executor import new_thread_id
 from app.routes.refusal import Refusal
+from app.routes.start_run import start_run
 from app.utils.errors import WorkflowBuilderError
 from app.utils.logger import get_logger
 
@@ -100,49 +102,31 @@ async def list_chat_workflows(
     ]
 
 
-@router.post("/route/match", response_model=ChatRouteMatchResponse)
-async def match_chat_workflow(
-    body: ChatRouteMatchRequest,
-    ctx: AuthContext = Depends(get_auth_context),
-):
-    """Find the best-matching workflow for a message without executing it."""
-    try:
-        rc = None
-        if body.routing_context:
-            r = body.routing_context
-            rc = RoutingContextInput(
-                user_message=body.message,
-                prior_suggested_workflow_id=r.prior_suggested_workflow_id,
-                prior_suggested_workflow_name=r.prior_suggested_workflow_name,
-                rejection_reason=r.rejection_reason,
-                clarification_notes=r.clarification_notes,
-            )
-        summaries = body.attachment_summaries or body.document_context
-        conv_history = (
-            [h.model_dump() for h in body.conversation_history]
-            if body.conversation_history
-            else None
-        )
-        scoped_ids = await _scope_to_job_position(
-            _visible_workflow_ids(ctx), body.job_position_id,
-        )
-        result = await chat_router.route_match(
-            message=body.message,
-            llm_config_id=body.llm_config_id,
-            document_context=body.document_context,
-            attachment_summaries=summaries,
-            allowed_workflow_ids=scoped_ids,
-            routing_context=rc,
-            conversation_history=conv_history,
-        )
-        matched = result.get("matched_workflow")
-        return ChatRouteMatchResponse(
-            matched_workflow=WorkflowMatch(**matched) if matched else None,
-            alternatives=[WorkflowMatch(**a) for a in result.get("alternatives", [])],
-            available_workflows=[WorkflowMatch(**w) for w in result.get("available_workflows", [])],
-        )
-    except WorkflowBuilderError as e:
-        raise Refusal(e)
+@router.post("/route/start", response_model=StartRunResponse)
+async def start_route(body: ChatRouteStartRequest, ctx: AuthContext = Depends(get_auth_context)):
+    """Enqueue the search for the workflow that a message is for. What comes of it is on ``/runs/{run_id}/events``.
+
+    Within a job position the matching workflow runs at once, as the same run. Otherwise it is proposed,
+    and ``/runs/start`` with the ``message_id`` confirms it.
+    """
+    allowed = await _scope_to_job_position(_visible_workflow_ids(ctx), body.job_position_id)
+    runnable = ctx.runnable_workflow_ids()
+    route = {
+        "conversation_id": str(body.conversation_id),
+        "llm_config_id": body.llm_config_id,
+        "runs_at_once": bool(body.job_position_id),
+        "allowed_ids": None if allowed is None else sorted(allowed),
+        "runnable_ids": None if runnable is None else sorted(runnable),
+        "routing_context": body.routing_context.model_dump() if body.routing_context else None,
+    }
+    conversation = await chat_dal.get_conversation(route["conversation_id"], ctx.user_id) or {}  # without one it is refused
+    return await start_run(
+        body, ctx, conversation.get("thread_id") or new_thread_id(), ownership.claim,
+        partial(enqueue_user_workflow, message=body.message, route=route),
+        text=body.message, target_type="workflow", target_id=None,
+        attachments=[a.model_dump() for a in body.attachments] or None,
+        about={"llm_config_id": body.llm_config_id, "job_position_id": body.job_position_id},
+    )
 
 
 # ── Title generation ────────────────────────────────────────────────
@@ -342,5 +326,21 @@ async def update_message(
             metadata=body.metadata,
         )
         return MessageResponse(**msg)
+    except WorkflowBuilderError as e:
+        raise Refusal(e)
+
+
+@router.post("/conversations/{chat_id}/messages/{message_id}/close", response_model=MessageResponse)
+async def close_question(
+    chat_id: str,
+    message_id: str,
+    body: CloseQuestionRequest,
+    ctx: AuthContext = Depends(get_auth_context),
+):
+    """Leave a question without an answer. One that is closed already keeps its first reason."""
+    try:
+        await chat_history.get_conversation(chat_id, user_id=ctx.user_id)
+        await chat_turns.close_question(chat_id, message_id, body.reason)
+        return MessageResponse(**await chat_history.get_message(chat_id, message_id))
     except WorkflowBuilderError as e:
         raise Refusal(e)

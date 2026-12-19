@@ -9,12 +9,12 @@ import time
 from typing import Any
 
 from app.dal.database import db_manager
+from app.dal.many_rows import in_parts
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
 TABLE = "workflow_memories"
-_IDS_IN_A_QUERY = 100  # they go into the address of the request
 
 
 def _may_be_merged(query: Any) -> Any:
@@ -183,8 +183,7 @@ async def get_mergeable_memories(workflow_id: str) -> list[dict[str, Any]]:
 async def delete_merged_memories(memory_ids: list[str]) -> int:
     """Delete merged memories, but none that a person has pinned or changed meanwhile."""
     deleted = 0
-    for start in range(0, len(memory_ids), _IDS_IN_A_QUERY):
-        ids = memory_ids[start:start + _IDS_IN_A_QUERY]
+    for ids in in_parts(memory_ids):
         result = _may_be_merged(db_manager.table(TABLE).delete()).in_("id", ids).execute()
         deleted += len(result.data)
     logger.info("Deleted %d memories", deleted)

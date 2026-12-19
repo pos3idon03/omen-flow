@@ -11,6 +11,9 @@ const token = () => localStorage.getItem(AUTH_TOKEN_KEY);
 let renewing: Promise<boolean> | null = null;
 let isEnding = false;
 
+/** Whether the gateway has said that the sign-in is over, so that the page goes away now. */
+export const signInEnds = () => isEnding;
+
 /** Leads to the sign-in page, once, however many requests find out. Not when there is a new token by then. */
 function end(ended: string | null): void {
   if (isEnding || window.location.pathname === '/signin') return;

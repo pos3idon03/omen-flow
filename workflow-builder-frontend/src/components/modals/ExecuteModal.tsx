@@ -7,12 +7,21 @@ import VoiceRecorder from '../shared/VoiceRecorder';
 import { terminateThread, uploadAttachment } from '../../api/execution';
 import ActionArguments, { VisibleText } from '../shared/ActionArguments';
 import ActionReview, { ActionReviewCard } from '../shared/ActionReview';
+import LostConnection, { type RunConnection } from '../shared/LostConnection';
+import UnsentStops from '../shared/UnsentStops';
 import WaitingForReviewer from '../shared/WaitingForReviewer';
 import { waitForReviewer, type ReviewState } from '../../api/waitForReviewer';
+import { askForRun } from '../../api/askForRun';
+import { lookForEnd } from '../../api/lookForEnd';
+import type { Connection } from '../../api/sse';
 import { useFocusAfterQuestion } from '../../hooks/useFocusAfterQuestion';
 import { useStop } from '../../hooks/useStop';
-import { followRun, resumeRun, startRun, terminateRun, type RunEvent, type StartRunResponse } from '../../api/runs';
-import { isConversationGone, isLost, LOST_REQUEST } from '../../utils/failedRequest';
+import { sendStop, stopAsked } from '../../stores/unsentStops';
+import { useWaitsForPlace, WAITS_FOR_PLACE } from '../../hooks/useWaitsForPlace';
+import {
+  followRun, getLatestRun, resumeRun, startRun, terminateRun, type LatestRun, type RunEvent, type StartRunResponse,
+} from '../../api/runs';
+import { isConversationGone, LOST_REQUEST, mayHaveBegun } from '../../utils/failedRequest';
 import {
   afterRefusal, ANSWERED_LONG_AGO, isLastEvent, keptText, LEFT_QUESTION, questionOf, type Question,
 } from '../../utils/runQuestions';
@@ -42,6 +51,9 @@ interface StreamChunk extends ToolQuestion {
   closed?: boolean;
 }
 
+const NOT_FOLLOWED = 'This run can no longer be followed here.';
+const NEXT_IS_NEW = 'The next Run starts a new conversation.';
+
 function QuestionText({ text }: { text: string }) {
   if (!text) return null;
   return (
@@ -70,18 +82,27 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [question, setQuestion] = useState<Question | null>(null);
+  const [connection, setConnection] = useState<RunConnection>('open');
+  /** Asking: the run has no id yet. Queued: it has not said anything yet. */
+  const [stage, setStage] = useState<'asking' | 'queued' | 'begun'>('begun');
+  const waitsForPlace = useWaitsForPlace(running && stage === 'queued' && connection === 'open');
+  /** The run that was found when the dialog was opened. */
+  const [found, setFound] = useState<LatestRun | null>(null);
+  const [check, setCheck] = useState<'' | 'checking' | 'failed'>('');
+  /** What the run on the screen was given. It stays in the box until the run asks something. */
+  const sentRef = useRef<{ text: string; files: File[] }>({ text: '', files: [] });
   const controllerRef = useRef<AbortController | null>(null);
   const outputRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const heldId = useId();
   const runIdRef = useRef<string | null>(null);
   /** The run that is being started, and whether to stop it at once. */
-  const startRef = useRef<{ stop: boolean } | null>(null);
+  const startRef = useRef<{ stop: boolean; run?: ReturnType<typeof askForRun> } | null>(null);
   const waiting = question?.forReviewer ?? false;
   const waitingRef = useRef(waiting);
   waitingRef.current = waiting;
 
-  const { stopping, begin, stop, settle, reset } = useStop({
+  const { stopping, stop, settle, reset } = useStop({
     isWaiting: () => waitingRef.current,
     onStopped: () => {
       // A run that only waits has no stream of its own to say it.
@@ -109,7 +130,7 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
     clearQuestion();
     // The old conversation still waits for the answer, or went on where nobody can see it.
     setThreadId('');
-    setNotice(`${question?.state === 'expired' ? ANSWERED_LONG_AGO : LEFT_QUESTION} The next Run starts a new conversation.`);
+    setNotice(`${question?.state === 'expired' ? ANSWERED_LONG_AGO : LEFT_QUESTION} ${NEXT_IS_NEW}`);
   };
 
   const anyUploading = pendingFiles.some((p) => p.status === 'uploading');
@@ -128,14 +149,16 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
     if (!running) settle();
   }, [running, settle]);
 
+  const lookRef = useRef<() => Promise<void>>(async () => {});
   useEffect(() => {
-    if (!open) {
-      controllerRef.current?.abort();
-      controllerRef.current = null;
-    }
-  }, [open]);
+    if (!open) return;
+    void lookRef.current();
+    return () => controllerRef.current?.abort();
+  }, [open, workflowId]);
 
-  useEffect(() => () => controllerRef.current?.abort(), []);
+  useEffect(() => () => {
+    startRef.current = null;
+  }, []);
 
   const uploadFile = useCallback(
     async (file: File) => {
@@ -176,26 +199,74 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
     [handleAddFiles],
   );
 
-  const show = (next: Question | null) => {
+  const show = (next: Question | null, askedIn = threadId) => {
     setQuestion(next);
-    if (next?.forReviewer && next.runId) follow(next.runId, true);
+    if (next?.forReviewer && next.runId) follow(next.runId, askedIn, true);
   };
 
   /** `answered` is the question whose answer was refused. */
-  const refuse = (reason: unknown, answered: Question | null) => {
+  const refuse = (reason: unknown, answered: Question | null, askedIn?: string) => {
     runIdRef.current = null;
     setMessage((prev) => keptText(prev, reason));
-    show(afterRefusal(answered, reason));
+    show(afterRefusal(answered, reason), askedIn);
   };
 
-  const follow = (runId: string, afterReview = false) => {
+  /**
+   * Shows the latest run of this dialog: one that is at work is followed from its first event. `gone` is the conversation
+   * of a run that has ended while nobody was connected, and whose events the server has let go.
+   */
+  const look = async (gone?: string) => {
+    controllerRef.current?.abort();
+    const { signal } = (controllerRef.current = new AbortController());
+    setCheck('checking');
+    let run: LatestRun | null;
+    try {
+      run = await getLatestRun(workflowId);
+      if (gone && run?.thread_id !== gone) run = null;
+    } catch {
+      if (!signal.aborted) setCheck('failed');
+      return;
+    }
+    // Another run was started meanwhile: that one stays.
+    if (signal.aborted) return;
+    setCheck('');
+    setFound(gone ? null : run);
+    if (gone && !run?.is_running && !run?.is_waiting) setNotice(NOT_FOLLOWED);
+    if (!run) return;
+    if (run.is_waiting && run.open_question) {
+      setThreadId(run.thread_id);
+      show(questionOf(run.open_question), run.thread_id);
+      return;
+    }
+    if (!run.is_running) {
+      setFinalResponse(run.response ?? '');
+      setError(run.error ?? '');
+      if (!gone) setNotice(run.response || run.error ? NEXT_IS_NEW : `It has ended without an answer. ${NEXT_IS_NEW}`);
+      return;
+    }
+    setThreadId(run.thread_id);
+    setRunning(true);
+    follow(run.run_id, run.thread_id);
+  };
+  lookRef.current = look;
+
+  const showSaved = (runThread: string) => {
+    clearQuestion();
+    setRunning(false);
+    void look(runThread);
+  };
+
+  const follow = (runId: string, runThread: string, afterReview = false) => {
     controllerRef.current?.abort();
     runIdRef.current = runId;
     let onlyWaited = afterReview;
+    const end = lookForEnd(runId, () => showSaved(runThread), afterReview ? undefined : Date.now());
     const watch = {
       onEvent: (event: RunEvent) => {
         const e: StreamChunk = { ...event, closed: onlyWaited };
         onlyWaited = false;
+        end.onEvent(e.type);
+        setStage('begun');
         // A question can still be ended by a stop that was not answered yet.
         if (e.type === 'interrupt') settle();
         else if (isLastEvent(e.type)) reset();
@@ -206,15 +277,16 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
         if (e.type === 'done' && e.response) setFinalResponse(e.response);
         if (e.type === 'error') {
           setError(e.message || 'The run failed');
-          refuse(e, null);
+          refuse(e, null, runThread);
         }
         if (e.type === 'interrupt') {
           const asked = questionOf(e);
-          show(asked);
+          show(asked, runThread);
           if (!asked.forReviewer) {
             // The box is for the answer now, and the files were already read.
-            setMessage('');
-            setPendingFiles([]);
+            const { text, files } = sentRef.current;
+            setMessage((prev) => (prev === text ? '' : prev));
+            setPendingFiles((prev) => prev.filter((p) => !files.includes(p.file)));
           }
         }
         setChunks((prev) => [...prev, e]);
@@ -229,41 +301,52 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
         setChunks((prev) => [...prev, { type: 'terminated', message, closed: true }]);
       },
       onState: (state: ReviewState) => setQuestion((prev) => prev && { ...prev, state }),
+      onConnection: (next: Connection) => {
+        setConnection(next);
+        end.onConnection(next, controller.signal);
+      },
     };
-    controllerRef.current = afterReview
+    setConnection('open');
+    setStage(afterReview ? 'begun' : 'queued');
+    const controller = afterReview
       ? waitForReviewer(runId, watch)
-      : followRun(runId, watch.onEvent, watch.onError);
+      : followRun(runId, watch.onEvent, watch.onError, undefined, undefined, watch.onConnection);
+    controllerRef.current = controller;
   };
 
   /** Starts a run, or answers the question of one, and shows what follows. */
-  const begins = async (request: () => Promise<StartRunResponse>) => {
-    const starting = { stop: false };
+  const begins = async (request: (requestId: string) => Promise<StartRunResponse>) => {
+    const starting: NonNullable<typeof startRef.current> = { stop: false };
     startRef.current = starting;
+    sentRef.current = { text: message, files: pendingFiles.map((p) => p.file) };
+    controllerRef.current?.abort();
+    setCheck('');
+    setStage('asking');
     runIdRef.current = null;
     reset();
     setRunning(true);
+    setConnection('open');
     setError('');
     setNotice('');
     try {
-      const run = await request();
-      if (startRef.current !== starting) {
-        // Closed in the meantime.
-        if (starting.stop) terminateRun(run.run_id).catch(() => {});
-        return;
-      }
+      // A stop that was pressed is also for a request whose dialog is closed.
+      const isWanted = () => startRef.current === starting || starting.stop;
+      starting.run = askForRun(request, isWanted, () => setConnection('unsent'));
+      const run = await starting.run;
+      // Closed in the meantime.
+      if (!run || startRef.current !== starting) return;
       setThreadId(run.thread_id);
       setQuestion(null);
-      follow(run.run_id);
-      if (starting.stop) handleStop();
+      follow(run.run_id, run.thread_id);
     } catch (err) {
       if (startRef.current !== starting) return;
-      setError(isLost(err) ? LOST_REQUEST : (err as Error).message || 'Failed to start run');
+      setError(mayHaveBegun(err) ? LOST_REQUEST : (err as Error).message || 'Failed to start run');
       const isGone = isConversationGone(err);
       refuse(err, isGone ? null : question);
       setRunning(false);
       if (!isGone) return;
       setThreadId('');
-      setError(`${(err as Error).message} The next Run starts a new conversation.`);
+      setError(`${(err as Error).message} ${NEXT_IS_NEW}`);
     }
   };
 
@@ -275,18 +358,19 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
     const files = attachments.length > 0 ? attachments : undefined;
 
     if (question) {
-      await begins(() => resumeRun(workflowId, threadId, message.trim(), files, question.id));
+      await begins((requestId) => resumeRun(workflowId, threadId, message.trim(), files, question.id, requestId));
       return;
     }
     setChunks([]);
     setFinalResponse('');
-    await begins(() => startRun(workflowId, message.trim(), threadId || undefined, files));
+    setFound(null);
+    await begins((requestId) => startRun(workflowId, message.trim(), threadId || undefined, files, requestId));
   };
 
   /** The server reads the comment of a rejection after the colon. */
   const handleDecision = async (decision: ApprovalDecision, comment?: string) => {
     const answer = decision === 'rejected' && comment ? `rejected: ${comment}` : decision;
-    await begins(() => resumeRun(workflowId, threadId, answer, undefined, question?.id));
+    await begins((requestId) => resumeRun(workflowId, threadId, answer, undefined, question?.id, requestId));
   };
 
   const handleStop = () => {
@@ -294,7 +378,7 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
     if (runId) {
       setError('');
       setNotice('');
-      void stop(() => terminateRun(runId));
+      void stop(() => sendStop(() => terminateRun(runId)));
     } else if (waiting) {
       // After a refusal only the conversation is known, not the run that waits.
       setError('');
@@ -302,20 +386,34 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
       void stop(() => terminateThread(threadId));
     } else if (startRef.current) {
       // It has no id yet: stopped as soon as it has one.
-      startRef.current.stop = true;
-      begin();
+      const asked = startRef.current;
+      asked.stop = true;
+      void stop(() => stopAsked(asked.run, terminateRun));
     }
   };
 
-  const handleClose = () => {
+  /** Takes the run off the screen. It goes on, and no text may answer a question that is not on the screen. */
+  const clear = () => {
     startRef.current = null;
+    runIdRef.current = null;
     clearQuestion();
     setRunning(false);
-    // Opened again, it is a new conversation: no text may answer a question that is not on the screen.
     setThreadId('');
     setChunks([]);
     setFinalResponse('');
     setError('');
+    setFound(null);
+    setCheck('');
+  };
+
+  const handleNew = () => {
+    clear();
+    setNotice(`${running ? 'The run before goes on on the server. ' : ''}${NEXT_IS_NEW}`);
+    boxRef.current?.querySelector('input')?.focus();
+  };
+
+  const handleClose = () => {
+    clear();
     onClose();
   };
 
@@ -325,6 +423,17 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
   return (
     <Modal open={open} onClose={handleClose} title="Execute Workflow" wide>
       <div className="space-y-4">
+        {/* The one of the page is behind the dialog. */}
+        <UnsentStops />
+        {found && (
+          <div className="rounded-lg border border-spotify-gray bg-spotify-gray/40 p-3">
+            <p className="text-xs text-spotify-silver">
+              Your last run{found.started_at && `, started ${new Date(found.started_at).toLocaleString()}`}
+            </p>
+            {found.message && <div className="mt-1"><QuestionText text={found.message} /></div>}
+          </div>
+        )}
+
         {question && question.forReviewer && (
           <WaitingForReviewer
             goesOnHere={!!question.runId}
@@ -429,6 +538,9 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
                 <Square size={14} /> {stopping ? 'Stopping...' : 'Stop'}
               </Button>
             )}
+            {threadId && (
+              <Button variant="secondary" onClick={handleNew} disabled={running && stage === 'asking'}>New run</Button>
+            )}
             {!deciding && <VoiceRecorder onRecorded={handleVoiceRecorded} disabled={busy || anyUploading} />}
           </div>
         )}
@@ -438,8 +550,19 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
           className="bg-spotify-black border border-spotify-gray rounded-lg p-4
             min-h-[200px] max-h-[400px] overflow-y-auto font-mono text-xs"
         >
-          {chunks.length === 0 && !error && (
-            <p className="text-spotify-lightgray">Output will appear here...</p>
+          {chunks.length === 0 && !error && check !== 'failed' && (
+            <p role="status" className="text-spotify-lightgray">
+              {check === 'checking' ? 'Checking for a run that is still at work…' : 'Output will appear here...'}
+            </p>
+          )}
+
+          {check === 'failed' && (
+            <div className="space-y-2">
+              <p role="alert" className="text-spotify-red">
+                Whether your last run is still at work could not be checked. Look again before you start it a second time.
+              </p>
+              <Button size="sm" variant="secondary" onClick={() => void look()}>Try again</Button>
+            </div>
           )}
 
           {chunks.map((c, i) => (
@@ -489,10 +612,11 @@ export default function ExecuteModal({ open, onClose, workflowId }: ExecuteModal
 
           {running && (
             <div className="flex items-center gap-2 text-spotify-green mt-2">
-              <Loader2 size={12} className="animate-spin" />
-              Running...
+              <Loader2 size={12} aria-hidden className="animate-spin motion-reduce:animate-none" />
+              <span role="status">{waitsForPlace ? WAITS_FOR_PLACE : 'Running...'}</span>
             </div>
           )}
+          {running && <LostConnection connection={connection} goesOn="The workflow keeps running on the server." />}
 
           {error && <p role="alert" className="text-spotify-red mt-2">{error}</p>}
         </div>

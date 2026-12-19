@@ -1,6 +1,6 @@
 import apiClient from './client';
-import { followEvents } from './sse';
-import type { Attachment, SSEEvent, StopOutcome } from '../types/execution';
+import { followEvents, type Connection } from './sse';
+import type { Attachment, StopOutcome } from '../types/execution';
 import { isLastEvent } from '../utils/runQuestions';
 
 export type RunEvent = { type: string; [key: string]: unknown };
@@ -9,6 +9,22 @@ export interface StartRunResponse {
   run_id: string;
   thread_id: string;
   status: string;
+  /** The row of the conversation in which the server keeps the turn. */
+  message_id?: string;
+}
+
+/** Where the server keeps a turn. Without a `message_id` it makes a new row. One `request_id` starts one run at most. */
+export interface SavedIn {
+  conversation_id?: string;
+  message_id?: string;
+  request_id?: string;
+}
+
+/** What a request had started. All is null when that is nothing: then it never will. */
+export interface WithdrawnRequest {
+  run_id: string | null;
+  thread_id: string | null;
+  message_id: string | null;
 }
 
 export interface RunStatusResponse {
@@ -23,12 +39,14 @@ export async function startRun(
   message: string,
   threadId?: string,
   attachments?: Attachment[],
+  savedIn?: SavedIn,
 ): Promise<StartRunResponse> {
   const { data } = await apiClient.post<StartRunResponse>('/runs/start', {
     workflow_id: workflowId,
     message,
     thread_id: threadId,
     attachments,
+    ...savedIn,
   });
   return data;
 }
@@ -40,6 +58,7 @@ export async function resumeRun(
   input: string,
   attachments?: Attachment[],
   interruptId?: string,
+  savedIn?: SavedIn,
 ): Promise<StartRunResponse> {
   const { data } = await apiClient.post<StartRunResponse>('/runs/resume', {
     workflow_id: workflowId,
@@ -47,7 +66,14 @@ export async function resumeRun(
     input,
     attachments,
     interrupt_id: interruptId,
+    ...savedIn,
   });
+  return data;
+}
+
+/** Gives up on a request whose reply was lost, or learns which run it has started. */
+export async function withdrawRequest(requestId: string): Promise<WithdrawnRequest> {
+  const { data } = await apiClient.post<WithdrawnRequest>(`/runs/requests/${requestId}/withdraw`);
   return data;
 }
 
@@ -63,43 +89,26 @@ export async function terminateRun(
   return data;
 }
 
-/** Shows a run that is at work. `onDone` is called when the stream ends, `onError` when it cannot be read any more. */
-export function subscribeRunEvents(
-  runId: string,
-  onEvent: (event: SSEEvent) => void,
-  onError: (err: Error) => void,
-  onDone: () => void,
-  lastEventId?: string,
-): AbortController {
-  return followEvents<SSEEvent>(`/runs/${runId}/events`, {
-    onEvent,
-    onError,
-    onDone,
-    isLast: (event) => isLastEvent(event.type),
-    lastEventId,
-    lost: 'The connection to the server was lost. This may still be at work: reload the page to see how it goes on.',
-  });
-}
-
 /**
  * Shows a run until its last event, also when that is hours away: a reviewer may
  * answer tomorrow, and servers and proxies close a quiet connection before that.
  * `onError` is called when the server refuses or the page fails, `onReconnect` each time it connects again.
  */
-export function followRun(
+export function followRun<E extends { type: string } = RunEvent>(
   runId: string,
-  onEvent: (event: RunEvent) => void,
+  onEvent: (event: E) => void,
   onError: (err: Error) => void,
   retryMs = 3000,
   onReconnect?: () => void,
+  onConnection?: (connection: Connection) => void,
 ): AbortController {
-  return followEvents<RunEvent>(`/runs/${runId}/events`, {
+  return followEvents<E>(`/runs/${runId}/events`, {
     onEvent,
     onError,
     onDone: () => {},
     isLast: (event) => isLastEvent(event.type),
-    isWaiting: () => true,
     retryMs,
     onReconnect,
+    onConnection,
   });
 }

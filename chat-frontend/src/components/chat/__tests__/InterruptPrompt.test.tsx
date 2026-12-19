@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import InterruptPrompt from '../InterruptPrompt';
 import { guardEvent } from '../../../__tests__/approvalRow';
-import { restoredQuestion } from '../../../stores/runTurn';
+import { toMessages } from '../../../stores/storedRows';
 import { questionOf } from '../../../utils/runQuestions';
 import type { ChatMessage } from '../../../types/chat';
 
@@ -15,10 +15,10 @@ vi.mock('../../../stores/chatStore', () => ({
   useChatStore: (selector: (s: Record<string, unknown>) => unknown) => selector({ decideInterrupt, reloadInterrupt }),
 }));
 
-const message = (fields: Record<string, unknown>): ChatMessage => ({
-  id: 'm1', role: 'interrupt', content: 'Review the proposal', timestamp: '2026-12-01T10:00:00Z',
-  ...restoredQuestion('Review the proposal', { interrupt_id: 'i1', interrupt_type: 'input', ...fields }),
-});
+const message = (fields: Record<string, unknown>): ChatMessage => toMessages([{
+  id: 'm1', chat_id: 'c1', query: 'Go', response: 'Review the proposal', order_number: 1, workflow_name: null, message_type: 'clarifier',
+  created_at: '2026-12-01T10:00:00Z', metadata: { interrupt_id: 'i1', interrupt_type: 'input', ...fields },
+}])[1];
 const show = (shown: ChatMessage) => {
   render(<MemoryRouter><InterruptPrompt message={shown} /></MemoryRouter>);
   return userEvent.setup();

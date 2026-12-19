@@ -1,7 +1,5 @@
 """The chat shows what an agent says, and no reply that the app asked a model for itself. The general agent just answers."""
 
-import json
-
 import fitz
 import httpx
 import pytest
@@ -19,7 +17,7 @@ from app.features.tools.loaders import searxng
 from app.features.tools.tool_seeder import seed_builtin_tools
 from app.features.workflow import agent_tester, checkpoint_pool, pause_gate, pdf_policy
 from app.graph.nodes.agent_node import llm_setup
-from tests.features.approvals.agent_kit import asks, call, in_agent_node
+from tests.features.approvals.agent_kit import asks, call, chat_with_agent, in_agent_node
 
 INTERNAL = {  # how the prompt of each call of the app begins, and what the model replies
     "You are a task planner": "1. Search the web for lions\n2. Write the poem about them",
@@ -53,17 +51,18 @@ class Model(BaseChatModel):
 
 
 class Chat:
-    def __init__(self, client, fake_db) -> None:
-        self.client, self.db = client, fake_db
+    def __init__(self, client, fake_db, fake_redis) -> None:
+        self.client, self.db, self.redis = client, fake_db, fake_redis
         self.model = Model(script=[], calls=[])
         self.judged = 0
         self.agent = GENERAL_AGENT_ID
 
     async def say(self, text: str, *script, **body) -> list[dict]:
         self.model.script[:] = script
-        response = await self.client.post(f"/agents/{self.agent}/chat/stream", json={"message": text, **body})
-        assert response.status_code == 200, response.text
-        return [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
+        path = f"/agents/{self.agent}/chat/start"
+        status, events = await chat_with_agent(self.client, self.redis, path, {"message": text, **body})
+        assert status == 200, events
+        return events
 
     def given(self) -> str:
         """All that the first call was given after the system prompt. Only for Gemini is it one message."""
@@ -86,7 +85,7 @@ def said(events: list[dict], kind: str) -> list[str]:
 @pytest.fixture
 async def chat(client, fake_db, fake_redis, monkeypatch):
     """The seeded agent in its real graph, with a scripted model. No search engine can be reached."""
-    chat, saver = Chat(client, fake_db), MemorySaver()
+    chat, saver = Chat(client, fake_db, fake_redis), MemorySaver()
 
     async def model(*args, **kwargs):
         return chat.model
@@ -212,7 +211,7 @@ async def test_more_than_ten_files_are_refused(chat):
     }
     await chat.say("What are these?", "Pictures.", attachments=[attached] * 10)
     body = {"message": "What are these?", "attachments": [attached] * 11}
-    refused = await chat.client.post(f"/agents/{GENERAL_AGENT_ID}/chat/stream", json=body)
+    refused = await chat.client.post(f"/agents/{GENERAL_AGENT_ID}/chat/start", json=body)
     assert refused.status_code == 422 and len(chat.model.calls) == 1
     assert refused.json()["detail"][0]["msg"] == "You can attach at most 10 files to one message. 11 are attached."
 

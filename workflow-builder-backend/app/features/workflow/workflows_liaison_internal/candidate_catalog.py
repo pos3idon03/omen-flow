@@ -4,8 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.dal import node_dal
-from app.dal.database import db_manager
+from app.dal import node_dal, workflow_dal
 from app.features.workflow.workflows_liaison_internal.types import LiaisonWorkflowRef
 
 CHAT_CHANNEL = "chat"
@@ -35,21 +34,12 @@ async def fetch_candidate_workflows(
     channel_type: str,
     allowed_workflow_ids: set[str] | None,
 ) -> list[dict[str, Any]]:
-    """Lightweight workflow rows for liaison routing."""
+    """Lightweight workflow rows for liaison routing, by name."""
     ids = await find_candidate_workflow_ids_for_channel(channel_type)
     if allowed_workflow_ids is not None:
         allowed = {str(x) for x in allowed_workflow_ids}
         ids = [i for i in ids if str(i) in allowed]
-    if not ids:
-        return []
-
-    result = (
-        db_manager.table("workflows")
-        .select("id, name, description")
-        .in_("id", ids)
-        .execute()
-    )
-    return result.data
+    return await workflow_dal.list_workflows_by_ids(ids)
 
 
 def to_liaison_refs(workflows: list[dict[str, Any]]) -> list[LiaisonWorkflowRef]:

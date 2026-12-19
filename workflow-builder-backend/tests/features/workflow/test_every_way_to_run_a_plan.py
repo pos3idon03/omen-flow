@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from app.features.agents import deep_agent_orchestrator, waiting_steps
-from app.features.workflow import run_event_stream
+from app.features.workflow import run_event_stream, run_publisher
 from app.utils.errors import WorkflowBuilderError
 from tests.features.agents.plan_story import PLAN, PlanStory, ends
 from tests.features.workflow import test_every_way_to_run as runs
@@ -30,7 +30,7 @@ def story(fake_db, fake_redis, monkeypatch):
 
 
 CALLS = [
-    ": keepalive\n\n", "data: not json\n\n", {"type": "thread_id", "thread_id": "t-9"},
+    {"type": "thread_id", "thread_id": "t-9"},
     {"type": "thinking", "content": "hm"}, {"type": "tool_call", "name": "search"},
     {"type": "tool_result", "name": "search", "content": "found"}, {"type": "tool_call"}, *ends("Found it."),
 ]
@@ -167,7 +167,7 @@ async def test_a_worker_that_is_stopped(story, when):
 @pytest.mark.parametrize("kind", ["step_start", "tool_call", "step_done", "step_clarification", "execution_paused", "done"])
 async def test_a_worker_that_cannot_tell_an_event(story, monkeypatch, kind):
     """Redis fails once, for the first event of this kind."""
-    real, failed = run_event_stream.publish_event, []
+    real, failed = run_publisher.publish_event, []
 
     async def publish(run_id, event):
         if event["type"] == kind and not failed:
@@ -175,7 +175,7 @@ async def test_a_worker_that_cannot_tell_an_event(story, monkeypatch, kind):
             raise BROKEN
         return await real(run_id, event)
 
-    monkeypatch.setattr(run_event_stream, "publish_event", publish)
+    monkeypatch.setattr(run_publisher, "publish_event", publish)
     await story.go([CALLS, ends(ASKS) if kind in ("step_clarification", "execution_paused") else DONE, DONE])
     assert failed
     agree(f"cannot tell {kind}, worker", await story.outcome())

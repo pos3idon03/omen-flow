@@ -8,6 +8,8 @@ from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.tools import StructuredTool
 
+from app.features.queue import worker
+
 TOOLS = {"send_mail": "mail", "delete_record": "crm", "searxng_search": "web", "create_note": "notes"}
 SOURCES = {"web": "searxng_search"}  # skill -> its built-in source; the others are custom
 IN_SLACK = {
@@ -215,3 +217,18 @@ def fails(team, *errors, tool="send_mail"):
             raise left.pop(0)
 
     team.during[tool] = after
+
+
+async def chat_with_agent(client, fake_redis, path: str, body: dict) -> tuple[int, list[dict]]:
+    """Post a message to an agent and let the worker take it. Returns the status and the events of the run.
+
+    A refusal of the route is one ``error`` event, as the screen shows it.
+    """
+    response = await client.post(path, json=body)
+    said = response.json()
+    if response.status_code != 200:
+        return response.status_code, [{"type": "error", "message": said.pop("detail"), **said}]
+    [job] = [j for j in fake_redis.jobs if j.job_id == said["run_id"]]
+    fake_redis.jobs.remove(job)
+    await getattr(worker, job.name)({"job_try": 1}, *job.args, **job.kwargs)
+    return response.status_code, fake_redis.events(said["run_id"])

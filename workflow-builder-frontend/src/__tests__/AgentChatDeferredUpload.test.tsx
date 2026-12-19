@@ -12,10 +12,7 @@ vi.mock('../api/execution', () => ({
 }));
 
 vi.mock('../api/agents', () => ({
-  streamAgentChat: vi.fn((_id, _msg, _thread, _att, _onEvent, _onErr, onDone) => {
-    setTimeout(() => onDone?.(), 0);
-    return new AbortController();
-  }),
+  startAgentRun: vi.fn(),
   getChatHistory: (...args: unknown[]) => mockGetChatHistory(...args),
 }));
 

@@ -1,293 +1,108 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { followers, happens, planApi, planOf, restart } from '../../__tests__/planServer';
 import { toQuestions, useDeepAgentStore } from '../deepAgentStore';
-import { waitingPlan } from '../../__tests__/waitingPlan';
 
-const mockStreamDeepAgentPlan = vi.fn();
-const mockCreateConversation = vi.fn();
-const mockSaveMessage = vi.fn();
-const mockGetConversation = vi.fn();
-const mockStartDeepAgentRun = vi.fn();
-const mockSubscribeRunEvents = vi.fn();
-const mockGetRunStatus = vi.fn();
-const mockTerminateRun = vi.fn();
-const mockResumeRun = vi.fn();
+vi.mock('../../api/deepAgent', async () => (await import('../../__tests__/planServer')).planApi);
 
-vi.mock('../../api/deepAgent', () => ({
-  streamDeepAgentPlan: (...args: unknown[]) => mockStreamDeepAgentPlan(...args),
-  createDeepAgentConversation: (...args: unknown[]) => mockCreateConversation(...args),
-  saveDeepAgentMessage: (...args: unknown[]) => mockSaveMessage(...args),
-  getDeepAgentConversation: (...args: unknown[]) => mockGetConversation(...args),
-  startDeepAgentRun: (...args: unknown[]) => mockStartDeepAgentRun(...args),
-  subscribeDeepAgentRunEvents: (...args: unknown[]) => mockSubscribeRunEvents(...args),
-  getDeepAgentRunStatus: (...args: unknown[]) => mockGetRunStatus(...args),
-  terminateDeepAgentRun: (...args: unknown[]) => mockTerminateRun(...args),
-  resumeDeepAgentRun: (...args: unknown[]) => mockResumeRun(...args),
-}));
+const s = () => useDeepAgentStore.getState();
+const flush = () => new Promise((r) => setTimeout(r, 0));
+const ofType = (type: string) => s().messages.find((m) => m.messageType === type)!;
+
+async function send(text = 'Test', options = {}) {
+  await s().sendMessage(text, options);
+  await flush();
+}
+async function approved() {
+  await send();
+  await happens({ type: 'plan', plan: planOf('plan') });
+  await s().approvePlan();
+}
+
+beforeEach(() => {
+  restart();
+  useDeepAgentStore.setState(useDeepAgentStore.getInitialState(), true);
+});
 
 describe('deepAgentStore', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    mockTerminateRun.mockResolvedValue(undefined);
-    mockGetConversation.mockImplementation(async () => waitingPlan(useDeepAgentStore.getState().currentPlan!));
-    useDeepAgentStore.getState().reset();
-  });
-
-  it('starts with idle state', () => {
-    const state = useDeepAgentStore.getState();
-    expect(state.planStatus).toBe('idle');
-    expect(state.messages).toEqual([]);
-    expect(state.currentPlan).toBeNull();
-    expect(state.conversationId).toBeNull();
-    expect(state.running).toBe(false);
-  });
-
-  it('sendMessage creates a conversation and adds user message', async () => {
-    const mockController = { abort: vi.fn(), signal: new AbortController().signal };
-    mockCreateConversation.mockResolvedValue({ id: 'conv-123', title: 'Test' });
-    mockStreamDeepAgentPlan.mockReturnValue(mockController);
-    mockSaveMessage.mockResolvedValue({});
-
-    await useDeepAgentStore.getState().sendMessage('Hello agent');
-
-    const state = useDeepAgentStore.getState();
-    expect(state.conversationId).toBe('conv-123');
-    expect(state.messages.length).toBe(1);
-    expect(state.messages[0].role).toBe('user');
-    expect(state.messages[0].content).toBe('Hello agent');
-    expect(state.planStatus).toBe('planning');
-    expect(mockStreamDeepAgentPlan).toHaveBeenCalledTimes(1);
+  it('sendMessage creates a conversation and asks for a plan', async () => {
+    await send('Hello agent');
+    expect(s()).toMatchObject({ conversationId: 'A', planStatus: 'planning', running: true, runId: 'run-1' });
+    expect(s().messages).toMatchObject([{ role: 'user', content: 'Hello agent' }]);
+    expect(planApi.startPlanning).toHaveBeenCalledTimes(1);
   });
 
   it('sendMessage gives the files to the plan and keeps them with the message', async () => {
     const file = { file_url: 'u', file_type: 'pdf' as const, mime_type: 'application/pdf', original_name: 'doc.pdf', storage_path: 'p' };
-    mockCreateConversation.mockResolvedValue({ id: 'conv-1', title: 'Test' });
-    mockStreamDeepAgentPlan.mockReturnValue(new AbortController());
-    mockSaveMessage.mockResolvedValue({});
-
-    await useDeepAgentStore.getState().sendMessage('Sum it up', { attachments: [file] });
-
-    expect(mockStreamDeepAgentPlan.mock.calls[0][5]).toMatchObject({ conversationId: 'conv-1', attachments: [file] });
-    expect(useDeepAgentStore.getState().messages[0].metadata).toEqual({ query_attachments: [file] });
-    expect(mockSaveMessage).toHaveBeenCalledWith('conv-1', 'user', 'Sum it up', 'message', { query_attachments: [file] });
+    await send('Sum it up', { attachments: [file] });
+    expect(planApi.startPlanning.mock.calls[0][3]).toMatchObject({ attachments: [file] });
+    expect(s().messages[0].metadata).toEqual({ query_attachments: [file] });
   });
 
   it('sendMessage does not send empty text', async () => {
-    await useDeepAgentStore.getState().sendMessage('   ');
-    const state = useDeepAgentStore.getState();
-    expect(state.messages).toEqual([]);
-    expect(mockCreateConversation).not.toHaveBeenCalled();
+    await send('   ');
+    expect(s().messages).toEqual([]);
+    expect(planApi.createDeepAgentConversation).not.toHaveBeenCalled();
   });
 
-  it('sendMessage sets error on conversation creation failure', async () => {
-    mockCreateConversation.mockRejectedValue(new Error('DB down'));
-
-    await useDeepAgentStore.getState().sendMessage('Test');
-
-    const state = useDeepAgentStore.getState();
-    expect(state.planStatus).toBe('error');
-    expect(state.error).toBe('Failed to create conversation');
+  it('sendMessage sets error on conversation creation failure, and gives the text back', async () => {
+    planApi.createDeepAgentConversation.mockRejectedValue(new Error('DB down'));
+    await send();
+    expect(s()).toMatchObject({ planStatus: 'error', error: 'Failed to create conversation', returned: { text: 'Test' } });
   });
 
-  it('approvePlan does nothing without a plan', () => {
-    useDeepAgentStore.getState().approvePlan();
-    expect(mockStartDeepAgentRun).not.toHaveBeenCalled();
+  it('approvePlan does nothing without a plan', async () => {
+    await s().approvePlan();
+    expect(planApi.startDeepAgentRun).not.toHaveBeenCalled();
   });
 
-  it('approvePlan starts execution when plan exists', async () => {
-    const plan = {
-      reasoning: 'test',
-      steps: [{ step_number: 1, agent_id: 'a1', agent_name: 'Agent', description: 'Do X', expected_input: '' }],
-    };
-    const mockController = { abort: vi.fn(), signal: new AbortController().signal };
-    mockStartDeepAgentRun.mockResolvedValue({ run_id: 'run-1' });
-    mockSubscribeRunEvents.mockReturnValue(mockController);
-    mockSaveMessage.mockResolvedValue({});
-
-    useDeepAgentStore.setState({
-      currentPlan: plan,
-      conversationId: 'conv-1',
-      originalIntent: 'test intent',
-      planStatus: 'awaiting_approval',
-    });
-
-    await useDeepAgentStore.getState().approvePlan();
-
-    const state = useDeepAgentStore.getState();
-    expect(state.planStatus).toBe('executing');
-    expect(state.running).toBe(true);
-    expect(mockStartDeepAgentRun).toHaveBeenCalledTimes(1);
-    expect(mockSubscribeRunEvents).toHaveBeenCalledTimes(1);
+  it('rejectPlan says what to change, and asks for another plan', async () => {
+    await send();
+    await happens({ type: 'plan', plan: planOf('old') });
+    s().rejectPlan('Use a different agent');
+    await flush();
+    expect(s()).toMatchObject({ planStatus: 'planning', currentPlan: null });
+    expect(s().messages[s().messages.length - 1]).toMatchObject({ content: 'Use a different agent', messageType: 'plan_feedback' });
+    expect(planApi.startPlanning.mock.calls[1].slice(0, 2)).toEqual(['A', 'Use a different agent']);
+    expect(planApi.startPlanning.mock.calls[1][3]).toMatchObject({ isFeedback: true });
   });
 
-  it('rejectPlan adds feedback message and re-triggers planning', () => {
-    const mockController = { abort: vi.fn(), signal: new AbortController().signal };
-    mockStreamDeepAgentPlan.mockReturnValue(mockController);
-    mockSaveMessage.mockResolvedValue({});
-
-    useDeepAgentStore.setState({
-      conversationId: 'conv-1',
-      currentPlan: { reasoning: 'old', steps: [] },
-      planStatus: 'awaiting_approval',
-    });
-
-    useDeepAgentStore.getState().rejectPlan('Use a different agent');
-
-    const state = useDeepAgentStore.getState();
-    expect(state.planStatus).toBe('planning');
-    expect(state.currentPlan).toBeNull();
-    const lastMsg = state.messages[state.messages.length - 1];
-    expect(lastMsg.content).toBe('Use a different agent');
-    expect(lastMsg.messageType).toBe('plan_feedback');
-    expect(mockStreamDeepAgentPlan).toHaveBeenCalledTimes(1);
+  it('reset clears all state, and follows nothing any more', async () => {
+    await send();
+    s().reset();
+    expect(s()).toMatchObject({ messages: [], currentPlan: null, planStatus: 'idle', conversationId: null, error: null, running: false });
+    expect(followers[0].controller.signal.aborted).toBe(true);
   });
 
-  it('reset clears all state', () => {
-    useDeepAgentStore.setState({
-      messages: [{ id: '1', role: 'user', content: 'test', messageType: 'message', timestamp: '' }],
-      currentPlan: { reasoning: 'x', steps: [] },
-      planStatus: 'done',
-      conversationId: 'conv-1',
-      running: false,
-      error: 'some error',
-    });
-
-    useDeepAgentStore.getState().reset();
-
-    const state = useDeepAgentStore.getState();
-    expect(state.messages).toEqual([]);
-    expect(state.currentPlan).toBeNull();
-    expect(state.planStatus).toBe('idle');
-    expect(state.conversationId).toBeNull();
-    expect(state.error).toBeNull();
+  it('keeps the first request when the person answers a question', async () => {
+    await send('First request');
+    await happens({ type: 'clarification', message: 'Which?', questions: [] });
+    await send('Follow-up');
+    expect(s().originalIntent).toBe('First request');
+    expect(planApi.startPlanning.mock.calls.map((call) => call[1])).toEqual(['First request', 'Follow-up']);
   });
 
-  it('reset aborts running controller', () => {
-    const mockAbort = vi.fn();
-    useDeepAgentStore.setState({
-      controller: { abort: mockAbort, signal: new AbortController().signal } as unknown as AbortController,
-    });
-
-    useDeepAgentStore.getState().reset();
-    expect(mockAbort).toHaveBeenCalled();
+  it('takes odd values of the model as text', async () => {
+    await send();
+    await happens({ type: 'clarification', message: { detail: 'Need more info' }, questions: [{ query: 'Which one?' }, 'Normal question'] } as never);
+    expect(typeof ofType('clarification').content).toBe('string');
+    expect(ofType('clarification').questions!.every((q) => typeof q.question === 'string')).toBe(true);
+    await send();
+    const plan = planOf('Will search');
+    await happens({ type: 'plan', plan: { ...plan, reasoning: { why: 'x' }, steps: [{ ...plan.steps[0], expected_input: { query: 'q' } }] } } as never);
+    expect(typeof ofType('plan').content).toBe('string');
+    await s().approvePlan();
+    await happens({ type: 'step_done', step: 1, result: { to: 'user@test.com' } } as never);
+    expect(ofType('step_result').content).toContain('user@test.com');
   });
 
-  it('preserves originalIntent across multiple sendMessage calls', async () => {
-    mockCreateConversation.mockResolvedValue({ id: 'conv-1', title: 'Test' });
-    const mockController = { abort: vi.fn(), signal: new AbortController().signal };
-    mockStreamDeepAgentPlan.mockReturnValue(mockController);
-    mockSaveMessage.mockResolvedValue({});
-
-    await useDeepAgentStore.getState().sendMessage('First request');
-    expect(useDeepAgentStore.getState().originalIntent).toBe('First request');
-
-    await useDeepAgentStore.getState().sendMessage('Follow-up');
-    expect(useDeepAgentStore.getState().originalIntent).toBe('First request');
-  });
-
-  it('handles clarification SSE event by setting awaiting_clarification', async () => {
-    mockCreateConversation.mockResolvedValue({ id: 'conv-1', title: 'Test' });
-    mockSaveMessage.mockResolvedValue({});
-
-    let capturedOnEvent: ((event: unknown) => void) | null = null;
-    const mockController = { abort: vi.fn(), signal: new AbortController().signal };
-    mockStreamDeepAgentPlan.mockImplementation(
-      (_intent: string, _hist: unknown[], onEvent: (event: unknown) => void) => {
-        capturedOnEvent = onEvent;
-        return mockController;
-      },
-    );
-
-    await useDeepAgentStore.getState().sendMessage('Do something vague');
-    expect(capturedOnEvent).not.toBeNull();
-
-    capturedOnEvent!({
-      type: 'clarification',
-      message: 'Need more info',
-      questions: ['What specifically?', 'Which format?'],
-    });
-
-    const state = useDeepAgentStore.getState();
-    expect(state.planStatus).toBe('awaiting_clarification');
-
-    const clarifyMsg = state.messages.find((m) => m.messageType === 'clarification');
-    expect(clarifyMsg).toBeDefined();
-    expect(clarifyMsg!.content).toBe('Need more info');
-    expect(clarifyMsg!.questions).toEqual([
-      { question: 'What specifically?', options: [], multi_select: false },
-      { question: 'Which format?', options: [], multi_select: false },
-    ]);
-  });
-
-  it('handles plan SSE event with type field correctly', async () => {
-    mockCreateConversation.mockResolvedValue({ id: 'conv-1', title: 'Test' });
-    mockSaveMessage.mockResolvedValue({});
-
-    let capturedOnEvent: ((event: unknown) => void) | null = null;
-    const mockController = { abort: vi.fn(), signal: new AbortController().signal };
-    mockStreamDeepAgentPlan.mockImplementation(
-      (_intent: string, _hist: unknown[], onEvent: (event: unknown) => void) => {
-        capturedOnEvent = onEvent;
-        return mockController;
-      },
-    );
-
-    await useDeepAgentStore.getState().sendMessage('Search and email');
-    expect(capturedOnEvent).not.toBeNull();
-
-    capturedOnEvent!({
-      type: 'plan',
-      plan: {
-        reasoning: 'Will search then email',
-        steps: [
-          { step_number: 1, agent_id: 'a1', agent_name: 'Searcher', description: 'Search', expected_input: 'query' },
-        ],
-      },
-    });
-
-    const state = useDeepAgentStore.getState();
-    expect(state.planStatus).toBe('awaiting_approval');
-    expect(state.currentPlan).not.toBeNull();
-    expect(state.currentPlan!.steps.length).toBe(1);
-  });
-
-  it('sends original intent and includes clarification questions in history', async () => {
-    mockCreateConversation.mockResolvedValue({ id: 'conv-1', title: 'Test' });
-    mockSaveMessage.mockResolvedValue({});
-
-    let capturedOnEvent: ((event: unknown) => void) | null = null;
-    let capturedIntent = '';
-    let capturedHistory: { role: string; content: string }[] = [];
-    const mockController = { abort: vi.fn(), signal: new AbortController().signal };
-    mockStreamDeepAgentPlan.mockImplementation(
-      (intent: string, hist: { role: string; content: string }[], onEvent: (event: unknown) => void) => {
-        capturedIntent = intent;
-        capturedHistory = hist;
-        capturedOnEvent = onEvent;
-        return mockController;
-      },
-    );
-
-    await useDeepAgentStore.getState().sendMessage('Search for restaurants');
-    capturedOnEvent!({
-      type: 'clarification',
-      message: 'Need details',
-      questions: [{ question: 'Which city?', options: ['Athens', 'Patras'] }, { question: 'Cuisine type?', options: [] }],
-    });
-    capturedOnEvent!({ type: 'done' });
-
-    await useDeepAgentStore.getState().sendMessage('Athens, Greek food');
-
-    expect(capturedIntent).toBe('Search for restaurants');
-
-    const clarifyInHistory = capturedHistory.find(
-      (m) => m.role === 'assistant' && m.content.includes('1. Which city?'),
-    );
-    expect(clarifyInHistory).toBeDefined();
-    expect(clarifyInHistory!.content).toContain('2. Cuisine type?');
+  it('marks a step that was stopped for doing nothing', async () => {
+    await approved();
+    await happens({ type: 'step_done', step: 1, result: 'Half of it', went_idle: true });
+    expect(ofType('step_result').metadata).toEqual({ step: 1, went_idle: true });
   });
 
   it('loadConversation hydrates messages from the API', async () => {
-    mockGetConversation.mockResolvedValue({
+    planApi.getDeepAgentConversation.mockResolvedValue({
       id: 'conv-99',
       title: 'Loaded conv',
       status: 'completed',
@@ -314,352 +129,33 @@ describe('deepAgentStore', () => {
     expect(state.planStatus).toBe('done');
   });
 
-  it('loadConversation handles API errors gracefully', async () => {
-    mockGetConversation.mockRejectedValue(new Error('Network error'));
-
-    await useDeepAgentStore.getState().loadConversation('bad-id');
-
-    const state = useDeepAgentStore.getState();
-    expect(state.error).toBe('Failed to load conversation');
-    expect(state.planStatus).toBe('error');
-  });
-
-  it('coerces object plan reasoning to string in plan SSE event', async () => {
-    mockCreateConversation.mockResolvedValue({ id: 'conv-1', title: 'Test' });
-    mockSaveMessage.mockResolvedValue({});
-
-    let capturedOnEvent: ((event: unknown) => void) | null = null;
-    const mockController = { abort: vi.fn(), signal: new AbortController().signal };
-    mockStreamDeepAgentPlan.mockImplementation(
-      (_intent: string, _hist: unknown[], onEvent: (event: unknown) => void) => {
-        capturedOnEvent = onEvent;
-        return mockController;
-      },
-    );
-
-    await useDeepAgentStore.getState().sendMessage('Search and email');
-    expect(capturedOnEvent).not.toBeNull();
-
-    capturedOnEvent!({
-      type: 'plan',
-      plan: {
-        reasoning: 'Will search then email',
-        steps: [
-          {
-            step_number: 1,
-            agent_id: 'a1',
-            agent_name: 'Searcher',
-            description: 'Search for data',
-            expected_input: { query: 'some search' },
-          },
-        ],
-      },
-    });
-
-    const state = useDeepAgentStore.getState();
-    const planMsg = state.messages.find((m) => m.messageType === 'plan');
-    expect(planMsg).toBeDefined();
-    expect(typeof planMsg!.content).toBe('string');
-  });
-
-  it('coerces object step_done result to string', async () => {
-    mockCreateConversation.mockResolvedValue({ id: 'conv-1', title: 'Test' });
-    mockSaveMessage.mockResolvedValue({});
-
-    let capturedOnEvent: ((event: unknown) => void) | null = null;
-    const mockController = { abort: vi.fn(), signal: new AbortController().signal };
-    mockStreamDeepAgentPlan.mockImplementation(
-      (_intent: string, _hist: unknown[], onEvent: (event: unknown) => void) => {
-        capturedOnEvent = onEvent;
-        return mockController;
-      },
-    );
-
-    await useDeepAgentStore.getState().sendMessage('Test');
-    capturedOnEvent!({
-      type: 'plan',
-      plan: { reasoning: 'plan', steps: [{ step_number: 1, agent_id: 'a1', agent_name: 'A', description: 'D', expected_input: '' }] },
-    });
-
-    useDeepAgentStore.setState({ conversationId: 'conv-1', originalIntent: 'Test' });
-
-    let execOnEvent: ((event: unknown) => void) | null = null;
-    mockStartDeepAgentRun.mockResolvedValue({ run_id: 'run-coerce' });
-    mockSubscribeRunEvents.mockImplementation(
-      (_runId: string, onEvent: (event: unknown) => void) => {
-        execOnEvent = onEvent;
-        return mockController;
-      },
-    );
-    await useDeepAgentStore.getState().approvePlan();
-
-    execOnEvent!({
-      type: 'step_done',
-      step: 1,
-      result: { to: 'user@test.com', subject: 'Hello', body: 'World' },
-    });
-
-    const state = useDeepAgentStore.getState();
-    const stepMsg = state.messages.find((m) => m.messageType === 'step_result');
-    expect(stepMsg).toBeDefined();
-    expect(typeof stepMsg!.content).toBe('string');
-    expect(stepMsg!.content).toContain('user@test.com');
-  });
-
-  it('marks a step that was stopped for doing nothing', async () => {
-    mockCreateConversation.mockResolvedValue({ id: 'conv-1', title: 'Test' });
-    mockSaveMessage.mockResolvedValue({});
-    const mockController = { abort: vi.fn(), signal: new AbortController().signal };
-    mockStreamDeepAgentPlan.mockImplementation(
-      (_intent: string, _hist: unknown[], onEvent: (event: unknown) => void) => {
-        onEvent({
-          type: 'plan',
-          plan: { reasoning: 'plan', steps: [{ step_number: 1, agent_id: 'a1', agent_name: 'A', description: 'D', expected_input: '' }] },
-        });
-        return mockController;
-      },
-    );
-    await useDeepAgentStore.getState().sendMessage('Test');
-    useDeepAgentStore.setState({ conversationId: 'conv-1', originalIntent: 'Test' });
-
-    let execOnEvent: ((event: unknown) => void) | null = null;
-    mockStartDeepAgentRun.mockResolvedValue({ run_id: 'run-idle' });
-    mockSubscribeRunEvents.mockImplementation(
-      (_runId: string, onEvent: (event: unknown) => void) => {
-        execOnEvent = onEvent;
-        return mockController;
-      },
-    );
-    await useDeepAgentStore.getState().approvePlan();
-
-    execOnEvent!({ type: 'step_done', step: 1, result: 'Half of it', went_idle: true });
-
-    const stepMsg = useDeepAgentStore.getState().messages.find((m) => m.messageType === 'step_result');
-    expect(stepMsg!.metadata).toEqual({ step: 1, went_idle: true });
+  it('loadConversation says when it fails', async () => {
+    planApi.getDeepAgentConversation.mockRejectedValue(new Error('Network error'));
+    await s().loadConversation('bad-id');
+    expect(s()).toMatchObject({ error: 'Failed to load conversation', planStatus: 'error', running: false });
   });
 
   describe('reconnectRun', () => {
-    it('transitions planStatus to done when run is already completed', async () => {
-      mockGetRunStatus.mockResolvedValue({ run_id: 'run-1', status: 'done' });
-
-      useDeepAgentStore.setState({
-        runId: 'run-1',
-        planStatus: 'executing',
-        running: true,
-      });
-
-      await useDeepAgentStore.getState().reconnectRun('run-1');
-
-      const state = useDeepAgentStore.getState();
-      expect(state.planStatus).toBe('done');
-      expect(state.running).toBe(false);
-      expect(state.runId).toBeNull();
-      expect(mockSubscribeRunEvents).not.toHaveBeenCalled();
+    it.each([['done', 'done'], ['error', 'error'], ['terminated', 'stopped']])('shows a run that is over: %s', async (status, planStatus) => {
+      planApi.getDeepAgentRunStatus.mockResolvedValue({ run_id: 'run-1', status });
+      await s().reconnectRun('run-1');
+      expect(s()).toMatchObject({ planStatus, running: false, runId: null });
+      expect(followers).toEqual([]);
     });
 
-    it('transitions planStatus to error when run has error status', async () => {
-      mockGetRunStatus.mockResolvedValue({ run_id: 'run-1', status: 'error' });
-
-      useDeepAgentStore.setState({
-        runId: 'run-1',
-        planStatus: 'executing',
-        running: true,
-      });
-
-      await useDeepAgentStore.getState().reconnectRun('run-1');
-
-      const state = useDeepAgentStore.getState();
-      expect(state.planStatus).toBe('error');
-      expect(state.running).toBe(false);
-      expect(state.runId).toBeNull();
+    it('follows one that is at work', async () => {
+      planApi.getDeepAgentRunStatus.mockResolvedValue({ run_id: 'run-1', status: 'running', last_event_id: 'evt-5' });
+      await s().reconnectRun('run-1');
+      expect(s()).toMatchObject({ planStatus: 'executing', running: true });
+      expect(followers.map((f) => f.runId)).toEqual(['run-1']);
     });
 
-    it('transitions planStatus to stopped when run was terminated', async () => {
-      mockGetRunStatus.mockResolvedValue({ run_id: 'run-1', status: 'terminated' });
-
-      useDeepAgentStore.setState({
-        runId: 'run-1',
-        planStatus: 'executing',
-        running: true,
-      });
-
-      await useDeepAgentStore.getState().reconnectRun('run-1');
-
-      const state = useDeepAgentStore.getState();
-      expect(state.planStatus).toBe('stopped');
-      expect(state.running).toBe(false);
+    it('says that the state is not known when it cannot be asked for, and keeps the run', async () => {
+      planApi.getDeepAgentRunStatus.mockRejectedValue(new Error('Network Error'));
+      useDeepAgentStore.setState({ runId: 'run-1', planStatus: 'executing', running: true });
+      await s().reconnectRun('run-1');
+      expect(s()).toMatchObject({ planStatus: 'unknown', running: false, runId: 'run-1' });
     });
-
-    it('subscribes to events when run is still running', async () => {
-      const mockController = { abort: vi.fn(), signal: new AbortController().signal };
-      mockGetRunStatus.mockResolvedValue({ run_id: 'run-1', status: 'running', last_event_id: 'evt-5' });
-      mockSubscribeRunEvents.mockReturnValue(mockController);
-
-      useDeepAgentStore.setState({
-        runId: 'run-1',
-        planStatus: 'done',
-        running: false,
-      });
-
-      await useDeepAgentStore.getState().reconnectRun('run-1');
-
-      const state = useDeepAgentStore.getState();
-      expect(state.planStatus).toBe('executing');
-      expect(state.running).toBe(true);
-      expect(mockSubscribeRunEvents).toHaveBeenCalledWith(
-        'run-1',
-        expect.any(Function),
-        expect.any(Function),
-        expect.any(Function),
-        'evt-5',
-        expect.any(Function),
-      );
-    });
-
-    it('says that the state is not known when status API throws, and keeps the run', async () => {
-      mockGetRunStatus.mockRejectedValue(new Error('Not found'));
-
-      useDeepAgentStore.setState({
-        runId: 'run-1',
-        planStatus: 'executing',
-        running: true,
-      });
-
-      await useDeepAgentStore.getState().reconnectRun('run-1');
-
-      const state = useDeepAgentStore.getState();
-      expect(state.planStatus).toBe('unknown');
-      expect(state.running).toBe(false);
-      expect(state.runId).toBe('run-1');
-    });
-  });
-
-  describe('SSE stream-close safety net', () => {
-    it('does not call a plan done when the stream ends without its last event', async () => {
-      const mockController = { abort: vi.fn(), signal: new AbortController().signal };
-      let capturedOnDone: (() => void) | null = null;
-      mockGetRunStatus.mockResolvedValue({ run_id: 'run-2', status: 'running' });
-      mockSubscribeRunEvents.mockImplementation(
-        (_runId: string, _onEvent: unknown, _onError: unknown, onDone: () => void) => {
-          capturedOnDone = onDone;
-          return mockController;
-        },
-      );
-
-      useDeepAgentStore.setState({
-        runId: 'run-2',
-        planStatus: 'executing',
-        running: true,
-      });
-
-      await useDeepAgentStore.getState().reconnectRun('run-2');
-      expect(capturedOnDone).not.toBeNull();
-
-      capturedOnDone!();
-
-      const state = useDeepAgentStore.getState();
-      expect(state.planStatus).toBe('error');
-      expect(state.error).toContain('before the server said how this plan ended');
-      expect(state.running).toBe(false);
-      expect(state.runId).toBe('run-2');
-    });
-
-    it('only sets running=false when planStatus is not executing on SSE close', async () => {
-      const mockController = { abort: vi.fn(), signal: new AbortController().signal };
-      let capturedOnDone: (() => void) | null = null;
-      let capturedOnEvent: ((event: unknown) => void) | null = null;
-      mockGetRunStatus.mockResolvedValue({ run_id: 'run-3', status: 'running' });
-      mockSubscribeRunEvents.mockImplementation(
-        (_runId: string, onEvent: (event: unknown) => void, _onError: unknown, onDone: () => void) => {
-          capturedOnEvent = onEvent;
-          capturedOnDone = onDone;
-          return mockController;
-        },
-      );
-
-      useDeepAgentStore.setState({
-        runId: 'run-3',
-        planStatus: 'executing',
-        running: true,
-      });
-
-      await useDeepAgentStore.getState().reconnectRun('run-3');
-
-      capturedOnEvent!({
-        type: 'done',
-        summary: 'All done',
-        step_count: 1,
-        completed_count: 1,
-      });
-
-      expect(useDeepAgentStore.getState().planStatus).toBe('done');
-
-      capturedOnDone!();
-
-      const state = useDeepAgentStore.getState();
-      expect(state.planStatus).toBe('done');
-      expect(state.running).toBe(false);
-    });
-
-    it('does not call a plan done on SSE close during approvePlan flow', async () => {
-      const mockController = { abort: vi.fn(), signal: new AbortController().signal };
-      let capturedOnDone: (() => void) | null = null;
-      mockStartDeepAgentRun.mockResolvedValue({ run_id: 'run-approve' });
-      mockSubscribeRunEvents.mockImplementation(
-        (_runId: string, _onEvent: unknown, _onError: unknown, onDone: () => void) => {
-          capturedOnDone = onDone;
-          return mockController;
-        },
-      );
-      mockSaveMessage.mockResolvedValue({});
-
-      useDeepAgentStore.setState({
-        currentPlan: { reasoning: 'test', steps: [{ step_number: 1, agent_id: 'a1', agent_name: 'A', description: 'D', expected_input: '' }] },
-        conversationId: 'conv-1',
-        originalIntent: 'test intent',
-        planStatus: 'awaiting_approval',
-      });
-
-      await useDeepAgentStore.getState().approvePlan();
-      expect(capturedOnDone).not.toBeNull();
-
-      expect(useDeepAgentStore.getState().planStatus).toBe('executing');
-
-      capturedOnDone!();
-
-      const state = useDeepAgentStore.getState();
-      expect(state.planStatus).toBe('error');
-      expect(state.error).toContain('before the server said how this plan ended');
-      expect(state.running).toBe(false);
-      expect(state.runId).toBe('run-approve');
-    });
-  });
-
-  it('coerces non-string clarification questions to strings', async () => {
-    mockCreateConversation.mockResolvedValue({ id: 'conv-1', title: 'Test' });
-    mockSaveMessage.mockResolvedValue({});
-
-    let capturedOnEvent: ((event: unknown) => void) | null = null;
-    const mockController = { abort: vi.fn(), signal: new AbortController().signal };
-    mockStreamDeepAgentPlan.mockImplementation(
-      (_intent: string, _hist: unknown[], onEvent: (event: unknown) => void) => {
-        capturedOnEvent = onEvent;
-        return mockController;
-      },
-    );
-
-    await useDeepAgentStore.getState().sendMessage('Do something');
-    capturedOnEvent!({
-      type: 'clarification',
-      message: { detail: 'Need more info' },
-      questions: [{ query: 'Which one?' }, 'Normal question'],
-    });
-
-    const state = useDeepAgentStore.getState();
-    const clarifyMsg = state.messages.find((m) => m.messageType === 'clarification');
-    expect(clarifyMsg).toBeDefined();
-    expect(typeof clarifyMsg!.content).toBe('string');
-    expect(clarifyMsg!.questions!.every((q) => typeof q.question === 'string')).toBe(true);
   });
 });
 

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { followEvents, readEvents, streamPost } from '../api/sse';
-import { isConversationGone, isTurnedAway } from '../utils/failedRequest';
+import { isConversationGone } from '../utils/failedRequest';
 import { formatApiErrorMessage } from '../utils/formatApiErrorMessage';
 
 type Event = { type: string; [key: string]: unknown };
@@ -19,10 +19,10 @@ async function read(...pieces: (string | Uint8Array)[]) {
   await readEvents<Event>(inPieces(...pieces), (event, id) => seen.push([event, id]));
   return seen;
 }
-const follow = (isLast = (e: Event) => e.type === 'done') => {
-  const [onEvent, onError, onDone] = [vi.fn(), vi.fn(), vi.fn()];
-  const controller = followEvents<Event>('/runs/r/events', { onEvent, onError, onDone, isLast });
-  return { onEvent, onError, onDone, controller, types: () => onEvent.mock.calls.map(([e]) => e.type) };
+const follow = (isLast = (e: Event) => e.type === 'done', more = {}) => {
+  const [onEvent, onError, onDone, onConnection] = [vi.fn(), vi.fn(), vi.fn(), vi.fn()];
+  const controller = followEvents<Event>('/runs/r/events', { onEvent, onError, onDone, onConnection, isLast, ...more });
+  return { onEvent, onError, onDone, onConnection, controller, types: () => onEvent.mock.calls.map(([e]) => e.type) };
 };
 
 afterEach(() => {
@@ -77,15 +77,112 @@ describe('a followed stream', () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
-  it('asks five times more after the connection was lost, then counts anew after an event', async () => {
-    const lost = () => Promise.reject(new TypeError('Failed to fetch'));
+  const lost = () => Promise.reject(new TypeError('Failed to fetch'));
+  const cursors = () => vi.mocked(fetch).mock.calls.map(([, init]) => (init!.headers as Record<string, string>)['Last-Event-ID']);
+  /** A connection that brings this and then nothing more, until it is cut. */
+  const quiet = (text = '') => async (_url: unknown, init?: RequestInit) => new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(bytes(text));
+      init!.signal!.addEventListener('abort', () => controller.error(new DOMException('cut', 'AbortError')));
+    },
+  }));
+  const hidden = (is: boolean) => {
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(is);
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
+
+  it('is asked for as long as it takes after the connection was lost, at most every 30 seconds', async () => {
     const request = vi.spyOn(globalThis, 'fetch').mockImplementation(lost);
-    for (let i = 0; i < 5; i++) request.mockImplementationOnce(lost);
-    request.mockImplementationOnce(async () => inPieces('id: 1-0\ndata: {"type":"chunk"}\n\n'));
-    const { onError } = follow();
-    await vi.advanceTimersByTimeAsync(600_000);
-    expect(fetch).toHaveBeenCalledTimes(6 + 5);
-    expect(onError).toHaveBeenCalledTimes(1);
+    const { controller, onError, onDone, types } = follow();
+    await vi.advanceTimersByTimeAsync(3 * 3_600_000);
+    const asked = request.mock.calls.length;
+    expect(asked).toBeGreaterThan(300);
+    expect(asked).toBeLessThan(400);
+    for (const told of [onError, onDone]) expect(told).not.toHaveBeenCalled();
+    request.mockImplementation(async () => inPieces('data: {"type":"done"}\n\n'));
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(types()).toEqual(['done']);
+    expect(onDone).toHaveBeenCalledTimes(1);
+    controller.abort();
+  });
+
+  it.each([
+    ['the connection is back', () => window.dispatchEvent(new Event('online'))],
+    ['the page is seen again', () => hidden(false)],
+  ])('is asked for at once when %s, after the last event', async (_what, back) => {
+    const request = vi.spyOn(globalThis, 'fetch')
+      .mockImplementationOnce(async () => inPieces('id: 5-0\ndata: {"type":"chunk"}\n\n')).mockImplementation(lost);
+    const { types, onConnection } = follow();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(onConnection).toHaveBeenLastCalledWith('reconnecting');
+    const before = request.mock.calls.length;
+    request.mockImplementation(async () => inPieces('id: 6-0\ndata: {"type":"done"}\n\n'));
+    back();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(request).toHaveBeenCalledTimes(before + 1);
+    expect(cursors().at(-1)).toBe('5-0');
+    expect(types()).toEqual(['chunk', 'done']);
+    expect(onConnection).toHaveBeenLastCalledWith('open');
+  });
+
+  it('says at once that the person is offline, also when the open connection only falls silent', async () => {
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    const request = vi.spyOn(globalThis, 'fetch').mockImplementationOnce(async (_url, init) => new Response(new ReadableStream({
+      start(stream) {
+        stream.enqueue(bytes('id: 5-0\ndata: {"type":"chunk"}\n\n'));
+        init!.signal!.addEventListener('abort', () => stream.error(new DOMException('', 'AbortError')));
+      },
+    }))).mockImplementation(lost);
+    const { controller, types, onConnection } = follow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onConnection).toHaveBeenLastCalledWith('open');
+    window.dispatchEvent(new Event('offline'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onConnection).toHaveBeenLastCalledWith('offline');
+    request.mockImplementation(async () => inPieces('id: 6-0\ndata: {"type":"done"}\n\n'));
+    window.dispatchEvent(new Event('online'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(cursors().at(-1)).toBe('5-0');
+    expect(types()).toEqual(['chunk', 'done']);
+    controller.abort();
+  });
+
+  it('does not wake up when the page is hidden', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(lost);
+    const { controller } = follow();
+    await vi.advanceTimersByTimeAsync(0);
+    hidden(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    controller.abort();
+  });
+
+  it.each([
+    ['the connection is back', () => window.dispatchEvent(new Event('online')), 0],
+    ['the server gives no sign of life', () => {}, 45_000],
+  ])('that only looks open is opened anew when %s', async (_what, back, ms) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementationOnce(quiet('id: 5-0\ndata: {"type":"chunk"}\n\n'))
+      .mockImplementationOnce(async () => inPieces('id: 6-0\ndata: {"type":"done"}\n\n'));
+    const { types } = follow();
+    await vi.advanceTimersByTimeAsync(0);
+    back();
+    await vi.advanceTimersByTimeAsync(ms);
+    expect(types()).toEqual(['chunk', 'done']);
+    expect(cursors()).toEqual([undefined, '5-0']);
+  });
+
+  it('says that the person is offline, and nothing about a quiet one that the server has closed', async () => {
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    vi.spyOn(globalThis, 'fetch').mockImplementationOnce(async () => inPieces(': keepalive\n\n')).mockImplementation(lost);
+    const { controller, onConnection } = follow();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(onConnection.mock.calls).toEqual([['open']]);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(onConnection).toHaveBeenLastCalledWith('offline');
+    online.mockReturnValue(true);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(onConnection).toHaveBeenLastCalledWith('reconnecting');
+    controller.abort();
   });
 });
 
@@ -105,7 +202,6 @@ describe('a refusal is known by its code, not by its sentence', () => {
   it('so another thing that is not found does not end the conversation', async () => {
     const err = await refused(404, { detail: 'Conversation not found' });
     expect(isConversationGone(err)).toBe(false);
-    expect(isTurnedAway(err)).toBe(false);
     expect(err.message).toBe('Conversation not found');
   });
 
@@ -122,8 +218,6 @@ describe('a refusal is known by its code, not by its sentence', () => {
     const detail = 'Please try again in a moment.';
     const err = await refused(503, { detail, code });
     expect(err.message).toBe(detail);
-    expect(isTurnedAway(err)).toBe(true);
-    expect(isTurnedAway({ type: 'error', code })).toBe(true);
   });
 
   it('a code that is not known here, or is no text, changes nothing', () => {

@@ -92,7 +92,6 @@ vi.mock('../stores/chatStore', () => ({
       loadingHistory: false,
       historyErrors: {},
       hasMore: {},
-      pendingRouteMatch: null,
       getActiveMessages: () => [],
       uploading: false,
       sendMessage: vi.fn(),

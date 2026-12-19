@@ -1,5 +1,6 @@
 """In-memory fakes for Supabase and Redis/arq used by the test fixtures."""
 
+import asyncio
 import copy
 import json
 import re
@@ -13,6 +14,7 @@ from postgrest.exceptions import APIError
 from redis.asyncio.lock import Lock
 
 from app.features.workflow.run_event_stream import CLAIM_SCRIPT
+from app.features.workflow.run_requests import SWAP_SCRIPT
 
 
 # --------------------------------------------------------------------------
@@ -139,6 +141,7 @@ def _is_match(actual: Any, value: Any) -> bool:
     raise FakeDBError(f"fake_db .is_() got unsupported value {value!r}")
 
 
+MAX_ADDRESS = 3500  # the ids of a filter stand in the address, and a gateway takes 4k of it in an answer
 MAX_ROWS = 1000  # PostgREST leaves the rest out and says nothing
 
 
@@ -202,6 +205,8 @@ class FakeQuery:
         return self._add(lambda r: _read(r, column) != value)
 
     def in_(self, column: str, values: list[Any]) -> "FakeQuery":
+        if sum(len(str(value)) + len("%2C") for value in values) > MAX_ADDRESS:
+            raise APIError({"message": "upstream sent too big header", "code": "502", "hint": None, "details": None})
         _check_uuids(self._table, {column: values})
         return self._add(lambda r: _read(r, column) in list(values))
 
@@ -472,6 +477,19 @@ class FakeRedis:
         self.expiry[key] = time.time() + seconds
         return True
 
+    async def persist(self, key: str) -> int:
+        return int(self.expiry.pop(key, None) is not None)
+
+    async def scan_iter(self, match: str, count: int):
+        for key in [key for key in self.store if key.startswith(match.removesuffix("*"))]:
+            yield key
+
+    async def ttl(self, key: str) -> int:
+        self._purge(key)
+        if not any(key in kept for kept in (self.store, self.zsets, self.streams, self.sets)):
+            return -2
+        return round(self.expiry[key] - time.time()) if key in self.expiry else -1
+
     async def exists(self, *keys: str) -> int:
         for key in keys:
             self._purge(key)
@@ -495,8 +513,14 @@ class FakeRedis:
         self._purge(key)
         return set(self.sets.get(key, ()))
 
-    async def eval(self, script: str, numkeys: int, *args: Any) -> str | None:
-        """What ``claim_thread``'s script does, in one step as in Redis; any other script is refused."""
+    async def eval(self, script: str, numkeys: int, *args: Any) -> str | int | None:
+        """What the scripts of ``claim_thread`` and ``run_requests`` do, in one step as in Redis; any other is refused."""
+        if script == SWAP_SCRIPT:
+            key, known, new, seconds = args
+            if await self.get(key) != known:
+                return 0
+            await (self.set(key, new, ex=seconds) if new else self.delete(key))
+            return 1
         if script != CLAIM_SCRIPT or numkeys != 2:
             raise AssertionError("FakeRedis does not know this script")
         owner_key, flag, run_id, answers, flags, seconds = args
@@ -523,6 +547,19 @@ class FakeRedis:
     async def xrevrange(self, key: str, count: int | None = None) -> list[tuple[str, dict[str, str]]]:
         self._purge(key)
         return self.streams.get(key, [])[::-1][:count]
+
+    async def xread(self, streams: dict[str, str], block: int, count: int) -> list[tuple[str, list]]:
+        """Waits up to ``block`` ms for entries after the given id, as Redis does."""
+        [(key, after)] = streams.items()
+        until = time.monotonic() + block / 1000
+        while True:
+            self._purge(key)
+            new = [e for e in self.streams.get(key, []) if int(e[0].split("-")[0]) > int(after.split("-")[0])]
+            if new:
+                return [(key, new[:count])]
+            if time.monotonic() >= until:
+                return []
+            await asyncio.sleep(0.001)
 
     async def zadd(self, key: str, mapping: dict[str, float]) -> int:
         self._purge(key)
@@ -600,6 +637,13 @@ class FakeArqPool:
         self.jobs.append(job)
         return job
 
+    async def scan_iter(self, match: str, count: int):
+        assert match == "arq:in-progress:*"
+        for job_id in list(self.running):
+            yield f"arq:in-progress:{job_id}"
+
+    async def delete(self, *keys: str) -> None:
+        self.running -= {key.removeprefix("arq:in-progress:") for key in keys}
 
     async def exists(self, *keys: str) -> int:
         """arq's own keys of a job: ``arq:job:``, ``arq:in-progress:`` and ``arq:result:``."""

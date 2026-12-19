@@ -21,6 +21,8 @@ export interface ConversationRecord {
   conversation_type: string | null;
   initial_query: string | null;
   agent_id: string | null;
+  /** The run that is queued or at work for it. */
+  running_run_id?: string | null;
 }
 
 export interface MessageRecord {
@@ -49,6 +51,8 @@ export interface UnifiedThreadRecord {
   created_at: string;
   kind: 'chat' | 'deep_agent';
   entity_name: string | null;
+  /** The run that is queued or at work for it. None for a plan. */
+  running_run_id?: string | null;
 }
 
 export interface PaginatedThreads {
@@ -126,23 +130,6 @@ export async function fetchMessages(
   return data;
 }
 
-export async function saveMessage(
-  chatId: string,
-  data: {
-    query: string;
-    response: string;
-    workflow_name?: string;
-    message_type?: string;
-    metadata?: Record<string, unknown>;
-  },
-): Promise<MessageRecord> {
-  const { data: msg } = await apiClient.post<MessageRecord>(
-    `/chat/conversations/${chatId}/messages`,
-    data,
-  );
-  return msg;
-}
-
 export async function updateMessage(
   chatId: string,
   messageId: string,
@@ -158,4 +145,9 @@ export async function updateMessage(
     data,
   );
   return msg;
+}
+
+/** Nobody can answer the question of this row any more. The server keeps the reason with it. */
+export async function closeQuestion(chatId: string, messageId: string, reason: string): Promise<void> {
+  await apiClient.post(`/chat/conversations/${chatId}/messages/${messageId}/close`, { reason });
 }

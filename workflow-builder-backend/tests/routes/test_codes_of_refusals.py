@@ -21,7 +21,7 @@ CODES = {
 
 
 def test_each_has_its_code():
-    assert {kind: errors.code_of(kind()) for kind in CODES} == {kind: {"code": code} for kind, code in CODES.items()}
+    assert {kind: errors.code_of(kind()) for kind in CODES} == {kind: {"code": code, "refused": True} for kind, code in CODES.items()}
 
 
 @pytest.mark.parametrize("method,path,body", [("POST", path, {**body, "thread_id": "{}"}) for path, body in START] + USE)
@@ -33,10 +33,10 @@ async def test_an_owner_that_nobody_can_tell(client, fake_db, began, as_role, mo
     as_role("Builder", "bob")
     url, sent = fill(path, body, "t-old")
     response = await client.request(method, url, json=sent)
-    assert (response.status_code, response.json()) == (503, {"detail": BUSY, "code": "conversation_owner_unknown"})
+    assert (response.status_code, response.json()) == (503, {"detail": BUSY, "code": "conversation_owner_unknown", "refused": True})
 
 
-@pytest.mark.parametrize("path,body", [(f"/agents/{AGENT}/chat/stream", {"message": "hi"})] + [
+@pytest.mark.parametrize("path,body", [(f"/agents/{AGENT}/chat/start", {"message": "hi"})] + [
     (path, body) for method, path, body in PLANS if method == "POST" and body and "plan" in body
 ])
 async def test_an_agent_without_a_grant(client, fake_db, fake_redis, began, as_role, path, body):  # noqa: F811
@@ -44,7 +44,7 @@ async def test_an_agent_without_a_grant(client, fake_db, fake_redis, began, as_r
     as_role("Viewer", "ann")
     response = await client.post(path, json=body)
     assert response.status_code == 403
-    assert response.json() == {"detail": "Not allowed to use this agent", "code": "agent_not_allowed"}
+    assert response.json() == {"detail": "Not allowed to use this agent", "code": "agent_not_allowed", "refused": True}
 
 
 @pytest.mark.parametrize("path,body", START)
@@ -69,7 +69,7 @@ async def test_a_plan_that_is_deleted_meanwhile(client, fake_db, as_role, monkey
     as_role("Builder", "ann")
     response = await client.request(change, f"/deep-agent/conversations/{CONV}")
     assert (response.status_code, response.json()) == (
-        404, {"detail": "Conversation not found", "code": "conversation_not_found"})
+        404, {"detail": "Conversation not found", "code": "conversation_not_found", "refused": True})
 
 
 @pytest.mark.parametrize("kind", CODES)

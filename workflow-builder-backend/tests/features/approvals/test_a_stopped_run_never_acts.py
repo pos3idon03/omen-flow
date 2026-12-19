@@ -528,7 +528,7 @@ async def test_a_plan_at_work(plan, team, client, fake_redis, which):  # noqa: F
     team.says(asks(call("create_note", "c1", text="hi")), asks(call("send_mail", "c2", **MAIL)), "B.", "C.")
     task = asyncio.create_task(plan())
     await reached(gate)
-    [step] = thread_lock._held
+    [step] = [thread for thread in thread_lock._held if thread != "plan-run-r1"]  # the plan holds its own
     paths = paths_of_the_plan(lambda: [{"thread_id": step}])
     assert (await press(client, paths[which]))[0]
     assert (await ended(task))["status"] == "terminated"

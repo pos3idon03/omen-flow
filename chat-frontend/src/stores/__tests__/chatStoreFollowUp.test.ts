@@ -10,10 +10,6 @@ vi.mock('../../api/history', () => ({
   updateConversation: vi.fn().mockResolvedValue({}),
   deleteConversation: vi.fn(),
   fetchMessages: vi.fn().mockResolvedValue({ messages: [], has_more: false }),
-  saveMessage: vi.fn().mockResolvedValue({
-    id: 'msg-db-1', chat_id: 'c1', query: '', response: '',
-    order_number: 1, message_type: 'pending', created_at: new Date().toISOString(),
-  }),
   updateMessage: vi.fn().mockResolvedValue({}),
 }));
 
@@ -22,22 +18,18 @@ vi.mock('../../api/runs', () => ({
   resumeRun: vi.fn(),
   getRunStatus: vi.fn(),
   terminateRun: vi.fn(),
-  subscribeRunEvents: vi.fn().mockReturnValue(new AbortController()),
+  followRun: vi.fn().mockReturnValue(new AbortController()),
 }));
 
 vi.mock('../../api/chat', () => ({
   uploadAttachment: vi.fn(),
   terminateThread: vi.fn(),
-  matchWorkflowRoute: vi.fn().mockResolvedValue({
-    matched_workflow: { id: 'wf-routed', name: 'Routed Workflow', description: 'auto-routed' },
-    alternatives: [],
-    available_workflows: [],
-  }),
+  startRoute: vi.fn().mockResolvedValue({ run_id: 'route', thread_id: 'th-1', status: 'queued' }),
   generateChatTitle: vi.fn().mockResolvedValue('Generated Title'),
 }));
 
 vi.mock('../../api/agents', () => ({
-  streamAgentChat: vi.fn().mockReturnValue(new AbortController()),
+  startAgentRun: vi.fn().mockResolvedValue({ run_id: 'run-a', thread_id: 'th-agent', status: 'queued' }),
 }));
 
 vi.mock('../../api/observability', () => ({
@@ -50,8 +42,8 @@ vi.mock('../../api/evaluations', () => ({
 
 import { useChatStore } from '../chatStore';
 import { startRun } from '../../api/runs';
-import { matchWorkflowRoute } from '../../api/chat';
-import { streamAgentChat } from '../../api/agents';
+import { startRoute } from '../../api/chat';
+import { startAgentRun } from '../../api/agents';
 
 describe('sendMessage follow-up preserves conversation context', () => {
   beforeEach(() => {
@@ -81,12 +73,10 @@ describe('sendMessage follow-up preserves conversation context', () => {
       positionMode: 'workflows',
       running: false,
       runStartedAt: null,
-      streamingContent: '',
       activeTrajectory: [],
       activeRoutingSteps: [],
       activeDocumentProgress: null,
       completionData: null,
-      pendingRouteMatch: null,
       evaluations: {},
       expectedDuration: null,
       runningConversationIds: new Set(),
@@ -94,8 +84,8 @@ describe('sendMessage follow-up preserves conversation context', () => {
 
     await useChatStore.getState().sendMessage('What about the Q2 invoices?');
 
-    expect(matchWorkflowRoute).not.toHaveBeenCalled();
-    expect(startRun).toHaveBeenCalledWith('wf-1', 'What about the Q2 invoices?', 'th-1', undefined);
+    expect(startRoute).not.toHaveBeenCalled();
+    expect(startRun).toHaveBeenCalledWith('wf-1', 'What about the Q2 invoices?', 'th-1', undefined, { conversation_id: 'c1', message_id: undefined, request_id: expect.any(String) });
   });
 
   it('uses agentId from conversation metadata on follow-up when global state is cleared', async () => {
@@ -120,12 +110,10 @@ describe('sendMessage follow-up preserves conversation context', () => {
       positionMode: 'workflows',
       running: false,
       runStartedAt: null,
-      streamingContent: '',
       activeTrajectory: [],
       activeRoutingSteps: [],
       activeDocumentProgress: null,
       completionData: null,
-      pendingRouteMatch: null,
       evaluations: {},
       expectedDuration: null,
       runningConversationIds: new Set(),
@@ -133,20 +121,19 @@ describe('sendMessage follow-up preserves conversation context', () => {
 
     await useChatStore.getState().sendMessage('What about Q3?');
 
-    expect(matchWorkflowRoute).not.toHaveBeenCalled();
+    expect(startRoute).not.toHaveBeenCalled();
     expect(startRun).not.toHaveBeenCalled();
-    expect(streamAgentChat).toHaveBeenCalledWith(
+    expect(startAgentRun).toHaveBeenCalledWith(
       'agent-1',
       'What about Q3?',
-      expect.any(Function),
-      expect.any(Function),
-      expect.any(Function),
       'th-agent',
       undefined,
+      undefined,
+      { conversation_id: 'c1', message_id: undefined, request_id: expect.any(String) },
     );
   });
 
-  it('passes jobPositionId from conversation to matchWorkflowRoute on auto-mode follow-up without workflow', async () => {
+  it('passes jobPositionId from conversation to startRoute on auto-mode follow-up without workflow', async () => {
     useChatStore.setState({
       conversations: [{
         id: 'c1', title: 'Chat', mode: 'auto',
@@ -166,12 +153,10 @@ describe('sendMessage follow-up preserves conversation context', () => {
       positionMode: 'workflows',
       running: false,
       runStartedAt: null,
-      streamingContent: '',
       activeTrajectory: [],
       activeRoutingSteps: [],
       activeDocumentProgress: null,
       completionData: null,
-      pendingRouteMatch: null,
       evaluations: {},
       expectedDuration: null,
       runningConversationIds: new Set(),
@@ -179,10 +164,8 @@ describe('sendMessage follow-up preserves conversation context', () => {
 
     await useChatStore.getState().sendMessage('Find EU tenders');
 
-    expect(matchWorkflowRoute).toHaveBeenCalledWith(
-      'Find EU tenders',
-      undefined,
-      expect.objectContaining({ jobPositionId: 'jp-1' }),
+    expect(startRoute).toHaveBeenCalledWith(
+      'Find EU tenders', undefined, expect.anything(), expect.objectContaining({ job_position_id: 'jp-1' }),
     );
   });
 

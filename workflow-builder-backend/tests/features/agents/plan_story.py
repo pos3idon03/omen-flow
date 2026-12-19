@@ -3,7 +3,9 @@
 import asyncio
 import json
 import re
+import uuid
 from contextlib import contextmanager
+from datetime import UTC, datetime
 
 from app.features.agents import deep_agent_orchestrator
 from app.features.workflow import agent_tester, pause_gate, run_event_stream
@@ -14,6 +16,19 @@ PLAN = {"steps": [
     {"step_number": n, "agent_id": f"a-{n}", "agent_name": name, "description": f"do {n}", "expected_input": given}
     for n, name, given in ((1, "Ann", "look"), (2, "Bob", ""), (3, "Cleo", "note"))
 ]}
+
+
+def waits(fake_db, conversation_id: str, plan: dict, asks: int | None = None) -> None:
+    """The conversation has this plan, which waits for an approval, or for the answer to the question of step ``asks``."""
+    fake_db.seed("deep_agent_messages", {
+        "id": str(uuid.uuid4()), "conversation_id": conversation_id, "role": "assistant", "content": json.dumps(plan),
+        "message_type": "plan", "metadata": {"saves_approval": True}, "created_at": datetime.now(UTC).isoformat(),
+    })
+    if asks:
+        fake_db.seed("deep_agent_messages", {
+            "id": str(uuid.uuid4()), "conversation_id": conversation_id, "role": "assistant", "content": "Which one?",
+            "message_type": "message", "metadata": {"step": asks}, "created_at": datetime.now(UTC).isoformat(),
+        })
 
 
 def ends(text: str) -> list:
@@ -49,8 +64,6 @@ class PlanStory:
             if isinstance(part, BaseException):
                 raise part
             if isinstance(part, dict):
-                yield f"data: {json.dumps(part)}\n\n"
-            elif isinstance(part, str):
                 yield part
             else:
                 await part()

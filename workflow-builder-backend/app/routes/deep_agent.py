@@ -1,6 +1,7 @@
 """Deep-agent orchestrator endpoints: plan, execute, and conversation persistence."""
 
-import uuid
+from functools import partial
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
@@ -20,17 +21,18 @@ from app.dtos.deep_agent_orchestrator_dto import (
     StartDeepAgentRunResponse,
     UpdateDeepAgentConversationRequest,
 )
+from app.features.agents import plan_conversation, planning_runs
 from app.features.agents.agent_access_manager import ensure_may_use
-from app.features.agents.deep_agent_orchestrator import stream_plan
 from app.features.agents.step_tools import ensure_allowed
 from app.features.auth import ownership
 from app.features.auth.context import AuthContext
 from app.features.auth.dependencies import get_auth_context
+from app.features.queue import queue_manager
 from app.features.shared_files import whose
-from app.features.workflow.run_event_stream import set_run_owner
 from app.routes.owned import may_follow, own_plan, own_run, sse_of_run
-from app.routes.refusal import NOT_QUEUED, Refusal
-from app.utils.errors import ConversationNotFoundError, ConversationRefusedError, WorkflowBuilderError, text_for_people
+from app.routes.queue_once import queue_once, sent
+from app.routes.refusal import Refusal
+from app.utils.errors import ConversationNotFoundError, text_for_people
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -50,47 +52,9 @@ async def _owner_of_plan_to_run(
     return owner
 
 
-# ---------------------------------------------------------------------------
-# Plan streaming
-# ---------------------------------------------------------------------------
-
-
-# What a client knows of a file is what its upload said. What the file holds the server reads itself.
-_UPLOADED = {"file_url", "file_type", "mime_type", "original_name", "storage_path", "image_url"}
-
-
-@router.post("/plan/stream")
-async def plan_stream(
-    request: DeepAgentPlanRequest,
-    ctx: AuthContext = Depends(get_auth_context),
-):
-    """SSE endpoint: generate an execution plan from user intent."""
-    try:
-        owner = await ownership.require_plan(request.conversation_id, ctx) if request.conversation_id else ctx.user_id
-        attachments = [a.model_dump(include=_UPLOADED) for a in request.attachments]
-        whose.check_read(attachments, owner)
-        history = [m.model_dump() for m in request.conversation_history]
-        stream = stream_plan(
-            intent=request.intent,
-            conversation_history=history,
-            user_id=ctx.user_id,
-            has_full_agent_access=ctx.has_full_agent_access(),
-            conversation_id=request.conversation_id,
-            agent_ids=request.agent_ids,
-            origin=request.origin,
-            owner=owner,
-            attachments=attachments,
-        )
-        return StreamingResponse(
-            stream,
-            media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
-        )
-    except WorkflowBuilderError as exc:
-        raise Refusal(exc)
-    except Exception as exc:
-        logger.error("Deep agent plan stream error: %s", type(exc).__name__)
-        raise HTTPException(status_code=500, detail=text_for_people(exc))
+def _rights(ctx: AuthContext) -> dict[str, Any]:
+    """Of the caller, who can be an administrator, for the worker to look at again."""
+    return {"user_id": ctx.user_id, "may_use_all": ctx.has_full_agent_access()}
 
 
 # ---------------------------------------------------------------------------
@@ -98,34 +62,64 @@ async def plan_stream(
 # ---------------------------------------------------------------------------
 
 
+# What a client knows of a file is what its upload said. What the file holds the server reads itself.
+_UPLOADED = {"file_url", "file_type", "mime_type", "original_name", "storage_path", "image_url"}
+
+
+@router.post("/plan/start", response_model=StartDeepAgentRunResponse)
+async def start_planning(
+    request: DeepAgentPlanRequest,
+    ctx: AuthContext = Depends(get_auth_context),
+):
+    """Save what the person wrote and enqueue the making of a plan. Its events come on ``/runs/{run_id}/events``."""
+    attachments = [a.model_dump(include=_UPLOADED) for a in request.attachments]
+
+    async def owner_of_files() -> str:
+        owner = await ownership.require_plan(request.conversation_id, ctx)
+        whose.check_read(attachments, owner)
+        return owner
+
+    async def queue(run_id: str, owner: str) -> StartDeepAgentRunResponse:
+        async with plan_conversation.asked(
+            run_id, request.conversation_id, owner, request.intent, request.message_type, attachments,
+        ), plan_conversation.in_chat(
+            run_id, request.chat_conversation_id and str(request.chat_conversation_id), ctx.user_id,
+            request.intent, attachments, request.conversation_id,
+        ) as message_id:
+            await sent(run_id, queue_manager.enqueue_planning(
+                "run_deep_agent_plan", run_id, request.conversation_id,
+                owner=owner, user_id=ctx.user_id, has_full_agent_access=ctx.has_full_agent_access(),
+                agent_ids=request.agent_ids, origin=request.origin,
+            ))
+        return StartDeepAgentRunResponse(
+            run_id=run_id, conversation_id=request.conversation_id, message_id=message_id,
+        )
+
+    return await queue_once(StartDeepAgentRunResponse, request.request_id, ctx, owner_of_files, queue)
+
+
 @router.post("/runs/start", response_model=StartDeepAgentRunResponse)
 async def start_run(
     request: StartDeepAgentRunRequest,
     ctx: AuthContext = Depends(get_auth_context),
 ):
-    """Enqueue a deep-agent plan execution. Returns immediately with a run_id."""
-    from app.features.queue.queue_manager import enqueue_deep_agent_execute
+    """Approve the plan that waits and enqueue its execution. Returns immediately with a run_id."""
+    async def queue(run_id: str, owner: str) -> StartDeepAgentRunResponse:
+        async with plan_conversation.approved(run_id, request.conversation_id, request.plan):
+            await sent(run_id, queue_manager.enqueue_deep_agent_execute(
+                run_id=run_id,
+                plan=request.plan.model_dump(),
+                conversation_id=request.conversation_id,
+                user_id=owner,
+                original_intent=request.original_intent,
+                origin=request.origin,
+                rights=_rights(ctx),
+            ))
+        return StartDeepAgentRunResponse(run_id=run_id, conversation_id=request.conversation_id)
 
-    run_id = uuid.uuid4().hex
-
-    try:
-        owner = await _owner_of_plan_to_run(request, ctx)
-        await set_run_owner(run_id, owner)
-        await enqueue_deep_agent_execute(
-            run_id=run_id,
-            plan=request.plan.model_dump(),
-            conversation_id=request.conversation_id,
-            user_id=owner,
-            original_intent=request.original_intent,
-            origin=request.origin,
-        )
-    except ConversationRefusedError as exc:
-        raise Refusal(exc)
-    except Exception as exc:
-        logger.error("Deep agent run not queued: %s", type(exc).__name__)
-        raise HTTPException(status_code=503, detail=NOT_QUEUED)
-
-    return StartDeepAgentRunResponse(run_id=run_id, status="queued")
+    return await queue_once(
+        StartDeepAgentRunResponse, request.request_id, ctx, partial(_owner_of_plan_to_run, request, ctx), queue,
+    )
 
 
 @router.post("/runs/resume", response_model=StartDeepAgentRunResponse)
@@ -133,32 +127,31 @@ async def resume_run(
     request: ResumeDeepAgentRunRequest,
     ctx: AuthContext = Depends(get_auth_context),
 ):
-    """Enqueue a deep-agent plan resume. Returns immediately with a run_id."""
-    from app.features.queue.queue_manager import enqueue_deep_agent_resume
+    """Save the answer to a paused plan and enqueue what goes on. Returns immediately with a run_id."""
+    async def queue(run_id: str, owner: str) -> StartDeepAgentRunResponse:
+        async with plan_conversation.answered(
+            run_id, request.conversation_id, request.plan, request.resume_from_step, request.user_answer, request.asked_by,
+        ) as asker:
+            await sent(run_id, queue_manager.enqueue_deep_agent_resume(
+                run_id=run_id,
+                plan=request.plan.model_dump(),
+                conversation_id=request.conversation_id,
+                user_id=owner,
+                original_intent=request.original_intent,
+                resume_from_step=request.resume_from_step,
+                user_answer=request.user_answer,
+                prior_context=request.prior_context,
+                origin=request.origin,
+                job_id=run_id,
+                asker=asker,
+                rights=_rights(ctx),
+            ))
+        return StartDeepAgentRunResponse(run_id=run_id, conversation_id=request.conversation_id)
 
-    run_id = uuid.uuid4().hex
-
-    try:
-        owner = await _owner_of_plan_to_run(request, ctx, request.resume_from_step)
-        await set_run_owner(run_id, owner)
-        await enqueue_deep_agent_resume(
-            run_id=run_id,
-            plan=request.plan.model_dump(),
-            conversation_id=request.conversation_id,
-            user_id=owner,
-            original_intent=request.original_intent,
-            resume_from_step=request.resume_from_step,
-            user_answer=request.user_answer,
-            prior_context=request.prior_context,
-            origin=request.origin,
-        )
-    except ConversationRefusedError as exc:
-        raise Refusal(exc)
-    except Exception as exc:
-        logger.error("Deep agent resume not queued: %s", type(exc).__name__)
-        raise HTTPException(status_code=503, detail=NOT_QUEUED)
-
-    return StartDeepAgentRunResponse(run_id=run_id, status="queued")
+    return await queue_once(
+        StartDeepAgentRunResponse, request.request_id, ctx,
+        partial(_owner_of_plan_to_run, request, ctx, request.resume_from_step), queue,
+    )
 
 
 @router.get("/runs/{run_id}/events")
@@ -255,8 +248,9 @@ async def list_conversations(
     convs = await dal.list_conversations(
         user_id=ctx.user_id, limit=limit, offset=offset,
     )
+    running = await planning_runs.running([c["id"] for c in convs])
     return DeepAgentConversationListResponse(
-        conversations=[_to_conv_response(c) for c in convs],
+        conversations=[_to_conv_response({**c, "running_run_id": running.get(c["id"])}) for c in convs],
         total=len(convs),
     )
 
@@ -269,13 +263,13 @@ async def get_conversation(
     conversation_id: str,
     owner: str = Depends(own_plan),
 ):
-    """Return a deep-agent conversation with its messages."""
-    conv = await dal.get_conversation(conversation_id, user_id=owner)
+    """Return a deep-agent conversation with its messages, and the run that works for it."""
+    running = (await planning_runs.running([conversation_id])).get(conversation_id)  # first: see ``get_chat_history``
+    messages = await plan_conversation.settled(conversation_id, owner)
+    conv = await dal.get_conversation(conversation_id, user_id=owner)  # last: what is settled can change its status
     if not conv:
         raise Refusal(ConversationNotFoundError())
-    messages = await dal.list_messages(conversation_id)
-    conv["messages"] = messages
-    return _to_conv_response(conv)
+    return _to_conv_response({**conv, "messages": messages, "running_run_id": running})
 
 
 @router.patch(
@@ -302,10 +296,11 @@ async def delete_conversation(
     conversation_id: str,
     owner: str = Depends(own_plan),
 ):
-    """Delete a deep-agent conversation."""
+    """Delete a deep-agent conversation, and stop what runs or waits for it."""
     deleted = await dal.delete_conversation(conversation_id, user_id=owner)
     if not deleted:
         raise Refusal(ConversationNotFoundError())
+    await planning_runs.forget(conversation_id)
 
 
 @router.post(
@@ -333,13 +328,7 @@ async def save_message(
     msg = await dal.save_message(data)
 
     if body.role == "user" and not conv.get("initial_query"):
-        try:
-            await dal.update_conversation(
-                conversation_id, user_id=owner,
-                data={"initial_query": body.content[:120]},
-            )
-        except Exception:
-            pass
+        await plan_conversation.note_first_query(conversation_id, owner, body.content)
 
     return DeepAgentMessageResponse(**msg)
 
@@ -358,5 +347,6 @@ def _to_conv_response(row: dict) -> DeepAgentConversationResponse:
         title=row.get("title", ""),
         status=row.get("status", "planning"),
         created_at=row.get("created_at"),
+        running_run_id=row.get("running_run_id"),
         messages=messages,
     )

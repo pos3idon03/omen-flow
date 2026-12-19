@@ -11,10 +11,6 @@ vi.mock('../api/history', () => ({
   updateConversation: vi.fn().mockResolvedValue({}),
   deleteConversation: vi.fn(),
   fetchMessages: vi.fn().mockResolvedValue({ messages: [], has_more: false }),
-  saveMessage: vi.fn().mockResolvedValue({
-    id: 'msg-db-1', chat_id: 'c1', query: '', response: '',
-    order_number: 1, message_type: 'pending', created_at: new Date().toISOString(),
-  }),
   updateMessage: vi.fn().mockResolvedValue({}),
 }));
 
@@ -23,7 +19,7 @@ vi.mock('../api/runs', () => ({
   resumeRun: vi.fn(),
   getRunStatus: vi.fn(),
   terminateRun: vi.fn(),
-  subscribeRunEvents: vi.fn().mockReturnValue(new AbortController()),
+  followRun: vi.fn().mockReturnValue(new AbortController()),
 }));
 
 vi.mock('../api/chat', () => ({
@@ -60,12 +56,10 @@ function seedNewConversation() {
     selectedJobPositionId: 'jp-1',
     running: false,
     runStartedAt: null,
-    streamingContent: '',
     activeTrajectory: [],
     activeRoutingSteps: [],
     activeDocumentProgress: null,
     completionData: null,
-    pendingRouteMatch: null,
     evaluations: {},
     expectedDuration: null,
     runningConversationIds: new Set(),
@@ -161,12 +155,10 @@ describe('generateChatTitle integration', () => {
       selectedJobPositionId: null,
       running: false,
       runStartedAt: null,
-      streamingContent: '',
       activeTrajectory: [],
       activeRoutingSteps: [],
       activeDocumentProgress: null,
       completionData: null,
-      pendingRouteMatch: null,
       evaluations: {},
       expectedDuration: null,
       runningConversationIds: new Set(),
@@ -237,12 +229,10 @@ describe('_executeWorkflow title generation', () => {
       selectedJobPositionId: 'jp-1',
       running: false,
       runStartedAt: null,
-      streamingContent: '',
       activeTrajectory: [],
       activeRoutingSteps: [],
       activeDocumentProgress: null,
       completionData: null,
-      pendingRouteMatch: null,
       evaluations: {},
       expectedDuration: null,
       runningConversationIds: new Set(),

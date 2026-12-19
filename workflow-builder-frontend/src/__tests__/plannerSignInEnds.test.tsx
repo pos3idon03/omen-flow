@@ -1,33 +1,26 @@
 import { useState } from 'react';
 import { expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import AgentPlannerChatPanel from '../components/agents/AgentPlannerChatPanel';
-import { streamAgentPlanner } from '../api/agents';
+import { startAgentPlanner } from '../api/agents';
+import { withdrawRequest } from '../api/runs';
 
-vi.mock('../api/agents', async (original) => ({
-  ...(await original<typeof import('../api/agents')>()),
-  streamAgentPlanner: vi.fn(),
-  createPlannerConversation: vi.fn().mockResolvedValue({ id: 'c' }),
-  getPlannerConversation: vi.fn().mockResolvedValue({ id: 'c', messages: [] }),
-  savePlannerMessage: vi.fn().mockResolvedValue({}),
-}));
+vi.mock('../api/agents');
+vi.mock('../api/runs');
 
-/** As the page does: the conversation that the panel has begun is the one on the screen. */
 function Page() {
   const [id, setId] = useState<string | null>(null);
   return <AgentPlannerChatPanel conversationId={id} onConversationCreated={setId} />;
 }
 
+// With 500 the server can have begun, and may not say it here: then the text is not ready to be sent twice.
 it.each([[401, 'Build a support agent'], [500, '']])('a text that is refused with %s leaves "%s" in the box', async (status, left) => {
-  Element.prototype.scrollIntoView = vi.fn();
-  vi.mocked(streamAgentPlanner).mockImplementation((_request, _onEvent, onError) => {
-    setTimeout(() => onError(Object.assign(new Error('Refused'), { status })));
-    return new AbortController();
-  });
+  vi.mocked(startAgentPlanner).mockRejectedValue(Object.assign(new Error('Refused'), { status }));
+  vi.mocked(withdrawRequest).mockRejectedValue(Object.assign(new Error('Not Found'), { status: 404 }));
   render(<Page />);
   const box = screen.getByRole('textbox');
   await userEvent.type(box, 'Build a support agent{Enter}');
-  expect(await screen.findByText('Refused')).toBeInTheDocument();
-  await waitFor(() => expect(box).toHaveValue(left));
+  expect(await screen.findByRole('alert')).toHaveTextContent(status === 401 ? 'Refused' : /may have received this/);
+  expect(box).toHaveValue(left);
 });

@@ -8,18 +8,15 @@ import { useChatStore } from '../stores/chatStore';
 import { useDeepAgentStore } from '../stores/deepAgentStore';
 import { contents, CONVERSATION, openPage } from './chatPage';
 import { forget, history, records } from './chatServer';
+import { refused, restart } from './planServer';
 
 vi.mock('../api/history', async () => (await import('./chatServer')).history);
 vi.mock('../api/chat', () => ({
-  uploadAttachment: vi.fn(), terminateThread: vi.fn(), matchWorkflowRoute: vi.fn(), generateChatTitle: vi.fn().mockResolvedValue('Title'),
+  uploadAttachment: vi.fn(), terminateThread: vi.fn(), startRoute: vi.fn(), generateChatTitle: vi.fn().mockResolvedValue('Title'),
 }));
 vi.mock('../api/jobPositions', () => ({ getJobPosition: vi.fn().mockResolvedValue({ id: 'jp', agents: [{ id: 'a1' }] }) }));
 vi.mock('../api/approvals', () => ({ listApprovals: vi.fn().mockResolvedValue({ to_give: [], to_receive: [], done: [] }) }));
-vi.mock('../api/deepAgent', () => ({
-  streamDeepAgentPlan: vi.fn(), startDeepAgentRun: vi.fn(), resumeDeepAgentRun: vi.fn(), subscribeDeepAgentRunEvents: vi.fn(),
-  getDeepAgentRunStatus: vi.fn(), terminateDeepAgentRun: vi.fn(), createDeepAgentConversation: vi.fn(),
-  saveDeepAgentMessage: vi.fn(), getDeepAgentConversation: vi.fn(),
-}));
+vi.mock('../api/deepAgent', async () => (await import('./planServer')).planApi);
 
 const PLANNING = { ...CONVERSATION, workflowId: undefined, conversationType: 'free_planning' as const, jobPositionId: 'jp', planId: 'A' };
 const plans = () => useDeepAgentStore.getState();
@@ -39,11 +36,10 @@ const sendIt = () => userEvent.type(box(), 'Now a poem{Enter}');
 
 beforeEach(() => {
   vi.clearAllMocks();
+  restart();
   forget();
   Element.prototype.scrollIntoView = vi.fn();
   useDeepAgentStore.setState(useDeepAgentStore.getInitialState(), true);
-  vi.mocked(api.saveDeepAgentMessage).mockResolvedValue({} as never);
-  vi.mocked(api.streamDeepAgentPlan).mockReturnValue(new AbortController());
 });
 
 describe('a message while the plan of the conversation is at work or waits', () => {
@@ -63,9 +59,9 @@ describe('a message while the plan of the conversation is at work or waits', () 
     expect(screen.getByRole('link', { name: 'Open the plan' })).toHaveAttribute('href', '/deep-agent/A');
     expect(box()).toHaveValue('Now a poem');
     expect(contents()).toEqual(['user: Plan it']);
-    expect(records.map((r) => r.message_type)).toEqual(['withdrawn']);
+    expect(records).toEqual([]);
     expect(plans()).toBe(before);
-    expect(api.streamDeepAgentPlan).not.toHaveBeenCalled();
+    expect(api.startPlanning).not.toHaveBeenCalled();
     expect(api.resumeDeepAgentRun).not.toHaveBeenCalled();
   });
 
@@ -81,7 +77,7 @@ describe('a message while the plan of the conversation is at work or waits', () 
     await open({ conversationId: 'B', planStatus: 'done' });
     await sendIt();
     expect(await screen.findByRole('alert')).toHaveTextContent(/not known/);
-    expect(api.streamDeepAgentPlan).not.toHaveBeenCalled();
+    expect(api.startPlanning).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -89,7 +85,7 @@ describe('a message while the plan of the conversation is at work or waits', () 
   ])('is sent when nothing would be lost: %s', async (planStatus, more) => {
     await open({ planStatus, ...more });
     await sendIt();
-    await vi.waitFor(() => expect(api.streamDeepAgentPlan).toHaveBeenCalled());
+    await vi.waitFor(() => expect(api.startPlanning).toHaveBeenCalled());
     expect(contents()).toEqual(['user: Plan it', 'user: Now a poem']);
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(useChatStore.getState().running).toBe(false);
@@ -111,7 +107,7 @@ describe('a message while a plan of another conversation is made or waits', () =
       expect(screen.getByRole('link', { name: 'Open the plan' })).toHaveAttribute('href', '/deep-agent/B');
       expect(box()).toHaveValue('Now a poem');
       expect(plans()).toBe(before);
-      expect(api.streamDeepAgentPlan).not.toHaveBeenCalled();
+      expect(api.startPlanning).not.toHaveBeenCalled();
       expect(api.getDeepAgentConversation).not.toHaveBeenCalled();
       cleanup();
     }
@@ -134,7 +130,7 @@ describe('a message while a plan of another conversation is made or waits', () =
     useChatStore.setState({ conversations: useChatStore.getState().conversations.map((c) => ({ ...c, planId: undefined })) });
     vi.mocked(api.createDeepAgentConversation).mockResolvedValue({ id: 'C' } as never);
     await sendIt();
-    await vi.waitFor(() => expect(api.streamDeepAgentPlan).toHaveBeenCalled());
+    await vi.waitFor(() => expect(api.startPlanning).toHaveBeenCalled());
     expect(api.terminateDeepAgentRun).not.toHaveBeenCalled();
   });
 });
@@ -143,7 +139,7 @@ describe('a conversation after a reload', () => {
   const reload = () => openPage({ ...PLANNING, planId: undefined });
   const planId = () => useChatStore.getState().getActiveConversation()?.planId;
 
-  it('still knows its plan, also when later messages were refused', async () => {
+  it('still knows its plan, also when a later message was refused', async () => {
     await open({ conversationId: null });
     useChatStore.setState({ conversations: [{ ...PLANNING, planId: undefined }] });
     vi.mocked(api.createDeepAgentConversation).mockResolvedValue({ id: 'C' } as never);
@@ -154,9 +150,43 @@ describe('a conversation after a reload', () => {
 
     await sendIt();
     expect(await screen.findByRole('alert')).toHaveTextContent(/still at work/);
-    records.shift();
     await reload();
     expect(planId()).toBe('C');
+  });
+
+  it('has the message once, whose row the server has written with the start of the plan', async () => {
+    await open({ conversationId: null });
+    useChatStore.setState({ conversations: [{ ...PLANNING, planId: undefined }] });
+    await sendIt();
+    await vi.waitFor(() => expect(vi.mocked(api.startPlanning).mock.calls[0][3]).toMatchObject({ chatConversationId: 'c1' }));
+    await act(() => useChatStore.getState().switchConversation('c1'));
+    expect(contents()).toEqual(['user: Now a poem']);
+    expect(useChatStore.getState().getActiveMessages()[0].recordId).toBe(records[0].id);
+    expect(records).toHaveLength(1);
+  });
+
+  it('does not keep a message whose plan was refused: it is in the box of the plan', async () => {
+    vi.mocked(api.startPlanning).mockRejectedValue(refused(503, 'The server is full.'));
+    await open({ conversationId: null });
+    useChatStore.setState({ conversations: [{ ...PLANNING, planId: undefined }] });
+    await sendIt();
+    expect(await screen.findByRole('alert')).toHaveTextContent(/not started.*message box/);
+    expect(screen.getByRole('link', { name: 'Open the plan' })).toHaveAttribute('href', '/deep-agent/A');
+    expect(contents()).toEqual([]);
+    expect(plans().returned?.text).toBe('Now a poem');
+  });
+
+  it('gets a refused message back when its plan is not on the screen any more', async () => {
+    let refuse!: (err: Error) => void;
+    vi.mocked(api.startPlanning).mockReturnValue(new Promise((_, no) => { refuse = no; }));
+    await open({ conversationId: null });
+    useChatStore.setState({ conversations: [{ ...PLANNING, planId: undefined }] });
+    await sendIt();
+    await vi.waitFor(() => expect(api.startPlanning).toHaveBeenCalled());
+    await act(async () => { plans().clear(); refuse(refused(503, 'The server is full.')); });
+    expect(await screen.findByRole('alert')).toHaveTextContent(/not started/);
+    expect(box()).toHaveValue('Now a poem');
+    expect(contents()).toEqual([]);
   });
 
   it('makes a new plan when that one was deleted', async () => {

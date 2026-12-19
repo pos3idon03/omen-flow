@@ -1,5 +1,6 @@
 import { listApprovals } from './approvals';
 import { followRun, getRunStatus, type RunEvent } from './runs';
+import type { Connection } from './sse';
 import { closedReason } from '../utils/closedQuestion';
 import type { Approval } from '../types/approval';
 
@@ -28,6 +29,7 @@ interface ReviewerWatch {
   /** The question was closed without an answer, and the stream did not say so. */
   onClosed: (reason: string) => void;
   onState: (state: ReviewState) => void;
+  onConnection?: (connection: Connection) => void;
 }
 
 /**
@@ -73,6 +75,7 @@ export function waitForReviewer(runId: string, watch: ReviewerWatch): AbortContr
     },
     undefined,
     look,
+    watch.onConnection,
   );
   const timer = setInterval(look, CHECK_MS);
   document.addEventListener('visibilitychange', look);

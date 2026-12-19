@@ -1,7 +1,6 @@
 """An agent's own chat asks a reviewer in the same way as a workflow."""
 
 import asyncio
-import json
 import uuid
 
 import pytest
@@ -10,7 +9,7 @@ from app.features.approvals import approval_resume
 from app.features.auth.context import AuthContext
 from app.features.queue import worker
 from app.features.workflow import agent_tester, reviewer_questions, workflow_executor
-from tests.features.approvals.agent_kit import asks, call
+from tests.features.approvals.agent_kit import asks, call, chat_with_agent
 from tests.features.approvals.test_stop_and_shutdown import Gate, reached, shut_down
 
 SEND = ("send_mail", {"to": "a@example.com"})
@@ -20,16 +19,14 @@ USER = str(uuid.uuid4())
 
 
 @pytest.fixture
-def chat(agents, slack, slack_channel, client, monkeypatch):
+def chat(agents, slack, slack_channel, client, fake_redis, monkeypatch):
     """The agent's chat as the app uses it. ``chat.events`` are those of the last message."""
     ctx = AuthContext(unrestricted=False, user_id=USER, platform_role="Builder")
     monkeypatch.setattr(AuthContext, "dev_unrestricted", classmethod(lambda cls: ctx))
 
-    async def say(text="go", path="/agents/a-1/chat/stream", **body):
+    async def say(text="go", path="/agents/a-1/chat/start", **body):
         body = body or {"message": text, "thread_id": "t-1"}
-        response = await client.post(path, json=body)
-        say.status = response.status_code
-        say.events = [json.loads(x[6:]) for x in response.text.splitlines() if x.startswith("data: ")]
+        say.status, say.events = await chat_with_agent(client, fake_redis, path, body)
         return [e["type"] for e in say.events]
 
     return say
@@ -81,9 +78,9 @@ async def test_typing_and_the_old_buttons_approve_nothing(chat, team, rows):
     await chat()
     for text in ("yes", "approved"):
         await chat(text)
-        assert chat.events == [{"type": "error", "message": WAITING, "code": "waiting_for_reviewer"}]
+        assert chat.events == [{"type": "error", "message": WAITING, "code": "waiting_for_reviewer", "refused": True}]
     await chat(path="/agents/a-1/chat/t-1/resume", decision="approved")
-    assert chat.events == [{"type": "error", "message": WAITING, "code": "waiting_for_reviewer"}]
+    assert chat.events == [{"type": "error", "message": WAITING, "code": "waiting_for_reviewer", "refused": True}]
     assert team.ran == [] and len(rows()) == 1
 
 
@@ -326,24 +323,3 @@ async def test_an_approval_without_a_target_type_is_a_workflows(run, rows, work,
     await client.post(f"/approvals/{rows()[0]['id']}/resolve", json={"decision": "approved"})
     await work()
     assert run.ran == ["guard_approved:send_mail"]
-
-
-async def test_a_chat_is_kept_alive_while_a_tool_works(agents, team, monkeypatch):
-    gate = Gate()
-    monkeypatch.setattr(agent_tester, "_HEARTBEAT_INTERVAL_S", 0.01)
-    team.during["create_note"] = gate
-    team.says(asks(call("create_note", "c1", text="hi")), "Done.")
-    told: list[str] = []
-
-    async def read():
-        async for event in agent_tester.run_standalone_agent_stream("a-1", "go", "t-1"):
-            told.append(event)
-
-    task = asyncio.create_task(read())
-    await reached(gate)
-    before = len(told)
-    await asyncio.sleep(0.05)
-    assert told[before:].count(": keepalive\n\n") >= 2
-    gate.go.set()
-    await task
-    assert '"type": "done"' in told[-1]

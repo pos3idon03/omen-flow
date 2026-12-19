@@ -1,9 +1,10 @@
 """Data access layer for workflow observability events."""
 
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable
+from typing import Any
 
 from app.dal.database import db_manager
+from app.dal.many_rows import all_pages, in_parts
 from app.utils import run_records
 from app.utils.logger import get_logger
 
@@ -12,9 +13,6 @@ logger = get_logger(__name__)
 TABLE = "logger_activity"
 
 _DEFAULT_RANGE_DAYS = 7
-
-# PostgREST default max rows per request is 1000.
-_PAGE_SIZE = 1000
 
 
 def _default_start_date() -> str:
@@ -84,27 +82,16 @@ async def create_activity(data: dict[str, Any]) -> dict[str, Any]:
 
 
 _LIVE_LOOKBACK_HOURS = 24
-_THREADS_PER_REQUEST = 50  # they are part of the address
 
 
 def _hours_ago(hours: int) -> str:
     return (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
 
 
-def _all_pages(query: Callable[[], Any]) -> list[dict[str, Any]]:
-    """Every row of what ``query`` builds, which has an order. PostgREST gives only the first ones of it at a time."""
-    rows: list[dict[str, Any]] = []
-    while True:
-        page = query().range(len(rows), len(rows) + _PAGE_SIZE - 1).execute().data or []
-        rows.extend(page)
-        if len(page) < _PAGE_SIZE:
-            return rows
-
-
 async def list_last_run_records(*, lookback_hours: int = _LIVE_LOOKBACK_HOURS) -> list[dict[str, Any]]:
     """The newest record of a run's life for each thread that has one since then, the newest first."""
     since = _hours_ago(lookback_hours)
-    records = _all_pages(lambda: (
+    records = all_pages(lambda: (
         db_manager.table(TABLE)
         .select("id,thread_id,workflow_id,workflow_name,event_type,error_payload,started_at,created_at")
         .gte("created_at", since)
@@ -122,9 +109,8 @@ async def last_nodes(thread_ids: list[str], *, lookback_hours: int = _LIVE_LOOKB
     """The node that began last on each of these threads. One where none did since then is left out."""
     since = _hours_ago(lookback_hours)
     last: dict[str, str] = {}
-    for start in range(0, len(thread_ids), _THREADS_PER_REQUEST):
-        some = thread_ids[start:start + _THREADS_PER_REQUEST]
-        for record in _all_pages(lambda: (
+    for some in in_parts(thread_ids):
+        for record in all_pages(lambda: (
             db_manager.table(TABLE)
             .select("id,thread_id,node_name")
             .in_("thread_id", some)
@@ -160,4 +146,4 @@ async def list_activities(
 
     if limit is not None:
         return query().range(offset, offset + limit - 1).execute().data or []
-    return _all_pages(query)
+    return all_pages(query)

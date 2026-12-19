@@ -1,7 +1,7 @@
 import { useRef, useEffect, useCallback, useLayoutEffect, type ReactNode } from 'react';
 import { Loader2 } from 'lucide-react';
 import { useChatStore } from '../../stores/chatStore';
-import { isRunningHere, openQuestionIn } from '../../stores/runTurn';
+import { isRunningHere, openProposalIn, openQuestionIn } from '../../stores/runTurn';
 import { isAboutTool } from '../../utils/actionReview';
 import MessageBubble from './MessageBubble';
 import CompletionSummary from './CompletionSummary';
@@ -27,6 +27,7 @@ export default function MessageList({ children }: MessageListProps) {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
   const open = openQuestionIn(messages);
+  const proposal = openProposalIn(messages);
   const lastId = messages[messages.length - 1]?.id;
   // Before the effects of a card that comes with the same change: it scrolls its own top into view.
   useLayoutEffect(() => {
@@ -85,13 +86,13 @@ export default function MessageList({ children }: MessageListProps) {
 
       {loadingHistory && (
         <div className="flex justify-center py-2" data-testid="history-loader">
-          <Loader2 size={20} className="text-spotify-green animate-spin" />
+          <Loader2 size={20} className="text-spotify-green animate-spin motion-reduce:animate-none" />
         </div>
       )}
 
       {messages.map((msg) => {
         // A card shows them instead.
-        if (msg === open && isAboutTool(msg.question?.metadata)) return null;
+        if (msg === proposal || (msg === open && isAboutTool(msg.question?.metadata))) return null;
         if (!msg.closedReason && msg.notificationChannel && msg.notificationChannel !== 'chat') return null;
         return <MessageBubble key={msg.id} message={msg} />;
       })}

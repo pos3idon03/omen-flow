@@ -6,7 +6,6 @@ vi.mock('../api/history', () => ({
   updateConversation: vi.fn(),
   deleteConversation: vi.fn(),
   fetchMessages: vi.fn().mockResolvedValue({ messages: [], has_more: false }),
-  saveMessage: vi.fn().mockResolvedValue({}),
   updateMessage: vi.fn().mockResolvedValue({}),
 }));
 
@@ -15,13 +14,13 @@ vi.mock('../api/runs', () => ({
   resumeRun: vi.fn(),
   getRunStatus: vi.fn(),
   terminateRun: vi.fn(),
-  subscribeRunEvents: vi.fn().mockReturnValue(new AbortController()),
+  followRun: vi.fn().mockReturnValue(new AbortController()),
 }));
 
 vi.mock('../api/chat', () => ({
   uploadAttachment: vi.fn(),
   terminateThread: vi.fn(),
-  matchWorkflowRoute: vi.fn(),
+  startRoute: vi.fn(),
   generateChatTitle: vi.fn().mockResolvedValue('Generated Title'),
 }));
 
@@ -99,11 +98,11 @@ describe('hydrate preserves in-memory messages', () => {
   it('retains locally-created conversations not yet returned by API', async () => {
     useChatStore.setState({
       conversations: [
-        { id: 'local-new', title: 'New Chat', mode: 'auto', messages: [
+        { id: 'c-new', title: 'New Chat', mode: 'auto', messages: [
           { id: 'm1', role: 'user', content: 'Brand new', timestamp: new Date().toISOString() },
         ], createdAt: new Date().toISOString() },
       ],
-      activeConversationId: 'local-new',
+      activeConversationId: 'c-new',
     });
 
     (listConversations as Mock).mockResolvedValue([
@@ -114,7 +113,7 @@ describe('hydrate preserves in-memory messages', () => {
 
     const state = useChatStore.getState();
     expect(state.conversations).toHaveLength(2);
-    const localConv = state.conversations.find((c) => c.id === 'local-new');
+    const localConv = state.conversations.find((c) => c.id === 'c-new');
     expect(localConv).toBeDefined();
     expect(localConv!.messages).toHaveLength(1);
   });

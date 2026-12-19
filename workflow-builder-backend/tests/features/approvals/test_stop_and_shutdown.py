@@ -14,7 +14,7 @@ from app.features.agents import deep_agent_orchestrator
 from app.features.approvals import approval_manager, approval_resume
 from app.features.observability import activity_manager
 from app.features.queue import worker
-from app.features.workflow import agent_tester, reviewer_questions, run_event_stream, thread_lock, workflow_executor
+from app.features.workflow import agent_tester, reviewer_questions, run_event_stream, run_publisher, thread_lock, workflow_executor
 from app.features.workflow.run_event_stream import request_cancellation
 from app.graph.state import WorkflowState
 from app.utils.errors import ApprovalOutOfDateError, ReviewerRequiredError
@@ -592,7 +592,7 @@ async def test_a_replaced_answer_is_not_used_by_a_retry(run, rows, work, slack, 
 
     with monkeypatch.context() as m:
         m.setattr(workflow_executor, "_get_or_compile", broken)
-        telling = slow(m, run_event_stream, "publish_event")
+        telling = slow(m, run_publisher, "publish_event")
         task = asyncio.create_task(work())
         await reached(telling)
         await shut_down(task)
@@ -605,7 +605,7 @@ async def test_a_replaced_answer_is_not_used_by_a_retry(run, rows, work, slack, 
 @pytest.mark.parametrize("cut", ["before", "after"])
 async def test_a_stopped_run_does_not_start_on_the_retry(run, events, monkeypatch, cut):
     """The shutdown comes just before, or just after, the app is told that the run was stopped."""
-    gate, real = Gate(), run_event_stream.publish_event
+    gate, real = Gate(), run_publisher.publish_event
 
     async def publish(run_id, event):
         ends = event["type"] == "terminated" and not gate.reached.is_set()
@@ -615,7 +615,7 @@ async def test_a_stopped_run_does_not_start_on_the_retry(run, events, monkeypatc
         if ends and cut == "after":
             await gate()
 
-    monkeypatch.setattr(run_event_stream, "publish_event", publish)
+    monkeypatch.setattr(run_publisher, "publish_event", publish)
     preparing = slow(monkeypatch, workflow_executor, "retrieve_soul_context")
     task = asyncio.create_task(job())
     await reached(preparing)
@@ -630,7 +630,7 @@ async def test_a_stopped_plan_does_not_start_on_the_retry(plan, events, monkeypa
     args = ("r2", PLAN, "conv-1", "u", "intent")
     plan[0].go.set()
     await request_cancellation("r2")
-    gate = slow(monkeypatch, run_event_stream, "publish_event")
+    gate = slow(monkeypatch, run_publisher, "publish_event")
     task = asyncio.create_task(worker.run_deep_agent_execute({"job_try": 1}, *args))
     await reached(gate)
     await shut_down(task)
@@ -790,13 +790,10 @@ async def test_a_shutdown_while_the_stop_flag_is_read_starts_nothing(run, recwar
     assert run.texts == [] and not [w for w in recwarn if "never awaited" in str(w.message)]
 
 
-async def test_a_stopped_run_stays_stopped_when_its_events_have_expired(run, events, fake_redis, monkeypatch):
+async def test_a_stopped_run_stays_stopped_when_its_events_have_expired(run, events, fake_redis):
     """The worker shut down after the app was told, and came back hours later."""
     await request_cancellation("r1")
-    told = slow(monkeypatch, run_event_stream, "set_run_ttl")
-    task = asyncio.create_task(job())
-    await reached(told)
-    await shut_down(task)
+    await job()
     fake_redis.redis.pass_time(hours=23)
     assert events() and (await job(job_try=2))["status"] == "terminated"
     assert run.texts == [] and events() == ["terminated"]

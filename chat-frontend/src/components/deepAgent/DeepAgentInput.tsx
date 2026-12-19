@@ -1,8 +1,8 @@
-import { useState, useRef, useId, type KeyboardEvent } from 'react';
+import { useEffect, useState, useRef, useId, type KeyboardEvent } from 'react';
 import { Send, Sparkles, Loader2 } from 'lucide-react';
 import { useDeepAgentStore } from '../../stores/deepAgentStore';
 import { useKeptText } from '../../hooks/useKeptText';
-import { usePendingFiles } from '../../hooks/usePendingFiles';
+import { toPending, usePendingFiles } from '../../hooks/usePendingFiles';
 import AttachmentBar from '../shared/AttachmentBar';
 import PendingFiles from '../shared/PendingFiles';
 import VoiceRecorder from '../shared/VoiceRecorder';
@@ -39,6 +39,16 @@ export default function DeepAgentInput({ followUp = false }: DeepAgentInputProps
   } else if (takesFiles && dropped) {
     setDropped(false);
   }
+
+  const returned = useDeepAgentStore((s) => s.returned);
+  const takeReturned = useDeepAgentStore((s) => s.takeReturned);
+  // What the server did not take can be sent again, or not.
+  useEffect(() => {
+    if (!returned) return;
+    setText((now) => now || returned.text);
+    setPendingFiles((now) => (now.length > 0 ? now : toPending(returned.attachments)));
+    takeReturned();
+  }, [returned, takeReturned, setPendingFiles]);
 
   const hasContent = text.trim().length > 0 || hasFiles;
   // A message never goes without a file that the person attached to it.
@@ -130,7 +140,7 @@ export default function DeepAgentInput({ followUp = false }: DeepAgentInputProps
                   transition-opacity duration-200"
               >
                 {running || anyUploading ? (
-                  <Loader2 size={16} className="animate-spin" aria-hidden />
+                  <Loader2 size={16} className="animate-spin motion-reduce:animate-none" aria-hidden />
                 ) : (
                   <Send size={16} aria-hidden />
                 )}

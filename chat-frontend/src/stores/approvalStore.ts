@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { listApprovals, resolveApproval as apiResolve } from '../api/approvals';
 import type { Approval } from '../types/approval';
+import { onSignOut } from './session';
 
 interface ApprovalStore {
   toGive: Approval[];
@@ -86,3 +87,5 @@ export const useApprovalStore = create<ApprovalStore>((set, get) => ({
     set({ toGive: [], toReceive: [], done: [], loading: false, error: null });
   },
 }));
+
+onSignOut(() => useApprovalStore.getState().reset());

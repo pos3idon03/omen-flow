@@ -10,7 +10,8 @@ from app.features.auth.context import AuthContext
 from app.features.auth.dependencies import get_auth_context
 from app.features.scheduler import scheduler_loop
 from app.features.workflow import finished_plans, pause_gate, thread_lock
-from app.features.workflow.run_event_stream import publish_event, request_cancellation
+from app.features.workflow.run_event_stream import request_cancellation
+from app.features.workflow.run_publisher import publish_event
 from app.main import app
 from app.utils.errors import ThreadBusyError
 from tests.features.approvals.test_a_stopped_plan_stays_stopped import (  # noqa: F401

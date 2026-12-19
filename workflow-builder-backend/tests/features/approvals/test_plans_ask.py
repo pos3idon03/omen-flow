@@ -210,11 +210,11 @@ def late(plan, team, monkeypatch):
     async def too_late(*args, **kwargs):
         asked = False
         async for chunk in real(*args, **kwargs):
-            asked = asked or "guard_pending" in chunk
+            asked = asked or chunk["type"] == "guard_pending"
             if not asked:
                 yield chunk
         if asked:
-            yield 'data: {"type": "terminated", "reason": "idle", "message": "time is over"}\n\n'
+            yield {"type": "terminated", "reason": "idle", "message": "time is over"}
 
     monkeypatch.setattr(agent_tester, "_stream_graph_events", too_late)
     three_steps(team, asks(call("create_note", "c2", text="hi")), "Noted.")

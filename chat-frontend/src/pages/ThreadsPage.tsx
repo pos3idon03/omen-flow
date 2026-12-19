@@ -16,7 +16,7 @@ import { useWorkflowStore } from '../stores/workflowStore';
 import { useAuthStore } from '../stores/authStore';
 import { useUIStore } from '../stores/uiStore';
 import { listThreads, type UnifiedThreadRecord, type ThreadsFilterParams } from '../api/history';
-import { deleteDeepAgentConversation } from '../api/deepAgent';
+import { deleteDeepAgentConversation, listRunningPlans } from '../api/deepAgent';
 import { endOfDay, startOfDay } from '../utils/dateFilters';
 import { TYPE_LABELS } from '../constants/threadTypes';
 
@@ -46,6 +46,7 @@ export default function ThreadsPage() {
   const deleteConversation = useChatStore((s) => s.deleteConversation);
   const activeConversationId = useChatStore((s) => s.activeConversationId);
   const conversations = useChatStore((s) => s.conversations);
+  const runningIds = useChatStore((s) => s.runningConversationIds);
   const loadDeepConv = useDeepAgentStore((s) => s.loadConversation);
   const user = useAuthStore((s) => s.user);
   const addToast = useUIStore((s) => s.addToast);
@@ -60,6 +61,7 @@ export default function ThreadsPage() {
   const [loading, setLoading] = useState(false);
   const [totalThreads, setTotalThreads] = useState(0);
   const [failed, setFailed] = useState(false);
+  const [runningPlans, setRunningPlans] = useState(new Map<string, string>());
   const offsetRef = useRef(0);
   /** The latest search. The answer to an older one can come after it, and is not shown. */
   const latestRef = useRef(0);
@@ -143,8 +145,27 @@ export default function ThreadsPage() {
     [allThreads],
   );
 
+  // Read with the list, and again when the person comes back from a plan.
+  useEffect(() => {
+    if (activeDeepAgentId || deepAgentIds.size === 0) return;
+    let isWanted = true;
+    const read = async () => {
+      const plans = await listRunningPlans();
+      if (isWanted) setRunningPlans(plans);
+    };
+    read().catch(() => {}); // the list is right without the marks, too
+    return () => { isWanted = false; };
+  }, [deepAgentIds, activeDeepAgentId]);
+
+  /** The store knows sooner than this list when a run begins or ends. */
+  const threads = useMemo(() => {
+    const known = new Map<string, string | undefined>(conversations.map((c) => [c.id, runningIds.has(c.id) ? c.id : c.runningRunId]));
+    deepAgentIds.forEach((id) => known.set(id, runningPlans.get(id)));
+    return allThreads.map((t) => (known.has(t.id) ? { ...t, running_run_id: known.get(t.id) } : t));
+  }, [allThreads, conversations, runningIds, deepAgentIds, runningPlans]);
+
   const filteredThreads = useMemo(() => {
-    let result = allThreads;
+    let result = threads;
 
     if (filters.jobRoles.length > 0) {
       result = result.filter((t) => {
@@ -165,7 +186,7 @@ export default function ThreadsPage() {
     }
 
     return result;
-  }, [allThreads, filters.jobRoles, filters.types, filters.titles]);
+  }, [threads, filters.jobRoles, filters.types, filters.titles]);
 
   useEffect(() => {
     if (!hydrated) return;

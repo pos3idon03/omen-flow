@@ -50,7 +50,7 @@ def planner(fake_db, monkeypatch):
             return SimpleNamespace(ainvoke=ainvoke), {}
 
         monkeypatch.setattr(deep_agent_orchestrator, "_get_llm_with_fallback", model)
-        events = [json.loads(e[6:]) async for e in deep_agent_orchestrator.stream_plan("go", plan.history, "u")]
+        events = [e async for e in deep_agent_orchestrator.make_plan("go", plan.history, "u")]
         [event] = [e for e in events if e["type"] == "plan"]
         plan.steps = event["plan"]["steps"]
         return plan.steps[0]["tools"]

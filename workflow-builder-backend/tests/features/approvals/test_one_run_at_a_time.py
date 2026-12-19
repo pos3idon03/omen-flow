@@ -9,7 +9,7 @@ from arq import Retry
 from langgraph.graph import END, START, StateGraph
 
 from app.features.queue import worker
-from app.features.workflow import agent_tester, run_event_stream, thread_lock, workflow_executor
+from app.features.workflow import agent_tester, run_publisher, thread_lock, workflow_executor
 from app.graph.state import WorkflowState
 from app.utils.errors import RunLockLostError, RunLockUnavailableError, ThreadBusyError
 from tests.features.approvals.test_stopped_runs import BUSY, SEND, Gate, collect, reached, type_execute, type_job
@@ -146,14 +146,14 @@ async def test_a_worker_shutdown_frees_the_thread(run, store):
 
 async def test_the_next_message_may_follow_the_last_event_at_once(run, store, fake_redis, monkeypatch):
     """The app sends it as soon as it sees ``done`` or ``interrupt``."""
-    real, held = run_event_stream.publish_event, []
+    real, held = run_publisher.publish_event, []
 
     async def publish(run_id, event):
         if event["type"] in ("done", "interrupt"):
             held.append((event["type"], KEY in store.store))
         return await real(run_id, event)
 
-    monkeypatch.setattr(run_event_stream, "publish_event", publish)
+    monkeypatch.setattr(run_publisher, "publish_event", publish)
     await type_job("go")
     run.plan = [SEND]
     await type_job("and now")
@@ -251,7 +251,7 @@ async def test_an_agent_chat_holds_the_thread_too(run, fake_db, store, monkeypat
     first = asyncio.create_task(collect(agent_tester.run_standalone_agent_stream("a-1", "go", "t-1")))
     await reached(gate)
     second = await collect(agent_tester.run_standalone_agent_stream("a-1", "approved", "t-1"))
-    assert second == [{"type": "error", "message": BUSY, "code": "thread_busy"}]  # a bot tells it apart by the code
+    assert second == [{"type": "error", "message": BUSY, "code": "thread_busy", "refused": True}]  # a bot tells it apart by the code
     gate.go.set()
     await first
     assert KEY not in store.store

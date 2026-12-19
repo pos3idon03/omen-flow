@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { streamDeepAgentPlan, createDeepAgentConversation } from '../api/deepAgent';
+import { startPlanning, createDeepAgentConversation } from '../api/deepAgent';
 import { startRun } from '../api/runs';
 import ChatView from '../components/chat/ChatView';
 import DeepAgentInput from '../components/deepAgent/DeepAgentInput';
@@ -11,15 +11,11 @@ import { forget } from './chatServer';
 
 vi.mock('../api/history', async () => (await import('./chatServer')).history);
 vi.mock('../api/chat', () => ({
-  uploadAttachment: vi.fn(), terminateThread: vi.fn(), matchWorkflowRoute: vi.fn(), generateChatTitle: vi.fn().mockResolvedValue('T'),
+  uploadAttachment: vi.fn(), terminateThread: vi.fn(), startRoute: vi.fn(), generateChatTitle: vi.fn().mockResolvedValue('T'),
 }));
-vi.mock('../api/runs', () => ({
-  startRun: vi.fn(), resumeRun: vi.fn(), getRunStatus: vi.fn(), terminateRun: vi.fn(), subscribeRunEvents: vi.fn(), followRun: vi.fn(),
-}));
+vi.mock('../api/runs', async () => (await import('./chatServer')).runs);
 vi.mock('../api/approvals', () => ({ listApprovals: vi.fn().mockResolvedValue({ to_give: [], to_receive: [], done: [] }) }));
-vi.mock('../api/deepAgent', () => ({
-  streamDeepAgentPlan: vi.fn(), createDeepAgentConversation: vi.fn(), saveDeepAgentMessage: vi.fn(),
-}));
+vi.mock('../api/deepAgent', () => ({ startPlanning: vi.fn(), createDeepAgentConversation: vi.fn() }));
 
 const LONG = 'Ωmega <b>🙂</b>\n'.repeat(4_000).trim();
 
@@ -29,7 +25,7 @@ beforeEach(() => {
   Element.prototype.scrollIntoView = vi.fn();
   vi.mocked(startRun).mockReturnValue(new Promise(() => {}));
   vi.mocked(createDeepAgentConversation).mockResolvedValue({ id: 'A' } as never);
-  vi.mocked(streamDeepAgentPlan).mockReturnValue(new AbortController());
+  vi.mocked(startPlanning).mockReturnValue(new Promise(() => {}));
   useDeepAgentStore.setState(useDeepAgentStore.getInitialState(), true);
 });
 
@@ -38,7 +34,7 @@ describe.each([
     await openPage(CONVERSATION);
     render(<MemoryRouter><ChatView /></MemoryRouter>);
   }, () => vi.mocked(startRun).mock.calls.map((call) => call[1])],
-  ['the box for a plan', async () => { render(<DeepAgentInput />); }, () => vi.mocked(streamDeepAgentPlan).mock.calls.map((call) => call[0])],
+  ['the box for a plan', async () => { render(<DeepAgentInput />); }, () => vi.mocked(startPlanning).mock.calls.map((call) => call[1])],
 ] as [string, () => Promise<void>, () => unknown[]][])('a text in %s', (_where, show, sent) => {
   const type = async (value: string) => {
     await show();

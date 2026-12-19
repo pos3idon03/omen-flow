@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 vi.mock('../api/deepAgent', () => ({
-  streamDeepAgentPlan: vi.fn().mockReturnValue(new AbortController()),
+  startPlanning: vi.fn().mockResolvedValue({ run_id: 'run-0', status: 'queued' }),
   startDeepAgentRun: vi.fn().mockResolvedValue({ run_id: 'run-1', status: 'queued' }),
   resumeDeepAgentRun: vi.fn().mockResolvedValue({ run_id: 'run-2', status: 'queued' }),
   subscribeDeepAgentRunEvents: vi.fn().mockReturnValue(new AbortController()),
@@ -10,13 +10,10 @@ vi.mock('../api/deepAgent', () => ({
   createDeepAgentConversation: vi.fn().mockResolvedValue({
     id: 'conv-1', title: 'Test', status: 'planning', messages: [],
   }),
-  saveDeepAgentMessage: vi.fn().mockResolvedValue({
-    id: 'msg-1', conversation_id: 'conv-1', role: 'user', content: 'hi', message_type: 'message',
-  }),
 }));
 
 import { useDeepAgentStore } from '../stores/deepAgentStore';
-import { streamDeepAgentPlan, startDeepAgentRun, resumeDeepAgentRun } from '../api/deepAgent';
+import { startPlanning } from '../api/deepAgent';
 
 describe('Deep Agent origin propagation', () => {
   beforeEach(() => {
@@ -27,17 +24,17 @@ describe('Deep Agent origin propagation', () => {
   it('defaults origin to deep_agent when not specified', async () => {
     await useDeepAgentStore.getState().sendMessage('test intent');
 
-    expect(streamDeepAgentPlan).toHaveBeenCalledTimes(1);
-    const args = (streamDeepAgentPlan as ReturnType<typeof vi.fn>).mock.calls[0];
-    expect(args[5].origin).toBe('deep_agent');
+    expect(startPlanning).toHaveBeenCalledTimes(1);
+    const args = vi.mocked(startPlanning).mock.calls[0];
+    expect(args[3]!.origin).toBe('deep_agent');
   });
 
   it('passes free_planning origin when specified', async () => {
     await useDeepAgentStore.getState().sendMessage('test intent', { agentIds: ['agent-1'], origin: 'free_planning' });
 
-    expect(streamDeepAgentPlan).toHaveBeenCalledTimes(1);
-    const args = (streamDeepAgentPlan as ReturnType<typeof vi.fn>).mock.calls[0];
-    expect(args[5]).toMatchObject({ agentIds: ['agent-1'], origin: 'free_planning' });
+    expect(startPlanning).toHaveBeenCalledTimes(1);
+    const args = vi.mocked(startPlanning).mock.calls[0];
+    expect(args[3]).toMatchObject({ agentIds: ['agent-1'], origin: 'free_planning' });
   });
 
   it('stores origin in state', async () => {

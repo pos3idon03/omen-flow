@@ -137,6 +137,8 @@ function AgentEditor({ id }: { id?: string }) {
     }
   }, []);
 
+  const handleRunChange = useCallback(() => setSidebarRefreshKey((k) => k + 1), []);
+
   const handlePlannerConversationCreated = useCallback((conversationId: string) => {
     setPlannerConversationId(conversationId);
     setPlannerRefreshKey((k) => k + 1);
@@ -235,6 +237,7 @@ function AgentEditor({ id }: { id?: string }) {
                   agentId={agent.id}
                   selectedThreadId={selectedThreadId}
                   onThreadChange={handleThreadChange}
+                  onRunChange={handleRunChange}
                   active={!planning}
                 />
               </div>

@@ -5,8 +5,8 @@ from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field
 
-from app.dtos.answer_dto import AnswerRequest
 from app.dtos.attachment_dto import AttachmentPayload
+from app.dtos.turn_dto import TurnRequest
 
 
 class CompileWorkflowResponse(BaseModel):
@@ -54,7 +54,7 @@ class TerminateResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-class StartRunRequest(AnswerRequest):
+class StartRunRequest(TurnRequest):
     """Enqueue a new workflow run for asynchronous execution."""
 
     workflow_id: str = Field(
@@ -82,6 +82,15 @@ class StartRunRequest(AnswerRequest):
     )
 
 
+class WithdrawRequestResponse(BaseModel):
+    """What a withdrawn request had started. All is null when it had started nothing: then it never will."""
+
+    run_id: Optional[str] = Field(None, description="The run that had already begun, to be followed")
+    thread_id: Optional[str] = Field(None, description="The thread of that run")
+    message_id: Optional[str] = Field(None, description="The message of the conversation that keeps its turn")
+    conversation_id: Optional[str] = Field(None, description="The conversation of that run, also of a plan. None without one")
+
+
 class StartRunResponse(BaseModel):
     """Acknowledgement that a run has been queued."""
 
@@ -100,9 +109,13 @@ class StartRunResponse(BaseModel):
         description="Initial run status. Always 'queued' on creation",
         examples=["queued"],
     )
+    message_id: Optional[str] = Field(
+        None,
+        description="The message of the conversation that keeps this turn. Null without a conversation",
+    )
 
 
-class ResumeRunRequest(AnswerRequest):
+class ResumeRunRequest(TurnRequest):
     """Resume an interrupted queue-based run with a human response."""
 
     workflow_id: str = Field(

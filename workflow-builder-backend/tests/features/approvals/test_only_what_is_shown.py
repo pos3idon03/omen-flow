@@ -88,7 +88,7 @@ async def test_it_cannot_be_approved_in_the_app(run, rows, work, client, fake_re
     path = f"/approvals/{rows()[0]['id']}/resolve"
     for body in ({"decision": "approved"}, {"decision": "approved", "metadata": {}, "content_preview": {"too_long": False}}):
         refused = await client.post(path, json=body)
-        assert (refused.status_code, refused.json()) == (409, {"detail": TOO_LONG})
+        assert (refused.status_code, refused.json()) == (409, {"detail": TOO_LONG, "refused": True})
     assert rows()[0]["status"] == "pending" and fake_redis.jobs == []
     assert (await client.post(path, json={"decision": "rejected"})).status_code == 200
     await work()
@@ -116,7 +116,7 @@ async def test_it_cannot_be_approved_by_typing(run, client, fake_redis, monkeypa
         refused = await client.post(path, json={
             **BODY, "message": text, "input": text, "interrupt_id": await run.pause_id(),
         })
-        assert (refused.status_code, refused.json()) == (409, {"detail": TOO_LONG})
+        assert (refused.status_code, refused.json()) == (409, {"detail": TOO_LONG, "refused": True})
     assert run.ran == [] and (await run.state()).interrupts
     assert [j for j in fake_redis.jobs if j.name.startswith("run_user")] == []
 
@@ -154,7 +154,7 @@ async def test_an_agents_chat_cannot_approve_it(chat, team, rows, fake_db):  # n
         {"path": "/agents/a-1/chat/t-1/resume", "decision": "approved"}, {"message": "yes", "thread_id": "t-1"},
     ):
         await chat(**said, **shown)
-        assert chat.events[-1] == {"type": "error", "message": TOO_LONG}
+        assert chat.events[-1] == {"type": "error", "message": TOO_LONG, "refused": True}
     await chat(path="/agents/a-1/chat/t-1/resume", decision="rejected")
     assert team.ran == [] and chat.events[-1]["response"] == "Not sent then."
 

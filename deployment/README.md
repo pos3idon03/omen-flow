@@ -224,23 +224,10 @@ Once healthy, your services will be available at:
 - Chat: `https://chat-frontend-<org>.koyeb.app`
 - Phoenix: `https://phoenix-<org>.koyeb.app`
 
-## CI/CD — GitHub Actions
+## Only one worker
 
-The `.github/workflows/deploy.yml` workflow deploys. It starts only by hand: in the
-Actions tab choose **Deploy to Koyeb**, **Run workflow**, and a single service or `all`.
-
-**Pipeline stages:**
-1. **Vulnerability scan** — Trivy scans source dependencies and Dockerfile
-   misconfigurations for HIGH/CRITICAL issues
-2. **Docker image scan** — builds each service image and scans it with Trivy
-3. **Deploy** — runs `koyeb service redeploy` for the selected services (only
-   after both scan jobs pass)
-
-From the command line:
-
-```bash
-gh workflow run deploy.yml -f service=all
-```
+Never let two `workflow-worker` services overlap: a starting worker takes over the jobs that were at work. A redeploy
+must end the old one before the new one starts.
 
 ## File Structure
 
@@ -306,10 +293,6 @@ backend, worker, and all `mcp-*` services.
 To redeploy after code changes:
 
 ```bash
-# Via CI: push a version tag
-git tag version-1.2.4 && git push origin version-1.2.4
-
-# Manual via CLI:
 koyeb services redeploy workflow-builder-backend --app omen-flow
 koyeb services redeploy chat-frontend --app omen-flow-chat
 ```

@@ -212,7 +212,7 @@ async def _answer_with_general_assistant(
         return {"status": "general_assistant_failed", "matched": []}
     last: dict[str, Any] = {}  # the event that ended the run
     try:
-        async with aclosing(agent_tester.agent_events(agent_tester.run_standalone_agent_stream(
+        async with aclosing(agent_tester.run_standalone_agent_stream(
             agent_id=GENERAL_AGENT_ID,
             message=message,
             thread_id=thread_id,
@@ -221,7 +221,7 @@ async def _answer_with_general_assistant(
             idle_seconds=get_llm_idle_seconds(),
             source_override="channel_general_assistant",
             channel_id=None if owner else channel["id"],  # a personal bot keeps its files in the folder of its owner
-        ))) as events:
+        )) as events:
             async for event in events:
                 if event.get("type") in ("done", "error", "interrupt", "terminated"):
                     last = event

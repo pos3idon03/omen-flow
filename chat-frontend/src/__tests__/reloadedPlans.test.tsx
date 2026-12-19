@@ -5,14 +5,10 @@ import { MemoryRouter } from 'react-router-dom';
 import * as api from '../api/deepAgent';
 import type { DeepAgentMessage } from '../api/deepAgent';
 import DeepAgentChat from '../components/deepAgent/DeepAgentChat';
-import { waitingPlan } from './waitingPlan';
+import { restart } from './planServer';
 import { useDeepAgentStore } from '../stores/deepAgentStore';
 
-vi.mock('../api/deepAgent', () => ({
-  streamDeepAgentPlan: vi.fn(), startDeepAgentRun: vi.fn(), resumeDeepAgentRun: vi.fn(), subscribeDeepAgentRunEvents: vi.fn(),
-  getDeepAgentRunStatus: vi.fn(), terminateDeepAgentRun: vi.fn(), createDeepAgentConversation: vi.fn(),
-  saveDeepAgentMessage: vi.fn(), getDeepAgentConversation: vi.fn(),
-}));
+vi.mock('../api/deepAgent', async () => (await import('./planServer')).planApi);
 vi.mock('../api/approvals', () => ({ listApprovals: vi.fn().mockResolvedValue({ to_give: [], to_receive: [], done: [] }) }));
 
 const PLAN = { reasoning: 'r', steps: [{ step_number: 1, agent_id: 'a1', agent_name: 'Writer', description: 'd', expected_input: '' }] };
@@ -37,10 +33,9 @@ async function openPlan(stored: string, ...messages: DeepAgentMessage[]) {
 }
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  restart();
   Element.prototype.scrollIntoView = vi.fn();
   useDeepAgentStore.setState(useDeepAgentStore.getInitialState(), true);
-  vi.mocked(api.saveDeepAgentMessage).mockResolvedValue({} as never);
   vi.mocked(api.subscribeDeepAgentRunEvents).mockReturnValue(new AbortController());
 });
 
@@ -102,7 +97,7 @@ describe('a plan after a reload', () => {
     }));
     expect(screen.getByText('Agent needs info')).toBeInTheDocument();
     await userEvent.type(screen.getByRole('textbox'), 'Athens{Enter}');
-    expect(api.resumeDeepAgentRun).toHaveBeenCalledWith(PLAN, 'A', expect.anything(), 1, 'Athens', 'So far', undefined);
+    expect(api.resumeDeepAgentRun).toHaveBeenCalledWith(PLAN, 'A', expect.anything(), 1, 'Athens', 'So far', undefined, expect.any(String), 'run-A');
   });
 });
 
@@ -166,12 +161,4 @@ describe('a plan whose page is opened again', () => {
     expect(screen.getByText('Executing...')).toBeInTheDocument();
     expect(screen.queryByText(/was lost/)).not.toBeInTheDocument();
   });
-});
-
-it('a start on whose way the connection was lost does not say that it failed', async () => {
-  useDeepAgentStore.setState({ conversationId: 'A', currentPlan: PLAN, planStatus: 'awaiting_approval' });
-  vi.mocked(api.getDeepAgentConversation).mockResolvedValue(waitingPlan(PLAN));
-  vi.mocked(api.startDeepAgentRun).mockRejectedValue(Object.assign(new Error('Network Error'), { code: 'ERR_NETWORK' }));
-  await s().approvePlan();
-  expect(s().error).toMatch(/The server may have received this/);
 });

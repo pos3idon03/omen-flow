@@ -27,7 +27,7 @@ def plan(fake_db, monkeypatch):
 
         monkeypatch.setattr(agent_planner_manager, "init_chat_llm_from_db", lambda config: None)
         monkeypatch.setattr(agent_planner_manager, "_invoke_llm", invoke)
-        events = [json.loads(line[6:]) async for line in agent_planner_manager.stream_agent_planner("go", [], **request)]
+        events = [event async for event in agent_planner_manager.plan_agent("go", [], **request)]
         assert "error" not in [event["type"] for event in events], events
         return {event["type"]: event for event in events}, asked
 
@@ -54,9 +54,6 @@ async def test_what_the_model_recommends_gets_the_name_of_the_app(plan, recommen
     events, _ = await plan({"recommended_tools": recommended})
     asks = events["awaiting_tool_selection"]
     assert asks["recommended_tools"] == expected == asks["planner_analysis"]["recommended_tools"]
-    events, asked = await plan({"recommended_tools": recommended}, skip_tool_selection=True)
-    assert events["result"]["recommended_tools"] == expected
-    assert json.dumps({"recommended_tools": expected}, indent=2) in asked[1]
 
 
 async def test_an_analysis_without_tools_stays_so(plan):

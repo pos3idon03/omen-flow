@@ -7,21 +7,20 @@ vi.mock('../api/history', () => ({
   updateConversation: vi.fn(),
   deleteConversation: vi.fn(),
   fetchMessages: vi.fn(),
-  saveMessage: vi.fn(),
 }));
 
 vi.mock('../api/chat', () => ({
   streamChatRoute: vi.fn(),
   uploadAttachment: vi.fn(),
   terminateThread: vi.fn(),
-  matchWorkflowRoute: vi.fn(),
+  startRoute: vi.fn(),
   generateChatTitle: vi.fn().mockResolvedValue('Generated Title'),
 }));
 
 vi.mock('../api/runs', () => ({
   startRun: vi.fn(),
   resumeRun: vi.fn(),
-  subscribeRunEvents: vi.fn(),
+  followRun: vi.fn(),
   terminateRun: vi.fn(),
   getRunStatus: vi.fn(),
 }));
@@ -37,26 +36,16 @@ describe('chatStore.resetChat', () => {
       selectedLlmConfigId: null,
       running: false,
       uploading: false,
-      streamingContent: '',
       activeNodeName: null,
       loadingHistory: false,
       hasMore: {},
-      pendingRouteMatch: null,
     });
   });
 
   it('clears activeConversationId and transient state', () => {
     useChatStore.setState({
       activeConversationId: 'conv-1',
-      streamingContent: 'partial response...',
       activeNodeName: 'agent-1',
-      pendingRouteMatch: {
-        conversationId: 'conv-1',
-        userMessage: 'hello',
-        matchedWorkflow: { id: 'wf-1', name: 'Test', description: '' },
-        alternatives: [],
-        rejected: false,
-      },
       running: true,
     });
 
@@ -64,9 +53,7 @@ describe('chatStore.resetChat', () => {
 
     const state = useChatStore.getState();
     expect(state.activeConversationId).toBeNull();
-    expect(state.streamingContent).toBe('');
     expect(state.activeNodeName).toBeNull();
-    expect(state.pendingRouteMatch).toBeNull();
     expect(state.running).toBe(false);
   });
 

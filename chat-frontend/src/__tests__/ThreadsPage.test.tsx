@@ -96,6 +96,7 @@ vi.mock('../stores/authStore', () => ({
 
 vi.mock('../api/deepAgent', () => ({
   deleteDeepAgentConversation: vi.fn().mockResolvedValue(undefined),
+  listRunningPlans: vi.fn(async () => new Map([['da-1', 'run-1']])),
 }));
 
 describe('ThreadsPage', () => {
@@ -109,6 +110,12 @@ describe('ThreadsPage', () => {
       </MemoryRouter>,
     );
     expect(screen.getByText('Threads')).toBeInTheDocument();
+  });
+
+  it('marks a plan at work, and no other thread', async () => {
+    render(<MemoryRouter><ThreadsPage /></MemoryRouter>);
+    expect(await screen.findByRole('button', { name: /Running/ })).toHaveTextContent('Find restaurants near me');
+    expect(screen.getAllByText('Running')).toHaveLength(1);
   });
 
   it('renders the search input', () => {

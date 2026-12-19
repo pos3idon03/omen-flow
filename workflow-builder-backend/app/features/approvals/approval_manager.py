@@ -16,7 +16,8 @@ from app.features.approvals.approval_formatter import is_too_long
 from app.features.auth.context import AuthContext
 from app.features.queue.queue_manager import QueueReplyLostError
 from app.features.workflow import pause_gate, thread_lock
-from app.features.workflow.run_event_stream import is_thread_stopped, publish_event, terminal_status
+from app.features.workflow.run_event_stream import is_thread_stopped, terminal_status
+from app.features.workflow.run_publisher import publish_event
 from app.utils.errors import (
     NO_QUESTION_WAITING,
     OUT_OF_DATE_MESSAGE,

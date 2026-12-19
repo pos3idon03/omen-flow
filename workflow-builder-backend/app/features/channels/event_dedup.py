@@ -16,6 +16,14 @@ async def claim(key: str, ttl_seconds: int = 3600) -> bool:
     return bool(stored)
 
 
+async def is_handled(key: str, claim_seconds: int) -> bool:
+    """Whether the first call has done its work and extended ``key``, which it had claimed for ``claim_seconds``.
+
+    Until then it may be at work, or have failed while Redis was away, so that the key was not released.
+    """
+    return await redis_manager.redis.ttl(_PREFIX + key) > claim_seconds
+
+
 async def extend(key: str, ttl_seconds: int) -> None:
     """Keep a claimed ``key`` for ``ttl_seconds`` more (after the event was queued)."""
     await redis_manager.redis.expire(_PREFIX + key, ttl_seconds)

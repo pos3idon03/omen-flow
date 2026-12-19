@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { getTriggerStatus, type BotService, type UserTriggerStatusItem } from '../api/userTriggers';
-import { sameSession } from './session';
+import { onSignOut, sameSession } from './session';
 
 /** A personal bot answers nobody until its owner has sent it a one-time code. */
 export const waitsForOwner = (bot: UserTriggerStatusItem) => bot.connected && bot.is_active && bot.needs_pairing;
@@ -27,3 +27,5 @@ export const useBotStore = create<BotStore>((set, get) => ({
   },
   reset: () => set({ waiting: [] }),
 }));
+
+onSignOut(() => useBotStore.getState().reset());

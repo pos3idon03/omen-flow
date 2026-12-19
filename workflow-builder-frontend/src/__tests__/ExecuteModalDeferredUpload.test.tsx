@@ -14,6 +14,7 @@ vi.mock('../api/execution', () => ({
 }));
 
 vi.mock('../api/runs', () => ({
+  getLatestRun: async () => null,
   startRun: (...args: unknown[]) => mockStartRun(...args),
   followRun: (...args: unknown[]) => mockFollowRun(...args),
   terminateRun: (...args: unknown[]) => mockTerminateRun(...args),
@@ -74,7 +75,7 @@ describe('ExecuteModal deferred upload', () => {
     const msgInput = screen.getByPlaceholderText('Enter your message...');
     await user.type(msgInput, 'Analyze this');
 
-    const runBtn = screen.getByRole('button', { name: /run/i });
+    const runBtn = screen.getByRole('button', { name: 'Run' });
     await user.click(runBtn);
 
     await waitFor(() => {
@@ -88,6 +89,7 @@ describe('ExecuteModal deferred upload', () => {
             storage_path: 'pdf/abc_report.pdf',
           }),
         ],
+        expect.any(String),
       );
     });
   });

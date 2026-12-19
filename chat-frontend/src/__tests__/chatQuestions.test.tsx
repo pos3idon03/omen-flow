@@ -3,18 +3,18 @@ import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import ChatView from '../components/chat/ChatView';
-import { resumeAgentChat, streamAgentChat } from '../api/agents';
+import { resumeAgentRun } from '../api/agents';
 import { resumeRun, startRun } from '../api/runs';
 import { toMessages, useChatStore } from '../stores/chatStore';
 import { guardEvent, notShownError, notShownEvent, openQuestion, reviewerWaitsError } from './approvalRow';
 import { AGENT_CONVERSATION, contents, CONVERSATION, emptyPage, openPage } from './chatPage';
-import { forget, last, records } from './chatServer';
+import { forget, history, last, records, write } from './chatServer';
 import type { Conversation } from '../types/chat';
 import type { SSEEvent } from '../types/execution';
 
 vi.mock('../api/history', async () => (await import('./chatServer')).history);
 vi.mock('../api/chat', () => ({
-  uploadAttachment: vi.fn(), terminateThread: vi.fn(), matchWorkflowRoute: vi.fn(),
+  uploadAttachment: vi.fn(), terminateThread: vi.fn(), startRoute: vi.fn(),
   generateChatTitle: vi.fn().mockResolvedValue('Title'),
 }));
 vi.mock('../api/observability', () => ({ fetchWorkflowAvgDuration: vi.fn().mockResolvedValue({}) }));
@@ -22,11 +22,8 @@ vi.mock('../api/evaluations', () => ({ pollEvaluation: vi.fn().mockResolvedValue
 vi.mock('../api/approvals', () => ({
   listApprovals: vi.fn().mockResolvedValue({ to_give: [], to_receive: [], done: [] }), resolveApproval: vi.fn(),
 }));
-vi.mock('../api/runs', () => ({
-  startRun: vi.fn(), resumeRun: vi.fn(), getRunStatus: vi.fn(), terminateRun: vi.fn(), subscribeRunEvents: vi.fn(),
-  followRun: vi.fn(),
-}));
-vi.mock('../api/agents', () => ({ streamAgentChat: vi.fn(), resumeAgentChat: vi.fn() }));
+vi.mock('../api/runs', async () => (await import('./chatServer')).runs);
+vi.mock('../api/agents', async () => (await import('./chatServer')).agents);
 
 const INPUT = {
   type: 'interrupt' as const, workflow_id: 'wf', interrupted: true, interrupt_id: 'i-text', interrupt_prompt: 'Check the numbers',
@@ -34,6 +31,11 @@ const INPUT = {
 };
 const GUARD = { type: 'interrupt' as const, workflow_id: 'wf', ...guardEvent({ to: 'board' }) };
 const NO_QUESTION = { code: 'no_question_waiting' };
+/** The answer was not taken, and the question that is open now is this one. */
+const refusedBy = (question: object) => ({ ...notShownEvent(question), refused: true });
+
+/** Where the server keeps the turn: each request gets a row of its own. */
+const PLACE = { conversation_id: 'c1', message_id: undefined, request_id: expect.any(String) };
 const gone = () => Object.assign(new Error('No question is waiting for an answer.'), NO_QUESTION);
 const box = () => screen.getByRole('textbox', { name: 'Message' });
 const send = (event: SSEEvent) => act(async () => last().send(event));
@@ -49,36 +51,29 @@ async function asked(event: SSEEvent, conversation: Conversation = CONVERSATION)
   await openPage(conversation);
   await act(async () => { await useChatStore.getState().sendMessage('Write it'); });
   await send(event);
-  await act(async () => last().end());
   const user = userEvent.setup();
   render(<MemoryRouter><ChatView /></MemoryRouter>);
   return user;
 }
 
 describe('a question in the chat', () => {
-  beforeEach(async () => {
+  beforeEach(() => {
     vi.clearAllMocks();
     forget();
     Element.prototype.scrollIntoView = vi.fn();
-    const runs = await import('../api/runs');
-    const { open } = await import('./chatServer');
-    vi.mocked(runs.subscribeRunEvents).mockImplementation((id, e, f, d) => open(id, e as never, f, d));
     let run = 0;
     const started = async () => ({ run_id: `run-${++run}`, thread_id: 'thread-1', status: 'queued' });
     vi.mocked(startRun).mockImplementation(started);
     vi.mocked(resumeRun).mockImplementation(started);
-    vi.mocked(streamAgentChat).mockImplementation((_a, _m, e, f, d) => open('agent', e as never, f, d));
-    vi.mocked(resumeAgentChat).mockImplementation((_a, _t, _c, _b, e, f, d) => open('agent', e as never, f, d));
   });
 
   it('is answered by its id with a typed text, and a new request has none', async () => {
     const user = await asked(INPUT);
-    expect(vi.mocked(startRun).mock.calls[0]).toEqual(['wf', 'Write it', 'thread-1', undefined]);
+    expect(vi.mocked(startRun).mock.calls[0]).toEqual(['wf', 'Write it', 'thread-1', undefined, PLACE]);
     await user.type(box(), '13{Enter}');
-    expect(resumeRun).toHaveBeenCalledWith('wf', 'thread-1', '13', undefined, 'i-text');
+    expect(resumeRun).toHaveBeenCalledWith('wf', 'thread-1', '13', undefined, 'i-text', PLACE);
 
     await send({ type: 'done', response: 'Thanks.' });
-    await act(async () => last().end());
     await user.type(box(), 'Next{Enter}');
     expect(startRun).toHaveBeenCalledTimes(2);
     expect(contents()).toEqual([
@@ -90,7 +85,7 @@ describe('a question in the chat', () => {
     const user = await asked(GUARD);
     expect(box()).toBeDisabled();
     await user.click(screen.getByRole('button', { name: 'Approve' }));
-    expect(resumeRun).toHaveBeenCalledWith('wf', 'thread-1', 'approved', undefined, 'i1');
+    expect(resumeRun).toHaveBeenCalledWith('wf', 'thread-1', 'approved', undefined, 'i1', PLACE);
   });
 
   it('has the focus while it is open, and the box has it afterwards', async () => {
@@ -99,7 +94,6 @@ describe('a question in the chat', () => {
     expect(screen.queryByText('Writer wants to send memo')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Approve' }));
     await send({ type: 'done', response: 'Sent.' });
-    await act(async () => last().end());
     expect(box()).toHaveFocus();
   });
 
@@ -108,7 +102,7 @@ describe('a question in the chat', () => {
     expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled();
     await user.type(screen.getByLabelText('Comment (optional)'), 'shorter');
     await user.click(screen.getByRole('button', { name: 'Reject' }));
-    expect(resumeRun).toHaveBeenCalledWith('wf', 'thread-1', 'rejected: shorter', undefined, 'i1');
+    expect(resumeRun).toHaveBeenCalledWith('wf', 'thread-1', 'rejected: shorter', undefined, 'i1', PLACE);
   });
 
   it('shows the text for review without remote images', async () => {
@@ -121,17 +115,16 @@ describe('a question in the chat', () => {
     const user = await asked(GUARD, AGENT_CONVERSATION);
     await user.click(screen.getByRole('button', { name: 'Reject' }));
     expect(resumeRun).not.toHaveBeenCalled();
-    expect(vi.mocked(resumeAgentChat).mock.calls[0].slice(0, 4)).toEqual(['a1', 'thread-1', 'rejected', undefined]);
-    expect(vi.mocked(resumeAgentChat).mock.calls[0][7]).toBe('i1');
+    expect(vi.mocked(resumeAgentRun).mock.calls[0]).toEqual(['a1', 'thread-1', 'rejected', undefined, 'i1', PLACE]);
   });
 
-  it('is saved with what is needed to answer it, but without the arguments of the tool', async () => {
-    await asked(GUARD);
-    expect(records).toHaveLength(1);
-    expect(records[0].metadata).toEqual({
-      query_attachments: [], interrupt_node: 'Writer', interrupt_type: 'guard', notification_channel: 'chat',
-      interrupt_id: 'i1', thread_id: 'thread-1', workflow_id: 'wf',
-    });
+  it('and its answer are kept by the server alone', async () => {
+    const user = await asked(INPUT);
+    await user.type(box(), '13{Enter}');
+    await send({ type: 'done', response: 'Thanks.' });
+    expect(history.updateMessage).not.toHaveBeenCalled();
+    await act(() => openPage(CONVERSATION));
+    expect(contents()).toEqual(['user: Write it', 'interrupt: Check the numbers', 'user: 13', 'assistant: Thanks.']);
   });
 
   it('keeps its id over a reload', async () => {
@@ -139,7 +132,7 @@ describe('a question in the chat', () => {
     await act(() => openPage(CONVERSATION));
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Approve' }));
-    expect(resumeRun).toHaveBeenCalledWith('wf', 'thread-1', 'approved', undefined, 'i-text');
+    expect(resumeRun).toHaveBeenCalledWith('wf', 'thread-1', 'approved', undefined, 'i-text', PLACE);
   });
 
   it('offers no Approve after a reload when its id was not saved', async () => {
@@ -150,7 +143,7 @@ describe('a question in the chat', () => {
     const { user } = await show();
     expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
     await user.type(box(), '13{Enter}');
-    expect(resumeRun).toHaveBeenCalledWith('wf', 'thread-1', '13', undefined, undefined);
+    expect(resumeRun).toHaveBeenCalledWith('wf', 'thread-1', '13', undefined, undefined, PLACE);
   });
 
   it('about a tool is read again after a reload before it can be approved, and nothing is decided by that', async () => {
@@ -161,16 +154,18 @@ describe('a question in the chat', () => {
 
     vi.mocked(resumeRun).mockRejectedValueOnce(notShownError(openQuestion({ to: 'the press' }, 'i1')));
     await user.click(screen.getByRole('button', { name: 'Show it again' }));
-    const [, , text, , id] = vi.mocked(resumeRun).mock.calls[0];
+    const [, , text, , id, place] = vi.mocked(resumeRun).mock.calls[0];
     expect(text).toBe('no');
+    // The server keeps nothing of it.
+    expect(place).toEqual({ request_id: expect.any(String) });
     expect(id).not.toBe('i1');
     expect(contents()).toEqual(['user: Write it', 'interrupt: Writer wants to send memo']);
 
     await user.click(screen.getByRole('button', { name: 'Approve' }));
-    expect(resumeRun).toHaveBeenLastCalledWith('wf', 'thread-1', 'approved', undefined, 'i1');
+    expect(resumeRun).toHaveBeenLastCalledWith('wf', 'thread-1', 'approved', undefined, 'i1', PLACE);
   });
 
-  it('is replaced, on the screen and in what is saved, when another one is open', async () => {
+  it('is replaced when another one is open', async () => {
     const user = await asked(GUARD);
     vi.mocked(resumeRun).mockRejectedValueOnce(notShownError(openQuestion({ to: 'the press' }, 'i-open')));
     await user.click(screen.getByRole('button', { name: 'Approve' }));
@@ -179,11 +174,10 @@ describe('a question in the chat', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Read it first, then answer again.');
     expect(resumeRun).toHaveBeenCalledTimes(1);
     expect(records).toHaveLength(1);
-    expect(records[0].metadata).toMatchObject({ interrupt_id: 'i-open' });
     expect(box()).toHaveValue('');
 
     await user.click(screen.getByRole('button', { name: 'Approve' }));
-    expect(resumeRun).toHaveBeenLastCalledWith('wf', 'thread-1', 'approved', undefined, 'i-open');
+    expect(resumeRun).toHaveBeenLastCalledWith('wf', 'thread-1', 'approved', undefined, 'i-open', PLACE);
   });
 
   it('goes when none waits, and the typed text stays in the box', async () => {
@@ -194,9 +188,7 @@ describe('a question in the chat', () => {
     expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
     expect(contents()).toEqual(['user: Write it', 'interrupt: Check the numbers']);
 
-    // It is not open after a reload either, and the text is a new request then.
-    await act(() => openPage(CONVERSATION));
-    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+    // The text is a new request now.
     await user.type(box(), '{Enter}');
     expect(startRun).toHaveBeenCalledTimes(2);
   });
@@ -214,7 +206,6 @@ describe('a question in the chat', () => {
     await user.type(box(), 'Use 13{Enter}');
     expect(screen.queryByText('Check the numbers')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
-    expect(records[0].metadata).toMatchObject({ notification_channel: 'approvals_page' });
   });
 
   it('stays after any other refusal', async () => {
@@ -232,7 +223,6 @@ describe('a question in the chat', () => {
     await user.type(box(), 'Use 13{Enter}');
     await send({ type: 'thread_id', thread_id: 'thread-1' });
     await send({ type: 'error', message: 'The model is not reachable.' });
-    await act(async () => last().end());
     expect(contents().slice(-2)).toEqual(['user: Use 13', 'system: Error: The model is not reachable.']);
     expect(box()).toHaveValue('');
     expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
@@ -242,11 +232,9 @@ describe('a question in the chat', () => {
     const user = await asked(GUARD, AGENT_CONVERSATION);
     await user.click(screen.getByRole('button', { name: 'Approve' }));
     await send({ type: 'thread_id', thread_id: 'thread-1' });
-    await send(notShownEvent(openQuestion({ to: 'the press' })));
-    await act(async () => last().end());
+    await send(refusedBy(openQuestion({ to: 'the press' })));
     expect(contents()).toEqual(['user: Write it', 'interrupt: Writer wants to send memo']);
-    expect(records).toHaveLength(1);
-    expect(records[0].metadata).toMatchObject({ interrupt_id: 'i-open', agent_id: 'a1' });
+    expect(records.map((r) => r.message_type)).toEqual(['clarifier', 'withdrawn']);
   });
 
   it('has not got its answer while the files of it are only read', async () => {
@@ -255,8 +243,7 @@ describe('a question in the chat', () => {
     await send({ type: 'thread_id', thread_id: 'thread-1' });
     await send({ type: 'doc_progress', filename: 'a.pdf', step: 'processing', progress: 0 });
     await send({ type: 'doc_done', filename: 'a.pdf' });
-    await send(notShownEvent(openQuestion({ to: 'the press' })));
-    await act(async () => last().end());
+    await send(refusedBy(openQuestion({ to: 'the press' })));
     expect(contents()).toEqual(['user: Write it', 'interrupt: Writer wants to send memo']);
     expect(box()).toHaveValue('Use 13');
   });
@@ -264,8 +251,7 @@ describe('a question in the chat', () => {
   it('of a workflow is replaced when another answer was faster in the queue', async () => {
     const user = await asked(GUARD);
     await user.click(screen.getByRole('button', { name: 'Reject' }));
-    await send(notShownEvent(openQuestion({ to: 'the press' })));
-    await act(async () => last().end());
+    await send(refusedBy(openQuestion({ to: 'the press' })));
     expect(contents()).toEqual(['user: Write it', 'interrupt: Writer wants to send memo']);
     expect(box()).toHaveValue('');
     expect(toMessages(records).map((m) => m.content)).toEqual(['Write it', 'Writer wants to send memo']);
@@ -280,8 +266,7 @@ describe('a question in the chat', () => {
       })),
     }));
     await user.type(await screen.findByRole('textbox', { name: 'Message' }), 'And the date?{Enter}');
-    await send(notShownEvent(openQuestion({ to: 'board' })));
-    await act(async () => last().end());
+    await send(refusedBy(openQuestion({ to: 'board' })));
     expect(box()).toHaveValue('And the date?');
     expect(contents()).toEqual(['assistant: Hello', 'interrupt: Writer wants to send memo']);
     expect(records.map((r) => r.message_type)).toEqual(['withdrawn']);
@@ -299,7 +284,7 @@ describe('a question in the chat', () => {
     });
     await act(() => useChatStore.getState().switchConversation('c2'));
     render(<MemoryRouter><ChatView /></MemoryRouter>);
-    await act(async () => { first.send(GUARD); first.end(); });
+    await act(async () => { first.send(GUARD); });
     expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
     expect(contents('c2')).toEqual(['user: Hi', 'assistant: Hello']);
     expect(box()).toBeEnabled();
@@ -309,17 +294,11 @@ describe('a question in the chat', () => {
   });
 
   it('is in the history when the run asked it while the page was closed', async () => {
-    const { getRunStatus } = await import('../api/runs');
-    const { history } = await import('./chatServer');
     await openPage(CONVERSATION);
     await act(async () => { await useChatStore.getState().sendMessage('Write it'); });
     emptyPage();
-    history.listConversations.mockResolvedValueOnce([
-      { id: 'c1', title: 'Memo', mode: 'manual', workflow_id: 'wf', thread_id: 'thread-1', created_at: '2026-12-01T10:00:00Z' },
-    ]);
-    vi.mocked(getRunStatus).mockResolvedValue({ run_id: 'run-1', status: 'interrupted', last_event: INPUT as never });
-    await useChatStore.getState().hydrate();
-    await useChatStore.getState().switchConversation('c1');
+    write('run-1', INPUT);
+    await openPage(CONVERSATION);
     expect(contents()).toEqual(['user: Write it', 'interrupt: Check the numbers']);
     render(<MemoryRouter><ChatView /></MemoryRouter>);
     expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument();

@@ -3,6 +3,7 @@
 from typing import Any, Optional
 
 from app.dal.database import db_manager
+from app.dal.many_rows import all_pages, in_parts
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -63,6 +64,17 @@ async def delete_job_position(position_id: str) -> bool:
     return len(result.data) > 0
 
 
+def _by_position(table: str, column: str, position_ids: list[str]) -> dict[str, list[str]]:
+    grouped: dict[str, list[str]] = {pid: [] for pid in position_ids}
+    for ids in in_parts(position_ids):
+        for row in all_pages(lambda: (
+            db_manager.table(table).select(f"job_position_id, {column}").in_("job_position_id", ids)
+            .order("job_position_id").order(column)
+        )):
+            grouped[row["job_position_id"]].append(row[column])
+    return grouped
+
+
 # ── Workflow allocation ───────────────────────────────────────────────
 
 
@@ -84,31 +96,17 @@ async def set_workflows(
 
 
 async def get_workflow_ids(position_id: str) -> list[str]:
-    result = (
-        db_manager.table(WORKFLOWS_TABLE)
-        .select("workflow_id")
-        .eq("job_position_id", position_id)
-        .execute()
-    )
-    return [r["workflow_id"] for r in result.data]
+    rows = all_pages(lambda: (
+        db_manager.table(WORKFLOWS_TABLE).select("workflow_id").eq("job_position_id", position_id).order("workflow_id")
+    ))
+    return [r["workflow_id"] for r in rows]
 
 
 async def get_workflow_ids_for_positions(
     position_ids: list[str],
 ) -> dict[str, list[str]]:
     """Return workflow IDs grouped by position ID."""
-    if not position_ids:
-        return {}
-    result = (
-        db_manager.table(WORKFLOWS_TABLE)
-        .select("job_position_id, workflow_id")
-        .in_("job_position_id", position_ids)
-        .execute()
-    )
-    grouped: dict[str, list[str]] = {pid: [] for pid in position_ids}
-    for r in result.data:
-        grouped.setdefault(r["job_position_id"], []).append(r["workflow_id"])
-    return grouped
+    return _by_position(WORKFLOWS_TABLE, "workflow_id", position_ids)
 
 
 # ── Agent allocation ──────────────────────────────────────────────────
@@ -132,28 +130,14 @@ async def set_agents(
 
 
 async def get_agent_ids(position_id: str) -> list[str]:
-    result = (
-        db_manager.table(AGENTS_TABLE)
-        .select("agent_id")
-        .eq("job_position_id", position_id)
-        .execute()
-    )
-    return [r["agent_id"] for r in result.data]
+    rows = all_pages(lambda: (
+        db_manager.table(AGENTS_TABLE).select("agent_id").eq("job_position_id", position_id).order("agent_id")
+    ))
+    return [r["agent_id"] for r in rows]
 
 
 async def get_agent_ids_for_positions(
     position_ids: list[str],
 ) -> dict[str, list[str]]:
     """Return agent IDs grouped by position ID."""
-    if not position_ids:
-        return {}
-    result = (
-        db_manager.table(AGENTS_TABLE)
-        .select("job_position_id, agent_id")
-        .in_("job_position_id", position_ids)
-        .execute()
-    )
-    grouped: dict[str, list[str]] = {pid: [] for pid in position_ids}
-    for r in result.data:
-        grouped.setdefault(r["job_position_id"], []).append(r["agent_id"])
-    return grouped
+    return _by_position(AGENTS_TABLE, "agent_id", position_ids)

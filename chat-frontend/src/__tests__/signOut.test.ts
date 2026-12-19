@@ -1,6 +1,5 @@
 import { beforeEach, expect, it } from 'vitest';
 import type { StoreApi } from 'zustand';
-import { persistActiveRun } from '../stores/activeRun';
 import { useAuthStore } from '../stores/authStore';
 import { useChatStore } from '../stores/chatStore';
 
@@ -37,12 +36,9 @@ it('leaves nothing of the person in any store, so that the next one sees none of
   expect(left).toEqual([]);
 });
 
-it('leaves nothing in the browser either: no token, no run, no proposal', () => {
+it('leaves nothing in the browser either: no token', () => {
   useAuthStore.getState().setSession('token', { id: OF_ANN } as never);
-  persistActiveRun({ conversationId: 'c1', runId: 'r1', message: OF_ANN });
-  useChatStore.setState({ pendingRouteMatch: { conversationId: 'c1', userMessage: OF_ANN, alternatives: [] } as never });
-  useChatStore.getState().rejectWorkflow('Not this one');
-  expect(localStorage).toHaveLength(3);
+  expect(localStorage).toHaveLength(1);
   useAuthStore.getState().clearSession();
   expect(localStorage).toHaveLength(0);
   expect(sessionStorage).toHaveLength(0);

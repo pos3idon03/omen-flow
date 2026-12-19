@@ -174,7 +174,7 @@ async def keyword_search(
         return []
 
 
-_DELETE_BATCH_SIZE = 500
+_DELETE_BATCH_SIZE = 50  # their ids go into the address of the request
 
 
 async def delete_embeddings_for_store(store_id: str) -> int:

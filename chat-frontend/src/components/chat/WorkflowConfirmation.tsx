@@ -1,48 +1,31 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { CheckCircle, X, Send, Workflow, MessageCircleQuestion } from 'lucide-react';
 import { useChatStore } from '../../stores/chatStore';
 import { isRunningHere } from '../../stores/runTurn';
-import type { PendingRouteMatch } from '../../types/chat';
+import type { Proposal } from '../../types/chat';
+
+/** The size that a finger needs on a phone. */
+const TOUCH = 'min-h-[44px] md:min-h-0';
+
+/** As a `ref`: what takes the place of the pressed button gets the focus that went with it. */
+const takeFocus = (element: HTMLElement | null) => element?.focus();
 
 interface WorkflowConfirmationProps {
-  pending: PendingRouteMatch;
+  proposal: Proposal;
 }
 
-export default function WorkflowConfirmation({ pending }: WorkflowConfirmationProps) {
+export default function WorkflowConfirmation({ proposal: { matchedWorkflow, alternatives } }: WorkflowConfirmationProps) {
+  const [rejected, setRejected] = useState(false);
   const [rejectionReason, setRejectionReason] = useState('');
   const [reasonSubmitted, setReasonSubmitted] = useState(false);
   const [clarifyOpen, setClarifyOpen] = useState(false);
   const [clarifyText, setClarifyText] = useState('');
+  const cameBack = useRef(false);
 
-  const confirmWorkflow = useChatStore((s) => s.confirmWorkflow);
-  const rejectWorkflow = useChatStore((s) => s.rejectWorkflow);
-  const submitRoutingClarification = useChatStore((s) => s.submitRoutingClarification);
   const running = useChatStore(isRunningHere);
-  const selectAlternative = useChatStore((s) => s.selectAlternative);
-  const cancelRouteMatch = useChatStore((s) => s.cancelRouteMatch);
-
-  const { matchedWorkflow, alternatives, rejected } = pending;
-
-  if (!matchedWorkflow && !rejected) {
-    return (
-      <div className="mx-2 my-3 rounded-xl border border-spotify-gray bg-spotify-darkgray p-4">
-        <p className="text-sm text-spotify-white font-medium mb-1">
-          No matching workflow found
-        </p>
-        <p className="text-sm text-spotify-silver">
-          I couldn&apos;t find a workflow that matches your request.
-          Try rephrasing your message or check the available workflows to see what I can help with.
-        </p>
-        <button
-          onClick={cancelRouteMatch}
-          className="mt-3 rounded-lg bg-spotify-gray px-4 py-2 text-sm font-medium
-            text-spotify-silver hover:text-spotify-white active:scale-95 transition-all duration-150"
-        >
-          Dismiss
-        </button>
-      </div>
-    );
-  }
+  const chooseWorkflow = useChatStore((s) => s.chooseWorkflow);
+  const clarifyProposal = useChatStore((s) => s.clarifyProposal);
+  const dismissProposal = useChatStore((s) => s.dismissProposal);
 
   if (rejected && !reasonSubmitted) {
     return (
@@ -52,37 +35,39 @@ export default function WorkflowConfirmation({ pending }: WorkflowConfirmationPr
         </p>
         <div className="flex flex-col gap-2 sm:flex-row">
           <input
+            ref={takeFocus}
             type="text"
             value={rejectionReason}
             onChange={(e) => setRejectionReason(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && rejectionReason.trim()) {
-                rejectWorkflow(rejectionReason.trim());
                 setReasonSubmitted(true);
               }
             }}
+            aria-label="Why did you reject this workflow?"
             placeholder="Describe why..."
             className="spotify-input flex-1 text-sm py-2"
           />
           <button
+            type="button"
             onClick={() => {
               if (rejectionReason.trim()) {
-                rejectWorkflow(rejectionReason.trim());
                 setReasonSubmitted(true);
               }
             }}
             disabled={!rejectionReason.trim()}
-            className="shrink-0 flex items-center justify-center gap-1.5 rounded-lg bg-amber-500 px-4 py-2 text-sm
+            className={`${TOUCH} focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green shrink-0 flex items-center justify-center gap-1.5 rounded-lg bg-amber-500 px-4 py-2 text-sm
               font-medium text-white hover:brightness-110 active:scale-95
-              disabled:opacity-50 disabled:pointer-events-none transition-all duration-150"
+              disabled:opacity-50 disabled:pointer-events-none transition-all duration-150`}
           >
-            <Send size={14} />
+            <Send size={14} aria-hidden />
             Submit
           </button>
         </div>
         <button
-          onClick={cancelRouteMatch}
-          className="mt-2 text-xs text-amber-800 hover:underline transition-colors"
+          type="button"
+          onClick={dismissProposal}
+          className={`${TOUCH} focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green mt-2 text-xs text-amber-800 hover:underline transition-colors`}
         >
           Cancel
         </button>
@@ -97,7 +82,7 @@ export default function WorkflowConfirmation({ pending }: WorkflowConfirmationPr
       <div className="mx-2 my-3 rounded-xl border border-spotify-gray bg-spotify-darkgray p-4">
         {hasAlternatives ? (
           <>
-            <p className="mb-3 text-sm font-medium text-spotify-white">
+            <p ref={takeFocus} tabIndex={-1} className="mb-3 text-sm font-medium text-spotify-white focus:outline-none">
               Here are the most relevant workflows for your request:
             </p>
             <div className="space-y-2">
@@ -114,9 +99,10 @@ export default function WorkflowConfirmation({ pending }: WorkflowConfirmationPr
                     </p>
                   </div>
                   <button
-                    onClick={() => selectAlternative(wf.id)}
-                    className="shrink-0 rounded-lg bg-spotify-green px-3 py-1.5 text-xs font-medium
-                      text-white hover:brightness-110 active:scale-95 transition-all duration-150"
+                    type="button"
+                    onClick={() => void chooseWorkflow(wf)}
+                    className={`${TOUCH} focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green shrink-0 rounded-lg bg-spotify-green px-3 py-1.5 text-xs font-medium
+                      text-white hover:brightness-110 active:scale-95 transition-all duration-150`}
                   >
                     Select
                   </button>
@@ -126,7 +112,7 @@ export default function WorkflowConfirmation({ pending }: WorkflowConfirmationPr
           </>
         ) : (
           <>
-            <p className="text-sm text-spotify-white font-medium mb-1">
+            <p ref={takeFocus} tabIndex={-1} className="text-sm text-spotify-white font-medium mb-1 focus:outline-none">
               No alternative workflows found
             </p>
             <p className="text-sm text-spotify-silver">
@@ -136,9 +122,10 @@ export default function WorkflowConfirmation({ pending }: WorkflowConfirmationPr
           </>
         )}
         <button
-          onClick={cancelRouteMatch}
-          className="mt-3 rounded-lg bg-spotify-gray px-4 py-2 text-sm font-medium
-            text-spotify-silver hover:text-spotify-white active:scale-95 transition-all duration-150"
+          type="button"
+          onClick={dismissProposal}
+          className={`${TOUCH} focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green mt-3 rounded-lg bg-spotify-gray px-4 py-2 text-sm font-medium
+            text-spotify-silver hover:text-spotify-white active:scale-95 transition-all duration-150`}
         >
           Dismiss
         </button>
@@ -157,36 +144,39 @@ export default function WorkflowConfirmation({ pending }: WorkflowConfirmationPr
           Describe what you need; we will suggest workflows again using this context.
         </p>
         <textarea
+          ref={takeFocus}
           value={clarifyText}
           onChange={(e) => setClarifyText(e.target.value)}
           rows={3}
+          aria-label="What you need"
           disabled={running}
           placeholder="e.g. I need to process invoices, not customer support..."
           className="spotify-input w-full resize-y min-h-[72px] text-sm mb-2"
         />
         <div className="flex flex-wrap gap-2">
           <button
-            type="button"
+           type="button"
             onClick={() => {
               if (clarifyText.trim()) {
-                void submitRoutingClarification(clarifyText.trim());
+                void clarifyProposal(clarifyText.trim());
                 setClarifyOpen(false);
                 setClarifyText('');
               }
             }}
             disabled={!clarifyText.trim() || running}
-            className="rounded-lg bg-cyan-600 px-4 py-2 text-sm font-medium text-white
-              hover:brightness-110 disabled:opacity-50 disabled:pointer-events-none"
+            className={`${TOUCH} focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green rounded-lg bg-cyan-600 px-4 py-2 text-sm font-medium text-white
+              hover:brightness-110 disabled:opacity-50 disabled:pointer-events-none`}
           >
             {running ? '…' : 'Re-suggest workflows'}
           </button>
           <button
-            type="button"
+           type="button"
             onClick={() => {
+              cameBack.current = true;
               setClarifyOpen(false);
               setClarifyText('');
             }}
-            className="rounded-lg bg-spotify-gray px-4 py-2 text-sm text-spotify-silver"
+            className={`${TOUCH} focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green rounded-lg bg-spotify-gray px-4 py-2 text-sm text-spotify-silver`}
           >
             Back
           </button>
@@ -206,10 +196,10 @@ export default function WorkflowConfirmation({ pending }: WorkflowConfirmationPr
 
       <div className="rounded-lg border border-purple-500/20 bg-spotify-black p-3 mb-3">
         <p className="text-sm font-semibold text-spotify-white">
-          {matchedWorkflow!.name}
+          {matchedWorkflow.name}
         </p>
         <p className="text-xs text-spotify-lightgray mt-1">
-          {matchedWorkflow!.description || 'No description available'}
+          {matchedWorkflow.description || 'No description available'}
         </p>
       </div>
 
@@ -219,30 +209,31 @@ export default function WorkflowConfirmation({ pending }: WorkflowConfirmationPr
 
       <div className="flex flex-wrap gap-2">
         <button
-          onClick={confirmWorkflow}
-          className="flex items-center gap-1.5 rounded-lg bg-spotify-green px-4 py-2 text-sm font-medium
-            text-white hover:brightness-110 active:scale-95 transition-all duration-150"
+          type="button"
+          onClick={() => void chooseWorkflow(matchedWorkflow)}
+          className={`${TOUCH} focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green flex items-center gap-1.5 rounded-lg bg-spotify-green px-4 py-2 text-sm font-medium
+            text-white hover:brightness-110 active:scale-95 transition-all duration-150`}
         >
-          <CheckCircle size={14} />
+          <CheckCircle size={14} aria-hidden />
           Yes
         </button>
         <button
-          onClick={() => {
-            rejectWorkflow('');
-          }}
-          className="flex items-center gap-1.5 rounded-lg bg-spotify-red px-4 py-2 text-sm font-medium
-            text-white hover:brightness-110 active:scale-95 transition-all duration-150"
+          type="button"
+          onClick={() => setRejected(true)}
+          className={`${TOUCH} focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green flex items-center gap-1.5 rounded-lg bg-spotify-red px-4 py-2 text-sm font-medium
+            text-white hover:brightness-110 active:scale-95 transition-all duration-150`}
         >
-          <X size={14} />
+          <X size={14} aria-hidden />
           Reject
         </button>
         <button
+          ref={cameBack.current ? takeFocus : undefined}
           type="button"
           onClick={() => setClarifyOpen(true)}
-          className="flex items-center gap-1.5 rounded-lg border border-purple-500/50 px-4 py-2 text-sm font-medium
-            text-purple-700 hover:bg-purple-500/10 active:scale-95 transition-all duration-150"
+          className={`${TOUCH} focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green flex items-center gap-1.5 rounded-lg border border-purple-500/50 px-4 py-2 text-sm font-medium
+            text-purple-700 hover:bg-purple-500/10 active:scale-95 transition-all duration-150`}
         >
-          <MessageCircleQuestion size={14} />
+          <MessageCircleQuestion size={14} aria-hidden />
           Clarify
         </button>
       </div>

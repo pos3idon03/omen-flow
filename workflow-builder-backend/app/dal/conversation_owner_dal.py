@@ -3,9 +3,9 @@
 from typing import Any
 
 from app.dal.database import db_manager
+from app.dal.many_rows import in_parts
 
 TABLE = "conversation_owners"
-_IDS_IN_A_QUERY = 100  # they go into the address of the request
 
 
 async def claim(thread_id: str, user_id: str | None) -> bool:
@@ -26,8 +26,7 @@ async def get_owner(thread_id: str) -> dict[str, Any] | None:
 async def get_owners(thread_ids: list[str]) -> dict[str, str | None]:
     """The owners by thread, of those threads that have a row."""
     found: dict[str, str | None] = {}
-    for start in range(0, len(thread_ids), _IDS_IN_A_QUERY):
-        ids = thread_ids[start:start + _IDS_IN_A_QUERY]
+    for ids in in_parts(thread_ids):
         result = db_manager.table(TABLE).select("thread_id, user_id").in_("thread_id", ids).execute()
         found.update({row["thread_id"]: row["user_id"] for row in result.data})
     return found

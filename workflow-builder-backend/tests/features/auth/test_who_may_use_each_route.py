@@ -75,7 +75,6 @@ TABLE = {
         GET /settings
         GET /templates
         GET /templates/{template_id}
-        POST /agents/planner/stream
         GET /agents
         GET /agents/{agent_id}
         GET /operational-roles
@@ -101,14 +100,16 @@ TABLE = {
     "own": """
         POST /threads/{thread_id}/terminate
         GET /threads/{thread_id}/history
+        GET /workflows/{workflow_id}/my-latest-run
         POST /runs/start
         POST /runs/resume
+        POST /runs/requests/{request_id}/withdraw
         GET /runs/{run_id}/events
         GET /runs/{run_id}/status
         POST /runs/{run_id}/terminate
         POST /attachments/upload
         GET /chat/workflows
-        POST /chat/route/match
+        POST /chat/route/start
         POST /chat/conversations
         GET /chat/conversations
         GET /chat/threads
@@ -118,18 +119,18 @@ TABLE = {
         GET /chat/conversations/{chat_id}/messages
         POST /chat/conversations/{chat_id}/messages
         PATCH /chat/conversations/{chat_id}/messages/{message_id}
-        POST /agents/planner/conversations
+        POST /chat/conversations/{chat_id}/messages/{message_id}/close
+        POST /agents/planner/start
         GET /agents/planner/conversations
         GET /agents/planner/conversations/{conversation_id}
         PATCH /agents/planner/conversations/{conversation_id}
         DELETE /agents/planner/conversations/{conversation_id}
-        POST /agents/planner/conversations/{conversation_id}/messages
-        POST /agents/{agent_id}/chat/stream
+        POST /agents/{agent_id}/chat/start
         POST /agents/{agent_id}/chat/{thread_id}/resume
         GET /agents/{agent_id}/chat/threads
         GET /agents/{agent_id}/chat/{thread_id}/history
         DELETE /agents/{agent_id}/chat/{thread_id}
-        POST /deep-agent/plan/stream
+        POST /deep-agent/plan/start
         POST /deep-agent/runs/start
         POST /deep-agent/runs/resume
         GET /deep-agent/runs/{run_id}/events
@@ -264,7 +265,6 @@ CHANGES_NOTHING = {
     "POST /attachments/refresh-url": "renews the address of a stored file",
     "POST /chat/generate-title": "asks a model",
     "POST /rag/{store_id}/query": "searches",
-    "POST /agents/planner/stream": "proposes an agent and does not save it",
     "POST /export/message": "turns the text in the request into a file",
     "POST /export/conversation": "turns the text in the request into a file",
 }

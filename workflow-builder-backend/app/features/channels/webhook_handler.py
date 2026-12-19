@@ -12,7 +12,7 @@ from app.features.queue import queue_manager
 from app.features.shared_files.whose import folder_of_channel
 from app.features.workflow.channel_liaison_flow import start_attachment_summary_gate
 from app.features.workflow.workflows_liaison_internal import needs_attachment_summary
-from app.utils.errors import BackpressureError, RateLimitExceededError
+from app.utils.errors import RateLimitExceededError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -27,6 +27,7 @@ async def _enqueue_routed_or_attachment_gate(
     sender_info: dict[str, Any],
     event_payload: dict[str, Any],
     attachments: list[dict[str, Any]] | None,
+    job_id: str | None,
 ) -> dict[str, Any]:
     """If attachments lack a user description, ask on-channel; else enqueue routing job."""
     att = attachments or []
@@ -46,13 +47,11 @@ async def _enqueue_routed_or_attachment_gate(
         result = await queue_manager.enqueue_workflow_trigger(
             channel["id"], channel_type, incoming_message,
             sender_info, event_payload,
-            attachments=attachments or None,
+            attachments=attachments or None, job_id=job_id,
         )
     except RateLimitExceededError:
         await rate_limit_notice.tell_sender(channel, channel_type, event_payload)
         return {"status": "rate_limited", "channel_id": channel["id"]}
-    except BackpressureError:
-        return {"status": "overloaded", "detail": "queue is full"}
     return {"status": "accepted", "channel_id": channel["id"], "job_id": result["job_id"]}
 
 
@@ -77,6 +76,7 @@ async def handle_telegram_webhook(
     Only plain messages are routed; any other update type (callback
     queries, edited messages, ...) is ignored. In a group only messages of
     persons are: nobody can tell who writes as a channel or as an anonymous admin.
+    What could not be queued is raised, for Telegram to send it again: its job then has the same id.
     """
     tg_message = payload.get("message", {})
     if not tg_message:
@@ -129,4 +129,5 @@ async def handle_telegram_webhook(
         )
     return await _enqueue_routed_or_attachment_gate(
         channel, "telegram", text, sender_info, event_payload, tg_attachments or None,
+        f"telegram:{channel['id']}:{payload['update_id']}" if payload.get("update_id") else None,
     )

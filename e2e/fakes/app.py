@@ -15,6 +15,7 @@ from starlette.routing import Mount, Route
 import bank
 import channels
 import model
+import rights
 from records import records
 
 
@@ -48,6 +49,8 @@ app = Starlette(lifespan=lifespan, routes=[
     Route("/control/records", get_records),
     Route("/control/rules", model.add_rule, methods=["POST"]),
     Route("/control/release/{name}", model.release, methods=["POST"]),
+    Route("/control/people/{user_id}", rights.add_person, methods=["PUT"]),
+    Route("/internal/users/{user_id}/rights", rights.rights),
     Route("/v1/models", model.models),
     Route("/v1/chat/completions", model.chat, methods=["POST"]),
     Route("/v1/embeddings", model.embeddings, methods=["POST"]),

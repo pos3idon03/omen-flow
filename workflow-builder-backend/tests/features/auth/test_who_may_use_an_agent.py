@@ -3,12 +3,13 @@
 import pytest
 
 from app.features.agents.deep_agent_orchestrator import _build_agents_catalogue
+from tests.features.agents.plan_story import waits
 from tests.features.auth.test_conversation_owners import AGENT, CONV, ON_PLAN, PLAN, RESUME_PLAN, began, own  # noqa: F401
 
 HIDDEN = "00000000-0000-0000-0000-0000000000a2"
 TWO_STEPS = {"plan": {"steps": [PLAN["steps"][0], {**PLAN["steps"][0], "step_number": 2, "agent_id": HIDDEN}]}}
 CHAT = [
-    (f"/agents/{HIDDEN}/chat/stream", {"message": "hi", "thread_id": "t-1"}),
+    (f"/agents/{HIDDEN}/chat/start", {"message": "hi", "thread_id": "t-1"}),
     (f"/agents/{HIDDEN}/chat/t-1/resume", {"decision": "approved"}),
 ]
 PLANS = [
@@ -23,6 +24,7 @@ def ann(fake_db, began, as_role):  # noqa: F811
     fake_db.seed("standalone_agents", {"id": HIDDEN, "name": "Payroll", "config": {}})
     fake_db.seed("agent_access", {"user_id": "ann", "agent_id": AGENT})
     fake_db.seed("deep_agent_conversations", {"id": CONV, "user_id": "ann"})
+    waits(fake_db, CONV, TWO_STEPS["plan"], asks=1)
     own(fake_db, "t-1", "ann")
     as_role("Viewer", "ann")
 
@@ -30,7 +32,7 @@ def ann(fake_db, began, as_role):  # noqa: F811
 @pytest.mark.parametrize("path,body", CHAT + PLANS)
 async def test_an_agent_without_a_grant_does_not_start(client, ann, began, fake_redis, path, body):  # noqa: F811
     response = await client.post(path, json=body)
-    assert response.status_code == 403 and response.json() == {"detail": "Not allowed to use this agent", "code": "agent_not_allowed"}
+    assert response.status_code == 403 and response.json() == {"detail": "Not allowed to use this agent", "code": "agent_not_allowed", "refused": True}
     assert began == [] and fake_redis.jobs == []
 
 

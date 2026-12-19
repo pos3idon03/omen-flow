@@ -3,30 +3,22 @@
 import json
 import uuid
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator
 
 from app.dtos.agent_dto import MAX_ATTACHMENTS
 from app.dtos.attachment_dto import AttachmentPayload
 from app.dtos.execution_dto import StopOutcome
 
 
+# By these the server decides what waits for an approval or an answer, and what belongs to a run.
+_SERVER_KEYS = {"step", "run_id", "for_run", "taken_by", "taken_at", "saves_approval"}
+_REQUEST_ID = "Made by the client for one press. A second request with it starts nothing and gets the first answer"
+_RUNNING = "The run that is queued or at work for this conversation, a planning or a plan. Null also while it waits for a person"
+
+
 # ── Plan request / response ────────────────────────────────────
-
-class DeepAgentPlanMessage(BaseModel):
-    """Single message in the planning conversation."""
-
-    role: str = Field(
-        ...,
-        description="Message role: user or assistant",
-        examples=["user"],
-    )
-    content: str = Field(
-        ...,
-        description="Message content",
-    )
-
 
 class DeepAgentPlanRequest(BaseModel):
     """Kick off or refine a deep-agent plan."""
@@ -34,16 +26,21 @@ class DeepAgentPlanRequest(BaseModel):
     intent: str = Field(
         ...,
         min_length=1,
-        description="User's ad-hoc request",
+        description="What the person wrote now. It is saved as their message",
         examples=["Research competitors and draft a summary email"],
     )
-    conversation_id: Optional[str] = Field(
-        None,
-        description="Existing conversation ID for multi-turn planning",
+    conversation_id: str = Field(
+        ...,
+        description="The conversation that keeps the request and what comes of it. The planner reads what was said there",
     )
-    conversation_history: list[DeepAgentPlanMessage] = Field(
-        default_factory=list,
-        description="Prior messages for context",
+    message_type: Literal["message", "plan_feedback"] = Field(
+        "message",
+        description="'plan_feedback' when the person wants the plan that is shown to be changed",
+    )
+    request_id: Optional[uuid.UUID] = Field(None, description=_REQUEST_ID)
+    chat_conversation_id: Optional[uuid.UUID] = Field(
+        None,
+        description="The caller's chat conversation in which this was written. The server adds the message there, with its plan",
     )
     agent_ids: Optional[list[str]] = Field(
         None,
@@ -61,12 +58,6 @@ class DeepAgentPlanRequest(BaseModel):
         description="Files of this message, as uploaded. The server reads them once and gives them to every step of the "
         "conversation's plans, also those of later requests.",
     )
-
-    @model_validator(mode="after")
-    def _files_need_a_conversation(self) -> "DeepAgentPlanRequest":
-        if self.attachments and not self.conversation_id:
-            raise ValueError("Files can only be attached in a conversation.")
-        return self
 
 
 class DeepAgentStepTool(BaseModel):
@@ -142,6 +133,7 @@ class StartDeepAgentRunRequest(BaseModel):
         None,
         description="Caller context: 'deep_agent' or 'free_planning'.",
     )
+    request_id: Optional[uuid.UUID] = Field(None, description=_REQUEST_ID)
 
 
 class ResumeDeepAgentRunRequest(BaseModel):
@@ -169,6 +161,10 @@ class ResumeDeepAgentRunRequest(BaseModel):
         min_length=1,
         description="User's response to the clarification questions",
     )
+    asked_by: Optional[str] = Field(
+        None,
+        description="The run that asked the question which the person saw. An answer to another one is refused",
+    )
     prior_context: str = Field(
         "",
         description="Accumulated context from previous steps",
@@ -177,6 +173,7 @@ class ResumeDeepAgentRunRequest(BaseModel):
         None,
         description="Caller context: 'deep_agent' or 'free_planning'.",
     )
+    request_id: Optional[uuid.UUID] = Field(None, description=_REQUEST_ID)
 
 
 class StartDeepAgentRunResponse(BaseModel):
@@ -186,6 +183,8 @@ class StartDeepAgentRunResponse(BaseModel):
         ...,
         description="Unique identifier for the queued run",
     )
+    conversation_id: str = Field(..., description="The conversation that keeps it")
+    message_id: Optional[str] = Field(None, description="The message in the chat of chat_conversation_id. Null without one")
     status: str = Field(
         "queued",
         description="Initial run status",
@@ -262,9 +261,23 @@ class SaveDeepAgentMessageRequest(BaseModel):
     content: str = Field(..., min_length=1)
     message_type: str = Field(
         default="message",
-        description="message | plan | plan_feedback | step_result | execution_done",
+        description="message | plan_feedback | step_result | execution_done. Plans are written by the server only",
     )
-    metadata: Optional[dict[str, Any]] = Field(None)
+    metadata: Optional[dict[str, Any]] = Field(None, description="Not what the server goes by: see _SERVER_KEYS")
+
+    @field_validator("message_type")
+    @classmethod
+    def _is_no_plan(cls, value: str) -> str:
+        if value == "plan":
+            raise ValueError("Only the server writes this")
+        return value
+
+    @field_validator("metadata")
+    @classmethod
+    def _has_no_server_keys(cls, value: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
+        if value and (_SERVER_KEYS & set(value) or value.get("type") in ("run_id", "plan_approved")):
+            raise ValueError("Only the server writes this")
+        return value
 
 
 class DeepAgentMessageResponse(BaseModel):
@@ -287,6 +300,7 @@ class DeepAgentConversationResponse(BaseModel):
     title: str
     status: str = "planning"
     created_at: Optional[datetime] = None
+    running_run_id: Optional[str] = Field(None, description=_RUNNING)
     messages: list[DeepAgentMessageResponse] = Field(default_factory=list)
 
 

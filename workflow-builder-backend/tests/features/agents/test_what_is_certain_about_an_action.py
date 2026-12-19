@@ -532,8 +532,7 @@ async def test_the_chat_of_an_agent_tells_it_in_the_stream_and_in_the_history(ag
     fake_db.rows("standalone_agents")[0]["config"] = agent_config(**NOBODY)
     fails(team, TimeoutError())
     team.says(asks(MAIL), "I sent it.")
-    stream = [e async for e in agent_tester.run_standalone_agent_stream("a-1", "go", thread_id="t-1")]
-    events = [json.loads(e.removeprefix("data: ")) for e in stream if e.startswith("data: ")]
+    events = [e async for e in agent_tester.run_standalone_agent_stream("a-1", "go", thread_id="t-1")]
     streamed = "".join(e["content"] for e in events if e["type"] == "chunk")
     [done] = [e["response"] for e in events if e["type"] == "done"]
     [stored] = [r["content"] for r in fake_db.rows("agent_chat_history") if r["role"] == "assistant"]

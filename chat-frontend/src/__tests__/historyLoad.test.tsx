@@ -72,7 +72,7 @@ describe('the history of a conversation', () => {
     history.fetchMessages.mockRejectedValueOnce(new Error('Network Error'));
     await open();
     act(() => useChatStore.setState({
-      conversations: s().conversations.map((c) => ({ ...c, messages: [{ id: 'msg-1', role: 'assistant', content: 'The memo.', timestamp: 'x' }] })),
+      conversations: s().conversations.map((c) => ({ ...c, messages: [{ id: 'msg-1', role: 'assistant', content: 'The memo.', timestamp: 'x', recordId: 'r1' }] })),
     }));
     expect(screen.getByText('The memo.')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }));

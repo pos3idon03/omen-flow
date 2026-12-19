@@ -3,6 +3,7 @@
 from typing import Any, Optional
 
 from app.dal.database import db_manager
+from app.dal.many_rows import all_pages, rows_for
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -82,39 +83,28 @@ async def delete_node(node_id: str) -> bool:
 async def list_trigger_nodes_by_workflow_ids(
     workflow_ids: list[str],
 ) -> list[dict[str, Any]]:
-    """Batch-fetch trigger nodes for multiple workflows in a single query."""
-    if not workflow_ids:
-        return []
-    result = (
+    """Batch-fetch trigger nodes for multiple workflows."""
+    return rows_for(workflow_ids, lambda ids: (
         db_manager.table(TABLE)
         .select("workflow_id, config")
-        .in_("workflow_id", workflow_ids)
+        .in_("workflow_id", ids)
         .eq("node_type", "trigger")
-        .execute()
-    )
-    return result.data
+    ))
 
 
 async def list_workflow_ids_by_trigger_service(
     service: str,
 ) -> list[str]:
     """Return distinct workflow IDs that have a trigger node with the given service."""
-    result = (
+    rows = all_pages(lambda: (
         db_manager.table(TABLE)
-        .select("workflow_id, config")
+        .select("workflow_id")
         .eq("node_type", "trigger")
-        .execute()
-    )
-    ids: list[str] = []
-    seen: set[str] = set()
-    for row in result.data:
-        cfg = row.get("config") or {}
-        if cfg.get("trigger_service") == service:
-            wid = row["workflow_id"]
-            if wid not in seen:
-                seen.add(wid)
-                ids.append(wid)
-    return ids
+        .eq("config->>trigger_service", service)
+        .order("workflow_id")
+        .order("id")
+    ))
+    return list(dict.fromkeys(row["workflow_id"] for row in rows))
 
 
 async def list_agent_nodes_with_departments() -> list[dict[str, Any]]:

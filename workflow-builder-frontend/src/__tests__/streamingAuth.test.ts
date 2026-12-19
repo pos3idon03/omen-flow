@@ -1,7 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi, type MockInstance } from 'vitest';
 import { AUTH_TOKEN_KEY } from '../constants/auth';
 import { getAuthHeaders } from '../api/client';
-import { streamAgentChat, streamAgentPlanner } from '../api/agents';
 import { streamNodeTest } from '../api/nodes';
 
 describe('getAuthHeaders', () => {
@@ -53,27 +52,8 @@ describe('streaming functions send Authorization header', () => {
     fetchSpy.mockRestore();
   });
 
-  it('streamAgentChat sends Bearer token', async () => {
-    const ctrl = streamAgentChat('a1', 'hi', null, [], () => {}, () => {}, () => {});
-    await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalled());
-    expect(extractHeaders(fetchSpy)['Authorization']).toBe('Bearer test-token');
-    ctrl.abort();
-  });
-
   it('streamNodeTest sends Bearer token', async () => {
     const ctrl = streamNodeTest('w1', 'n1', 'test', [], () => {}, () => {}, () => {});
-    await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalled());
-    expect(extractHeaders(fetchSpy)['Authorization']).toBe('Bearer test-token');
-    ctrl.abort();
-  });
-
-  it('streamAgentPlanner sends Bearer token', async () => {
-    const ctrl = streamAgentPlanner(
-      { intent: 'plan an agent', conversation_history: [] },
-      () => {},
-      () => {},
-      () => {},
-    );
     await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalled());
     expect(extractHeaders(fetchSpy)['Authorization']).toBe('Bearer test-token');
     ctrl.abort();

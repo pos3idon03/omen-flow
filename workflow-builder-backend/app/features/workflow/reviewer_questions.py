@@ -148,6 +148,30 @@ async def question_left(
     return as_asked(interrupt, approval)
 
 
+async def open_question(thread_id: str, agent_id: str) -> dict[str, Any] | None:
+    """The question that an agent's thread waits with, as its event had it. None without one, or when nobody can tell.
+
+    After a reviewer's answer it stays until the run goes on, which is the one that ``resume_run_id`` names.
+    """
+    try:
+        pause = next(iter(await pause_gate.open_pauses(thread_id)), None)
+        if not pause:
+            return None
+        approval = None
+        if pause_gate.needs_reviewer(pause):
+            asked = [
+                row for row in await approval_dal.list_on_thread(thread_id)
+                if row["status"] in ("pending", "approved", "rejected")
+                and pause_gate.shows(row.get("interrupt_data") or {}, pause)
+            ]
+            approval = max(asked, key=lambda row: row["created_at"], default=None)
+        question = as_asked(describe_pause(pause.id, pause.value), approval)
+        return {"type": "interrupt", "thread_id": thread_id, "agent_id": agent_id, **question}
+    except Exception as exc:
+        logger.error("Question not read: thread=%s error=%s", thread_id, type(exc).__name__)
+        return None
+
+
 async def dispatch_approval(
     interrupt: dict[str, Any],
     thread_id: str,
@@ -170,7 +194,7 @@ async def dispatch_approval(
     ``RunStoppedError`` when the user stopped the run.
     """
     from app.features.agents import waiting_steps
-    from app.features.approvals import approval_manager
+    from app.features.approvals import approval_manager, approval_resume
     from app.features.approvals.approval_formatter import (
         TOOL_FAILURE,
         format_failure_metadata,
@@ -183,6 +207,7 @@ async def dispatch_approval(
         slack_prompt,
         why_not_approved,
     )
+    from app.features.workflow import chat_turns
 
     channel = pause_gate.channel_of(interrupt)
     if channel not in pause_gate.REVIEWER_CHANNELS:
@@ -246,6 +271,7 @@ async def dispatch_approval(
         )
         return None
 
+    await chat_turns.expect(thread_id, approval_resume.run_id_of(approval))
     if channel != "slack" or approval.get("reused"):
         return approval
     try:

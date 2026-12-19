@@ -6,7 +6,6 @@ vi.mock('../api/history', () => ({
   updateConversation: vi.fn().mockResolvedValue({}),
   deleteConversation: vi.fn(),
   fetchMessages: vi.fn().mockResolvedValue({ messages: [], has_more: false }),
-  saveMessage: vi.fn().mockResolvedValue({ id: 'rec-1' }),
   updateMessage: vi.fn().mockResolvedValue({}),
 }));
 
@@ -15,13 +14,13 @@ vi.mock('../api/runs', () => ({
   resumeRun: vi.fn(),
   getRunStatus: vi.fn().mockResolvedValue({ status: 'running' }),
   terminateRun: vi.fn(),
-  subscribeRunEvents: vi.fn().mockReturnValue(new AbortController()),
+  followRun: vi.fn().mockReturnValue(new AbortController()),
 }));
 
 vi.mock('../api/chat', () => ({
   uploadAttachment: vi.fn(),
   terminateThread: vi.fn(),
-  matchWorkflowRoute: vi.fn(),
+  startRoute: vi.fn(),
   generateChatTitle: vi.fn().mockResolvedValue('Generated Title'),
 }));
 
@@ -35,8 +34,8 @@ vi.mock('../api/evaluations', () => ({
 
 import { useChatStore } from '../stores/chatStore';
 import { dropRuns } from '../stores/runTurn';
-import { subscribeRunEvents, getRunStatus } from '../api/runs';
-import { listConversations } from '../api/history';
+import { followRun } from '../api/runs';
+import { fetchMessages } from '../api/history';
 import type { SSEEvent } from '../types/execution';
 
 function resetStore() {
@@ -45,14 +44,12 @@ function resetStore() {
     activeConversationId: null,
     running: false,
     runStartedAt: null,
-    streamingContent: '',
     activeNodeName: null,
     activeTrajectory: [],
     activeRoutingSteps: [],
     activeDocumentProgress: null,
     expectedDuration: null,
     completionData: null,
-    pendingRouteMatch: null,
     evaluations: {},
   });
 }
@@ -65,41 +62,28 @@ describe('done-event deduplication', () => {
     resetStore();
   });
 
-  it('prevents duplicate assistant messages when hydrate done fires twice', async () => {
-    const runId = `run-hydrate-${Date.now()}`;
-    localStorage.setItem(
-      'chat-active-run',
-      JSON.stringify({ conversationId: 'c1', runId, startedAt: Date.now(), message: 'Hello' }),
-    );
-
+  /** The page is opened on a conversation with a run at work. */
+  function runAtWork(runId: string) {
+    (fetchMessages as Mock).mockResolvedValue({ has_more: false, messages: [{
+      id: 'r1', chat_id: 'c1', query: 'Hello', response: '', order_number: 1, workflow_name: null, message_type: 'pending',
+      created_at: '2026-01-01T00:00:00Z', metadata: { run_id: runId, workflow_id: 'wf' },
+    }] });
     useChatStore.setState({
-      conversations: [
-        {
-          id: 'c1',
-          title: 'Chat',
-          mode: 'manual' as const,
-          messages: [{ id: 'u1', role: 'user', content: 'Hello', timestamp: new Date().toISOString() }],
-          createdAt: '2026-01-01T00:00:00Z',
-        },
-      ],
-      activeConversationId: 'c1',
+      conversations: [{ id: 'c1', title: 'Chat', mode: 'manual' as const, messages: [], createdAt: '2026-01-01T00:00:00Z' }],
     });
+  }
 
-    (listConversations as Mock).mockResolvedValue([
-      { id: 'c1', title: 'Chat', mode: 'manual', created_at: '2026-01-01T00:00:00Z' },
-    ]);
-
-    (getRunStatus as Mock).mockResolvedValue({ status: 'running', last_event_id: null });
-
+  it('prevents duplicate assistant messages when done comes twice', async () => {
+    runAtWork(`run-twice-${Date.now()}`);
     let capturedOnEvent: ((event: SSEEvent) => void) | null = null;
-    (subscribeRunEvents as Mock).mockImplementation(
+    (followRun as Mock).mockImplementation(
       (_runId: string, onEvent: (event: SSEEvent) => void) => {
         capturedOnEvent = onEvent;
         return new AbortController();
       },
     );
 
-    await useChatStore.getState().hydrate();
+    await useChatStore.getState().switchConversation('c1');
 
     expect(capturedOnEvent).not.toBeNull();
 
@@ -118,31 +102,15 @@ describe('done-event deduplication', () => {
     expect(assistantMsgs[0].content).toBe('Final answer');
   });
 
-  it('does not follow a run a second time when another page hydrates', async () => {
-    const runId = `run-abort-${Date.now()}`;
-    localStorage.setItem(
-      'chat-active-run',
-      JSON.stringify({ conversationId: 'c1', runId, startedAt: Date.now() }),
-    );
-
-    useChatStore.setState({
-      conversations: [
-        { id: 'c1', title: 'Chat', mode: 'manual' as const, messages: [], createdAt: '2026-01-01T00:00:00Z' },
-      ],
-      activeConversationId: 'c1',
-    });
-
-    (listConversations as Mock).mockResolvedValue([
-      { id: 'c1', title: 'Chat', mode: 'manual', created_at: '2026-01-01T00:00:00Z' },
-    ]);
-    (getRunStatus as Mock).mockResolvedValue({ status: 'running', last_event_id: null });
+  it('does not follow a run a second time when its conversation is opened again', async () => {
+    runAtWork(`run-abort-${Date.now()}`);
     const stream = new AbortController();
-    (subscribeRunEvents as Mock).mockReturnValue(stream);
+    (followRun as Mock).mockReturnValue(stream);
 
-    await useChatStore.getState().hydrate();
-    await useChatStore.getState().hydrate();
+    await useChatStore.getState().switchConversation('c1');
+    await useChatStore.getState().switchConversation('c1');
 
-    expect(subscribeRunEvents).toHaveBeenCalledTimes(1);
+    expect(followRun).toHaveBeenCalledTimes(1);
     expect(stream.signal.aborted).toBe(false);
   });
 });

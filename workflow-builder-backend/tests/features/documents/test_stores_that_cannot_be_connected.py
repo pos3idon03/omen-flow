@@ -128,7 +128,7 @@ async def test_so_does_an_agent(agents, team, fake_db, searched, store, thread, 
         "a-9", "What is in it?", thread_id=thread, requester_user_id="ann",
     )) as said:
         events = [event async for event in said]
-    assert '"done"' in events[-1]
+    assert events[-1]["type"] == "done"
     assert searched == ([store, store] if read else [])
     given = str(team.model.seen)
     assert (f"text of {store}" in given) == read and (f"store {store[-2:]}" in given) == read

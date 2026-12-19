@@ -8,21 +8,20 @@ vi.mock('../../api/history', () => ({
   updateConversation: vi.fn(),
   deleteConversation: vi.fn(),
   fetchMessages: vi.fn(),
-  saveMessage: vi.fn(),
 }));
 
 vi.mock('../../api/chat', () => ({
   streamChatRoute: vi.fn(),
   uploadAttachment: vi.fn(),
   terminateThread: vi.fn(),
-  matchWorkflowRoute: vi.fn(),
+  startRoute: vi.fn(),
   generateChatTitle: vi.fn().mockResolvedValue('Generated Title'),
 }));
 
 vi.mock('../../api/runs', () => ({
   startRun: vi.fn(),
   resumeRun: vi.fn(),
-  subscribeRunEvents: vi.fn(),
+  followRun: vi.fn(),
   terminateRun: vi.fn(),
   getRunStatus: vi.fn(),
 }));
@@ -42,11 +41,9 @@ describe('chatStore active conversation (URL-driven)', () => {
       selectedLlmConfigId: null,
       running: false,
       uploading: false,
-      streamingContent: '',
       activeNodeName: null,
       loadingHistory: false,
       hasMore: {},
-      pendingRouteMatch: null,
     });
   });
 

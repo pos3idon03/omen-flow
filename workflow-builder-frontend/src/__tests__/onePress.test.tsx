@@ -6,10 +6,11 @@ import AgentChatPanel from '../components/agents/AgentChatPanel';
 import ExecuteModal from '../components/modals/ExecuteModal';
 import ApprovalsPage from '../pages/ApprovalsPage';
 import RAGPage from '../pages/RAGPage';
-import { resumeAgentChat, streamAgentChat } from '../api/agents';
+import { resumeAgentRun, startAgentRun } from '../api/agents';
 import { listApprovals, resolveApproval } from '../api/approvals';
 import { createRAGStore } from '../api/rag';
 import { followRun, resumeRun, startRun, terminateRun } from '../api/runs';
+import { agentRuns, chat } from './agentRun';
 import { approvalRow, guardEvent } from './approvalRow';
 import { asRole } from './asRole';
 
@@ -18,9 +19,10 @@ vi.mock('../api/approvals', () => ({ listApprovals: vi.fn(), resolveApproval: vi
 vi.mock('../api/rag', () => ({ listRAGStores: vi.fn().mockResolvedValue([]), createRAGStore: vi.fn() }));
 vi.mock('../api/runs', () => ({
   startRun: vi.fn(), resumeRun: vi.fn(), followRun: vi.fn(), terminateRun: vi.fn(), getRunStatus: vi.fn(),
+  getLatestRun: vi.fn().mockResolvedValue(null),
 }));
 vi.mock('../api/agents', () => ({
-  streamAgentChat: vi.fn(), resumeAgentChat: vi.fn(), getChatHistory: vi.fn().mockResolvedValue({ thread_id: 't', messages: [] }),
+  startAgentRun: vi.fn(), resumeAgentRun: vi.fn(), getChatHistory: vi.fn().mockResolvedValue({ thread_id: 't', messages: [] }),
 }));
 
 /** The server has received it and has not answered yet: the time in which a second press does harm. */
@@ -66,31 +68,23 @@ describe('a second press in the same moment does nothing more', () => {
   });
 
   it('Enter for a message to an agent, and Approve for its tool', async () => {
-    let send!: (event: never) => void;
-    let end!: () => void;
-    vi.mocked(streamAgentChat).mockImplementation((_a, _m, _t, _f, onEvent, _e, onDone) => {
-      [send, end] = [onEvent as never, onDone];
-      return new AbortController();
-    });
-    vi.mocked(resumeAgentChat).mockReturnValue(new AbortController());
+    agentRuns();
     inPage(<AgentChatPanel agentId="a1" />);
     await userEvent.type(screen.getByPlaceholderText('Type a message...'), 'Write it{Enter}{Enter}');
-    expect(streamAgentChat).toHaveBeenCalledTimes(1);
-    await act(async () => send({ type: 'thread_id', thread_id: 't1' } as never));
-    await act(async () => send(QUESTION as never));
-    await act(async () => end());
+    expect(startAgentRun).toHaveBeenCalledTimes(1);
+    await act(async () => chat(QUESTION as never));
     await twice('Approve');
-    expect(resumeAgentChat).toHaveBeenCalledTimes(1);
+    expect(resumeAgentRun).toHaveBeenCalledTimes(1);
   });
 
   it('Send for a message to an agent, whose place Stop takes', async () => {
-    const run = new AbortController();
-    vi.mocked(streamAgentChat).mockReturnValue(run);
+    agentRuns();
     inPage(<AgentChatPanel agentId="a1" />);
     await userEvent.type(screen.getByPlaceholderText('Type a message...'), 'Write it');
     await twice('Send');
-    expect(streamAgentChat).toHaveBeenCalledTimes(1);
-    expect(run.signal.aborted).toBe(false);
+    expect(startAgentRun).toHaveBeenCalledTimes(1);
+    await act(async () => chat({ type: 'chunk', content: 'Hello' }));
+    expect(terminateRun).not.toHaveBeenCalled();
   });
 
   it('Create for a knowledge base', async () => {

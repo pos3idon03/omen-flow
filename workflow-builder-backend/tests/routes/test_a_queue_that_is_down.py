@@ -23,5 +23,7 @@ async def test_it_is_not_described(run, client, fake_redis, monkeypatch, caplog,
     monkeypatch.setattr(fake_redis.arq_pool, "enqueue_job", fail)
     response = await client.post(path, json={"workflow_id": "wf-1", **body})
     assert response.status_code == 503
-    assert response.json() == {"detail": "This cannot be started right now. Please try again in a moment."}
+    assert response.json() == {
+        "detail": "This cannot be started right now. Please try again in a moment.", "refused": True,
+    }
     assert "Run not queued: " in caplog.text and "purple elephant" not in caplog.text

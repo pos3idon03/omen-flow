@@ -2,12 +2,18 @@
 
 import asyncio
 import os
-from typing import Optional
+from dataclasses import replace
+from typing import Any, Optional
 from urllib.parse import unquote, urlparse
 
 from arq.connections import ArqRedis, create_pool
 from arq.connections import RedisSettings as ArqRedisSettings
+from arq.constants import in_progress_key_prefix
 from redis.asyncio import Redis
+from redis.asyncio.client import Pipeline
+from redis.asyncio.retry import Retry
+from redis.backoff import ExponentialBackoff
+from redis.exceptions import ConnectionError, TimeoutError, WatchError
 
 from app.utils.logger import get_logger
 
@@ -34,6 +40,57 @@ def redis_settings() -> ArqRedisSettings:
         password=password or None,
         ssl=parsed.scheme == "rediss",
     )
+
+
+def worker_redis_settings() -> ArqRedisSettings:
+    """``redis_settings`` for the loop of the worker, which ends at the first error that reaches it and takes no job any more.
+
+    Only for that loop: elsewhere a command without an answer is not sent again, as it may have queued a run.
+    """
+    return replace(
+        redis_settings(), retry_on_error=[ConnectionError, TimeoutError, OSError],
+        retry=Retry(ExponentialBackoff(cap=5, base=0.5), 20),
+    )
+
+
+def outlive_lost_connections(pool: ArqRedis) -> None:
+    """Let arq's loop, whose connections these are, go on where the settings alone do not see to it.
+
+    That is when a connection breaks while it is made, or while the loop takes a job (``_TakingPipeline``).
+    Never queue jobs through this pool: a lost connection would look like a job that exists already.
+    """
+    connections = pool.connection_pool
+    ensure = connections.ensure_connection
+
+    async def ensure_connection(connection: Any) -> None:
+        await connection.retry.call_with_retry(lambda: ensure(connection), lambda error: connection.disconnect())
+
+    connections.ensure_connection = ensure_connection
+    pool.pipeline = lambda transaction=True, shard_hint=None: _TakingPipeline(
+        connections, pool.response_callbacks, transaction, shard_hint,
+    )
+
+
+class _TakingPipeline(Pipeline):
+    """Nothing is sent again after WATCH: what was read may be out of date. So the job is left for the next look at the queue.
+
+    shortcut: one worker only, as its mark on a job is removed when nobody knows whether it was made.
+    """
+
+    async def immediate_execute_command(self, *args: Any, **options: Any) -> Any:
+        try:
+            return await super().immediate_execute_command(*args, **options)
+        except WatchError:  # which arq does not expect from a read. "It exists" is what makes it leave the job
+            return 1 if args[0] == "EXISTS" else None
+
+    async def execute(self, raise_on_error: bool = True) -> list[Any]:
+        marks = [args[1] for args, _ in self.command_stack if args[0] == "PSETEX" and args[1].startswith(in_progress_key_prefix)]
+        try:
+            return await super().execute(raise_on_error)
+        except WatchError as error:
+            if marks and error.__context__:  # the connection broke. Without a context somebody else has the job
+                await Redis(connection_pool=self.connection_pool).delete(*marks)
+            raise
 
 
 class RedisManager:

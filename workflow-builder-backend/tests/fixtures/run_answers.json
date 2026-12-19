@@ -1,0 +1,253 @@
+{
+  "start": {
+    "without_a_conversation": {
+      "run_id": "run-1",
+      "thread_id": "thread-1",
+      "status": "queued",
+      "message_id": null
+    },
+    "in_a_conversation": {
+      "run_id": "run-1",
+      "thread_id": "thread-1",
+      "status": "queued",
+      "message_id": "message-1"
+    }
+  },
+  "run_status": {
+    "queued": {
+      "run_id": "run-1",
+      "status": "pending",
+      "last_event_id": null,
+      "last_event": null
+    },
+    "running": {
+      "run_id": "run-1",
+      "status": "running",
+      "last_event_id": "event-1",
+      "last_event": {
+        "type": "thread_id",
+        "thread_id": "thread-1"
+      }
+    },
+    "over": {
+      "run_id": "run-1",
+      "status": "done",
+      "last_event_id": "event-1",
+      "last_event": {
+        "type": "done",
+        "response": "It is done.",
+        "attachments": []
+      }
+    }
+  },
+  "my_latest_run": {
+    "running": {
+      "run_id": "run-1",
+      "thread_id": "thread-1",
+      "is_running": true,
+      "is_waiting": false,
+      "open_question": null,
+      "message": "Do it",
+      "response": null,
+      "error": null,
+      "started_at": "2026-01-01T12:00:00+00:00"
+    },
+    "waiting": {
+      "run_id": "run-1",
+      "thread_id": "thread-1",
+      "is_running": false,
+      "is_waiting": true,
+      "open_question": {
+        "type": "interrupt",
+        "thread_id": "thread-1",
+        "interrupted": true,
+        "interrupt_id": "interrupt-1",
+        "interrupt_prompt": "mailer wants to send mail",
+        "interrupt_node": "mailer",
+        "interrupt_type": "guard",
+        "notification_channel": "slack",
+        "slack_channel_id": "C1",
+        "slack_bot_id": "chan-sl-1",
+        "tool_name": "send_mail",
+        "tool_args": {
+          "to": "a@example.com"
+        },
+        "slack_tool_args": {
+          "to": "a@example.com"
+        },
+        "tool_call_id": "c0",
+        "args_digest": "fb2a282a7dbd3f39c7e3007308ba6b616af1ff2f6e10a779f3f5252fb959f5ff",
+        "agent_name": "mailer",
+        "tool_display_name": "Send Mail",
+        "approval_metadata": {
+          "agent_name": "mailer",
+          "action_type": "guard",
+          "tool_name": "send_mail",
+          "tool_display_name": "Send Mail",
+          "content_preview": {
+            "type": "generic",
+            "args": {
+              "to": "a@example.com"
+            }
+          }
+        },
+        "resume_run_id": "run-2",
+        "workflow_id": "wf-1"
+      },
+      "message": "Do it",
+      "response": null,
+      "error": null,
+      "started_at": "2026-01-01T12:00:00+00:00"
+    },
+    "over": {
+      "run_id": "run-1",
+      "thread_id": "thread-1",
+      "is_running": false,
+      "is_waiting": false,
+      "open_question": null,
+      "message": "Do it",
+      "response": "No response generated",
+      "error": null,
+      "started_at": "2026-01-01T12:00:00+00:00"
+    }
+  },
+  "withdraw": {
+    "nothing_began": {
+      "run_id": null,
+      "thread_id": null,
+      "message_id": null,
+      "conversation_id": null
+    },
+    "had_begun": {
+      "run_id": "run-1",
+      "thread_id": "thread-1",
+      "message_id": null,
+      "conversation_id": null
+    }
+  },
+  "agent_planner": {
+    "start": {
+      "run_id": "run-1",
+      "conversation_id": "conversation-1",
+      "status": "queued"
+    },
+    "analysis": [
+      {
+        "type": "phase_start",
+        "phase": "analysis"
+      },
+      {
+        "type": "phase_update",
+        "phase": "analysis",
+        "content": "Intent analysis complete."
+      },
+      {
+        "type": "phase_done",
+        "phase": "analysis"
+      },
+      {
+        "type": "awaiting_tool_selection",
+        "message": "Select which of the proposed MCP tools to include in the agent prompt (all, a subset, or none). Confirm to generate the final prompt.",
+        "planner_analysis": {
+          "recommended_tools": [
+            {
+              "name": "Gmail",
+              "reason": "mail"
+            }
+          ],
+          "intent_summary": "Mails"
+        },
+        "recommended_tools": [
+          {
+            "name": "Gmail",
+            "reason": "mail"
+          }
+        ],
+        "analysis": {
+          "failure_points": [],
+          "logic_archetype": "",
+          "negative_constraints": [],
+          "sop_considerations": {},
+          "persona_traits": [],
+          "success_metrics": []
+        }
+      },
+      {
+        "type": "done"
+      }
+    ],
+    "tool_selection": {
+      "message": "Select which of the proposed MCP tools to include in the agent prompt (all, a subset, or none). Confirm to generate the final prompt.",
+      "planner_analysis": {
+        "recommended_tools": [
+          {
+            "name": "Gmail",
+            "reason": "mail"
+          }
+        ],
+        "intent_summary": "Mails"
+      },
+      "recommended_tools": [
+        {
+          "name": "Gmail",
+          "reason": "mail"
+        }
+      ],
+      "analysis": {
+        "failure_points": [],
+        "logic_archetype": "",
+        "negative_constraints": [],
+        "sop_considerations": {},
+        "persona_traits": [],
+        "success_metrics": []
+      }
+    },
+    "synthesis": [
+      {
+        "type": "phase_start",
+        "phase": "synthesis"
+      },
+      {
+        "type": "phase_update",
+        "phase": "synthesis",
+        "content": "Agent prompt synthesized."
+      },
+      {
+        "type": "phase_done",
+        "phase": "synthesis"
+      },
+      {
+        "type": "result",
+        "content": "# Mailer",
+        "analysis": {
+          "failure_points": [],
+          "logic_archetype": "",
+          "negative_constraints": [],
+          "sop_considerations": {},
+          "persona_traits": [],
+          "success_metrics": []
+        },
+        "recommended_tools": [
+          {
+            "name": "Gmail",
+            "reason": "mail"
+          }
+        ],
+        "selected_tool_names": [
+          "Gmail"
+        ]
+      },
+      {
+        "type": "done"
+      }
+    ]
+  },
+  "last_events": [
+    "done",
+    "error",
+    "interrupt",
+    "interrupted",
+    "route_proposal",
+    "terminated"
+  ]
+}

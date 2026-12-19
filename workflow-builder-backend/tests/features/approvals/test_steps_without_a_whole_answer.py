@@ -168,4 +168,4 @@ async def test_a_chat_is_told_too_and_still_gets_the_text(agents, team):
 
     team.says(ended(HALF))
     said = [event async for event in agent_tester.run_standalone_agent_stream("a-1", "go", requester_user_id="u")]
-    assert HALF in said[-1] and '"unfinished"' in said[-1]
+    assert HALF in said[-1]["response"] and said[-1]["unfinished"]

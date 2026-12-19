@@ -27,7 +27,7 @@ DELETE = ("delete_record", {"id": "7"})
 APPROVED, REJECTED = "guard_approved:send_mail", "guard_rejected:send_mail"
 
 ROUTES = ["/runs/start", "/runs/resume"]
-AGENT = ["/agents/a-1/chat/stream", "/agents/a-1/chat/t-1/resume"]
+AGENT = ["/agents/a-1/chat/start", "/agents/a-1/chat/t-1/resume"]
 
 
 def is_user(monkeypatch, user_id: str = USER, role: str | None = "Builder") -> None:
@@ -147,7 +147,7 @@ async def test_what_is_too_long_is_shown_but_never_approved(run, client, monkeyp
     await start(run, HUGE)
     assert is_refused(*await says(client, "/runs/resume", "yes"))
     status, body = await says(client, "/runs/resume", "yes", interrupt_id=await run.pause_id())
-    assert (status, body) == (409, {"detail": TOO_LONG}) and run.ran == []
+    assert (status, body) == (409, {"detail": TOO_LONG, "refused": True}) and run.ran == []
 
 
 # -- who is told -------------------------------------------------------------------------------------------------------------
@@ -169,7 +169,7 @@ async def test_only_the_starter_and_an_administrator_are_told_the_action(
     else:
         response = await client.post(path, json={"workflow_id": "wf-1", "thread_id": "t-1", "message": "yes", "input": "yes"})
         body = response.json()
-        assert response.status_code == 404 and body == {"detail": "Conversation not found", "code": "conversation_not_found"}
+        assert response.status_code == 404 and body == {"detail": "Conversation not found", "code": "conversation_not_found", "refused": True}
     assert ("purple-elephant" in json.dumps(body)) is told and "purple-elephant" not in caplog.text
 
 
@@ -249,7 +249,7 @@ async def test_an_answer_to_a_question_that_is_gone_is_no_new_request(run, clien
     await run.replace_pause()
     run.texts.clear()
     status, body = await says(client, path, "yes", interrupt_id=first)
-    assert body == {"detail": NOTHING_ASKED, "code": "no_question_waiting"}
+    assert body == {"detail": NOTHING_ASKED, "code": "no_question_waiting", "refused": True}
     assert run.texts == [] and [j for j in fake_redis.jobs if j.name.startswith("run_user")] == []
 
 
@@ -280,7 +280,7 @@ async def test_an_agent_acts_only_on_the_question_that_was_shown(chat, team, ask
     caplog.set_level(logging.DEBUG)
     await chat(**said(path, "approved", **more))
     assert chat.events[-1] == {
-        "type": "error", "message": READ_IT, "code": "question_not_shown", "question": shown,
+        "type": "error", "message": READ_IT, "code": "question_not_shown", "refused": True, "question": shown,
     }
     assert team.ran == [] and "purple-elephant" not in caplog.text
     await chat(**said(path, "approved", interrupt_id=shown["interrupt_id"]))
@@ -309,7 +309,7 @@ async def test_another_user_is_not_told_what_an_agent_asks(client, chat, asked_i
     await asked_in_chat()
     is_user(monkeypatch, OTHER)
     response = await client.post(path, json={**said(path, "approved"), "thread_id": "t-1"})
-    assert response.status_code == 404 and response.json() == {"detail": "Conversation not found", "code": "conversation_not_found"}
+    assert response.status_code == 404 and response.json() == {"detail": "Conversation not found", "code": "conversation_not_found", "refused": True}
 
 
 # -- questions for a reviewer ----------------------------------------------------------------------------------------------------
@@ -367,7 +367,7 @@ async def test_an_answer_needs_the_right_to_run_the_workflow(run, client, monkey
     await start(run, SEND)
     is_user(monkeypatch, USER, "Viewer")
     status, body = await says(client, path, "yes", interrupt_id=await run.pause_id())
-    assert status == 403 and body == {"detail": "Not allowed to run this workflow"}
+    assert status == 403 and body == {"detail": "Not allowed to run this workflow", "code": "workflow_not_allowed", "refused": True}
     assert run.ran == []
 
 

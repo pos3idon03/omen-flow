@@ -488,6 +488,9 @@ Keep the Redis that comes with the stack, or use a single Redis. The app runs a
 script that does not work on a Redis **cluster**, and some Redis plans on Azure and
 AWS are clustered.
 
+Run only one `workflow-worker` for a Redis: as it starts, it takes over every job that a
+killed worker had left, so a second one would run the jobs of the first again.
+
 ### 7. Updating
 
 Make a backup first.

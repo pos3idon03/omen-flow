@@ -1,32 +1,23 @@
 import apiClient from './client';
-import type { UploadResponse, TerminateResponse } from '../types/execution';
-import type { RouteMatchResponse } from '../types/chat';
+import type { SavedIn, StartRunResponse } from './runs';
+import type { Attachment, UploadResponse, TerminateResponse } from '../types/execution';
 
-export async function matchWorkflowRoute(
+/** What a person said about a workflow that was proposed, for another search. */
+export interface RoutingContext {
+  prior_suggested_workflow_id?: string;
+  prior_suggested_workflow_name?: string;
+  clarification_notes?: string;
+}
+
+/** Searches the workflow for a message, on a run. With a job position that workflow goes on in the same run. */
+export async function startRoute(
   message: string,
-  llmConfigId?: string,
-  options?: {
-    documentContext?: string;
-    attachmentSummaries?: string;
-    routingContext?: {
-      prior_suggested_workflow_id?: string;
-      prior_suggested_workflow_name?: string;
-      rejection_reason?: string;
-      clarification_notes?: string;
-    };
-    conversationHistory?: { role: string; content: string }[];
-    jobPositionId?: string;
-  },
-): Promise<RouteMatchResponse> {
-  const summary = options?.attachmentSummaries ?? options?.documentContext;
-  const { data } = await apiClient.post<RouteMatchResponse>('/chat/route/match', {
-    message,
-    llm_config_id: llmConfigId,
-    document_context: options?.documentContext,
-    attachment_summaries: summary,
-    routing_context: options?.routingContext,
-    conversation_history: options?.conversationHistory,
-    job_position_id: options?.jobPositionId,
+  attachments: Attachment[] | undefined,
+  savedIn: SavedIn,
+  options: { llm_config_id?: string; job_position_id?: string; routing_context?: RoutingContext } = {},
+): Promise<StartRunResponse> {
+  const { data } = await apiClient.post<StartRunResponse>('/chat/route/start', {
+    message, attachments: attachments ?? [], ...options, ...savedIn,
   });
   return data;
 }

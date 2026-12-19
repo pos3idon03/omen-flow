@@ -36,7 +36,7 @@ async def reached(gate: Gate) -> None:
 
 
 async def collect(stream) -> list[dict]:
-    return [json.loads(e[6:]) async for e in stream if e.startswith("data: ")]
+    return [event async for event in stream]
 
 
 async def stop_by_step_limit(run, monkeypatch) -> None:
@@ -93,7 +93,7 @@ async def test_the_resume_route_refuses_a_stopped_run(run, fake_db, fake_redis, 
     await STOPS[stop](run, monkeypatch)
     before = await run.snapshot()
     r = await client.post("/runs/resume", json={"workflow_id": "wf-1", "input": "approved", "thread_id": "t-1"})
-    assert (r.status_code, r.json()) == (409, {"detail": NO_QUESTION, "code": "no_question_waiting"})
+    assert (r.status_code, r.json()) == (409, {"detail": NO_QUESTION, "code": "no_question_waiting", "refused": True})
     assert await run.snapshot() == before and run.ran == [] and fake_redis.jobs == []
 
 

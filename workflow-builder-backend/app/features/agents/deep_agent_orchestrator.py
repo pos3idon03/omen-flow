@@ -22,12 +22,14 @@ import asyncio
 import functools
 import json
 import re
+import uuid
 from contextlib import aclosing, contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, AsyncGenerator, AsyncIterator, Iterable
 
 from langchain_core.messages import HumanMessage, SystemMessage
+from postgrest.exceptions import APIError
 
 from app.graph.nodes.agent_node.modes import WITHOUT_TOOLS
 from app.utils import config as app_config
@@ -35,6 +37,7 @@ from app.utils.config import get_env_int
 
 from app.dal import agent_dal, deep_agent_conversation_dal, tool_dal
 from app.features.agents.agent_access_manager import list_user_accessible_agent_ids
+from app.features.agents.planning_runs import EXISTS
 from app.features.agents.step_tools import ONLY_READ, allowed_tools, settle_steps, shown_to_the_planner, skill_ids
 from app.features.agents.tool_catalogue import format_catalogue_for_prompt
 from app.utils.llm_compat import detect_vendor
@@ -51,7 +54,14 @@ from app.features.workflow.agent_text import NO_ANSWER, is_no_answer
 from app.features.workflow.llm_provider import init_chat_llm_from_db
 from app.features.workflow.prompt_builder import build_date_context
 from app.features.observability import activity_manager
-from app.utils.errors import RunStoppedError, code_of, text_for_people
+from app.utils.errors import (
+    PlanNotWaitingError,
+    QuestionStoppedError,
+    RunStoppedError,
+    ThreadBusyError,
+    code_of,
+    text_for_people,
+)
 from app.utils.logger import get_logger
 from app.utils.model_errors import name_for_logs
 from app.utils.run_thread import as_run
@@ -60,6 +70,7 @@ logger = get_logger(__name__)
 
 # What the app is told of an error. Its own text can hold anything.
 STEP_FAILED_MESSAGE = "This step failed. Please check what was done before you start it again."
+CANCELLED = "Run was cancelled by user."  # the same live and in the conversation
 
 # Internal orchestration only: do not apply global PII guardrails.
 # Each downstream standalone agent applies its own per-agent pii_guard_config.
@@ -193,10 +204,6 @@ def questions_of(raw: Any) -> list[dict[str, Any]]:
         multi = isinstance(item, dict) and item.get("multi_select") is True and len(options) >= 2
         shown.append({"question": text.strip(), "options": options, "multi_select": multi})
     return shown[:_MOST_QUESTIONS]
-
-
-def _sse_event(data: dict[str, Any]) -> str:
-    return f"data: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
 async def _get_llm_with_fallback():
@@ -487,19 +494,26 @@ async def _persist_message(
     content: str,
     message_type: str = "message",
     metadata: dict[str, Any] | None = None,
-) -> None:
-    """Best-effort save of a message to the deep_agent_messages table."""
-    try:
-        await deep_agent_conversation_dal.save_message({
-            "conversation_id": conversation_id,
-            "role": role,
-            "content": content,
-            "message_type": message_type,
-            **({"metadata": metadata} if metadata else {}),
-        })
-    except Exception as exc:
-        # The text of a database error can repeat the message.
-        logger.warning("Deep-agent message not saved: type=%s error=%s", message_type, type(exc).__name__)
+) -> bool:
+    """Best-effort save of a message to the deep_agent_messages table. Returns whether it is there."""
+    row = {
+        "id": str(uuid.uuid4()),  # the same in both tries, so that it is saved once
+        "conversation_id": conversation_id,
+        "role": role,
+        "content": content,
+        "message_type": message_type,
+        **({"metadata": metadata} if metadata else {}),
+    }
+    for _ in range(2):  # a connection that was idle for long fails once
+        try:
+            await deep_agent_conversation_dal.save_message(row)
+            return True
+        except Exception as exc:
+            if isinstance(exc, APIError) and exc.code == EXISTS:
+                return True
+            # The text of a database error can repeat the message.
+            logger.warning("Deep-agent message not saved: type=%s error=%s", message_type, type(exc).__name__)
+    return False
 
 
 async def _update_conversation_status(
@@ -519,8 +533,10 @@ async def _update_conversation_status(
         )
 
 
-async def _persist_step_result(conversation_id: str, step_num: int, agent_name: str, went: _Went) -> None:
-    """Persist how a step of the plan went."""
+async def _persist_step_result(
+    run_id: str, conversation_id: str, step_num: int, agent_name: str, went: _Went,
+) -> None:
+    """Persist how a step of the plan went. A question names the run that asks it: the answer is for that one."""
     clarification = went.clarification
     if clarification:
         await _persist_message(
@@ -532,7 +548,7 @@ async def _persist_step_result(conversation_id: str, step_num: int, agent_name: 
                 "step": step_num,
             }),
             message_type="message",
-            metadata={"step": step_num, "agent_name": agent_name},
+            metadata={"step": step_num, "agent_name": agent_name, "run_id": run_id},
         )
         return
 
@@ -568,7 +584,7 @@ async def _persist_step_result(conversation_id: str, step_num: int, agent_name: 
 _recording: set[asyncio.Task] = set()  # what nobody waits for would be lost otherwise
 
 
-async def stream_plan(
+async def make_plan(
     intent: str,
     conversation_history: list[dict[str, str]],
     user_id: str,
@@ -578,15 +594,15 @@ async def stream_plan(
     origin: str | None = None,
     owner: str | None = None,
     attachments: list[dict[str, Any]] | None = None,
-) -> AsyncIterator[str]:
-    """Generate an execution plan (or ask clarifying questions) and stream SSE events.
+) -> AsyncGenerator[dict[str, Any], None]:
+    """Generate an execution plan (or ask clarifying questions) and yield the events for the app. An error is the last one.
 
     When *agent_ids* is provided the catalogue is restricted to those agents
     (used for job-position-scoped free planning).
 
     ``owner`` is whose the conversation is: ``user_id`` unless an administrator plans in it. The ``attachments`` are
-    uploads of the owner. They are read here, with ``doc_progress`` / ``doc_done`` events and keepalive comments, and
-    kept with the conversation, which needs one then (see ``plan_attachments``). A file that cannot be read ends the
+    uploads of the owner. They are read here, with ``doc_progress`` / ``doc_done`` events, and kept with the
+    conversation, which needs one then (see ``plan_attachments``). A file that cannot be read ends the
     planning with an error that names it.
 
     All tracing is scoped to the ``main-agentic-input`` Phoenix project.
@@ -602,11 +618,11 @@ async def stream_plan(
             event_type=event_type, **more,
         )
 
-    end = "workflow_terminated"  # unless it comes to another one: the browser was closed meanwhile
+    end = "workflow_terminated"  # unless it comes to another one: the person has stopped it, or the worker shuts down
     await record("workflow_started", actor_name="deep_agent_planner", started_at=started_at)
 
     try:
-        yield _sse_event({"type": "planning"})
+        yield {"type": "planning"}
 
         llm, llm_cfg = await _get_llm_with_fallback()
         saved_tools = await tool_dal.list_tools()
@@ -618,27 +634,22 @@ async def stream_plan(
         )
 
         if not agents_catalogue:
-            yield _sse_event({
+            yield {
                 "type": "error",
                 "content": "No agents are available. Create agents in the workflow builder first.",
-            })
+            }
             end = "workflow_completed"
-            yield _sse_event({"type": "done"})
             return
 
         owner = owner or user_id
         files = await attachments_of(conversation_id, owner) if conversation_id else []
         if conversation_id and attachments:
-            from app.features.workflow.agent_tester import _KEEPALIVE_SENTINEL, _iter_with_heartbeat
-            reading = _iter_with_heartbeat(add_attachments(conversation_id, owner, files, attachments))
-            async with aclosing(reading) as events:
+            async with aclosing(add_attachments(conversation_id, owner, files, attachments)) as events:
                 async for event in events:
-                    if event is _KEEPALIVE_SENTINEL:
-                        yield ": keepalive\n\n"
-                    elif event["type"] == "read":
+                    if event["type"] == "read":
                         files = event["attachments"]
                     else:
-                        yield _sse_event(event)
+                        yield event
         tools = await allowed_tools(saved_tools)
         llm_response = None
         with project_scope(get_main_agentic_input_project_name()):
@@ -663,14 +674,14 @@ async def stream_plan(
         response_type = plan_data.get("type", "plan")
 
         if response_type == "clarification":
-            yield _sse_event({
+            yield {
                 "type": "clarification",
                 "message": plan_data.get("message", ""),
                 "questions": questions_of(plan_data.get("questions")),
-            })
+            }
         else:
             settle_steps(plan_data, agents_catalogue, tools)
-            yield _sse_event({"type": "plan", "plan": plan_data})
+            yield {"type": "plan", "plan": plan_data}
 
         try:
             vendor_name = str(llm_cfg.get("vendor_name", ""))
@@ -706,15 +717,43 @@ async def stream_plan(
     except Exception as exc:
         logger.error("Deep agent plan generation failed: %s", name_for_logs(exc))
         end = "workflow_error"
-        yield _sse_event({"type": "error", "content": text_for_people(exc), **code_of(exc)})
+        yield {"type": "error", "content": text_for_people(exc), **code_of(exc)}
+        return
 
     finally:
-        # In a task of its own: with the browser gone, everything awaited here is cancelled.
+        # In a task of its own: what is awaited here is cancelled with the rest.
         recording = asyncio.create_task(record(end, finished_at=datetime.now(UTC)))
         _recording.add(recording)
         recording.add_done_callback(_recording.discard)
 
-    yield _sse_event({"type": "done"})
+    yield {"type": "done"}
+
+
+async def plan_to_stream(
+    run_id: str, conversation_id: str, owner: str, user_id: str, has_full_agent_access: bool,
+    agent_ids: list[str] | None = None, origin: str | None = None,
+) -> str:
+    """Make the plan that the message of this run asks for, on the worker. Returns how it ended.
+
+    The conversation has what came of it before its event is told. ``owner`` is as in ``make_plan``.
+    """
+    from app.features.agents import plan_conversation, planning_runs
+
+    found = await plan_conversation.request_of(run_id, conversation_id)
+    if not found:
+        return await planning_runs.end_taken_back(run_id)
+    request, messages = found
+    return await planning_runs.tell(run_id, make_plan(
+        intent=plan_conversation.first_request(messages),
+        conversation_history=plan_conversation.history(messages),
+        user_id=user_id,
+        has_full_agent_access=has_full_agent_access,
+        conversation_id=conversation_id,
+        agent_ids=agent_ids,
+        origin=origin,
+        owner=owner,
+        attachments=request["metadata"].get("query_attachments"),
+    ), functools.partial(plan_conversation.save_result, run_id, conversation_id, origin))
 
 
 _ROOM_TO_TRY_AGAIN = 90  # seconds, for a call that hangs to be given up, to wait and to be asked again or another model
@@ -787,6 +826,7 @@ class _Execution:
     step_error: str | None = None  # why that one failed, if it did
     completed: int = 0
     begun_id: str | None = None  # the mark of the job, when the run had begun before it
+    rights: dict[str, Any] | None = None  # of whoever started it. See ``ensure_may_begin``
     llm: Any = None
     tracer: Any = None
     went: _Went = field(default_factory=_Went)  # the step at work, or the last one
@@ -810,6 +850,7 @@ class _Execution:
             "user_id": self.user_id, "original_intent": self.original_intent, "origin": self.origin,
             "step_number": step.get("step_number", 0), "agent_name": step.get("agent_name", "Unknown"),
             "context": self.context, "completed": self.completed, "tools": step.get("tools") or [],
+            **({"rights": self.rights} if self.rights else {}),
         }
 
     async def record(self, event_type: str, **more: Any) -> None:
@@ -836,7 +877,7 @@ async def _run_step(run: _Execution, step: dict[str, Any]) -> AsyncIterator[dict
     that failed has no ``step_done``, whatever its agent had said.
     """
     from app.features.agents import waiting_steps
-    from app.features.workflow.agent_tester import agent_events, run_standalone_agent_stream
+    from app.features.workflow.agent_tester import run_standalone_agent_stream
 
     step_num = step.get("step_number", 0)
     agent_id = step.get("agent_id", "")
@@ -883,7 +924,7 @@ async def _run_step(run: _Execution, step: dict[str, Any]) -> AsyncIterator[dict
 
     with step_span_ctx:
         try:
-            async with aclosing(agent_events(run_standalone_agent_stream(
+            async with aclosing(run_standalone_agent_stream(
                 agent_id=agent_id,
                 message=message,
                 requester_user_id=run.user_id,
@@ -893,7 +934,7 @@ async def _run_step(run: _Execution, step: dict[str, Any]) -> AsyncIterator[dict
                 workflow_name_override=run.workflow_name,
                 waits_for=waits_for,
                 attachments=run.attachments,
-            ))) as events:
+            )) as events:
                 async for event in events:
                     event_type = event.get("type", "")
                     if event_type == "chunk":
@@ -1022,6 +1063,10 @@ async def _execute(run: _Execution) -> AsyncIterator[dict[str, Any]]:
     steps = run.plan.get("steps", [])
     if not steps:
         run.result = {"status": "error", "detail": "Plan has no steps to execute."}
+        await _persist_message(
+            run.conversation_id, "system", "Plan has no steps to execute.", "execution_done",
+            {"error": True, "run_id": run.run_id},
+        )
         yield {"type": "error", "content": "Plan has no steps to execute."}
         yield {"type": "done", "summary": ""}
         return
@@ -1089,7 +1134,7 @@ async def _execute(run: _Execution) -> AsyncIterator[dict[str, Any]]:
                         return
 
                     run.context += went.for_the_next(step_num, agent_name)
-                    await _persist_step_result(run.conversation_id, step_num, agent_name, went)
+                    await _persist_step_result(run.run_id, run.conversation_id, step_num, agent_name, went)
                     if went.summary:
                         run.completed += 1
 
@@ -1127,10 +1172,10 @@ async def _execute(run: _Execution) -> AsyncIterator[dict[str, Any]]:
     )
     counts = {"step_count": total_steps, "completed_count": run.completed}
     await waiting_steps.close_questions(run.run_id)
-    yield {"type": "done", "summary": completion_note, **counts}
     await _persist_message(
         run.conversation_id, "assistant", completion_note, "execution_done", {**counts, "run_id": run.run_id},
     )
+    yield {"type": "done", "summary": completion_note, **counts}
     await _update_conversation_status(run.conversation_id, run.user_id, "completed")
     await run.record_end("workflow_completed")
     run.result = {"status": "completed", "summary": completion_note}
@@ -1147,7 +1192,7 @@ def _first_context(prior_context: str, original_intent: str) -> str:
 
 async def _publish_all(run_id: str, events: AsyncGenerator[dict[str, Any], None]) -> None:
     """Send these events to the app. When one cannot be sent, who made it deals with that."""
-    from app.features.workflow.run_event_stream import publish_event
+    from app.features.workflow.run_publisher import publish_event
 
     async with aclosing(events):
         try:
@@ -1168,12 +1213,16 @@ async def _run_step_to_stream(run: _Execution, step: dict[str, Any]) -> None:
 
     From here on the plan counts as begun, so no retry of its job repeats it.
     With ``run.step_response`` the first step was done after a reviewer's answer:
-    then nothing runs and the app is only told.
+    then nothing runs and the app is only told. ``RunStoppedError`` when the user has stopped the run: that is
+    looked at in one step with the claim, so whoever has withdrawn it and finds no mark knows that nothing runs.
     """
     from app.features.workflow import pause_gate
-    from app.features.workflow.run_event_stream import mark_begun, publish_event
+    from app.features.workflow.run_event_stream import claim_thread, mark_begun
+    from app.features.workflow.run_publisher import publish_event
 
     await mark_begun(run.begun_id or run.run_id, run.thread_id)
+    if await claim_thread(pause_gate.plan_run_thread(run.run_id), run.run_id, answers=False):
+        raise RunStoppedError()
     step_num = step.get("step_number", 0)
     if run.step_response is not None and step_num == run.start_from_step:
         await publish_event(run.run_id, await _report_step(run, step, run.step_response, True, run.step_error))
@@ -1182,40 +1231,47 @@ async def _run_step_to_stream(run: _Execution, step: dict[str, Any]) -> None:
     await _publish_all(run.run_id, _run_step(run, step))
 
 
-async def end_run(run_id: str, error: str | None, note: str = "") -> None:
+async def end_run(run_id: str, error: str | None, note: str = "", code: dict[str, Any] | None = None) -> None:
     """Close the questions of a run and end its stream: with ``error``, or as stopped by the user without one.
 
-    ``note`` is what the user reads about the stop.
+    ``note`` is what the user reads about the stop. ``code`` is for the screens (``code_of``).
     """
     from app.features.agents import waiting_steps
     from app.features.workflow import pause_gate
-    from app.features.workflow.run_event_stream import publish_event
+    from app.features.workflow.run_publisher import publish_event
 
     if error is None:
         await waiting_steps.close_questions(run_id, "plan_stopped")
-        await publish_event(run_id, {"type": "terminated", "message": f"Run cancelled by user. {note}".rstrip()})
+        await publish_event(run_id, {"type": "terminated", "message": f"{CANCELLED} {note}".rstrip()})
         try:
             await pause_gate.set_plan_run(run_id, stopped=True)
         except Exception as exc:
             logger.error("Stop of a plan not stored: run=%s error=%s", run_id, type(exc).__name__)
     else:
         await waiting_steps.close_questions(run_id)
-        await publish_event(run_id, {"type": "error", "content": error})
+        await publish_event(run_id, {"type": "error", "content": error, **(code or {})})
 
 
-async def _record_failed_execution(
-    run_id: str, conversation_id: str, user_id: str, workflow_name: str, error: str,
-) -> None:
-    """Show a failed run to the app: its stream, the conversation and Live Runs. Its questions are closed."""
-    from app.features.agents import waiting_steps
-
-    await end_run(run_id, error)
-    await _persist_message(
+async def _persist_failure(run_id: str, conversation_id: str, error: str) -> bool:
+    return await _persist_message(
         conversation_id, "system",
         f"Execution failed: {error[:500]}",
         "execution_done",
         {"error": True, "run_id": run_id},
     )
+
+
+async def _record_failed_execution(
+    run_id: str, conversation_id: str, user_id: str, workflow_name: str, error: str, code: dict[str, Any] | None = None,
+) -> bool:
+    """Show a failed run to the app: the conversation, its stream and Live Runs. Its questions are closed.
+
+    Returns whether the conversation has it.
+    """
+    from app.features.agents import waiting_steps
+
+    is_saved = await _persist_failure(run_id, conversation_id, error)
+    await end_run(run_id, error, code=code)
     await _update_conversation_status(conversation_id, user_id, "failed")
     await activity_manager.log_event(
         thread_id=waiting_steps.plan_thread(conversation_id),
@@ -1224,6 +1280,7 @@ async def _record_failed_execution(
         event_type="workflow_error",
         finished_at=datetime.now(UTC),
     )
+    return is_saved
 
 
 async def _record_stopped_execution(
@@ -1246,7 +1303,7 @@ async def _record_stopped_execution(
         await end_run(run_id, None, note)
     if not told and (note or not newer):
         await _persist_message(
-            conversation_id, "system", f"Run was cancelled by user. {note}".rstrip(), "execution_done",
+            conversation_id, "system", f"{CANCELLED} {note}".rstrip(), "execution_done",
             {"run_id": run_id},
         )
     if not newer:
@@ -1255,7 +1312,7 @@ async def _record_stopped_execution(
     return dict(_STOPPED)
 
 
-_STOPPED = {"status": "terminated", "detail": "Run cancelled by user."}
+_STOPPED = {"status": "terminated", "detail": CANCELLED}
 
 
 async def _is_stop_told(run_id: str) -> bool:
@@ -1268,12 +1325,28 @@ async def _is_stop_told(run_id: str) -> bool:
     return bool((await pause_gate.plan_run(run_id)).get("stopped"))
 
 
+async def is_withdrawn(run_id: str) -> bool:
+    """Whether the request for this run was withdrawn before it began (``plan_conversation.take_back``)."""
+    from app.features.workflow.run_event_stream import get_run_status
+
+    return bool(((await get_run_status(run_id)) or {}).get("last_event", {}).get("withdrawn"))
+
+
 async def _end_stopped(
     run_id: str, conversation_id: str, user_id: str, workflow_name: str,
 ) -> dict[str, Any]:
-    """End a run that the user stopped, from its own job: also what it began to wait for meanwhile."""
+    """End a run that the user stopped, from its own job: also what it began to wait for meanwhile.
+
+    One that was withdrawn as it prepared itself leaves the conversation as it is now: the question or the plan waits again.
+    """
+    from app.features.agents import waiting_steps
     from app.features.workflow import stop
 
+    if await is_withdrawn(run_id):
+        await stop.record_stop(
+            waiting_steps.plan_thread(conversation_id), workflow_name=workflow_name, source="deep_agent_orchestrator",
+        )
+        return dict(_STOPPED)
     if await stop.stop_plan(run_id) is stop.Outcome.ENDED:
         return dict(_STOPPED)
     return await _record_stopped_execution(run_id, conversation_id, user_id, workflow_name)
@@ -1288,11 +1361,51 @@ async def record_stopped_execution(
 
 async def record_interrupted_resume(
     run_id: str, conversation_id: str, user_id: str, origin: str | None, message: str,
-) -> None:
-    """Record a run or resume that was cut off from outside, as a failed one is recorded."""
-    await _record_failed_execution(
+) -> bool:
+    """Record a run or resume that was cut off from outside, as a failed one is recorded. Returns whether it is saved."""
+    return await _record_failed_execution(
         run_id, conversation_id, user_id, _resolve_workflow_name(origin), message,
     )
+
+
+async def ensure_may_begin(
+    run_id: str, plan: dict[str, Any], conversation_id: str, first_step: int, rights: dict[str, Any] | None,
+) -> None:
+    """Look again, just before a job of a plan works, at what its route has seen: it may have waited for days.
+
+    Raises a ``ConversationRefusedError`` when whoever started the plan may not use the agent of a step from
+    ``first_step`` on any more. ``rights`` is None for a job from before this check. The run of a deleted
+    conversation counts as stopped, which ``_execute`` ends.
+    """
+    from app.features.agents import waiting_steps
+    from app.features.auth import owner_rights
+    from app.features.workflow.run_event_stream import is_deleted, request_cancellation, was_stopped
+
+    if await is_deleted(waiting_steps.plan_thread(conversation_id)):
+        await request_cancellation(run_id)
+    if not rights or await was_stopped(run_id):
+        return
+    for agent_id in {step["agent_id"] for step in plan.get("steps", []) if step.get("step_number", 0) >= first_step}:
+        await owner_rights.ensure_may_still_run(rights["user_id"], "agent", agent_id, rights["may_use_all"])
+
+
+async def record_not_run(
+    run_id: str, conversation_id: str, user_id: str, origin: str | None, exc: Exception, has_begun: bool,
+) -> None:
+    """Show why a job of a plan did nothing. ``has_begun``: the run did something before this job, in another one.
+
+    When another run has the plan, or it was stopped, the conversation and Live Runs show that and stay as they are.
+    """
+    from app.features.workflow.run_publisher import publish_event
+
+    said, code = text_for_people(exc), code_of(exc)
+    if has_begun:
+        code.pop("refused", None)
+    if isinstance(exc, (PlanNotWaitingError, QuestionStoppedError)):
+        await _persist_failure(run_id, conversation_id, said)
+        await publish_event(run_id, {"type": "error", "content": said, **code})
+    else:
+        await _record_failed_execution(run_id, conversation_id, user_id, _resolve_workflow_name(origin), said, code)
 
 
 async def execute_plan_to_stream(
@@ -1309,6 +1422,7 @@ async def execute_plan_to_stream(
     begun_id: str | None = None,
     goes_on: bool = False,
     step_error: str | None = None,
+    rights: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Execute an approved plan and publish events to a Redis Stream.
 
@@ -1320,8 +1434,15 @@ async def execute_plan_to_stream(
     Called by the arq worker so execution runs independently of any HTTP
     connection. The frontend subscribes to the stream for real-time updates.
 
+    Two tries of one job can meet. The lock and, once that is free, the mark of the first step let one of them work.
+    The other one does and says nothing. This does not make two workers safe: one that starts frees the locks of all
+    runs (``thread_lock.free_those_of_runs``).
+
     Returns a result dict with status and summary.
     """
+    from app.features.workflow import pause_gate, thread_lock
+    from app.features.workflow.run_event_stream import begun_thread
+
     run = _Execution(
         run_id=run_id,
         plan=plan,
@@ -1335,10 +1456,19 @@ async def execute_plan_to_stream(
         step_error=step_error,
         completed=completed_before,
         begun_id=begun_id,
+        rights=rights,
     )
-    if not goes_on:
-        await as_run({"configurable": {"thread_id": run.thread_id}}, begin_with_templates())
-    await _publish_all(run_id, _execute(run))
+    job = begun_id or run_id  # each has its own: the one after a reviewer's answer may begin as the one before it ends
+    try:
+        async with thread_lock.hold(pause_gate.plan_run_thread(job), run_id=run_id):
+            if await begun_thread(job):
+                raise ThreadBusyError()
+            if not goes_on:
+                await as_run({"configurable": {"thread_id": run.thread_id}}, begin_with_templates())
+            await _publish_all(run_id, _execute(run))
+    except ThreadBusyError:
+        logger.warning("Plan not run, another try of its job has it: run=%s", run_id)
+        return {"status": "already_running"}
     return run.result
 
 
@@ -1356,12 +1486,14 @@ async def resume_execute_to_stream(
     completed_before: int = 0,
     begun_id: str | None = None,
     step_error: str | None = None,
+    rights: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Resume execution on the worker after a step asked for clarification, or for a reviewer.
 
     Publishes events to a Redis Stream so the frontend can subscribe. For
     ``step_response`` and what comes with it see ``execute_plan_to_stream``.
-    ``QuestionStoppedError`` when the plan that asked the user was stopped.
+    ``QuestionStoppedError`` when the plan that asked the user was stopped, and ``PlanNotWaitingError``
+    when it has gone on with another answer.
     """
     from app.features.agents import waiting_steps
     from app.features.workflow.run_event_stream import was_stopped
@@ -1386,4 +1518,5 @@ async def resume_execute_to_stream(
         completed_before=completed_before,
         begun_id=begun_id,
         goes_on=True,
+        rights=rights,
     )

@@ -9,11 +9,9 @@ import { useDeepAgentStore } from '../stores/deepAgentStore';
 import { approvalRow } from './approvalRow';
 import { waitingPlan } from './waitingPlan';
 
-const READ_ONLY = { saveDeepAgentMessage: vi.fn().mockResolvedValue({}) };
 vi.mock('../api/approvals', () => ({ listApprovals: vi.fn(), resolveApproval: vi.fn() }));
 vi.mock('../api/deepAgent', async (original) => ({
   ...(await original<typeof import('../api/deepAgent')>()),
-  saveDeepAgentMessage: (...args: unknown[]) => READ_ONLY.saveDeepAgentMessage(...args),
   startDeepAgentRun: vi.fn().mockResolvedValue({ run_id: 'run-1', status: 'queued' }),
   getDeepAgentConversation: vi.fn(),
   getDeepAgentRunStatus: vi.fn(),
@@ -86,19 +84,6 @@ describe('the end of a plan', () => {
     await connections[0].push({ type: 'terminated', message: 'Run cancelled by user.' });
     expect(screen.getByText('Stopped')).toBeInTheDocument();
     expect(screen.queryByText('Complete')).not.toBeInTheDocument();
-  });
-
-  it('is not known when the stream ends without a word each time', async () => {
-    await execute();
-    vi.useFakeTimers();
-    for (let i = 0; i < 6; i++) {
-      connections[i].close();
-      await act(() => vi.advanceTimersByTimeAsync(60_000));
-    }
-    vi.useRealTimers();
-    expect(connections).toHaveLength(6);
-    expect(screen.queryByText('Complete')).not.toBeInTheDocument();
-    expect(screen.getByText(/before the server said how this plan ended/)).toBeInTheDocument();
   });
 
   it.each([

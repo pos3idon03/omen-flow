@@ -5,7 +5,7 @@ vi.mock('../../api/execution', () => ({
   uploadAttachment: vi.fn(),
 }));
 vi.mock('../../api/agents', () => ({
-  streamAgentChat: vi.fn(),
+  startAgentRun: vi.fn(),
   getChatHistory: vi.fn().mockResolvedValue([]),
 }));
 

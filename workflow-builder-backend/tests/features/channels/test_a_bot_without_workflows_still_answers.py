@@ -184,7 +184,7 @@ async def test_a_message_while_the_last_one_is_answered_is_told_to_wait(fake_db,
     seed(fake_db, "telegram")
     # As ``_refusals_as_events`` sends the ThreadBusyError of the lock of the thread.
     assistant.ends = [{"type": "error", "message": "This conversation is still working on your last message.",
-                       "code": "thread_busy"}]
+                       "code": "thread_busy", "refused": True}]
     assert (await hears("telegram"))["status"] == "general_assistant_busy"
     assert sent == [BUSY]
 
@@ -233,7 +233,7 @@ async def test_a_shared_bot_passes_on_what_it_was_sent(fake_db, sent, assistant,
 
 
 async def test_the_run_of_a_shared_bot_reads_the_files_sent_to_that_bot(assistant, fake_redis):
-    assert '"thread_id"' in await first_event(sent_to("chan-shared"))
+    assert (await first_event(sent_to("chan-shared")))["type"] == "thread_id"
 
 
 async def test_a_file_of_another_bot_is_still_refused(assistant, fake_redis):

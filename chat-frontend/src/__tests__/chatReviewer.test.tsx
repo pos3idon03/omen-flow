@@ -3,32 +3,28 @@ import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import ChatView from '../components/chat/ChatView';
-import { streamAgentChat } from '../api/agents';
 import { listApprovals } from '../api/approvals';
 import { terminateThread } from '../api/chat';
-import { followRun, getRunStatus, startRun, subscribeRunEvents, terminateRun } from '../api/runs';
+import { getRunStatus, startRun, terminateRun } from '../api/runs';
 import { stopWatching } from '../stores/runTurn';
 import { useChatStore } from '../stores/chatStore';
 import { approvalRow, failureEvent, guardEvent, RUN_OF_ROW, reviewerWaitsError } from './approvalRow';
 import { AGENT_CONVERSATION, contents, CONVERSATION, emptyPage, openPage } from './chatPage';
-import { forget, history, last, open, records, streams } from './chatServer';
+import { forget, history, last, records, streams, write } from './chatServer';
 import type { Approval } from '../types/approval';
 import type { Conversation } from '../types/chat';
 import type { SSEEvent, StopOutcome } from '../types/execution';
 
 vi.mock('../api/history', async () => (await import('./chatServer')).history);
 vi.mock('../api/chat', () => ({
-  uploadAttachment: vi.fn(), terminateThread: vi.fn(), matchWorkflowRoute: vi.fn(),
+  uploadAttachment: vi.fn(), terminateThread: vi.fn(), startRoute: vi.fn(),
   generateChatTitle: vi.fn().mockResolvedValue('Title'),
 }));
 vi.mock('../api/observability', () => ({ fetchWorkflowAvgDuration: vi.fn().mockResolvedValue({}) }));
 vi.mock('../api/evaluations', () => ({ pollEvaluation: vi.fn().mockResolvedValue(null) }));
 vi.mock('../api/approvals', () => ({ listApprovals: vi.fn(), resolveApproval: vi.fn() }));
-vi.mock('../api/runs', () => ({
-  startRun: vi.fn(), resumeRun: vi.fn(), getRunStatus: vi.fn(), terminateRun: vi.fn(), subscribeRunEvents: vi.fn(),
-  followRun: vi.fn(),
-}));
-vi.mock('../api/agents', () => ({ streamAgentChat: vi.fn(), resumeAgentChat: vi.fn() }));
+vi.mock('../api/runs', async () => (await import('./chatServer')).runs);
+vi.mock('../api/agents', async () => (await import('./chatServer')).agents);
 
 const WAITS = {
   type: 'interrupt' as const, workflow_id: 'wf', ...guardEvent({ to: 'board' }), interrupt_id: 'i1',
@@ -49,7 +45,7 @@ async function waiting(event: SSEEvent = WAITS, conversation: Conversation = CON
   await openPage(conversation);
   await act(async () => { await useChatStore.getState().sendMessage('Write it'); });
   const run = last();
-  await act(async () => { run.send(event); run.end(); });
+  await act(async () => run.send(event));
   render(<MemoryRouter><ChatView /></MemoryRouter>);
   return userEvent.setup();
 }
@@ -61,9 +57,6 @@ describe('a question for a reviewer', () => {
     forget();
     Element.prototype.scrollIntoView = vi.fn();
     list('to_receive');
-    vi.mocked(subscribeRunEvents).mockImplementation((id, e, f, d) => open(id, e as never, f, d));
-    vi.mocked(followRun).mockImplementation((id, e, f) => open(id, e as never, f));
-    vi.mocked(streamAgentChat).mockImplementation((_a, _m, e, f, d) => open('agent', e as never, f, d));
     vi.mocked(startRun).mockResolvedValue({ run_id: 'run-1', thread_id: 'thread-1', status: 'queued' });
   });
 
@@ -135,7 +128,6 @@ describe('a question for a reviewer', () => {
     await openPage(CONVERSATION, other);
     await act(async () => { await useChatStore.getState().sendMessage('Write it'); });
     await events(WAITS);
-    await act(async () => streams[0].end());
     await useChatStore.getState().switchConversation('c2');
     await useChatStore.getState().switchConversation('c1');
     expect(streams.map((s) => s.id)).toEqual(['run-1', RUN_OF_ROW]);
@@ -153,7 +145,6 @@ describe('a question for a reviewer', () => {
     expect(card()).not.toBeInTheDocument();
     expect(screen.getByText('The question was closed: it was answered in another place.')).toBeInTheDocument();
     expect(box()).toBeEnabled();
-    expect(records[0].metadata).toMatchObject({ closed_reason: expect.stringContaining('another place') });
     await act(() => openPage(CONVERSATION));
     expect(card()).not.toBeInTheDocument();
   });
@@ -180,6 +171,21 @@ describe('a question for a reviewer', () => {
     await user.click(screen.getByRole('button', { name: 'Leave' }));
     expect(box()).toHaveValue('Another memo');
   });
+
+  it.each([['at once', false], ['when the server can be reached again', true]])(
+    'that was left stays closed after a reload, as the server is told %s', async (_when, isLost) => {
+      if (isLost) history.closeQuestion.mockRejectedValueOnce(Object.assign(new Error('Network Error'), { code: 'ERR_NETWORK' }));
+      const user = await waiting({ ...WAITS, resume_run_id: undefined });
+      await user.click(screen.getByRole('button', { name: 'Leave' }));
+      await act(async () => { window.dispatchEvent(new Event('online')); });
+      expect(history.closeQuestion).toHaveBeenCalledTimes(isLost ? 2 : 1);
+      expect(records[0].metadata?.closed_reason).toMatch(/You left this question/);
+      await act(() => openPage(CONVERSATION));
+      expect(card()).not.toBeInTheDocument();
+      expect(screen.getByText(/You left this question/)).toBeInTheDocument();
+      expect(box()).toBeEnabled();
+    },
+  );
 
   it('cannot go on here when its run is refused', async () => {
     await waiting();
@@ -211,7 +217,7 @@ describe('a question for a reviewer', () => {
 
     it.each([
       ['failed', () => Promise.resolve(stopAnswers('failed', 'I could not find out.' as never)), 'I could not find out.'],
-      ['an error', () => Promise.reject(new Error('Server is down.')), 'Server is down.'],
+      ['a refusal', () => Promise.reject(Object.assign(new Error('You may not stop this.'), { status: 403 })), 'You may not stop this.'],
     ])('keeps it when the stop did not work: %s', async (_what, reply, text) => {
       const user = await waiting();
       vi.mocked(terminateRun).mockImplementation(reply);
@@ -244,27 +250,33 @@ describe('a question for a reviewer', () => {
   });
 
   it('that came while the page was closed is followed once its conversation is open', async () => {
-    const { getRunStatus } = await import('../api/runs');
     await openPage(CONVERSATION);
     await act(async () => { await useChatStore.getState().sendMessage('Write it'); });
     emptyPage();
     streams.length = 0;
-    history.listConversations.mockResolvedValueOnce([
-      { id: 'c1', title: 'Memo', mode: 'manual', workflow_id: 'wf', thread_id: 'thread-1', created_at: '2026-12-01T10:00:00Z' },
-    ]);
-    vi.mocked(getRunStatus).mockResolvedValue({ run_id: 'run-1', status: 'interrupted', last_event: WAITS as never });
-    await useChatStore.getState().hydrate();
-    await useChatStore.getState().switchConversation('c1');
+    write('run-1', WAITS);
+    await act(() => openPage(CONVERSATION));
     await events({ type: 'done', response: 'Sent.' });
     expect(contents()).toEqual(['user: Write it', 'assistant: Sent.']);
     expect(records).toHaveLength(1);
   });
 
+  it('shows the result when the run that went on has ended while the page slept, and its events are gone', async () => {
+    await waiting();
+    write(RUN_OF_ROW, { type: 'done', response: 'Sent.' });
+    list('done', { status: 'approved', resolved_at: new Date(Date.now() - 2 * 3_600_000).toISOString() });
+    vi.mocked(getRunStatus).mockResolvedValue({ run_id: RUN_OF_ROW, status: 'pending' });
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    await vi.waitFor(() => expect(contents()).toEqual(['user: Write it', 'assistant: Sent.']));
+    expect(card()).not.toBeInTheDocument();
+    expect(box()).toBeEnabled();
+  });
+
   it('that was answered on the approvals page here opens its conversation', async () => {
     await waiting();
-    const convId = useChatStore.getState().subscribeToApprovalRun(RUN_OF_ROW, 'thread-1', 'wf');
+    const convId = useChatStore.getState().subscribeToApprovalRun(RUN_OF_ROW, 'thread-1');
     expect(convId).toBe('c1');
     expect(streams.filter((s) => s.id === RUN_OF_ROW)).toHaveLength(1);
-    expect(useChatStore.getState().subscribeToApprovalRun(RUN_OF_ROW, 'thread of somebody else', 'wf')).toBeNull();
+    expect(useChatStore.getState().subscribeToApprovalRun(RUN_OF_ROW, 'thread of somebody else')).toBeNull();
   });
 });

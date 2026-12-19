@@ -9,7 +9,7 @@ import { isAboutTool } from '../../utils/actionReview';
 import type { ChatMessage } from '../../types/chat';
 import { firstPress } from '../../utils/firstPress';
 import { useKeptText } from '../../hooks/useKeptText';
-import { usePendingFiles } from '../../hooks/usePendingFiles';
+import { toPending, usePendingFiles } from '../../hooks/usePendingFiles';
 
 interface ChatInputProps {
   disabled?: boolean;
@@ -50,9 +50,7 @@ export default function ChatInput({ disabled = false, question, newThreadAgentId
   useEffect(() => {
     if (newThreadAgentId || !returned || returned.conversationId !== activeId) return;
     setText((prev) => prev || returned.text);
-    setPendingFiles((prev) => (prev.length > 0 ? prev : returned.attachments.map((attachment) => ({
-      file: new File([], attachment.original_name, { type: attachment.mime_type }), status: 'uploaded', attachment,
-    }))));
+    setPendingFiles((prev) => (prev.length > 0 ? prev : toPending(returned.attachments)));
     takeReturned();
   }, [returned, activeId, takeReturned, newThreadAgentId, setPendingFiles]);
 
@@ -167,10 +165,11 @@ export default function ChatInput({ disabled = false, question, newThreadAgentId
                   bg-spotify-green text-white
                   hover:bg-spotify-green-light active:scale-95
                   disabled:opacity-50 disabled:pointer-events-none
-                  transition-opacity duration-200"
+                  transition-opacity duration-200
+                  focus:outline-none focus-visible:ring-2 focus-visible:ring-spotify-green focus-visible:ring-offset-2"
               >
                 {anyUploading || starting ? (
-                  <Loader2 size={16} className="animate-spin" />
+                  <Loader2 size={16} className="animate-spin motion-reduce:animate-none" />
                 ) : (
                   <Send size={16} />
                 )}
