@@ -26,7 +26,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from app.features.workflow.agent_text import failed_text, not_summed_up, note, or_what_was_found
 from app.features.workflow.live_status import tell
-from app.utils.llm_compat import ask_for_text
+from app.utils.llm_compat import FallbackModel, VendorAdapter, ask_for_text
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
 from app.utils.model_errors import name_for_logs
@@ -192,6 +192,8 @@ async def _synthesize_debate(
     all_arguments: list[dict[str, str]],
     consensus_strategy: str,
     pii_guard_config: dict[str, Any] | None = None,
+    adapter: VendorAdapter | None = None,
+    fallbacks: list[FallbackModel] | None = None,
 ) -> list[Any]:
     """Produce the final answer from the full debate transcript."""
     arguments_block = "\n\n".join(
@@ -213,7 +215,7 @@ async def _synthesize_debate(
     tell("writing")
     said = [f"**{a['perspective']}**: {a['argument']}" for a in all_arguments if "failed" not in a]
     try:
-        response = await ask_for_text(llm, synth_context)
+        response = await ask_for_text(llm, synth_context, adapter, [], fallbacks=fallbacks)
         return [synthesis_instruction, or_what_was_found(response, said, pii_guard_config)]
     except Exception as e:
         logger.error("Debate synthesis failed: %s", name_for_logs(e))
@@ -228,6 +230,8 @@ async def run_debate(
     node_name: str,
     debate_config: dict[str, Any],
     pii_guard_config: dict[str, Any] | None = None,
+    adapter: VendorAdapter | None = None,
+    fallbacks: list[FallbackModel] | None = None,
 ) -> tuple[list[Any], str, list[dict[str, Any]]]:
     """Run the Debate / Consensus loop.
 
@@ -289,6 +293,8 @@ async def run_debate(
         all_arguments=all_arguments,
         consensus_strategy=consensus_strategy,
         pii_guard_config=pii_guard_config,
+        adapter=adapter,
+        fallbacks=fallbacks,
     )
     all_new_messages.extend(synth_msgs)
 

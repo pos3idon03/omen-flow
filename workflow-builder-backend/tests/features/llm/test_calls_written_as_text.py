@@ -4,6 +4,7 @@ import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 
 from app.features.workflow.agent_text import FAILED, NOT_SUMMED_UP
+from app.utils.actions_begun import CHECK_FIRST
 from app.graph.nodes import crew_agent, final_response_node, plan_execute_agent
 from app.utils.llm_compat import MalformedFunctionCallError, adapter_for, invoke
 from app.utils.llm_compat.written_calls import is_written_call
@@ -71,7 +72,8 @@ async def test_a_model_that_goes_on_so_ends_with_an_honest_answer(work, team, mo
     team.says(asks(call("create_note", "c1", text="a")), *[WRITTEN] * 12)
     result = await work(mode, OPENAI)
     last, [feedback] = result["messages"][-1].content, result["agent_feedback"].values()
-    assert last.startswith("This could not be finished") and "DSML" not in str(result["messages"]) and feedback["status"] != "success"
+    honest = NOT_SUMMED_UP if mode in ("plan_execute", "crew") else "This could not be finished"  # they tell what the tool said
+    assert last.startswith(honest) and CHECK_FIRST in last and "DSML" not in str(result["messages"]) and feedback["status"] != "success"
     assert team.ran == [("create_note", {"text": "a"})] and len(team.model.script) >= 4, "it is not asked for ever"
 
 

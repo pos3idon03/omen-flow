@@ -723,11 +723,11 @@ export default function WorkflowNodeConfigTabs({
                     <Input
                       label="Max Plan Steps"
                       type="number"
-                      placeholder="10"
-                      value={String((config.plan_config as PlanExecuteConfig | undefined)?.max_plan_steps ?? 10)}
+                      placeholder="5"
+                      value={String((config.plan_config as PlanExecuteConfig | undefined)?.max_plan_steps ?? 5)}
                       onChange={(e) => {
                         const prev = (config.plan_config as PlanExecuteConfig) || {};
-                        updateConfig('plan_config', { ...prev, max_plan_steps: Math.max(1, parseInt(e.target.value) || 10) });
+                        updateConfig('plan_config', { ...prev, max_plan_steps: Math.max(1, parseInt(e.target.value) || 5) });
                       }}
                     />
                   )}

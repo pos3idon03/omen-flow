@@ -35,16 +35,22 @@ from app.features.workflow.agent_text import failed_text, not_summed_up, note, o
 from app.features.workflow.live_status import tell
 from app.graph.nodes.agent_node.manuals import Manuals
 from app.graph.nodes.agent_node.tool_recovery_middleware import ToolRecoveryMiddleware
+from app.graph.nodes.step_results import StepResult, result_of, told_within, write_down_findings
+from app.utils.errors import PIIDetectedError
 from app.utils.image_upload import extract_and_upload_images, keep_notice
-from app.utils.llm_compat import FallbackModel, VendorAdapter, ask_for_text, extract_last_ai_text, invoke_model
+from app.utils.llm_compat import FallbackModel, VendorAdapter, ask_for_form, ask_for_text, invoke_model
 from app.utils.logger import get_logger
 from app.utils.model_errors import name_for_logs
-from app.utils.tool_outcome import with_notices, writes_by_outcome
+from app.utils.tool_outcome import notices, with_notices, writes_by_outcome
 
 logger = get_logger(__name__)
 
 DEFAULT_MAX_ROUNDS = 5
 MAX_TOOL_ROUNDS_PER_MEMBER = 10
+_YOUR_PART = (
+    "Do the part of the request above that belongs to your role. If nothing here belongs to it, or it is already done, do "
+    "nothing and say so."
+)
 
 
 class CrewRouting(BaseModel):
@@ -146,8 +152,9 @@ async def run_crew(
     GuardApprovalRequired: type[Exception] | None = None,
     manuals: Manuals | None = None,
     pii_guard_config: dict[str, Any] | None = None,
+    in_app: bool = False,
 ) -> tuple[list[Any], str, list[dict[str, Any]]]:
-    """Run the Team (Crew) loop.
+    """Run the Team (Crew) loop. Only ``in_app`` the person may see what tools have answered.
 
     Returns ``(new_messages, status, pending_guard)`` so the caller can
     build the final state update dict.
@@ -170,10 +177,11 @@ async def run_crew(
     supervisor_prompt = _build_crew_supervisor_prompt(
         system_prompt, members, delegation, max_rounds,
     )
-    structured_llm = llm.with_structured_output(CrewRouting, method="function_calling")
 
     all_new_messages: list[Any] = []
-    member_results: list[str] = []
+    results: list[StepResult] = []
+    found: list[str] = []  # the same for a person
+    in_order: list[str] | None = None  # the members that still have to work, when no model could choose one
     pending_guard: list[dict[str, Any]] = []
     status = "success"
 
@@ -185,18 +193,23 @@ async def run_crew(
             "Agent '%s': crew round %d/%d", node_name, round_idx, max_rounds,
         )
 
-        try:
-            routing: CrewRouting = await structured_llm.ainvoke(
-                adapter.prepare_messages(supervisor_context, list(tool_map)),
-            )
-        except Exception as e:
-            logger.error(
-                "Agent '%s': crew supervisor routing failed: %s",
-                node_name, name_for_logs(e),
-            )
-            all_new_messages.append(AIMessage(content=failed_text(e)))
-            status = f"failure:crew_routing:{type(e).__name__}"
-            break
+        if in_order is None:
+            try:
+                routing = await ask_for_form(
+                    llm, CrewRouting, supervisor_context, adapter, list(tool_map), node_name=node_name, fallbacks=fallbacks,
+                )
+            except Exception as e:
+                logger.error("Agent '%s': crew supervisor routing failed: %s", node_name, name_for_logs(e))
+                if isinstance(e, PIIDetectedError):
+                    all_new_messages.append(AIMessage(content=failed_text(e)))
+                    status = f"failure:crew_routing:{type(e).__name__}"
+                    break
+                if results:
+                    status = "success:partial"
+                    break
+                in_order = list(member_lookup)
+        if in_order is not None:  # nobody can choose: each member works once
+            routing = CrewRouting(next_member=in_order.pop(0), instruction=_YOUR_PART) if in_order else CrewRouting(finish=True)
 
         if routing.finish or not routing.next_member:
             logger.info("Agent '%s': crew supervisor decided to finish", node_name)
@@ -230,9 +243,14 @@ async def run_crew(
             member.get("tools", []), tool_map, tool_name_to_skill_id,
         )
 
+        instruction = routing.instruction
+        if in_order is not None and results:  # nobody has told this member what the others have done
+            unknown = notices(writes_by_outcome(all_new_messages)[1])
+            instruction = "\n\n".join([instruction, "This is what the others have done:", told_within(results), *unknown])
+
         step_msgs, step_status, step_guard = await _run_member_step(
             member=member,
-            instruction=routing.instruction,
+            instruction=instruction,
             base_messages=messages,
             system_prompt=system_prompt,
             llm_with_tools=llm_with_tools,
@@ -256,34 +274,38 @@ async def run_crew(
             status = step_status
             break
 
-        if "failure" in step_status:
+        result = result_of(f"[{member_name}]", step_msgs, step_status, pii_guard_config)
+        if its_part := result.found(in_app=in_app):
+            found.append(f"{result.name} {its_part}")
+        if result.failed:
             status = step_status
             break
 
-        last_content = extract_last_ai_text(step_msgs)
-        result_summary = f"[{member_name}] {last_content}"
-        member_results.append(result_summary)
-
-        told = with_notices(last_content, writes_by_outcome(step_msgs)[1])
-        feedback = HumanMessage(content=f"Result from '{member_name}': {told}")
+        results.append(result)
+        told = with_notices(result.told(), writes_by_outcome(step_msgs)[1])
+        feedback = HumanMessage(content=f"Result from {told}")
         supervisor_context.append(feedback)
     else:
         logger.warning(
             "Agent '%s': crew reached max rounds (%d)", node_name, max_rounds,
         )
+        if in_order:
+            status = "success:partial"
 
-    if not pending_guard and "failure" not in status and member_results:
+    if not pending_guard and "failure" not in status and results:
         synth_msgs = await _synthesize_crew(
             messages=messages,
             system_prompt=system_prompt,
             llm=llm,
-            member_results=member_results,
+            member_results=[result.told() for result in results],
+            found=found,
             pii_guard_config=pii_guard_config,
             adapter=adapter,
+            fallbacks=fallbacks,
             tool_names=list(tool_map),
         )
         all_new_messages.extend(synth_msgs)
-    elif not pending_guard and "failure" in status and (told := what_was_found(member_results, pii_guard_config)):
+    elif not pending_guard and "failure" in status and (told := what_was_found(found, pii_guard_config)):
         all_new_messages.append(AIMessage(content=told))  # the status still says that the team has failed
 
     return all_new_messages, status, pending_guard
@@ -400,6 +422,10 @@ async def _run_member_step(
             response = await extract_and_upload_images(response)
             new_messages.append(response)
 
+        await write_down_findings(
+            llm_followup, step_context, new_messages, adapter=adapter, tool_names=offered, node_name=node_name, fallbacks=fallbacks,
+        )
+
     except Exception as e:
         if GuardApprovalRequired and isinstance(e, GuardApprovalRequired):
             new_messages.extend(e.results)
@@ -423,9 +449,12 @@ async def _synthesize_crew(
     member_results: list[str],
     adapter: VendorAdapter,
     tool_names: list[str],
+    found: list[str] | None = None,
+    fallbacks: list[FallbackModel] | None = None,
     pii_guard_config: dict[str, Any] | None = None,
 ) -> list[Any]:
-    """Combine all member contributions into a final coherent answer."""
+    """Combine all member contributions into a final coherent answer. ``found`` is what a person is told when that fails."""
+    found = member_results if found is None else found
     results_block = "\n\n".join(member_results)
     synthesis_instruction = HumanMessage(
         content=(
@@ -445,12 +474,12 @@ async def _synthesize_crew(
 
     tell("writing")
     try:
-        response = await ask_for_text(llm, synth_context, adapter, tool_names)
-        response = or_what_was_found(response, member_results, pii_guard_config)
+        response = await ask_for_text(llm, synth_context, adapter, tool_names, fallbacks=fallbacks)
+        response = or_what_was_found(response, found, pii_guard_config)
         response.content = keep_notice(response.content, member_results)
         return [synthesis_instruction, response]
     except Exception as e:
         logger.error("Crew synthesis failed: %s", name_for_logs(e))
-        return [synthesis_instruction, AIMessage(content=not_summed_up(e, member_results, pii_guard_config))]
+        return [synthesis_instruction, AIMessage(content=not_summed_up(e, found, pii_guard_config))]
 
 

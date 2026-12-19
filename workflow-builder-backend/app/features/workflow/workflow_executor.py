@@ -48,6 +48,7 @@ from app.features.workflow.turn_results import PARTIAL_RESULTS
 from app.features.workflow.workflow_compiler import compile_workflow
 from app.graph.nodes.agent_node.documents import cleanup_document_resources
 from app.graph.nodes.node_utils import open_tasks
+from app.graph.state import IN_APP
 from app.utils.actions_begun import CHECK_FIRST, cut_off, cut_off_in_run
 from app.utils.errors import (
     ApprovalOutOfDateError,
@@ -240,6 +241,7 @@ class _Run:
     requester_user_id: str | None
     run_id: str | None = None  # of its job
     source: str = "workflow"  # of its end in the activity log
+    channel_type: str = ""  # as in the state. Empty for a schedule
     started_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     query: Any = None
     note: str = ""  # what the sender must know before the response
@@ -333,6 +335,7 @@ async def _take_message(run: _Run, app: pause_gate.AppAnswer) -> str:
             workflow_id=run.workflow_id,
             workflow_name=run.name,
             requester_user_id=run.requester_user_id,
+            channel_type=run.channel_type,
             **await _context_of(run),
         )
         run.note = thread_lock.current(run.thread_id).note
@@ -644,6 +647,7 @@ def _build_initial_query(
     workflow_name: str,
     requester_user_id: str | None = None,
     memory_context: str = "",
+    channel_type: str = "",
 ) -> dict[str, Any]:
     """The state a run begins with."""
     human_msg = build_human_message(message, attachments)
@@ -662,7 +666,7 @@ def _build_initial_query(
         "agent_id": "",  # an agent's chat may have used this thread before
         "waits_for": None,
         "workflow_name": workflow_name,
-        "channel_type": "chat",
+        "channel_type": channel_type,
         "soul_summary": soul_context.get("soul_summary", ""),
         "memory_context": memory_context,
         "next_nodes": [],
@@ -1297,7 +1301,9 @@ async def _execute_workflow_to_stream(
         publish_fn=publish_event, run_id=run_id,
     )
 
-    run = await _load(workflow_id, thread_id, message, attachments, requester_user_id, run_id=run_id)
+    run = await _load(
+        workflow_id, thread_id, message, attachments, requester_user_id, run_id=run_id, channel_type=IN_APP,
+    )
     await publish_event(run_id, {"type": "thread_id", "thread_id": thread_id})
     await run.record(await _take_message(run, app), source="chat")
     await mark_begun(run_id, thread_id, run.started_at)

@@ -118,7 +118,7 @@ async def create_final_response_node(config: dict[str, Any]) -> Callable:
                 ask_for_text(llm, synthesis_messages),
                 timeout=_SYNTHESIS_TIMEOUT_S,
             )
-            text = extract_text_content(result.content)
+            text = extract_text_content(result.content).strip() or _fallback_aggregate(state)
         except asyncio.TimeoutError:
             logger.warning(
                 "FinalResponse synthesis LLM call timed out after %ds — using fallback",

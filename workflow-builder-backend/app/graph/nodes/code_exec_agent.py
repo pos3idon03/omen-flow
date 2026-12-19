@@ -35,7 +35,7 @@ from app.features.tools.code_executor import CodeExecutor, CodeExecResult
 from app.features.tools.sandbox_tool import what_the_sandbox_has
 from app.features.workflow.agent_text import FAILED, failed_text, or_what_was_found
 from app.features.workflow.live_status import tell
-from app.utils.llm_compat import ask_for_text
+from app.utils.llm_compat import FallbackModel, VendorAdapter, ask_for_text
 from app.utils.logger import get_logger
 from app.utils.model_errors import name_for_logs
 
@@ -99,6 +99,8 @@ async def run_code_exec(
     llm: Any,
     node_name: str,
     code_exec_config: dict[str, Any],
+    adapter: VendorAdapter | None = None,
+    fallbacks: list[FallbackModel] | None = None,
 ) -> tuple[list[Any], str, list[dict[str, Any]]]:
     """Run the Code Executor loop.
 
@@ -171,7 +173,7 @@ async def run_code_exec(
                     node_name, max_executions,
                 )
                 synth_msgs = await _synthesize_results(
-                    conversation=conversation, llm=llm,
+                    conversation=conversation, llm=llm, adapter=adapter, fallbacks=fallbacks,
                 )
                 all_new_messages.extend(synth_msgs)
                 break
@@ -215,6 +217,8 @@ async def _synthesize_results(
     *,
     conversation: list[Any],
     llm: Any,
+    adapter: VendorAdapter | None = None,
+    fallbacks: list[FallbackModel] | None = None,
 ) -> list[Any]:
     """Final LLM call to produce a coherent answer from all execution results."""
     instruction = HumanMessage(
@@ -229,7 +233,7 @@ async def _synthesize_results(
 
     tell("writing")
     try:
-        response = await ask_for_text(llm, synth_context)
+        response = await ask_for_text(llm, synth_context, adapter, [], fallbacks=fallbacks)
         return [instruction, or_what_was_found(response, [], None)]
     except Exception as exc:
         logger.error("Code exec synthesis failed: %s", name_for_logs(exc))

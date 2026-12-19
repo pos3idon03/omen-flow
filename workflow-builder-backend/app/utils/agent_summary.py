@@ -10,6 +10,7 @@ Two public helpers:
 
 import asyncio
 import re
+from collections.abc import Iterable
 from typing import Any
 from urllib.parse import urlparse
 
@@ -24,6 +25,11 @@ logger = get_logger(__name__)
 MARKDOWN_LINK_RE = re.compile(r"\[([^\[\]]*)\]\((https?://[^\[)]+)\)")
 BARE_URL_RE = re.compile(r"https?://\S+")
 SUMMARY_TRUNCATE_LEN = 1500
+_LINKS_CHARS = 5_000  # of the links that a cut would take away
+_OWN_FILE = "/storage/v1/object/sign/"
+_WAS_CUT = re.compile(r"\n\.\.\.\[truncated from (\d+) chars\]\Z")
+_LEAST_CHARS = 2_000  # what stays of a text that is shortened
+_ROOM_FOR_THE_NOTE = 40
 
 _INTERNAL_HOST_PATTERNS = (
     re.compile(r"\.supabase\.co$"),
@@ -107,7 +113,8 @@ def truncate_preserving_links(text: str, limit: int = SUMMARY_TRUNCATE_LEN) -> s
 
     If the raw truncation would cut off markdown links or bare URLs that
     appear in the original text, they are appended at the end so the
-    supervisor LLM always sees generated download links and references.
+    supervisor LLM sees generated download links and references: whole
+    ones, up to ``_LINKS_CHARS``, those to our own files first.
     Internal/storage URLs are not preserved.
     """
     if len(text) <= limit:
@@ -115,28 +122,44 @@ def truncate_preserving_links(text: str, limit: int = SUMMARY_TRUNCATE_LEN) -> s
 
     truncated = text[:limit]
 
-    original_urls: set[str] = set()
-    for match in MARKDOWN_LINK_RE.finditer(text):
-        original_urls.add(match.group(0))
-    for match in BARE_URL_RE.finditer(text):
-        original_urls.add(match.group(0))
+    missing = [link for link in _links_in(text) - _links_in(truncated) if _is_external_url_fragment(link)]
+    kept, room = "", _LINKS_CHARS
+    for link in sorted(missing, key=lambda link: (_OWN_FILE not in link, link)):
+        if len(link) < room:
+            kept += f" {link}"
+            room -= len(link) + 1
+    return truncated + kept
 
-    original_urls = {u for u in original_urls if _is_external_url_fragment(u)}
-    if not original_urls:
-        return truncated
 
-    surviving_urls: set[str] = set()
-    for match in MARKDOWN_LINK_RE.finditer(truncated):
-        surviving_urls.add(match.group(0))
-    for match in BARE_URL_RE.finditer(truncated):
-        surviving_urls.add(match.group(0))
+def _links_in(text: str) -> set[str]:
+    """The links of a text. The address in a markdown link is not one more."""
+    found = {match.group(0) for match in MARKDOWN_LINK_RE.finditer(text)}
+    return found | set(BARE_URL_RE.findall(MARKDOWN_LINK_RE.sub(" ", text)))
 
-    missing = original_urls - surviving_urls
-    if not missing:
-        return truncated
 
-    link_suffix = " " + " ".join(sorted(missing))
-    return truncated + link_suffix
+def cut(text: str, limit: int) -> str:
+    """This text with its links, and how long it was at first. The links can make it longer than ``limit``."""
+    if len(text) <= limit:
+        return text
+    before = _WAS_CUT.search(text)
+    length = before[1] if before else len(text)
+    return f"{truncate_preserving_links(_WAS_CUT.sub('', text), limit=limit)}\n...[truncated from {length} chars]"
+
+
+def shortened(texts: list[str], over: int, order: Iterable[int]) -> list[str]:
+    """These texts, ``over`` characters shorter in all. In this ``order`` each gives what it can, but keeps its beginning."""
+    texts = list(texts)
+    for i in order:
+        if over <= 0:
+            break
+        wanted = len(texts[i]) - over
+        kept = cut(texts[i], max(_LEAST_CHARS, wanted - _ROOM_FOR_THE_NOTE))
+        if len(kept) > wanted:  # because of its links
+            kept = cut(texts[i], max(_LEAST_CHARS, wanted - _ROOM_FOR_THE_NOTE - _LINKS_CHARS))
+        if len(kept) < len(texts[i]):
+            over -= len(texts[i]) - len(kept)
+            texts[i] = kept
+    return texts
 
 
 def format_agent_feedback_block(

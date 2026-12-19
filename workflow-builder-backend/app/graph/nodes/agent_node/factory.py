@@ -35,7 +35,7 @@ from app.features.workflow.memory_retriever import memories_for
 from app.features.workflow.pause_gate import questions_of_this_step
 from app.features.workflow.tool_relevance import score_tool_relevance
 from app.graph.nodes.node_utils import resolve_fallback_llm_rows, steps_at_work
-from app.graph.state import WorkflowState
+from app.graph.state import IN_APP, WorkflowState
 from app.utils.actions_begun import CHECK_FIRST
 from app.utils.config import get_env_bool
 from app.utils.errors import ApprovedToolGoneError, WorkflowBuilderError
@@ -257,6 +257,7 @@ async def _work_on(
         call_tools=tool_caller(state, settings),
         publish_status=agent.reporter.status,
         deep_review=agent.tools.deep_review,
+        in_app=state.get("channel_type") == IN_APP,
     )
 
     paused = False

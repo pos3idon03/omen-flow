@@ -54,7 +54,7 @@ const EXECUTION_MODES = [
   {
     name: 'Plan & Execute',
     description:
-      'Two-phase approach for complex, multi-step tasks: (1) Planning — the LLM generates a structured step-by-step plan (list of steps). (2) Execution — each step is executed as a mini ReAct loop with tool access. (3) Synthesis — a final LLM call combines all step results into a coherent answer. Config: max_plan_steps (default 10).',
+      'Two-phase approach for complex, multi-step tasks: (1) Planning — the LLM generates a structured step-by-step plan (list of steps). (2) Execution — each step is executed as a mini ReAct loop with tool access. (3) Synthesis — a final LLM call combines all step results into a coherent answer. Config: max_plan_steps (default 5).',
   },
   {
     name: 'Team (Crew)',

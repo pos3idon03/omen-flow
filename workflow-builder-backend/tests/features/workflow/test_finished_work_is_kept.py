@@ -114,7 +114,7 @@ async def test_a_team_that_found_nothing_only_says_that_it_failed(chat, team):  
 async def test_who_failed_may_have_done_something(chat, team):  # noqa: F811
     team.says("Lamps are lit.", asks(call("create_note", "c1", text="x")), breaks)
     told = (await chat("crew", **CREW_OF_ONE))[-1]["response"]
-    assert told == f"{found('[Ann] Lamps are lit.')}\n\n{CHECK_FIRST}"
+    assert told == f"{found('[Ann] Lamps are lit.', '[Ann] Already done: Create Note.\ncreate_note worked')}\n\n{CHECK_FIRST}"
 
 
 async def test_a_member_that_waits_for_a_reviewer_has_not_failed(chat, team, saved):  # noqa: F811
@@ -147,7 +147,7 @@ NOTHING_SAID = {
 @pytest.mark.parametrize("mode", NOTHING_SAID)
 @pytest.mark.parametrize(("last", "why"), [("", NO_ANSWER), (CUT, CUT_OFF)])
 async def test_an_empty_answer_is_none(chat, team, saved, mode, last, why):  # noqa: F811
-    team.says("Lamps are lit.", "Lamps are dear.", last)
+    team.says("Lamps are lit.", "Lamps are dear.", last, last)  # it is asked twice
     events = await chat(mode, **PARTS[mode][0])
     assert chunks(events) == events[-1]["response"] == found(*NOTHING_SAID[mode]) and saved() == [chunks(events)]
     assert events[-1]["unfinished"] == why, "whoever goes on with it knows that it is not whole"
@@ -155,7 +155,7 @@ async def test_an_empty_answer_is_none(chat, team, saved, mode, last, why):  # n
 
 @pytest.mark.parametrize("mode", NOTHING_SAID)
 async def test_nor_is_it_in_a_workflow(in_workflow, team, mode):  # noqa: F811
-    team.says("Lamps are lit.", "Lamps are dear.", "")
+    team.says("Lamps are lit.", "Lamps are dear.", "", "")
     events = await in_workflow(mode, **PARTS[mode][0])
     assert events[-1]["response"] == found(*NOTHING_SAID[mode]) and thoughts(events) == ""
 

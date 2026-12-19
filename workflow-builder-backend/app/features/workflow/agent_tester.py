@@ -15,7 +15,7 @@ from contextlib import aclosing
 from datetime import UTC, datetime
 from typing import Any, AsyncIterator
 
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.errors import UnknownInterruptError
 from langgraph.graph import END, START, StateGraph
 
@@ -58,7 +58,7 @@ from app.features.workflow.soul_rag import retrieve_soul_context
 from app.graph.nodes.agent_node import create_agent_node
 from app.graph.nodes.agent_node.modes import works_in_parts
 from app.graph.nodes.agent_node.reviewed_calls import is_approval
-from app.graph.state import WorkflowState
+from app.graph.state import IN_APP, WorkflowState
 from app.utils.config import capped_iterations, get_checked_tool_timeout
 from app.utils.errors import (
     AgentNotLoadedError,
@@ -76,6 +76,7 @@ from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
 from app.utils.model_errors import name_for_logs
 from app.utils.run_thread import FILES_OF, as_run
+from app.utils.tool_outcome import changes_outside, writes_by_outcome
 
 logger = get_logger(__name__)
 
@@ -217,6 +218,7 @@ def _build_initial_state(
     soul_summary: str = "",
     waits_for: dict[str, Any] | None = None,
     channel_id: str | None = None,
+    channel_type: str = "",
 ) -> dict[str, Any]:
     """Build a WorkflowState dict including chat history plus the new user message."""
     human_msg = build_human_message(message, attachments)
@@ -234,6 +236,7 @@ def _build_initial_state(
         **({FILES_OF: f"{ownership.PLAN_THREAD}{waits_for['conversation_id']}"} if waits_for else {}),
         "requester_user_id": requester_user_id or "",
         "channel_id": channel_id or "",  # each run says its own: the saved state holds that of the last one
+        "channel_type": channel_type,
         "memory_context": memory_context,
         "soul_summary": soul_summary,
     }
@@ -475,7 +478,11 @@ async def _agent_events(
         yield {"type": "chunk", "content": notice}
     await save_reply(agent_id, thread_id, final_text, tool_names)  # while nobody else has the thread
     await held.release()
-    yield {"type": "done", "response": final_text, **({"unfinished": why_unfinished} if why_unfinished else {})}
+    acted = _acted(tool_names, node_messages)
+    yield {
+        "type": "done", "response": final_text, **({"unfinished": why_unfinished} if why_unfinished else {}),
+        **({"acted": acted} if acted else {}),
+    }
 
     try:
         await _log_agent_test_activity(
@@ -489,6 +496,13 @@ async def _agent_events(
         )
     except Exception as exc:
         logger.warning("Failed to log agent test activity: %s", type(exc).__name__)
+
+
+def _acted(began: list[str], messages: list[Any]) -> list[str]:
+    """The tools that have, or may have, changed something outside: by their results, or as they ``began`` and have none."""
+    done, unknown = writes_by_outcome(messages)
+    answered = {m.name for m in messages if isinstance(m, ToolMessage) and not m.additional_kwargs.get("rejected_by_reviewer")}
+    return list(dict.fromkeys([*done, *unknown, *(n for n in began if changes_outside(n) and n not in answered)]))
 
 
 def _part_to_tell(text: str, config: dict[str, Any]) -> str:
@@ -677,6 +691,7 @@ async def run_standalone_agent_stream(
     app: pause_gate.AppAnswer = pause_gate.AppAnswer(),
     channel_id: str | None = None,
     run_id: str | None = None,
+    channel_type: str = "",
 ) -> AsyncIterator[dict[str, Any]]:
     """Run a standalone agent with persistent chat and yield its events.
 
@@ -698,6 +713,7 @@ async def run_standalone_agent_stream(
     ``waits_for`` is the plan step this run belongs to (see ``waiting_steps``).
     ``app`` says which question the message answers (see ``pause_gate.app_answer``).
     ``channel_id`` is the bot that the message came to: the run may read the files sent to it, as a workflow may.
+    ``channel_type`` says where the run was started, as in the state: only whoever knows it was the app says ``IN_APP``.
     ``run_id`` is the run of a job, which watches for a stop itself. On it is stored that the graph began.
     """
     agent_row = await agent_dal.get_agent(agent_id)
@@ -714,7 +730,7 @@ async def run_standalone_agent_stream(
             async with aclosing(_run_agent_stream(
                 agent_row, agent_id, message, thread_id, attachments, requester_user_id,
                 project_name_override, idle_seconds, source_override, workflow_name_override,
-                waits_for, app, channel_id, run_id,
+                waits_for, app, channel_id, run_id, channel_type,
             )) as run:
                 async for event in run:
                     yield event
@@ -749,6 +765,7 @@ async def _run_agent_stream(
     app: pause_gate.AppAnswer,
     channel_id: str | None = None,
     run_id: str | None = None,
+    channel_type: str = "",
 ) -> AsyncIterator[dict[str, Any]]:
     from app.features.channels.file_processor import needs_processing, read_files
     to_read = [index for index, attachment in enumerate(attachments or []) if needs_processing(attachment)]
@@ -824,6 +841,7 @@ async def _run_agent_stream(
             soul_summary=soul_summary,
             waits_for=waits_for,
             channel_id=channel_id,
+            channel_type=channel_type,
         )
     else:
         history = await _load_chat_history(agent_id, thread_id, run_id)
@@ -845,6 +863,7 @@ async def _run_agent_stream(
             soul_summary=soul_summary,
             waits_for=waits_for,
             channel_id=channel_id,
+            channel_type=channel_type,
         )
 
     if run_id:
@@ -976,7 +995,7 @@ async def run_agent_to_stream(
     """``execute_workflow_to_stream`` for agents: the chat of ``run_standalone_agent_stream`` in a job."""
     return await _until_stopped(run_id, thread_id, _publish(run_id, thread_id, run_standalone_agent_stream(
         agent_id, message, thread_id, attachments, requester_user_id, app=app, run_id=run_id,
-        idle_seconds=_idle_seconds(),
+        idle_seconds=_idle_seconds(), channel_type=IN_APP,
     )))
 
 
