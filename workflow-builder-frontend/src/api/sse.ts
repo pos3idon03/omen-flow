@@ -107,7 +107,8 @@ export function beforeRetry(tries: number, retryMs = RETRY_MS): Promise<void> {
 export type Connection = 'open' | 'reconnecting' | 'offline';
 
 interface Followed<E> {
-  onEvent: (event: E) => void;
+  /** With the id that the server gave it: it begins with the time of the event. */
+  onEvent: (event: E, id?: string) => void;
   /** The stream cannot be read any more. */
   onError: (err: Error) => void;
   /** Its last event has come. */
@@ -154,7 +155,7 @@ export function followEvents<E>(path: string, followed: Followed<E>): AbortContr
         if (id) cursor = id;
         over = isLast(event);
         try {
-          onEvent(event);
+          onEvent(event, id);
         } catch (err) {
           // A fault of the page. To read it again would not help.
           controller.abort();

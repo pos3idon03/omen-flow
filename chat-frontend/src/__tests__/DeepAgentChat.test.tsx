@@ -3,7 +3,7 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import DeepAgentChat from '../components/deepAgent/DeepAgentChat';
-import type { DeepAgentChatMessage } from '../stores/deepAgentStore';
+import type { ActiveStep, DeepAgentChatMessage } from '../stores/deepAgentStore';
 import type { DeepAgentPlan } from '../api/deepAgent';
 
 const mockSendMessage = vi.fn();
@@ -15,7 +15,7 @@ let mockMessages: DeepAgentChatMessage[] = [];
 let mockPlanStatus = 'idle';
 let mockRunning = false;
 let mockStreamingContent = '';
-let mockActiveStep: number | null = null;
+let mockActiveStep: ActiveStep | null = null;
 let mockError: string | null = null;
 let mockCurrentPlan: DeepAgentPlan | null = null;
 
@@ -132,9 +132,9 @@ describe('DeepAgentChat', () => {
 
   it('shows step progress indicator during execution', () => {
     mockPlanStatus = 'executing';
-    mockActiveStep = 2;
+    mockActiveStep = { step: 2, agentName: 'Writer', description: '', label: 'Thinking', startedAt: null };
     render(<DeepAgentChat />);
-    expect(screen.getByText(/Running step 2/)).toBeInTheDocument();
+    expect(screen.getByText('Step 2 · Writer')).toBeInTheDocument();
   });
 
   it('shows error message', () => {

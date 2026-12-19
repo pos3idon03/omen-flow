@@ -57,6 +57,7 @@ export interface DeepAgentSSEEvent {
     | 'chunk'
     | 'tool_call'
     | 'tool_result'
+    | 'status'
     | 'terminated';
   plan?: DeepAgentPlan;
   content?: string;
@@ -68,6 +69,8 @@ export interface DeepAgentSSEEvent {
   result?: string;
   raw_output?: string;
   name?: string;
+  /** Of a `status`: what the agent of the step does now. */
+  label?: string;
   /** As the server sends them: older ones are plain strings or lack multi_select. Read through toQuestions. */
   questions?: Array<Partial<ClarifyingQuestion> | string>;
   paused_at_step?: number;
@@ -202,7 +205,7 @@ export async function terminateDeepAgentRun(
 /** Shows a planning or a plan at work from its first event on, until its last one or until it asks the person. */
 export function subscribeDeepAgentRunEvents(
   runId: string,
-  onEvent: (event: DeepAgentSSEEvent) => void,
+  onEvent: (event: DeepAgentSSEEvent, id?: string) => void,
   onError: (err: Error) => void,
   onConnection: (connection: Connection) => void,
 ): AbortController {

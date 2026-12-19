@@ -83,6 +83,16 @@ export interface WaitingStep {
   threadId: string;
 }
 
+/** The step that is at work, and what its agent does now. */
+export interface ActiveStep {
+  step: number;
+  agentName: string;
+  description: string;
+  label: string;
+  /** Null when nobody knows: no time is better than a wrong one. */
+  startedAt: number | null;
+}
+
 /** What the saved conversation says about its last run. */
 interface StoredState {
   status: PlanStatus;
@@ -99,7 +109,7 @@ interface DeepAgentState {
   originalIntent: string;
   running: boolean;
   streamingContent: string;
-  activeStep: number | null;
+  activeStep: ActiveStep | null;
   error: string | null;
   controller: AbortController | null;
   pausedExecution: PausedExecutionState | null;
@@ -529,7 +539,7 @@ async function _begin(
 }
 
 /** Follows the run of the plan on the screen, however often the connection is lost. */
-function _subscribe(runId: string, handle: (event: DeepAgentSSEEvent) => void): void {
+function _subscribe(runId: string, handle: (event: DeepAgentSSEEvent, id?: string) => void): void {
   const { setState, getState } = useDeepAgentStore;
   getState().controller?.abort();
   const isHere = sameView();
@@ -538,11 +548,11 @@ function _subscribe(runId: string, handle: (event: DeepAgentSSEEvent) => void): 
   const isFollowed = () => isHere() && getState().controller === controller;
   const controller = subscribeDeepAgentRunEvents(
     runId,
-    (event) => {
+    (event, id) => {
       if (!isHere()) return;
       hasBegun = true;
       if (getState().isQueued) setState({ isQueued: false });
-      handle(event);
+      handle(event, id);
     },
     (err) => {
       if (!isHere()) return;
@@ -621,7 +631,10 @@ function isKnownStep(step?: number): boolean {
   return messages.slice(at + 1).some((m) => m.messageType === 'step_result' && m.metadata?.step === step);
 }
 
-function _handleExecuteEvent(event: DeepAgentSSEEvent): void {
+/** When the server sent an event: its id begins with the milliseconds. Not later than now, if the clocks differ. */
+const sentAt = (id?: string) => (id ? Math.min(parseInt(id, 10), Date.now()) || null : null);
+
+function _handleExecuteEvent(event: DeepAgentSSEEvent, id?: string): void {
   const waiting = waitingStep(event);
   useDeepAgentStore.setState({ waiting, ...(waiting ? { activeStep: null, streamingContent: '' } : {}) });
   if (waiting) return;
@@ -629,10 +642,20 @@ function _handleExecuteEvent(event: DeepAgentSSEEvent): void {
   switch (event.type) {
     case 'step_start':
       useDeepAgentStore.setState({
-        activeStep: event.step ?? null,
+        activeStep: event.step == null ? null : {
+          step: event.step, agentName: toStr(event.agent_name), description: toStr(event.description), label: 'Thinking', startedAt: sentAt(id),
+        },
         streamingContent: '',
       });
       break;
+
+    case 'status': {
+      const { activeStep } = useDeepAgentStore.getState();
+      const label = toStr(event.label);
+      // One of an earlier step can come late.
+      if (label && activeStep && activeStep.step === event.step) useDeepAgentStore.setState({ activeStep: { ...activeStep, label } });
+      break;
+    }
 
     case 'chunk':
       useDeepAgentStore.setState((s) => ({
@@ -732,6 +755,7 @@ function _handleExecuteEvent(event: DeepAgentSSEEvent): void {
         error: toStr(event.content || event.message) || 'Execution failed',
         planStatus: 'error',
         running: false,
+        activeStep: null,
         runId: null,
       });
       break;
