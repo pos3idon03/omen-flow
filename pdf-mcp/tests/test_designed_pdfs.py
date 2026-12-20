@@ -658,7 +658,8 @@ def test_the_tools_are_offered_and_answer():
     from pdf_mcp.server import mcp
 
     tools = {tool.name: tool for tool in asyncio.run(mcp.list_tools())}
-    assert {"design_pdf", "revise_pdf", "read_pdf_plan", "convert_file_to_pdf", "convert_url_to_pdf"} <= set(tools)
+    # convert_url_to_pdf is gone: it fetched any address, also in our own network
+    assert set(tools) == {"design_pdf", "revise_pdf", "read_pdf_plan", "convert_file_to_pdf"}
     assert set(tools["revise_pdf"].inputSchema["properties"]) == {"filename", "changes"}
     asyncio.run(mcp.call_tool("design_pdf", {"filename": PDF, "title": "T", "language": "en", "pages": [filled("steps")]}))
     assert len(PdfReader(utils.workdir_path(PDF)).pages) == 1
