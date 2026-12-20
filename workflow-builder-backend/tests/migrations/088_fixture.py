@@ -1,7 +1,6 @@
-"""Prints SQL: the instructions of the Excel tools of 086 and now, and rows of public.tools in each state.
+"""Prints SQL: the instructions of the Excel tools of 086 and of 088, and rows of public.tools in each state.
 
-Those of 086 come from its commit (needs the history, not a shallow clone), and those of now from the JSON file. Once a
-later migration changes them again, read them here from the commit of 088.
+Both come from the commit of their migration (needs the history, not a shallow clone), so a later change breaks nothing here.
 """
 
 import json
@@ -17,10 +16,9 @@ def text(raw: str) -> str:
     return "\n".join(tool["reference"] + tool["recipes"])  # joined as the seeder does
 
 
-old = text(subprocess.run(
-    ["git", "-C", str(BACKEND), "show", f"035c96f:./{PATH}"], check=True, capture_output=True, text=True, encoding="utf-8",
-).stdout)
-new = text((BACKEND / PATH).read_text(encoding="utf-8"))
+old, new = (text(subprocess.run(
+    ["git", "-C", str(BACKEND), "show", f"{commit}:./{PATH}"], check=True, capture_output=True, text=True, encoding="utf-8",
+).stdout) for commit in ("035c96f", "4e8b945"))
 
 # The name of each row is its state; 088_assert.sql says what must become of it.
 print(f"""
