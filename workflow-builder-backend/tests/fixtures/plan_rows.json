@@ -25,7 +25,8 @@
                 "agent_name": "A",
                 "description": "d",
                 "expected_input": "i",
-                "tools": []
+                "tools": [],
+                "skills": []
               }
             ]
           }
@@ -38,7 +39,7 @@
         {
           "role": "assistant",
           "message_type": "plan",
-          "content": "{\"type\": \"plan\", \"reasoning\": \"Because.\", \"steps\": [{\"step_number\": 1, \"agent_id\": \"a-1\", \"agent_name\": \"A\", \"description\": \"d\", \"expected_input\": \"i\", \"tools\": []}]}",
+          "content": "{\"type\": \"plan\", \"reasoning\": \"Because.\", \"steps\": [{\"step_number\": 1, \"agent_id\": \"a-1\", \"agent_name\": \"A\", \"description\": \"d\", \"expected_input\": \"i\", \"tools\": [], \"skills\": []}]}",
           "metadata": {
             "saves_approval": true,
             "run_id": "r1"

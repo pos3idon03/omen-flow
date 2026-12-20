@@ -6,6 +6,7 @@ from typing import Any, Callable
 
 from app.features.observability import activity_manager
 from app.features.rag.conversation_stores import may_be_read_here
+from app.features.skills.for_agents import READ_SKILL, catalogue, inline, make_read_skill_tool
 from app.features.workflow.pause_gate import can_pause
 from app.graph.state import WorkflowState
 from app.utils.logger import get_logger
@@ -65,10 +66,14 @@ class RunTools:
     document_ids: list[str] | None = None
     sources: set[str] = field(default_factory=set)  # toolkits that were loaded for this run
 
-    def add(self, tools: list[Any], source: str = "") -> None:
-        """Give these to the model too, in a run of the simulator their mocks."""
+    def add(self, tools: list[Any], source: str = "", *, only_reads_the_agent: bool = False) -> None:
+        """Give these to the model too, in a run of the simulator their mocks.
+
+        ``only_reads_the_agent``: tools that read only what the agent itself is made of, its skills, are no mocks there:
+        reading them changes nothing, and what they say changes what the agent does.
+        """
         self.sources |= {source} if source else set()
-        self.tool_map |= {t.name: t for t in self.own.usable(tools, source)}
+        self.tool_map |= {t.name: t for t in (tools if only_reads_the_agent else self.own.usable(tools, source))}
         self.bound = self.model.bind(list(self.tool_map.values()))
 
 
@@ -96,6 +101,7 @@ async def tools_for_run(
         await _add_markitdown(run, messages, node_name)
     if settings.execution_mode not in WITHOUT_TOOLS:
         _add_long_documents(run, state, node_name)
+    _add_skills(run, settings, node_name)
     if missing := [name for source, name in own.missing if source not in run.sources]:
         run.prompt = with_section(run.prompt, _MISSING.format(names=", ".join(missing)))
     for text, used in zip((_USED_BEFORE, _MAYBE_USED_BEFORE), tools_that_ran(transcript)):
@@ -107,6 +113,21 @@ async def tools_for_run(
 def tools_that_ran(transcript: list[Any]) -> tuple[list[str], list[str]]:
     """The names of those that did their work, and of those that may have: they broke off or reported an error."""
     return names_of("done", transcript), names_of("unknown", transcript)
+
+
+def _add_skills(run: RunTools, settings: AgentSettings, node_name: str) -> None:
+    """The list of the agent's skills and ``read_skill``, or the whole skills for an agent of a mode without tools."""
+    skills = run.own.library
+    if not skills:
+        return
+    if settings.execution_mode in WITHOUT_TOOLS:
+        run.prompt = with_section(run.prompt, inline(skills))
+        return
+    if READ_SKILL in run.tool_map:
+        logger.warning("Agent '%s': a toolkit has a tool named %s, so its skills are left out", node_name, READ_SKILL)
+        return
+    run.add([make_read_skill_tool(skills)], only_reads_the_agent=True)
+    run.prompt = with_section(run.prompt, catalogue(skills))
 
 
 def _add_knowledge_store(run: RunTools, rag_runtime: dict[str, Any] | None, node_name: str) -> None:

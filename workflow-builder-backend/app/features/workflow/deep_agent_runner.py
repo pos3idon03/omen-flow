@@ -37,6 +37,8 @@ from langgraph.errors import GraphBubbleUp
 from pydantic import ValidationError
 
 from app.features.claims.check import add_to_material
+from app.features.skills.for_agents import toolkit_skills
+from app.features.skills.package import to_skill_md
 from app.features.claims.corrections import made_whole
 from app.features.guardrails.pii_guardrails import PIIGuardedChatModel
 from app.features.workflow.agent_text import FAILED, NO_DEEP_RESPONSE, failed_text
@@ -270,29 +272,25 @@ async def _build_memory_files(
 
 def _build_skill_files(
     deep_config: dict[str, Any],
-    tool_instructions: list[str],
+    tool_metadata: list[dict[str, Any]],
 ) -> tuple[list[str], dict[str, Any]]:
-    """Convert tool instructions into SDK skill files.
+    """The manual of each toolkit as an SDK skill file: /skills/{name}/SKILL.md with a header.
 
-    Returns ``(skills_paths, files_dict)`` where *skills_paths* feeds
-    ``create_deep_agent(skills=...)`` and *files_dict* seeds the initial
-    state's ``files`` key.
+    The library lists a skill by the name and description of its header, which must name its folder; it leaves out a
+    file without one. Returns ``(skills_paths, files_dict)`` where *skills_paths* feeds
+    ``create_deep_agent(skills=...)`` and *files_dict* seeds the initial state's ``files`` key.
     """
     if not deep_config.get("enable_skills", False):
         return [], {}
 
-    if not tool_instructions:
+    manuals = toolkit_skills(tool_metadata)
+    if not manuals:
         return [], {}
 
     try:
         from deepagents.backends.utils import create_file_data
 
-        skill_files: dict[str, Any] = {}
-        for i, instruction in enumerate(tool_instructions):
-            if not instruction or not instruction.strip():
-                continue
-            path = f"/skills/tool-{i}/SKILL.md"
-            skill_files[path] = create_file_data(instruction)
+        skill_files = {f"/skills/{m.name}/SKILL.md": create_file_data(to_skill_md(m)) for m in manuals}
 
         if not skill_files:
             return [], {}
@@ -320,7 +318,7 @@ async def run_deep_agent(
     workflow_id: str = "",
     org_id: str = "default",
     user_message: str = "",
-    tool_instructions: list[str] | None = None,
+    tool_metadata: list[dict[str, Any]] | None = None,
     with_manuals: Callable[[SystemMessage | None, list[Any]], SystemMessage | None] | None = None,
 ) -> tuple[list[Any], str, list[dict[str, Any]]]:
     """Run the Deep Agent execution mode.
@@ -354,7 +352,7 @@ async def run_deep_agent(
 
     skill_paths, skill_files = _build_skill_files(
         deep_config,
-        tool_instructions or [],
+        tool_metadata or [],
     )
 
     initial_files = {**memory_files, **skill_files}

@@ -3,6 +3,7 @@
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.features.skills.for_agents import CONFIG_KEY
 from app.models.agent_feedback import _SUMMARY_MAX_LEN
 from app.models.nodes import PlanExecuteConfig
 from app.models.prompt import prompt_of
@@ -36,7 +37,8 @@ class AgentSettings:
     template_ids: list[str]
     task_description: str = field(repr=False)  # from the prompt: what it does when nobody gives it another task
 
-    skills: list[Any]
+    skills: list[Any]  # its toolkits
+    library_skills: list[Any]  # the ids of its skills from the library, see app/features/skills/for_agents.py
     tool_configs: dict[str, Any]
     skill_approval_configs: dict[str, dict[str, Any]]
     # The agent may answer without a tool: nothing forces, plans or checks the use of one.
@@ -94,6 +96,7 @@ def read_settings(config: dict[str, Any], llm_config: dict[str, Any]) -> AgentSe
         template_ids=config.get("template_ids") or [],
         task_description=(prompt_data.get("task") or prompt_data.get("role") or node_name) if prompt_data else node_name,
         skills=skills,
+        library_skills=config.get(CONFIG_KEY) or [],
         tool_configs=config.get("tool_configs", {}),
         skill_approval_configs=config.get("skill_approval_configs", {}),
         tools_optional=tools_optional,

@@ -30,6 +30,7 @@ from pydantic import BaseModel, Field
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
 from app.features.claims.corrections import made_whole
+from app.features.skills.for_agents import READ_SKILL
 from app.features.tools.attached_document_tool import READ, SEARCH
 from app.features.workflow.agent_text import NO_ORDERS, failed_text, not_summed_up, note, or_what_was_found, quoted, what_was_found
 from app.features.workflow.live_status import tell
@@ -123,7 +124,7 @@ def _build_member_tool_map(
 ) -> dict[str, Any]:
     """Filter the parent agent's tool map to only tools belonging to this member.
 
-    What opens an attached document belongs to no skill, and everybody may use it.
+    What opens an attached document belongs to no toolkit, and everybody may use it. So do the skills of the agent.
     """
     if not member_tool_ids:
         return dict(full_tool_map)
@@ -132,7 +133,7 @@ def _build_member_tool_map(
     return {
         name: tool
         for name, tool in full_tool_map.items()
-        if tool_name_to_skill_id.get(name, "") in allowed_ids or name in (READ, SEARCH)
+        if tool_name_to_skill_id.get(name, "") in allowed_ids or name in (READ, SEARCH, READ_SKILL)
     }
 
 

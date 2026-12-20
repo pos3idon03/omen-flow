@@ -87,6 +87,12 @@ export async function prettifyInstructions(
   return data;
 }
 
+/** Instructions drafted from the tools the MCP server offers. Nothing is saved. */
+export async function draftInstructions(toolId: string): Promise<PrettifyResponse> {
+  const { data } = await apiClient.post(`/tools/${toolId}/instructions/draft`);
+  return data;
+}
+
 export async function runToolPlayground(
   toolId: string,
   prompt: string,

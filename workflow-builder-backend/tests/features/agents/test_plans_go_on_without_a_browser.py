@@ -14,7 +14,7 @@ from app.features.queue import worker
 from app.features.workflow import agent_tester, run_event_stream, run_publisher
 
 CONV = "00000000-0000-0000-0000-0000000000c1"
-STEP = {"step_number": 1, "agent_id": "a-1", "agent_name": "A", "description": "d", "expected_input": "i", "tools": []}
+STEP = {"step_number": 1, "agent_id": "a-1", "agent_name": "A", "description": "d", "expected_input": "i", "tools": [], "skills": []}
 PLAN = {"reasoning": "Because.", "steps": [STEP]}
 MADE = json.dumps({"type": "plan", **PLAN})
 QUESTION = json.dumps({"type": "clarification", "message": "Tell me", "questions": ["Which city?", "When?"]})
