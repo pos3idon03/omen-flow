@@ -792,7 +792,7 @@ def _warn_step_idle_short(step: int, call: float) -> None:
 
 _RESULT_CHARS = 30_000  # of each step, for those after it
 _CONTEXT_CHARS = 100_000  # of all steps together, with the request
-_MARK = re.compile(r"^--- (begin|end) ([0-9a-f]{8}) ---$", re.MULTILINE)  # see ``framed``
+_MARK = re.compile(r"^--- (begin|end) ([0-9a-z]{8}) ---$", re.MULTILINE)  # see ``framed``. Older ones have digits
 
 
 def _results_in(context: str) -> list[tuple[int, int]]:

@@ -114,6 +114,13 @@ def test_marks_without_an_end_cost_no_time():
     assert time.process_time() - began < 3
 
 
+@pytest.mark.parametrize("mark", ["9ca37d58", "bcdfghjk"])
+def test_a_result_is_found_by_the_marks_of_any_version(mark):
+    """A plan that waits can hold results from before marks were letters only."""
+    context = f"Request\n--- begin {mark} ---\nFound.\n--- end {mark} ---\n"
+    assert [context[begin:end] for begin, end in orchestrator._results_in(context)] == ["Found."]
+
+
 def test_marks_in_a_result_do_not_end_it():
     inner = "--- begin 00000000 ---\n" + of("a", 60_000) + "--- end 00000000 ---\n--- end 11111111 ---"
     context = "Original request: x\n"

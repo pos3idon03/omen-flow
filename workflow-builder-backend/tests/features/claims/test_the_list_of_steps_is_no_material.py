@@ -1,12 +1,15 @@
 """A step of a plan is told what the other steps do. A model wrote that, so it proves nothing and asks for nothing."""
 
+import itertools
 import json
+import re
 
 import pytest
 from langchain_core.messages import HumanMessage
 
-from app.features.claims import check
+from app.features.claims import check, figures
 from app.features.claims.check import material_of_run
+from app.features.tools import web_tools
 from app.features.workflow import agent_tester
 from tests.features.agents.plan_story import PlanStory, ends
 from tests.features.agents.test_what_an_agent_is_given import agent as worker  # noqa: F401
@@ -82,3 +85,17 @@ async def test_the_list_of_a_supervisors_plan_is_no_material_either(worker, team
     })
     assert "37 towns" in str(team.model.seen[0][-1].content), "the agent still reads it"
     assert not any("37 towns" in text for text in material) and any("4.8%" in text for text in material)
+
+
+async def test_the_marks_around_a_result_are_no_figures(monkeypatch):
+    """Of any mark: every letter that one can be made of stands in these."""
+    letters = itertools.cycle(web_tools._LETTERS)
+    monkeypatch.setattr(web_tools.secrets, "choice", lambda _: next(letters))
+    found = "\n\n".join(web_tools.framed("Prices rose 4.8%.") for _ in range(len(web_tools._LETTERS) * 3 // 8))
+    marks = re.findall(r"^--- begin (\S+) ---$", found, re.MULTILINE)
+    assert set("".join(marks)) == set(web_tools._LETTERS) and not re.search(r"[\W\d_aeiouy]", "".join(marks))
+    assert len(web_tools._LETTERS) ** len(marks[0]) >= 2 ** 32
+    assert figures._values(found) == [4.8] * len(marks), "a figure, or a unit of the one before it, is read nowhere else"
+    with material_of_run(Model(), [HumanMessage(found)]):
+        assert "the figure 37 is not in your material" in await refused(tool(), slide("We looked at 37 towns."))
+        await make(tool(), slide("Prices rose 4.8%."))
