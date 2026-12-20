@@ -1,5 +1,7 @@
 """A step whose agent came to an end without a whole answer has failed, and the plan says so."""
 
+import re
+
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
@@ -29,6 +31,11 @@ EMPTY = [AIMessage("")] * 4  # more than a mode asks again
 
 def ended(text: str, why: str = "length", key: str = "finish_reason", **more) -> AIMessage:
     return AIMessage(text, response_metadata={key: why}, **more)
+
+
+def has_run(step: int, messages: list) -> bool:
+    """Whether the agent is told that this step was before its own."""
+    return bool(re.search(rf"- Step {step} \([^)]*\), has run: ", str(messages)))
 
 
 def told(plan, kind: str) -> list[dict]:  # noqa: F811
@@ -75,7 +82,7 @@ async def test_one_without_an_answer_fails(plan, team, mode_of, mode):  # noqa: 
     mode_of(mode)
 
     def nothing_for_the_first(messages):
-        return AIMessage("Fine." if "step 1" in str(messages) or "Step 1" in str(messages) else "")
+        return AIMessage("Fine." if has_run(1, messages) else "")
 
     team.says(*[nothing_for_the_first] * 12)
     assert (await plan())["summary"] == "Completed 2 of 3 steps."
@@ -89,7 +96,7 @@ async def test_one_that_was_cut_off_before_it_said_anything(plan, team, mode_of,
     mode_of(mode)
 
     def cut_off_at_first(messages):
-        return ended("Fine.", "stop") if "tep 1" in str(messages) else ended("")
+        return ended("Fine.", "stop") if has_run(1, messages) else ended("")
 
     team.says(*[cut_off_at_first] * 12)
     await plan()
@@ -102,7 +109,7 @@ async def test_one_that_goes_on_after_a_reviewer_is_judged_the_same(plan, team, 
     fake_db.rows("standalone_agents")[0]["config"]["execution_mode"] = mode
 
     def then(messages):
-        return AIMessage("Noted.") if "tep 2" in str(messages) else last
+        return AIMessage("Noted.") if has_run(2, messages) else last
 
     three_steps(team, *[then] * 12)
     await plan()

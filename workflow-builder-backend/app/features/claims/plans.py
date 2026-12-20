@@ -59,14 +59,17 @@ def new_file(parts: str, part: str, whole: str, of_part: Callable[..., Iterator[
     return read
 
 
-def changes(part: str, whole: str) -> Callable[..., Sentences]:
-    """Reads only what is new: what the file already says was checked when it was made."""
+def changes(part: str, whole: str, *, by_change: bool = False) -> Callable[..., Sentences]:
+    """Reads only what is new: what the file already says was checked when it was made. ``by_change``: a part is called by the
+    number of its change, as the agent corrects it by that."""
 
     def read(arguments: dict[str, Any]) -> Sentences:
         found: Sentences = []
         for number, change in _dicts(arguments.get("changes")):
             found += _of_whole(change, whole)
             name = f"{part} {change['number']}" if "number" in change else f"New {part.lower()} after {change.get('after')}"
+            if by_change:
+                name = f"Change {number} {part.lower()}"
             found += _of_part(change.get(part.lower()), name, number)
         return found
 

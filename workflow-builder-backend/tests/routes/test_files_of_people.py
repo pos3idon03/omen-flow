@@ -80,8 +80,10 @@ def give(monkeypatch):
 @pytest.mark.parametrize("name", ["../secret.pdf", "../../secret.pdf", "..\\secret.pdf", "/etc/passwd", "secret.pdf", "..", ""])
 async def test_nothing_outside_the_shared_folder_is_given(give, stored, tmp_path, name):
     (tmp_path / "secret.pdf").write_bytes(b"secret")
-    with pytest.raises((FileNotFoundError, ValueError)):
-        await give(name)
+    try:
+        assert "There is no file" in await give(name)
+    except ValueError:  # it is no name of a file, or of none that the app makes
+        pass
     assert stored == {} and (tmp_path / "secret.pdf").exists()
 
 

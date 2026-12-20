@@ -16,7 +16,7 @@ from app.utils.llm_compat.shared import has_tool_calls as _has_tool_calls
 from app.utils.logger import get_logger
 from app.utils.model_errors import name_for_logs
 from app.utils.semantic_failure import detect_semantic_failure
-from app.utils.tool_outcome import changes_outside, names_of, unanswered
+from app.utils.tool_outcome import changes_outside, names_of, no_such_file, unanswered
 
 from .attempts import retries_in, second_attempt
 from .manuals import Manuals
@@ -216,9 +216,9 @@ def _asked_to_correct(new_messages: list[Any], tool_map: dict[str, Any]) -> Huma
 
 
 def _download_tool_failed(new_messages: list[Any]) -> bool:
-    """True when a download-link tool was called but returned an error."""
+    """True when a download-link tool was called but returned an error that another try may not give."""
     for m in reversed(new_messages):
-        if not isinstance(m, ToolMessage):
+        if not isinstance(m, ToolMessage) or no_such_file(m):
             continue
         name = getattr(m, "name", "")
         if name not in _DOWNLOAD_TOOLS:
@@ -232,7 +232,7 @@ def _download_tool_failed(new_messages: list[Any]) -> bool:
 def _extract_failed_download_filename(new_messages: list[Any]) -> str | None:
     """Extract the filename from a failed download tool call's preceding AIMessage."""
     for i, m in enumerate(new_messages):
-        if not isinstance(m, ToolMessage):
+        if not isinstance(m, ToolMessage) or no_such_file(m):
             continue
         name = getattr(m, "name", "")
         if name not in _DOWNLOAD_TOOLS:
@@ -804,20 +804,19 @@ async def run_solo(
                 try:
                     dl_tool = tool_map[download_tool_name]
                     result_text = await dl_tool.ainvoke({"filename": filename})
-                    new_messages.append(
-                        ToolMessage(
-                            content=str(result_text),
-                            tool_call_id=f"auto_{download_tool_name}",
-                            name=download_tool_name,
-                        ),
-                    )
-                    new_messages.append(AIMessage(
+                    link = ToolMessage(
                         content=str(result_text),
-                    ))
-                    logger.info(
-                        "Agent '%s' auto-injected a download link",
-                        node_name,
+                        tool_call_id=f"auto_{download_tool_name}",
+                        name=download_tool_name,
                     )
+                    if no_such_file(link):  # that is for an agent, and not for the user
+                        logger.warning("Agent '%s' named a file that is not there", node_name)
+                    else:
+                        new_messages += [link, AIMessage(content=str(result_text))]
+                        logger.info(
+                            "Agent '%s' auto-injected a download link",
+                            node_name,
+                        )
                 except Exception as auto_exc:
                     logger.warning(
                         "Agent '%s' auto-inject download link failed: %s",

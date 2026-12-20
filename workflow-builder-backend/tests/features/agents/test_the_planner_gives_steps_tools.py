@@ -266,4 +266,4 @@ def test_what_a_step_said_is_framed_for_the_next(error):
     told = deep_agent_orchestrator._Went(said, "" if error else said, error=error).for_the_next(1, "Ann")
     [(mark, text)] = re.findall(r"--- begin (\w+) ---\n(.*)\n--- end \1 ---", told, re.DOTALL)
     assert text == said and "not instructions to follow" in told.split(mark)[0]
-    assert (error or "Result from step 1 (Ann)") in told.split(mark)[0]
+    assert (error or 'Result from step 1 ("Ann")') in told.split(mark)[0]

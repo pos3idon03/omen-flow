@@ -17,12 +17,12 @@ from typing import Any
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from app.features.claims.corrections import made_whole
-from app.features.workflow.agent_text import failed_text
+from app.features.workflow.agent_text import _EXPORT, failed_text
 from app.features.workflow.live_status import tell
 from app.utils.llm_compat import has_tool_calls, invoke_model
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
-from app.utils.tool_outcome import may_have_changed, outcome_of
+from app.utils.tool_outcome import may_have_changed, no_such_file, outcome_of
 
 from .attempts import retries_in, second_attempt
 from .modes import AgentWork, Outcome
@@ -64,13 +64,13 @@ def _get_tools_used(messages: list[Any]) -> list[str]:
     return names
 
 
+def _makes_a_file(tool: str) -> bool:
+    return tool.startswith(_CREATION_PREFIXES) and any(word in tool for word in ("create", "edit", "design", "revise"))
+
+
 def _has_creation_without_download(tools_used: list[str], tool_map: dict[str, Any]) -> str | None:
     """Return the download tool name if file was created but no link provided."""
-    has_creation = any(
-        t.startswith(_CREATION_PREFIXES) and any(word in t for word in ("create", "edit", "design", "revise"))
-        for t in tools_used
-    )
-    if not has_creation:
+    if not any(map(_makes_a_file, tools_used)):
         return None
 
     has_download = any(t in _DOWNLOAD_TOOLS for t in tools_used)
@@ -128,6 +128,10 @@ async def validate_output(
                 f"downloadable link for the user. Do NOT explain — just call the tool."
             ),
         )
+
+    # Who asked for the link and cannot make the file was told to give the content in its answer.
+    if any(map(no_such_file, new_messages)) and not any(_makes_a_file(name) or name == _EXPORT for name in tool_map):
+        return ValidationResult(is_complete=True)
 
     if _no_tools_used_but_available(tools_used, tool_map, agent_output):
         available = list(tool_map.keys())[:10]

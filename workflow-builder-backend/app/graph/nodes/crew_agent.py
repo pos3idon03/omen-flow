@@ -31,7 +31,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, Tool
 
 from app.features.claims.corrections import made_whole
 from app.features.tools.attached_document_tool import READ, SEARCH
-from app.features.workflow.agent_text import failed_text, not_summed_up, note, or_what_was_found, what_was_found
+from app.features.workflow.agent_text import NO_ORDERS, failed_text, not_summed_up, note, or_what_was_found, quoted, what_was_found
 from app.features.workflow.live_status import tell
 from app.graph.nodes.agent_node.manuals import Manuals
 from app.graph.nodes.agent_node.tool_recovery_middleware import ToolRecoveryMiddleware
@@ -48,9 +48,10 @@ logger = get_logger(__name__)
 DEFAULT_MAX_ROUNDS = 5
 MAX_TOOL_ROUNDS_PER_MEMBER = 10
 _YOUR_PART = (
-    "Do the part of the request above that belongs to your role. If nothing here belongs to it, or it is already done, do "
+    "Do the part of the task above that belongs to your role. If nothing here belongs to it, or it is already done, do "
     "nothing and say so."
 )
+_ROLE_CHARS = 150  # of each member, for the others
 
 
 class CrewRouting(BaseModel):
@@ -106,8 +107,10 @@ def _build_crew_supervisor_prompt(
         f"- Maximum delegation rounds: {max_rounds}\n"
         f"- {delegation_rule}\n"
         f"- On each round, review all previous member outputs before deciding the next step.\n"
-        f"- Set `finish=true` when the team has gathered enough information to answer the original request.\n"
-        f"- Provide a clear, focused `instruction` for each delegation so the member knows exactly what to do."
+        f"- Set `finish=true` when the team has gathered enough information to finish the task you were given.\n"
+        f"- Never give the same work twice, also not to another member or in other words: look at what is done first.\n"
+        f"- Provide a clear, focused `instruction` for each delegation so the member knows exactly what to do, "
+        f"and say in it what the other members do or have done, so that it leaves that to them."
     )
 
     return (base_system_prompt + supervisor_section) if base_system_prompt else supervisor_section.lstrip()
@@ -250,6 +253,7 @@ async def run_crew(
 
         step_msgs, step_status, step_guard = await _run_member_step(
             member=member,
+            others=[other for other in members if other["name"] != member_name],
             instruction=instruction,
             base_messages=messages,
             system_prompt=system_prompt,
@@ -314,6 +318,7 @@ async def run_crew(
 async def _run_member_step(
     *,
     member: dict[str, Any],
+    others: list[dict[str, Any]],
     instruction: str,
     base_messages: list[Any],
     system_prompt: str,
@@ -347,18 +352,18 @@ async def _run_member_step(
     member_name = member["name"]
     member_role = member.get("role", "")
 
+    the_others = "\n".join([
+        "The others in your team:",
+        *(f"- {quoted(o['name'])}: {' '.join((o.get('role') or '').split())[:_ROLE_CHARS]}" for o in others),
+        "Do only what you are told to do here and leave the rest to them, also when you have the tools for it. "
+        f"{NO_ORDERS}\n\n",
+    ]) if others else ""
     member_system = (
         f"{system_prompt}\n\n"
-        f"You are '{member_name}', a team member with the following role:\n{member_role}\n\n"
+        f"You are '{member_name}', a team member with the following role:\n{member_role}\n\n{the_others}"
         f"Focus only on the specific instruction given to you. "
         f"Use your available tools to accomplish the task."
-        if system_prompt
-        else (
-            f"You are '{member_name}', a team member with the following role:\n{member_role}\n\n"
-            f"Focus only on the specific instruction given to you. "
-            f"Use your available tools to accomplish the task."
-        )
-    )
+    ).lstrip()
 
     step_instruction = HumanMessage(
         content=f"[Task for {member_name}] {instruction}",
@@ -461,7 +466,7 @@ async def _synthesize_crew(
             "All team members have completed their tasks. Here are their results:\n\n"
             f"{results_block}\n\n"
             "Synthesize these results into a single, coherent final answer "
-            "for the original request. Preserve key details and insights from "
+            "to the task you were given. Preserve key details and insights from "
             "each member's contribution."
         ),
     )

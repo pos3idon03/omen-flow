@@ -10,6 +10,7 @@ import yaml
 
 from app.features.tools.loaders import searxng
 from app.features.tools.web_tools import FROM_THE_WEB
+from app.utils.tool_outcome import is_an_error
 
 BLOCKED = [["brave", "Suspended: too many requests"], ["mojeek", "timeout"]]
 
@@ -118,6 +119,24 @@ async def test_nothing_found_blocked_and_down_are_told_apart(engine):
     assert FROM_THE_WEB not in nothing + blocked + down
     assert "brave" in blocked and "No search results found" not in blocked
     assert "could not be reached" in down and "inner" not in down
+
+
+@pytest.mark.parametrize("name", ["search", "news_search", "academic_search"])
+async def test_a_blocked_search_says_what_to_do_instead(engine, name):
+    """An agent went on with other words, round after round."""
+    engine.finds(blocked=BLOCKED)
+    said = await search(name)
+    assert said.startswith("Error: web search is blocked for now") and is_an_error(said)
+    for words in ("brave (Suspended: too many requests)", "Do not use this search again, also not in other words", "results that you already have",
+                  "Tell the user what could not be looked up", "does not mean that there is nothing to find"):
+        assert words in said
+    assert ("searxng_news_search" in said) is (name != "news_search")
+
+
+@pytest.mark.parametrize("name", ["search", "news_search"])
+def test_the_manual_of_a_search_says_the_same(name):
+    said = (Path(searxng.__file__).parents[1] / f"instructions/searxng_{name}.json").read_text()
+    assert "do not use it again, also not in other words" in said and "When no engine answered, say" not in said
 
 
 @pytest.mark.parametrize("answer", [

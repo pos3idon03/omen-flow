@@ -10,7 +10,7 @@
     "Returns up to 15 results, each with a title, a snippet, the date of publication when it is known, and a source URL.",
     "Snippets are short and can be cut or out of date. When you have the tool read_web_pages, read the best links with it before you answer.",
     "For current topics set time_range to day, week, month or year, so that old pages are left out. Without results, try again with a longer time or without it.",
-    "A last line names engines that did not answer. When no engine answered, say that the search did not work, not that there is nothing to find.",
+    "A last line names engines that did not answer. When a search answers that it is blocked, do not use it again, also not in other words: go on with searxng_news_search, if you have it, and with the pages and results that you have. Tell the user what could not be looked up, not that there is nothing to find.",
     "For academic/scientific searches, prefer the SearxNG Academic Search tool instead.",
     "For recent news, prefer the SearxNG News Search tool instead.",
     "For image lookups, prefer the SearxNG Image Search tool instead.",

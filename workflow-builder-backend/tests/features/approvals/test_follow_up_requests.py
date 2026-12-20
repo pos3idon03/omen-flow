@@ -142,7 +142,7 @@ def tasks(team):
 
     def task(seen: list) -> str:
         texts = [m.content for m in reversed(seen) if isinstance(m, HumanMessage)]
-        return next(k for text in texts for k in known if k in text)
+        return next(k for text in texts for k in known if k in text.partition("[Other steps of the plan")[0])
 
     return lambda: [task(seen) for seen in team.model.seen]
 

@@ -31,12 +31,12 @@ logger = get_logger(__name__)
 # A pause ends the plan or the team that was at work. The agent itself finishes it.
 _GO_ON = {
     "plan_execute": (
-        "Go on from here: finish the current step, carry out the remaining steps of the plan above, "
-        "then give the complete final answer to the original request."
+        "Go on from here: finish the current step, carry out the remaining steps of your own plan, "
+        "then give the complete final answer to the task you were given."
     ),
     "crew": (
-        "Go on from here: finish the current task, do what the team still has to do for the original "
-        "request, then give the complete final answer to it."
+        "Go on from here: finish the current task, do what the team still has to do for the task you were given, "
+        "then give the complete final answer to it."
     ),
 }
 

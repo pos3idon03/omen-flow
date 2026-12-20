@@ -50,6 +50,7 @@ _CHARTS = {
 }
 CHART_KINDS = tuple(_CHARTS)
 _NO_TABLE_STYLE = "{2D5ABB26-0587-4C30-8999-92F81FD0307C}"
+_CELL, _SMALLEST_TABLE = 0.14, 11  # the margin in a cell of a table, and the least size of its words
 _BULLET = 0.25  # how far the words of a bullet stand in
 
 
@@ -288,20 +289,30 @@ class Canvas:
 
     # -- tables -------------------------------------------------------------------------------------------------
 
-    def table(self, columns: list[str], rows: list[list[str]], right: list[bool], x: float, y: float, w: float,
-              h: float, on: str, name: str) -> None:
-        cells, pad, font = [columns, *rows], 0.14, self.theme.font
-        need = [max(fitting.width(row[i], 14, font, True) for row in cells) + 3 * pad for i in range(len(columns))]
+    def _table_fit(self, columns: list[str], rows: list[list[str]], w: float) -> tuple[list[float], Callable[[int], list[float]]]:
+        """The widths of the columns, and the heights of the rows at a size."""
+        cells, font = [columns, *rows], self.theme.font
+        need = [max(fitting.width(row[i], 14, font, True) for row in cells) + 3 * _CELL for i in range(len(columns))]
         need = [min(max(n, w * 0.09), w * 0.45) for n in need]
         widths = [n * w / sum(need) for n in need]
 
         def heights(size: int) -> list[float]:
-            return [max(fitting.height(cell.split("\n"), size, widths[i] - 2 * pad, font, not r or not i)
+            return [max(fitting.height(cell.split("\n"), size, widths[i] - 2 * _CELL, font, not r or not i)
                         for i, cell in enumerate(row)) + 0.8 * size / 72 for r, row in enumerate(cells)]
 
-        size = next((s for s in range(16, 10, -1) if sum(heights(s)) <= h), None)
+        return widths, heights
+
+    def least_table(self, columns: list[str], rows: list[list[str]], w: float) -> float:
+        """The least height in which ``table`` can draw it."""
+        return sum(self._table_fit(columns, rows, w)[1](_SMALLEST_TABLE))
+
+    def table(self, columns: list[str], rows: list[list[str]], right: list[bool], x: float, y: float, w: float,
+              h: float, on: str, name: str) -> None:
+        cells, pad = [columns, *rows], _CELL
+        widths, heights = self._table_fit(columns, rows, w)
+        size = next((s for s in range(16, _SMALLEST_TABLE - 1, -1) if sum(heights(s)) <= h), None)
         if size is None:
-            size = 11
+            size = _SMALLEST_TABLE
             self.report(f'"{name}" is a table too large for its place. Use fewer rows, columns or words, '
                         "or give it a row of its own.")
         tall = heights(size)

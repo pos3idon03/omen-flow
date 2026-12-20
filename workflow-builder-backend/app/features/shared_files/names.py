@@ -183,6 +183,20 @@ def documents_of(template: str) -> list[str]:
     return [path.name.removeprefix(tag) for path in sorted(found, key=lambda path: path.stat().st_mtime)]
 
 
+def files_of_run() -> list[str]:
+    """The files of the calling run's conversation, as it knows them, the newest first. None outside of a run: there all
+    who try a tool share one tag."""
+    if not thread_of_files():
+        return []
+    tag = f"{_tag()}_"
+    found = list(Path(get_shared_files_dir()).glob(f"{tag}*"))
+    try:
+        found.sort(key=lambda path: path.stat().st_mtime, reverse=True)
+    except FileNotFoundError:  # ``cleanup`` has just taken one
+        pass
+    return [name for path in found if not _TEMPLATE.match(name := path.name.removeprefix(tag))]
+
+
 def own_name(name: str) -> str:
     """What the file that this run calls ``name`` is called in the shared folder. ``ValueError`` when it is no name.
 

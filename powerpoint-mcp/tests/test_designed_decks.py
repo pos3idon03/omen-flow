@@ -9,6 +9,7 @@ import html
 import io
 import json
 import os
+import random
 import re
 import sys
 import threading
@@ -294,7 +295,92 @@ def test_the_names_and_numbers_of_a_pie_stand_beside_it():
 def test_a_chart_without_room_is_a_problem():
     number = {"kind": "number", "number": "4", "label": "x"}
     rows = [[number], [pie([1, 2]), number], [number, number]]
-    assert '"rows 2 1" is too small for a chart' in problems({**grid(), "rows": rows})
+    assert '"rows 2" has no room beside the others' in problems({**grid(), "rows": rows})
+    narrow = {**grid(), "rows": [[{**number, "width": 3}, {**pie([1, 2]), "width": 1}, {**number, "width": 3}]]}
+    assert '"rows 1 2" is too small for a chart' in problems(narrow)
+
+
+def bullets(count, words):
+    return {"kind": "bullets", "items": [(WORDS["en"] * 3)[:words].strip()] * count}
+
+
+def table(rows):
+    return {"kind": "table", "columns": ["Place", "Price"], "rows": [[f"Place {i}", i] for i in range(rows)]}
+
+
+def corrected(asked, said):
+    """The grid after somebody did what each line of the refusal says, and the slides for the rows without room."""
+    rows = [[dict(one) for one in row] for row in asked["rows"]]
+    alone = [int(row) - 1 for row in re.findall(r'"rows (\d)" has no room beside the others', said)]
+    for row, place, key, most in re.findall(r'"rows (\d) (\d) (items|text)" is too long \(\d+ characters\)\. Use at most (\d+)', said):
+        one = rows[int(row) - 1][int(place) - 1]
+        one[key] = [item[:int(most)] for item in one[key]] if key == "items" else one[key][:int(most)]
+    kept = [row for at, row in enumerate(rows) if at not in alone]
+    return [{**asked, "rows": kept}, *({**asked, "rows": [rows[at]]} for at in alone)]
+
+
+TEXT = {"kind": "text", "text": WORDS["en"] * 3}
+CROWDED = {
+    "texts above a table": [[bullets(6, 95), TEXT], [table(5)]],
+    "three rows with a long table": [[bullets(3, 90), bullets(3, 90)], [TEXT], [table(8)]],
+    "a number, texts and a chart": [[{"kind": "number", "number": "4", "label": "x"}, TEXT], [bullets(4, 120)], [{**pie([1, 2]), "title": "P"}]],
+    "texts alone": [[bullets(4, 160)], [TEXT, TEXT], [{**TEXT, "title": "More"}]],
+    "two long texts": [[{**TEXT, "text": WORDS["en"] * 25}] * 2],
+}
+
+
+@pytest.mark.parametrize("rows", CROWDED.values(), ids=CROWDED)
+def test_a_crowded_grid_is_corrected_in_one_round(rows):
+    """Each limit counts together with the others, so none becomes smaller in the next round."""
+    asked = {**grid(), "rows": rows}
+    said = problems(asked)
+    assert "Use at most" in said or "of its own" in said
+    made(*corrected(asked, said))
+
+
+def test_a_table_gets_its_place_when_the_texts_can_be_smaller():
+    words = {"kind": "text", "text": (WORDS["en"] * 4)[:240]}
+    assert_tidy(made({**grid(), "rows": [[words, words], [table(6)]]}))
+
+
+def test_a_row_without_room_says_so_once():
+    said = problems({**grid(), "rows": CROWDED["three rows with a long table"]})
+    assert 'Slide 1 (grid): "rows 3" has no room beside the others. Put it on a slide of its own.' in said
+    assert "too large for its place" not in said and "there is no room" not in said
+
+
+def test_a_table_that_only_fits_alone_is_told_so():
+    words = {"kind": "table", "columns": ["Place", "What we saw"], "rows": [[f"Place {i}", WORDS["en"][:38]] for i in range(8)]}
+    asked = {**grid(), "rows": [[words, TEXT, {**words, "width": 1}]]}
+    said = problems(asked)
+    assert '"rows 1 1" is a table too large for its place. Put it on a slide of its own.' in said and "for a slide" not in said
+    made({**grid(), "rows": [[words]]})
+    long = {**words, "rows": [["Place", "x" * 8 + " word" * 80]] * 8}
+    assert '"rows 1 1" is a table too large for a slide. Use fewer rows, columns or words.' in design({**grid(), "rows": [[long]]}, filename="b.pptx")
+
+
+def test_random_grids_need_one_correction_for_their_size():
+    chance, done = random.Random(7), 0
+    words = lambda low, high: (WORDS["en"] * 5)[:chance.randint(low, high)].strip()  # noqa: E731
+    kinds = [
+        lambda: {"kind": "text", "text": words(100, 480)},
+        lambda: {"kind": "bullets", "items": [words(30, 130) for _ in range(chance.randint(2, 6))]},
+        lambda: {"kind": "quote", "text": words(20, 150)}, lambda: table(chance.randint(1, 6)), lambda: pie([1, 2]),
+        lambda: {"kind": "number", "number": "48%", "label": words(5, 50)},
+    ]
+    for at in range(100):
+        rows = [[chance.choices(kinds, [5, 5, 1, 1, 1, 1])[0]() for _ in range(2)] for _ in range(2)]
+        said = design({**grid(), "rows": rows}, filename="a.pptx")
+        if "is ready" in said or "of its own" in said or "for a slide" in said:
+            continue
+        done += 1
+        assert "is ready" in design(*corrected({**grid(), "rows": rows}, said), filename="a.pptx"), (at, said)
+    assert done > 15
+
+
+def test_a_problem_of_another_kind_is_told_with_those_of_the_size():
+    said = problems({**grid(), "rows": [*CROWDED["texts above a table"], [image("none.png")]]})
+    assert "Use at most" in said and "there is no picture" in said
 
 
 def test_negative_values_are_not_cut_off():
@@ -634,6 +720,62 @@ def test_problems_say_which_numbers_they_use():
     assert after.startswith("Nothing was changed. Slides are numbered as they would be after the changes.\nSlide 2 (steps)")
 
 
+def test_a_problem_of_a_changed_slide_says_which_change_it_is():
+    """The program before this one corrects a change by its number."""
+    made(*map(titled, "ABC"))
+    said = revise({"action": "insert", "after": 0, "slide": titled("X")}, {"action": "replace", "number": 3, "slide": {"type": "steps"}},
+                  {"action": "set", "theme": {"name": "no such"}})
+    assert 'Slide 4 (steps), change 2 slide: "title" is missing.' in said and 'Deck: "theme name"' in said
+
+
+def test_a_slide_without_a_type_says_so_and_a_wrong_one_stands_in_plain_words():
+    """The backend reads the number and the type of a slide before its problem."""
+    said = problems({"title": "T"}, {"type": "two (c): x\ny-z", "title": "T"}, "no slide")
+    assert 'Slide 1 (no type): "type" is missing. It must be one of: cover' in said
+    assert 'Slide 2 (two c x y-z): the "type" must be one of: cover' in said and "Slide 3 (no type): " in said
+
+
+def asked_to_look(**arguments):
+    from powerpoint_mcp.server import mcp
+
+    content, _ = asyncio.run(mcp.call_tool("check_presentation", {"filename": DECK, **arguments}))
+    return content[0].text
+
+
+def test_a_look_at_a_plan_says_the_same_and_writes_no_file(workdir):
+    before = sorted(workdir.iterdir())
+    wrong = {"title": "T", "language": "en", "slides": [{**slide("steps"), "notes": ""}], "theme": {"name": "no such"}}
+    said = asked_to_look(**wrong)
+    assert sorted(workdir.iterdir()) == before
+    assert said == deck.design_presentation(DECK, **wrong) and "notes" in said and "theme name" in said
+    assert asked_to_look(**{**wrong, "slides": [slide("steps")], "theme": None}) == "The plan has no problem."
+    assert sorted(workdir.iterdir()) == before
+
+
+def test_a_look_at_changes_says_the_same_and_leaves_the_file():
+    made(*map(titled, "AB"))
+    before = Path(utils.workdir_path(DECK)).read_bytes()
+    wrong = [{"action": "replace", "number": 2, "slide": {"type": "steps"}}]
+    assert asked_to_look(changes=wrong) == revise(*wrong)
+    assert asked_to_look(changes=[{"action": "delete", "number": 1}]) == "The plan has no problem."
+    assert Path(utils.workdir_path(DECK)).read_bytes() == before
+
+
+def test_a_client_is_not_offered_the_look_and_can_call_it():
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    from powerpoint_mcp.server import mcp
+
+    async def ask():
+        async with create_connected_server_and_client_session(mcp._mcp_server) as client:
+            listed = [tool.name for tool in (await client.list_tools()).tools]
+            return listed, await client.call_tool("check_presentation", {"filename": DECK, "changes": [{}]})
+
+    listed, answer = asyncio.run(ask())
+    assert "design_presentation" in listed and "check_presentation" not in listed
+    assert not answer.isError and answer.content[0].text.startswith("Nothing was changed.")
+
+
 def test_the_plan_survives_a_save_by_another_program():
     made(titled("A"), slide("columns"), grid(sample_block("table")))
     opened().save(utils.workdir_path(DECK))
@@ -814,6 +956,33 @@ def test_only_four_files_are_worked_on_at_once(monkeypatch):
 
     asyncio.run(many())
     assert most == 4
+
+
+def test_looks_leave_places_for_the_files(monkeypatch):
+    from powerpoint_mcp import server
+
+    looks, may_end = [], threading.Event()
+
+    def look(*_):
+        looks.append(1)
+        may_end.wait(5)
+        return ""
+
+    monkeypatch.setattr(deck, "check_presentation", look)
+    monkeypatch.setattr(deck, "design_presentation", lambda *_: "made")
+
+    async def many():
+        waiting = [asyncio.create_task(server.check_presentation(DECK)) for _ in range(6)]
+        await asyncio.sleep(0.1)
+        try:
+            async with asyncio.timeout(2):
+                assert await server.design_presentation(DECK, "T", "en", []) == "made"
+            assert len(looks) == 1
+        finally:
+            may_end.set()
+            await asyncio.gather(*waiting)
+
+    asyncio.run(many())
 
 
 def test_a_deck_opens_again_after_a_save():

@@ -74,8 +74,10 @@ def _holds_illustration(first: Any) -> bool:
 def _check_slide(slide: Any, report: Report) -> dict[str, Any]:
     kind = slide.get("type") if isinstance(slide, dict) else None
     if not isinstance(kind, str) or kind not in ELEMENTS:
-        report(f'the "type" must be one of: {", ".join(ELEMENTS)}.')
-        return {"type": clean_text(kind)[:30] if isinstance(kind, str) else "no type"}
+        known = f'must be one of: {", ".join(ELEMENTS)}.'
+        report(f'the "type" {known}' if kind else f'"type" is missing. It {known}')  # the backend knows these words
+        # It stands beside the number of the slide, where the backend knows only plain words.
+        return {"type": " ".join(re.findall(r"[\w-]+", kind))[:30] if isinstance(kind, str) and kind else "no type"}
     rest = {key: value for key, value in slide.items() if key != "type"}
     return {"type": kind, **(ELEMENTS[kind].fields.clean(rest, "", report) or {})}
 
@@ -119,7 +121,7 @@ Every block: kind, {describe_fields(EVERY_BLOCK)}. width is relative to the othe
 
 Values are plain JSON numbers (4.8). unit is what follows them, such as "%", "€", "ms"; the program writes it. Numbers inside texts follow the language (Greek: 4,8% and 800.000 €).
 
-If something is wrong, no file is made and you get all problems at once: correct them and call again with the whole plan. To change a finished deck use read_presentation_plan and revise_presentation."""
+If something is wrong, no file is made and you get all problems at once: correct them in the way that the answer asks for. To change a finished deck use read_presentation_plan and revise_presentation."""
 
 
 def _without_source() -> str:

@@ -11,7 +11,7 @@
     "Each result includes the headline, a snippet, the publication date or 'date unknown', and a direct source URL. The newest come first.",
     "Snippets are short and can be cut or out of date. When you have the tool read_web_pages, read the best links with it before you answer.",
     "For current topics set time_range to day, week, month or year. Articles without a date are kept, so check their date before you call them recent.",
-    "A last line names engines that did not answer. When no engine answered, say that the search did not work, not that there is no news.",
+    "A last line names engines that did not answer. When a search answers that it is blocked, do not use it again, also not in other words: go on with the pages and results that you have, and tell the user what could not be looked up, not that there is no news.",
     "You MUST preserve ALL source URLs from the results. Include each URL as an inline Markdown link [Title](url) next to the relevant information, or list them in a Sources section. NEVER omit or summarize away the URLs."
   ],
   "recipes": []

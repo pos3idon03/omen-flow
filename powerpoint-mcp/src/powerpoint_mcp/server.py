@@ -35,9 +35,17 @@ from powerpoint_mcp.designer.plan import describe
 
 _logger = logging.getLogger(__name__)
 
-mcp = FastMCP("powerpoint-mcp")
+
+class _Server(FastMCP):
+    async def list_tools(self) -> list[Any]:
+        """Without the tool that only the backend calls, so that no model is offered it."""
+        return [tool for tool in await super().list_tools() if tool.name != "check_presentation"]
+
+
+mcp = _Server("powerpoint-mcp")
 
 _FEW = anyio.CapacityLimiter(4)  # a large file takes hundreds of MB while it is drawn, and the container has 1 GB
+_LOOKS = anyio.CapacityLimiter(1)  # of these, so that there is always a place for who makes a file
 
 
 # ===========================================================================
@@ -63,6 +71,24 @@ All numbers mean the slides as they were before this call. The whole deck is dra
 A deck that somebody changed by hand is refused, so that their work is not lost.""")
 async def revise_presentation(filename: str, changes: list[dict[str, Any]]) -> str:
     return await anyio.to_thread.run_sync(deck.revise_presentation, filename, changes, limiter=_FEW)
+
+
+@mcp.tool()
+async def check_presentation(
+    filename: str,
+    title: str = "",
+    language: str = "",
+    slides: list[dict[str, Any]] | None = None,
+    theme: dict[str, Any] | None = None,
+    changes: list[dict[str, Any]] | None = None,
+) -> str:
+    """For the backend, not for a model: what design_presentation would refuse, or with ``changes`` revise_presentation.
+
+    It never writes a file.
+    """
+    async with _LOOKS:
+        return await anyio.to_thread.run_sync(
+            deck.check_presentation, filename, title, language, slides, theme, changes, limiter=_FEW)
 
 
 @mcp.tool()

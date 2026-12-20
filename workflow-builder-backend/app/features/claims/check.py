@@ -26,7 +26,7 @@ from app.features.claims import comparisons, corrections, figures, plans
 from app.features.claims.figures import Sentence
 from app.features.shared_files import names
 from app.features.tools.web_tools import framed
-from app.features.workflow.agent_text import REQUEST, WRITTEN, conversation, plain, retrieved_text
+from app.features.workflow.agent_text import REQUEST, WRITTEN, conversation, plain, retrieved_text, without_app_note
 from app.utils.config import get_checked_tool_timeout
 from app.utils.llm_compat.little_thinking import ask_with_little_thinking
 from app.utils.logger import get_logger
@@ -36,6 +36,8 @@ logger = get_logger(__name__)
 
 MOST_CHECKS = 2  # for a file
 MOST_SECONDS = 75  # for one check. At least 45 of the time of the tool are left to make the file
+_LONGEST_TITLE = 80  # characters of the title of a slide, in what the user is told
+_MOST_SECONDS_MORE = 10  # that a refusal waits for what the service says of the same plan
 _MOST_CHECKS_IN_RUN = 4  # also when the agent gives the file a new name each time
 MOST_MATERIAL = 40_000  # characters that the model gets, about 10,000 tokens in English and up to 20,000 in Greek
 _MOST_AT_ONCE = 12_000  # characters of sentences in one call, some 3,000 to 6,000 tokens
@@ -58,7 +60,7 @@ _OWN_WORDS = frozenset({"write_scratchpad", "read_scratchpad"})
 # The tools that are checked: their sentences, and how they say that nothing was made. ``tool_outcome`` knows these words.
 CHECKED: dict[str, tuple[Callable[[dict[str, Any]], list[Sentence]], str]] = {
     "powerpoint_design_presentation": (plans.new_file("slides", "Slide", "Deck"), "The deck was not made."),
-    "powerpoint_revise_presentation": (plans.changes("Slide", "Deck"), "Nothing was changed."),
+    "powerpoint_revise_presentation": (plans.changes("Slide", "Deck", by_change=True), "Nothing was changed."),
     "word_design_document": (plans.new_file("parts", "Part", "Document"), "The document was not made."),
     "word_revise_document": (plans.changes("Part", "Document"), "Nothing was changed."),
     "pdf_design_pdf": (plans.new_file("pages", "Page", "PDF"), "The PDF was not made."),
@@ -90,7 +92,8 @@ _ROUND = re.compile(r'(?m)^Check of the claims in (".*": \d+) of ')  # so a run 
 
 # In a refusal of a service: that it wants the whole call, and that something in the plan is wrong, not the file.
 _WHOLE_AGAIN = re.compile(r" Correct this and call \w+ again with the whole plan:")
-_IN_THE_PLAN = re.compile(r"(?m)^(?:(?:Sheet|Change) \d+|Workbook)\b")
+_IN_THE_PLAN = re.compile(r"(?m)^(?:(?:Sheet|Slide|Change) \d+|Workbook|Deck)\b")
+ALSO = "These problems have to be corrected too, in the same call:"
 
 
 def seconds_for(tool_name: str, general: float) -> float:
@@ -201,7 +204,7 @@ class Material:
 
     def add_messages(self, messages: Iterable[Any]) -> None:
         try:
-            messages = convert_to_messages(list(messages))
+            messages = [without_app_note(m) for m in convert_to_messages(list(messages))]
             self.asked += (
                 turn["content"] for turn in conversation([m for m in messages if not _is_of_the_app(m)]) if turn["role"] == "user"
             )
@@ -243,7 +246,10 @@ class Material:
     def _checks(self, filename: str) -> int:
         return sum(said.startswith(f'"{_in_one_line(filename)}": ') for said in self.refused)
 
-    def refuse(self, filename: str, not_done: str, problems: list[str], *, may_invent: bool, how: str = "") -> ToolException:
+    def refuse(
+        self, filename: str, not_done: str, problems: list[str], *, may_invent: bool, how: str = "", also: list[str] | None = None,
+    ) -> ToolException:
+        """``also`` is what the service would not draw."""
         filename = _in_one_line(filename)
         this_round = f'"{filename}": {self._checks(filename) + 1}'
         self.refused.add(this_round)
@@ -254,6 +260,7 @@ class Material:
             ),
             f"Check of the claims in {this_round} of {MOST_CHECKS}. {how or 'Correct all of them and make the whole call again:'}",
             *map(_in_one_line, problems),
+            *([ALSO, *also] if also else []),
             *([FROM_EXCEL] if not may_invent and self._needs_a_source() else []),
         ]))
 
@@ -431,9 +438,12 @@ def add_to_material(messages: Iterable[Any]) -> None:
         material.add_messages(messages)
 
 
-def keep_to_material(tool: Any) -> None:
+def keep_to_material(tool: Any, look_at: Callable[..., Any] | None = None) -> None:
     """Let a tool of ``CHECKED`` write nothing that its agent has no support for, and one that reads a plan say of which
-    file it is. Others stay as they are."""
+    file it is. Others stay as they are.
+
+    ``look_at`` takes the same arguments and answers as the tool when the service would refuse them, but never writes a file.
+    """
     if tool.name in _READS_A_PLAN:
         _name_the_file(tool)
     if tool.name not in CHECKED:
@@ -446,23 +456,55 @@ def keep_to_material(tool: Any) -> None:
         if why := corrections.why_not_usable(tool.name, kwargs):
             raise ToolException(why)
         how = corrections.how_to_correct(tool.name, str(kwargs.get("filename")))
-        note = await _compare(sentences_of, not_done, kwargs, is_new="_revise_" not in tool.name, how=how)
+        looked = asyncio.create_task(_look(look_at, not_done, kwargs))  # meanwhile, so that nobody waits longer
+        try:
+            note = await _compare(sentences_of, not_done, kwargs, is_new="_revise_" not in tool.name, how=how, looked=looked, tool_name=tool.name)
+        finally:
+            looked.cancel()
         result = await call(*args, **kwargs)
         content, *rest = result if isinstance(result, tuple) else (result,)
         if (text := _text(content)).startswith(not_done):
-            raise ToolException(_with_how(text, how))  # else it would count as done, and the agent would be asked for a link
+            raise ToolException(_with_how(text, how, tool.name, kwargs))  # else it would count as done, and the agent would be asked for a link
         content = await _with_note(content, note, tool.name in _WORKS_OUT)
         return (content, *rest) if isinstance(result, tuple) else content
 
     tool.coroutine = run
 
 
-def _with_how(text: str, how: str) -> str:
+async def _look(look_at: Callable[..., Any] | None, not_done: str, arguments: dict[str, Any]) -> str:
+    """The problems that the service would name. Empty when there are none, or when it cannot say: then it says so later."""
+    material = _material.get()
+    if not look_at or material is None or material.llm is None or not material.may_refuse(str(arguments.get("filename"))):
+        return ""
+    try:
+        async with asyncio.timeout(MOST_SECONDS):
+            result = await look_at(**arguments)
+    except Exception as exc:
+        if not str(exc).startswith("Unknown tool"):  # as an older service says
+            logger.warning("The service did not look at the plan of a file: %s", type(exc).__name__)
+        return ""
+    text = _text(result[0] if isinstance(result, tuple) else result)
+    return text.partition("\n")[2] if text.startswith(not_done) else ""
+
+
+def _lines_of_service(problems: str) -> list[str]:
+    """Its problems. Words of the agent stand in them, and none may count as a round of the check."""
+    return [line for line in map(_in_one_line, problems.splitlines()) if line and not _ROUND.match(line)]
+
+
+def _can_correct(tool_name: str, arguments: dict[str, Any], problems: list[str]) -> bool:
+    """Whether what the service names can be corrected in the plan."""
+    lines = [line for line in problems if _IN_THE_PLAN.match(line)]
+    return bool(lines) and corrections.has_places(tool_name, arguments, lines)
+
+
+def _with_how(text: str, how: str, tool_name: str, arguments: dict[str, Any]) -> str:
     """The refusal of the service, which itself only knows whole calls."""
     first, _, problems = text.partition("\n")
-    if not how or not _IN_THE_PLAN.search(problems):
-        return text
-    return f"{_WHOLE_AGAIN.sub('', first)} {how}\n{problems}"
+    lines = _lines_of_service(problems)
+    if how and _can_correct(tool_name, arguments, lines):
+        first = f"{_WHOLE_AGAIN.sub('', first)} {how}"
+    return "\n".join([first, *lines])
 
 
 def _name_the_file(tool: Any) -> None:
@@ -503,7 +545,8 @@ def _unmarked(text: str) -> str:
 
 
 async def _compare(
-    sentences_of: Callable[[dict[str, Any]], list[Sentence]], not_done: str, arguments: dict[str, Any], *, is_new: bool, how: str = "",
+    sentences_of: Callable[[dict[str, Any]], list[Sentence]], not_done: str, arguments: dict[str, Any], *, is_new: bool, how: str,
+    looked: "asyncio.Task[str]", tool_name: str,
 ) -> str:
     """What the agent has to tell the user about this file. Raises ``ToolException`` with what it must correct first."""
     material = _material.get()
@@ -521,16 +564,21 @@ async def _compare(
     elif left_out is None:
         partly = REST_NOT_CHECKED if problems else NOT_CHECKED
     else:
-        partly = PARTLY_CHECKED.format(_places(left_out)) if left_out else ""
+        partly = PARTLY_CHECKED.format(_places(left_out, arguments)) if left_out else ""
     if not problems:
         return partly
     if len(problems) > _MOST_PROBLEMS:
         problems = [*problems[:_MOST_PROBLEMS], f"... and {len(problems) - _MOST_PROBLEMS} more."]
     filename = str(arguments.get("filename"))
     if material.may_refuse(filename):
-        raise material.refuse(filename, not_done, problems, may_invent=bool(note), how=how)
+        await asyncio.wait({looked}, timeout=_MOST_SECONDS_MORE)
+        also = _lines_of_service(looked.result()) if looked.done() and not looked.cancelled() else []
+        if also and not _can_correct(tool_name, arguments, also):
+            how = ""
+        raise material.refuse(filename, not_done, problems, may_invent=bool(note), how=how, also=also)
     # What to do stands last: the sentence before it can hold the same words.
-    return "\n".join([STILL_OPEN, *(re.sub(r"(?s)(.*) (?:Remove|Correct) it.*", r"\1", _in_one_line(line)) for line in problems), *filter(None, [partly])])
+    lines = (re.sub(r"(?s)(.*) (?:Remove|Correct) it.*", r"\1", _in_one_line(line)) for line in problems)
+    return "\n".join([STILL_OPEN, *(_for_the_user(line, arguments) for line in lines), *filter(None, [partly])])
 
 
 def _beside(sentences: list[Sentence], document: list[Sentence]) -> str:
@@ -566,9 +614,29 @@ def _source(message: Any) -> str:
     return _WITH_A_FILE if has_others else _THE_USER
 
 
-def _places(sentences: list[Sentence]) -> str:
+def _for_the_user(line: str, arguments: dict[str, Any]) -> str:
+    """``line`` with the slide itself in place of the number of its change, which only the agent knows."""
+
+    def slide_of(found: re.Match[str]) -> str:
+        changes = arguments["changes"]
+        change = changes[int(found[1]) - 1]
+        number, title = change.get("number"), change["slide"].get("title")
+        # After one of these the slide can have another number in the file that the user opens.
+        moved = any(isinstance(one, dict) and one.get("action") in ("insert", "delete", "move") for one in changes)
+        if change.get("action") == "replace" and type(number) is int and not moved:
+            return f"Slide {number}"
+        kind = "new" if change.get("action") == "insert" else "changed"
+        title = _in_one_line(title) if isinstance(title, str) else ""
+        if not title:
+            return f"A {kind} slide"
+        return f'The {kind} slide "{title[:_LONGEST_TITLE]}{"..." if len(title) > _LONGEST_TITLE else ""}"'
+
+    return re.sub(r"^Change (\d+) slide\b", slide_of, line)
+
+
+def _places(sentences: list[Sentence], arguments: dict[str, Any]) -> str:
     """"Part 12, Part 13 and 30 more places"."""
-    places = list(dict.fromkeys(_in_one_line(s.where.split(",")[0]) for s in sentences))
+    places = list(dict.fromkeys(_for_the_user(_in_one_line(s.where.split(",")[0]), arguments) for s in sentences))
     more = f" and {len(places) - 10} more places" if len(places) > 10 else ""
     return ", ".join(places[:10]) + more
 

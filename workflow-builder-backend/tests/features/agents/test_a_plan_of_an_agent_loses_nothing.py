@@ -147,7 +147,8 @@ async def test_a_long_result_does_not_push_out_the_ones_before_it(agent, team): 
     await agent(steps=["a", "b", "c", "d"])
     given = str(agent.seen[-2][0].content)
     assert "KEY FACT: 5 euros." in given and given.count("x") < 11_000
-    assert "truncated from 40000 chars" in given and len(given) < 33_000
+    results = given.partition("[Results from prior plan steps")[2].partition("## This is one step of a plan")[0]
+    assert "truncated from 40000 chars" in results and len(results) < 31_000
     assert len(re.findall(r"--- begin (\w+) ---\nx+.*?\n--- end \1 ---", given, re.DOTALL)) == 1
 
 
@@ -204,7 +205,7 @@ async def test_the_request_is_answered_although_there_is_no_plan(agent, team, mo
     messages = await agent(planner=planner)
     assert messages[-1].content == "All done." and not unfinished(messages)
     asked = agent.seen[0][-1].content
-    assert "Compare the lamps" in asked and asked.endswith("Execute step 1: Carry out the whole request above")
+    assert "Compare the lamps" in asked and asked.endswith("Execute step 1: Carry out your whole task above")
 
 
 async def test_a_long_request_is_not_given_twice(agent, team):  # noqa: F811

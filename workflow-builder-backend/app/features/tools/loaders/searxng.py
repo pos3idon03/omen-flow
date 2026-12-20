@@ -116,9 +116,11 @@ async def _search(name: str, query: str, time_range: str | None = None) -> str:
         results.sort(key=lambda r: _published(r) or _UNDATED, reverse=True)
 
     if not found and blocked:
+        other = "searxng_news_search, if you have it and it is not blocked too, and with " if not news else ""
         return (
-            f"Error: no search engine gave a result, and these did not answer: {blocked}. "
-            "This does not mean that there is nothing to find."
+            f"Error: web search is blocked for now: no search engine gave a result, and these did not answer: {blocked}. "
+            "This does not mean that there is nothing to find. Do not use this search again, also not in other words. "
+            f"Go on with {other}the pages and results that you already have. Tell the user what could not be looked up."
         )
     if not found:
         return "No search results found."

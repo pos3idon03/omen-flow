@@ -32,7 +32,7 @@ from app.features.observability import activity_manager
 from app.features.shared_files import names, whose
 from app.features.templates.template_manager import begin_with_templates
 from app.features.workflow import agent_history, pause_gate, reviewer_questions, run_origin, stop, thread_lock
-from app.features.workflow.agent_text import NO_ANSWER, NO_RESPONSE, answer_in, doubts_told, plain, reply_in, unfinished
+from app.features.workflow.agent_text import APP_NOTE, NO_ANSWER, NO_RESPONSE, answer_in, doubts_told, plain, reply_in, unfinished
 from app.features.workflow.checkpoint_pool import get_async_postgres_saver
 from app.features.workflow.human_message import build_human_message
 from app.features.workflow.live_status import Live, with_live
@@ -219,9 +219,12 @@ def _build_initial_state(
     waits_for: dict[str, Any] | None = None,
     channel_id: str | None = None,
     channel_type: str = "",
+    app_note: str = "",
 ) -> dict[str, Any]:
     """Build a WorkflowState dict including chat history plus the new user message."""
     human_msg = build_human_message(message, attachments)
+    if app_note:
+        human_msg.additional_kwargs[APP_NOTE] = app_note
     return {
         "messages": [*history, human_msg],
         "run_id": new_graph_run_id(),
@@ -692,6 +695,7 @@ async def run_standalone_agent_stream(
     channel_id: str | None = None,
     run_id: str | None = None,
     channel_type: str = "",
+    app_note: str = "",
 ) -> AsyncIterator[dict[str, Any]]:
     """Run a standalone agent with persistent chat and yield its events.
 
@@ -714,6 +718,7 @@ async def run_standalone_agent_stream(
     ``app`` says which question the message answers (see ``pause_gate.app_answer``).
     ``channel_id`` is the bot that the message came to: the run may read the files sent to it, as a workflow may.
     ``channel_type`` says where the run was started, as in the state: only whoever knows it was the app says ``IN_APP``.
+    ``app_note`` is the part of ``message`` that the app wrote for the agent, and not the person.
     ``run_id`` is the run of a job, which watches for a stop itself. On it is stored that the graph began.
     """
     agent_row = await agent_dal.get_agent(agent_id)
@@ -730,7 +735,7 @@ async def run_standalone_agent_stream(
             async with aclosing(_run_agent_stream(
                 agent_row, agent_id, message, thread_id, attachments, requester_user_id,
                 project_name_override, idle_seconds, source_override, workflow_name_override,
-                waits_for, app, channel_id, run_id, channel_type,
+                waits_for, app, channel_id, run_id, channel_type, app_note,
             )) as run:
                 async for event in run:
                     yield event
@@ -766,6 +771,7 @@ async def _run_agent_stream(
     channel_id: str | None = None,
     run_id: str | None = None,
     channel_type: str = "",
+    app_note: str = "",
 ) -> AsyncIterator[dict[str, Any]]:
     from app.features.channels.file_processor import needs_processing, read_files
     to_read = [index for index, attachment in enumerate(attachments or []) if needs_processing(attachment)]
@@ -842,6 +848,7 @@ async def _run_agent_stream(
             waits_for=waits_for,
             channel_id=channel_id,
             channel_type=channel_type,
+            app_note=app_note,
         )
     else:
         history = await _load_chat_history(agent_id, thread_id, run_id)
@@ -864,6 +871,7 @@ async def _run_agent_stream(
             waits_for=waits_for,
             channel_id=channel_id,
             channel_type=channel_type,
+            app_note=app_note,
         )
 
     if run_id:

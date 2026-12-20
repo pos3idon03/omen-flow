@@ -381,6 +381,10 @@ app really has, so a new route without a decision fails there.
 | A name in a workbook that is not one word is repaired wherever it is used, and refused when that is not safe | excel `names_are_repaired`: `each_place_that_names_something_follows`, `what_cannot_be_repaired_is_refused_as_before`, `a_name_that_is_also_a_calculation_is_refused` |
 | Corrections of a hostile plan hold up nobody: the search takes each step once, and is given up at a limit | `corrections`: `a_plan_that_fits_in_many_ways_is_searched_once`, `a_hostile_plan_is_given_up_in_time`, `there_is_a_limit_for_corrections` |
 | One reply corrects a file once, and a whole plan in the same reply counts instead | `corrections`: `one_reply_corrects_a_file_once`, `a_whole_plan_in_the_same_reply_counts_and_not_the_correction` |
+| A refused deck is corrected in the same way, also one whole slide, or one slide that becomes several | `corrected_decks`: `the_place_as_both_refusals_write_it`, `one_slide_becomes_two_and_the_others_keep_their_places`, `a_refused_change_is_corrected_by_any_of_its_names` |
+| One refusal of a deck names the problems of the facts and those of the slides, and no file is made. A service that cannot say this changes nothing | `corrected_decks`: `one_refusal_names_the_problems_of_the_facts_and_of_the_slides`, `a_service_that_cannot_say_or_finds_nothing_changes_nothing` |
+| What the app tells the agent of a step about the other steps supports no claim. A user who types the same gains and loses nothing | `the_list_of_steps_is_no_material`: `the_list_supports_no_claim_and_is_no_wish_of_the_user`, `a_user_who_types_the_same_words_gains_and_loses_nothing` |
+| A blocked web search tells the agent not to search again, and how to go on | `what_a_search_tells`: `a_blocked_search_says_what_to_do_instead` |
 | The sentences of excel-mcp that the app reads are still there | `corrections`: `the_words_of_the_service_are_known_here` |
 | Very many names to repair are refused as before, in time | excel `names_are_repaired`: `very_many_such_names_are_refused_as_before`, `names_are_repaired_in_time` |
 

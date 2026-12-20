@@ -1,12 +1,15 @@
 """A tool that is slow, down or answers nonsense: the agent is told what happened, the other tools go on, nothing runs twice."""
 
 import asyncio
+import socket
 import time
 
+import httpx
 import pytest
 from langchain_core.tools import StructuredTool
 
 from app.dal import logger_activity_dal
+from app.features.tools.loaders import mcp
 from app.graph.nodes.agent_node.tool_execution import execute_tool_calls
 
 IN_A_RUN = {"workflow_id": "wf-1", "workflow_name": "W", "thread_id": "t-1", "node_name": "agent"}
@@ -116,3 +119,30 @@ async def test_a_stop_ends_the_tool(use):
     with pytest.raises(asyncio.CancelledError):
         await task
     assert ended == [1]
+
+
+async def test_a_service_that_is_not_found_at_first_gives_its_tools(monkeypatch):
+    """While it restarts, Docker says that nobody knows its name."""
+    async def make(filename: str) -> str:
+        return "made"
+
+    tries: list[int] = []
+
+    class Client:
+        def __init__(self, connections):
+            pass
+
+        async def get_tools(self):
+            tries.append(1)
+            if len(tries) == 1:
+                error = httpx.ConnectError("x")
+                error.__cause__ = socket.gaierror(-3, "Temporary failure in name resolution")
+                raise ExceptionGroup("x", [error])
+            return [StructuredTool.from_function(coroutine=make, name="make", description="d")]
+
+    async def no_wait(seconds):
+        pass
+
+    monkeypatch.setattr("langchain_mcp_adapters.client.MultiServerMCPClient", Client)
+    monkeypatch.setattr(mcp.asyncio, "sleep", no_wait)
+    assert [tool.name for tool in await mcp.load_excel_toolkit({})] == ["excel_make"] and len(tries) == 2
