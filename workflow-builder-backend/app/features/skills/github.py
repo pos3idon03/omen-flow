@@ -7,7 +7,7 @@ A ref with a slash in it, such as feature/x, cannot be told apart from the folde
 
 import re
 from dataclasses import dataclass
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 import httpx
 
@@ -34,7 +34,9 @@ class FolderLink:
 def parse_folder_link(link: str) -> FolderLink:
     """The folder that this link names. ``SkillPackageError`` for any other link."""
     url = urlsplit(link.strip())
-    match = _PATH.fullmatch(url.path) if url.scheme == "https" and url.netloc == "github.com" else None
+    # Decoded once: GitHub writes some folder links with %2F for "/". Every part is checked after it.
+    path = unquote(url.path).rstrip("/")
+    match = _PATH.fullmatch(path) if url.scheme == "https" and url.netloc == "github.com" else None
     parts = [*match.groups()[:2], match.group(4), *match.group(5).split("/")] if match else []
     if not parts or not all(_PART.fullmatch(p) and p not in (".", "..") for p in parts):
         raise SkillPackageError(_LINK_HELP)
