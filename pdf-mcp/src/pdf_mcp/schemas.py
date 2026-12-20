@@ -27,19 +27,3 @@ class ConvertFileInput(BaseModel):
                 f"Allowed: {', '.join(sorted(SUPPORTED_INPUT_EXTENSIONS))}"
             )
         return v.strip()
-
-
-class ConvertUrlInput(BaseModel):
-    """Input for downloading a remote document and converting it to PDF."""
-
-    url: str = Field(
-        ...,
-        description="URL pointing to a .docx or .pptx file.",
-    )
-    output_filename: str | None = Field(
-        default=None,
-        description=(
-            "Optional PDF output filename. If omitted, the name is derived "
-            "from the URL."
-        ),
-    )
