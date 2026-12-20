@@ -26,7 +26,7 @@ export default function NodeConfigPanel({ onEditNode }: NodeConfigPanelProps) {
 
   if (!selectedNodeId || !node) {
     return (
-      <div className="w-64 bg-spotify-darkgray border-l border-spotify-gray h-full flex items-center justify-center">
+      <div className="w-64 max-md:hidden bg-spotify-darkgray border-l border-spotify-gray h-full flex items-center justify-center">
         <p className="text-sm text-spotify-lightgray text-center px-4">
           Select a node to view its configuration
         </p>
@@ -40,7 +40,7 @@ export default function NodeConfigPanel({ onEditNode }: NodeConfigPanelProps) {
   const llmConfig = config?.llm_config as InlineLLMConfig | undefined;
 
   return (
-    <div className="w-64 bg-spotify-darkgray border-l border-spotify-gray h-full overflow-y-auto">
+    <div className="w-64 bg-spotify-darkgray border-l border-spotify-gray h-full overflow-y-auto max-md:absolute max-md:inset-x-0 max-md:bottom-0 max-md:z-20 max-md:w-full max-md:h-[55%] max-md:border-l-0 max-md:border-t max-md:rounded-t-xl max-md:shadow-2xl">
       <div className="flex items-center justify-between px-4 py-3 border-b border-spotify-gray">
         <span className="text-sm font-bold" style={{ color }}>
           {NODE_TYPE_LABELS[node.node_type]}

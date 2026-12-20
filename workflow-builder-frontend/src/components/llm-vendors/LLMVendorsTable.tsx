@@ -30,7 +30,7 @@ export default function LLMVendorsTable({
   const canBuild = useCanBuild();
   return (
     <div className="overflow-x-auto">
-      <table className="w-full text-sm text-left">
+      <table className="table-cards w-full text-sm text-left">
         <thead>
           <tr className="border-b border-spotify-gray text-spotify-lightgray text-xs uppercase tracking-wider">
             <SortableHeader label="Vendor" sortKey="vendor_name" activeSortKey={sortKey} direction={sortDirection} onSort={onSort} />

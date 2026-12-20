@@ -14,12 +14,12 @@ export default function ToastContainer() {
   if (toasts.length === 0) return null;
 
   return (
-    <div className="fixed bottom-6 right-6 z-[100] flex flex-col gap-2">
+    <div className="fixed bottom-4 right-4 left-4 sm:left-auto sm:bottom-6 sm:right-6 z-[100] flex flex-col gap-2">
       {toasts.map((t) => (
         <div
           key={t.id}
           className="flex items-center gap-3 bg-spotify-gray border border-spotify-line
-            rounded-lg px-4 py-3 shadow-xl min-w-[300px] animate-slide-up"
+            rounded-lg px-4 py-3 shadow-xl sm:min-w-[300px] animate-slide-up"
         >
           {icons[t.type]}
           <span className="flex-1 text-sm text-spotify-white">{t.message}</span>

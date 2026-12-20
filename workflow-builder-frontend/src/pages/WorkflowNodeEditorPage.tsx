@@ -143,7 +143,7 @@ export default function WorkflowNodeEditorPage() {
           {isAgent && canBuild ? (
             <>
               <div
-                className="overflow-y-auto p-6"
+                className="overflow-y-auto p-4 md:p-6"
                 style={{ height: `${splitPercent}%` }}
               >
                 <WorkflowNodeConfigTabs
@@ -184,7 +184,7 @@ export default function WorkflowNodeEditorPage() {
               </div>
             </>
           ) : (
-            <div className="flex-1 overflow-y-auto p-6">
+            <div className="flex-1 overflow-y-auto p-4 md:p-6">
               <WorkflowNodeConfigTabs
                 mode="edit"
                 nodeType={node.node_type}

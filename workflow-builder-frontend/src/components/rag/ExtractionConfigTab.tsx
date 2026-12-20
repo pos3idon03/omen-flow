@@ -220,7 +220,7 @@ export default function ExtractionConfigTab({ store, mode = 'graph', onSave, onE
       {/* Chunking */}
       <section>
         <h3 className="text-lg font-semibold text-spotify-white mb-4">Chunking Strategy</h3>
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <Select
             label="Strategy"
             tooltip={"Section-aware splits on structural boundaries (headers, articles, chapters) and sub-splits large sections semantically.\nSemantic groups sentences by meaning similarity, producing more coherent chunks.\nFixed-size splits text into equal chunks with overlap for context continuity."}
@@ -380,7 +380,7 @@ export default function ExtractionConfigTab({ store, mode = 'graph', onSave, onE
       {/* LLM */}
       <section>
         <h3 className="text-lg font-semibold text-spotify-white mb-4">Model Configuration</h3>
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           {isGraph && <Select
             label="Extraction Model"
             tooltip={"The LLM used for entity and relationship extraction.\nLarger models (GPT-4o, Claude) produce higher quality extractions but cost more.\nSmaller models are faster and cheaper for simple documents.\nAlso serves as the default for other stages when not overridden."}
@@ -424,7 +424,7 @@ export default function ExtractionConfigTab({ store, mode = 'graph', onSave, onE
           Optional per-stage model overrides. When set to "Use default", the stage
           falls back to the extraction model or the system primary LLM.
         </p>
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <Select
             label="Evaluator Model"
             tooltip={"LLM used as the judge for faithfulness, citation scoring, and RAGAS metrics.\nWhen not set, falls back to the system primary LLM.\nUsing a different model than the answer generator reduces self-bias."}
@@ -502,7 +502,7 @@ export default function ExtractionConfigTab({ store, mode = 'graph', onSave, onE
             <InfoTooltip text={"Applies a cross-encoder model to re-score retrieved chunks.\nMore accurate than vector similarity alone but adds latency.\nRe-orders the top results to push the most relevant ones higher.\nBest used when precision at the top of results matters most."} />
           </label>
         </div>
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           {config.retrieval.use_multi_query && (
             <>
               <Input

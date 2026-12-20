@@ -67,7 +67,7 @@ export default function AgentChatSidebar({
   };
 
   return (
-    <div className="w-56 shrink-0 flex flex-col h-full border-r border-spotify-gray bg-spotify-black/50">
+    <div className="w-full md:w-56 shrink-0 flex flex-col md:h-full max-md:max-h-40 border-b md:border-b-0 md:border-r border-spotify-gray bg-spotify-black/50">
       <div className="p-3 border-b border-spotify-gray">
         <button
           onClick={onNewChat}

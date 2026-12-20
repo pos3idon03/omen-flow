@@ -348,7 +348,7 @@ export default function SettingsPage() {
     <>
       <TopBar title="Settings" />
 
-      <div className="flex-1 overflow-y-auto p-6 space-y-8">
+      <div className="flex-1 overflow-y-auto p-4 md:p-6 space-y-8">
         {/* ── Section 0: Account Security ── */}
         <AccountSecurity />
 

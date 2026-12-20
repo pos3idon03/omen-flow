@@ -291,13 +291,13 @@ export default function ToolsPage() {
         {canBuild && <Button onClick={openCreate}><Plus size={16} /> New Tool</Button>}
       </TopBar>
 
-      <div className="flex-1 flex overflow-hidden">
+      <div className="flex-1 flex flex-col md:flex-row overflow-hidden">
         {/* Category sidebar */}
-        <aside className="w-56 shrink-0 bg-spotify-darkgray border-r border-spotify-gray flex flex-col">
-          <div className="p-3">
+        <aside className="w-full md:w-56 shrink-0 bg-spotify-darkgray border-b md:border-b-0 md:border-r border-spotify-gray flex flex-col">
+          <div className="p-3 max-md:pb-1">
             <SearchInput value={search} onChange={setSearch} placeholder="Search tools..." />
           </div>
-          <nav className="flex-1 overflow-y-auto py-1" data-testid="category-sidebar">
+          <nav className="flex-1 overflow-y-auto py-1 max-md:flex-none max-md:flex max-md:gap-2 max-md:overflow-x-auto max-md:overflow-y-hidden max-md:px-3 max-md:pb-3" data-testid="category-sidebar">
             {groupedTools.map((section) => {
               const sectionActive = section.tools.filter((t) => isToolAuthorized(t)).length;
               return (
@@ -306,7 +306,7 @@ export default function ToolsPage() {
                   type="button"
                   onClick={() => { setChosenCategory(section.key); setSearch(''); }}
                   data-testid={`category-${section.key}`}
-                  className={`w-full flex items-center justify-between px-4 py-2.5 text-sm font-medium transition-colors ${
+                  className={`w-full flex items-center justify-between px-4 py-2.5 text-sm font-medium transition-colors max-md:w-auto max-md:shrink-0 max-md:gap-2 max-md:rounded-full max-md:border max-md:border-spotify-gray max-md:px-3 max-md:py-1.5 max-md:whitespace-nowrap ${
                     !isSearching && selectedCategory === section.key
                       ? 'bg-spotify-gray text-spotify-white'
                       : 'text-spotify-silver hover:text-spotify-white hover:bg-spotify-gray/50'
@@ -334,7 +334,7 @@ export default function ToolsPage() {
         </aside>
 
         {/* Main content */}
-        <div className="flex-1 overflow-y-auto p-6">
+        <div className="flex-1 overflow-y-auto p-4 md:p-6">
           {loading && tools.length === 0 ? (
             <div className="flex items-center justify-center h-64">
               <Loader2 className="animate-spin text-spotify-green" size={32} />
@@ -354,7 +354,7 @@ export default function ToolsPage() {
               </div>
 
               <div className="overflow-x-auto">
-                <table className="w-full text-sm text-left">
+                <table className="table-cards w-full text-sm text-left">
                   <thead>
                     <tr className="border-b border-spotify-gray text-spotify-lightgray text-xs uppercase tracking-wider">
                       <th className="py-3 px-4">Name</th>
@@ -726,7 +726,7 @@ function TestConnectionModal({
 
         {status === 'success' && loadedTools.length > 0 && (
           <div className="border border-spotify-gray rounded-lg overflow-x-auto">
-            <table className="w-full text-sm text-left">
+            <table className="table-cards w-full text-sm text-left">
               <thead>
                 <tr className="border-b border-spotify-gray bg-spotify-gray/40 text-spotify-lightgray text-xs uppercase tracking-wider">
                   <th className="py-2 px-4">Name</th>

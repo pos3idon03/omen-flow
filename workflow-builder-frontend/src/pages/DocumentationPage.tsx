@@ -116,7 +116,7 @@ export default function DocumentationPage() {
   return (
     <div className="flex flex-col h-full bg-spotify-black">
       <TopBar title="Documentation" />
-      <main className="flex-1 overflow-y-auto p-6">
+      <main className="flex-1 overflow-y-auto p-4 md:p-6">
         <div className="max-w-3xl mx-auto space-y-12">
           {/* Section 1: Agent Execution Modes */}
           <CollapsibleSection title="Agent Execution Modes">

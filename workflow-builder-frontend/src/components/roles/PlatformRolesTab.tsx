@@ -268,7 +268,7 @@ export default function PlatformRolesTab() {
 
                 {!isCollapsed && (
                   <div className="overflow-x-auto">
-                    <table className="w-full text-sm">
+                    <table className="table-cards w-full text-sm">
                       <thead>
                         <tr className="border-b border-spotify-gray/30 text-left text-xs text-spotify-silver uppercase tracking-wider">
                           <th className="px-4 py-2 font-medium">Username</th>

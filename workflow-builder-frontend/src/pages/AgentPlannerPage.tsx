@@ -108,7 +108,7 @@ export default function AgentPlannerPage() {
         </Button>
       </TopBar>
 
-      <div className="flex-1 flex overflow-hidden">
+      <div className="flex-1 flex flex-col md:flex-row overflow-hidden">
         <AgentPlannerSidebar
           activeConversationId={activeConversationId}
           onSelect={handleSelectConversation}
@@ -122,7 +122,7 @@ export default function AgentPlannerPage() {
           onMouseUp={handleMouseUp}
           style={{ userSelect: dragging ? 'none' : 'auto' }}
         >
-          <div className="overflow-y-auto p-6" style={{ height: `${splitPercent}%` }}>
+          <div className="overflow-y-auto p-4 md:p-6" style={{ height: `${splitPercent}%` }}>
             <AgentConfigTabs
               name={name}
               description={description}
