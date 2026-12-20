@@ -276,4 +276,7 @@ def test_a_model_that_says_nothing_is_asked_again_and_the_next_step_gets_the_who
     expect(page.get_by_text("All 2 steps completed.")).to_be_visible()
     [asked] = records("model", "agent", f"{word}-2")
     given = "".join(m["text"] for m in asked["messages"])
+    assert f'Step 1 ("{names[0]}"), has run' in given and f'Step 2 ("{names[1]}"), yours' in given
+    first = [m["text"] for asked in records("model", "agent", f"{word}-1") for m in asked["messages"]]
+    assert any(f'Step 1 ("{names[0]}"), yours' in text and f'Step 2 ("{names[1]}"), comes later' in text for text in first)
     assert found.strip() in given and f"The end of {word}." in given, "The second step did not get all of the first one"

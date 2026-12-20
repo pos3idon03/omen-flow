@@ -3,6 +3,7 @@
 import asyncio
 import functools
 import json
+import logging
 import os
 import re
 from typing import Any
@@ -23,6 +24,8 @@ from app.utils.tool_outcome import OWN_FILES
 from app.utils.url_validator import check_service_url, checked_transport
 
 logger = get_logger(__name__)
+# The MCP library says at each call of ``_look_at`` that its tool is not listed, which it is not on purpose.
+logging.getLogger("client").addFilter(lambda record: "Tool check_presentation not listed" not in record.getMessage())
 
 MCP_TOOL_LOAD_RETRIES: int = get_env_int("MCP_TOOL_LOAD_RETRIES", 3)
 MCP_TOOL_LOAD_RETRY_DELAY: float = float(os.environ.get("MCP_TOOL_LOAD_RETRY_DELAY", "1.0"))
@@ -147,6 +150,19 @@ def read_json_arguments(tool: Any) -> None:
     tool.coroutine = run
 
 
+def _look_at(conn: dict[str, Any]) -> Any:
+    """What tells the problems of a plan for a deck without making the file. The service does not list it, so no model gets
+    it, and an older service answers that it does not know it."""
+    from langchain_mcp_adapters import tools
+    from mcp.types import Tool
+
+    tool = tools.convert_mcp_tool_to_langchain_tool(
+        None, Tool(name="check_presentation", inputSchema={"type": "object", "properties": {}}), connection=conn,
+    )
+    names.keep_to_own_files(tool)
+    return tool.coroutine
+
+
 def _internal_toolkit_loader(key: str, label: str) -> Any:
     """Build the loader for one bundled MCP service (key in ``REMOTE_MCP_SERVERS``)."""
 
@@ -157,22 +173,24 @@ def _internal_toolkit_loader(key: str, label: str) -> Any:
             url = REMOTE_MCP_SERVERS[key]
             headers = internal_mcp_headers()
 
+            # The library gives up after 300 seconds, also when the agent would wait longer.
+            conn: dict[str, Any] = {
+                "url": url, "transport": "streamable_http", "sse_read_timeout": float(get_mcp_call_timeout()),
+            }
+            if headers:
+                conn["headers"] = headers
+
             async def _connect() -> list[Any]:
-                # The library gives up after 300 seconds, also when the agent would wait longer.
-                conn: dict[str, Any] = {
-                    "url": url, "transport": "streamable_http", "sse_read_timeout": float(get_mcp_call_timeout()),
-                }
-                if headers:
-                    conn["headers"] = headers
                 client = MultiServerMCPClient({key: conn})
                 return await client.get_tools()
 
             loaded = await load_mcp_tools_with_retry(key, _connect)
             namespace_tool_list(loaded, key)
             if key != "drawio":  # the others read and write files of the shared folder, by name
+                look_at = _look_at(conn) if key == "powerpoint" else None
                 for tool in loaded:
                     names.keep_to_own_files(tool)
-                    keep_to_material(tool)
+                    keep_to_material(tool, look_at)
                     read_json_arguments(tool)  # around both of them, as they look into the arguments
                     tool.metadata = {**(tool.metadata or {}), OWN_FILES: True}
             logger.info("Loaded %d tools from %s MCP", len(loaded), label)

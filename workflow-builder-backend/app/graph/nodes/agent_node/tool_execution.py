@@ -28,6 +28,7 @@ from app.utils.tool_outcome import (
     OWN_FILES,
     changes_outside,
     clearly_refused,
+    gives_a_link,
     is_an_error,
     keeps_to_own_files,
     only_reads,
@@ -452,11 +453,13 @@ async def execute_tool_calls(
         tool_kwargs["governed_identity"] = governed_identity
 
     if parallel_tool_calls:
-        tasks = [
-            execute_single_tool(call, tool_map, node_name, activity_context, **tool_kwargs)
-            for call in tool_calls
-        ]
-        results = await asyncio.gather(*tasks, return_exceptions=True)
+        # A link comes after the rest of the turn: another call of it may be making the file.
+        turns = [[i for i, call in enumerate(tool_calls) if gives_a_link(call.get("name")) is last] for last in (False, True)]
+        found: dict[int, Any] = {}
+        for turn in turns:
+            tasks = [execute_single_tool(tool_calls[i], tool_map, node_name, activity_context, **tool_kwargs) for i in turn]
+            found |= zip(turn, await asyncio.gather(*tasks, return_exceptions=True))
+        results = [found[i] for i in range(len(tool_calls))]
     else:
         results: list[ToolMessage | Exception] = []
         for call in tool_calls:

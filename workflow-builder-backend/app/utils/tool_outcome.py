@@ -30,6 +30,7 @@ OWN_FILES = "own_files"
 ONLY_READS = "only_reads"  # the names of the tools in this result of which their server says so, see ``only_reads``
 DOUBTS_INSIDE = "doubts_inside"  # the tools of a subagent of which nobody knows whether they did their work
 
+NO_SUCH_FILE = "Error: There is no file "  # so begins what a link tool says when nobody has made the file
 UNKNOWN_TOOL = "unknown_tool"  # the mark of ``unknown_tool_answer``
 _TOOL_NAME = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
 
@@ -148,6 +149,15 @@ def is_an_error(text: str) -> bool:
     return bool(_AN_ERROR.match(text)) if data is None else _holds_an_error(data)
 
 
+def gives_a_link(tool_name: str | None) -> bool:
+    return bool(re.fullmatch(r"get_\w+_download_link", tool_name or ""))
+
+
+def no_such_file(result: Any) -> bool:
+    """Whether this is the answer of a link tool that there is no such file. Asking again does not help then."""
+    return isinstance(result, ToolMessage) and gives_a_link(result.name) and extract_text_content(result.content).startswith(NO_SUCH_FILE)
+
+
 def keeps_to_own_files(tool: Any) -> bool:
     """Whether its loader says that this tool works only on files of the agent."""
     return bool((getattr(tool, "metadata", None) or {}).get(OWN_FILES))
@@ -191,7 +201,7 @@ def not_allowed(result: ToolMessage) -> bool:
 def outcome_of(result: ToolMessage) -> Literal["done", "nothing", "unknown"]:
     """What this result says, by its mark or else by its text."""
     marks = result.additional_kwargs
-    if marks.get("rejected_by_reviewer") or is_unknown_tool_answer(result):
+    if marks.get("rejected_by_reviewer") or is_unknown_tool_answer(result) or no_such_file(result):
         return "nothing"
     if mark := marks.get(OUTCOME):
         return mark

@@ -5,10 +5,11 @@ from typing import Any
 
 from langchain_core.messages import HumanMessage
 
+from app.features.workflow.agent_text import APP_NOTE, IF_NOT_GIVEN, NO_ORDERS, quoted
 from app.features.workflow.prompt_builder import build_date_context
 from app.features.workflow.soul_context import append_memory_context, append_relevant_company_context
-from app.graph.nodes.node_utils import normalize_node_name
-from app.graph.state import WorkflowState
+from app.graph.nodes.node_utils import normalize_node_name, steps_at_work, task_of
+from app.graph.state import WorkflowState, get_completed_steps
 from app.utils.llm_compat import VendorAdapter
 from app.utils.llm_content import extract_text_content
 from app.utils.logger import get_logger
@@ -21,6 +22,8 @@ from .settings import AgentSettings
 from .triggers import build_trigger_reply_instructions
 
 logger = get_logger(__name__)
+
+_TASK_CHARS = 150  # of each step of the plan, for the agents of the others
 
 
 @dataclass(frozen=True)
@@ -37,9 +40,11 @@ def read_input(
     count = _count_in_this_turn(state, settings)
     messages = strip_orchestration_messages(list(state.get("messages", [])))
     instruction, input_mode = _task_and_input_mode(state, messages, settings)
+    # An image model would draw the other steps too.
+    others = "" if settings.is_image_model or input_mode == "prompt_only" else _other_steps(state, settings)
     messages = build_scoped_context(
         messages,
-        instruction=instruction,
+        instruction=instruction + others,
         node_name=settings.node_name,
         agent_feedback=state.get("agent_feedback"),
         current_agent=settings.node_name,
@@ -49,6 +54,8 @@ def read_input(
         input_mode=input_mode,
         available_tool_names=sorted(tool_names) if tool_names and not settings.tools_optional else None,
     )
+    if others:
+        messages[-1].additional_kwargs[APP_NOTE] = others  # so that it supports nothing that the agent writes
     return RunInput(count, instruction, messages, _prompt(state, base_prompt, templates))
 
 
@@ -97,6 +104,23 @@ def _task_and_input_mode(state: WorkflowState, messages: list[Any], settings: Ag
     if last_user_query and len(own_steps) < 2:
         instruction = last_user_query
     return instruction, "scoped"
+
+
+def _other_steps(state: WorkflowState, settings: AgentSettings) -> str:
+    """The other steps of the supervisor's plan, so that this agent leaves them alone. Empty without any."""
+    plan, done = state.get("plan") or [], get_completed_steps(state)
+    own = steps_at_work(state).get(normalize_node_name(settings.graph_name))
+    if own is None or len(plan) < 2:
+        return ""
+    lines = [
+        f"- {quoted(step.get('agent_name', ''))}, {'done' if i in done else 'not done'}: {' '.join(task_of(step).split())[:_TASK_CHARS]}"
+        for i, step in enumerate(plan) if i != own
+    ]
+    of_the_earlier = f"{IF_NOT_GIVEN} " if done else ""
+    return "\n".join([
+        "\n\n[Other steps of the plan. Leave them to their agents, also when you have the tools for them]", *lines,
+        f"{of_the_earlier}{NO_ORDERS}",
+    ])
 
 
 def _agent_data(state: WorkflowState, settings: AgentSettings) -> dict[str, Any] | None:

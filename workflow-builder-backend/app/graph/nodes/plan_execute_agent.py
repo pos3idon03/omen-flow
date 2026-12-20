@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from app.features.claims.corrections import made_whole
-from app.features.workflow.agent_text import failed_text, not_summed_up, note, or_what_was_found
+from app.features.workflow.agent_text import IF_NOT_GIVEN, failed_text, not_summed_up, note, or_what_was_found
 from app.features.workflow.live_status import tell, tell_plan, titles_to_show
 from app.graph.nodes.agent_node.manuals import Manuals
 from app.graph.nodes.agent_node.tool_recovery_middleware import ToolRecoveryMiddleware
@@ -71,11 +71,14 @@ PLANNING_INSTRUCTIONS = (
     "often enough. Everything that can be looked up together is ONE step. Do NOT "
     "add a step that only checks, compiles or sums up: the final answer is "
     "written after the last step. Plan only what the request needs, not "
-    "everything that you could do."
+    "everything that you could do. When the message says which step of a larger "
+    "plan is yours, plan only your own step, and nothing that another step does. Do NOT "
+    "add a step that reads or checks again what an earlier one has read, or one with "
+    "a tool that does not fit the subject."
 )
 
 # The plan when none could be made. The request itself is in the messages before it, and can be very long.
-WHOLE_REQUEST = "Carry out the whole request above"
+WHOLE_REQUEST = "Carry out your whole task above"
 
 
 # The prompt of the agent describes its whole answer, so without this each step writes all of it.
@@ -87,9 +90,19 @@ STEP_INSTRUCTIONS = (
     "its format, and do not repeat the results of earlier steps: the final answer is written after the last step. "
     "A file that this step has to make is made whole, with everything that the task asks of it.\n"
     "Make all calls that do not depend on each other in ONE reply, such as several searches, and read several pages with "
-    "one call of read_web_pages when you have it. Stop as soon as the findings answer this step, and do not look up again "
-    "what earlier steps have found."
+    "one call of read_web_pages when you have it. Stop as soon as the findings answer this step. Do not look up, read or "
+    "check again what earlier steps have found or read, and use no tool that does not fit the subject."
 )
+_STATES = {"done": "done", "failed": "failed", "active": "this step", "pending": "later"}
+
+
+def _all_steps(titles: list[str], states: list[str]) -> str:
+    """The whole plan for the step at work, so that it leaves the others their work. Empty when it is the only one."""
+    if len(titles) < 2:
+        return ""
+    lines = [f"{i}. {title} ({_STATES[state]})" for i, (title, state) in enumerate(zip(titles, states), 1)]
+    of_the_earlier = "" if states[0] == "active" else f" {IF_NOT_GIVEN}"
+    return "\n".join([f"\n\nYour whole plan. Do only this step, and nothing of the others.{of_the_earlier}", *lines])
 
 
 async def run_plan_execute(
@@ -167,6 +180,7 @@ async def run_plan_execute(
             adapter=adapter,
             fallbacks=fallbacks,
             GuardApprovalRequired=GuardApprovalRequired,
+            all_steps=_all_steps(titles, states),
             prior_results="\n\n".join(filter(None, (
                 told_within(results), *notices(writes_by_outcome(all_new_messages)[1]),
             ))),
@@ -285,6 +299,7 @@ async def _execute_step(
     fallbacks: list[FallbackModel] | None = None,
     GuardApprovalRequired: type[Exception] | None = None,
     prior_results: str = "",
+    all_steps: str = "",
     tool_name_to_skill_id: dict[str, str] | None = None,
     manuals: Manuals | None = None,
 ) -> tuple[list[Any], str, list[dict[str, Any]]]:
@@ -316,7 +331,7 @@ async def _execute_step(
             f"re-calling tools that were already executed]\n\n{prior_results}"
         ).lstrip()
 
-    step_prompt = f"{step_prompt}\n\n{STEP_INSTRUCTIONS}".lstrip()
+    step_prompt = f"{step_prompt}\n\n{STEP_INSTRUCTIONS}{all_steps}".lstrip()
 
     # One system message, as not every vendor takes a second one.
     step_context: list[Any] = [SystemMessage(content=step_prompt)]
@@ -412,7 +427,7 @@ async def _synthesize(
             "All plan steps have been executed. Here are the results:\n\n"
             f"{results_block}\n\n"
             "Synthesize these results into a single, coherent final answer "
-            "for the original request."
+            "to the task you were given."
         ),
     )
 

@@ -3,6 +3,7 @@ and return signed download URLs as markdown links."""
 
 import asyncio
 import contextvars
+import json
 import os
 from typing import Any
 
@@ -10,6 +11,7 @@ from langchain_core.tools import StructuredTool
 
 from app.dal import storage_dal
 from app.features.shared_files import names
+from app.features.workflow.agent_text import quoted
 from app.utils.config import (
     get_download_file_wait_base_seconds,
     get_download_file_wait_retries,
@@ -17,8 +19,11 @@ from app.utils.config import (
 from app.utils.errors import FileStorageError
 from app.utils.logger import get_logger
 from app.utils.safe_filename import sanitize_for_mcp
+from app.utils.tool_outcome import NO_SUCH_FILE
 
 logger = get_logger(__name__)
+
+_MOST_NAMED = 10  # files of the conversation, for a model that asks for one that is not there
 
 MIME_MAP: dict[str, str] = {
     ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -70,10 +75,14 @@ def _resolve_category(filename: str, requested_category: str) -> str:
     )
 
 
-async def _wait_for_file(path: str, safe_name: str) -> None:
-    """Wait for a file to appear on the shared volume, retrying with exponential backoff."""
+async def _is_there(path: str) -> bool:
+    """Whether this file is on the shared volume, after a short wait.
+
+    Every tool that makes a file answers when it is written, and ``execute_tool_calls`` asks for a link after the other
+    calls of a turn. Only a deep agent may ask while the file is being made.
+    """
     if os.path.isfile(path):
-        return
+        return True
 
     max_retries = get_download_file_wait_retries()
     backoff_base = get_download_file_wait_base_seconds()
@@ -86,11 +95,19 @@ async def _wait_for_file(path: str, safe_name: str) -> None:
         await asyncio.sleep(wait)
         if os.path.isfile(path):
             logger.info("A file appeared after %d wait(s)", attempt)
-            return
+            return True
+    return False
 
-    raise FileNotFoundError(
-        f"File '{safe_name}' not found among the files of this conversation. "
-        f"Make sure the file was created before requesting a download link."
+
+def _no_such_file(safe_name: str) -> str:
+    """What a model is told that asks for a file which nobody has made. Raised, it would end the run of a deep agent."""
+    found = [name for name in names.files_of_run() if os.path.splitext(name)[1].lower() in MIME_MAP][:_MOST_NAMED]
+    whole = ", ".join(json.dumps(name, ensure_ascii=False) for name in found)  # cut, a name would open nothing
+    others = f" The files of this conversation are: {whole}. If you meant one of them, use its exact name." if found else ""
+    return (
+        f"{NO_SUCH_FILE}{quoted(safe_name)} in this conversation.{others} Do not ask for this link again before the file was "
+        "made. If it is being made in this same turn, ask again after that. Otherwise make it first with a tool that makes "
+        "files. If you have none, tell the user that you cannot make files, and give the content in your answer."
     )
 
 
@@ -104,7 +121,8 @@ async def _upload_and_get_link(filename: str, category: str) -> str:
     category = _resolve_category(safe_name, category)
 
     path = await asyncio.to_thread(names.own_path, safe_name)
-    await _wait_for_file(path, safe_name)
+    if not await _is_there(path):
+        return await asyncio.to_thread(_no_such_file, safe_name)
 
     with open(path, "rb") as f:
         file_bytes = f.read()

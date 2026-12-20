@@ -104,6 +104,12 @@ def test_the_place_as_either_side_writes_it(place):
     assert whole(fix(place, FINE)) == call(DESIGN, "c2", **plan(title=FINE))
 
 
+@pytest.mark.parametrize("place", ["sheets", "Sheet"])
+def test_all_sheets_at_once_are_no_place(place):
+    for value in (None, [{"name": "One"}]):
+        assert "Give the number of the sheet." in why(fix(place, value))
+
+
 @pytest.mark.parametrize("place", ['Sheet 2 (Excluded & Failed): "rows 2 1 name"', "Sheet 2 row 2 place 1, name"])
 def test_the_refused_name_of_the_log(place):
     expected = plan()

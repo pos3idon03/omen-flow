@@ -164,8 +164,8 @@ def get_pdf_ocr_max_pages() -> int:
 
 
 def get_download_file_wait_retries() -> int:
-    """Retries when the shared-volume file is not yet visible. Default 3."""
-    return max(0, get_env_int("DOWNLOAD_FILE_WAIT_RETRIES", 3))
+    """Retries when the shared-volume file is not yet visible. Default 1: every wait is lost when nobody made the file."""
+    return max(0, get_env_int("DOWNLOAD_FILE_WAIT_RETRIES", 1))
 
 
 def get_download_file_wait_base_seconds() -> float:

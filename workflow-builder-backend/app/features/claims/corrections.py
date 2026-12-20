@@ -5,8 +5,10 @@ in another conversation. ``made_whole`` puts the whole call in the place of the 
 the check, the reviewer, the logs and the messages only ever see whole calls. What cannot be used is never run.
 
 Another kind of file needs its tools in ``CORRECTED`` and what its places begin with in ``_BEGINS``, its arguments in
-``_HOLD_MORE``, an example in ``how_to_correct``, its own ways to write a place in ``_find``, what is a cell in ``_remove``, the
-words of its service in ``check._IN_THE_PLAN``, and its instructions changed.
+``_HOLD_MORE``, its list of parts in ``_LISTS``, an example in ``_EXAMPLES``, what is a cell in ``_remove``, the words of its
+service in ``check._IN_THE_PLAN``, and its instructions changed. As for decks it can also have: how to give a whole part
+(``_A_WHOLE_SLIDE``) or several for one (``_is_several``), what its service writes beside a number (``_OF_A_SLIDE``), other ways to
+write a place (``_paths``), and which problems are about parts that the call does not hold (``has_places``).
 """
 
 import copy
@@ -23,9 +25,26 @@ from app.utils.tool_outcome import not_allowed, outcome_of
 logger = get_logger(__name__)
 
 # The tools whose refused calls can be corrected, and the one that takes the corrections: its ``changes`` can hold any object.
-CORRECTED = {"excel_design_workbook": "excel_revise_workbook", "excel_revise_workbook": "excel_revise_workbook"}
-_BEGINS = {"sheet": "sheets", "change": "changes", "workbook": ""}  # as people call a place, and the argument it is in
-_HOLD_MORE = frozenset({"sheets", "changes", "theme"})  # the arguments that are a list or an object
+_DECK = "powerpoint_revise_presentation"
+CORRECTED = {
+    "excel_design_workbook": "excel_revise_workbook", "excel_revise_workbook": "excel_revise_workbook",
+    "powerpoint_design_presentation": _DECK, _DECK: _DECK,
+}
+_PARTS_OF_A_NEW_FILE = {"excel_design_workbook": "sheets", "powerpoint_design_presentation": "slides"}
+_EXAMPLES = {
+    "excel_design_workbook": "Sheet 1 row 2 place 1, items 1 title", "excel_revise_workbook": "Change 1 block items 1 title",
+    "powerpoint_design_presentation": "Slide 2 notes", _DECK: "Change 1 slide notes",
+}
+_A_WHOLE_SLIDE = {
+    "powerpoint_design_presentation": ' The place "Slide 2" alone takes a whole slide, or a list of slides that come in its place.',
+    _DECK: ' The place "Change 1 slide" alone takes a whole slide.',
+}
+# As people call a place, and the argument it is in.
+_BEGINS = {"sheet": "sheets", "slide": "slides", "change": "changes", "workbook": "", "deck": ""}
+_HOLD_MORE = frozenset({"sheets", "slides", "changes", "theme"})  # the arguments that are a list or an object
+_LISTS = {"sheets": "sheet", "slides": "slide", "changes": "change"}  # never replaced as a whole
+# What the service says of a slide beside its number: its type, and the change that it comes from.
+_OF_A_SLIDE = re.compile(r"^(slide \d+) \([\w -]*\)(?:, (change \d+ slide)\b)?", re.IGNORECASE)
 _MOST_CORRECTIONS = 100  # in a call. A refusal names at most 40 problems
 _MOST_WORK = 100_000  # entries of the plan that are looked at for one call, far less than a second. The largest workbook takes a third
 _LONGEST_PLACE = 200  # characters
@@ -44,13 +63,26 @@ def how_to_correct(tool_name: str, filename: str) -> str:
     """What the model is told to do after a refusal. Empty when it has to make the whole call again."""
     if tool_name not in CORRECTED:
         return ""
-    example = "Change 1 block items 1 title" if "_revise_" in tool_name else "Sheet 1 row 2 place 1, items 1 title"
     places = "Each place begins with the number of the change in your call" if "_revise_" in tool_name else "Write each place as below"
     return (
         f"Correct all of them without the whole plan: call {CORRECTED[tool_name]} with filename {json.dumps(filename, ensure_ascii=False)} and "
-        f'changes [{{"action": "{_ACTION}", "place": "{example}", "value": "the whole new text of this place"}}, ...]. {places}, and only '
+        f'changes [{{"action": "{_ACTION}", "place": "{_EXAMPLES[tool_name]}", "value": "the whole new text of this place"}}, ...]. {places}, and only '
         'once. "value": null removes the place, also a whole item such as "... items 1".'
+        f"{_A_WHOLE_SLIDE.get(tool_name, '')}"
     )
+
+
+def has_places(tool_name: str, arguments: dict[str, Any], problems: Iterable[str]) -> bool:
+    """Whether the call holds all slides that its service names: a new theme can also spoil one that stays as it is.
+    Corrections cannot give a new file its slides or sheets when it has none."""
+    if parts := _PARTS_OF_A_NEW_FILE.get(tool_name):
+        given = _read(arguments.get(parts))
+        return isinstance(given, list) and bool(given)
+    changes, work = {"changes": _read(arguments.get("changes"))}, _Work()
+    try:
+        return tool_name != _DECK or all(_paths(changes, line.partition(":")[0], work) for line in problems)
+    except (_TooMuch, RecursionError):
+        return False
 
 
 def made_whole(reply: Any, messages: Iterable[Any]) -> Any:
@@ -139,10 +171,12 @@ def _corrected(arguments: dict[str, Any], changes: list[Any], answer: str) -> tu
             wrong.append(f'Send "{_ACTION}" alone, without other actions.')
             continue
         place = " ".join(str(change.get("place") or "").split())[:_LONGEST_PLACE]
-        paths = _find(arguments, _plain_place(place), work) or _missing(arguments, place, answer, work)
+        paths = _paths(arguments, place, work) or _missing(arguments, place, answer, work)
         if len(paths) != 1 or paths == {()}:
             wrong.append(f'The place "{place}" fits {len(paths)} things. Write it with numbers.' if len(paths) > 1 else
-                         f'There is no place "{place}" in the refused call.')
+                         f'There is no place "{place}" in the refused call.{_by_change(arguments, place)}')
+        elif what := next((_LISTS[path[0]] for path in paths if len(path) == 1 and path[0] in _LISTS), ""):
+            wrong.append(f'"{place}" is all of them. Give the number of the {what}.')
         elif "value" not in change:
             wrong.append(f'"{place}" has no "value". Give the new one, or null to remove it.')
         elif clash := next((path for path in found for [new] in [paths] if path[:len(new)] == new[:len(path)]), None):
@@ -156,11 +190,33 @@ def _corrected(arguments: dict[str, Any], changes: list[Any], answer: str) -> tu
         return arguments, list(dict.fromkeys(wrong))
     whole = copy.deepcopy(arguments)
     for path, value in found.items():
-        if value is not None:
+        if value is not None and not _is_several(path, value):
             _set(whole, path, value)
-    for path in sorted((path for path, value in found.items() if value is None), reverse=True):  # the last first: numbers move
-        _remove(whole, path)
+    for path in sorted((path for path, value in found.items() if value is None or _is_several(path, value)), reverse=True):
+        if found[path] is None:  # the last first: numbers move
+            _remove(whole, path)
+        else:
+            whole["slides"][path[1]:path[1] + 1] = _read(found[path])
     return whole, []
+
+
+def _paths(arguments: dict[str, Any], place: str, work: "_Work") -> set[Path]:
+    """Every path that this place can mean, also as the service names a slide and the deck."""
+    place = _OF_A_SLIDE.sub(lambda found: found[2] or found[1], place)
+    first, _, rest = _plain(place).partition(" ")
+    changes = arguments.get("changes")
+    if first != "deck" or not isinstance(changes, list):
+        return _find(arguments, _plain_place(place), work)
+    return {  # the title and the theme of a deck that is changed
+        ("changes", at, *path) for at, change in enumerate(changes) if isinstance(change, dict) and change.get("action") == "set"
+        for path in _find(change, rest, work)
+    }
+
+
+def _by_change(arguments: dict[str, Any], place: str) -> str:
+    """How to write it, for a slide that is named by its number in a deck that is changed."""
+    return f' Write it with the number of the change, such as "{_EXAMPLES[_DECK]}".' if (
+        "changes" in arguments and _plain(place).startswith("slide ")) else ""
 
 
 def _find(plan: Any, words: str, work: "_Work") -> set[Path]:
@@ -220,7 +276,7 @@ def _missing(arguments: dict[str, Any], place: str, answer: str, work: _Work) ->
     key = re.search(r"\w*$", place.rstrip("\"'. "))[0]
     if not key or key not in {said.split()[-1] for said in re.findall(r'"([^"\n]*\w)" is missing', answer)}:
         return set()
-    holders = _find(arguments, _plain_place(place.rstrip("\"'. ").removesuffix(key)), work)
+    holders = _paths(arguments, place.rstrip("\"'. ").removesuffix(key), work)
     return {(*path, key) for path in holders if isinstance(_at(arguments, path), dict)}
 
 
@@ -228,9 +284,15 @@ def _would_be_lost(arguments: dict[str, Any], path: Path, value: Any) -> str:
     """What stands there, when a single text would take the place of many: the service names a column whose formula is wrong."""
     holder, key = _at(arguments, path[:-1]), path[-1]
     before = holder[key] if isinstance(holder, list) else holder.get(key)
-    if value is None or not isinstance(before, (dict, list)) or isinstance(_read(value), type(before)):
+    if value is None or not isinstance(before, (dict, list)) or isinstance(_read(value), type(before)) or _is_several(path, value):
         return ""
     return f"the fields {', '.join(list(before)[:20])}" if isinstance(before, dict) else "a list"
+
+
+def _is_several(path: Path, value: Any) -> bool:
+    """Whether a slide of a new deck becomes more than one."""
+    slides = _read(value)
+    return len(path) == 2 and path[0] == "slides" and isinstance(slides, list) and bool(slides) and all(isinstance(s, dict) for s in slides)
 
 
 def _at(value: Any, path: Path) -> Any:
@@ -247,8 +309,9 @@ def _set(whole: dict[str, Any], path: Path, value: Any) -> None:
 
 def _remove(whole: dict[str, Any], path: Path) -> None:
     holder, key = _at(whole, path[:-1]), path[-1]
-    if len(path) > 2 and path[-3] == "rows" and not isinstance(holder[key], dict):
-        holder[key] = None  # a cell of a table: without it the others would move
+    if len(path) > 2 and (path[-3] == "rows" or path[-2] == "values") and not isinstance(holder[key], dict):
+        # A cell of a table: without it the others would move. On a slide an empty one is written so.
+        holder[key] = "-" if isinstance(holder, list) and {"slides", "slide"} & {*path} else None
         return
     del holder[key]
     if len(path) > 2 and path[-3] == "rows" and not holder:  # a row of a sheet that has no block left

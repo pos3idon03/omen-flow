@@ -304,7 +304,7 @@ async def test_changes_are_checked_and_not_what_the_deck_already_says():
         await made.coroutine(filename="a.pptx", changes=changes)
     head, _, *lines = str(error.value).splitlines()
     assert head.startswith("Nothing was changed. These sentences") and clearly_refused(f"Error: {error.value}")
-    assert [line.split(":")[0] for line in lines] == ["Slide 5, notes", "Slide 5, bars 2 value", "New slide after 2, notes"]
+    assert [line.split(":")[0] for line in lines] == ["Change 1 slide, notes", "Change 1 slide, bars 2 value", "Change 2 slide, notes"]
     assert OLD not in model.asked[0].split("SENTENCES\n")[1]
 
 
@@ -385,7 +385,7 @@ async def test_a_plan_that_makes_no_sense_goes_to_the_service_which_says_so(name
 
 
 @pytest.mark.parametrize("name,answer", [
-    (DESIGN, 'The deck was not made. Correct this and call design_presentation again with the whole plan:\nSlide 1: "title" is missing.'),
+    (DESIGN, 'The deck was not made. Correct this and call design_presentation again with the whole plan:\nThere is already a "a.pptx".'),
     (REVISE, 'Nothing was changed. Slides are numbered as they would be after the changes.\nThere is no file "a.pptx".'),
 ])
 async def test_the_problems_of_the_service_are_no_deck(name, answer):

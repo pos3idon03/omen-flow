@@ -427,8 +427,7 @@ async def test_the_link_tool_gives_no_file_of_another_run(office, stored):
     await office("t-1", "word_write", filename="report.docx", text="Ann's")
     [on_disk] = [p.name for p in Path(names.get_shared_files_dir()).iterdir()]
     for name in ("report.docx", on_disk):
-        with pytest.raises(FileNotFoundError):
-            await office("t-2", "get_document_download_link", filename=name)
+        assert "There is no file" in await office("t-2", "get_document_download_link", filename=name)
         assert "not found" in await office("t-2", "word_read", filename=name)
     assert stored == {}
 
@@ -519,8 +518,7 @@ async def test_a_run_opens_only_the_uploads_that_it_was_sent(office, send, store
     await begin("t-1", attachment)
     assert await office("t-1", "word_read", filename=called(attachment)) == "Ann's"
     assert "not found" in await office("t-2", "word_read", filename=called(attachment))
-    with pytest.raises(FileNotFoundError):
-        await office("t-2", "get_document_download_link", filename=called(attachment))
+    assert "There is no file" in await office("t-2", "get_document_download_link", filename=called(attachment))
     assert not any(path.startswith("agent-outputs") for path in stored)
 
 

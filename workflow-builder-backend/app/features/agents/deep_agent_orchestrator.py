@@ -53,7 +53,7 @@ from app.features.templates.template_manager import begin_with_templates
 from app.features.agents.plan_attachments import add_attachments, attachments_of, with_fresh_links
 from app.features.guardrails.pii_guardrails import strictest_guard, text_to_search_with
 from app.features.tools.web_tools import SAID_BEFORE as _SAID_BEFORE, framed
-from app.features.workflow.agent_text import NO_ANSWER, is_no_answer
+from app.features.workflow.agent_text import IF_NOT_GIVEN, NO_ANSWER, NO_ORDERS, is_no_answer, quoted
 from app.features.workflow.llm_provider import init_chat_llm_from_db
 from app.features.workflow.prompt_builder import build_date_context
 from app.features.observability import activity_manager
@@ -108,6 +108,12 @@ Rules:
 - Choose ONLY agents from the catalogue above. Reference them by exact id and name.
 - Order steps logically: later steps may depend on earlier results.
 - Each step must specify which agent to invoke and what input to give it.
+- No two steps may do or make the same thing. When one agent can do all of it well,
+  make it ONE step.
+- Each file is made, and each message is sent, by exactly ONE step. The steps before it
+  only hand over what it needs, such as facts with their sources.
+- With several steps, say in the "description" and the "expected_input" of each what it
+  hands over, and what it leaves to which other step.
 - A step may list extra "tools" from the list above, by their exact names (the bold text).
   List only those that the step needs, and none that its agent has already. Most
   steps need none: then "tools" is an empty list.
@@ -120,7 +126,6 @@ Rules:
   NEVER list extra tools for its steps, and give it only work that needs none.
 - If no agent fits a step, even with extra tools, explain in the reasoning that the step
   cannot be fulfilled.
-- Keep the plan concise — prefer fewer steps when possible.
 - NEVER redact, mask, or replace email addresses. Email addresses are operational
   data required by agents to complete tasks. Preserve them exactly as provided.
 - You may redact other sensitive personal information (passwords, API keys, etc.).
@@ -823,23 +828,55 @@ def _within_limit(context: str) -> str:
     return "".join([*parts, context[at:]])
 
 
-def _in_one_line(name: str) -> str:
-    """The name of an agent, which whoever made it chose, so that it cannot begin a line of its own."""
-    return " ".join(name.split())
+def _in_one_line(text: str) -> str:
+    """What somebody has written, so that it cannot begin a line of its own."""
+    return " ".join(text.split())
 
 
 def tools_that_ran(step_num: int, agent_name: str, acted: Iterable[str], *, check: bool) -> str:
     """The line about the tools of a step that may have changed something, for the steps after it. Empty without any."""
     names = ", ".join(dict.fromkeys(acted))
     warning = " Check what they did before you repeat it." if check else ""
-    return f"\nTools that ran in step {step_num} ({_in_one_line(agent_name)}): {names}.{warning}\n" if names else ""
+    return f"\nTools that ran in step {step_num} ({quoted(agent_name)}): {names}.{warning}\n" if names else ""
 
 
 def _lines_of_tools(context: str) -> list[str]:
-    """The lines of ``tools_that_ran`` in what the steps are told. What stands in a framed result is none of them."""
+    """The lines of ``tools_that_ran`` in what the steps are told. What stands in a framed result is none of them.
+
+    Also those that were saved when the names had no quotes yet.
+    """
     for begin, end in reversed(_results_in(context)):
         context = context[:begin] + context[end:]
     return re.findall(r"\nTools that ran in step [^\n]+\n", context)
+
+
+_DESCRIPTION_CHARS = 150  # of each step, for the agents of all steps
+
+
+def _place_in_plan(steps: list[dict[str, Any]], own: dict[str, Any]) -> str:
+    """What the agent of the step ``own`` is told of the whole plan, so that no work is done twice. Empty for an only step.
+
+    It has nothing of the ``expected_input`` of the others: that is for their agents alone.
+    """
+    if len(steps) < 2:
+        return ""
+    at = next(i for i, step in enumerate(steps) if step is own)  # a number can be there twice
+    lines = [
+        f"- Step {step.get('step_number', 0)} ({quoted(step.get('agent_name') or 'Unknown')}), "
+        f"{'yours' if i == at else 'has run' if i < at else 'comes later'}: "
+        f"{_in_one_line(step.get('description') or '')[:_DESCRIPTION_CHARS]}"
+        for i, step in enumerate(steps)
+    ]
+    for_the_later = (
+        " End with all that the later steps need from you: facts with their sources, links and file names."
+        if at < len(steps) - 1 else ""
+    )
+    of_the_earlier = f" {IF_NOT_GIVEN}" if at else ""
+    return "\n".join([
+        "\nThese steps answer the request together, each with its own agent:", *lines,
+        "Do only your own step. Never do or prepare what another step does, also when you have the tools for it."
+        f"{of_the_earlier}{for_the_later} {NO_ORDERS}\n",
+    ])
 
 
 @dataclass
@@ -856,7 +893,7 @@ class _Went:
 
     def for_the_next(self, step_num: int, agent_name: str) -> str:
         """What the steps after it are told. What its agent said can hold text from anywhere, so it is no instruction."""
-        agent_name = _in_one_line(agent_name)
+        agent_name = quoted(agent_name)
         said = f"{_SAID_BEFORE}\n{framed(cut(self.raw_result, _RESULT_CHARS))}\n"
         if not self.error:
             return f"\nResult from step {step_num} ({agent_name}). {said}"
@@ -952,8 +989,9 @@ async def _run_step(run: _Execution, step: dict[str, Any]) -> AsyncIterator[dict
     }
 
     message = step.get("expected_input", "") or description
-    if run.context:
-        message = f"{run.context}\nCurrent task: {message}"
+    place = _place_in_plan(run.plan["steps"], step)
+    if told := run.context + place:
+        message = f"{told}\nCurrent task: {message}"  # the last, as an agent with knowledge searches with both ends
 
     step_text_parts: list[str] = []
     thinking_parts: list[str] = []
@@ -996,6 +1034,7 @@ async def _run_step(run: _Execution, step: dict[str, Any]) -> AsyncIterator[dict
                 waits_for=waits_for,
                 attachments=run.attachments,
                 channel_type=IN_APP,  # only a signed-in user starts a plan
+                **({"app_note": place} if place else {}),
             )) as events:
                 async for event in events:
                     event_type = event.get("type", "")

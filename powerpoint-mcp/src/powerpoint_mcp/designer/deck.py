@@ -29,15 +29,23 @@ class DeckError(ValueError):
     """A sentence for the model."""
 
 
-def design_presentation(filename: str, title: str, language: str, slides: list[Any], theme: dict | None = None) -> str:
+def design_presentation(filename: str, title: str, language: str, slides: list[Any], theme: dict | None = None, *,
+                        only_look: bool = False) -> str:
     try:
         name = _name(filename)
         _keep_work(name)
         plan = {"title": title, "language": language, "theme": theme, "slides": slides}
         sources = [from_workdir] * (len(slides) if isinstance(slides, list) else 0)
-        return _make(name, plan, sources, from_workdir)
+        return _make(name, plan, sources, from_workdir, only_look=only_look)
     except DeckError as exc:
         return f"The deck was not made. Correct this and call design_presentation again with the whole plan:\n{exc}"
+
+
+def check_presentation(filename: str, title: str, language: str, slides: list[Any], theme: dict | None, changes: list[Any] | None) -> str:
+    """What the answer of design_presentation would be, or with ``changes`` of revise_presentation, if it is a refusal."""
+    if changes is None:
+        return design_presentation(filename, title, language, slides, theme, only_look=True)
+    return revise_presentation(filename, changes, only_look=True)
 
 
 def read_presentation_plan(filename: str) -> str:
@@ -54,7 +62,7 @@ def read_presentation_plan(filename: str) -> str:
     return answer
 
 
-def revise_presentation(filename: str, changes: list[Any]) -> str:
+def revise_presentation(filename: str, changes: list[Any], *, only_look: bool = False) -> str:
     numbers = "they were before this call"
     try:
         name = _name(filename)
@@ -62,9 +70,9 @@ def revise_presentation(filename: str, changes: list[Any]) -> str:
         if changed:
             raise DeckError(f"Somebody changed {changed} by hand since the deck was made, and drawing it again would "
                             f"lose that. {_OTHER_TOOLS}")
-        plan, sources, logo = _changed(prs, stored, changes)
+        plan, sources, logo, origins = _changed(prs, stored, changes)
         numbers = "they would be after the changes"
-        return _make(name, plan, sources, logo, stored.plan["slides"])
+        return _make(name, plan, sources, logo, stored.plan["slides"], origins, only_look=only_look)
     except DeckError as exc:
         return f"Nothing was changed. Slides are numbered as {numbers}.\n{exc}"
 
@@ -113,9 +121,12 @@ def _keep_work(name: str) -> None:
                         "name would lose that. Use another filename.")
 
 
-def _make(name: str, plan: dict[str, Any], sources: list[Source], logo: Source, before: list[dict] | None = None) -> str:
-    """``before`` are the slides of the deck that is changed."""
-    prs, plan, pictures = _draw(plan, sources, logo)
+def _make(name: str, plan: dict[str, Any], sources: list[Source], logo: Source, before: list[dict] | None = None,
+          origins: list[int] | None = None, *, only_look: bool = False) -> str:
+    """``before`` are the slides of the deck that is changed. With ``only_look`` no file is written."""
+    prs, plan, pictures = _draw(plan, sources, logo, origins)
+    if only_look:
+        return "The plan has no problem."
     store.put(prs, plan, pictures)
     unfinished = workdir_path(f".{uuid.uuid4().hex}.part")
     try:
@@ -134,8 +145,12 @@ def _make(name: str, plan: dict[str, Any], sources: list[Source], logo: Source, 
 # -- drawing --------------------------------------------------------------------------------------------------------
 
 
-def _draw(plan: dict[str, Any], sources: list[Source], logo: Source) -> tuple[Any, dict[str, Any], list[dict[str, str]]]:
-    """The deck, its cleaned plan and its pictures. All problems come together: of the fields, and of what does not fit."""
+def _draw(plan: dict[str, Any], sources: list[Source], logo: Source,
+          origins: list[int] | None = None) -> tuple[Any, dict[str, Any], list[dict[str, str]]]:
+    """The deck, its cleaned plan and its pictures. All problems come together: of the fields, and of what does not fit.
+
+    ``origins`` says for each slide which change it comes from, or 0.
+    """
     plan, problems = check_plan(plan)
     theme = Theme.of(plan["theme"])
     prs = empty_deck(theme, plan["title"])
@@ -166,7 +181,9 @@ def _draw(plan: dict[str, Any], sources: list[Source], logo: Source) -> tuple[An
                 problems[at].append(sentence)
     if theme.image_path and theme.image_path not in logos and 0 not in problems:
         problems[0] = ['"theme image_path" is the logo of the cover, and this deck has no cover. Leave it out or add one.']
-    said = [f"{f'Slide {number} ({plan['slides'][number - 1]['type']})' if number else 'Deck'}: {sentence}"
+    # The backend finds the slide in the call of the model by these words.
+    change = {number: f", change {origin} slide" for number, origin in enumerate(origins or (), 1) if origin}
+    said = [f"{f'Slide {number} ({plan['slides'][number - 1]['type']}){change.get(number, '')}' if number else 'Deck'}: {sentence}"
             for number in sorted(problems) for sentence in problems[number]]
     if said:
         more = [f"... and {len(said) - _MOST_PROBLEMS} more."] if len(said) > _MOST_PROBLEMS else []
@@ -211,9 +228,10 @@ class _Entry:
     slide: Any
     source: Source
     at: tuple[int, int, int]  # sorts the slides: the old number, before or after it, the order of the changes
+    change: int = 0  # the one that gave the slide
 
 
-def _changed(prs: Any, stored: store.Stored, changes: list[Any]) -> tuple[dict[str, Any], list[Source], Source]:
+def _changed(prs: Any, stored: store.Stored, changes: list[Any]) -> tuple[dict[str, Any], list[Source], Source, list[int]]:
     old, problems = stored.plan["slides"], []
     entries: dict[int, _Entry] = {
         number: _Entry(slide, store.pictures_of(prs, names), (number, 0, 0))
@@ -260,8 +278,9 @@ def _changed(prs: Any, stored: store.Stored, changes: list[Any]) -> tuple[dict[s
             continue
         if action == "replace":
             entries[number].slide, entries[number].source = fields["slide"], either(stored.pictures[number - 1])
+            entries[number].change = order
         elif action == "insert":
-            added.append(_Entry(fields["slide"], either(every), (fields["after"], 1, order)))
+            added.append(_Entry(fields["slide"], either(every), (fields["after"], 1, order), order))
         elif action == "delete":
             entries[number].slide = None
         elif action == "move":
@@ -279,4 +298,4 @@ def _changed(prs: Any, stored: store.Stored, changes: list[Any]) -> tuple[dict[s
     if kept:
         kept[0].slide = set_illustration(chosen, kept[0].slide)
     plan = {**stored.plan, "title": title, "theme": theme, "slides": [entry.slide for entry in kept]}
-    return plan, [entry.source for entry in kept], logo
+    return plan, [entry.source for entry in kept], logo, [entry.change for entry in kept]

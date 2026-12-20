@@ -74,7 +74,7 @@ async def test_a_step_that_failed_is_a_failed_step(story, name):
     assert (saved["role"], saved["message_type"], saved["content"]) == ("system", "step_result", f"Step 1 error: {why}")
     assert saved["metadata"]["error"] is True
     ours, _, partial = why.partition(" Partial output: ")  # what its agent said is told apart from our own words
-    assert f"Step 1 (Ann) failed: {ours}" in _told(story, 1)
+    assert f'Step 1 ("Ann") failed: {ours}' in _told(story, 1)
     assert not partial or re.search(rf"--- begin (\w+) ---\n{partial}\n--- end \1 ---", _told(story, 1))
     done = story.redis.events("r1")[-1]
     assert (done["summary"], done["completed_count"]) == ("Completed 2 of 3 steps.", 2)

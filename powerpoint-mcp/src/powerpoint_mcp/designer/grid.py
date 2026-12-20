@@ -18,6 +18,8 @@ from powerpoint_mcp.designer.figures import decimals, told_rows, written
 from powerpoint_mcp.designer.theme import WHITE, is_dark
 
 GAP, PAD, HEAD = 0.3, 0.3, 0.45
+LOWEST_CHART, SLACK = 1.3, 0.05
+SMALLEST_QUOTE, QUOTE_MARK, QUOTE_BY = 14, 0.55, 0.45  # its words, and the heights of its mark and of who said it
 LARGEST, SMALLEST, BETWEEN = 20, 13, 0.4  # sizes of the running text, and the space between its paragraphs
 EVERY = {"title": Text(40, optional=True), "width": Number(optional=True, lowest=1, highest=3), "emphasis": Flag()}
 
@@ -41,7 +43,7 @@ class Block:
     line: str
     fields: Fields
     running: Callable[[dict], tuple[list[str], float]] | None  # its running text, and how far that stands in
-    tall: float  # the least height, for a block without running text
+    tall: float  # the height it should have, for a block without running text
     grows: bool  # takes the height that others leave
 
 
@@ -79,12 +81,12 @@ def number(c: Canvas, b: dict, at: Box) -> None:
 
 @block("quote", "", {"text": Text(160), "by": Text(50, optional=True)}, tall=1.7)
 def quote(c: Canvas, b: dict, at: Box) -> None:
-    t, by, mark = c.theme, 0.45 if b.get("by") else 0, 0.55
+    t, by, mark = c.theme, QUOTE_BY if b.get("by") else 0, QUOTE_MARK
     room, large = at.h - mark - by, 36 if at.w > 8 else 24
-    tall = c.height([b["text"]], at.w, room, c.size_for([b["text"]], at.w, room, large, 14))
+    tall = c.height([b["text"]], at.w, room, c.size_for([b["text"]], at.w, room, large, SMALLEST_QUOTE))
     y = at.y if b.get("title") else at.y + (room - tall) / 2
     c.quote_mark(at.x, y, 0.22, at.on)
-    c.text(b["text"], at.x, y + mark, at.w, tall, large, least=14, on=at.on, name=f"{at.name} text", color=t.ink(at.on))
+    c.text(b["text"], at.x, y + mark, at.w, tall, large, least=SMALLEST_QUOTE, on=at.on, name=f"{at.name} text", color=t.ink(at.on))
     c.text(b.get("by"), at.x, y + mark + tall + 0.1, at.w, 0.35, 14, least=11, bold=True, on=at.on,
            color=t.faint(at.on), valign="middle", name=f"{at.name} by")
 
@@ -122,7 +124,7 @@ def _full_series(b: dict, name: str, report: Report) -> None:
     "chart": Choice(CHART_KINDS), "unit": UNIT, "labels": Items(2, 12, Text(14)),
     "series": Items(1, 4, Fields({"name": Text(25), "values": Items(2, 12, Number())}))}, grows=True, check=_full_series)
 def chart(c: Canvas, b: dict, at: Box) -> None:
-    if at.h < 1.3 or at.w < 2.3:
+    if at.h < LOWEST_CHART or at.w < 2.3:
         return c.report(f'"{at.name}" is too small for a chart. Use at most 2 rows on this slide, at most 2 blocks beside '
                         'the chart, or an own slide for it.')
     if b["chart"] == "pie":
@@ -196,12 +198,91 @@ def _heights(c: Canvas, rows: list[list[dict]], widths: list[list[float]]) -> li
     # First the text becomes smaller, then the rest lower.
     tries = [(size, 1) for size in range(17, SMALLEST - 1, -1)] + [(SMALLEST, 0.85), (SMALLEST, 0.7)]
     needs = next((needs for size, share in tries if sum(needs := need_all(size, share)) <= room), need_all(SMALLEST, 0.7))
-    spare = room - sum(needs)
-    if spare < 0:
-        return [tall * room / sum(needs) for tall in needs]
+    heights = _spread(rows, needs, room) if sum(needs) <= room else [tall * room / sum(needs) for tall in needs]
+    least = [[_least(c, b, w) for b, w in zip(row, room)] for row, room in zip(rows, widths)]
+    if all(one <= tall for row, tall in zip(least, heights) for one, exact in row if exact):
+        return heights
+    needs = [max(one for one, _ in row) + SLACK for row in least]
+    if sum(needs) <= room:
+        return _spread(rows, needs, room)
+    return _tell_limits(c, rows, widths, needs, room)
+
+
+def _spread(rows: list[list[dict]], needs: list[float], room: float) -> list[float]:
     grows = [any(BLOCKS[b["kind"]].grows for b in row) for row in rows]
     share = grows if any(grows) else [True] * len(rows)
-    return [tall + spare * takes / sum(share) for tall, takes in zip(needs, share)]
+    return [tall + (room - sum(needs)) * takes / sum(share) for tall, takes in zip(needs, share)]
+
+
+def _least(c: Canvas, b: dict, w: float) -> tuple[float, bool]:
+    """The least height of a block in its panel, and whether it surely does not fit in less."""
+    wide, frame = _inner(c, b, w, 0)
+    if running := BLOCKS[b["kind"]].running:
+        words, indent = running(b)
+        return fitting.height(words, SMALLEST, wide - indent, c.theme.font, gap=BETWEEN) - 0.01 - frame, True  # as ``fitting.fits``
+    if b["kind"] == "table":
+        return c.least_table(b["columns"], told_rows(b["columns"], b["rows"], c.language), wide) - frame, True
+    if b["kind"] == "chart":
+        return LOWEST_CHART - frame, True
+    if b["kind"] == "quote":
+        words = fitting.height(b["text"].split("\n"), SMALLEST_QUOTE, wide, c.theme.font)
+        return QUOTE_MARK + words + QUOTE_BY * bool(b.get("by")) - 0.01 - frame, True
+    return BLOCKS[b["kind"]].tall * 0.7 - frame, False
+
+
+def _tell_limits(c: Canvas, rows: list[list[dict]], widths: list[list[float]], needs: list[float], room: float) -> list[float]:
+    """Reports what to shorten or to move, so that all of it fits after one correction: each limit counts with those of the
+    others. The deck is refused then, so the heights are those that each row needs, and only what else is wrong is reported."""
+    def floor(b: dict, w: float) -> float:
+        """What a block needs when its text is as short as we may ask for: three lines, or one for each item."""
+        least = _least(c, b, w)[0]
+        if not BLOCKS[b["kind"]].running:
+            return least
+        words, _ = BLOCKS[b["kind"]].running(b)
+        short = (max(3, len(words)) * fitting.LINE + BETWEEN * (len(words) - 1)) * SMALLEST / 72
+        return min(least, short - _inner(c, b, w, 0)[1])
+
+    floors = [min(room, max(map(floor, row, wide)) + SLACK) for row, wide in zip(rows, widths)]
+    kept = list(range(len(rows)))
+    left = room
+    while sum(floors[r] for r in kept) > left:  # ends with one row at the latest
+        largest = max(kept, key=lambda r: floors[r])
+        kept.remove(largest)
+        left += GAP
+        c.report(f'"rows {largest + 1}" has no room beside the others. Put it on a slide of its own.')
+
+    def heights(level: float) -> list[float]:
+        return [max(floors[r], min(needs[r], level)) if r in kept else min(needs[r], room) for r in range(len(rows))]
+
+    low, high = 0.0, max(needs)
+    while high - low > 0.01:
+        middle = (low + high) / 2
+        low, high = (middle, high) if sum(heights(middle)[r] for r in kept) <= left else (low, middle)
+    fits = len(kept) == len(rows)
+    for r, tall in enumerate(heights(low)):
+        for i, (b, w) in enumerate(zip(rows[r], widths[r]), 1):
+            if _least(c, b, w)[0] <= tall - SLACK / 2:
+                continue
+            fits = False
+            wide, high = _inner(c, b, w, tall - SLACK)
+            if not BLOCKS[b["kind"]].running:
+                alone = _least(c, b, ROOM)[0] <= BOTTOM - TOP
+                c.report(f'"rows {r + 1} {i}" is a {b["kind"]} too large for ' + (
+                    "its place. Put it on a slide of its own." if alone else
+                    f'a slide. Use fewer {"rows, columns or " * (b["kind"] == "table")}words.'))
+                continue
+            words, indent = BLOCKS[b["kind"]].running(b)
+            whole, each = "\n".join(words), ""
+            if b["kind"] == "bullets":  # the same number of lines for each, so that no item has to go
+                lines = (high * 72 / SMALLEST - BETWEEN * (len(words) - 1)) / fitting.LINE
+                most = fitting.longest(max(words, key=len), wide - indent, max(1, lines // len(words)) * fitting.LINE * SMALLEST / 72,
+                                       SMALLEST, c.theme.font)
+                each = " for each item"
+            else:
+                most = fitting.longest(whole, wide, high, SMALLEST, c.theme.font, gap=BETWEEN)
+            field = "items" if each else "text"
+            c.report(f'"rows {r + 1} {i} {field}" is too long ({len(whole)} characters). Use at most {most}{each}.')
+    return heights(low) if fits else needs
 
 
 @element("grid", "Free layout, when no other element suits: the program arranges the blocks.", {
