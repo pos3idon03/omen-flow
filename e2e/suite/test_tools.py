@@ -82,7 +82,7 @@ def test_the_sandbox_has_no_network_and_draws_a_picture(workshop, as_user):
     """As it is installed: nothing to install later, so the libraries have to be there."""
     note = tag()
     code = """
-import os, numpy, scipy, docx, pypdf, pandas
+import os, numpy, scipy, docx, pypdf, pandas, yfinance
 import matplotlib.pyplot as plt
 pandas.DataFrame({"sales": [1, 3, 2]}).plot(title="Sales")
 plt.savefig("sales.png")
