@@ -1,4 +1,6 @@
 import { useState, useMemo, useEffect, useLayoutEffect, useRef } from 'react';
+import LibrarySkillsPicker from '../skills/LibrarySkillsPicker';
+import { LIBRARY_SKILLS_KEY } from '../../types/skill';
 import Input from '../shared/Input';
 import TextArea from '../shared/TextArea';
 import Select from '../shared/Select';
@@ -505,6 +507,10 @@ export default function AgentConfigTabs({
                   })}
                 </div>
               )}
+              <LibrarySkillsPicker
+                value={config[LIBRARY_SKILLS_KEY]}
+                onChange={(ids) => updateConfig(LIBRARY_SKILLS_KEY, ids)}
+              />
             </div>
           )}
 

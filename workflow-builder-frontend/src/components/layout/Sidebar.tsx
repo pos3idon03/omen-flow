@@ -6,7 +6,7 @@ import {
   ChevronLeft, ChevronRight, ChevronDown,
   FileText, Network, Building2, BookOpen, Settings,
   Database, Shield, Bot, LogOut, User, FlaskConical,
-  Briefcase, GitCompareArrows, BrainCircuit, Workflow, Eye, ClipboardCheck, X,
+  Briefcase, GitCompareArrows, BrainCircuit, Workflow, Eye, ClipboardCheck, X, Sparkles,
 } from 'lucide-react';
 import { useAuthStore } from '../../stores/authStore';
 import { useUIStore } from '../../stores/uiStore';
@@ -50,6 +50,7 @@ const sidebarEntries: SidebarEntry[] = [
       { to: '/job-positions', label: 'Job Positions', icon: Briefcase },
       { to: '/rag', label: 'Knowledge Graphs', icon: Network },
       { to: '/prompts', label: 'Prompts', icon: FileText },
+      { to: '/skills', label: 'Skills', icon: Sparkles },
       { to: '/tools', label: 'Tools', icon: Wrench },
     ],
   },

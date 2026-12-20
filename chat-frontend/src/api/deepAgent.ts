@@ -13,6 +13,8 @@ export interface DeepAgentPlanStep {
   expected_input: string;
   /** What the step gets beyond the tools of its agent. Older plans do not have it. */
   tools?: { id: string; name: string }[];
+  /** The skills of the library that the step gets beyond its agent's own. Older plans do not have them. */
+  skills?: { id: string; name: string }[];
 }
 
 export interface DeepAgentPlan {
