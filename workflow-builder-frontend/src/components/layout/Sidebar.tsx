@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef } from 'react';
+import { useState, useCallback, useRef, useEffect } from 'react';
 import { NavLink, Link, useLocation } from 'react-router-dom';
 import type { LucideIcon } from 'lucide-react';
 import {
@@ -6,11 +6,12 @@ import {
   ChevronLeft, ChevronRight, ChevronDown,
   FileText, Network, Building2, BookOpen, Settings,
   Database, Shield, Bot, LogOut, User, FlaskConical,
-  Briefcase, GitCompareArrows, BrainCircuit, Workflow, Eye, ClipboardCheck,
+  Briefcase, GitCompareArrows, BrainCircuit, Workflow, Eye, ClipboardCheck, X,
 } from 'lucide-react';
 import { useAuthStore } from '../../stores/authStore';
 import { useUIStore } from '../../stores/uiStore';
 import ChannelsSidebar from '../channels/ChannelsSidebar';
+import { useMediaQuery, MOBILE_QUERY } from '../../hooks/useMediaQuery';
 
 interface NavItem {
   to: string;
@@ -215,8 +216,20 @@ function CategoryGroup({ category, sidebarOpen, expanded, onToggle }: CategoryGr
 }
 
 export default function Sidebar() {
-  const open = useUIStore((s) => s.sidebarOpen);
-  const toggle = useUIStore((s) => s.toggleSidebar);
+  const sidebarOpen = useUIStore((s) => s.sidebarOpen);
+  const toggleSidebar = useUIStore((s) => s.toggleSidebar);
+  const mobileNavOpen = useUIStore((s) => s.mobileNavOpen);
+  const setMobileNavOpen = useUIStore((s) => s.setMobileNavOpen);
+  const isMobile = useMediaQuery(MOBILE_QUERY);
+  const location = useLocation();
+  // On a phone the sidebar is a drawer, always with its names; the narrow strip of icons is for wider windows.
+  const open = isMobile || sidebarOpen;
+  const toggle = isMobile ? () => setMobileNavOpen(false) : toggleSidebar;
+
+  // A link followed in the drawer closes it, and so does a window grown past a phone's.
+  useEffect(() => {
+    setMobileNavOpen(false);
+  }, [location.pathname, isMobile, setMobileNavOpen]);
   const user = useAuthStore((s) => s.user);
   const clearSession = useAuthStore((s) => s.clearSession);
 
@@ -241,8 +254,11 @@ export default function Sidebar() {
 
   return (
     <aside
-      className={`h-screen bg-spotify-black flex flex-col border-r border-spotify-gray
-        shrink-0 transition-all duration-200 ${open ? 'w-64' : 'w-16'}`}
+      id="app-sidebar"
+      className={`h-dvh bg-spotify-black flex flex-col border-r border-spotify-gray shrink-0 transition-all duration-200
+        max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-50 max-md:w-72 max-md:max-w-[85vw] max-md:shadow-2xl
+        ${mobileNavOpen ? 'max-md:translate-x-0' : 'max-md:-translate-x-full max-md:invisible'}
+        ${open ? 'md:w-64' : 'md:w-16'}`}
     >
       <div className="flex items-center gap-3 px-4 h-16 border-b border-spotify-gray">
         {open && (
@@ -256,10 +272,10 @@ export default function Sidebar() {
         <button
           type="button"
           onClick={toggle}
-          aria-label={open ? 'Collapse the sidebar' : 'Expand the sidebar'}
-          className="ml-auto text-spotify-silver hover:text-spotify-white transition-colors"
+          aria-label={isMobile ? 'Close the menu' : open ? 'Collapse the sidebar' : 'Expand the sidebar'}
+          className="ml-auto p-1 -m-1 text-spotify-silver hover:text-spotify-white transition-colors"
         >
-          {open ? <ChevronLeft size={18} /> : <ChevronRight size={18} />}
+          {isMobile ? <X size={20} /> : open ? <ChevronLeft size={18} /> : <ChevronRight size={18} />}
         </button>
       </div>
 

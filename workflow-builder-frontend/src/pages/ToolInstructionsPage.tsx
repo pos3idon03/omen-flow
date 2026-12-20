@@ -224,9 +224,9 @@ export default function ToolInstructionsPage() {
               <FirstStartNote tool={tool} waiting={loading !== null} />
             </div>
 
-            <div className="flex-1 min-h-0 grid grid-cols-3 gap-4 overflow-hidden">
+            <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-3 gap-4 md:overflow-hidden">
               {/* Left panel: tool list */}
-              <div className="col-span-1 overflow-y-auto rounded-lg border border-spotify-gray bg-spotify-black/40 p-2">
+              <div className="md:col-span-1 max-md:max-h-64 overflow-y-auto rounded-lg border border-spotify-gray bg-spotify-black/40 p-2">
                 {mcpTools.length === 0 ? (
                   <p className="text-xs text-spotify-silver p-3 text-center">
                     Click "List Tools" to discover available MCP tools.
@@ -257,7 +257,7 @@ export default function ToolInstructionsPage() {
               </div>
 
               {/* Right panel: schema / invoke / output */}
-              <div className="col-span-2 flex flex-col gap-3 overflow-hidden">
+              <div className="md:col-span-2 flex flex-col gap-3 md:overflow-hidden">
                 {/* Schema display */}
                 {schema && selectedTool && (
                   <div className="rounded-lg border border-spotify-gray bg-spotify-black/40 p-4 overflow-y-auto flex-1 min-h-0">

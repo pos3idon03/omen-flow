@@ -21,7 +21,7 @@ import { getDefaultConfig } from '../utils/nodeDefaults';
 import type { NodeType, NodeResponse } from '../types/node';
 import type { StandaloneAgent } from '../types/agent';
 import { CONTROL_FLOW_TYPES } from '../types/node';
-import { Loader2, Play, Hammer, CheckCircle } from 'lucide-react';
+import { Loader2, Play, Hammer, CheckCircle, Plus, X } from 'lucide-react';
 
 export default function WorkflowEditorPage() {
   const { id } = useParams<{ id: string }>();
@@ -45,6 +45,8 @@ export default function WorkflowEditorPage() {
   const [nodeModalType, setNodeModalType] = useState<NodeType>('agent');
   const [nodeModalPreFill, setNodeModalPreFill] = useState<NodeModalPreFill | undefined>(undefined);
   const [executeOpen, setExecuteOpen] = useState(false);
+  // On a phone the palette lies over the canvas and is pulled out when wanted.
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [compiled, setCompiled] = useState(false);
   const [compiling, setCompiling] = useState(false);
 
@@ -221,10 +223,34 @@ export default function WorkflowEditorPage() {
         </div>
       </TopBar>
 
-      <div className="flex-1 flex overflow-hidden">
-        {canBuild && <NodePalette onAddNode={handleAddNode} />}
+      <div className="flex-1 flex overflow-hidden relative">
+        {canBuild && (
+          <div
+            className={`h-full shrink-0 ${
+              paletteOpen ? 'max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:z-30 max-md:shadow-2xl' : 'max-md:hidden'
+            }`}
+          >
+            <NodePalette
+              onAddNode={(type, initialConfig) => {
+                setPaletteOpen(false);
+                handleAddNode(type, initialConfig);
+              }}
+            />
+          </div>
+        )}
         <div className="flex-1 flex flex-col min-w-0">
-          <div className="flex-1 min-h-0">
+          <div className="flex-1 min-h-0 relative">
+            {canBuild && (
+              <button
+                type="button"
+                onClick={() => setPaletteOpen((o) => !o)}
+                aria-expanded={paletteOpen}
+                className="md:hidden absolute top-3 left-3 z-40 flex items-center gap-1.5 rounded-full bg-spotify-green px-3 py-1.5 text-xs font-semibold text-white shadow-lg"
+              >
+                {paletteOpen ? <X size={14} /> : <Plus size={14} />}
+                {paletteOpen ? 'Close' : 'Add node'}
+              </button>
+            )}
             <FlowCanvas onNodeDoubleClick={handleNodeDoubleClick} />
           </div>
         </div>

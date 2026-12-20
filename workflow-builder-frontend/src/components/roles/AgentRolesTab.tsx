@@ -123,7 +123,7 @@ export default function AgentRolesTab() {
         <p className="text-spotify-silver text-sm">Loading…</p>
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full text-sm text-left">
+          <table className="table-cards w-full text-sm text-left">
             <thead>
               <tr className="border-b border-spotify-gray text-spotify-lightgray text-xs uppercase tracking-wider">
                 <th className="py-3 px-4">Username</th>

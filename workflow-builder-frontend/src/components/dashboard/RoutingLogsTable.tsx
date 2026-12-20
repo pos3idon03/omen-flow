@@ -217,7 +217,7 @@ export default function RoutingLogsTable() {
       )}
 
       <div className="overflow-x-auto">
-        <table className="w-full text-sm text-left">
+        <table className="table-cards w-full text-sm text-left">
           <thead>
             <tr className="border-b border-spotify-gray text-spotify-lightgray text-[10px] uppercase tracking-wider">
               <th className="py-2 px-4">Channel</th>

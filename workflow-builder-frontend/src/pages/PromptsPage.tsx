@@ -139,7 +139,7 @@ export default function PromptsPage() {
         {canBuild && <Button onClick={openCreate}><Plus size={16} /> New Prompt</Button>}
       </TopBar>
 
-      <div className="flex-1 overflow-y-auto p-6">
+      <div className="flex-1 overflow-y-auto p-4 md:p-6">
         <div className="mb-4">
           <SearchInput value={search} onChange={setSearch} placeholder="Search prompts..." />
         </div>
@@ -151,7 +151,7 @@ export default function PromptsPage() {
         )}
 
         <div className="overflow-x-auto">
-          <table className="w-full text-sm text-left">
+          <table className="table-cards w-full text-sm text-left">
             <thead>
               <tr className="border-b border-spotify-gray text-spotify-lightgray text-xs uppercase tracking-wider">
                 <SortableHeader label="Name" sortKey="name" activeSortKey={sortKey} direction={sortDirection} onSort={onSort} />

@@ -136,7 +136,7 @@ export default function ObservabilityPage() {
       </div>
 
       {activeTab === 'overview' && (
-        <div className="flex-1 overflow-y-auto p-6 flex flex-col gap-6">
+        <div className="flex-1 overflow-y-auto p-4 md:p-6 flex flex-col gap-6">
           {error && (
             <div className="bg-spotify-red/10 border border-spotify-red/30 rounded-lg p-4">
               <p className="text-sm text-spotify-red">{error}</p>
@@ -157,7 +157,7 @@ export default function ObservabilityPage() {
       )}
 
       {activeTab === 'live' && (
-        <div className="flex-1 overflow-y-auto p-6 flex flex-col gap-6">
+        <div className="flex-1 overflow-y-auto p-4 md:p-6 flex flex-col gap-6">
           <LiveViewTable
             runs={liveRuns}
             loading={liveRunsLoading}

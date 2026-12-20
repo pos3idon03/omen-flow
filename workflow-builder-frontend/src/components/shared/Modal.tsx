@@ -24,11 +24,11 @@ interface ModalProps {
 function widthClasses(size: ModalSize): string {
   switch (size) {
     case 'wide':
-      return 'w-[800px]';
+      return 'w-[800px] max-w-[calc(100vw-1.5rem)]';
     case 'large':
-      return 'max-w-[1100px] w-[92vw]';
+      return 'max-w-[1100px] w-[92vw] max-md:w-[calc(100vw-1.5rem)]';
     default:
-      return 'w-[520px]';
+      return 'w-[520px] max-w-[calc(100vw-1.5rem)]';
   }
 }
 
@@ -64,10 +64,10 @@ export default function Modal({ open, onClose, title, children, wide, size: size
         aria-labelledby={titleId}
         tabIndex={-1}
         className={`outline-none bg-spotify-darkgray rounded-xl shadow-2xl border border-spotify-gray
-          flex flex-col max-h-[90vh] ${widthClasses(effectiveSize)}`}
+          flex flex-col max-h-[90dvh] ${widthClasses(effectiveSize)}`}
       >
-        <div className="flex items-center justify-between px-6 py-4 border-b border-spotify-gray">
-          <h2 id={titleId} className="text-lg font-bold text-spotify-white">{title}</h2>
+        <div className="flex items-center justify-between px-4 sm:px-6 py-4 border-b border-spotify-gray">
+          <h2 id={titleId} className="text-lg font-bold text-spotify-white min-w-0 break-words">{title}</h2>
           <button
             onClick={onClose}
             aria-label="Close"
@@ -76,7 +76,7 @@ export default function Modal({ open, onClose, title, children, wide, size: size
             <X size={20} />
           </button>
         </div>
-        <div className={`flex-1 min-h-0 flex flex-col overflow-y-auto px-6 py-4 ${contentMinHeight(effectiveSize)}`}>{children}</div>
+        <div className={`flex-1 min-h-0 flex flex-col overflow-y-auto px-4 sm:px-6 py-4 ${contentMinHeight(effectiveSize)}`}>{children}</div>
       </div>
     </div>
   );

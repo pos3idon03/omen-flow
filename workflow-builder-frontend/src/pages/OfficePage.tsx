@@ -35,7 +35,7 @@ export default function OfficePage() {
   const deleteDepartment = useDepartmentStore((s) => s.deleteDepartment);
 
   const [jobPositions, setJobPositions] = useState<OfficeJobPosition[]>([]);
-  const [panelOpen, setPanelOpen] = useState(true);
+  const [panelOpen, setPanelOpen] = useState(() => !window.matchMedia?.('(max-width: 767px)').matches);
   const [formOpen, setFormOpen] = useState(false);
   const [editingDept, setEditingDept] = useState<Department | null>(null);
   const [formName, setFormName] = useState('');
@@ -228,13 +228,13 @@ export default function OfficePage() {
           aria-label={panelOpen ? 'Hide the departments' : 'Show the departments'}
           onClick={() => setPanelOpen(!panelOpen)}
           className="absolute right-0 top-1/2 -translate-y-1/2 z-10 bg-spotify-gray hover:bg-spotify-line text-spotify-white p-1 rounded-l-md transition-all"
-          style={{ right: panelOpen ? '320px' : '0' }}
+          style={{ right: panelOpen ? 'min(320px, 85vw)' : '0' }}
         >
           {panelOpen ? <ChevronRight size={16} /> : <ChevronLeft size={16} />}
         </button>
 
         {panelOpen && (
-          <aside className="w-80 bg-spotify-darkgray border-l border-spotify-gray flex flex-col shrink-0 overflow-hidden">
+          <aside className="w-80 max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-10 max-md:w-[85vw] max-md:shadow-2xl bg-spotify-darkgray border-l border-spotify-gray flex flex-col shrink-0 overflow-hidden">
             <div className="px-4 py-3 border-b border-spotify-gray flex items-center justify-between">
               <h2 className="text-sm font-bold text-spotify-white">Departments</h2>
               {canBuild && (

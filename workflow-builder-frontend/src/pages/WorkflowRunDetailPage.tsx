@@ -148,13 +148,13 @@ export default function WorkflowDetailPage() {
       </div>
 
       {activeTab === 'memories' && (
-        <div className="flex-1 overflow-y-auto p-6">
+        <div className="flex-1 overflow-y-auto p-4 md:p-6">
           <WorkflowMemoriesTab workflowId={workflowId} />
         </div>
       )}
 
       {activeTab === 'runs' && (
-      <div className="flex-1 overflow-y-auto p-6 flex flex-col gap-6">
+      <div className="flex-1 overflow-y-auto p-4 md:p-6 flex flex-col gap-6">
         {loading && (
           <div className="flex items-center justify-center h-64">
             <Loader2 className="animate-spin text-spotify-green" size={32} />
@@ -280,7 +280,7 @@ export default function WorkflowDetailPage() {
               {traces.length > 0 && (
                 <>
                   <div className="overflow-x-auto">
-                    <table className="w-full text-sm text-left">
+                    <table className="table-cards w-full text-sm text-left">
                       <thead>
                         <tr className="border-b border-spotify-gray text-spotify-lightgray text-[10px] uppercase tracking-wider">
                           <th className="py-2 px-4">Trace Name</th>

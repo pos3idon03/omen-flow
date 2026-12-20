@@ -194,7 +194,7 @@ export default function DashboardPage() {
         </div>
       </TopBar>
 
-      <div className="flex-1 overflow-y-auto p-6">
+      <div className="flex-1 overflow-y-auto p-4 md:p-6">
         <div className="mb-4">
           <SearchInput value={search} onChange={setSearch} placeholder="Search workflows..." />
         </div>
@@ -212,7 +212,7 @@ export default function DashboardPage() {
         )}
 
         <div className="overflow-x-auto">
-          <table className="w-full text-sm text-left">
+          <table className="table-cards w-full text-sm text-left">
             <thead>
               <tr className="border-b border-spotify-gray text-spotify-lightgray text-xs uppercase tracking-wider">
                 <th className="py-3 px-2 w-8">

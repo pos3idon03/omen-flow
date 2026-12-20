@@ -600,17 +600,17 @@ export function ComparisonCard({ item, index }: { item: EvaluationResultItem; in
         )}
 
         {/* Model Columns with Distinct Tints */}
-        <div className="grid grid-cols-2 gap-0">
-          <div className="bg-eval-graph-tint rounded-l-lg p-3 border-r border-slate-200">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-0">
+          <div className="bg-eval-graph-tint rounded-t-lg sm:rounded-tr-none sm:rounded-l-lg p-3 border-b sm:border-b-0 sm:border-r border-slate-200">
             <PipelineResult label="GraphRAG" data={item.graph_rag} highlight />
           </div>
-          <div className="bg-eval-vector-tint rounded-r-lg p-3">
+          <div className="bg-eval-vector-tint rounded-b-lg sm:rounded-bl-none sm:rounded-r-lg p-3">
             <PipelineResult label="Vector RAG" data={item.vector_rag} />
           </div>
         </div>
 
         {expanded && (
-          <div className="grid grid-cols-2 gap-4 pt-2 border-t border-spotify-gray">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-spotify-gray">
             <ChunkList label="GraphRAG Chunks" chunks={item.graph_rag.retrieved_chunks} />
             <ChunkList label="Vector RAG Chunks" chunks={item.vector_rag.retrieved_chunks} />
           </div>

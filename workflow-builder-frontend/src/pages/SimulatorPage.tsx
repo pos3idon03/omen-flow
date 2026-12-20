@@ -79,7 +79,7 @@ export default function SimulatorPage() {
     <div className="flex-1 flex flex-col min-h-0">
       <TopBar title="Simulator V2" subtitle="Automated Trajectory Validation Platform" />
 
-      <div className="flex-1 overflow-y-auto p-6 space-y-6">
+      <div className="flex-1 overflow-y-auto p-4 md:p-6 space-y-6">
         {/* Entity Selector */}
         <EntitySelector
           workflows={workflows}
@@ -567,7 +567,7 @@ function ScorecardTab() {
         <section>
           <h3 className="text-lg font-semibold text-spotify-white mb-3">Evaluator Matrix</h3>
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table className="table-cards w-full text-sm">
               <thead>
                 <tr className="text-spotify-lightgray border-b border-spotify-gray">
                   <th className="text-left py-2 px-3">Evaluator</th>
@@ -844,7 +844,7 @@ function ScenarioResultCard({ result, index }: { result: any; index: number }) {
           )}
 
           {/* Output comparison */}
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {result.expected_output && (
               <div>
                 <p className="text-xs font-medium text-spotify-lightgray mb-1">Expected</p>
