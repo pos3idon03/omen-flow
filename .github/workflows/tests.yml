@@ -120,7 +120,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0  # run_082.sh reads the tool texts of the first commit
+          fetch-depth: 0  # run_082.sh and others read the tool texts of earlier commits
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -132,6 +132,8 @@ jobs:
       - run: sh tests/migrations/run_082.sh
       - run: sh tests/migrations/run_083.sh
       - run: sh tests/migrations/run_086.sh
+      - run: sh tests/migrations/run_088.sh
+      - run: sh tests/migrations/run_089.sh
       - run: pip install -r requirements.txt
       - run: PYTHON=python sh tests/postgres/run_old_plan_records.sh
 

@@ -1,8 +1,7 @@
 """Prints SQL: the texts of the changed built-in tools, before and now, and rows of public.tools in each state.
 
-The texts before come from the first commit, the only other version that was shipped (needs its history,
-not a shallow clone). The texts now come from the JSON files. Once a later migration changes them again,
-read them here from the commit of 082.
+The texts before come from the first commit, the only other version that was shipped (needs the history,
+not a shallow clone). Those of 082 come from its own commit, as 089 changes some of them again.
 """
 
 import json
@@ -24,10 +23,10 @@ def texts(raw: str) -> tuple[str, str, str]:
 print("CREATE TABLE public.texts_082 (source_tool text, old_d text, old_i text, old_type text, new_d text, new_i text);")
 for name in TOOLS:
     path = f"app/features/tools/instructions/{name}.json"
-    before = subprocess.run(
-        ["git", "-C", str(BACKEND), "show", f"6ad3242:./{path}"], check=True, capture_output=True, text=True, encoding="utf-8",
-    ).stdout
-    values = (name, *texts(before), *texts((BACKEND / path).read_text(encoding="utf-8"))[:2])
+    before, now = (texts(subprocess.run(
+        ["git", "-C", str(BACKEND), "show", f"{commit}:./{path}"], check=True, capture_output=True, text=True, encoding="utf-8",
+    ).stdout) for commit in ("6ad3242", "03278f1"))
+    values = (name, *before, *now[:2])
     print("INSERT INTO public.texts_082 VALUES (" + ", ".join(f"$q${v}$q$" for v in values) + ");")
 
 # The name of each row is its state; 082_assert.sql says what must become of it.
