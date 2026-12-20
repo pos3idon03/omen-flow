@@ -41,7 +41,10 @@ from app.utils.config import get_env_int
 from app.dal import agent_dal, deep_agent_conversation_dal, tool_dal
 from app.features.agents.agent_access_manager import list_user_accessible_agent_ids
 from app.features.agents.planning_runs import EXISTS
-from app.features.agents.step_tools import ONLY_READ, allowed_tools, settle_steps, shown_to_the_planner, skill_ids
+from app.features.agents.step_tools import (
+    ONLY_READ, allowed_skills, allowed_tools, settle_steps, shown_to_the_planner, skill_ids,
+)
+from app.features.skills.for_agents import CONFIG_KEY as LIBRARY_SKILLS, as_uuid
 from app.features.agents.tool_catalogue import format_catalogue_for_prompt
 from app.utils.llm_compat import detect_vendor
 from app.features.tracing.tracing_projects import (
@@ -95,11 +98,15 @@ You are the Deep Agent Orchestrator. You receive a user's ad-hoc request and a
 catalogue of available agents, and you must produce EITHER a structured execution
 plan OR a set of clarifying questions when the request is ambiguous.
 
-Available agents (JSON array). "skills" are the tools that an agent has already:
+Available agents (JSON array). "skills" are the tools that an agent has already, and
+"library_skills" the skills (instructions for kinds of tasks) that it has already:
 {agents_json}
 
 Tools that a step may be given in addition, for that step only:
 {tools_text}
+
+Skills that a step may be given in addition, for that step only:
+{skills_text}
 
 Rules:
 - If the user's request is unclear, missing key details, or could be interpreted
@@ -119,6 +126,11 @@ Rules:
   steps need none: then "tools" is an empty list.
 - NEVER say that a kind of file cannot be made when a tool above makes it: give that
   tool to the step.
+- A step may list "skills" from the list above, by their exact names. List one only when
+  the work of the step is what its description is for, and none that its agent has
+  already. A skill is instructions, not a tool: it does not let an agent do what its tools
+  cannot, and any agent may be given one. Most steps need none: then "skills" is an
+  empty list.
 {links_rule}- An agent whose "capability" is "read_only" only reads and answers. NEVER give it
   work that creates, changes or sends something, whatever tools it has or is given.
   Of the extra tools it can only be given: {reading_tools}.
@@ -143,7 +155,8 @@ Plan response:
       "agent_name": "<name>",
       "description": "<what this step does>",
       "expected_input": "<what the agent receives>",
-      "tools": ["<exact name of an extra tool>"]
+      "tools": ["<exact name of an extra tool>"],
+      "skills": ["<exact name of an extra skill>"]
     }}
   ]
 }}
@@ -158,6 +171,13 @@ Clarification response:
 }}
 
 {options_rule}"""
+
+def _skills_for_prompt(skills: list[dict[str, str]]) -> str:
+    """Each skill by its name and what it is for, on one line. Descriptions hold no < or >: the library refuses them."""
+    if not skills:
+        return "(No skills available)"
+    return "\n".join(f"- **{s['name']}**: {' '.join(s['description'].split())}" for s in skills)
+
 
 _LINKS_RULE = """\
 - A step that makes a file for the user to download also needs the tool for file
@@ -232,6 +252,7 @@ async def _build_agents_catalogue(
     has_full_access: bool = True,
     agent_ids: list[str] | None = None,
     tools: Iterable[dict[str, Any]] = (),
+    skills: Iterable[dict[str, Any]] = (),
 ) -> list[dict[str, Any]]:
     """Fetch standalone agents the user may invoke and return a simplified catalogue.
 
@@ -251,6 +272,7 @@ async def _build_agents_catalogue(
         rows = [r for r in rows if str(r["id"]) in scope]
 
     names = {str(tool["id"]): tool.get("name", "") for tool in tools}
+    skill_names = {str(skill["id"]): skill["name"] for skill in skills}
     catalogue: list[dict[str, Any]] = []
     for row in rows:
         config = row.get("config", {}) or {}
@@ -260,11 +282,19 @@ async def _build_agents_catalogue(
             "description": row.get("description", ""),
             "skills": [name for skill in config.get("skills") or [] if (name := _name_of_skill(skill, names))],
             "skill_ids": skill_ids(config.get("skills")),
+            "library_skills": [skill_names[i] for i in own_skills(config) if i in skill_names],
+            "library_skill_ids": own_skills(config),
             "capability": config.get("capability") or "read_only",
             "execution_mode": config.get("execution_mode", "solo"),
             "pii_guard_config": config.get("pii_guard_config"),
         })
     return catalogue
+
+
+def own_skills(config: dict[str, Any]) -> list[str]:
+    """The ids of the skills that an agent has. What is no id is left out."""
+    ids = config.get(LIBRARY_SKILLS) or []
+    return [i for i in map(as_uuid, ids) if i] if isinstance(ids, list) else []
 
 
 def _name_of_skill(skill: Any, names: dict[str, str]) -> str:
@@ -285,6 +315,7 @@ async def _invoke_planner(
     conversation_history: list[dict[str, str]],
     tools: list[dict[str, str]],
     files: list[dict[str, Any]] | None = None,
+    skills: list[dict[str, str]] | None = None,
 ) -> tuple[dict[str, Any], Any]:
     """Ask the LLM to produce an execution plan or clarifying questions. ``files`` are those of the conversation.
 
@@ -296,6 +327,7 @@ async def _invoke_planner(
     system_prompt = _PLAN_SYSTEM_PROMPT.format(
         agents_json=json.dumps(agents, indent=2, ensure_ascii=False),
         tools_text=format_catalogue_for_prompt(shown),
+        skills_text=_skills_for_prompt(skills or []),
         links_rule=_LINKS_RULE if any(t["source_tool"] == "file_download_toolkit" for t in tools) else "",
         reading_tools=", ".join(t["name"] for t in shown if t["source_tool"] in ONLY_READ) or "none",
         modes_without_tools=" or ".join(f'"{mode}"' for mode in WITHOUT_TOOLS),
@@ -350,7 +382,7 @@ async def _invoke_planner(
     return parsed, response
 
 
-_FOR_THE_SERVER = ("skill_ids", "pii_guard_config")  # of an agent in the catalogue, not shown to the planner
+_FOR_THE_SERVER = ("skill_ids", "library_skill_ids", "pii_guard_config")  # of an agent in the catalogue, not shown to the planner
 _EXCERPT_CHARS = 3000  # of each file, for the planner
 _NAME_CHARS = 120
 
@@ -632,11 +664,13 @@ async def make_plan(
 
         llm, llm_cfg = await _get_llm_with_fallback()
         saved_tools = await tool_dal.list_tools()
+        skills = await allowed_skills()
         agents_catalogue = await _build_agents_catalogue(
             user_id=user_id,
             has_full_access=has_full_agent_access,
             agent_ids=agent_ids,
             tools=saved_tools,
+            skills=skills,
         )
 
         if not agents_catalogue:
@@ -674,7 +708,7 @@ async def make_plan(
             )
             with span_ctx:
                 plan_data, llm_response = await _invoke_planner(
-                    llm, intent, agents_catalogue, conversation_history, tools, files,
+                    llm, intent, agents_catalogue, conversation_history, tools, files, skills,
                 )
 
         response_type = plan_data.get("type", "plan")
@@ -686,7 +720,7 @@ async def make_plan(
                 "questions": questions_of(plan_data.get("questions")),
             }
         else:
-            settle_steps(plan_data, agents_catalogue, tools)
+            settle_steps(plan_data, agents_catalogue, tools, skills)
             yield {"type": "plan", "plan": plan_data}
 
         try:
@@ -947,6 +981,7 @@ class _Execution:
             "user_id": self.user_id, "original_intent": self.original_intent, "origin": self.origin,
             "step_number": step.get("step_number", 0), "agent_name": step.get("agent_name", "Unknown"),
             "context": self.context, "completed": self.completed, "tools": step.get("tools") or [],
+            "skills": step.get("skills") or [],
             **({"rights": self.rights} if self.rights else {}),
         }
 

@@ -54,7 +54,8 @@ async def seed_general_agent() -> None:
 async def reaches_only_its_tools() -> bool:
     """Whether the general agent may answer where nobody signed in: it has none but the tools it was seeded with.
 
-    Builders may change it. A tool more, a reviewer for a tool, or other agents, and it may not.
+    Builders may change it. A tool more, a reviewer for a tool, other agents, or a skill, and it may not: a skill may
+    hold what is only for the people of the organization.
     """
     from app.features.agents.step_tools import skill_ids  # step_tools needs this module
 
@@ -66,6 +67,7 @@ async def reaches_only_its_tools() -> bool:
         row is not None
         and config.get("execution_mode", "solo") == "solo"
         and not config.get("skill_approval_configs")
+        and not config.get("library_skills")
         and len(tools) == len(ids)
         and all(tool.get("source_tool") in _SOURCES for tool in tools)
     )

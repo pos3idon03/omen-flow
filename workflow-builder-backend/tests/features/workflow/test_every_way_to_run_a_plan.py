@@ -1,7 +1,7 @@
 """What the app, the conversation and the log get from a plan that the worker runs.
 
 Like ``test_every_way_to_run``: ``every_way_to_run_a_plan.json`` was written by the code from before it shared one
-loop with a stream that is gone now. Since then the waiting record has the step's ``tools``, what a step said stands
+loop with a stream that is gone now. Since then the waiting record has the step's ``tools`` and ``skills``, what a step said stands
 between two marks, and a step without any answer has failed. The agent is a script here. Plans whose agents really ask and act are in ``approvals/test_plans_ask.py``.
 """
 

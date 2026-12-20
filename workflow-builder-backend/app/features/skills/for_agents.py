@@ -36,7 +36,7 @@ async def load_skills(skill_ids: list[Any]) -> list[SkillPackage]:
 
     So is what is no id at all: the database would refuse the whole request for it, and the agent would not start.
     """
-    wanted = [i for i in map(_as_uuid, skill_ids) if i] if isinstance(skill_ids, list) else []
+    wanted = [i for i in map(as_uuid, skill_ids) if i] if isinstance(skill_ids, list) else []
     if not wanted:
         return []
     rows = {str(row["id"]): row for row in await skill_dal.get_skills_by_ids(wanted)}
@@ -48,7 +48,7 @@ async def load_skills(skill_ids: list[Any]) -> list[SkillPackage]:
     ]
 
 
-def _as_uuid(value: Any) -> str | None:
+def as_uuid(value: Any) -> str | None:
     """The id in its usual form, as the database gives it back. None for what is no id."""
     try:
         return str(uuid.UUID(value)) if isinstance(value, str) else None
