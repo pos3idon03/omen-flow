@@ -117,7 +117,7 @@ def _check_characters(values: Any) -> None:
 _UNIQUE = {
     "departments": ("name",), "job_positions": ("name",), "operational_roles": ("name",),
     "operational_role_members": ("role_id", "user_id"), "agent_access": ("user_id", "agent_id"),
-    "llm_vendors": ("vendor_name", "model_name"),
+    "llm_vendors": ("vendor_name", "model_name"), "skills": ("name",),
 }
 
 

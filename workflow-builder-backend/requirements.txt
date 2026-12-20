@@ -35,6 +35,7 @@ system-one-adapter>=0.2.1
 tenacity>=8.2.0
 python-multipart>=0.0.6
 markdown>=3.5.0
+PyYAML>=6.0  # the headers of skills (app/features/skills)
 llama-index-core>=0.11.0
 llama-index-graph-stores-neo4j>=0.4.0
 llama-index-llms-litellm>=0.3.0

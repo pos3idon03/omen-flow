@@ -55,6 +55,9 @@ TABLE = {
         POST /attachments/refresh-url
         GET /prompts
         GET /prompts/{prompt_id}
+        GET /skills
+        GET /skills/{skill_id}
+        GET /skills/{skill_id}/export
         POST /chat/generate-title
         GET /rag
         GET /rag/{store_id}
@@ -195,6 +198,11 @@ TABLE = {
         POST /prompts
         PUT /prompts/{prompt_id}
         DELETE /prompts/{prompt_id}
+        POST /skills
+        POST /skills/upload
+        POST /skills/import
+        PUT /skills/{skill_id}
+        DELETE /skills/{skill_id}
         POST /rag
         PUT /rag/{store_id}
         DELETE /rag/{store_id}

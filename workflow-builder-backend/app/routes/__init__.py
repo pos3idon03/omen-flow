@@ -21,6 +21,7 @@ from app.routes.channels import router as channels_router
 from app.routes.observability import router as observability_router
 from app.routes.attachments import router as attachments_router
 from app.routes.prompts import router as prompts_router
+from app.routes.skills import router as skills_router
 from app.routes.chat import router as chat_router
 from app.routes.rag import router as rag_router
 from app.routes.departments import router as departments_router
@@ -108,6 +109,7 @@ def register_routers(app: FastAPI) -> None:
         tags=["Prompts"],
         dependencies=_p,
     )
+    app.include_router(skills_router, prefix="/skills", tags=["Skills"], dependencies=_p)
     app.include_router(
         chat_router,
         prefix="/chat",
